@@ -287,7 +287,7 @@ function PassedNote({ friend, onTakeBack }: { friend: JoinGuest | null; onTakeBa
   );
 }
 
-/** Why a guest from Rooms waits for a profile, in words (13.1.11). */
+/** Why a player from Rooms waits for a profile, in words (13.1.11). */
 export function waitWhyText(tr: Tr, why: JoinGuest["waitWhy"]): string {
   if (why === "owner")
     return tr("pt_wait_owner", undefined, "You chose your own profile. People from Rooms can't play as it: choose another one.");
@@ -296,7 +296,7 @@ export function waitWhyText(tr: Tr, why: JoinGuest["waitWhy"]): string {
   return tr(
     "pt_wait_profile_why",
     undefined,
-    "People from Rooms can't play as your own profile. Sign in a second profile on your PS5 (like Guest 1) and choose it in Guests play as, or let them pick on the TV.",
+    "People from Rooms can't play as your own user. Sign in another user on your PS5 and choose it in Players play as, or let them pick on the TV.",
   );
 }
 
@@ -339,7 +339,7 @@ function WaitProfileNote({ addr, guest }: { addr: string; guest: JoinGuest }) {
       <div className="flex flex-wrap gap-1.5">
         {!open && (
           <Button size="sm" variant="primary" onClick={() => setOpen(true)} data-testid="pt-player-wait-profile-choose">
-            {tr("pt_set_guests_as", undefined, "Guests play as")}
+            {tr("pt_set_guests_as", undefined, "Players play as")}
           </Button>
         )}
         <Button size="sm" variant="ghost" onClick={() => void letPick()} disabled={busy} data-testid="pt-player-let-pick">

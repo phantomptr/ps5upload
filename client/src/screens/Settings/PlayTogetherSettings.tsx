@@ -356,7 +356,7 @@ export function PlayTogetherSettings() {
           />
           {net.pageBase !== null && (
             <Input
-              label={tr("pt_set_page_base", undefined, "Guest page address")}
+              label={tr("pt_set_page_base", undefined, "Join page address")}
               labelHint={sourceText(sources?.pageBase)}
               value={pageBase}
               onChange={(e) => {
@@ -391,7 +391,7 @@ export function PlayTogetherSettings() {
               {tr(
                 "pt_set_page_base_needs_hub",
                 undefined,
-                "The default hub only accepts its own guest pages and the PS5Upload app, so friends who open your link in a browser can't join. Set the hub address to your own hub too.",
+                "The default hub only accepts its own join pages and the PS5Upload app, so friends who open your link in a browser can't join. Set the hub address to your own hub too.",
               )}
             </p>
           )}

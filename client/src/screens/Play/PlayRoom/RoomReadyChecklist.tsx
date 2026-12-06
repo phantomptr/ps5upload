@@ -1,23 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router";
 import { AlertTriangle, Check, CircleHelp, Tv, UserRound } from "lucide-react";
 
 import { profileInfo, type ProfileInfo } from "../../../api/ps5";
 import { Button, Select } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { useTr } from "../../../state/lang";
+import { useRosterStore } from "../../../state/roster";
 import { joinApi, saveSeat, type ConsoleProfile, type ProfilesState } from "../playTogetherState";
+import { streamUserOf } from "../streamUser";
 import {
   autoAssign,
   CANT_SEAT,
   choosable,
   consoleUsers,
-  MAX_PROFILES,
-  MAX_SIGNED_IN,
-  profileCounts,
+  ownerFlag,
+  readyChecks,
   seatLines,
   setTvAsks,
   tvAsks,
+  type ReadyChecks,
   type SeatLine,
+  type StreamUserFacts,
 } from "./roomSetup";
 
 type Tr = ReturnType<typeof useTr>;
@@ -33,14 +37,24 @@ export interface Readiness {
   /** Read at least once. */
   read: boolean;
   reload: () => Promise<void>;
+  /** The PS5 user this computer's Remote Play pairing plays as (the host's); null or left out:
+   *  not known, and the user in front is taken for the host. */
+  stream?: StreamUserFacts | null;
+  /** This computer is paired with the PS5 for Remote Play. */
+  paired?: boolean;
 }
 
-/** The PS5's profiles and the host's choices, read every 3 s while `on` and the window shows. */
+/** The PS5's users and the host's choices, read every 3 s while `on` and the window shows, with
+ *  the Remote Play pairing this computer keeps for it. */
 export function useRoomReadiness(host: string | null, on: boolean): Readiness {
   const [join, setJoin] = useState<ProfilesState | null>(null);
   const [info, setInfo] = useState<ProfileInfo | null>(null);
   const [unread, setUnread] = useState(false);
   const [read, setRead] = useState(false);
+  const profile = useRosterStore((s) => (host ? (s.profiles.find((p) => p.host === host) ?? null) : null));
+  const rp = streamUserOf(profile);
+  const account = rp?.account_id?.trim() ?? "";
+  const rpName = rp?.name?.trim() ?? "";
   const forHost = useRef(host);
   const reload = useCallback(async () => {
     if (!host) return;
@@ -67,7 +81,15 @@ export function useRoomReadiness(host: string | null, on: boolean): Readiness {
     }, READY_POLL_MS);
     return () => window.clearInterval(t);
   }, [on, host, reload]);
-  return { join, info, unread, read, reload };
+  return {
+    join,
+    info,
+    unread,
+    read,
+    reload,
+    stream: account || rpName ? { account, name: rpName } : null,
+    paired: !!rp,
+  };
 }
 
 /** One line on what "Let the TV ask" means. */
@@ -79,53 +101,120 @@ export function tvAsksText(tr: Tr): string {
   );
 }
 
-/** What a guest player's line says beside the name. */
+/** What an extra player's line says beside the name. */
 export function seatText(tr: Tr, l: SeatLine): string {
   const s = l.state;
   switch (s.kind) {
     case "ready":
       return tr("room_setup_seat_ready", { name: s.name }, `${s.name} · signed in`);
     case "signed_out":
+    case "waiting":
       return tr(
         "room_setup_seat_signed_out",
         { name: s.name },
-        `${s.name} is signed out. Sign it in on the PS5: PS button › Switch user › ${s.name}, then switch back to yourself.`,
-      );
-    case "waiting":
-      return tr(
-        "room_setup_seat_waiting",
-        { name: s.name },
-        `${s.name} is on this PS5 but signed out. Sign it in on the PS5: PS button › Switch user › ${s.name}, then switch back to yourself.`,
+        `${s.name} is signed out. At the PS5: PS button › Switch user › ${s.name}, then switch back to yourself.`,
       );
     case "tv":
       return tr("pt_set_tv_asks", undefined, "Let the TV ask");
     case "none":
-      return tr("room_setup_seat_none", undefined, "No profile yet");
+      return tr("room_setup_seat_none", undefined, "No user yet");
   }
 }
 
-/** The steps to add a guest profile, at the PS5. */
-export function AddProfileSteps() {
+/** How to add the extra users, once, at the PS5. */
+export function AddUserSteps() {
   const tr = useTr();
   return (
-    <ol className="list-decimal space-y-0.5 ps-5 text-xs text-[var(--color-muted)]" data-testid="room-setup-howto">
-      <li>{tr("room_setup_howto_1", undefined, "At the PS5, with a controller (not over Remote Play), press the PS button.")}</li>
-      <li>{tr("room_setup_howto_2", undefined, "Choose your profile picture, then Switch user.")}</li>
-      <li>{tr("room_setup_howto_3", undefined, "Choose Add user, then Play quickly.")}</li>
-      <li>{tr("room_setup_howto_4", undefined, "Switch back to yourself. The new profile stays signed in and shows here.")}</li>
-      <li>{tr("room_setup_howto_5", undefined, "Play quickly profiles are removed when the PS5 is fully turned off.")}</li>
-    </ol>
+    <div className="space-y-1 text-xs text-[var(--color-muted)]" data-testid="room-setup-howto">
+      <ol className="list-decimal space-y-0.5 ps-5">
+        <li>{tr("room_setup_howto_1", undefined, "At the PS5, with a controller (not over Remote Play), press the PS button.")}</li>
+        <li>{tr("room_setup_howto_2", undefined, "Choose your profile picture, then Switch user.")}</li>
+        <li>{tr("room_setup_add_3", undefined, "Choose Add user, then follow the PS5's steps. A user without a PlayStation account is fine.")}</li>
+        <li>{tr("room_setup_add_4", undefined, "Switch back to yourself. The new user stays on the PS5 and shows here.")}</li>
+      </ol>
+      <p>{tr("room_setup_add_tip", undefined, "Making 3 once covers any room size.")}</p>
+      <p>{tr("room_setup_add_quick", undefined, "Play quickly works for a quick try, but the PS5 removes those users when it is fully turned off.")}</p>
+    </div>
   );
 }
 
+/** How to sign the extra users in again after a PS5 restart. */
+export function SignInSteps() {
+  const tr = useTr();
+  return (
+    <div className="space-y-1 text-xs text-[var(--color-muted)]" data-testid="room-setup-signin-howto">
+      <ol className="list-decimal space-y-0.5 ps-5">
+        <li>{tr("room_setup_howto_1", undefined, "At the PS5, with a controller (not over Remote Play), press the PS button.")}</li>
+        <li>{tr("room_setup_signin_2", undefined, "Choose Switch user, then one of the extra users.")}</li>
+        <li>{tr("room_setup_signin_3", undefined, "Switch back to yourself, and do the same for each one.")}</li>
+      </ol>
+      <p>
+        {tr(
+          "room_setup_signin_why",
+          undefined,
+          "After a restart the PS5 signs them out. Do this before you start: the PS5 doesn't let you switch users during Remote Play.",
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** One check of the list: ticked or to do, with a fold for how. */
+function CheckLine({
+  ok,
+  text,
+  testId,
+  how,
+  howLabel,
+  action,
+}: {
+  ok: boolean;
+  text: string;
+  testId: string;
+  how?: ReactNode;
+  howLabel?: string;
+  action?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const Icon = ok ? Check : AlertTriangle;
+  return (
+    <li className="space-y-1.5" data-testid={testId} data-ok={ok ? "yes" : "no"}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        <Icon size={16} aria-hidden className={`shrink-0 ${ok ? "text-[var(--color-good)]" : "text-[var(--color-warn)]"}`} />
+        <span className="min-w-0 flex-1 basis-[12rem]">{text}</span>
+        {action}
+        {how && howLabel && (
+          <Button size="sm" variant="ghost" leftIcon={<CircleHelp size={14} />} aria-expanded={open} onClick={() => setOpen(!open)} data-testid={`${testId}-how`}>
+            {howLabel}
+          </Button>
+        )}
+      </div>
+      {open && how}
+    </li>
+  );
+}
+
+/** The words of the "who is in front" check. */
+export function frontText(tr: Tr, f: ReadyChecks["front"]): string {
+  switch (f.kind) {
+    case "ok":
+      return tr("room_setup_check_front_ok", { name: f.name }, `You (${f.name}) are in front on the PS5`);
+    case "switch":
+      return tr("room_setup_check_front_switch", { name: f.name }, `Switch back to ${f.name} on the PS5 before opening`);
+    case "unknown":
+      return tr("room_setup_check_front_unknown", undefined, "Be in front as yourself on the PS5 before opening");
+  }
+}
+
 /**
- * "Get your PS5 ready": one line per player of the room. Player 1 is the host (the profile in
- * front); each guest player shows the profile chosen for it (signed in, or signed out: sign it in
- * on the PS5), "Let the TV ask", or none yet with how to add one at the PS5. A new guest profile
- * signed in on the PS5 goes on an empty player by itself; real PlayStation accounts are offered
- * with a question and never put there by themselves; the host's own profile is never offered.
+ * "Get your PS5 ready": the checks first (Remote Play set up, enough extra users, signed in, you
+ * in front), ticking as the PS5 changes, then one line per player. Player 1 is the host (the user
+ * the stream plays as); each extra player shows the user chosen for it (signed in, or signed out:
+ * sign it in at the PS5), "Let the TV ask", or none yet. A signed-in local user goes on an empty
+ * player by itself; real PlayStation accounts are offered with a question and never put there by
+ * themselves; the host's own user is never offered, in front or not.
  *
- * `streaming`: Remote Play runs on this PS5, so no profile can be added or signed in now (the PS5
+ * `streaming`: Remote Play runs on this PS5, so no user can be added or signed in now (the PS5
  * refuses it while Remote Play is connected); the choices still work.
  */
 export function RoomReadyChecklist({
@@ -135,27 +224,27 @@ export function RoomReadyChecklist({
   streaming = false,
 }: {
   host: string;
-  /** The room's size, 2-4: one line per guest player. */
+  /** The room's size, 2-4: one line per extra player. */
   size: number;
   ready: Readiness;
   streaming?: boolean;
 }) {
   const tr = useTr();
+  const navigate = useNavigate();
   const { confirm, dialog } = useConfirm();
   const [tv, setTv] = useState(() => tvAsks(host));
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
-  const [howFor, setHowFor] = useState<number | null>(null);
   useEffect(() => setTv(tvAsks(host)), [host]);
   const { join, info, unread, reload } = ready;
-  const users = consoleUsers(join, info);
+  const users = consoleUsers(join, info, ready.stream);
   const seats = join?.seats ?? [];
   const lines = seatLines(size, users, seats, tv);
-  const counts = profileCounts(join, info);
-  const me = users.find((u) => u.foreground) ?? null;
+  const checks = readyChecks(size, users, !!ready.paired);
+  const me = users.find((u) => u.host) ?? null;
 
-  // New guest profiles go on empty players by themselves (once per set of choices: a refusal is
-  // not sent again and again).
+  // New extra users go on empty players by themselves (once per set of choices: a refusal is not
+  // sent again and again).
   const tried = useRef("");
   const next = join ? autoAssign(size, users, seats, tv) : null;
   const nextKey = next ? JSON.stringify(next) : "";
@@ -184,15 +273,15 @@ export function RoomReadyChecklist({
       setBusy(false);
       return;
     }
-    const u = users.find((x) => String(x.id) === value && x.signedIn && !x.foreground);
+    const u = choosable(users).find((x) => String(x.id) === value);
     if (!u) return;
     if (u.real) {
       const ok = await confirm({
-        title: tr("room_setup_real_title", { name: u.name }, `Let a guest play as ${u.name}?`),
+        title: tr("room_setup_real_title", { name: u.name }, `Let a player play as ${u.name}?`),
         message: tr(
           "room_setup_real_body",
           undefined,
-          "This profile has a PlayStation account. A guest playing as it uses its saves and trophies.",
+          "This user has a PlayStation account. A player playing as it uses its saves and trophies.",
         ),
         confirmLabel: tr("pt_set_owner_yes", undefined, "Let them"),
         destructive: true,
@@ -201,9 +290,10 @@ export function RoomReadyChecklist({
     }
     setTv(setTvAsks(host, player, false));
     setBusy(true);
-    const profile: ConsoleProfile = { id: u.id, name: u.name, foreground: false };
-    // The PS5 didn't say who is in front: this one may be the host's own, asked as in Settings.
-    const r = await saveSeat(host, seats, player, profile, false, () =>
+    const profile: ConsoleProfile = { id: u.id, name: u.name, foreground: u.foreground };
+    // The host's user is known and this isn't it: sent with the yes the engine asks for (see
+    // ownerFlag). Otherwise the PS5 didn't say who is in front: asked as in Settings.
+    const r = await saveSeat(host, seats, player, profile, ownerFlag(u, users), () =>
       confirm({
         title: tr("pt_set_owner_title", { name: u.name }, `Let a friend play as ${u.name}?`),
         message: tr(
@@ -235,20 +325,51 @@ export function RoomReadyChecklist({
 
   const options = choosable(users);
   const realMark = (name: string) => tr("room_setup_real_mark", { name }, `${name} (PlayStation account)`);
+  // Some player's user is signed out (after a PS5 restart, most often).
+  const signedOut = !checks.signedOk || lines.some((l) => l.state.kind === "signed_out" || l.state.kind === "waiting");
   return (
     <div className="space-y-3" data-testid="room-setup-checklist">
-      <p className="text-xs text-[var(--color-muted)]" data-testid="room-setup-counts">
-        {counts.onPs5 != null
-          ? tr(
-              "room_setup_counts",
-              { n: counts.onPs5, max: MAX_PROFILES, signed: counts.signedIn, smax: MAX_SIGNED_IN },
-              `Profiles on this PS5: ${counts.onPs5} of ${MAX_PROFILES} · signed in: ${counts.signedIn} of ${MAX_SIGNED_IN}`,
-            )
-          : tr(
-              "room_setup_counts_signed",
-              { signed: counts.signedIn, smax: MAX_SIGNED_IN },
-              `Signed in on this PS5: ${counts.signedIn} of ${MAX_SIGNED_IN}`,
-            )}
+      <ul className="space-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3" data-testid="room-setup-checks">
+        {!streaming && (
+          <CheckLine
+            ok={checks.remotePlay}
+            testId="room-setup-check-rp"
+            text={
+              checks.remotePlay
+                ? tr("room_setup_check_rp_ok", undefined, "Remote Play is set up")
+                : tr("room_setup_check_rp_todo", undefined, "Remote Play isn't set up for this PS5 yet")
+            }
+            action={
+              !checks.remotePlay && (
+                <Button size="sm" variant="secondary" onClick={() => navigate("/play/setup")} data-testid="room-setup-check-rp-go">
+                  {tr("room_setup_check_rp_go", undefined, "Set up Remote Play")}
+                </Button>
+              )
+            }
+          />
+        )}
+        <CheckLine
+          ok={checks.usersOk}
+          testId="room-setup-check-users"
+          text={tr(
+            "room_setup_check_users",
+            { size, need: checks.need, have: checks.users },
+            `Extra users for ${size} players: ${checks.users} of ${checks.need}`,
+          )}
+          how={streaming ? undefined : <AddUserSteps />}
+          howLabel={tr("room_setup_check_users_how", undefined, "How to add users (once, at the PS5)")}
+        />
+        <CheckLine
+          ok={checks.signedOk}
+          testId="room-setup-check-signed"
+          text={tr("room_setup_check_signed", { have: checks.signedIn, need: checks.need }, `Signed in: ${checks.signedIn} of ${checks.need}`)}
+          how={streaming ? undefined : <SignInSteps />}
+          howLabel={tr("room_setup_check_signed_how", undefined, "How to sign them in (after a PS5 restart)")}
+        />
+        {!streaming && <CheckLine ok={checks.front.kind === "ok"} testId="room-setup-check-front" text={frontText(tr, checks.front)} />}
+      </ul>
+      <p className="text-xs text-[var(--color-muted)]" data-testid="room-setup-viewers">
+        {tr("room_setup_viewers", undefined, "People who only watch need nothing on your PS5.")}
       </p>
       <ul className="space-y-2">
         <li className="flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-sm" data-testid="room-setup-p1">
@@ -293,32 +414,23 @@ export function RoomReadyChecklist({
                 {missing && <option value={value}>{tr("pt_set_signed_out", { name: s.name }, `${s.name} (not signed in)`)}</option>}
               </Select>
               {(s.kind === "tv" || s.kind === "none") && <p className="text-xs text-[var(--color-muted)]">{tvAsksText(tr)}</p>}
-              {s.kind === "none" && !streaming && (
-                <div className="space-y-1.5">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    leftIcon={<CircleHelp size={14} />}
-                    aria-expanded={howFor === l.player}
-                    onClick={() => setHowFor(howFor === l.player ? null : l.player)}
-                    data-testid={`room-setup-how-${l.player}`}
-                  >
-                    {tr("room_setup_how", undefined, "How to add one")}
-                  </Button>
-                  {howFor === l.player && <AddProfileSteps />}
-                </div>
-              )}
             </li>
           );
         })}
       </ul>
       {streaming && (
-        <p className="text-xs text-[var(--color-muted)]" data-testid="room-setup-streaming">
-          {tr(
-            "room_setup_streaming_note",
-            undefined,
-            "To add or sign in profiles, stop Remote Play first. The PS5 doesn't allow it while you're using Remote Play.",
-          )}
+        <p className={`text-xs ${signedOut ? "text-[var(--color-warn)]" : "text-[var(--color-muted)]"}`} data-testid="room-setup-streaming">
+          {signedOut
+            ? tr(
+                "room_setup_live_signed_out",
+                undefined,
+                "Some players' users are signed out, as after a PS5 restart. Stop Remote Play, sign them in at the PS5 (PS button › Switch user), switch back to yourself, then start again.",
+              )
+            : tr(
+                "room_setup_streaming_note",
+                undefined,
+                "To add or sign in users, stop Remote Play first. The PS5 doesn't allow it during Remote Play.",
+              )}
         </p>
       )}
       {join.companion && CANT_SEAT.has(join.companion) && seats.length > 0 && (
@@ -340,8 +452,8 @@ export function RoomReadyChecklist({
   );
 }
 
-/** The same checklist in Room settings while the room is open (Remote Play runs: no profile can
- *  be added now, the choices still work). Reads the PS5 only while it shows. */
+/** The same checklist in Room settings while the room is open (Remote Play runs: no user can be
+ *  added now, the choices still work). Reads the PS5 only while it shows. */
 export function RoomReadyLive({ host, size }: { host: string; size: number }) {
   const tr = useTr();
   const ready = useRoomReadiness(host, true);

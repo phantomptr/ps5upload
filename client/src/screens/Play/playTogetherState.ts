@@ -38,7 +38,7 @@ export interface JoinGuest {
   /** The connection goes over IPv6 (`link.ipv6`): how a home behind its provider's shared IPv4
    *  (CGNAT) is reached directly. False when the engine doesn't say. */
   ipv6: boolean;
-  /** Seated in the PS5 profile the host chose for their player ("Guests play as"): its name. */
+  /** Seated in the PS5 profile the host chose for their player ("Players play as"): its name. */
   playsAs: string | null;
   /** A profile was chosen for their player but couldn't be used, so the TV asks who they are:
    *  why ("signed_out", "owner", "starting", "unavailable", "failed", "old_helper", "unknown"). */
@@ -154,7 +154,7 @@ export interface ConsoleProfile {
   foreground: boolean;
 }
 
-/** "Guests play as": the profile one guest's player gets on this console. */
+/** "Players play as": the profile one guest's player gets on this console. */
 export interface SeatProfile {
   /** 2-4. */
   player: number;
@@ -1057,7 +1057,7 @@ export const joinApi = {
     change("/api/join/settings", addr, s),
   /** Internet invite settings; a refusal says which (`hub_url`, `stun`). */
   netSettings: (addr: string, s: NetSettingsBody) => changeOrWhy("/api/join/settings", addr, s),
-  /** "Guests play as": the PS5's signed-in profiles and the host's choices for this console;
+  /** "Players play as": the PS5's signed-in profiles and the host's choices for this console;
    *  null when the engine or the console didn't answer (or an engine from before it). */
   profiles: async (addr: string): Promise<ProfilesState | null> => {
     try {

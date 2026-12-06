@@ -67,7 +67,7 @@ describe("Guests play as: the host's panel", () => {
       <PlayTogetherPanel addr="192.168.1.100" state={s} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
     );
     expect(out).toContain("Waiting for you to choose who they play as");
-    expect(out).toMatch(/data-testid="pt-player-wait-profile-choose">(<span[^>]*>)?Guests play as</);
+    expect(out).toMatch(/data-testid="pt-player-wait-profile-choose">(<span[^>]*>)?Players play as</);
     // Not "Picking a user on the TV": they have no controller to pick with.
     expect(out).toMatch(/data-testid="pt-player-status">Waiting</);
     expect(out).not.toContain("Picking a user on the TV");
@@ -226,7 +226,7 @@ describe("a guest from Rooms waiting for a profile (13.1.11)", () => {
     const none = renderToStaticMarkup(
       <PlayTogetherPanel addr="192.168.1.100" state={readJoinState(waiting("none"))} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
     );
-    expect(none).toContain("Sign in a second profile on your PS5 (like Guest 1)");
+    expect(none).toContain("Sign in another user on your PS5 and choose it in Players play as");
     expect(readJoinState(waiting("not_seated")).guests[0].waitWhy).toBe("not_seated");
     // An odd word reads as nothing said; not waiting: no why.
     expect(readJoinState(waiting("zzz")).guests[0].waitWhy).toBeNull();

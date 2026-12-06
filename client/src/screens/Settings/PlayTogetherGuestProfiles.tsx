@@ -121,13 +121,13 @@ export function PlayTogetherGuestProfiles({ host }: { host: string }) {
     <div className="space-y-3" data-testid="pt-set-guests">
       <div>
         <p className="text-sm font-medium text-[var(--color-text)]">
-          {tr("pt_set_guests_as", undefined, "Guests play as")}
+          {tr("pt_set_guests_as", undefined, "Players play as")}
         </p>
         <p className="mt-0.5 text-xs text-[var(--color-muted)]">
           {tr(
             "pt_set_guests_hint",
             undefined,
-            "Create profiles such as Guest 1 on the PS5 and sign them in to use them here",
+            "Add a user on the PS5 for each extra player and sign it in to use it here",
           )}
         </p>
       </div>
