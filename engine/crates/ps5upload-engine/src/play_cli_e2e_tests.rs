@@ -271,7 +271,8 @@ async fn play_cli_rooms_end_to_end() {
         port,
         "POST",
         "/api/join/room",
-        Some(serde_json::json!({"addr": console, "password": "hunter22", "name": "Couch chaos"})),
+        // Public: a knock from nearby is for Public rooms only (13.1.10)
+        Some(serde_json::json!({"addr": console, "visibility": "public", "password": "hunter22", "name": "Couch chaos"})),
     )
     .await;
     assert_eq!(code, 200, "{v}");
