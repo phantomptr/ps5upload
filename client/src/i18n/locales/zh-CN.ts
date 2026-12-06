@@ -8710,6 +8710,8 @@ helper_copies_failed_body: "仍是旧助手：{list}。PS5 每次重启后都会
 "join_refused_unreachable": "{host} 的电脑无法连接到其 PS5。请稍后再试。",
 "join_refused_address": "此链接的地址不在你的家庭网络内,因此应用不会使用它。请向 {host} 索取包含其电脑 IP 地址的链接。",
 "join_refused_slow_down": "错误的房间代码太多。请等一分钟后再试。",
+"join_refused_busy": "现在请求加入这个房间的人太多。请稍后再试。",
+"join_refused_already_asking": "你已经在这台设备上向 {host} 发出请求。请等待回复。",
 "join_ended_kicked": "{host} 已将你移出游戏。",
 "join_ended_host_stopped": "房主已停止游戏。",
 "join_ended_replaced": "这场游戏在另一个标签页或另一台设备上打开了，所以这里已停止。",

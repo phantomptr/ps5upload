@@ -9042,6 +9042,8 @@ helper_copies_failed_body: "Még mindig a régi segédprogram: {list}. A PS5 min
 "join_refused_unreachable": "{host} számítógépe nem érte el a PS5-öt. Próbáld újra egy kicsit később.",
 "join_refused_address": "A hivatkozás címe kívül esik az otthoni hálózatodon, ezért az alkalmazás nem használja. Kérj {host} felhasználótól olyan hivatkozást, amely a számítógépe IP-címét tartalmazza.",
 "join_refused_slow_down": "Túl sok hibás szobakód. Várj egy percet, aztán próbáld újra.",
+"join_refused_busy": "Most túl sokan kérnek bebocsátást ebbe a szobába. Próbáld újra egy kicsit később.",
+"join_refused_already_asking": "Erről az eszközről már kérted {host} engedélyét. Várd meg a válaszát.",
 "join_ended_kicked": "{host} kivett a játékból.",
 "join_ended_host_stopped": "A házigazda abbahagyta a játékot.",
 "join_ended_replaced": "Ezt a játékot egy másik lapon vagy eszközön nyitották meg, ezért itt leállt.",

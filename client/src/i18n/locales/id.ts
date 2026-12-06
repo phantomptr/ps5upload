@@ -8759,6 +8759,8 @@ helper_copies_failed_body: "Masih helper lama: {list}. PS5 menjalankannya lagi s
 "join_refused_unreachable": "Komputer {host} tidak bisa menjangkau PS5-nya. Coba lagi sebentar lagi.",
 "join_refused_address": "Alamat tautan ini berada di luar jaringan rumah Anda, jadi aplikasi tidak akan memakainya. Minta {host} tautan dengan alamat IP komputernya.",
 "join_refused_slow_down": "Terlalu banyak kode ruang yang salah. Tunggu satu menit, lalu coba lagi.",
+"join_refused_busy": "Terlalu banyak orang yang minta bergabung ke ruang ini sekarang. Coba lagi sebentar lagi.",
+"join_refused_already_asking": "Kamu sudah meminta ke {host} dari perangkat ini. Tunggu jawabannya.",
 "join_ended_kicked": "{host} mengeluarkan Anda dari game.",
 "join_ended_host_stopped": "Host berhenti main.",
 "join_ended_replaced": "Permainan ini dibuka di tab atau perangkat lain, jadi berhenti di sini.",

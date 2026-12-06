@@ -8704,6 +8704,8 @@ helper_copies_failed_body: "仍是舊助手：{list}。PS5 每次重新啟動後
 "join_refused_unreachable": "{host} 的電腦無法連線到其 PS5。請稍後再試。",
 "join_refused_address": "此連結的位址不在你的家用網路內,因此應用程式不會使用它。請向 {host} 索取包含其電腦 IP 位址的連結。",
 "join_refused_slow_down": "錯誤的房間代碼太多。請等一分鐘後再試。",
+"join_refused_busy": "現在請求加入這個房間的人太多。請稍後再試。",
+"join_refused_already_asking": "你已經在這台裝置上向 {host} 發出請求。請等待回覆。",
 "join_ended_kicked": "{host} 已將你移出遊戲。",
 "join_ended_host_stopped": "房主已停止遊戲。",
 "join_ended_replaced": "這場遊戲在另一個分頁或另一台裝置上開啟了，所以這裡已停止。",

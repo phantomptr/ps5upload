@@ -8765,6 +8765,8 @@ helper_copies_failed_body: "Ainda é o auxiliar antigo: {list}. O PS5 o inicia d
 "join_refused_unreachable": "O computador de {host} não conseguiu acessar o PS5. Tente de novo daqui a pouco.",
 "join_refused_address": "O endereço deste link está fora da sua rede doméstica, então o aplicativo não vai usá-lo. Peça a {host} um link com o endereço IP do computador.",
 "join_refused_slow_down": "Muitos códigos de sala errados. Espere um minuto e tente de novo.",
+"join_refused_busy": "Muitas pessoas estão pedindo para entrar nesta sala agora. Tente de novo daqui a pouco.",
+"join_refused_already_asking": "Você já está pedindo a {host} neste dispositivo. Aguarde a resposta.",
 "join_ended_kicked": "{host} tirou você do jogo.",
 "join_ended_host_stopped": "O anfitrião parou de jogar.",
 "join_ended_replaced": "Este jogo foi aberto em outra aba ou em outro dispositivo, então parou aqui.",

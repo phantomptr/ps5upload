@@ -40,6 +40,9 @@ export type RefuseWhy =
   | "no_viewers"
   /** A room found by its code: the code is wrong or old (ROOM_CODES.md). */
   | "code"
+  /** Too many knocks on the room at once; this device is already asking (another tab). */
+  | "busy"
+  | "already_asking"
   | "refused";
 
 /** How a joined guest's game ended, from the engine (`{"bye": …}`). */
@@ -363,6 +366,8 @@ const REFUSE: ReadonlySet<string> = new Set([
   "name_taken",
   "no_viewers",
   "code",
+  "busy",
+  "already_asking",
 ]);
 const BYE: Readonly<Record<string, ByeWhy>> = {
   kicked: "kicked",

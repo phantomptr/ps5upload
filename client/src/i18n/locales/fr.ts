@@ -8766,6 +8766,8 @@ helper_copies_failed_body: "Toujours l'ancien assistant : {list}. La PS5 le rela
 "join_refused_unreachable": "L'ordinateur de {host} n'a pas pu joindre sa PS5. Réessayez dans un instant.",
 "join_refused_address": "L'adresse de ce lien est hors de ton réseau domestique, l'application ne l'utilisera donc pas. Demande à {host} un lien avec l'adresse IP de son ordinateur.",
 "join_refused_slow_down": "Trop de codes de salle erronés. Attendez une minute, puis réessayez.",
+"join_refused_busy": "Trop de personnes demandent à rejoindre cette salle en ce moment. Réessayez dans un instant.",
+"join_refused_already_asking": "Vous demandez déjà à {host} depuis cet appareil. Attendez sa réponse.",
 "join_ended_kicked": "{host} vous a retiré de la partie.",
 "join_ended_host_stopped": "L'hôte a arrêté de jouer.",
 "join_ended_replaced": "Cette partie a été ouverte dans un autre onglet ou sur un autre appareil, elle s'est donc arrêtée ici.",

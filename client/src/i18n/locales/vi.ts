@@ -8752,6 +8752,8 @@ helper_copies_failed_body: "Vẫn là trình trợ giúp cũ: {list}. PS5 sẽ c
 "join_refused_unreachable": "Máy tính của {host} không kết nối được với PS5. Hãy thử lại sau giây lát.",
 "join_refused_address": "Địa chỉ của liên kết này nằm ngoài mạng gia đình nên ứng dụng sẽ không dùng. Hãy nhờ {host} gửi liên kết có địa chỉ IP của máy tính.",
 "join_refused_slow_down": "Nhập sai mã phòng quá nhiều lần. Hãy đợi một phút rồi thử lại.",
+"join_refused_busy": "Hiện có quá nhiều người đang xin vào phòng này. Hãy thử lại sau giây lát.",
+"join_refused_already_asking": "Bạn đã đang xin {host} từ thiết bị này. Hãy đợi câu trả lời.",
 "join_ended_kicked": "{host} đã mời bạn ra khỏi trò chơi.",
 "join_ended_host_stopped": "Chủ phòng đã dừng chơi.",
 "join_ended_replaced": "Trò chơi này đã được mở ở tab khác hoặc thiết bị khác, nên đã dừng ở đây.",

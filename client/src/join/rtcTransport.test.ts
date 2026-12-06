@@ -855,6 +855,32 @@ describe("Play Rooms knocks over the hub", () => {
     expect(endText(tr, stages[stages.length - 1], "Sam")).toBe("That room code didn't work.");
   });
 
+  it("passes the session's own refusals through, each with its own words", async () => {
+    const tr = ((_k: string, _v: unknown, f: string) => f) as unknown as Parameters<typeof endText>[0];
+    const want: Record<string, string> = {
+      busy: "Too many people are asking to join this room right now. Try again in a moment.",
+      slow_down: "Too many wrong room codes. Wait a minute, then try again.",
+      unreachable: "Sam's computer couldn't reach their PS5. Try again in a moment.",
+      old_helper: "Sam's PS5 needs an updated helper for Play Rooms.",
+      expired: "Your place in the game was lost. Ask Sam to let you in again.",
+      already_asking: "You're already asking Sam from this device. Wait for their answer.",
+    };
+    for (const [why, text] of Object.entries(want)) {
+      FakeHub.all = [];
+      stages = [];
+      knocker(null, null);
+      await vi.advanceTimersByTimeAsync(0);
+      const hub = FakeHub.all[0];
+      hub.open();
+      hub.say({ t: "joined", gid: "G1" });
+      await vi.advanceTimersByTimeAsync(0);
+      hub.say({ t: "signal", from: "host", data: { knock: "no", why } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stages[stages.length - 1]).toEqual({ kind: "refused", why });
+      expect(endText(tr, stages[stages.length - 1], "Sam")).toBe(text);
+    }
+  });
+
   it("answers a challenge with the secret sealed to the room key", async () => {
     const subtle = globalThis.crypto.subtle;
     const room = (await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;

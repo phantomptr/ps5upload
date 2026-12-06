@@ -8769,6 +8769,8 @@ helper_copies_failed_body: "古いヘルパーのままです: {list}。PS5 は�
 "join_refused_unreachable": "{host}さんのコンピューターがPS5に接続できませんでした。少ししてからもう一度お試しください。",
 "join_refused_address": "このリンクのアドレスはホームネットワークの外にあるため、アプリは使用しません。{host} にコンピューターの IP アドレスのリンクを頼んでください。",
 "join_refused_slow_down": "間違ったルームコードが多すぎます。1分待ってからもう一度お試しください。",
+"join_refused_busy": "今このルームへの参加リクエストが多すぎます。少し待ってからもう一度お試しください。",
+"join_refused_already_asking": "このデバイスからすでに{host}に参加をリクエストしています。返事を待ってください。",
 "join_ended_kicked": "{host}さんにゲームから外されました。",
 "join_ended_host_stopped": "ホストがプレイをやめました。",
 "join_ended_replaced": "このゲームが別のタブまたは別のデバイスで開かれたため、ここでは終了しました。",

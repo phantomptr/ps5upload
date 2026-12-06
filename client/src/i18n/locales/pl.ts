@@ -8987,6 +8987,8 @@ helper_copies_failed_body: "Nadal stary pomocnik: {list}. PS5 uruchamia go ponow
 "join_refused_unreachable": "Komputer {host} nie mógł połączyć się z PS5. Spróbuj ponownie za chwilę.",
 "join_refused_address": "Adres tego linku jest poza Twoją siecią domową, więc aplikacja go nie użyje. Poproś {host} o link z adresem IP komputera.",
 "join_refused_slow_down": "Zbyt wiele błędnych kodów pokoju. Odczekaj minutę i spróbuj ponownie.",
+"join_refused_busy": "Teraz zbyt wiele osób prosi o dołączenie do tego pokoju. Spróbuj ponownie za chwilę.",
+"join_refused_already_asking": "Już prosisz {host} z tego urządzenia. Poczekaj na odpowiedź.",
 "join_ended_kicked": "{host} usunął cię z gry.",
 "join_ended_host_stopped": "Gospodarz przestał grać.",
 "join_ended_replaced": "Tę grę otwarto w innej karcie lub na innym urządzeniu, więc tu się zatrzymała.",

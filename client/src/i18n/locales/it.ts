@@ -8704,6 +8704,8 @@ helper_copies_failed_body: "Ancora il vecchio helper: {list}. La PS5 lo riavvia 
 "join_refused_unreachable": "Il computer di {host} non è riuscito a raggiungere la PS5. Riprova tra poco.",
 "join_refused_address": "L'indirizzo di questo link è fuori dalla tua rete domestica, quindi l'app non lo userà. Chiedi a {host} un link con l'indirizzo IP del suo computer.",
 "join_refused_slow_down": "Troppi codici stanza errati. Aspetta un minuto e riprova.",
+"join_refused_busy": "Troppe persone stanno chiedendo di entrare in questa stanza adesso. Riprova tra un momento.",
+"join_refused_already_asking": "Stai già chiedendo a {host} da questo dispositivo. Aspetta la risposta.",
 "join_ended_kicked": "{host} ti ha tolto dalla partita.",
 "join_ended_host_stopped": "L'host ha smesso di giocare.",
 "join_ended_replaced": "Questa partita è stata aperta in un'altra scheda o su un altro dispositivo, quindi qui si è fermata.",

@@ -9163,6 +9163,8 @@ helper_copies_failed_body: "Still the old helper: {list}. The PS5 starts it agai
 "join_refused_unreachable": "{host}'s computer couldn't reach their PS5. Try again in a moment.",
 "join_refused_address": "This link's address is outside your home network, so the app will not use it. Ask {host} for a link with their computer's IP address.",
 "join_refused_slow_down": "Too many wrong room codes. Wait a minute, then try again.",
+"join_refused_busy": "Too many people are asking to join this room right now. Try again in a moment.",
+"join_refused_already_asking": "You're already asking {host} from this device. Wait for their answer.",
 "join_ended_kicked": "{host} took you out of the game.",
 "join_ended_host_stopped": "The host stopped playing.",
 "join_ended_replaced": "This game was opened in another tab or on another device, so it stopped here.",

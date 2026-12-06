@@ -8758,6 +8758,8 @@ helper_copies_failed_body: "Weiterhin der alte Helfer: {list}. Die PS5 startet i
 "join_refused_unreachable": "Der Computer von {host} hat die PS5 nicht erreicht. Versuch es gleich noch einmal.",
 "join_refused_address": "Die Adresse dieses Links liegt außerhalb deines Heimnetzes, daher verwendet die App sie nicht. Bitte {host} um einen Link mit der IP-Adresse des Computers.",
 "join_refused_slow_down": "Zu viele falsche Raumcodes. Warte eine Minute und versuch es dann noch einmal.",
+"join_refused_busy": "Gerade wollen zu viele Leute diesem Raum beitreten. Versuch es gleich noch einmal.",
+"join_refused_already_asking": "Du fragst {host} von diesem Gerät aus schon. Warte auf die Antwort.",
 "join_ended_kicked": "{host} hat dich aus dem Spiel genommen.",
 "join_ended_host_stopped": "Der Gastgeber hat aufgehört zu spielen.",
 "join_ended_replaced": "Dieses Spiel wurde in einem anderen Tab oder auf einem anderen Gerät geöffnet, daher wurde es hier beendet.",

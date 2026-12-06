@@ -126,6 +126,10 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
         return tr("join_refused_unreachable", { host }, `${host}'s computer couldn't reach their PS5. Try again in a moment.`);
       case "slow_down":
         return tr("join_refused_slow_down", undefined, "Too many wrong room codes. Wait a minute, then try again.");
+      case "busy":
+        return tr("join_refused_busy", undefined, "Too many people are asking to join this room right now. Try again in a moment.");
+      case "already_asking":
+        return tr("join_refused_already_asking", { host }, `You're already asking ${host} from this device. Wait for their answer.`);
       case "code":
         return tr("room_no_code", undefined, "That room code didn't work.");
       case "address":

@@ -20,9 +20,51 @@
 import type { Via } from "./room";
 import { ROOM_CAPS, ROOM_PROTO } from "./rooms";
 
-export type KnockNo = "no" | "full" | "locked" | "password" | "locked_out" | "host_away" | "not_listed" | "old" | "name_taken" | "closed" | "not_playing" | "no_viewers" | "code";
+export type KnockNo =
+  | "no"
+  | "full"
+  | "locked"
+  | "password"
+  | "locked_out"
+  | "host_away"
+  | "not_listed"
+  | "old"
+  | "name_taken"
+  | "closed"
+  | "not_playing"
+  | "no_viewers"
+  | "code"
+  /** The guest session's own refusals, passed on by the host's knock (join.rs): too many knocks
+   *  at once, too many wrong codes, the PS5 not reached, an old helper, a lost place, and this
+   *  device already asking. Said as they are, not as a plain "no". */
+  | "busy"
+  | "slow_down"
+  | "unreachable"
+  | "old_helper"
+  | "expired"
+  | "already_asking";
 
-const NOS: readonly KnockNo[] = ["no", "full", "locked", "password", "locked_out", "host_away", "not_listed", "old", "name_taken", "closed", "not_playing", "no_viewers", "code"];
+const NOS: readonly KnockNo[] = [
+  "no",
+  "full",
+  "locked",
+  "password",
+  "locked_out",
+  "host_away",
+  "not_listed",
+  "old",
+  "name_taken",
+  "closed",
+  "not_playing",
+  "no_viewers",
+  "code",
+  "busy",
+  "slow_down",
+  "unreachable",
+  "old_helper",
+  "expired",
+  "already_asking",
+];
 
 /** The host's answers to a knock. */
 export type KnockReply =

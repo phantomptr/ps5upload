@@ -8757,6 +8757,8 @@ helper_copies_failed_body: "Hâlâ eski yardımcı: {list}. PS5 her yeniden baş
 "join_refused_unreachable": "{host} adlı kişinin bilgisayarı PS5'e ulaşamadı. Biraz sonra tekrar dene.",
 "join_refused_address": "Bu bağlantının adresi ev ağınızın dışında olduğundan uygulama bunu kullanmaz. {host} kullanıcısından bilgisayarının IP adresini içeren bir bağlantı isteyin.",
 "join_refused_slow_down": "Çok fazla yanlış oda kodu. Bir dakika bekle, sonra tekrar dene.",
+"join_refused_busy": "Şu anda bu odaya katılmak isteyen çok fazla kişi var. Birazdan tekrar dene.",
+"join_refused_already_asking": "Bu cihazdan {host} kişisine zaten istek gönderdin. Yanıtını bekle.",
 "join_ended_kicked": "{host} seni oyundan çıkardı.",
 "join_ended_host_stopped": "Ev sahibi oynamayı bıraktı.",
 "join_ended_replaced": "Bu oyun başka bir sekmede veya cihazda açıldı, bu yüzden burada durdu.",

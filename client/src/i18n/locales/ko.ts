@@ -8767,6 +8767,8 @@ helper_copies_failed_body: "여전히 이전 헬퍼입니다: {list}. PS5는 재
 "join_refused_unreachable": "{host} 님의 컴퓨터가 PS5에 연결하지 못했어요. 잠시 후 다시 시도하세요.",
 "join_refused_address": "이 링크의 주소는 홈 네트워크 밖에 있어 앱에서 사용하지 않습니다. {host}에게 컴퓨터의 IP 주소가 있는 링크를 요청하세요.",
 "join_refused_slow_down": "잘못된 룸 코드를 너무 많이 입력했어요. 1분 후에 다시 시도하세요.",
+"join_refused_busy": "지금 이 방에 참가를 요청하는 사람이 너무 많아요. 잠시 후 다시 시도하세요.",
+"join_refused_already_asking": "이 기기에서 이미 {host}님에게 요청했어요. 답을 기다려 주세요.",
 "join_ended_kicked": "{host} 님이 나를 게임에서 내보냈어요.",
 "join_ended_host_stopped": "호스트가 플레이를 멈췄어요.",
 "join_ended_replaced": "이 게임이 다른 탭이나 다른 기기에서 열려서 여기서는 멈췄습니다.",

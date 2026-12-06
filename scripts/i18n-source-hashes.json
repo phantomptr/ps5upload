@@ -5653,6 +5653,8 @@
   "join_reconnecting": "27b80374 wGwEe9z0kLAg6kibdlNB32GEmGTBAvSSB4tgzDILAgDPlqc5MiTbE6kOKjMu",
   "join_reconnecting_left": "57ee96bd D4gwzkt9EzcTY1Efl4cYscWM1M9RndVEdPcmSyq6c2FDB5VX2tx4fYFoS1-9",
   "join_refused_address": "f1536c9e 4fgAFsrxA-Yr3DkW-Ug-k1deGogF6cs1Q_jq50miQucnagxf9S1SI8y8kCIA",
+  "join_refused_already_asking": "5cbbc851 y3dVfMqQIX5MfsZYpeCM5mcWnRKX5KIiqcft0BoLoanSdpnkYOlg6V5tMj0V",
+  "join_refused_busy": "68c97ed7 vobqWiI6jceUTy08V5BQMzfPQTHrcTbpb0CNocfnfGvr1u9Il6pdkG3tfyZX",
   "join_refused_closed": "ddef42ee OzS9c1xBpLbkQ34McV8cuSdxmEwXvkaAITiUwsXevTIDigbd_YkpVZdlGs1k",
   "join_refused_denied": "6220d018 eYS_guCDYZ_qs-vql20oRKXPaunfFvg-esV3HewFENPYBPvdGLlThLX9sd6m",
   "join_refused_expired": "94e92e46 xbP_hE4amvLb5Ysh1doJhAYPz6yGnBa050nz9-qH4jp5bLAWa2AoB1N2-Cec",
