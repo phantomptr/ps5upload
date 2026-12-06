@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.10
 
 - **Faster, steadier installs straight from a network share (#1017).** Since 13.1.0 an install from a share read the package one piece at a time, so it was slower and more uneven than copying. With **Faster copy from network shares** on (the default), it now keeps several reads going at once and reads further ahead, as copies do. The helper's log says how fast each install read and how long the PS5 waited. Send the helper again after updating. Not tested on a PS5 yet.
 - **A game's details fit a phone on the Minion page (#1017).** The details and the buttons sat side by side and the title ID broke across two lines; on a phone the buttons now go under the details and words stay whole.
