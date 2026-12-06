@@ -38,6 +38,10 @@ describe("Files: Install selected", () => {
     expect(html).toContain("Reading the packages…");
   });
 
+  it("keeps Install off until the packages are read, so an update can't go before its game", () => {
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="bulk-install-confirm"/);
+  });
+
   it("shows what cannot be installed and why", () => {
     expect(html).toContain("Not installable, skipped (2)");
     expect(html).toMatch(/data-bulk-skip="readme.txt".*Not a package/);

@@ -43,7 +43,7 @@ const REASON_KEY: Record<SkipReason, [string, string]> = {
 export function BulkInstallDialog({
   host,
   dir,
-  plan,
+  plan: planIn,
   onCancel,
   onConfirm,
 }: {
@@ -55,6 +55,9 @@ export function BulkInstallDialog({
   onConfirm: (ordered: BulkPkg[]) => void;
 }) {
   const tr = useTr();
+  // Taken once, when the dialog opens: a re-render of the screen around it must not restart
+  // the reading.
+  const [plan] = useState(planIn);
   const [order, setOrder] = useState<BulkPkg[]>(plan.pkgs);
   const [reads, setReads] = useState<Map<string, Read>>(new Map());
   const [reading, setReading] = useState(plan.pkgs.length > 0);
@@ -111,7 +114,7 @@ export function BulkInstallDialog({
           <Button
             variant="primary"
             leftIcon={<PackagePlus size={14} />}
-            disabled={n === 0}
+            disabled={n === 0 || reading}
             onClick={() => onConfirm(order)}
             data-testid="bulk-install-confirm"
           >

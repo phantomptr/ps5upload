@@ -48,18 +48,21 @@ const REASON_KEY: Record<SkipReason, string> = {
  */
 export function BulkInstallDialog({
   dir,
-  plan,
+  plan: planIn,
   readInfo = true,
   onInstall,
   onCancel,
 }: {
   dir: string;
+  /** Read once, when the dialog opens: the screen around it re-renders (and rebuilds the plan)
+   *  on every jobs poll, which must not restart the reading. */
   plan: BulkPlan;
   /** Read each package's info for the order (not on a network share: it is not read there). */
   readInfo?: boolean;
   onInstall: (ordered: BulkPkg[]) => void;
   onCancel: () => void;
 }) {
+  const [plan] = useState(planIn);
   const [order, setOrder] = useState<BulkPkg[]>(plan.pkgs);
   const [kinds, setKinds] = useState<Map<string, PkgKind>>(new Map());
   const [reading, setReading] = useState(readInfo && plan.pkgs.length > 0);
@@ -155,7 +158,7 @@ export function BulkInstallDialog({
           className="cw-focusable cw-button is-primary"
           data-action="bi-go"
           data-nav-default
-          disabled={n === 0}
+          disabled={n === 0 || reading}
           onClick={() => onInstall(order)}
         >
           <span>{t("cw_files_install_sel_go", { n })}</span>

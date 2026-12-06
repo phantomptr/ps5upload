@@ -47,4 +47,17 @@ describe("Minion Files: Install selected (#1121)", () => {
     expect(html).toContain(t("cw_files_install_sel_total", { size: "20 B" }));
     expect(html).toContain(t("cw_files_install_sel_go", { n: 2 }));
   });
+
+  it("keeps Install off while the packages are read, and on when nothing needs reading", () => {
+    const plan = planBulkInstall(["b.pkg", "a.pkg"], entries, isPkg);
+    const go = /<button[^>]*data-action="bi-go"[^>]*>/;
+    const reading = renderToStaticMarkup(
+      <BulkInstallDialog dir="/data/pkg" plan={plan} onInstall={() => {}} onCancel={() => {}} />,
+    );
+    expect(reading.match(go)?.[0]).toContain('disabled=""');
+    const share = renderToStaticMarkup(
+      <BulkInstallDialog dir="/data/pkg" plan={plan} readInfo={false} onInstall={() => {}} onCancel={() => {}} />,
+    );
+    expect(share.match(go)?.[0]).not.toContain("disabled");
+  });
 });
