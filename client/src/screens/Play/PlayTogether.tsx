@@ -475,6 +475,7 @@ export function PlayTogetherPanel({
   // Why opening failed (`old_helper` shows the update callout; others are named in the text).
   const [why, setWhy] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   // A new link the engine would not make (shown, never swallowed: #657).
   const [linkFailed, setLinkFailed] = useState(false);
@@ -606,6 +607,13 @@ export function PlayTogetherPanel({
       await navigator.share({ title: tr("pt_button", undefined, "Play Room"), text: tr("pt_share_text", undefined, "Join my game on my PS5"), url: link });
     } catch {
       // Closed without sharing.
+    }
+  };
+  const copyCode = async () => {
+    const code = invite?.code;
+    if (code && (await writeClipboard(formatCode(code)))) {
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 1500);
     }
   };
   const copy = async () => {
@@ -747,14 +755,23 @@ export function PlayTogetherPanel({
                 )}
                 {invite?.code && (
                   <div className="space-y-0.5">
-                    <p className="flex items-baseline gap-2 text-xs text-[var(--color-muted)]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]">
                       {tr("pt_code_label", undefined, "Short code")}
                       <span className="font-mono text-lg font-semibold tracking-wider text-[var(--color-text)]" data-testid="pt-code">
                         {formatCode(invite.code)}
                       </span>
-                    </p>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        leftIcon={codeCopied ? <Check size={14} /> : <Copy size={14} />}
+                        onClick={() => void copyCode()}
+                        data-testid="pt-copy-code"
+                      >
+                        {codeCopied ? tr("pt_copied", undefined, "Copied") : tr("pt_copy_code", undefined, "Copy code")}
+                      </Button>
+                    </div>
                     <p className="text-xs text-[var(--color-muted)]">
-                      {tr("pt_code_hint", undefined, "A friend on the same network can type it in Play › Join a friend.")}
+                      {tr("pt_code_hint_any", undefined, "A friend can type it in Play › Play Room › Join with a code/link, from any network.")}
                     </p>
                   </div>
                 )}

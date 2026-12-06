@@ -126,6 +126,8 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
         return tr("join_refused_unreachable", { host }, `${host}'s computer couldn't reach their PS5. Try again in a moment.`);
       case "slow_down":
         return tr("join_refused_slow_down", undefined, "Too many wrong codes. Wait a minute, then try again.");
+      case "code":
+        return tr("room_no_code", undefined, "That code didn't work.");
       case "address":
         return tr(
           "join_refused_address",

@@ -38,6 +38,8 @@ export type RefuseWhy =
   | "name_taken"
   /** Asked to watch a room that takes no viewers (13.0.8). */
   | "no_viewers"
+  /** A room found by its code: the code is wrong or old (ROOM_CODES.md). */
+  | "code"
   | "refused";
 
 /** How a joined guest's game ended, from the engine (`{"bye": …}`). */
@@ -360,6 +362,7 @@ const REFUSE: ReadonlySet<string> = new Set([
   "old",
   "name_taken",
   "no_viewers",
+  "code",
 ]);
 const BYE: Readonly<Record<string, ByeWhy>> = {
   kicked: "kicked",
@@ -705,6 +708,8 @@ export interface RoomJoin {
   tag?: string;
   /** Ask to watch, not to play (a room that takes viewers). */
   watch?: boolean;
+  /** The room's code, when it was found by it (lib/room/roomCode): sealed in the knock. */
+  code?: string;
 }
 
 /** The link pasted into the app (or scanned), or null when it is not one. */
@@ -745,7 +750,7 @@ export function parseJoinLink(text: string): JoinLink | null {
       invite: null,
       name: room.host,
       code: null,
-      room: { lobby: room.lobby, hub: room.hub, via: room.via, pk: null, password: null, tag: room.tag, ...(room.watch === "go" ? { watch: true } : {}) },
+      room: { lobby: room.lobby, hub: room.hub, via: room.via, pk: null, password: null, tag: room.tag, ...(room.watch === "go" ? { watch: true } : {}), ...(room.code ? { code: room.code } : {}) },
     };
   }
   const hash = new URLSearchParams(u.hash.replace(/^#/, ""));

@@ -508,7 +508,9 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
         case "ok":
           this.knocking = false;
           this.knockToken = r.token;
-          log("knock: let in");
+          // The host's own ways (lan, ts) are not used yet: the join stays on WebRTC (ICE keeps it
+          // on a shared network all the same).
+          log(`knock: let in${r.lan || r.ts ? ` (host ways:${r.lan ? " lan" : ""}${r.ts ? " ts" : ""})` : ""}`);
           void this.sendOffer();
           return;
         case "no":

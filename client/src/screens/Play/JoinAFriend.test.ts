@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cameraRefused, okToJoin } from "./JoinAFriend";
+import { cameraRefused, okToJoin, resolveCode } from "./JoinAFriend";
+import type { FindAnswer } from "../../lib/room/roomCode";
 import { useRemotePlayStore } from "../../state/remotePlay";
 import { useNotificationsStore } from "../../state/notifications";
 import type { JoinLink } from "../../lib/joinProtocol";
@@ -53,5 +54,43 @@ describe("cameraRefused", () => {
     expect(cameraRefused(new Error("boom"))).toBe(false);
     expect(cameraRefused(null)).toBe(false);
     expect(cameraRefused(undefined)).toBe(false);
+  });
+});
+
+describe("a typed code (resolveCode)", () => {
+  const hub = { base: "https://hub.example", viaEngine: false };
+  const near = [{ device: {} as never, join: { ws: "ws://192.168.1.20:19113/api/join/ws", host_name: "Sam", code: "K7P2Q9" } as never }];
+  const answer = (a: FindAnswer) => vi.fn(async () => a);
+
+  it("takes a host playing nearby first, without asking the hub", async () => {
+    const find = answer({ kind: "none" });
+    const r = await resolveCode("k7p-2q9", near, hub, "hub.example", find);
+    expect(r).toMatchObject({ link: { origin: "http://192.168.1.20:19113", code: "K7P2Q9" }, pw: false });
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it("joins the room the hub finds, with the code for the knock", async () => {
+    const find = answer({
+      kind: "found",
+      room: { lobby: "AbCdEfGhIjKlMnOpQr", pk: "PK", pw: true, listed: false, locked: false, inRoom: 1, size: 4, proto: 2, game: null, viewersIn: 0, viewersMax: 0, lid: null },
+    });
+    const r = await resolveCode("ABC-DEF", [], hub, "hub.example", find);
+    expect(find).toHaveBeenCalledWith(hub, "ABCDEF");
+    expect(r).toEqual({
+      link: { origin: "", invite: null, name: null, room: { lobby: "AbCdEfGhIjKlMnOpQr", hub: "hub.example", via: "rooms", pk: "PK", password: null, code: "ABCDEF" } },
+      pw: true,
+    });
+  });
+
+  it("says why not: no room, too many tries, or today's words for an older hub or none", async () => {
+    expect(await resolveCode("ABCDEF", [], hub, "h", answer({ kind: "none" }))).toEqual({ miss: "none" });
+    expect(await resolveCode("ABCDEF", [], hub, "h", answer({ kind: "busy", retryS: 60 }))).toEqual({ miss: "busy" });
+    expect(await resolveCode("ABCDEF", [], hub, "h", answer({ kind: "old_hub" }))).toEqual({ miss: "code" });
+    expect(await resolveCode("ABCDEF", [], hub, "h", answer({ kind: "unreachable" }))).toEqual({ miss: "code" });
+    // No hub known yet, or not a code the hub could have (an old-style code with a 0): not asked.
+    const find = answer({ kind: "none" });
+    expect(await resolveCode("ABCDEF", [], null, "h", find)).toEqual({ miss: "code" });
+    expect(await resolveCode("ABCDE0", [], hub, "h", find)).toEqual({ miss: "code" });
+    expect(find).not.toHaveBeenCalled();
   });
 });

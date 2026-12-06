@@ -165,6 +165,7 @@ export function JoinFlow({
               pk,
               dropPass,
               ...role,
+              code: room.code ?? null,
             }),
           },
         )
