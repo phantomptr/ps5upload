@@ -83,3 +83,9 @@ test("the first bind mount this machine can write", () => {
   assert.deepEqual(writableMount(mounts, (p) => p.includes("payloads")), { host: "/home/u/payloads/", engine: "/pkgs/payloads" });
   assert.equal(writableMount(mounts, () => false), null);
 });
+
+test("a Docker Desktop /host_mnt folder is the same folder on this Mac", () => {
+  const mounts = [{ Type: "bind", Source: "/host_mnt/Users/u/Downloads", Destination: "/pkgs/Downloads" }];
+  assert.deepEqual(writableMount(mounts, (p) => p === "/Users/u/Downloads"), { host: "/Users/u/Downloads", engine: "/pkgs/Downloads" });
+  assert.equal(writableMount([{ Type: "bind", Source: "/host_mntx/a", Destination: "/b" }], (p) => p === "x/a"), null);
+});

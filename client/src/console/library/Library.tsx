@@ -29,7 +29,6 @@ import {
   placesOf,
   platformOf,
   sourcesToScan,
-  type Format,
   type GameGroup,
   type Part,
   type Place,
@@ -69,6 +68,7 @@ import {
 import { loadLibView, saveLibView, type LibView } from "./view";
 import { careErrorText, loadBound, mountOf, unmountImage, type Bound, type SizeOf } from "./care";
 import { careActions, CheckDialog, DuplicatesBox, MountDialog, OrganizeSheet, TrashSheet } from "./CareViews";
+import { formatText } from "./formatText";
 import { archiveFolderName } from "../../lib/archiveName";
 
 export type { InstalledTitle } from "./store";
@@ -120,27 +120,6 @@ function BigCover({ icon, titleId }: { icon: string; titleId: string }) {
     };
   }, [icon, titleId]);
   return <span className="cw-libview-cover" aria-hidden>{url ? <img src={url} alt="" /> : <Gamepad2 />}</span>;
-}
-
-export function formatText(f: Format): string {
-  switch (f) {
-    case "folder":
-      return t("cw_lib_kind_folder");
-    case "pkg":
-      return t("cw_lib_fmt_pkg");
-    case "fpkg":
-      return t("cw_lib_fake");
-    case "exfat":
-      return t("cw_lib_fmt_exfat");
-    case "ffpkg":
-      return t("cw_lib_fmt_ffpkg");
-    case "ffpfs":
-      return t("cw_lib_fmt_ffpfs");
-    case "archive":
-      return t("cw_lib_fmt_archive");
-    default:
-      return t("cw_lib_kind_image");
-  }
 }
 
 export function roleText(r: Role): string {

@@ -108,7 +108,11 @@ export function containerPath(mounts, hostPath) {
 export function writableMount(mounts, canWrite) {
   for (const m of mounts) {
     if (m.Type !== "bind") continue;
-    if (canWrite(m.Source)) return { host: m.Source, engine: m.Destination };
+    // Docker Desktop on a Mac can report a shared folder as /host_mnt/Users/...: the same folder
+    // as /Users/... on this machine.
+    for (const host of [m.Source, m.Source.replace(/^\/host_mnt(?=\/)/, "")]) {
+      if (canWrite(host)) return { host, engine: m.Destination };
+    }
   }
   return null;
 }

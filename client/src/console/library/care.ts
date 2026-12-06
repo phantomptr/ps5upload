@@ -3,16 +3,16 @@
  * final delete, Check the copy and Mount. The helper does every step under a lease
  * (payload/include/webui_care.h); this is what the page decides and how it asks.
  *
- * Which copies are extra is the app's own rule (lib/collectionView extraCopies): per content id, the
- * largest full copy stays; updates and DLC never count; a copy whose content id is not known joins
- * the largest group. A copy the console is using (a game registered from it, an image that is
+ * Which copies are duplicates is the app's own rule (lib/extraCopies): per release, every full copy
+ * past one; updates and DLC never count; a copy whose content id is not known joins the largest
+ * group. Which copy stays is the user's pick, unless the copies are the same bytes (#1096). A copy the console is using (a game registered from it, an image that is
  * mounted) is never offered for removal.
  */
 import type { CollectionLocation } from "../../api/collection";
-import { extraCopies } from "../../lib/extraCopies";
+import { duplicateSets, extraCopies, identicalCopies } from "../../lib/extraCopies";
 import { ApiError, call } from "../api";
 import { t } from "../strings";
-import { asLocation, type GameGroup } from "./group";
+import { asLocation, type GameGroup, type Part } from "./group";
 import { CONSOLE_SOURCE, type Entry } from "./model";
 
 /** Why a copy is not offered for removal. */
@@ -60,7 +60,7 @@ export async function loadBound(callFn: typeof call = call): Promise<Bound | nul
 export type SizeOf = (e: Entry) => number | null;
 
 export interface Duplicates {
-  /** Copies kept (one per content id). */
+  /** Copies kept when the first of each set stays (one per release). */
   keep: Entry[];
   /** The other full copies, largest first. */
   extra: Entry[];
@@ -68,28 +68,47 @@ export interface Duplicates {
   bytes: number;
   /** A copy's size is not known yet (a folder still being counted): which is largest cannot be said. */
   sizing: boolean;
+  /** Each release with more than one full copy, largest first: the user picks one of each to keep. */
+  sets: Part[][];
+  /** Every set is the same bytes (#1096): one can be kept without asking which. Without a hash of
+   *  each copy this is never true, so the page asks. */
+  identical: boolean;
 }
 
 /** The game's full copies (no update, no DLC, no archive) as the app's rule sees them. */
-export function duplicatesOf(g: Pick<GameGroup, "parts">, sizeOf: SizeOf): Duplicates {
+export function duplicatesOf(g: Pick<GameGroup, "parts">, sizeOf: SizeOf, hashOf?: (e: Entry) => string | null): Duplicates {
   // an update or DLC by its type wherever it is kept (a backport folder of an update is an update)
   const parts = g.parts.filter((p) => p.entry.type !== "patch" && p.entry.type !== "dlc" && p.entry.kind !== "archive");
-  const byLoc = new Map<CollectionLocation, Entry>();
+  const byLoc = new Map<CollectionLocation, Part>();
   let sizing = false;
   const locs = parts.map((p) => {
     const size = sizeOf(p.entry);
     if (size == null) sizing = true;
     // with its version: a whole package at another version is another release, never an extra copy
     const loc = asLocation(p.entry, size ?? 0);
-    byLoc.set(loc, p.entry);
+    byLoc.set(loc, p);
     return loc;
   });
   const extraLocs = extraCopies({ locations: locs });
-  const extra = extraLocs.map((l) => byLoc.get(l)).filter((e): e is Entry => !!e);
+  const extra = extraLocs.map((l) => byLoc.get(l)?.entry).filter((e): e is Entry => !!e);
   const extraSet = new Set(extra);
   const keep = parts.map((p) => p.entry).filter((e) => !extraSet.has(e));
   const bytes = extraLocs.reduce((n, l) => n + l.size_bytes, 0);
-  return { keep, extra, bytes, sizing };
+  const setLocs = duplicateSets({ locations: locs });
+  const sets = setLocs.map((ls) => ls.map((l) => byLoc.get(l)).filter((p): p is Part => !!p));
+  const hashOfLoc = (l: CollectionLocation) => {
+    const p = byLoc.get(l);
+    return p && hashOf ? hashOf(p.entry) : null;
+  };
+  const identical = !sizing && setLocs.length > 0 && setLocs.every((ls) => identicalCopies(ls, hashOfLoc));
+  return { keep, extra, bytes, sizing, sets, identical };
+}
+
+/** The user's pick of one copy per set: the picked ones stay, every other copy of the sets goes. */
+export function keepChoice(sets: Part[][], picked: Entry[]): { keep: Entry[]; extra: Entry[] } {
+  const chosen = new Set(picked);
+  const all = sets.flat().map((p) => p.entry);
+  return { keep: all.filter((e) => chosen.has(e)), extra: all.filter((e) => !chosen.has(e)) };
 }
 
 /** One line of the removal confirmation. */

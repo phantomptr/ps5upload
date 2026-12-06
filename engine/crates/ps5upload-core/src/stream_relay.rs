@@ -215,6 +215,13 @@ pub struct Status {
     pub range_asked: u64,
     pub range_given_back: u64,
     pub range_ended_early: u64,
+    /// Chunks that crossed the adapter more than once (#986; 0 from a helper up to 13.1.8): how
+    /// many, their bytes, and why the earlier copy left the cache (thrown away unread, or read and
+    /// then wanted again).
+    pub refetched: u64,
+    pub refetched_bytes: u64,
+    pub refetched_unread: u64,
+    pub refetched_read: u64,
 }
 
 /// `relay_status` / `relay_stop`'s answer. `None`: not a status (a refusal: no such relay).
@@ -284,6 +291,10 @@ pub fn parse_status(v: &Value) -> Option<Status> {
         range_asked: n(&ra, "asked"),
         range_given_back: n(&ra, "given_back"),
         range_ended_early: n(&ra, "ended_early"),
+        refetched: n(&cache, "refetched"),
+        refetched_bytes: n(&cache, "refetched_bytes"),
+        refetched_unread: n(&cache, "refetched_unread"),
+        refetched_read: n(&cache, "refetched_read"),
     })
 }
 
@@ -472,7 +483,8 @@ mod tests {
             "lanes":{"live":2,"ever":3,"drops":1,"bytes":800,"mbps":241.5,"idle_ms":40,"pipelined":7},
             "fallback":{"active":false,"starts":1,"bytes":200,"mbps":98.0},
             "cache":{"mb":48,"slots":48,"readahead":16,"depth":7,"hits":10,"misses":2,"waits":2,
-                "prefetched":9,"evicted_unread":0,"retried":1},
+                "prefetched":9,"evicted_unread":0,"retried":1,"refetched":3,"refetched_bytes":3145728,
+                "refetched_unread":2,"refetched_read":1},
             "errors":{"timeouts":0,"truncated":1,"failed":0,"passthrough":0},
             "range_ahead":{"on":true,"budget":24,"depth":5,"asked":300,"given_back":16,"ended_early":1}});
         let s = parse_status(&v).unwrap();
@@ -490,6 +502,15 @@ mod tests {
         assert_eq!((s.lanes_live, s.lane_drops, s.fallback_starts), (2, 1, 1));
         assert_eq!((s.lane_idle_ms, s.lane_pipelined), (40, 7));
         assert_eq!((s.depth, s.hits, s.truncated), (7, 10, 1));
+        assert_eq!(
+            (
+                s.refetched,
+                s.refetched_bytes,
+                s.refetched_unread,
+                s.refetched_read
+            ),
+            (3, 3145728, 2, 1)
+        );
         assert!((s.lane_mbps - 241.5).abs() < 1e-9);
         assert!(parse_status(&json!({"ok":false,"error":"no_relay"})).is_none());
     }

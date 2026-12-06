@@ -370,7 +370,8 @@ impl Run {
             "install",
             "{}: USB relay {} ended ({why}) after {} s: the installer read {} MB ({} MB distinct of {} MB) in {} requests; \
              adapter lanes {} MB at {:.1} MB/s ({} connects, {} drops); console network {} MB at {:.1} MB/s ({} fallbacks); \
-             cache {} MB: {} hits, {} misses, {} prefetched, {} evicted unread, {} retried; {} timeouts, {} truncated; \
+             cache {} MB: {} hits, {} misses, {} prefetched, {} evicted unread, {} retried; \
+             fetched again {} MB ({} chunks: {} thrown away unread, {} read before); {} timeouts, {} truncated; \
              installer: {} sequential / {} jumps, at most {} connections, waited {} ms for chunks; lanes waited {} ms for work, \
              {} requests sent ahead of an answer; range-ahead {}: {} chunks asked, {} given back, {} requests ended early",
             self.0.tag,
@@ -393,6 +394,10 @@ impl Run {
             s.prefetched,
             s.evicted_unread,
             s.retried,
+            s.refetched_bytes / 1_000_000,
+            s.refetched,
+            s.refetched_unread,
+            s.refetched_read,
             s.timeouts,
             s.truncated,
             s.installer_sequential,
