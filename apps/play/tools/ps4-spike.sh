@@ -58,6 +58,9 @@ if [[ $stage == pkg ]]; then
     exit 0
 fi
 
+# The app's own version, as the PS5 build: the rooms hub refuses a Play that does not say one.
+play_version=$(tr -d '[:space:]' < "$root/../../VERSION")
+
 # ---- compile ----------------------------------------------------------------------------------
 cc=${PS4_CC:-clang-18}
 cxx=${PS4_CXX:-clang++-18}
@@ -71,7 +74,7 @@ cxx_inc=(-isystem "$tc/include/c++/v1")
 # The PS5 build's flags, less -mavx2 -mfma (Jaguar has AVX and F16C only) and -Werror (warnings
 # are counted instead).
 common=(-O2 -Wall -Wextra -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti
-        -fno-threadsafe-statics -fno-math-errno -DPLAY_PS4 '-DPLAY_VERSION="ps4-test-0.1"')
+        -fno-threadsafe-statics -fno-math-errno -DPLAY_PS4 "-DPLAY_VERSION=\"$play_version\"")
 
 results="$out/results.txt"
 : >"$results"
