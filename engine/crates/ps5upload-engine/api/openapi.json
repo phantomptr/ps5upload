@@ -19578,7 +19578,6 @@
         "description": "Who can see the room (asking paths are separate and never widened silently).",
         "enum": [
           "private",
-          "friends",
           "public"
         ],
         "type": "string"
