@@ -920,11 +920,13 @@ fn start_knock(
     sig: &mpsc::UnboundedSender<(String, Value)>,
 ) {
     let r = &st.req;
-    let via = r
-        .get("via")
-        .and_then(Value::as_str)
-        .unwrap_or("rooms")
-        .to_string();
+    // `"via": "code"` (the apps' word for a knock on a room found by its code, 13.1.10) is a
+    // knock from the list as far as the room's rules go; the code itself is what opens the way.
+    let via = match r.get("via").and_then(Value::as_str).unwrap_or("rooms") {
+        "code" => "rooms",
+        v => v,
+    }
+    .to_string();
     let mut hello = json!({
         "name": r.get("name").and_then(Value::as_str).unwrap_or(""),
         "device": r.get("device").cloned().unwrap_or(Value::Null),

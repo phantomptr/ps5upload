@@ -97,7 +97,8 @@ async fn room_settings_stay_for_the_next_room() {
         (
             &"Couch chaos".into(),
             &"Alex".into(),
-            &"friends".into(),
+            // Friends is Private now (13.1.10), as an older app still sends it.
+            &"private".into(),
             &3.into(),
             &true.into(),
             &false.into(),
@@ -114,7 +115,7 @@ async fn room_settings_stay_for_the_next_room() {
     let r = &s["room"];
     assert_eq!(r["name"], "Couch chaos", "{s}");
     assert_eq!((&r["player"], &r["player_custom"]), (&"Alex".into(), &true.into()));
-    assert_eq!((&r["visibility"], &r["size"], &r["password"]), (&"friends".into(), &3.into(), &true.into()));
+    assert_eq!((&r["visibility"], &r["size"], &r["password"]), (&"private".into(), &3.into(), &true.into()));
     assert_eq!(r["approval"]["friends"], false);
     assert_eq!(s["room_saved"]["name"], "Couch chaos");
     // Locked, closed and opened again: the lock was that room's; the rest stays.
@@ -1452,6 +1453,7 @@ async fn a_private_room_is_found_by_its_code_and_the_code_is_checked() {
     let knock = async |ws: &mut tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
+                       gid: &str,
                        via: &str,
                        code: Option<&str>,
                        pw: &str| {
@@ -1464,7 +1466,7 @@ async fn a_private_room_is_found_by_its_code_and_the_code_is_checked() {
         assert_eq!(c["data"]["knock"], "challenge", "{c}");
         let blob = crate::room_seal::seal_with_code(
             c["data"]["pk"].as_str().unwrap(),
-            &gid,
+            gid,
             c["data"]["c"].as_str().unwrap(),
             pw,
             code,
@@ -1477,22 +1479,22 @@ async fn a_private_room_is_found_by_its_code_and_the_code_is_checked() {
         read(ws).await
     };
     // A wrong code, and a code missing from the seal: `code`, with the tries left.
-    let a = knock(&mut ws, "rooms", Some("ZZZZZZ"), "couch42").await;
+    let a = knock(&mut ws, &gid, "code", Some("ZZZZZZ"), "couch42").await;
     assert_eq!(a["data"]["knock"], "no", "{a}");
     assert_eq!(a["data"]["why"], "code", "{a}");
     assert_eq!(a["data"]["tries_left"], jr::PW_TRIES - 1, "{a}");
-    let a = knock(&mut ws, "rooms", None, "couch42").await;
+    let a = knock(&mut ws, &gid, "rooms", None, "couch42").await;
     assert_eq!(a["data"]["why"], "code", "{a}");
     // The right code is not an invite: the password is still needed, missing or wrong.
-    let a = knock(&mut ws, "friends", Some(&code), "").await;
+    let a = knock(&mut ws, &gid, "code", Some(&code), "").await;
     assert_eq!(a["data"]["why"], "password", "{a}");
     // The right code (as typed, with a dash) and a wrong password: the password counts as ever.
     let typed = format!("{}-{}", &code[..3], &code[3..]).to_lowercase();
-    let a = knock(&mut ws, "rooms", Some(&typed), "wrong-pw").await;
+    let a = knock(&mut ws, &gid, "rooms", Some(&typed), "wrong-pw").await;
     assert_eq!(a["data"]["why"], "password", "{a}");
     // Right code and password, whatever way the knock says (Play says "friends"): the host is
     // asked ("Ask me": not let in by itself), and lets them in.
-    let w = knock(&mut ws, "friends", Some(&code), "couch42").await;
+    let w = knock(&mut ws, &gid, "friends", Some(&code), "couch42").await;
     assert_eq!(w["data"]["knock"], "wait", "{w}");
     let s = host_state(console).await;
     assert_eq!(s["pending"][0]["password_ok"], true, "{s}");
@@ -1517,6 +1519,32 @@ async fn a_private_room_is_found_by_its_code_and_the_code_is_checked() {
     assert_eq!(j["stage"], "joined", "{j}");
     assert_eq!(host_state(console).await["pending"], serde_json::json!([]));
     drop(direct);
+
+    // A Public room with no password: a code knock still gets its challenge (the code comes
+    // sealed), and the host decides. A guest on another connection.
+    let _ = jr::set_password(None);
+    set_room(console, serde_json::json!({"visibility": "public", "name": "Couch chaos"})).await;
+    let mut req2 =
+        tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+            hub_ws.as_str(),
+        )
+        .unwrap();
+    req2.headers_mut().insert("origin", SITE.parse().unwrap());
+    let (mut ws2, _) = tokio_tungstenite::connect_async(req2).await.unwrap();
+    ws2.send(send(serde_json::json!({"v": 1, "t": "join", "room": lobby})))
+        .await
+        .unwrap();
+    let j2 = read(&mut ws2).await;
+    assert_eq!(j2["t"], "joined", "{j2}");
+    let gid2 = j2["gid"].as_str().unwrap().to_string();
+    let a = knock(&mut ws2, &gid2, "code", Some("ZZZZZZ"), "").await;
+    assert_eq!((&a["data"]["knock"], &a["data"]["why"]), (&"no".into(), &"code".into()), "{a}");
+    let a = knock(&mut ws2, &gid2, "code", Some(&code), "").await;
+    assert_eq!(a["data"]["knock"], "wait", "{a}");
+    allow_next(console, false).await;
+    let no = read(&mut ws2).await;
+    assert_eq!((&no["data"]["knock"], &no["data"]["why"]), (&"no".into(), &"no".into()), "{no}");
+    drop(ws2);
 
     // New link: the hub finds the room by the new code at once, by the old one no more.
     let renewed = with_party(&host_key(console), |p| p.invite(true, Instant::now()))

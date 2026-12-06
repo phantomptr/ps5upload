@@ -117,12 +117,13 @@ pub(crate) const REGIONS: [&str; 12] = [
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Visibility {
-    /// Invites, Play again, Nearby. Shown nowhere (today's Play Together).
+    /// Invite links, the room's code, Play again. In the list only as a locked summary.
+    /// `"friends"` (13.0 to 13.1.9: a third visibility, now merged into this one) is read as
+    /// Private, from saved settings and older apps alike.
     #[default]
+    #[serde(alias = "friends")]
     Private,
-    /// As Private, plus people you've played with see "Alex's room is open".
-    Friends,
-    /// As Friends, plus a card in Rooms.
+    /// As Private, plus a card in Rooms (and people on the same network may ask).
     Public,
 }
 
@@ -130,7 +131,6 @@ impl Visibility {
     pub(crate) fn word(self) -> &'static str {
         match self {
             Visibility::Private => "private",
-            Visibility::Friends => "friends",
             Visibility::Public => "public",
         }
     }
@@ -1198,9 +1198,12 @@ pub(crate) fn gate(r: &RoomNow, a: &Asker) -> Gate {
     let path_open = a.code
         || match a.via {
             Via::Invite | Via::Again | Via::Group => true,
-            Via::Nearby => r.nearby,
-            Via::Friends => r.visibility != Visibility::Private,
-            Via::Rooms => r.visibility == Visibility::Public,
+            // "Show on this network" is for Public rooms only (owner, 13.1.10): a Private room
+            // takes nobody who only says they are near, whatever the setting.
+            Via::Nearby => r.nearby && r.visibility == Visibility::Public,
+            // "Friends" (Rooms › Friends) said by anyone proves nothing; friends come with
+            // their pass (Play again) or the code.
+            Via::Friends | Via::Rooms => r.visibility == Visibility::Public,
         };
     if !path_open {
         return Gate::Refuse(Refusal::NotListed);
@@ -1221,14 +1224,13 @@ pub(crate) fn gate(r: &RoomNow, a: &Asker) -> Gate {
         PwCheck::Wrong(left) => return Gate::Refuse(Refusal::Password(Some(left))),
         PwCheck::LockedOut(s) => return Gate::Refuse(Refusal::LockedOut(s)),
     };
-    let auto =
-        match a.via {
-            Via::Invite | Via::Group => false,
-            Via::Again | Via::Nearby | Via::Friends => {
-                (a.friend && r.approval.friends) || (a.household && r.approval.household)
-            }
-            Via::Rooms => false,
-        } || (pw_ok == Some(true) && r.password_set && r.approval.password && a.via != Via::Invite);
+    // A valid friend pass lets its holder in without asking on every way in (link, code, list,
+    // Play again) when the host keeps "People you've played with get in without asking" on.
+    let auto = (a.friend && r.approval.friends && a.via != Via::Group)
+        || (matches!(a.via, Via::Again | Via::Nearby | Via::Friends)
+            && a.household
+            && r.approval.household)
+        || (pw_ok == Some(true) && r.password_set && r.approval.password && a.via != Via::Invite);
     if auto {
         return Gate::LetIn;
     }
@@ -1584,8 +1586,8 @@ impl PreviewLimit {
 
 // ── The card on the hub ─────────────────────────────────────────────────────────────────────────
 
-/// The ad for the hub (design 9.1): `listed:false` for Friends (only the friends lookup answers
-/// it); None for Private.
+/// The ad for the hub (design 9.1): a Public room's card; None for Private (its summary is
+/// [`summary_ad`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ad(
     cfg: &RoomCfg,
@@ -1631,12 +1633,6 @@ pub(crate) fn ad(
     // 13.0 engine's card says it).
     if viewers_max > 0 {
         ad["viewers"] = json!([viewers_in.min(viewers_max), viewers_max]);
-    }
-    // A Friends room also shows in Rooms as a locked summary for everyone else (a lock, the game,
-    // the players, how long it has been open; never this card's other fields: the hub's job).
-    // A hub from before summaries ignores the key.
-    if cfg.visibility == Visibility::Friends {
-        ad["sum"] = json!(true);
     }
     Some(ad)
 }
@@ -1764,10 +1760,6 @@ mod tests {
             cover_art: false,
             ..public.clone()
         }));
-        assert!(!wants_art(&RoomCfg {
-            visibility: Visibility::Friends,
-            ..RoomCfg::default()
-        }));
         assert!(!wants_art(&RoomCfg::default()));
         // A card never has the field by itself (an engine without a cover sends none)…
         let plain = ad(
@@ -1876,16 +1868,18 @@ mod tests {
     #[test]
     fn paths_by_visibility() {
         use Visibility::*;
+        // Private, Public. "Show on this network" only for a Public room (13.1.10), whatever
+        // the setting; "friends" said by anyone is as good as the list.
         let table = [
-            (Via::Invite, [true, true, true]),
-            (Via::Again, [true, true, true]),
-            (Via::Nearby, [true, true, true]),
-            (Via::Friends, [false, true, true]),
-            (Via::Rooms, [false, false, true]),
-            (Via::Group, [true, true, true]),
+            (Via::Invite, [true, true]),
+            (Via::Again, [true, true]),
+            (Via::Nearby, [false, true]),
+            (Via::Friends, [false, true]),
+            (Via::Rooms, [false, true]),
+            (Via::Group, [true, true]),
         ];
         for (via, want) in table {
-            for (vis, ok) in [Private, Friends, Public].into_iter().zip(want) {
+            for (vis, ok) in [Private, Public].into_iter().zip(want) {
                 let r = RoomNow {
                     visibility: vis,
                     ..room()
@@ -1898,9 +1892,10 @@ mod tests {
                 }
             }
         }
-        // Nearby off: no nearby asks.
+        // Nearby off: no nearby asks, even in a Public room.
         let r = RoomNow {
             nearby: false,
+            visibility: Public,
             ..room()
         };
         assert_eq!(
@@ -1934,6 +1929,21 @@ mod tests {
             ..asker(via)
         };
         assert_eq!(gate(&r, &pass(Via::Again)), Gate::LetIn);
+        // A pass works on every way in (13.1.10): beside a link, a code, from the list; not for
+        // another controller of a PS5 already in (the host decides those by the group).
+        for via in [Via::Invite, Via::Rooms, Via::Friends, Via::Nearby] {
+            assert_eq!(gate(&r, &pass(via)), Gate::LetIn, "{via:?}");
+        }
+        let code = Asker {
+            code: true,
+            ..pass(Via::Rooms)
+        };
+        assert_eq!(
+            gate(&room(), &code),
+            Gate::LetIn,
+            "a code in a Private room"
+        );
+        assert_eq!(gate(&r, &pass(Via::Group)), Gate::Ask);
         // The host wants to be asked: a pass asks too.
         let ask_me = RoomNow {
             approval: Approval {
@@ -2121,21 +2131,34 @@ mod tests {
             visibility: Visibility::Public,
             ..room()
         };
-        assert_eq!(gate(&public, &stranger), Gate::Ask);
-        // Household PS5s only when the host opted in.
+        // A pass works from the list too (13.1.10: on every way in); without one, the host asks.
+        assert_eq!(gate(&public, &stranger), Gate::LetIn);
+        assert_eq!(gate(&public, &asker(Via::Rooms)), Gate::Ask);
+        // Household PS5s only when the host opted in (nearby: a Public room's way in).
         let home = Asker {
             household: true,
             ..asker(Via::Nearby)
         };
-        assert_eq!(gate(&room(), &home), Gate::Ask);
+        assert_eq!(gate(&public, &home), Gate::Ask);
         let opted = RoomNow {
             approval: Approval {
                 household: true,
                 ..Approval::default()
             },
-            ..room()
+            ..public
         };
         assert_eq!(gate(&opted, &home), Gate::LetIn);
+        // A Private room takes no nearby ask, household or not.
+        assert_eq!(
+            gate(
+                &RoomNow {
+                    visibility: Visibility::Private,
+                    ..opted
+                },
+                &home
+            ),
+            Gate::Refuse(Refusal::NotListed)
+        );
     }
 
     #[test]
@@ -2160,12 +2183,22 @@ mod tests {
         assert_eq!(RoomCfg::default().stored(), None);
         let c = RoomCfg {
             name: Some("Couch chaos".into()),
-            visibility: Visibility::Friends,
+            visibility: Visibility::Public,
             ..RoomCfg::default()
         };
         let s = c.stored().unwrap();
-        assert_eq!(s, json!({"name": "Couch chaos", "visibility": "friends"}));
+        assert_eq!(s, json!({"name": "Couch chaos", "visibility": "public"}));
         assert_eq!(RoomCfg::from_stored(Some(&s)), c);
+        // Friends (13.0 to 13.1.9) is Private now, saved or sent.
+        let old = json!({"name": "Couch chaos", "visibility": "friends"});
+        assert_eq!(
+            RoomCfg::from_stored(Some(&old)).visibility,
+            Visibility::Private
+        );
+        assert_eq!(
+            serde_json::from_value::<Visibility>(json!("friends")).unwrap(),
+            Visibility::Private
+        );
         // A broken field keeps its default; the others load.
         let bad = json!({"name": "ab", "visibility": "secret", "watchers": 9, "lang": "xx",
                          "region": "mars", "nearby": false});
@@ -2382,9 +2415,9 @@ mod tests {
     fn a_card_carries_the_codes_fingerprint_and_never_the_code() {
         let pk = "A".repeat(87);
         let ck = ps5upload_hub::rooms::code_key("K7M2QX");
-        for v in [Visibility::Public, Visibility::Friends] {
+        {
             let c = RoomCfg {
-                visibility: v,
+                visibility: Visibility::Public,
                 ..RoomCfg::default()
             };
             let mut a = ad(&c, "Sam", "4F2A", None, 1, 4, true, false, &pk, 0).unwrap();
@@ -2524,16 +2557,13 @@ mod tests {
         )
         .is_none());
         let c = RoomCfg {
-            visibility: Visibility::Friends,
+            visibility: Visibility::Public,
             ..RoomCfg::default()
         };
         let a = ad(&c, "Sam", "4F2A", None, 1, 4, true, false, &pk, 1).unwrap();
-        assert_eq!(a["listed"], false);
         assert_eq!(a["slots"], json!([2, 4]));
         assert_eq!(a["proto"], PROTO);
         assert_eq!(a["region"], "auto");
-        // A Friends room asks for a locked summary for everyone else.
-        assert_eq!(a["sum"], true);
         let p = RoomCfg {
             visibility: Visibility::Public,
             ..c
@@ -2594,35 +2624,11 @@ mod tests {
         with_open_time(&mut s, 30 * 86_400);
         assert_eq!(s["up_s"], UP_MAX_S);
         assert!(s["game"].is_null());
-        for v in [Visibility::Friends, Visibility::Public] {
-            let c = RoomCfg {
-                visibility: v,
-                ..RoomCfg::default()
-            };
-            assert!(summary_ad(&c, None, 0, 2).is_none());
-        }
-        // A Friends card gets its time open; the hub takes the card with it.
-        let f = RoomCfg {
-            visibility: Visibility::Friends,
+        let c = RoomCfg {
+            visibility: Visibility::Public,
             ..RoomCfg::default()
         };
-        let mut a = ad(
-            &f,
-            "Sam",
-            "4F2A",
-            None,
-            1,
-            4,
-            false,
-            false,
-            &"A".repeat(87),
-            0,
-        )
-        .unwrap();
-        with_open_time(&mut a, 125);
-        assert_eq!(a["up_s"], 125);
-        let k = ps5upload_hub::rooms::parse_card(&a, &[]).unwrap();
-        assert_eq!(k.sum, ps5upload_hub::rooms::Summary::Also);
+        assert!(summary_ad(&c, None, 0, 2).is_none());
     }
 
     #[test]

@@ -5749,7 +5749,10 @@ async fn ask<S: GuestSocket>(
             via,
             blocked: p.room.blocked(&meta.who),
             password: pw,
-            friend,
+            // Play again's pass, or one shown beside a link or a code (`meta.proof`, already
+            // only for this console's room): a friend on every way in. Never for a room opened
+            // for this very ask (the host answers that).
+            friend: friend || (meta.proof.is_some() && !meta.opened_for_ask),
             household,
             proto: meta.proto,
             viewer: meta.viewer,
@@ -13000,11 +13003,15 @@ mod tests {
         allow_next(console, false).await;
         assert_eq!(next(&mut ann).await["why"], "denied");
 
-        // A "Playing nearby" join carries no credential: it asks too.
+        // A "Playing nearby" join carries no credential: a Private room takes none (13.1.10),
+        // whatever "Show on this network" says, and the host is not asked.
         let mut bo = guest(&url, serde_json::json!({"hello": {"name": "Bo"}})).await;
-        assert_eq!(next(&mut bo).await["stage"], "asking");
-        allow_next(console, false).await;
-        assert_eq!(next(&mut bo).await["why"], "denied");
+        let v = next(&mut bo).await;
+        assert_eq!(
+            (&v["stage"], &v["why"]),
+            (&"refused".into(), &"not_listed".into()),
+            "{v}"
+        );
 
         // Sam's Wi-Fi drops: the pad lets go, the player waits for them.
         drop(sam);
@@ -13956,18 +13963,14 @@ mod tests {
         kim.send(TMsg::Text(r#"{"leave":1}"#.into())).await.unwrap();
         drop(kim);
 
-        // Sam comes back with a new invite and shows the pass with it: the invite asks the host
-        // as always, the ask says Sam played here before, and no second pass is made.
+        // Sam comes back with a new invite and shows the pass with it: a pass works on every way
+        // in (13.1.10), so Sam is in without asking ("People you've played with get in without
+        // asking" is on), and no second pass is made.
         let mut sam = guest(
             &url,
             serde_json::json!({"hello": {"invite": key, "name": "Sam", "remember": true, "again": pass}}),
         )
         .await;
-        assert_eq!(next(&mut sam).await["stage"], "asking");
-        let a = first_ask().await;
-        assert_eq!(a["came"], "invite", "{a}");
-        assert!(a["friend"]["since_unix"].as_u64().is_some(), "{a}");
-        allow_next(console, true).await;
         let j = next(&mut sam).await;
         assert_eq!(j["stage"], "joined", "{j}");
         assert!(j.get("friend").is_none(), "a pass is not given again: {j}");
