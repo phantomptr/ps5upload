@@ -443,6 +443,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 | `net` | optional (13.0.8): how reachable the host's network is, one letter: `o` open (a port is open to the internet), `m` moderate (hole punching works with most guests), `s` strict (only a guest with an open side gets in). Anything else: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
 | `sum` | optional (13.0.19): `true` on a Friends card (`listed: false`): the room also shows in the list as a locked summary (below). `"only"`: a Private room's summary, the whole card (below). Absent or `false`: no summary. Anything else: `ad_refused` `bad`. Ignored on a Public card (it shows in full) |
 | `up_s` | optional (13.0.19): how long the room has been open, in seconds, 0 to 604800 (a week). Sent with a create; an update without it keeps the start the hub worked out. Anything else: `ad_refused` `bad` |
+| `ck` | optional (13.1.10): the fingerprint of the room's invite code, exactly 22 base64url characters (below, "Room codes"). On every kind of card (Public, Friends, a Private room's summary). Anything else: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
 
 Locked summaries (`sum`, 13.0.19): a Private or Friends room may show in the list as a **locked
 card**: a lock, its game, its player count and how long it has been open, never anything that
@@ -454,7 +455,9 @@ finds or opens the room. A Private room's card is the summary alone:
 ```
 
 Of it the hub keeps only `game`, `slots`, `proto`, `ver`, `up_s` (and `locked`, which hides it);
-any other field is dropped unread. A Friends card keeps every field as before (friends look it up
+any other field is dropped unread. With a `ck` (13.1.10) it also keeps `ck`, `pk`, `pw` and
+`viewers` (each dropped when it is not what a full card takes), for `/rooms/find` only: the list,
+`/rooms/status` and previews never show them. A Friends card keeps every field as before (friends look it up
 by id) and adds `"sum": true`. For either, the hub makes a **listing id** of its own: 16 base64url
 characters (12 random bytes), unrelated to the room id, the secret or the host, kept while the
 card shows a summary and made new whenever it starts to again (a room that turns Public and back
@@ -501,6 +504,28 @@ with its key) so a viewer behind a strict router can pick rooms whose host has a
 not run or could not tell) has no `net` in the list: viewers show it as unknown, and the `net=`
 filter leaves it out. It says nothing about the address: no address, port or provider is in it.
 
+Room codes (`ck`, 13.1.10): a room is found by its invite code (`join.rs` `CODE_ALPHABET`, 6
+characters) from any network. The host engine never sends the code, only its fingerprint:
+
+```
+ck = base64url(SHA-256("ps5upload-room-code/1:" + CODE)[..16])      (no padding: 22 characters)
+```
+
+`CODE` upper case, as the alphabet has it (`K7M2QX` → `MIR1CYPYcDD89kfjB2Bl9w`). A new invite
+code (New link, a renewal, an expired one replaced) is a card update with the new `ck`, which
+replaces the old at once; a card without `ck` (no invite out right now) is found by none; a card
+that goes (`unad`, its socket, `stale`, `expired`, …) takes its `ck` with it. Two cards with the
+same `ck` (two codes whose fingerprints collide, about one chance in 2^128; or one engine's two
+rooms): the newest claim wins, and the other has it again when that card goes. A `ck` gives its
+code away to anyone who has it (6 characters: seconds of hashing), so the hub only looks rooms up
+by it: no answer, list, status, preview, metric, log line or error ever holds one. The hub keeps
+a `ck` only as long as its card and never computes one. The engine keeps one code for as long as
+the room is open (an invite link that lapses after 30 minutes is made again with the same code);
+only New link or closing the room changes it. Guests find the room with
+`GET /rooms/find` (under "HTTP") and knock as for any room; the code itself goes sealed inside the
+knock (see "Knocks"), so only the host checks it. An engine before 13.1.10 sends no `ck`: its
+rooms are found by code only on their own network. A hub before it ignores the field.
+
 Names: invisible characters (zero-width, bidirectional overrides, variation selectors) are
 dropped and spaces collapsed; then only letters and digits of any script, spaces and
 `- _ . , ! ? ' ’ & ( ) # + : * ~` are allowed (no `@`, `/`, emoji or symbols); no links
@@ -527,6 +552,26 @@ A lobby guest may send only knock signals until its host lets it in:
   most 2 KiB (larger: `bad_data`, close).
 - The host lets the guest in with `{"knock":"ok"}` or any signal that is not a knock answer (an
   offer). `{"knock":"no",…}` ends the knock; `wait` and `challenge` keep it open.
+- A knock on a room found by its code (13.1.10) says so with `"code": true` in its first
+  `{"knock":{…}}` (never the code itself: the hub forwards that part unsealed), with `via`
+  `rooms` (or `friends`). The host engine then always answers `challenge`, and the guest seals
+  the code with the password (`""` when none is asked) in one blob: plaintext
+  `{"secret": "<password or \"\">", "code": "<CODE>", "gid", "challenge"}`
+  (`ps5upload-engine/src/room_seal.rs`). The engine compares it (constant time, upper case,
+  `CODE_ALPHABET` only) with the room's code: wrong, old or none sent is
+  `{"knock":"no","why":"code","tries_left":N}`; wrong codes count toward the same per-guest
+  lockout as wrong passwords (`locked_out` with `wait_s`), and many wrong codes in a room tell
+  the host (who may make a New link; the code never changes by itself). A right code is not an
+  invite: it only opens the way into the room whatever its visibility. The room password is then
+  needed when one is set, and the host's approval runs as for any knock from that way (asked,
+  unless the password lets people in by the host's choice). Only an invite link (its key) skips
+  the password, as before.
+- A sealed knock's `ok` (13.1.10) adds `"ways":"<blob>"`, the ways to reach the host directly
+  when the engine knows them, sealed back to that guest (room_seal.rs, "Sealed answer"; the hub
+  never reads them): `{"lan":"192.168.1.20:19113","ts":"100.101.102.103:19113"}` (its address on
+  its home network, as its invite links use it, and on Tailscale; each only when known). The
+  guest tries them in that order before peer to peer. An engine before 13.1.10 ignores `code`
+  (such a knock is a plain one) and sends no `ways`.
 - Answers to the guest, none of which closes the socket: `{"t":"error","why":"not_approved"}`
   (a non-knock signal before approval, dropped), `knock_pending` (one open knock per guest),
   `bad_knock`, `knocks_off`, and `{"t":"error","why":"rate_limited","retry_s":N}`: more than 5
@@ -613,6 +658,24 @@ No cookies.
   read from the cards (at most `HUB_MAX_ADS`), so memory is bounded by the rooms that are open.
   A hub before 13.0.8 answers 404 (and, to a browser on another origin, without CORS headers:
   either way the apps and the website show a card's letter and do not ask again for 10 minutes).
+- `GET /rooms/find?k=<ck>` (13.1.10): the room whose card carries this code fingerprint (`ck`,
+  under "Cards"), whatever its visibility: 200 with what `/rooms/status` answers for it plus its
+  id, `{"room":"<lobby id>","listed":false,"locked":false,"slots":[1,4],"viewers":[0,2],"pw":true,"proto":2,"game":{…},"pk":"…"}`
+  (`viewers`, `game` and `pk` only when the card has them; `lid` for a room that shows a locked
+  summary). A Private room is answered from its summary: `listed:false`, `slots`, `proto`,
+  `game`, and the `pk`, `pw` and `viewers` its summary kept with the `ck`. Never a name, host,
+  tag, language, region, network word, cover or address, nor the `ck`. Not found (no card has
+  it, or `k` is not 22 base64url characters): 404 `{"why":"no_room"}`. Misses are limited three
+  ways, each a bucket: per client (as the other limits, IPv4 address or IPv6 /64) 10, then one a
+  minute (10 per 10 minutes); per IPv6 /48 (all its /64s together) 30, then three a minute; on
+  the whole hub 120, then one a second (about 86,000 a day: guessing one room's code takes years
+  at that rate, and a person who typed a code wrong waits seconds). Past any of them: 429
+  `{"why":"rate_limited","retry_s":N}` with `Retry-After`, asked before any lookup (a right code
+  waits too). Hits take nothing. Kept in memory for at most `HUB_MAX_TRACKED_IPS` clients and
+  as many /48s; one the table has no room for during a flood is answered 429 (`retry_s` 60).
+  `max-age=0`. Rooms switched off: `{"off":true}` (200). A hub before 13.1.10 answers 404 without
+  JSON (and, to a browser on another origin, without CORS headers): apps look on their own
+  network only, as before.
 - `GET /rooms/<id>/preview`: 200 with the host's preview; 404 `{"why":"no_room"}` (no card, a
   Private room's summary, or a listing id);
   503 `{"why":"off"}` (previews off or cut-back mode: "Details need a direct connection");
@@ -630,7 +693,10 @@ hour; a blocked client gets an empty 429 and the connection closed.
 | Request | Burst | Then |
 |---|---|---|
 | `GET /rooms` | 30 | 1 a second |
-| `GET /rooms/status` and `GET /rooms/art` (one bucket) | 20 | 1 every 3 s |
+| `GET /rooms/status`, `GET /rooms/art` and `GET /rooms/find` (one bucket) | 20 | 1 every 3 s |
+| `GET /rooms/find` misses, per client (13.1.10; 429 `rate_limited`, never a block) | 10 | 1 a minute |
+| `GET /rooms/find` misses, per IPv6 /48 | 30 | 3 a minute |
+| `GET /rooms/find` misses, the whole hub | 120 | 1 a second |
 | `GET /rooms/<id>/preview` | 10 | 1 every 6 s |
 | knocks, all rooms | 10 | 1 a minute |
 | knocks, one room | 5 | 1 every 2 minutes |
@@ -659,6 +725,7 @@ hour; a blocked client gets an empty 429 and the connection closed.
 - Metrics (counts only): `hub_lobby_rooms`, `hub_ads_listed`, `hub_ads_friends`, `hub_ads_locked`,
   `hub_ads_total{kind}`, `hub_ads_removed_total{why}`, `hub_ads_refused_total{why}`,
   `hub_rooms_list_total{result}`, `hub_rooms_status_total{result}`, `hub_rooms_art_total{result}`,
+  `hub_rooms_find_total{result}` (`found`, `missed`, `limited`, `off`, `blocked`, `update`),
   `hub_previews_total{result}`,
   `hub_knocks_total{result}`, `hub_out_bytes_total{class}`, `hub_out_projected_bytes_month`,
   `hub_throttled_total{class}`, `hub_clients_blocked`, `hub_temp_blocks_total`, `hub_cutback`,
@@ -666,4 +733,4 @@ hour; a blocked client gets an empty 429 and the connection closed.
   `hub_blocklist_ips`.
 - Privacy: no response holds an address (tests check every one); cards hold only the fields above;
   logs hold event names and counts (`control`, `cutback`, `geo_file_unreadable`), never a name,
-  tag, room id or address. Client keys and countries live in memory only.
+  tag, room id, code fingerprint or address. Client keys and countries live in memory only.

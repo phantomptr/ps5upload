@@ -228,6 +228,7 @@ pub(crate) fn router(shared: Arc<Shared>, with_metrics: bool) -> Router {
         .route("/rooms", get(rooms::list_handler))
         .route("/rooms/status", get(rooms::status_handler))
         .route("/rooms/art", get(rooms::art_handler))
+        .route("/rooms/find", get(rooms::find_handler))
         .route("/rooms/{id}/preview", get(rooms::preview_handler))
         // Website visit counts (site.rs): one beacon per page view, and the totals.
         .route(

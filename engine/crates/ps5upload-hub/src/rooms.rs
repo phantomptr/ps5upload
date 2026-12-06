@@ -116,9 +116,11 @@ pub struct RoomMetrics {
     pub list: Counters<6>,
     pub status: Counters<5>,
     pub art: Counters<5>,
+    /// `/rooms/find` (13.1.10): found, missed, limited (too many misses), and the gate's words.
+    pub find: Counters<6>,
     pub previews: Counters<9>,
     pub knocks: Counters<7>,
-    pub out_bytes: Counters<7>,
+    pub out_bytes: Counters<8>,
     pub throttled: Counters<6>,
     /// Test hook: a resident size to use instead of the real one (0: the real one).
     mem_override: AtomicU64,
@@ -140,6 +142,7 @@ impl Default for RoomMetrics {
             list: Counters::new(["hit", "miss", "limited", "off", "blocked", "update"]),
             status: Counters::new(["ok", "limited", "off", "blocked", "update"]),
             art: Counters::new(["ok", "limited", "off", "blocked", "update"]),
+            find: Counters::new(["found", "missed", "limited", "off", "blocked", "update"]),
             previews: Counters::new([
                 "relayed", "answered", "cached", "timeout", "off", "limited", "none", "refused",
                 "update",
@@ -154,7 +157,7 @@ impl Default for RoomMetrics {
                 "bad",
             ]),
             out_bytes: Counters::new([
-                "list", "status", "preview", "ws", "admin", "refused", "art",
+                "list", "status", "preview", "ws", "admin", "refused", "art", "find",
             ]),
             throttled: Counters::new(["list", "status", "preview", "knock", "connect", "socket"]),
             mem_override: AtomicU64::new(0),
@@ -447,6 +450,30 @@ pub struct Card {
     pub sum: Summary,
     /// How long the room has been open, as its host said (`up_s`), at the moment the card came.
     pub up_s: Option<u32>,
+    /// The fingerprint of the room's invite code (`ck`, 13.1.10): [`CK_LEN`] base64url
+    /// characters, never the code. `/rooms/find` answers this card for it, whatever its
+    /// visibility. None: not said, or not a fingerprint (dropped, never a reason to refuse).
+    pub ck: Option<String>,
+}
+
+/// The length of a room code's fingerprint (`ck`): base64url of 16 bytes, no padding.
+pub const CK_LEN: usize = 22;
+/// What a room code's fingerprint hashes before the code.
+pub const CK_DOMAIN: &str = "ps5upload-room-code/1:";
+
+/// A card's `ck`: exactly [`CK_LEN`] base64url characters, else none.
+pub fn valid_ck(s: &str) -> bool {
+    is_b64url(s, CK_LEN)
+}
+
+/// The fingerprint of a room code, as host engines put it on their card and guests' apps ask
+/// `/rooms/find` with it: base64url(SHA-256(`CK_DOMAIN` + the code upper case)[..16]). The hub
+/// itself never computes one (it never sees a code); engines and tests do.
+pub fn code_key(code: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(CK_DOMAIN.as_bytes());
+    h.update(code.to_ascii_uppercase().as_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&h.finalize()[..16])
 }
 
 /// A card's locked summary (`sum`, 13.0.19): a Private or Friends room that shows in the list as
@@ -694,13 +721,7 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
     };
     let pk = match o.get("pk") {
         None | Some(Value::Null) => None,
-        Some(Value::String(s))
-            if (40..=100).contains(&s.len())
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
-        {
-            Some(s.clone())
-        }
+        Some(Value::String(s)) if valid_pk(s) => Some(s.clone()),
         _ => return Err("bad"),
     };
     // The cover's blur code is an extra: one that is not a short base64url string (or comes
@@ -714,6 +735,8 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
     };
     // The host's network word is an extra too: anything but one of the three letters is dropped.
     let net = text("net").and_then(valid_net);
+    // The code's fingerprint as well: anything but one is dropped.
+    let ck = text("ck").filter(|c| valid_ck(c)).map(str::to_string);
     Ok(Card {
         listed,
         locked,
@@ -734,7 +757,15 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         net,
         sum,
         up_s,
+        ck,
     })
+}
+
+/// A room key as a card carries it: 40 to 100 base64url characters.
+fn valid_pk(s: &str) -> bool {
+    (40..=100).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The game of a card (`game`, optional).
@@ -769,6 +800,10 @@ fn parse_slots(o: &Map<String, Value>) -> Result<(u8, u8), &'static str> {
 
 /// A Private room's summary (`"sum": "only"`): its game, players, protocol, version and time
 /// open, and nothing else, whatever else it carries (a name, a host, a key: dropped unread).
+///
+/// With a code's fingerprint (`ck`, 13.1.10) it also keeps what a knock needs (`pk`, `pw`,
+/// `viewers`), for `/rooms/find` only: the list, `/rooms/status` and previews never show them.
+/// Each is dropped when it is not what a full card takes (never a reason to refuse).
 fn parse_summary(o: &Map<String, Value>, up_s: Option<u32>) -> Result<Card, &'static str> {
     let game = parse_game(o)?;
     let slots = parse_slots(o)?;
@@ -783,6 +818,29 @@ fn parse_summary(o: &Map<String, Value>, up_s: Option<u32>) -> Result<Card, &'st
         .filter(|v| valid_ver(v))
         .ok_or("bad")?
         .to_string();
+    let ck = o
+        .get("ck")
+        .and_then(Value::as_str)
+        .filter(|c| valid_ck(c))
+        .map(str::to_string);
+    let found = ck.is_some();
+    let pk = o
+        .get("pk")
+        .and_then(Value::as_str)
+        .filter(|s| found && valid_pk(s))
+        .map(str::to_string);
+    let pw = found && matches!(o.get("pw"), Some(Value::Bool(true)));
+    let viewers = match o
+        .get("viewers")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    {
+        Some([a, b]) if found => match (a.as_u64(), b.as_u64()) {
+            (Some(a), Some(b)) if b <= u64::from(VIEWERS_MAX) && a <= b => (a as u8, b as u8),
+            _ => (0, 0),
+        },
+        _ => (0, 0),
+    };
     Ok(Card {
         listed: false,
         locked: matches!(o.get("locked"), Some(Value::Bool(true))),
@@ -794,15 +852,16 @@ fn parse_summary(o: &Map<String, Value>, up_s: Option<u32>) -> Result<Card, &'st
         ver,
         caps: Vec::new(),
         slots,
-        viewers: (0, 0),
-        pw: false,
+        viewers,
+        pw,
         lang: None,
         region: RegionPref::Hidden,
-        pk: None,
+        pk,
         art: None,
         net: None,
         sum: Summary::Only,
         up_s,
+        ck,
     })
 }
 
@@ -1095,6 +1154,18 @@ pub(crate) struct RoomsState {
     /// The rooms whose card carries each art id (`/rooms/art` looks ids up here instead of going
     /// through every card). Kept in step with `ads` by [`RoomsState::link_art`].
     art_rooms: HashMap<String, Vec<String>>,
+    /// The room whose card carries each code fingerprint (`ck`), for `/rooms/find`. Kept in step
+    /// with `ads` by [`RoomsState::link_ck`]. Two cards with one `ck` (two codes whose
+    /// fingerprints collide: about one chance in 2^128): the newest claim wins, and the other
+    /// takes the entry back when that one goes.
+    ck_rooms: HashMap<String, String>,
+    /// Misses on `/rooms/find` per client (`find_misses`), per IPv6 /48 (`find_misses_v6_site`:
+    /// a /48 holds 65,536 of the /64s counted as clients) and on the whole hub
+    /// (`find_misses_all`); hits take nothing. At most `max_tracked` clients and sites, full
+    /// buckets forgotten.
+    find_misses: HashMap<IpKey, Bucket>,
+    find_misses_site: HashMap<u64, Bucket>,
+    find_misses_all: Option<Bucket>,
     ads_per_ip: HashMap<IpKey, usize>,
     creates: HashMap<IpKey, Bucket>,
     pub(crate) throttle: Throttle,
@@ -1133,6 +1204,10 @@ impl RoomsState {
         Self {
             ads: HashMap::new(),
             art_rooms: HashMap::new(),
+            ck_rooms: HashMap::new(),
+            find_misses: HashMap::new(),
+            find_misses_site: HashMap::new(),
+            find_misses_all: None,
             ads_per_ip: HashMap::new(),
             creates: HashMap::new(),
             throttle: Throttle::new(cfg.throttle, cfg.escalation, max_tracked),
@@ -1202,9 +1277,36 @@ impl RoomsState {
         }
     }
 
+    /// Moves `room` from the fingerprint `old` to `new` (either may be none). Call it after
+    /// `ads` holds the room's new card (or no longer holds the room).
+    fn link_ck(&mut self, room: &str, old: Option<&str>, new: Option<&str>) {
+        if old == new {
+            return;
+        }
+        if let Some(o) = old {
+            if self.ck_rooms.get(o).is_some_and(|r| r == room) {
+                self.ck_rooms.remove(o);
+                // Another card with the same fingerprint (newest first) takes it back.
+                let other = self
+                    .ads
+                    .iter()
+                    .filter(|(r, a)| r.as_str() != room && a.card.ck.as_deref() == Some(o))
+                    .max_by_key(|(_, a)| a.created)
+                    .map(|(r, _)| r.clone());
+                if let Some(r) = other {
+                    self.ck_rooms.insert(o.to_string(), r);
+                }
+            }
+        }
+        if let Some(n) = new {
+            self.ck_rooms.insert(n.to_string(), room.to_string());
+        }
+    }
+
     fn remove_ad(&mut self, room: &str, why: &'static str, m: &RoomMetrics) -> Option<Ad> {
         let ad = self.ads.remove(room)?;
         self.link_art(room, ad.card.art.as_ref(), None);
+        self.link_ck(room, ad.card.ck.as_deref(), None);
         if let Some(n) = self.ads_per_ip.get_mut(&ad.owner) {
             *n -= 1;
             if *n == 0 {
@@ -1339,8 +1441,10 @@ pub(crate) fn on_ad(
                         existing.started = started_at(&card, now, existing.started);
                     }
                     let new_art = card.art.clone();
+                    let new_ck = card.ck.clone();
                     let old = std::mem::replace(&mut existing.card, card);
                     lobby.link_art(room_id, old.art.as_ref(), new_art.as_ref());
+                    lobby.link_ck(room_id, old.ck.as_deref(), new_ck.as_deref());
                 }
                 m.ads.inc("updated");
             }
@@ -1393,6 +1497,7 @@ pub(crate) fn on_ad(
     let until = created_unix + cfg.ad_max_age.as_secs();
     let lid = next_lid(None, None, &card);
     let started = started_at(&card, now, now);
+    let ck = card.ck.clone();
     lobby.ads.insert(
         room_id.to_string(),
         Ad {
@@ -1409,6 +1514,7 @@ pub(crate) fn on_ad(
             updates: Bucket::full(cfg.ad_updates, now),
         },
     );
+    lobby.link_ck(room_id, None, ck.as_deref());
     *lobby.ads_per_ip.entry(ip).or_insert(0) += 1;
     m.ads.inc("created");
     // The nonce is spent: the next create (after this card ends) needs a new one, sent then.
@@ -1695,6 +1801,12 @@ pub(crate) fn tick_rooms(sh: &Shared, st: &mut State, resident: Option<u64>, now
     });
     let creates = per_hour(cfg.creates_per_hour);
     lobby.creates.retain(|_, b| !b.is_full(creates, now));
+    lobby
+        .find_misses
+        .retain(|_, b| !b.is_full(cfg.find_misses, now));
+    lobby
+        .find_misses_site
+        .retain(|_, b| !b.is_full(cfg.find_misses_v6_site, now));
     lobby.throttle.sweep(now);
     for r in st.rooms.values_mut() {
         r.knock_clients
@@ -1753,6 +1865,7 @@ pub enum Ask {
     Status,
     Art,
     Preview,
+    Find,
 }
 
 impl Ask {
@@ -1760,7 +1873,8 @@ impl Ask {
         match self {
             Ask::List => Class::List,
             // The cover lookup shares the friends lookup's bucket: both are small asks by id.
-            Ask::Status | Ask::Art => Class::Status,
+            // So does the lookup by code: a small ask, made once per code typed.
+            Ask::Status | Ask::Art | Ask::Find => Class::Status,
             Ask::Preview => Class::Preview,
         }
     }
@@ -1820,6 +1934,8 @@ pub fn update_answer(ask: Ask, policy: &crate::client::Policy, app_latest: Optio
         // Asked again in an hour: nothing is open for this app.
         Ask::Status => json!({"every_s": 3600, "rooms": {}}),
         Ask::Art => json!({"art": {}}),
+        // No app that does not name itself asks by code (13.1.10 and newer do): found nothing.
+        Ask::Find => json!({"why": "no_room"}),
         // Details of the card (any id: this app only knows the card's): the same words.
         Ask::Preview => json!({
             "proto": UPDATE_CARD_PROTO,
@@ -2377,6 +2493,32 @@ pub(crate) async fn list_handler(
     json_response(StatusCode::OK, body, origin.as_ref(), ttl.as_secs())
 }
 
+/// A card as `/rooms/status` (and `/rooms/find`) answer it: what a knock needs, never a name,
+/// host, tag, language, region or address.
+fn status_entry(a: &Ad) -> Map<String, Value> {
+    let k = &a.card;
+    let mut e = Map::new();
+    // The friend who has this room's id may also hide its locked summary in the list.
+    if let Some(lid) = a.lid.as_ref().filter(|_| a.shows_locked()) {
+        e.insert("lid".into(), json!(lid));
+    }
+    e.insert("listed".into(), json!(k.listed));
+    e.insert("locked".into(), json!(k.locked));
+    e.insert("slots".into(), json!([k.slots.0, k.slots.1]));
+    if k.viewers.1 > 0 {
+        e.insert("viewers".into(), json!([k.viewers.0, k.viewers.1]));
+    }
+    e.insert("pw".into(), json!(k.pw));
+    e.insert("proto".into(), json!(k.proto));
+    if let Some((title, gid)) = &k.game {
+        e.insert("game".into(), json!({"title": title, "id": gid}));
+    }
+    if let Some(pk) = &k.pk {
+        e.insert("pk".into(), json!(pk));
+    }
+    e
+}
+
 /// `GET /rooms/status?r=<id>,<id>`: is each room (the ids a host gave its friends) open, and its
 /// card's state. Ids without a card are left out.
 pub(crate) async fn status_handler(
@@ -2430,33 +2572,148 @@ pub(crate) async fn status_handler(
         let Some(a) = lobby.ads.get(&id).filter(|a| a.card.sum != Summary::Only) else {
             continue;
         };
-        let k = &a.card;
-        let mut e = Map::new();
-        // The friend who has this room's id may also hide its locked summary in the list.
-        if let Some(lid) = a.lid.as_ref().filter(|_| a.shows_locked()) {
-            e.insert("lid".into(), json!(lid));
-        }
-        e.insert("listed".into(), json!(k.listed));
-        e.insert("locked".into(), json!(k.locked));
-        e.insert("slots".into(), json!([k.slots.0, k.slots.1]));
-        if k.viewers.1 > 0 {
-            e.insert("viewers".into(), json!([k.viewers.0, k.viewers.1]));
-        }
-        e.insert("pw".into(), json!(k.pw));
-        e.insert("proto".into(), json!(k.proto));
-        if let Some((title, gid)) = &k.game {
-            e.insert("game".into(), json!({"title": title, "id": gid}));
-        }
-        if let Some(pk) = &k.pk {
-            e.insert("pk".into(), json!(pk));
-        }
-        rooms.insert(id, Value::Object(e));
+        rooms.insert(id, Value::Object(status_entry(a)));
     }
     drop(st);
     m.status.inc("ok");
     let body = json!({"every_s": every.as_secs(), "rooms": rooms}).to_string();
     m.out("status", body.len());
     json_response(StatusCode::OK, body, origin.as_ref(), 0)
+}
+
+/// The fingerprint a `/rooms/find` query asks for (`k=`), when it is one.
+pub fn parse_find_query(q: &str) -> Option<&str> {
+    if q.len() > 256 {
+        return None;
+    }
+    q.split('&')
+        .find_map(|kv| kv.strip_prefix("k="))
+        .filter(|k| valid_ck(k))
+}
+
+/// `GET /rooms/find?k=<ck>` (13.1.10): the room whose card carries this code fingerprint, any
+/// visibility, as `/rooms/status` answers it plus its id. Misses are limited per client
+/// (`find_misses`); hits take nothing. The fingerprint is never logged or kept.
+pub(crate) async fn find_handler(
+    AxState(sh): AxState<Arc<Shared>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let m = &sh.rooms;
+    let (ip, origin) = match gate(&sh, peer, &headers, Ask::Find) {
+        Ok(x) => x,
+        Err(r) => {
+            m.find.inc(gate_label(&r));
+            return *r;
+        }
+    };
+    let rule = sh.config.rooms.find_misses;
+    let site_rule = sh.config.rooms.find_misses_v6_site;
+    let all_rule = sh.config.rooms.find_misses_all;
+    let now = Instant::now();
+    let q = q.unwrap_or_default();
+    let k = parse_find_query(&q);
+    let mut st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+    let lobby = &mut st.lobby;
+    if !lobby.control.rooms {
+        drop(st);
+        m.find.inc("off");
+        return json_response(StatusCode::OK, "{\"off\":true}".into(), origin.as_ref(), 60);
+    }
+    // Out of misses (this client's, its IPv6 /48's or the hub's): refused before looking, so a
+    // guesser learns nothing more until it waits.
+    let site = crate::limits::v6_site(client_ip(&sh.config, peer.ip(), &headers));
+    let cap = lobby.max_tracked;
+    let wait = [
+        bucket_wait(&mut lobby.find_misses, ip, rule, cap, now),
+        site.and_then(|s| bucket_wait(&mut lobby.find_misses_site, s, site_rule, cap, now)),
+        lobby
+            .find_misses_all
+            .get_or_insert_with(|| Bucket::full(all_rule, now))
+            .wait(all_rule, now),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+    if let Some(w) = wait {
+        drop(st);
+        m.find.inc("limited");
+        return rate_limited(w.as_secs_f64().ceil().max(1.0) as u64, origin.as_ref());
+    }
+    let found = k
+        .and_then(|k| lobby.ck_rooms.get(k))
+        .and_then(|r| lobby.ads.get(r).map(|a| (r, a)))
+        .map(|(r, a)| {
+            let mut e = status_entry(a);
+            e.insert("room".into(), json!(r));
+            Value::Object(e).to_string()
+        });
+    match found {
+        Some(body) => {
+            drop(st);
+            m.find.inc("found");
+            m.out("find", body.len());
+            json_response(StatusCode::OK, body, origin.as_ref(), 0)
+        }
+        None => {
+            let _ = lobby
+                .find_misses
+                .entry(ip)
+                .or_insert_with(|| Bucket::full(rule, now))
+                .take(rule, now);
+            if let Some(s) = site {
+                let _ = lobby
+                    .find_misses_site
+                    .entry(s)
+                    .or_insert_with(|| Bucket::full(site_rule, now))
+                    .take(site_rule, now);
+            }
+            if let Some(b) = lobby.find_misses_all.as_mut() {
+                let _ = b.take(all_rule, now);
+            }
+            drop(st);
+            m.find.inc("missed");
+            let body = "{\"why\":\"no_room\"}";
+            m.out("find", body.len());
+            json_response(StatusCode::NOT_FOUND, body.into(), origin.as_ref(), 0)
+        }
+    }
+}
+
+/// How long `key` must wait for a token of `rule` in `map` (None: it may go on). A key the map
+/// has no room for (past `cap` after forgetting full buckets: a flood of new clients) waits a
+/// minute, so the map never grows past `cap`.
+fn bucket_wait<K: std::hash::Hash + Eq>(
+    map: &mut HashMap<K, Bucket>,
+    key: K,
+    rule: crate::throttle::Rule,
+    cap: usize,
+    now: Instant,
+) -> Option<std::time::Duration> {
+    match map.get(&key) {
+        Some(b) => b.wait(rule, now),
+        None if map.len() >= cap => {
+            map.retain(|_, b| !b.is_full(rule, now));
+            (map.len() >= cap).then(|| std::time::Duration::from_secs(60))
+        }
+        None => None,
+    }
+}
+
+/// `429 {"why":"rate_limited","retry_s":N}` with `Retry-After`.
+fn rate_limited(retry: u64, origin: Option<&HeaderValue>) -> Response {
+    let mut r = json_response(
+        StatusCode::TOO_MANY_REQUESTS,
+        json!({"why": "rate_limited", "retry_s": retry}).to_string(),
+        origin,
+        0,
+    );
+    r.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_str(&retry.to_string()).expect("digits"),
+    );
+    r
 }
 
 /// The ids of a `/rooms/art` query (`i=<id>,<id>…`): each exactly an art id, no id twice, at most
@@ -2874,6 +3131,12 @@ pub(crate) fn render(sh: &Shared) -> String {
         "result",
         "Cover blur code lookups.",
     );
+    m.find.render(
+        &mut s,
+        "hub_rooms_find_total",
+        "result",
+        "Room lookups by code fingerprint.",
+    );
     m.previews
         .render(&mut s, "hub_previews_total", "result", "Relayed previews.");
     m.knocks.render(
@@ -3027,6 +3290,94 @@ mod tests {
 
     /// The art index follows cards in, across a change of cover and out, and keeps nothing for a
     /// cover no card shows any more.
+    /// A code's fingerprint: the same on every engine and app (the vector is Python's
+    /// `base64.urlsafe_b64encode(sha256(b"ps5upload-room-code/1:K7M2QX").digest()[:16])`), the
+    /// code's case does not matter, and a card takes one or drops what is not one.
+    #[test]
+    fn a_code_fingerprint_is_fixed_and_a_card_drops_a_bad_one() {
+        assert_eq!(code_key("K7M2QX"), "MIR1CYPYcDD89kfjB2Bl9w");
+        assert_eq!(code_key("k7m2qx"), code_key("K7M2QX"));
+        assert_eq!(code_key("K7M2QX").len(), CK_LEN);
+        assert_ne!(code_key("K7M2QY"), code_key("K7M2QX"));
+        let ck = code_key("K7M2QX");
+        let mut c = card();
+        c["ck"] = json!(ck);
+        assert_eq!(
+            parse_card(&c, &[]).unwrap().ck.as_deref(),
+            Some(ck.as_str())
+        );
+        // Anything else is dropped, never a reason to refuse (any visibility).
+        for bad in [
+            json!("K7M2QX"),
+            json!("A".repeat(21)),
+            json!("A".repeat(23)),
+            json!("AAAAAAAAAAAAAAAAAAAA+/"),
+            json!(1),
+            json!(null),
+            json!(["x"]),
+        ] {
+            for listed in [true, false] {
+                let mut c = card();
+                c["listed"] = json!(listed);
+                c["ck"] = bad.clone();
+                let k = parse_card(&c, &[]).unwrap();
+                assert_eq!(k.ck, None, "{bad}");
+            }
+            let s = json!({"sum": "only", "slots": [1, 2], "proto": 2, "ver": "13.1.10",
+                           "ck": bad});
+            assert_eq!(parse_card(&s, &[]).unwrap().ck, None);
+        }
+        assert_eq!(parse_find_query(&format!("x=1&k={ck}")), Some(ck.as_str()));
+        assert_eq!(parse_find_query("k=short"), None);
+        assert_eq!(parse_find_query(""), None);
+        assert_eq!(parse_find_query(&"k=A".repeat(100)), None);
+    }
+
+    /// A Private room's summary with a code fingerprint also keeps what a knock needs (its key,
+    /// password flag and viewers), and still nothing that names the room or its host; without
+    /// one it keeps none of them.
+    #[test]
+    fn a_private_summary_with_a_code_keeps_what_a_knock_needs() {
+        let ck = code_key("ABCDEF");
+        let v = json!({"sum": "only", "game": {"title": "Astro Bot", "id": "PPSA05678"},
+                       "slots": [2, 4], "proto": 2, "ver": "13.1.10", "ck": ck,
+                       "name": "Secret den", "host": "Riley", "tag": "C0DE",
+                       "pk": "P".repeat(87), "pw": true, "lang": "de", "region": "eu-east",
+                       "net": "o", "art": "A".repeat(32), "caps": ["web"], "viewers": [1, 2]});
+        let k = parse_card(&v, &[]).unwrap();
+        assert_eq!(k.sum, Summary::Only);
+        assert_eq!(k.ck.as_deref(), Some(ck.as_str()));
+        assert_eq!(k.pk, Some("P".repeat(87)));
+        assert_eq!((k.pw, k.viewers), (true, (1, 2)));
+        assert_eq!(
+            (k.name.as_str(), k.host.as_str(), k.tag.as_str()),
+            ("", "", "")
+        );
+        assert_eq!((k.art, k.net, k.lang, k.caps.len()), (None, None, None, 0));
+        assert_eq!(k.region, RegionPref::Hidden);
+        // A bad key or viewers count is dropped, the card still taken.
+        let mut b = v.clone();
+        b["pk"] = json!("short");
+        b["viewers"] = json!([3, 2]);
+        b["pw"] = json!("yes");
+        let k = parse_card(&b, &[]).unwrap();
+        assert_eq!((k.pk, k.viewers, k.pw), (None, (0, 0), false));
+    }
+
+    #[test]
+    fn a_bucket_says_how_long_to_wait_without_taking() {
+        let r = crate::throttle::Rule::per_min(2.0, 1.0);
+        let t = Instant::now();
+        let mut b = Bucket::full(r, t);
+        assert_eq!(b.wait(r, t), None);
+        assert_eq!(b.wait(r, t), None, "waiting takes nothing");
+        b.take(r, t).unwrap();
+        b.take(r, t).unwrap();
+        let w = b.wait(r, t).unwrap();
+        assert!(w.as_secs() >= 59 && w.as_secs() <= 60, "{w:?}");
+        assert_eq!(b.wait(r, t + std::time::Duration::from_secs(60)), None);
+    }
+
     #[test]
     fn the_art_index_follows_cards_and_empties() {
         let mut l = RoomsState::new(&RoomsConfig::default(), 100);

@@ -1760,3 +1760,422 @@ async fn summaries_count_toward_the_card_limits() {
     let (mut h7, _, n7) = lobby(&t, 7, &ip(5)).await;
     assert_eq!(create(&mut h7, &n7, card("Room five")).await["t"], "ad_ok");
 }
+
+// ── Finding a room by its code (`ck`, `/rooms/find`, 13.1.10) ──────────────────────────────────
+
+use ps5upload_hub::rooms::code_key;
+
+fn find_path(code: &str) -> String {
+    format!("/rooms/find?k={}", code_key(code))
+}
+
+/// A room is found by its code's fingerprint whatever its visibility: Public, Friends and a
+/// Private room's summary. The answer is the friends lookup's plus the room id, and never the
+/// name, host, tag, language or region of a Friends or Private room (nor any address).
+#[tokio::test]
+async fn a_room_is_found_by_its_code_fingerprint_at_any_visibility() {
+    let t = start(cfg()).await;
+    let mut p = card("Open house");
+    p["ck"] = json!(code_key("PUBLIC"));
+    let (_hp, public) = listed(&t, 1, &ip(1), p).await;
+    let mut f = card("Alex den");
+    f["listed"] = json!(false);
+    f["sum"] = json!(true);
+    f["host"] = json!("Alex");
+    f["tag"] = json!("AB12");
+    f["pw"] = json!(true);
+    f["viewers"] = json!([0, 2]);
+    f["ck"] = json!(code_key("FRIEND"));
+    let (_hf, friends) = listed(&t, 2, &ip(2), f).await;
+    let mut s = summary(3700);
+    s["ck"] = json!(code_key("SECRET"));
+    s["pk"] = json!("Q".repeat(87));
+    s["viewers"] = json!([1, 2]);
+    let (_hs, private) = listed(&t, 3, &ip(3), s).await;
+
+    let a = get(&t, &find_path("PUBLIC"), &ip(9)).await;
+    assert_eq!(a.status, 200);
+    assert_eq!(
+        a.header("cache-control").as_deref(),
+        Some("public, max-age=0")
+    );
+    let st = get(&t, &format!("/rooms/status?r={public}"), &ip(9))
+        .await
+        .json();
+    let mut want = st["rooms"][&public].clone();
+    want["room"] = json!(public);
+    assert_eq!(
+        a.json(),
+        want,
+        "the friends lookup's answer plus the room id"
+    );
+
+    let a = get(&t, &find_path("friend"), &ip(9)).await;
+    assert_eq!(a.status, 200, "the code's case does not matter: {}", a.body);
+    let v = a.json();
+    assert_eq!(v["room"], json!(friends));
+    assert_eq!(v["listed"], false);
+    assert_eq!(v["pw"], true);
+    assert_eq!(v["viewers"], json!([0, 2]));
+    assert_eq!(v["pk"], "B".repeat(44));
+    let st = get(&t, &format!("/rooms/status?r={friends}"), &ip(9))
+        .await
+        .json();
+    let mut want = st["rooms"][&friends].clone();
+    want["room"] = json!(friends);
+    assert_eq!(v, want);
+
+    let a = get(&t, &find_path("SECRET"), &ip(9)).await;
+    assert_eq!(a.status, 200);
+    let v = a.json();
+    assert_eq!(v["room"], json!(private));
+    assert_eq!(v["listed"], false);
+    assert_eq!(v["pw"], true);
+    assert_eq!(v["pk"], "Q".repeat(87));
+    assert_eq!(v["slots"], json!([2, 4]));
+    assert_eq!(v["viewers"], json!([1, 2]));
+    assert_eq!(v["proto"], 2);
+    // Still not answered by the friends lookup, and its key and password flag never reach
+    // the list.
+    let st = get(&t, &format!("/rooms/status?r={private}"), &ip(9))
+        .await
+        .json();
+    assert_eq!(st["rooms"], json!({}));
+    let list = get(&t, "/rooms?locked=1", &ip(9)).await.body;
+    assert!(!list.contains(&"Q".repeat(87)), "{list}");
+    assert!(!list.contains(&code_key("SECRET")), "{list}");
+
+    for code in ["FRIEND", "SECRET"] {
+        let a = get(&t, &find_path(code), &ip(9)).await;
+        no_address(&a.body);
+        let v = a.json();
+        for key in [
+            "name", "host", "tag", "lang", "region", "net", "art", "ck", "caps",
+        ] {
+            assert!(v.get(key).is_none(), "{key} in {v}");
+        }
+        for text in [
+            "Alex",
+            "AB12",
+            "Secret den",
+            "Riley",
+            "C0DE",
+            "eu-west",
+            "eu-east",
+        ] {
+            assert!(!a.body.contains(text), "{text} in {}", a.body);
+        }
+    }
+
+    // Unknown codes, bad and missing fingerprints: 404 no_room.
+    for path in [
+        find_path("NOPE22"),
+        "/rooms/find?k=short".to_string(),
+        "/rooms/find".to_string(),
+    ] {
+        let a = get(&t, &path, &ip(10)).await;
+        assert_eq!(a.status, 404, "{path}");
+        assert_eq!(a.json(), json!({"why": "no_room"}));
+    }
+    let m = t.hub.shared.metrics_text();
+    assert_eq!(metric(&m, "hub_rooms_find_total{result=\"found\"}"), 5);
+    assert_eq!(metric(&m, "hub_rooms_find_total{result=\"missed\"}"), 3);
+    // Neither a fingerprint nor a code is ever in a log line or the metrics.
+    for code in ["PUBLIC", "FRIEND", "SECRET", "NOPE22"] {
+        assert!(!m.contains(&code_key(code)));
+        for l in t.logs.lock().unwrap().iter() {
+            assert!(!l.contains(&code_key(code)) && !l.contains(code), "{l}");
+        }
+    }
+}
+
+/// The index follows the card: a new code replaces the old one at once, a card without one
+/// drops it, and withdrawing the card or closing its socket ends it. Two cards with one
+/// fingerprint: the newest wins, and the other takes it back when that one goes.
+#[tokio::test]
+async fn the_code_index_follows_the_card() {
+    let t = start(cfg()).await;
+    let mut c = card("Couch chaos");
+    c["ck"] = json!(code_key("AAAAAA"));
+    let (mut h, r) = listed(&t, 1, &ip(1), c.clone()).await;
+    let found = |code: &'static str| {
+        let t = &t;
+        async move {
+            let a = get(t, &find_path(code), &ip(9)).await;
+            (a.status == 200).then(|| a.json()["room"].as_str().unwrap().to_string())
+        }
+    };
+    assert_eq!(found("AAAAAA").await.as_deref(), Some(r.as_str()));
+    // New link: the new fingerprint replaces the old.
+    c["ck"] = json!(code_key("BBBBBB"));
+    send(&mut h, json!({"t":"ad","ad":c})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    assert_eq!(found("AAAAAA").await, None);
+    assert_eq!(found("BBBBBB").await.as_deref(), Some(r.as_str()));
+    // A bad one is dropped (the card stays), and with it the old.
+    c["ck"] = json!("not-a-fingerprint");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    send(&mut h, json!({"t":"ad","ad":c})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    assert_eq!(found("BBBBBB").await, None);
+    assert_eq!(
+        get(&t, &format!("/rooms/status?r={r}"), &ip(9))
+            .await
+            .json()["rooms"][&r]["listed"],
+        true
+    );
+    c["ck"] = json!(code_key("CCCCCC"));
+    send(&mut h, json!({"t":"ad","ad":c})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    assert_eq!(found("CCCCCC").await.as_deref(), Some(r.as_str()));
+    // A renewal keeps it.
+    send(&mut h, json!({"t":"ad"})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_ok");
+    assert_eq!(found("CCCCCC").await.as_deref(), Some(r.as_str()));
+    // Withdrawn: gone.
+    send(&mut h, json!({"t":"unad"})).await;
+    assert_eq!(recv(&mut h).await["t"], "ad_gone");
+    assert_eq!(found("CCCCCC").await, None);
+
+    // Two cards, one fingerprint: the newest wins; when it goes, the other has it again.
+    let mut a = card("First room");
+    a["ck"] = json!(code_key("DDDDDD"));
+    let (_ha, ra) = listed(&t, 2, &ip(2), a).await;
+    let mut b = card("Second room");
+    b["ck"] = json!(code_key("DDDDDD"));
+    let (hb, rb) = listed(&t, 3, &ip(3), b).await;
+    assert_eq!(found("DDDDDD").await.as_deref(), Some(rb.as_str()));
+    drop(hb);
+    eventually(|| {
+        metric(
+            &t.hub.shared.metrics_text(),
+            "hub_ads_removed_total{why=\"closed\"}",
+        ) == 1
+    })
+    .await;
+    assert_eq!(found("DDDDDD").await.as_deref(), Some(ra.as_str()));
+    drop(h);
+}
+
+/// Cards that expire unrenewed take their fingerprint with them.
+#[tokio::test]
+async fn an_expired_card_is_not_found_by_its_code() {
+    let mut c = cfg();
+    c.rooms.ad_renew = Duration::from_millis(300);
+    let t = start(c).await;
+    let mut k = card("Short lived");
+    k["ck"] = json!(code_key("EEEEEE"));
+    let (_h, _r) = listed(&t, 1, &ip(1), k).await;
+    assert_eq!(get(&t, &find_path("EEEEEE"), &ip(9)).await.status, 200);
+    eventually(|| {
+        metric(
+            &t.hub.shared.metrics_text(),
+            "hub_ads_removed_total{why=\"stale\"}",
+        ) == 1
+    })
+    .await;
+    assert_eq!(get(&t, &find_path("EEEEEE"), &ip(9)).await.status, 404);
+}
+
+/// Ten misses in ten minutes per client, then 429 `rate_limited` with `retry_s` (and
+/// `Retry-After`), even for a code that would be found; hits take nothing; another client is
+/// not affected.
+#[tokio::test]
+async fn misses_are_limited_per_client_and_hits_are_free() {
+    let t = start(cfg()).await;
+    let mut c = card("Couch chaos");
+    c["ck"] = json!(code_key("HITHIT"));
+    let (_h, r) = listed(&t, 1, &ip(1), c).await;
+    let guesser = ip(20);
+    for _ in 0..5 {
+        let a = get(&t, &find_path("HITHIT"), &guesser).await;
+        assert_eq!(a.status, 200);
+        assert_eq!(a.json()["room"], json!(r));
+    }
+    for i in 0..10 {
+        let a = get(
+            &t,
+            &format!("/rooms/find?k={}", "A".repeat(21) + &i.to_string()),
+            &guesser,
+        )
+        .await;
+        assert_eq!(a.status, 404, "miss {i}");
+    }
+    for path in [find_path("ZZZZZZ"), find_path("HITHIT")] {
+        let a = get(&t, &path, &guesser).await;
+        assert_eq!(a.status, 429, "{path}");
+        let v = a.json();
+        assert_eq!(v["why"], "rate_limited");
+        let retry = v["retry_s"].as_u64().unwrap();
+        assert!((1..=60).contains(&retry), "{retry}");
+        assert_eq!(a.header("retry-after"), Some(retry.to_string()));
+        assert!(!a.body.contains(&r));
+    }
+    // Someone else still finds it, and misses on their own count.
+    assert_eq!(get(&t, &find_path("HITHIT"), &ip(21)).await.status, 200);
+    assert_eq!(get(&t, &find_path("ZZZZZZ"), &ip(21)).await.status, 404);
+    let m = t.hub.shared.metrics_text();
+    assert_eq!(metric(&m, "hub_rooms_find_total{result=\"limited\"}"), 2);
+    assert_eq!(metric(&m, "hub_rooms_find_total{result=\"missed\"}"), 11);
+    assert_eq!(metric(&m, "hub_rooms_find_total{result=\"found\"}"), 6);
+}
+
+/// Like the other rooms routes: our origins get CORS headers, others 403; rooms switched off
+/// answer `{"off":true}`; a blocked address gets nothing.
+#[tokio::test]
+async fn the_code_lookup_is_gated_like_the_other_rooms_routes() {
+    let mut c = cfg();
+    c.rooms.blocklist = "ip 198.51.100.79/32".into();
+    let t = start(c).await;
+    let mut k = card("Cors room");
+    k["ck"] = json!(code_key("CORSED"));
+    let (_h, r) = listed(&t, 1, &ip(1), k).await;
+    let path = find_path("CORSED");
+    for origin in [SITE, "tauri://localhost", "http://tauri.localhost"] {
+        let a = get_at(
+            t.hub.http_addr,
+            &path,
+            &[("origin", origin), ("x-forwarded-for", &ip(5))],
+        )
+        .await;
+        assert_eq!(a.status, 200, "{origin}");
+        assert_eq!(
+            a.header("access-control-allow-origin").as_deref(),
+            Some(origin)
+        );
+        assert_eq!(a.json()["room"], json!(r));
+    }
+    let a = get_at(
+        t.hub.http_addr,
+        &path,
+        &[
+            ("origin", "https://evil.example"),
+            ("x-forwarded-for", &ip(5)),
+        ],
+    )
+    .await;
+    assert_eq!(a.status, 403);
+    assert!(!a.body.contains(&r));
+    let a = get(&t, &path, "198.51.100.79").await;
+    assert_eq!(a.status, 403);
+    assert!(!a.body.contains(&r));
+    assert_eq!(
+        metric(
+            &t.hub.shared.metrics_text(),
+            "hub_rooms_find_total{result=\"blocked\"}"
+        ),
+        2
+    );
+
+    let mut c = cfg();
+    c.rooms.enabled = false;
+    let t = start(c).await;
+    let a = get(&t, &find_path("CORSED"), &ip(5)).await;
+    assert_eq!(a.status, 200);
+    assert_eq!(a.json(), json!({"off": true}));
+}
+
+/// One IPv6 /48 holds 65,536 /64s, each a client of its own: their misses are also counted
+/// together (30, then three a minute). And the whole hub has a miss budget: past it, everyone
+/// waits a little.
+#[tokio::test]
+async fn misses_are_limited_per_v6_site_and_on_the_whole_hub() {
+    let t = start(cfg()).await;
+    let mut limited_at = None;
+    for i in 0..40u32 {
+        // A new /64 of the same /48 each time.
+        let a = get(&t, &find_path("ZZZZZZ"), &format!("2001:db8:7:{i:x}::1")).await;
+        if a.status == 429 {
+            assert_eq!(a.json()["why"], "rate_limited");
+            limited_at = Some(i);
+            break;
+        }
+        assert_eq!(a.status, 404);
+    }
+    assert_eq!(limited_at, Some(30), "the /48's 30 misses");
+    // Another /48 and IPv4 clients are not affected.
+    assert_eq!(
+        get(&t, &find_path("ZZZZZZ"), "2001:db8:8::1").await.status,
+        404
+    );
+    assert_eq!(get(&t, &find_path("ZZZZZZ"), &ip(30)).await.status, 404);
+
+    let mut c = cfg();
+    c.rooms.find_misses_all = ps5upload_hub::throttle::Rule::per_min(5.0, 1.0);
+    let t = start(c).await;
+    let mut k = card("Found anyway");
+    k["ck"] = json!(code_key("GLOBAL"));
+    let (_h, _r) = listed(&t, 1, &ip(1), k).await;
+    for n in 0..5 {
+        assert_eq!(get(&t, &find_path("ZZZZZZ"), &ip(40 + n)).await.status, 404);
+    }
+    // The hub's budget is spent: a new client waits too, even for a code that is there.
+    let a = get(&t, &find_path("GLOBAL"), &ip(60)).await;
+    assert_eq!(a.status, 429);
+    assert_eq!(a.json()["why"], "rate_limited");
+}
+
+/// A card's `ck` lets anyone who sees it recover the code in seconds (6 characters): the hub
+/// only looks rooms up by it and never sends it, in any answer, the metrics or a log.
+#[tokio::test]
+async fn no_answer_ever_holds_a_cards_code_fingerprint() {
+    let mut c = cfg();
+    c.rooms.list_cache = Duration::from_millis(1);
+    let t = start(c).await;
+    let ck = |c: &str| code_key(c);
+    let mut p = card("Open house");
+    p["ck"] = json!(ck("PUBLIC"));
+    let (mut hp, public) = listed(&t, 1, &ip(1), p).await;
+    let mut f = card("Alex den");
+    f["listed"] = json!(false);
+    f["sum"] = json!(true);
+    f["ck"] = json!(ck("FRIEND"));
+    let (_hf, friends) = listed(&t, 2, &ip(2), f).await;
+    let mut s = summary(60);
+    s["ck"] = json!(ck("SECRET"));
+    s["pk"] = json!("Q".repeat(87));
+    let (_hs, private) = listed(&t, 3, &ip(3), s).await;
+    // The host answers its preview with whatever it has.
+    let preview = tokio::spawn({
+        let addr = t.hub.http_addr;
+        let public = public.clone();
+        async move {
+            get_at(
+                addr,
+                &format!("/rooms/{public}/preview"),
+                &[("x-forwarded-for", "203.0.113.200")],
+            )
+            .await
+        }
+    });
+    let pv = recv(&mut hp).await;
+    assert_eq!(pv["t"], "preview");
+    send(
+        &mut hp,
+        json!({"t":"preview","pid":pv["pid"],"data":{"room":{"name":"Open house"}}}),
+    )
+    .await;
+    let mut bodies = vec![preview.await.unwrap().body];
+    for path in [
+        "/rooms".to_string(),
+        "/rooms?locked=1".to_string(),
+        "/rooms?only=locked".to_string(),
+        format!("/rooms/status?r={public},{friends},{private}"),
+        find_path("PUBLIC"),
+        find_path("FRIEND"),
+        find_path("SECRET"),
+        find_path("NOPE22"),
+        format!("/rooms/{private}/preview"),
+        "/rooms/art?i=AAAAAAAAAA".to_string(),
+    ] {
+        let a = get(&t, &path, &ip(9)).await;
+        bodies.push(format!("{}\n{}", a.head, a.body));
+    }
+    bodies.push(t.hub.shared.metrics_text());
+    bodies.extend(t.logs.lock().unwrap().iter().cloned());
+    for b in &bodies {
+        for code in ["PUBLIC", "FRIEND", "SECRET"] {
+            assert!(!b.contains(&ck(code)), "the {code} fingerprint in: {b}");
+        }
+    }
+}
