@@ -261,6 +261,15 @@ jobs:
           scripts/play-app-ci.sh pkg payload/play
           ls -la payload/play
 
+      # PS5Upload Play PS4 (title FAKE99262): the same app built for the PS4 with the OpenOrbis
+      # toolchain (scripts/play-app-ci.sh ps4, pinned and checked), packed by our own PS4 writer.
+      - name: Build PS5Upload Play PS4 package
+        if: steps.play.outputs.present == 'true'
+        timeout-minutes: 30
+        run: |
+          scripts/play-app-ci.sh ps4 payload/play
+          ls -la payload/play
+
       - name: Upload payload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -1356,6 +1365,11 @@ jobs:
           for f in artifacts/ps5upload-payload/play/PS5Upload-Play-FAKE99261-*.zip; do
             cp -v "$f" "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.zip"
           done
+          # PS5Upload Play PS4 (title FAKE99262), the same app for the PS4.
+          for f in artifacts/ps5upload-payload/play/PS5Upload-Play-PS4-FAKE99262-*.pkg; do
+            [ -f "$f" ] || continue
+            cp -v "$f" "release/PS5Upload-Play-PS4-FAKE99262-${TAG_VERSION}.pkg"
+          done
           # Its PS5 package build, for consoles that install fake packages.
           for f in artifacts/ps5upload-payload/play/PS5Upload-Play-FAKE99261-*.pkg; do
             [ -f "$f" ] || continue
@@ -1430,6 +1444,12 @@ jobs:
           if [ -f apps/play/Makefile ] && grep -q '^pkg:' apps/play/Makefile \
             && [ ! -s "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.pkg" ]; then
             echo "::error::release asset missing or empty: PS5Upload-Play-FAKE99261-${TAG_VERSION}.pkg"
+            missing=$((missing + 1))
+          fi
+          # PS5Upload Play PS4, once apps/play/Makefile has the ps4-spike target (verify-release.sh: same rule).
+          if [ -f apps/play/Makefile ] && grep -q '^ps4-spike:' apps/play/Makefile \
+            && [ ! -s "release/PS5Upload-Play-PS4-FAKE99262-${TAG_VERSION}.pkg" ]; then
+            echo "::error::release asset missing or empty: PS5Upload-Play-PS4-FAKE99262-${TAG_VERSION}.pkg"
             missing=$((missing + 1))
           fi
           if [ "$missing" -gt 0 ]; then

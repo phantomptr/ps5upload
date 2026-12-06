@@ -20,7 +20,8 @@ mkdir -p "$out/obj" "$out/logs" "$out/deps"
 title_id=FAKE99262
 content_id=UP9000-FAKE99262_00-PS5UPLOADPLAYPS4
 title='PS5Upload Play PS4'
-app_ver=00.01
+# APP_VER/VERSION: the release's major.minor ("13.1.10" -> 13.01); the PS4 field has two parts.
+app_ver=$(awk -F. '{printf "%02d.%02d", $1, $2}' "$root/../../VERSION")
 paid=0x3800000000000011
 
 if [[ $stage == pkg ]]; then

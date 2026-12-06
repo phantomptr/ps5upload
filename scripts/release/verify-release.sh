@@ -74,6 +74,18 @@ if grep -qxF "$play_pkg" <<<"$optional"; then
     required="$(printf '%s\n%s' "$required" "$play_pkg")"
   fi
 fi
+# PS5Upload Play PS4 (PS5Upload-Play-PS4-FAKE99262-<v>.pkg), once the tag's apps/play/Makefile has
+# the `ps4-spike` target that builds it (publish.yml requires it from then on).
+play_ps4="PS5Upload-Play-PS4-FAKE99262-$version.pkg"
+if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+  git show "$tag:apps/play/Makefile" 2>/dev/null | grep -q '^ps4-spike:' && ps4_required=1 || ps4_required=0
+else
+  [[ -f apps/play/Makefile ]] && grep -q '^ps4-spike:' apps/play/Makefile && ps4_required=1 || ps4_required=0
+fi
+if (( ps4_required )); then
+  optional="$(grep -vxF "$play_ps4" <<<"$optional" || true)"
+  required="$(printf '%s\n%s' "$required" "$play_ps4")"
+fi
 if ! grep -qxF LICENSE <<<"$fixed"; then
   echo "verify-release: $workflow no longer copies LICENSE into release/; did that step change shape?" >&2
   exit 2
