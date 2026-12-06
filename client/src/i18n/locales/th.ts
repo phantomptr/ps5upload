@@ -6224,6 +6224,7 @@ c2c_test_deep_bad: "การส่งทดสอบ 4 KiB ไปไม่ถ�
 "cw_queue_err_interrupted": "หยุดกลางคัน: helper เริ่มใหม่",
 "cw_queue_failed": "ไม่สำเร็จ: {why}",
 "cw_queue_cancelled": "ยกเลิกแล้ว",
+"cw_queue_install_unstoppable": "กำลังติดตั้งบน PS5 — หยุดตอนนี้ไม่ได้แล้ว หากไม่ต้องการ ให้ถอนการติดตั้งภายหลัง",
 "cw_queue_wait_convert": "กำลังรอให้การแปลงบน PS5 นี้เสร็จ",
 "cw_queue_wait_install": "กำลังรอให้ PS5 ติดตั้งรายการอื่นเสร็จ",
 "cw_queue_wait_app": "กำลังรอ: แอปบนคอมพิวเตอร์ของคุณกำลังติดตั้งบน PS5 เครื่องนี้",

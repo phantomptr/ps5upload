@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Extracting",
   "cw_queue_failed": "Failed: {why}",
   "cw_queue_full": "The queue is full. Clear finished items, then try again.",
+  "cw_queue_install_unstoppable": "Installing on the PS5 — this can't be stopped now. Uninstall it afterwards if you don't want it.",
   "cw_queue_installing": "Installing",
   "cw_queue_kind_extract": "Extract",
   "cw_queue_pause": "Pause",

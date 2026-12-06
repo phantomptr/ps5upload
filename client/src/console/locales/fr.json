@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Extraction",
   "cw_queue_failed": "Échec : {why}",
   "cw_queue_full": "La file d’attente est pleine. Efface les éléments terminés, puis réessaie.",
+  "cw_queue_install_unstoppable": "Installation sur la PS5 en cours — elle ne peut plus être arrêtée. Désinstallez-le ensuite si vous n'en voulez pas.",
   "cw_queue_installing": "Installation",
   "cw_queue_kind_extract": "Extraire",
   "cw_queue_pause": "Pause",

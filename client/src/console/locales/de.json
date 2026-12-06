@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Wird entpackt",
   "cw_queue_failed": "Fehlgeschlagen: {why}",
   "cw_queue_full": "Die Warteschlange ist voll. Entferne erledigte Einträge und versuche es erneut.",
+  "cw_queue_install_unstoppable": "Wird auf der PS5 installiert – das lässt sich jetzt nicht mehr stoppen. Deinstalliere es danach, wenn du es nicht willst.",
   "cw_queue_installing": "Wird installiert",
   "cw_queue_kind_extract": "Entpacken",
   "cw_queue_pause": "Pausieren",

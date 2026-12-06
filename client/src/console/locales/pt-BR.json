@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Extraindo",
   "cw_queue_failed": "Falhou: {why}",
   "cw_queue_full": "A fila está cheia. Limpe os concluídos e tente de novo.",
+  "cw_queue_install_unstoppable": "Instalando no PS5 — não é possível parar agora. Desinstale depois se não quiser.",
   "cw_queue_installing": "Instalando",
   "cw_queue_kind_extract": "Extração",
   "cw_queue_pause": "Pausar",

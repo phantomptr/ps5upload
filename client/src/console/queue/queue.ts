@@ -95,6 +95,14 @@ export function parseQueue(raw: unknown): Queue {
 
 export const unfinished = (i: QueueItem) => i.state === "pending" || i.state === "running";
 
+/**
+ * An install the console's installer has taken (#1017): it installs (step 1, or 2 straight from a
+ * share) with a job of its own, and nothing stops a console's install, so Stop is not offered (the
+ * helper refuses it: cq_unstoppable, "install_unstoppable"). While its package is copied in it can
+ * be stopped, as Files' installs can until Sony has the package (files/pkg.ts installStoppable).
+ */
+export const installTaken = (i: QueueItem) => i.kind === "install" && i.state === "running" && i.step >= 1 && i.job !== "";
+
 /** Where a pending item stands in line (1: next), or 0. */
 export function linePosition(q: Queue, id: number): number {
   const line = q.items.filter((i) => i.state === "pending");

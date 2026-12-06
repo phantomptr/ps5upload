@@ -776,7 +776,16 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
         return;
     }
     snprintf(name, sizeof name, "%s.pkg", lib_title_id_in(info->title_id, tid) ? tid : "package");
-    rc = serve_start(&fs, rfs_close, path, name, tag, NULL, &si);
+    {
+        /* Settings' "Faster copy from network shares" (#1017) also reads a streamed package with
+         * several reads in flight, on a share that can (smbd_serve.h); absent (an older helper, or
+         * the setting off) is one read at a time, as before. */
+        serve_opts_t so;
+        int read_ahead = 0;
+        memset(&so, 0, sizeof so);
+        if (sj_bool(r, n, "read_ahead", &read_ahead) > 0 && read_ahead) so.window = SERVE_WINDOW;
+        rc = serve_start(&fs, rfs_close, path, name, tag, &so, &si);
+    }
     if (rc != 0) {
         free(info);
         reply_err(b, rc, NULL);

@@ -6217,6 +6217,7 @@ c2c_test_deep_bad: "لم يصل الإرسال التجريبي بحجم 4 KiB: 
 "cw_queue_err_interrupted": "توقف: أُعيد تشغيل المساعد",
 "cw_queue_failed": "فشل: {why}",
 "cw_queue_cancelled": "أُلغي",
+"cw_queue_install_unstoppable": "يجري التثبيت على PS5 — لا يمكن إيقافه الآن. ألغِ تثبيته بعد ذلك إن لم تكن تريده.",
 "cw_queue_wait_convert": "في انتظار انتهاء التحويل على PS5 هذا",
 "cw_queue_wait_install": "في انتظار أن ينهي PS5 تثبيتًا آخر",
 "cw_queue_wait_app": "في الانتظار: التطبيق على الكمبيوتر يثبّت على هذا الـ PS5",

@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Çıkartılıyor",
   "cw_queue_failed": "Başarısız: {why}",
   "cw_queue_full": "Kuyruk dolu. Bitenleri temizleyip tekrar dene.",
+  "cw_queue_install_unstoppable": "PS5'e yükleniyor — bu artık durdurulamaz. İstemiyorsanız sonra kaldırın.",
   "cw_queue_installing": "Yükleniyor",
   "cw_queue_kind_extract": "Çıkartma",
   "cw_queue_pause": "Duraklat",

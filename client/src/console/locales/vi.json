@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Đang giải nén",
   "cw_queue_failed": "Thất bại: {why}",
   "cw_queue_full": "Hàng đợi đã đầy. Xóa mục đã xong rồi thử lại.",
+  "cw_queue_install_unstoppable": "Đang cài trên PS5 — giờ không thể dừng được nữa. Nếu không muốn, hãy gỡ cài đặt sau đó.",
   "cw_queue_installing": "Đang cài đặt",
   "cw_queue_kind_extract": "Giải nén",
   "cw_queue_pause": "Tạm dừng",

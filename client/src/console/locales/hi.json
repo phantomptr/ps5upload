@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "एक्सट्रैक्ट हो रहा है",
   "cw_queue_failed": "विफल: {why}",
   "cw_queue_full": "कतार भर गई है। पूरे हुए हटाकर फिर कोशिश करें।",
+  "cw_queue_install_unstoppable": "PS5 पर इंस्टॉल हो रहा है — इसे अब रोका नहीं जा सकता। न चाहें तो बाद में अनइंस्टॉल कर दें।",
   "cw_queue_installing": "इंस्टॉल हो रहा है",
   "cw_queue_kind_extract": "एक्सट्रैक्ट",
   "cw_queue_pause": "रोकें",

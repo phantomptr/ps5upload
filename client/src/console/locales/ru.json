@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Распаковка",
   "cw_queue_failed": "Не удалось: {why}",
   "cw_queue_full": "Очередь заполнена. Убери завершённые и попробуй снова.",
+  "cw_queue_install_unstoppable": "Идёт установка на PS5 — остановить её сейчас нельзя. Если она вам не нужна, удалите игру после установки.",
   "cw_queue_installing": "Установка",
   "cw_queue_kind_extract": "Распаковка",
   "cw_queue_pause": "Пауза",

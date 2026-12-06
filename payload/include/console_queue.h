@@ -78,8 +78,15 @@ typedef struct {
 long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int replace, int64_t now);
 
 /* Cancel item `id`: 1 a pending one was cancelled; 2 the running one is asked to stop (its job,
- * when it has one, copied to `job`: the caller cancels it); 0 not found; -1 it had ended. */
+ * when it has one, copied to `job`: the caller cancels it); 0 not found; -1 it had ended; -2 it is
+ * an install the console's installer has taken (cq_unstoppable): nothing changes. */
 int cq_cancel(uint32_t id, char job[CQ_JOB_MAX]);
+
+/* 1 when running item `it` is an install Sony's installer has taken (#1017): the console installs
+ * it (step 1, or CQ_STEP_STREAM from a share) with a job of its own, and there is no way to stop a
+ * console's install task, so Stop is refused ("install_unstoppable") and the page hides it. While
+ * its package is still copied in (step 0), or between steps (no job yet), it can be stopped. */
+int cq_unstoppable(const cq_item_t *it);
 
 /* Put pending item `id` first. 1 moved, 0 not pending. */
 int cq_top(uint32_t id);

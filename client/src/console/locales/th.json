@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "กำลังแตกไฟล์",
   "cw_queue_failed": "ไม่สำเร็จ: {why}",
   "cw_queue_full": "คิวเต็ม ล้างรายการที่เสร็จแล้วแล้วลองใหม่",
+  "cw_queue_install_unstoppable": "กำลังติดตั้งบน PS5 — หยุดตอนนี้ไม่ได้แล้ว หากไม่ต้องการ ให้ถอนการติดตั้งภายหลัง",
   "cw_queue_installing": "กำลังติดตั้ง",
   "cw_queue_kind_extract": "แตกไฟล์",
   "cw_queue_pause": "หยุดชั่วคราว",

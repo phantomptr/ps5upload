@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "جارٍ الاستخراج",
   "cw_queue_failed": "فشل: {why}",
   "cw_queue_full": "قائمة الانتظار ممتلئة. امسح المكتملة ثم حاول مجددًا.",
+  "cw_queue_install_unstoppable": "يجري التثبيت على PS5 — لا يمكن إيقافه الآن. ألغِ تثبيته بعد ذلك إن لم تكن تريده.",
   "cw_queue_installing": "جارٍ التثبيت",
   "cw_queue_kind_extract": "استخراج",
   "cw_queue_pause": "إيقاف مؤقت",

@@ -6236,6 +6236,7 @@ c2c_test_deep_bad: "4 KiB のテスト送信が届きませんでした: {detail
 "cw_queue_err_interrupted": "中断: ヘルパーが再起動しました",
 "cw_queue_failed": "失敗: {why}",
 "cw_queue_cancelled": "キャンセル済み",
+"cw_queue_install_unstoppable": "PS5 にインストール中です — 今は停止できません。不要な場合は完了後にアンインストールしてください。",
 "cw_queue_wait_convert": "このPS5での変換の完了を待っています",
 "cw_queue_wait_install": "PS5が別のインストールを終えるのを待っています",
 "cw_queue_wait_app": "待機中：コンピューターのアプリがこの PS5 にインストール中です",

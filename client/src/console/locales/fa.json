@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "در حال استخراج",
   "cw_queue_failed": "ناموفق: {why}",
   "cw_queue_full": "صف پر است. تمام‌شده‌ها را پاک کنید و دوباره امتحان کنید.",
+  "cw_queue_install_unstoppable": "در حال نصب روی PS5 — اکنون نمی‌توان آن را متوقف کرد. اگر آن را نمی‌خواهید، بعداً حذفش کنید.",
   "cw_queue_installing": "در حال نصب",
   "cw_queue_kind_extract": "استخراج",
   "cw_queue_pause": "مکث",

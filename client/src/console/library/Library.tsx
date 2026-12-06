@@ -12,7 +12,8 @@ import { onNavAction } from "../nav";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
-import { addToQueue, cancelQueued, fetchQueue, itemFor, unfinished, useQueue, type Queue } from "../queue/queue";
+import { addToQueue, cancelQueued, fetchQueue, installTaken, itemFor, unfinished, useQueue, type Queue } from "../queue/queue";
+import { useTitlesReload } from "../sync/titles";
 import { itemLine } from "../queue/QueueList";
 import { Modal } from "../ui/Modal";
 import { useJobs } from "../home/useJobs";
@@ -293,9 +294,14 @@ function PartRow({
             ) : null}
           </span>
         ) : null}
+        {item && installTaken(item) && !item.cancel ? (
+          <span className="cw-libpart-meta cw-dim" data-queue-unstoppable="">
+            {t("cw_queue_install_unstoppable")}
+          </span>
+        ) : null}
       </div>
       <span className="cw-libpart-actions">
-        {queued && item && !item.cancel ? (
+        {queued && item && !item.cancel && !installTaken(item) ? (
           <button type="button" className="cw-focusable cw-button is-danger" data-nav-default={def()} data-action="queue-cancel" onClick={() => p.onCancelQueued(item.id)}>
             <Square aria-hidden />
             <span>{t(item.state === "running" ? "cw_lib_stop" : "cw_queue_remove")}</span>
@@ -1308,7 +1314,9 @@ export function Library({
 
 
   const showInFiles = ctx?.canOpen("files") ? (path: string) => ctx.openSection("files", { path }) : null;
-  const { queue } = useQueue();
+  const { queue, loaded: queueLoaded } = useQueue();
+  // The "Installed" tags follow installs that end while the section is open (#1017).
+  useTitlesReload(() => void loadInstalledIds(), queue, queueLoaded);
   // Another device's install on this console (its install lock), so its game's card says Installing.
   const { jobs } = useJobs();
   const installLock = jobs.find((j) => j.lock)?.name ?? null;
@@ -1351,7 +1359,15 @@ export function Library({
         onRegister={(path, name) => void register(path, name)}
         queue={queue}
         onCancelQueued={(id) =>
-          void cancelQueued(id).catch((err: unknown) => patch({ message: { tone: "error", text: failText(err) || String(err) } }))
+          void cancelQueued(id).catch((err: unknown) =>
+            patch({
+              message:
+                // Stop pressed just as the console's installer took the install (#1017): it goes on.
+                err instanceof ApiError && err.code === "install_unstoppable"
+                  ? { tone: "info", text: t("cw_queue_install_unstoppable") }
+                  : { tone: "error", text: failText(err) || String(err) },
+            }),
+          )
         }
         onShowInFiles={showInFiles}
         bound={bound}

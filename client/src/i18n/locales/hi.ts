@@ -6231,6 +6231,7 @@ c2c_test_deep_bad: "4 KiB का परीक्षण नहीं पहुँ
 "cw_queue_err_interrupted": "रुक गया: हेल्पर फिर से शुरू हुआ",
 "cw_queue_failed": "विफल: {why}",
 "cw_queue_cancelled": "रद्द किया गया",
+"cw_queue_install_unstoppable": "PS5 पर इंस्टॉल हो रहा है — इसे अब रोका नहीं जा सकता। न चाहें तो बाद में अनइंस्टॉल कर दें।",
 "cw_queue_wait_convert": "इस PS5 पर बदलाव पूरा होने का इंतज़ार",
 "cw_queue_wait_install": "PS5 के दूसरा इंस्टॉल पूरा करने का इंतज़ार",
 "cw_queue_wait_app": "प्रतीक्षा: आपके कंप्यूटर का ऐप इस PS5 पर इंस्टॉल कर रहा है",
