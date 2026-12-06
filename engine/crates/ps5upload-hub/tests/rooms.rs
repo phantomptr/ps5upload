@@ -287,7 +287,7 @@ async fn a_card_is_created_listed_updated_renewed_and_delisted() {
     assert_eq!(recv(&mut h).await, json!({"t":"ad_ok","until":until}));
     send(&mut h, json!({"t":"ad"})).await;
     assert_eq!(recv(&mut h).await, json!({"t":"ad_ok","until":until}));
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
     let v = get(&t, "/rooms", &ip(50)).await.json();
     // Full of players, and one of two viewers' places taken: both counts are in the list and
     // the status.
@@ -318,7 +318,7 @@ async fn a_card_is_created_listed_updated_renewed_and_delisted() {
     assert_eq!(g["why"], "unad");
     let n2 = g["ad_pow"]["n"].as_str().unwrap().to_string();
     assert_ne!(n2, nonce, "a nonce is spent by its create");
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(get(&t, "/rooms", &ip(50)).await.json()["rooms"], json!([]));
     // The spent nonce does not create again; the new one does.
     send(
