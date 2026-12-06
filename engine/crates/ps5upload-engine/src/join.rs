@@ -3064,6 +3064,8 @@ impl Party {
             v["passed"] = (g.on_seat() && g.passed_from.is_some()).into();
             // The PS5 keeps refusing their controller: nothing they press reaches the TV.
             v["pad_refused"] = g.trace.input_refused().into();
+            // A stranger with no pad waits for the host to choose "Guests play as" (13.1.10).
+            v["wait_profile"] = g.awaits_seat.into();
             v
         };
         // Players only: a host view from before viewers lists everyone here as "Player N".

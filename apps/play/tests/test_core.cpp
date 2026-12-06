@@ -271,6 +271,12 @@ void test_guest_messages()
     CHECK(proto::parse_guest(both, std::strlen(both), e) && e.type == proto::GuestEvent::status && e.player == 3);
     const char *st = R"({"status":{"player":2,"state":"playing","rtt_ms":12,"host":"Desk","block_system":true,"stream_seat":false,"plays_as":null,"seat_note":null,"move_first":false,"host_user":null,"took_host":false,"queue":0,"skipped":3,"codec_warning":null}})";
     CHECK(proto::parse_guest(st, std::strlen(st), e) && e.type == proto::GuestEvent::status && e.rtt_ms == 12 && e.block_system && !std::strcmp(e.host, "Desk"));
+    CHECK(!e.wait_profile);
+    // 13.1.10: a guest from Rooms waits for the host to choose their profile; only a real true
+    const char *wp = R"({"status":{"player":2,"state":"picking_user","wait_profile":true}})";
+    CHECK(proto::parse_guest(wp, std::strlen(wp), e) && e.type == proto::GuestEvent::status && e.wait_profile);
+    const char *wn = R"({"status":{"player":2,"wait_profile":"yes"}})";
+    CHECK(proto::parse_guest(wn, std::strlen(wn), e) && !e.wait_profile);
     const char *ru = R"({"rumble":[255,10]})";
     CHECK(proto::parse_guest(ru, std::strlen(ru), e) && e.has_rumble && e.rumble_lr[0] == 255 && e.rumble_lr[1] == 10);
     const char *li = R"({"light":[1,2,300]})";

@@ -30,6 +30,8 @@ export function bridgeWhy(why: unknown, reason: unknown): NetWhy {
       return "no_room";
     case "room_full":
       return "net_full";
+    case "too_many_seats":
+      return "too_many_seats";
     case "mismatch":
       return "mismatch";
     case "offer":

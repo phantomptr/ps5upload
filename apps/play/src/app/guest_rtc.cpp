@@ -76,6 +76,18 @@ HubError hub_error(const char *why, bool knocking) noexcept
     return HubError::fatal;
 }
 
+const char *hub_fail_why(const char *why) noexcept
+{
+    if (why && !std::strcmp(why, "no_room"))
+        return "no_room";
+    if (why && !std::strcmp(why, "room_full"))
+        return "room_full";
+    // 13.1.10: this network already holds its share of the room's places
+    if (why && !std::strcmp(why, "too_many_seats"))
+        return "too_many_seats";
+    return "hub";
+}
+
 void read_knock_no(const json::Doc &d, int obj, char *why, std::size_t why_cap, int *tries_left, char *suggest,
                    std::size_t suggest_cap) noexcept
 {
@@ -419,10 +431,9 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
             }
             if (e == HubError::ignore)
                 continue;
-            fail(e == HubError::not_listed ? "knock_not_listed"
-                 : d.str_is(why, "no_room") ? "no_room"
-                 : d.str_is(why, "room_full") ? "room_full"
-                                               : "hub");
+            char hw[24] = {};
+            d.str(why, hw, sizeof hw);
+            fail(e == HubError::not_listed ? "knock_not_listed" : hub_fail_why(hw));
             break;
         }
         if (!d.str_is(t, "signal") || !d.str_is(d.get(0, "from"), "host"))

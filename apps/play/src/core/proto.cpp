@@ -258,6 +258,7 @@ bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
         ev.stream_seat = d.boolean(d.get(v, "stream_seat"));
         ev.move_first = d.boolean(d.get(v, "move_first"));
         ev.took_host = d.boolean(d.get(v, "took_host"));
+        ev.wait_profile = d.boolean(d.get(v, "wait_profile"));
         copy(ev.role_word, sizeof ev.role_word, d, d.get(v, "role"));
         read_viewer(d, d.get(v, "viewer"), ev);
         return true;

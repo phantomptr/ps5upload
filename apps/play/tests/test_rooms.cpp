@@ -1052,6 +1052,11 @@ void test_knock_ways()
     CHECK(hub_error("knocks_off", true) == HubError::not_listed && hub_error("no_lobby", false) == HubError::not_listed);
     CHECK(hub_error("no_room", true) == HubError::fatal && hub_error("", true) == HubError::fatal &&
           hub_error(nullptr, true) == HubError::fatal);
+    // ... and the words the end screen goes by (13.1.10: too many guests from this network)
+    CHECK(hub_error("too_many_seats", true) == HubError::fatal && hub_error("too_many_seats", false) == HubError::fatal);
+    CHECK(!std::strcmp(hub_fail_why("too_many_seats"), "too_many_seats"));
+    CHECK(!std::strcmp(hub_fail_why("room_full"), "room_full") && !std::strcmp(hub_fail_why("no_room"), "no_room"));
+    CHECK(!std::strcmp(hub_fail_why("rate_limited"), "hub") && !std::strcmp(hub_fail_why(nullptr), "hub"));
     // the knock: a room found by its code is its own kind of entry, with the code; others as before
     {
         JoinExtras x;
