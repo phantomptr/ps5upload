@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { routeEngine, seedConsole } from "./fixtures/engine";
+import { routeEngine, seedConsole, toRoomCheck } from "./fixtures/engine";
 
 // Viewers in Play Rooms, the host's side: people who watch and hear with no seat and no
 // controller. The setting (create and live), an ask to watch, the people list in two groups,
@@ -162,8 +162,7 @@ test("the Viewers setting: Off to 4 when creating a room and live, with the one-
   await choice.getByTestId("room-viewers-3").click();
   await expect(choice.getByTestId("room-viewers-3")).toHaveAttribute("aria-checked", "true");
 
-  // Create a Play Room is in stages: Open room is the last one's.
-  await page.getByTestId("room-setup-step-check").click();
+  await toRoomCheck(page);
   await page.getByTestId("pt-start-invite").click();
   const panel = page.getByTestId("pt-panel");
   await expect(panel.getByTestId("pt-url")).toHaveText(LINK, { timeout: 15_000 });
@@ -199,8 +198,7 @@ test("an ask to watch, players and viewers in two groups, pause and resume, a se
   room.guests.push({ id: 4, name: "Sam", player: 2, state: "playing", role: "player", caps: ["viewers", "ready"], connected: true });
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
-  // Create a Play Room is in stages: Open room is the last one's.
-  await page.getByTestId("room-setup-step-check").click();
+  await toRoomCheck(page);
   await page.getByTestId("pt-start-invite").click();
   const panel = page.getByTestId("pt-panel");
   await expect(panel.getByTestId("pt-url")).toHaveText(LINK, { timeout: 15_000 });
@@ -335,8 +333,7 @@ test("a viewer asks for a seat: on their row, over the picture, away from Play; 
   room.guests.push({ id: 5, name: "Old", player: 3, state: "playing", role: "player", caps: [], can_watch: false, connected: true });
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
-  // Create a Play Room is in stages: Open room is the last one's.
-  await page.getByTestId("room-setup-step-check").click();
+  await toRoomCheck(page);
   await page.getByTestId("pt-start-invite").click();
   const panel = page.getByTestId("pt-panel");
   await expect(panel.getByTestId("pt-url")).toHaveText(LINK, { timeout: 15_000 });
@@ -384,8 +381,7 @@ test("many wrong room codes: the host is told and makes a new code in one press"
   const { room } = await setUp(page);
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
-  // Create a Play Room is in stages: Open room is the last one's.
-  await page.getByTestId("room-setup-step-check").click();
+  await toRoomCheck(page);
   await page.getByTestId("pt-start-invite").click();
   const panel = page.getByTestId("pt-panel");
   await expect(panel.getByTestId("pt-url")).toHaveText(LINK, { timeout: 15_000 });
