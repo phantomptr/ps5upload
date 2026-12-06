@@ -194,7 +194,7 @@ export function CreateRoomFields({
       {/* Block-level, one per line: inline buttons here ran together on one line with no gap. */}
       <button
         type="button"
-        className="block text-left text-sm font-medium text-[var(--color-accent)] hover:underline"
+        className="block text-start text-sm font-medium text-[var(--color-accent)] hover:underline"
         aria-expanded={more}
         onClick={() => setMore(!more)}
         data-testid="room-more"
