@@ -102,6 +102,7 @@ strip = true
 # latent out-of-bounds read in release. 0.5.8 is the latest release, so
 # there is nothing upstream to take. See third_party/unrar/README.md and
 # docs/unrar-upstream-bug.md.
+[patch.crates-io]
 unrar = { path = "../third_party/unrar" }
 # 32-bit fix: archive sizes stay u64 (third_party/sevenz-rust2/README.md, #434).
 sevenz-rust2 = { path = "../third_party/sevenz-rust2" }
