@@ -64,6 +64,13 @@
 //!   `rev` was behind), `{"keep_awake": {"mode": "off" | "transfers" | "always"}}`, `{"app":
 //!   {"open", "foreground", "v"}}` (the app's own state, in the status for PS5Upload), `{"ping":
 //!   t}` (answered `{"pong": t}`).
+//! * **Giving a player a PS5 user** (picking on the TV is off; 13.1.11): `{"assign": {"player" |
+//!   "id", "user"}}` (as `POST /api/join/assign`, the same checks and refusals, answered with
+//!   `player` and `seated`), and `{"users": {}}` (the PS5's users read again now). The status
+//!   carries what the list needs: `together.ps5_users` (`{"users": [{"id", "name", "signed_in",
+//!   "foreground"}], "host": {"id", "name", "chosen"}}`, null before the users were read) and, on
+//!   each player, `user` (`{id, name}` given), `wait_profile`, `wait_why`, `user_gone`,
+//!   `last_user` and `stream_seat`. An older app ignores them.
 //!
 //! **Host routes** (this computer, or a peer `PS5UPLOAD_ALLOW_IP` admits, as the rest of the host
 //! API): `POST /api/play/app/pair {code}` (the code on the TV: 400 `code` when it is not one, 400
@@ -1795,7 +1802,7 @@ async fn host_follow(
 }
 
 /// An intent from a paired app on `console`.
-async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, String> {
+pub(crate) async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, String> {
     match kind {
         "decide" => {
             let ask = b["ask"].as_u64().ok_or("ask")?;
@@ -1821,6 +1828,27 @@ async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, String> {
                 Err("no_player".into())
             }
         }
+        // The host gives a waiting player a PS5 user (My room's "Choose a user"), as `POST
+        // /api/join/assign` and by the same checks: `player` or `id`, and `user`. Refused
+        // `not_waiting`, `signed_out`, `host_user`, `host_unknown`, `in_use`, `no_guest`,
+        // `unreachable`.
+        "assign" => {
+            let who = crate::join::room_api::Sel::from_json(b).ok_or("player")?;
+            let user = b["user"]
+                .as_u64()
+                .and_then(|u| u32::try_from(u).ok())
+                .ok_or("user")?;
+            let (player, seated) = crate::join::room_api::assign_sel(console, who, user)
+                .await
+                .map_err(str::to_string)?;
+            Ok(json!({"player": player, "seated": seated}))
+        }
+        // The PS5's users read again now (for that list): the answer and the status's
+        // `together.ps5_users` say them.
+        "users" => crate::join::read_users(console)
+            .await
+            .map(|v| json!({"ps5_users": v}))
+            .map_err(str::to_string),
         // Play Rooms (My room on the TV): the room's settings and lock, as `POST /api/join/room`.
         "room" => {
             // `{"room": {"set": {…}}}` or the fields themselves (`{"room": {"lock": true}}`).

@@ -804,7 +804,10 @@ pub struct AssignBody {
 async fn signed_in(console: &str) -> Result<Vec<vpad::ConsoleUser>, &'static str> {
     let c = console.to_string();
     match tokio::task::spawn_blocking(move || link::port_for(&c).users(&c)).await {
-        Ok(Ok(u)) => Ok(u),
+        Ok(Ok(u)) => {
+            users_seen(console, &u);
+            Ok(u)
+        }
         _ => Err("unreachable"),
     }
 }
