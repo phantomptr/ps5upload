@@ -815,7 +815,7 @@ int main(int argc, char **argv)
         shot("host-idle-can-host", App::Screen::host, k);
         // the user on the couch is the one Remote Play would sign in: said, with another to pick
         host_start::Plan p;
-        p.vis = 1;
+        p.vis = 0;
         p.players = 2;
         p.viewers = 2;
         app.fake_host_start(p, 4, false);

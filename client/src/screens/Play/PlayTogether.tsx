@@ -694,7 +694,7 @@ export function PlayTogetherPanel({
           {tr(
             "room_empty",
             undefined,
-            "Share your invite, or make the room Friends or Public so people can find it.",
+            "Share your room link or room code, or make the room Public so people can find it.",
           )}
         </p>
       )}

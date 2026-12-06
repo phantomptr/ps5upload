@@ -26,7 +26,8 @@ export interface Room {
   /** The host device's session with this console is live. */
   online: boolean;
   name: string;
-  visibility: "private" | "friends" | "public";
+  /** "friends" (13.0 to 13.1.9) reads as Private, as the engine does. */
+  visibility: "private" | "public";
   locked: boolean;
   game: { name: string | null; title_id: string | null } | null;
   size: number | null;
@@ -64,7 +65,7 @@ export function parseRoom(v: unknown): Room | null {
     kind: str(o.kind),
     online: o.online === true,
     name,
-    visibility: vis === "public" || vis === "friends" ? vis : "private",
+    visibility: vis === "public" ? "public" : "private",
     locked: o.locked === true,
     game: g ? { name: str(g.name) || null, title_id: str(g.title_id) || null } : null,
     size: num(o.size),

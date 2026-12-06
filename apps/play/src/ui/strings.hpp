@@ -449,10 +449,8 @@ namespace play::ui
     X(tab_rp, "Remote Play") \
     X(tab_ps5, "This PS5") \
     X(vis_private, "Private") \
-    X(vis_friends, "Friends") \
     X(vis_public, "Public") \
     X(vis_private_sub, "Only people you invite") \
-    X(vis_friends_sub, "People you've played with see it's open") \
     X(vis_public_sub, "Anyone can find it in Rooms") \
     X(vis_note, "Changing who can see your room never removes anyone.") \
     X(room_head, "%s · %s · %d of %d players") \
@@ -528,7 +526,7 @@ namespace play::ui
     X(owner_only, "Only %s can do this from this TV.") \
     X(pw_short, "A password needs 4 characters or more.") \
     X(set_room_name, "Room name") \
-    X(room_none, "Share your invite, or make the room Friends or Public so people can find it.") \
+    X(room_none, "Share your room code, or make the room Public so people can find it.") \
     X(room_easier, "Easier in PS5Upload › Play › Play Room") \
     X(host_link, "Your PS5 link") \
     X(host_room_closed, "No room open. Start Remote Play in PS5Upload › Play, then open your room here.") \
@@ -678,7 +676,7 @@ namespace play::ui
     X(hs_err_in_use, "Another device is using Remote Play on this PS5.") \
     X(hs_err_asleep, "The PS5 is in rest mode.") \
     X(hs_err_rp_off, "Remote Play is off on this PS5. Turn it on in the Remote Play tab.") \
-    X(hs_err_anywhere, "Friends and Public rooms need invites that work anywhere. Turn that on in the This PS5 tab, or pick Anyone with the code.") \
+    X(hs_err_anywhere, "Public rooms need invites that work anywhere. Turn that on in the This PS5 tab, or pick Anyone with the code.") \
     X(hs_err_timeout, "Remote Play didn't start in time. Look at PS5Upload on %s.") \
     X(hs_err_helper, "The room didn't open: the PS5's helper isn't answering. Send it again from PS5Upload.") \
     X(hs_err_other, "That didn't work (%s). Try again, or look at PS5Upload on %s.")

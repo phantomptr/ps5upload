@@ -17,7 +17,7 @@ namespace play::host_start
 {
 struct Plan
 {
-    int vis = 0;     // who can join: 0 with the code only (private), 1 friends, 2 public
+    int vis = 0;     // who can join: 0 with the code only (private), 2 public (1 was friends, now private)
     int players = 1; // friends who play (1-3; the room's size is this + 1)
     int viewers = 0; // people who may watch (0 nobody, up to 4)
     // the password: 0 keep the room's (or none), 1 the one typed (`password`), 2 none
@@ -28,12 +28,12 @@ struct Plan
 
 inline const char *vis_word(int vis) noexcept
 {
-    return vis == 2 ? "public" : vis == 1 ? "friends" : "private";
+    return vis == 2 ? "public" : "private";
 }
 
 inline int vis_of(const char *word) noexcept
 {
-    return !std::strcmp(word, "public") ? 2 : !std::strcmp(word, "friends") ? 1 : 0;
+    return !std::strcmp(word, "public") ? 2 : 0; // "friends" (13.0 to 13.1.9) is Private
 }
 
 // The plan as the room is now (the last room's settings are the first guess).

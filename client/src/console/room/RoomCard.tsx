@@ -5,7 +5,7 @@ import { t } from "../strings";
 import { playAppErrorText } from "../home/PlayAppCard";
 import { pingBars, useRoom, type Room, type RoomPlayer } from "./room";
 
-/** "Private" · "Friends" · "Public". */
+/** "Private" · "Public". */
 export function visibilityLabel(v: Room["visibility"]): string {
   return t(`cw_room_vis_${v}`);
 }

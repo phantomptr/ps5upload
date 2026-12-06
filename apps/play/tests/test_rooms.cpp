@@ -2767,18 +2767,20 @@ void test_host_start()
     char b[420];
     CHECK(host_start::intent(b, sizeof b, p, false) &&
           !std::strcmp(b, R"("host":{"set":{"visibility":"private","size":3,"viewers":0}})"));
-    // friends, a password, two may watch, another user: all in one intent (the password escaped)
-    p.vis = 1;
+    // private, a password, two may watch, another user: all in one intent (the password escaped)
+    p.vis = 0;
     p.players = 1;
     p.viewers = 2;
     p.pw = 1;
     std::snprintf(p.password, sizeof p.password, "a\"b\\cd");
     std::snprintf(p.user, sizeof p.user, "Bea");
     CHECK(host_start::intent(b, sizeof b, p, false) &&
-          !std::strcmp(b, R"("host":{"set":{"visibility":"friends","size":2,"viewers":2,"password":"a\"b\\cd"},"user":"Bea"})"));
+          !std::strcmp(b, R"("host":{"set":{"visibility":"private","size":2,"viewers":2,"password":"a\"b\\cd"},"user":"Bea"})"));
     // no password: the room's old one is cleared only when it has one
     p.pw = 2;
     p.user[0] = 0;
+    // a Friends room from an older PS5Upload (13.0 to 13.1.9) is Private now, and 1 is never sent as friends
+    CHECK(host_start::vis_of("friends") == 0 && !std::strcmp(host_start::vis_word(1), "private"));
     p.vis = 2;
     CHECK(host_start::intent(b, sizeof b, p, true) && std::strstr(b, R"("visibility":"public")") &&
           std::strstr(b, R"("password":"")"));
