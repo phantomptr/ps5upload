@@ -1,13 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { Play, Settings2, Users } from "lucide-react";
+import { Settings2, Users } from "lucide-react";
 
 import { Button } from "../../components";
 import { useLangStore, useTr } from "../../state/lang";
 import { ownRegion } from "../../lib/room/regions";
 import { InternetHint } from "./NetworkChoice";
 import { clearPendingRoom, joinApi, setPendingRoom } from "./playTogetherState";
-import { CreateRoomFields, createBody, draftProblem } from "./PlayRoom/CreateRoom";
+import { createBody, draftProblem } from "./PlayRoom/CreateRoom";
+import { RoomSetupFlow, type OpenRoomHere } from "./PlayRoom/RoomSetupFlow";
+import type { SetupStage } from "./PlayRoom/roomSetup";
+import type { CodecPref } from "../../lib/rpHdr";
+import { peopleIn } from "../../lib/room/room";
 import type { SavedRoom } from "../../lib/room/room";
 import { PlayAppTip } from "./PlayRoom/PlayAppTip";
 import { defaultRoomName } from "../../lib/room/nameText";
@@ -22,7 +26,10 @@ import { PlayAppPairing } from "./PlayAppPairing";
  * room. The stream starts as Play my PS5's Start does (StreamPanel start); the room panel then
  * shows in its place, opens the room with these choices and makes the one link.
  */
-export function PlayTogetherStart({ host, ...rest }: Omit<PlayTogetherStartViewProps, "invites" | "host"> & { host: string | null }) {
+export function PlayTogetherStart({
+  host,
+  ...rest
+}: Omit<PlayTogetherStartViewProps, "invites" | "host" | "openRoom"> & { host: string | null }) {
   // Where invites work (Settings › Play Together): read once per console. null: an engine from
   // before internet invites; undefined: not known yet.
   // Kept with the console it was read from: another console's form never starts from it (nor
@@ -52,10 +59,30 @@ export function PlayTogetherStart({ host, ...rest }: Omit<PlayTogetherStartViewP
       alive = false;
     };
   }, [host]);
+  // A stream on this PS5 that this page doesn't show may have a room open: stopping it closes the
+  // room, which the Stop first stage says.
+  const [openRoom, setOpenRoom] = useState<{ host: string; room: OpenRoomHere | null } | null>(null);
+  useEffect(() => {
+    if (!host || !rest.streamingHere) return;
+    let alive = true;
+    void joinApi.read(host).then((s) => {
+      if (alive) setOpenRoom({ host, room: s?.open ? { name: s.room.name, people: peopleIn(s.guests) } : null });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [host, rest.streamingHere]);
   const now = readFor(got, host);
   return (
     <div className="space-y-3">
-      <PlayTogetherStartView {...rest} host={host} invites={now.invites} savedSize={now.savedSize} saved={now.saved} />
+      <PlayTogetherStartView
+        {...rest}
+        host={host}
+        invites={now.invites}
+        savedSize={now.savedSize}
+        saved={now.saved}
+        openRoom={rest.streamingHere && openRoom?.host === host ? openRoom.room : null}
+      />
       {/* A friend with a PS5 joins with PS5Upload Play (once per device, dismiss for good). */}
       <PlayAppTip />
       {/* PS5Upload Play on this PS5: install, update, open or remove it from here. */}
@@ -111,7 +138,16 @@ export interface PlayTogetherStartViewProps {
   starting: boolean;
   /** Start and invite, or what it does when another stream is in the way. */
   startLabel: string;
-  onStart: () => void;
+  /** Starts the stream (with this video format for this stream alone, when given). */
+  onStart: (quality: { codec: CodecPref } | null) => void;
+  /** Remote Play runs on this PS5 but this page doesn't show it (another window, the API). */
+  streamingHere?: boolean;
+  /** The room open on that stream, if any. */
+  openRoom?: OpenRoomHere | null;
+  /** Stops that stream. */
+  onStop?: () => void;
+  /** The stage shown first (tests). */
+  startAt?: SetupStage;
   /** Play as (a console paired as more than one PS5 user), or null. */
   playAs: ReactNode;
   /** Invites work: "anywhere", "wifi" (the settings say only on the Wi-Fi), null (the engine has
@@ -134,12 +170,40 @@ export function PlayTogetherStartView({
   invites,
   savedSize = 4,
   saved = null,
+  streamingHere = false,
+  openRoom = null,
+  onStop = () => {},
+  startAt,
 }: PlayTogetherStartViewProps) {
   const tr = useTr();
   const navigate = useNavigate();
   const me = useMeshStore((s) => s.me?.name) || "PS5Upload";
   const draftBad = useRoomDraft((s) => draftProblem(s.draft));
   const lang = useLangStore((s) => s.lang);
+  const netHints = (
+    <>
+        {/* One link for friends anywhere (the same Wi-Fi included): nothing to choose here. */}
+        {invites === "anywhere" && (
+          <div className="space-y-1" data-testid="pt-start-net">
+            <InternetHint testId="pt-start-net" />
+          </div>
+        )}
+        {invites === "wifi" && (
+          <div className="flex flex-wrap items-center gap-2" data-testid="pt-start-net-off">
+            <p className="min-w-0 flex-1 basis-[12rem] text-xs text-[var(--color-muted)]">
+              {tr(
+                "pt_wifi_only_setting",
+                undefined,
+                "Invites work only on your Wi-Fi. For friends somewhere else, set Invites work to Anywhere in Settings › App › Play Room.",
+              )}
+            </p>
+            <Button size="sm" variant="ghost" leftIcon={<Settings2 size={14} />} onClick={() => navigate("/settings")}>
+              {tr("picker_open_settings", undefined, "Open settings")}
+            </Button>
+          </div>
+        )}
+    </>
+  );
   return (
     <section
       aria-labelledby="pt-start-title"
@@ -170,50 +234,27 @@ export function PlayTogetherStartView({
         {playAs}
       </div>
 
-      <CreateRoomFields invites={invites} savedSize={savedSize} defaultName={defaultRoomName(tr, me)} saved={saved} />
-
-      {/* One link for friends anywhere (the same Wi-Fi included): nothing to choose here. */}
-      {invites === "anywhere" && (
-        <div className="space-y-1" data-testid="pt-start-net">
-          <InternetHint testId="pt-start-net" />
-        </div>
-      )}
-      {invites === "wifi" && (
-        <div className="flex flex-wrap items-center gap-2" data-testid="pt-start-net-off">
-          <p className="min-w-0 flex-1 basis-[12rem] text-xs text-[var(--color-muted)]">
-            {tr(
-              "pt_wifi_only_setting",
-              undefined,
-              "Invites work only on your Wi-Fi. For friends somewhere else, set Invites work to Anywhere in Settings › App › Play Room.",
-            )}
-          </p>
-          <Button size="sm" variant="ghost" leftIcon={<Settings2 size={14} />} onClick={() => navigate("/settings")}>
-            {tr("picker_open_settings", undefined, "Open settings")}
-          </Button>
-        </div>
-      )}
-
-      <Button
-        variant="primary"
-        size="md"
-        leftIcon={<Play size={14} />}
-        onClick={() => {
+      <RoomSetupFlow
+        host={host}
+        consoleName={consoleName}
+        invites={invites}
+        savedSize={savedSize}
+        defaultName={defaultRoomName(tr, me)}
+        saved={saved}
+        netHints={netHints}
+        streamingHere={streamingHere}
+        openRoom={openRoom}
+        onStop={onStop}
+        startAt={startAt}
+        canStart={canStart && !draftBad}
+        starting={starting}
+        startLabel={startLabel}
+        onOpen={(codec) => {
           // The room opens with these choices once the stream is up (joinApi.open).
           setPendingRoom(host, createBody(useRoomDraft.getState().draft, saved, { lang, region: ownRegion() }));
-          onStart();
+          onStart(codec ? { codec } : null);
         }}
-        disabled={!canStart || draftBad}
-        loading={starting}
-        className="max-sm:w-full"
-        data-testid="pt-start-invite"
-      >
-        {startLabel}
-      </Button>
-      {consoleName && (
-        <p className="text-xs text-[var(--color-muted)]" data-testid="room-create-note">
-          {tr("room_create_note", { console: consoleName }, `Starts Remote Play on ${consoleName} and opens your room.`)}
-        </p>
-      )}
+      />
     </section>
   );
 }

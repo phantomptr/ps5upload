@@ -112,8 +112,10 @@ export function PlayTogetherGuestProfiles({ host }: { host: string }) {
   }
   if (!state) return <p className="text-xs text-[var(--color-muted)]">…</p>;
 
+  // The host's own profile: only ever for a friend (the engine never gives it to someone from
+  // Rooms), so it says so.
   const label = (u: { name: string; foreground: boolean }) =>
-    u.foreground ? tr("pt_set_owner_mark", { name: u.name }, `${u.name} (you)`) : u.name;
+    u.foreground ? tr("pt_set_owner_mark_rooms", { name: u.name }, `${u.name} (you, never for people from Rooms)`) : u.name;
 
   return (
     <div className="space-y-3" data-testid="pt-set-guests">
