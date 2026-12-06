@@ -117,6 +117,7 @@ describe("engine messages", () => {
         streamSeat: false,
         playsAs: null,
         seatNote: null,
+        waitProfile: false,
         moveFirst: false,
         hostUser: null,
         tookHost: false,
@@ -145,6 +146,11 @@ describe("engine messages", () => {
     expect(readServerMessage('{"status":{"player":3,"state":"picking_user","seat_note":"signed_out","plays_as":null}}')).toMatchObject({
       status: { playsAs: null, seatNote: "signed_out" },
     });
+    // A guest from Rooms or a code waits for the host's profile choice (13.1.10): only a real true.
+    expect(readServerMessage('{"status":{"player":2,"state":"picking_user","wait_profile":true}}')).toMatchObject({
+      status: { waitProfile: true },
+    });
+    expect(readServerMessage('{"status":{"player":2,"wait_profile":"yes"}}')).toMatchObject({ status: { waitProfile: false } });
     // On the host's stream's own controller (#687): playing as the host's PS5 user.
     expect(readServerMessage('{"status":{"player":1,"state":"playing","stream_seat":true}}')).toMatchObject({
       status: { player: 1, streamSeat: true },

@@ -120,6 +120,7 @@ namespace play::ui
     X(fail_bridge_other, "Your PS5Upload couldn't open the internet invite (%s).")                              \
     X(fail_rtc_direct, "This PS5 couldn't connect to your friend's game over the internet: a router on one side lets no direct connection through. PS5Upload open on a computer or phone on this home network can play it for this PS5, or use Tailscale.") \
     X(fail_rtc_hub, "This PS5 couldn't reach the Play Room service. Check its internet connection.")          \
+    X(fail_too_many_seats, "Too many people from your network are already in this room. Ask one of them to leave, or join from another network.") \
     X(fail_rtc_other, "This PS5 couldn't connect to your friend's game over the internet (%s).")              \
     X(end_left, "You left the game.")                                                                           \
     X(end_kicked, "Your friend took you out of the game.")                                                      \
@@ -139,6 +140,7 @@ namespace play::ui
     X(play_codec_hevc, "Your friend's stream uses a picture format this PS5 can't show. They can pick H.264 in PS5Upload › Play.") \
     X(play_codec_main10, "Your friend streams in HDR, which this app can't show yet. They can turn HDR off in PS5Upload › Play.") \
     X(play_took_host, "Your friend's stream ended: the user picked on the TV may have been theirs.")           \
+    X(play_wait_profile, "Waiting for the host to pick a profile for you. You'll be able to play as soon as they do.") \
     X(host_connecting, "Connecting to PS5Upload…")                                                              \
     X(host_from, "Hosted from %s")                                                                              \
     X(host_pair_title, "Pair this PS5 with PS5Upload")                                                          \

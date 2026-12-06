@@ -53,6 +53,7 @@ import { RoomSettings, viaText } from "./PlayRoom/RoomSettings";
 import { refusalText, useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
 import { pushNotification } from "../../state/notifications";
 import { ViewersGroup, ViewersTrustNote } from "./PlayRoom/Viewers";
+import { PlayTogetherGuestProfiles } from "../Settings/PlayTogetherGuestProfiles";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -108,6 +109,8 @@ export function guestStatusText(tr: Tr, g: JoinGuest): string {
     case "asking":
       return tr("pt_status_asking", undefined, "Asking");
     case "picking_user":
+      // A guest from Rooms or a code with no controller yet: they wait for the host's choice.
+      if (g.waitProfile) return tr("pt_status_waiting", undefined, "Waiting");
       return tr("pt_status_picking", undefined, "Picking a user on the TV");
     case "reconnecting": {
       const time = clock(g.reconnectingLeftS ?? 0);
@@ -237,12 +240,35 @@ function PassedNote({ friend, onTakeBack }: { friend: JoinGuest | null; onTakeBa
   );
 }
 
+/** A guest from Rooms or a code waits, with no controller, for the host to choose who they play
+ *  as (13.1.10): said next to them, with Guests play as (Settings › This PS5) right here. */
+function WaitProfileNote({ addr }: { addr: string }) {
+  const tr = useTr();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-1.5" data-testid="pt-player-wait-profile">
+      <p className="text-xs text-[var(--color-warn)]" role="status">
+        {tr("pt_wait_profile", undefined, "Waiting for you to choose who they play as")}
+      </p>
+      {open ? (
+        <PlayTogetherGuestProfiles host={addr} />
+      ) : (
+        <Button size="sm" variant="primary" onClick={() => setOpen(true)} data-testid="pt-player-wait-profile-choose">
+          {tr("pt_set_guests_as", undefined, "Guests play as")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function PlayerCard({
+  addr,
   player,
   guest,
   actions,
   menu,
 }: {
+  addr: string;
   player: number;
   guest: JoinGuest | null;
   actions: RoomActions;
@@ -321,6 +347,7 @@ function PlayerCard({
               {tr("pt_plays_as", { profile: guest.playsAs }, `Plays as ${guest.playsAs}`)}
             </p>
           )}
+          {guest.waitProfile && guest.status !== "left" && <WaitProfileNote addr={addr} />}
           {guest.seatNote && guest.status !== "left" && (
             <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-seat-note" data-note={guest.seatNote}>
               {seatNoteText(tr, guest.seatNote)}
@@ -959,6 +986,7 @@ export function PlayTogetherPanel({
           {playerSlots(state).map(({ player, guest }) => (
             <PlayerCard
               key={player}
+              addr={addr}
               player={player}
               guest={guest}
               actions={actions}

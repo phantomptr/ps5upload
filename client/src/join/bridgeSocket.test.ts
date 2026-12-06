@@ -84,6 +84,7 @@ describe("the app's own engine as a way to an internet invite", () => {
       [{ bridge: "failed", why: "no_direct" }, "no_direct"],
       [{ bridge: "failed", why: "no_room" }, "no_room"],
       [{ bridge: "failed", why: "room_full" }, "net_full"],
+      [{ bridge: "failed", why: "too_many_seats" }, "too_many_seats"],
       [{ bridge: "failed", why: "mismatch" }, "mismatch"],
       [{ bridge: "failed", why: "hub" }, "no_hub"],
       [{ bridge: "failed", why: "busy" }, "no_hub"],

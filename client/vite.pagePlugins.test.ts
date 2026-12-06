@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classUnused, packStrings, pruneUnusedClasses, splitStrings, stillNamed } from "./vite.pagePlugins";
+import { classUnused, dropFallbacks, packStrings, pruneUnusedClasses, splitStrings, stillNamed } from "./vite.pagePlugins";
 import { unpack } from "./src/join/unpackStrings";
 
 describe("guest page strings", () => {
@@ -40,6 +40,22 @@ describe("guest page strings", () => {
     expect(stillNamed(code, "room_b")).toBe(true);
     expect(stillNamed(code, "join")).toBe(false);
     expect(stillNamed(code, "usb_skipped_unknown")).toBe(false);
+  });
+});
+
+describe("guest page fallbacks", () => {
+  it("drops an English fallback the page's own English says, and nothing else", () => {
+    const en = { a_b: "Hello", c: "Bye {host}", d: "Room" };
+    const keys = new Set(["a_b", "c", "d"]);
+    // the three call shapes, quoted the minifier's ways
+    expect(dropFallbacks('t("a_b",void 0,"Hello")', keys, en)).toBe('t("a_b",void 0)');
+    expect(dropFallbacks("t(`a_b`,`Hello`)+u('d',{n:1},'Room')", keys, en)).toBe("t(`a_b`)+u('d',{n:1})");
+    // a template with values, other words than English, a key the page doesn't carry: kept
+    expect(dropFallbacks("t(`c`,{host:n},`Bye ${n}`)", keys, en)).toBe("t(`c`,{host:n},`Bye ${n}`)");
+    expect(dropFallbacks('t("d",void 0,"Rooms")', keys, en)).toBe('t("d",void 0,"Rooms")');
+    expect(dropFallbacks('t("x",void 0,"Hello")', keys, { ...en, x: "Hello" })).toBe('t("x",void 0,"Hello")');
+    // not the last argument (trStatic's vars after it): kept
+    expect(dropFallbacks('s("d","Room",{a:1})', keys, en)).toBe('s("d","Room",{a:1})');
   });
 });
 

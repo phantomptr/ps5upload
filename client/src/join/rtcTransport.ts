@@ -475,7 +475,15 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
           }
           // Back from a restart before the host is: its room opens again in a moment.
           if (m.why === "no_room" && this.hubBackUntil && this.hubRestarting()) return;
-          this.fail(m.why === "no_room" ? "no_room" : m.why === "room_full" ? "net_full" : "no_hub");
+          this.fail(
+            m.why === "no_room"
+              ? "no_room"
+              : m.why === "room_full"
+                ? "net_full"
+                : m.why === "too_many_seats"
+                  ? "too_many_seats"
+                  : "no_hub",
+          );
           return;
       }
     }

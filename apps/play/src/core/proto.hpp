@@ -130,6 +130,9 @@ struct GuestEvent
     int rtt_ms = -1;
     char host[48] = {};
     bool block_system = false, stream_seat = false, move_first = false, took_host = false;
+    // a guest from Rooms or a room code waits, with no controller, for the host to choose the
+    // profile they play as (`wait_profile`, 13.1.10)
+    bool wait_profile = false;
     char plays_as[48] = {};
     char host_user[48] = {};
     char state[16] = {};

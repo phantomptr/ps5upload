@@ -558,6 +558,8 @@ describe("the WebRTC transport", () => {
     for (const [msg, why] of [
       [{ t: "error", why: "no_room" }, "no_room"],
       [{ t: "error", why: "room_full" }, "net_full"],
+      // 13.1.10: this network already holds its share of the room's places.
+      [{ t: "error", why: "too_many_seats" }, "too_many_seats"],
       [{ t: "signal", from: "host", data: { type: "bye", why: "full" } }, "net_full"],
       [{ t: "signal", from: "host", data: { type: "bye", why: "offer" } }, "offer"],
     ] as const) {

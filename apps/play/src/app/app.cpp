@@ -1869,6 +1869,8 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
                 return tr(S::fail_bridge_room);
             if (!std::strcmp(r, "room_full"))
                 return tr(S::why_full);
+            if (!std::strcmp(r, "too_many_seats"))
+                return tr(S::fail_too_many_seats);
             // let in on a knock only, but no way this console reaches directly
             if (!std::strcmp(r, "internet_only"))
                 return tr(S::fail_no_way);
@@ -1890,6 +1892,8 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
                 return tr(S::fail_bridge_room);
             else if (!std::strcmp(b, "room_full"))
                 return tr(S::why_full);
+            else if (!std::strcmp(b, "too_many_seats"))
+                return tr(S::fail_too_many_seats);
             else if (!std::strcmp(b, "no_direct"))
                 return tr(S::fail_bridge_direct);
             else if (!std::strcmp(b, "busy"))
@@ -2074,6 +2078,9 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
         banner = role_words, tone = col::accent_dim;
     else if (now < ps_note_until_)
         banner = tr(S::play_ps_sent);
+    else if (v.wait_profile && !v.role.viewer())
+        // let in with no controller until the host chooses who they play as: a calm wait
+        banner = tr(S::play_wait_profile), tone = col::accent_dim;
     else if (v.move_first)
     {
         if (v.host_user[0])

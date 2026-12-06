@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backStep, endText, focusWhere, pathLabel, pickWarning, roleNote, showsGuide } from "./JoinView";
+import { backStep, endText, focusWhere, pathLabel, pickWarning, roleNote, showsGuide, waitProfileText } from "./JoinView";
 
 describe("guest's Back and Esc, for a TV's remote (#926)", () => {
   const base = { checking: false, guide: false, where: "game" as const, full: false };
@@ -94,6 +94,26 @@ describe("guest page: never the host's own PS5 user (2026-11-26)", () => {
   it("says nothing while they play, or with no status yet", () => {
     expect(pickWarning(tr, { ...picking, state: "playing", moveFirst: false }, "Ann")).toBeNull();
     expect(pickWarning(tr, null, "Ann")).toBeNull();
+  });
+});
+
+describe("guest page: room safety (13.1.10)", () => {
+  it("waits calmly for the host to pick a profile, and says nothing about picking on the TV", () => {
+    expect(waitProfileText(tr, { waitProfile: true })).toBe(
+      "Waiting for the host to pick a profile for you. You'll be able to play as soon as they do.",
+    );
+    expect(waitProfileText(tr, { waitProfile: false })).toBeNull();
+    expect(waitProfileText(tr, null)).toBeNull();
+    expect(waitProfileText(tr, { waitProfile: true }, true)).toBeNull();
+    expect(
+      pickWarning(tr, { state: "picking_user", moveFirst: true, hostUser: "Pat", tookHost: false, waitProfile: true }, "Ann"),
+    ).toBeNull();
+  });
+
+  it("says too many people from this network are in the room", () => {
+    expect(endText(tr, { kind: "ended", why: "too_many_seats" }, "Ann", true, false, true)).toBe(
+      "Too many people from your network are already in this room. Ask one of them to leave, or join from another network.",
+    );
   });
 });
 

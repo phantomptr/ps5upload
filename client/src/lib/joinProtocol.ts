@@ -79,6 +79,8 @@ export type NetWhy =
   | "no_room"
   /** The room (hub) or the host's engine has no space for another guest now. */
   | "net_full"
+  /** The hub let no more guests in from this network (`too_many_seats`, 13.1.10). */
+  | "too_many_seats"
   /** The hub could not be reached, or dropped the page while connecting. */
   | "no_hub"
   /** The host's engine would not take this browser's offer. */
@@ -98,6 +100,7 @@ const NET_WHYS: readonly NetWhy[] = [
   "nd_guest_strict",
   "no_room",
   "net_full",
+  "too_many_seats",
   "no_hub",
   "offer",
   "no_webrtc",
@@ -134,6 +137,9 @@ export interface JoinStatus {
   playsAs: string | null;
   /** The host chose a profile for them that couldn't be used: the TV asks who they are. */
   seatNote: string | null;
+  /** A guest from the Rooms list or a room code waits, with no controller yet, for the host to
+   *  choose the profile they play as ("Guests play as", 13.1.10); nothing they press goes anywhere. */
+  waitProfile: boolean;
   /** The TV may be asking who they are: ✕ reaches it only after a move (d-pad or left stick),
    *  so the user it offers first (the host's own) is never picked by a plain ✕. */
   moveFirst: boolean;
@@ -541,6 +547,7 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
         streamSeat: s.stream_seat === true,
         playsAs: typeof s.plays_as === "string" && s.plays_as ? s.plays_as : null,
         seatNote: typeof s.seat_note === "string" && s.seat_note ? s.seat_note : null,
+        waitProfile: s.wait_profile === true,
         moveFirst: s.move_first === true,
         hostUser: typeof s.host_user === "string" && s.host_user ? s.host_user : null,
         tookHost: s.took_host === true,

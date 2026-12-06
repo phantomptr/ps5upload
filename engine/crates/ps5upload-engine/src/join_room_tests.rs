@@ -1637,6 +1637,8 @@ async fn a_stranger_plays_only_in_a_profile_the_host_chose() {
     assert!(f.binds.lock().unwrap().is_empty(), "the host's own profile is never asked for");
     let st = with_party(&host_key(console), |p| p.guest_status(id)).flatten().unwrap();
     assert_eq!(st["status"]["wait_profile"], true, "{st}");
+    let snap = with_party(&host_key(console), |p| p.snapshot(Instant::now(), serde_json::Value::Null)).unwrap();
+    assert_eq!(snap["guests"][0]["wait_profile"], true, "the host sees them wait: {snap}");
     assert_eq!(
         with_party(&host_key(console), |p| p.strip_mask(id)).flatten(),
         None,

@@ -781,6 +781,7 @@ void Guest::handle_text(const char *t, std::size_t n) noexcept
         view_.stream_seat = e.stream_seat;
         view_.move_first = e.move_first;
         view_.took_host = e.took_host;
+        view_.wait_profile = e.wait_profile;
         pthread_mutex_unlock(&lock_);
         break;
     case proto::GuestEvent::rumble_light:

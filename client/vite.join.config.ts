@@ -63,6 +63,9 @@ import { pageCss } from "./vite.pageCss";
 // controls' names in English.
 // 706 (704.8 measured, 13.1.10): "Have a room code?" on the website's bare join page (join/CodeBox,
 // the hub lookup lib/room/roomCode, the code knock); about 4 KiB with its English.
+// 13.1.10 (room safety): the English fallbacks the page's lookups carried, the same words as its
+// English table, are dropped from the built code (vite.pagePlugins.ts dropFallbacks), about 8 KiB;
+// the budget stays where it was.
 const RAW_BUDGET = 706 * 1024;
 /** One language's file: the largest (Hindi) is 29 KiB. */
 const LANG_BUDGET = 40 * 1024;
@@ -129,7 +132,7 @@ function singleFile(): Plugin {
 export default defineConfig({
   base: "./",
   plugins: [
-    pageStrings("join", { split: true }),
+    pageStrings("join", { split: true, dropFallbacks: true }),
     pageCss(fileURLToPath(new URL("./src/join/main.tsx", import.meta.url)), pageModuleSwap),
     react(),
     tailwindcss(),
