@@ -79,6 +79,7 @@ import { log } from "./logs";
 import { isRemotePath } from "../lib/remotePath";
 import { partialUploadPath } from "../lib/partialUpload";
 import { resumableTxId } from "../lib/resumeGuard";
+import { startTransferDirRecover } from "../api/unfinished";
 import { discardUploadLeftovers } from "../lib/uploadLeftovers";
 import { clearForReplace, destInFolder, offersConflictActions } from "../lib/destinationConflict";
 import { existingCopyOf, materializeRemote, releaseCopy } from "../lib/materialize";
@@ -235,6 +236,10 @@ export interface QueueItem {
    *  start: `take` ends it there and sends from here, `watch` follows it while it runs direct.
    *  Cleared once the engine has it, so a later retry is an ordinary resume. */
   adopt?: "take" | "watch" | null;
+  /** Folder items only (#1120): this row takes up the PS5's unfinished upload `txIdHex` from
+   *  `sourcePath`, which may be another folder than the one it started from. The PS5 keeps only
+   *  what that folder matches. Set by Unfinished uploads on this PS5 > Resume from. */
+  recover?: boolean;
   strategy: UploadStrategy;
   reconcileMode: ReconcileMode;
   excludes: string[];
@@ -458,6 +463,7 @@ export type AddQueueItem = Pick<
   | "install"
   | "deleteSourceAfterUpload"
   | "adopt"
+  | "recover"
 > & {
   /** Keep this job id instead of minting one: a send another device started (#444). */
   txIdHex?: string;
@@ -1607,6 +1613,17 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           bandwidthCap,
         );
       }
+    } else if (isFolder && item.recover) {
+      // #1120: an unfinished upload taken up from the folder the user picked.
+      const bandwidthCap = useUploadSettingsStore.getState().bandwidthCapMbps;
+      jobId = await startTransferDirRecover(
+        item.sourcePath,
+        item.resolvedDest,
+        item.addr,
+        item.txIdHex,
+        item.excludes,
+        bandwidthCap,
+      );
     } else if (isFolder && item.strategy === "resume") {
       await startOverIfTreeGone(item);
       // (A folder on a saved server too: the engine walks it through its own connection.)
@@ -3342,7 +3359,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       await fsDelete(mgmtAddr(hostOf(item.addr)), path);
       set((s) => ({
         items: s.items.map((candidate) =>
-          candidate.id === id ? { ...candidate, txIdHex: generateTxIdHex() } : candidate,
+          candidate.id === id ? { ...candidate, txIdHex: generateTxIdHex(), recover: false } : candidate,
         ),
       }));
       scheduleSave();
@@ -3380,6 +3397,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 ...retryPatch(candidate),
                 strategy: placed ? "resume" : "overwrite",
                 txIdHex: generateTxIdHex(),
+                recover: false,
               }
             : candidate,
         ),
@@ -3396,7 +3414,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       set((s) => ({
         items: s.items.map((candidate) =>
           candidate.id === id
-            ? { ...candidate, ...retryPatch(candidate), resolvedDest, txIdHex: generateTxIdHex() }
+            ? { ...candidate, ...retryPatch(candidate), resolvedDest, txIdHex: generateTxIdHex(), recover: false }
             : candidate,
         ),
       }));
