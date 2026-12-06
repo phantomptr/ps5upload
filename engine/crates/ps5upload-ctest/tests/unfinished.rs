@@ -55,7 +55,9 @@ fn source(at: &Path) -> PathBuf {
         )
         .unwrap();
     }
-    std::fs::write(at.join("z.bin"), bytes(12 * MIB, 0x7a)).unwrap();
+    // Big enough that a stop requested at 4-6 MiB always lands before the end, also on a slow
+    // runner (with 12 MiB the upload sometimes finished first under the stress gate's slow mode).
+    std::fs::write(at.join("z.bin"), bytes(64 * MIB, 0x7a)).unwrap();
     at.to_path_buf()
 }
 
