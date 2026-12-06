@@ -38,6 +38,10 @@ int route_candidates(const net::Answer *found, int n_found, const char *picked_n
                      bool id_only) noexcept
 {
     int n = 0;
+    // Nothing picked but a name (no engine id, no address: a room joined from the hub with no way
+    // of its own): a name is anyone's to say on the network, so no engine is taken by it.
+    if ((!picked_id || !*picked_id) && (!picked_addr || !*picked_addr))
+        return 0;
     for (int i = 0; i < n_found && n < cap; ++i)
     {
         if (!same_engine(found[i], picked_name, picked_id, id_only))
@@ -72,7 +76,8 @@ int route_candidates(const net::Answer *found, int n_found, const char *picked_n
 
 bool route_rtc(const char *room, const char *fp, bool lobby, route::Candidate &out) noexcept
 {
-    if (!room || std::strlen(room) != 22 || (!lobby && (!fp || !fp[0])) || (fp && std::strlen(fp) >= sizeof out.fp))
+    if (!kHasWebRtc || !room || std::strlen(room) != 22 || (!lobby && (!fp || !fp[0])) ||
+        (fp && std::strlen(fp) >= sizeof out.fp))
         return false;
     out = route::Candidate{};
     out.kind = route::Kind::internet;

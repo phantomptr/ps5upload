@@ -8,6 +8,14 @@
 
 namespace play
 {
+// This build has the app's own WebRTC way across the internet (rtc/; the PS4 build has none: its
+// internet rooms go through this home's PS5Upload, the bridge, or a way the host's "ok" names).
+#ifdef PLAY_PS4
+constexpr bool kHasWebRtc = false;
+#else
+constexpr bool kHasWebRtc = true;
+#endif
+
 // Every address discovery found for the engine the person picked (the same engine id, or the
 // same name when an answer has no id: the helper's mesh says no id), each as a way: a Tailscale
 // one through the helper's forward, the rest dialled directly. The picked address itself too
