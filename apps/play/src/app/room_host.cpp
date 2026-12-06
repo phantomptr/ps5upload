@@ -11,6 +11,7 @@
 #include "../core/json.hpp"
 #include "../core/notice.hpp"
 #include "../ui/i18n.hpp"
+#include "assign_list.hpp"
 #include "host_menu.hpp"
 #include "log.hpp"
 #include "platform.hpp"
@@ -83,6 +84,20 @@ const char *listed_why(const char *w) noexcept
     if (!std::strcmp(w, "old_hub"))
         return tr(S::nl_old_hub);
     return w;
+}
+
+// What PS5Upload said to giving a user (`assign`), in words; nullptr when it is not one of those.
+const char *assign_error(const char *e) noexcept
+{
+    if (!std::strcmp(e, "signed_out"))
+        return tr(S::as_err_signed_out);
+    if (!std::strcmp(e, "in_use"))
+        return tr(S::as_err_in_use);
+    if (!std::strcmp(e, "host_user"))
+        return tr(S::as_err_host);
+    if (!std::strcmp(e, "host_unknown"))
+        return tr(S::as_err_host_unknown);
+    return nullptr;
 }
 
 const CompanionDoc::Guest *guest_of(const CompanionDoc &d, long long id) noexcept
@@ -420,6 +435,13 @@ void App::input_host(std::uint32_t p) noexcept
         {
             if (const CompanionDoc::Guest *g = guest_of(d, r.id))
             {
+                // waiting for a PS5 user (picking on the TV is off): ✕ gives them one
+                if ((p & pad::kCross) && assign::need(d, *g) != assign::Need::none)
+                {
+                    platform::blip(platform::Blip::choose);
+                    open_assign(g->id);
+                    break;
+                }
                 menu_player_ = g->player;
                 menu_guest_ = g->id;
                 menu_blocked_ = false;
@@ -859,6 +881,12 @@ void App::draw_menu(Canvas &c) noexcept
         if (w)
             std::snprintf(head, sizeof head, tr(S::vw_row), w->name[0] ? w->name : tr(S::host_friend));
         draw_frame(c, w ? head : g && g->name[0] ? g->name : tr(S::host_friend));
+        if (g && g->user_name[0] && assign::need(d, *g) == assign::Need::none)
+        {
+            char pa[160];
+            std::snprintf(pa, sizeof pa, tr(S::as_plays_as), g->name[0] ? g->name : tr(S::host_friend), g->user_name);
+            c.text(Font::small, kLeft, 172, pa, col::muted, 1100);
+        }
         if (g || w)
         {
             MenuItem items[10];
@@ -1258,6 +1286,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         static char vbuf[96];
         title[0] = 0;
         int bars = -1;
+        bool wait_user = false; // a player waiting for the host to give them a PS5 user
         switch (r.kind)
         {
         case Row::ask:
@@ -1346,6 +1375,14 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
                     char way[64];
                     route_ui::guest_line(g->route, "", way, sizeof way);
                     std::snprintf(vbuf, sizeof vbuf, "%d ms%s%s", g->rtt_ms, way[0] ? " · " : "", way);
+                    value = vbuf;
+                }
+                // waiting for the host to give them a PS5 user: said on the right, with a dot
+                const assign::Need an = assign::need(d, *g);
+                if (an != assign::Need::none && an != assign::Need::seating)
+                {
+                    wait_user = true;
+                    std::snprintf(vbuf, sizeof vbuf, "%s", tr(S::as_hint));
                     value = vbuf;
                 }
                 // said ready in the ready check shown now: first thing on the right
@@ -1503,7 +1540,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         }
         const bool with_bars = r.kind == Row::guest && bars >= 0;
         draw_row(c, kLeft, y, row_w, row_h - 10, s, title, nullptr, value, with_bars ? 80 : 0);
-        if (r.kind == Row::ask || r.kind == Row::seat_ask)
+        if (r.kind == Row::ask || r.kind == Row::seat_ask || wait_user)
             c.circle(kLeft + 14, y + (row_h - 10) / 2, 7, col::warn);
         if (with_bars)
         {
@@ -1583,6 +1620,13 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         const S l[] = {S::vw_hint_give_seat, S::vw_hint_not_now, S::hint_tabs, S::hint_back};
         draw_hints(c, g, l, 4);
     }
+    else if (const CompanionDoc::Guest *wg = r && r->kind == Row::guest ? guest_of(d, r->id) : nullptr;
+             wg && assign::need(d, *wg) != assign::Need::none)
+    {
+        const int g[] = {G_CROSS, G_TRIANGLE, G_L1R1, G_CIRCLE};
+        const S l[] = {S::as_hint, S::hint_menu, S::hint_tabs, S::hint_back};
+        draw_hints(c, g, l, 4);
+    }
     else if (r && (r->kind == Row::guest || r->kind == Row::viewer))
     {
         const int g[] = {G_TRIANGLE, G_L1R1, G_CIRCLE};
@@ -1622,12 +1666,224 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             std::snprintf(buf, sizeof buf, "%s", tr(S::vw_err_no_seat));
         else if (!std::strcmp(e, "no_viewer") || !std::strcmp(e, "no_guest"))
             std::snprintf(buf, sizeof buf, "%s", tr(S::vw_gone));
+        else if (const char *ae = assign_error(e))
+            std::snprintf(buf, sizeof buf, "%s", ae);
         else
             std::snprintf(buf, sizeof buf, tr(S::host_said_no), e);
         c.text(Font::small, kLeft, 940, buf, col::warn, 1700);
     }
     else
         c.text(Font::small, kLeft, 940, tr(S::host_game_note), col::muted);
+}
+
+// ---- "Choose a user" (assign_list.hpp) ---------------------------------------------------------
+namespace
+{
+// The list's rows: each user (only free ones take the cursor), then "Move to viewers" when no
+// user is free and they may watch. `opt` -1 is that row.
+struct AssignRows
+{
+    assign::Option o[16];
+    int n = 0;          // users
+    bool watch = false; // the Move to viewers row
+    assign::Need need = assign::Need::none;
+    int total() const noexcept
+    {
+        return n + (watch ? 1 : 0);
+    }
+    bool selectable(int i) const noexcept
+    {
+        return i >= n || o[i].why == assign::Option::free;
+    }
+    std::uint32_t key(int i) const noexcept
+    {
+        return i >= n ? 0 : o[i].id;
+    }
+};
+
+AssignRows assign_rows(const CompanionDoc &d, const CompanionDoc::Guest &g) noexcept
+{
+    AssignRows a;
+    a.need = assign::need(d, g);
+    if (a.need == assign::Need::none || a.need == assign::Need::seating)
+        return a;
+    a.n = assign::options(d, g, a.o, 16);
+    a.watch = a.need == assign::Need::no_free && host_menu::may_watch(d, g);
+    return a;
+}
+} // namespace
+
+void App::open_assign(long long guest) noexcept
+{
+    assign_guest_ = guest;
+    assign_user_ = 0;
+    assign_picked_ = false;
+    assign_read_us_ = 0; // the users read again at once
+    go(Screen::assign);
+}
+
+void App::assign_frame(const CompanionView &v) noexcept
+{
+    if (screen_ != Screen::assign)
+        return;
+    // the channel went, or the player left: back to My room, which says so
+    if (v.phase != CompanionView::paired || !assign::player_of(v.doc, assign_guest_))
+        return back();
+    // the PS5's users read again now and then while the list shows (someone signs in, a user is
+    // taken by another player meanwhile)
+    const std::uint64_t now = net::now_us();
+    if (!assign_read_us_ || now - assign_read_us_ >= 5000000)
+    {
+        assign_read_us_ = now;
+        host_->read_users();
+    }
+}
+
+void App::input_assign(std::uint32_t p) noexcept
+{
+    if (p & pad::kCircle)
+        return back();
+    const CompanionDoc d = host_view().doc;
+    const CompanionDoc::Guest *g = assign::player_of(d, assign_guest_);
+    if (!g)
+        return back();
+    const AssignRows a = assign_rows(d, *g);
+    const int n = a.total();
+    bool any = false;
+    for (int i = 0; i < n; ++i)
+        any = any || a.selectable(i);
+    if (!any)
+    {
+        // nothing to choose (given, being seated, nothing free): ✕ is done, like ○
+        if (p & pad::kCross)
+            back();
+        return;
+    }
+    // the cursor on the row it was on, by user (a user signing in adds a row above it)
+    int at = -1;
+    for (int i = 0; i < n; ++i)
+        if (a.selectable(i) && a.key(i) == assign_user_ && (assign_picked_ || i >= a.n))
+            at = i;
+    if (at < 0)
+    {
+        if (assign_picked_)
+            kept_lost_us_ = net::now_us(); // its user was taken or signed out: not this press
+        const int first = assign::preselect(a.o, a.n, *g);
+        at = first >= 0 ? first : a.n; // the last time's user, else the first free, else Move to viewers
+        assign_picked_ = true;
+    }
+    auto step = [&](int dir) {
+        for (int k = 1; k <= n; ++k)
+        {
+            const int i = (at + dir * k + n * 2) % n;
+            if (a.selectable(i))
+                return i;
+        }
+        return at;
+    };
+    if (p & kUp)
+        at = step(-1), platform::blip(platform::Blip::move);
+    if (p & kDown)
+        at = step(1), platform::blip(platform::Blip::move);
+    assign_user_ = a.key(at);
+    if (!(p & pad::kCross))
+        return;
+    if (stay::too_soon(kept_lost_us_, net::now_us()))
+    {
+        platform::blip(platform::Blip::bad);
+        return;
+    }
+    if (at >= a.n)
+    {
+        // no free user: they watch instead (their place among the players is free again)
+        platform::blip(host_->to_watch(g->id) ? platform::Blip::choose : platform::Blip::bad);
+        back();
+        return;
+    }
+    // the host's ✕ is the confirm: nothing is given before it. The screen then says "Giving…"
+    // and "Alex plays as User1." as PS5Upload reports it.
+    platform::blip(host_->assign(g->id, a.o[at].id) ? platform::Blip::choose : platform::Blip::bad);
+}
+
+void App::draw_assign(Canvas &c) noexcept
+{
+    const CompanionView v = host_view();
+    const CompanionDoc &d = v.doc;
+    const CompanionDoc::Guest *g = assign::player_of(d, assign_guest_);
+    const char *who = g && g->name[0] ? g->name : tr(S::host_friend);
+    draw_frame(c, tr(S::as_hint));
+    if (!g)
+        return;
+    const AssignRows a = assign_rows(d, *g);
+    char t[400];
+    t[0] = 0;
+    bool warn = false;
+    switch (a.need)
+    {
+    case assign::Need::choose: std::snprintf(t, sizeof t, tr(S::as_choose), who, who); break;
+    case assign::Need::no_free: std::snprintf(t, sizeof t, "%s", tr(S::as_no_free)), warn = true; break;
+    case assign::Need::signed_out:
+        std::snprintf(t, sizeof t, tr(S::as_gone), g->user_name[0] ? g->user_name : "-", who), warn = true;
+        break;
+    case assign::Need::seating: std::snprintf(t, sizeof t, tr(S::as_seating), who); break;
+    case assign::Need::host_unknown: std::snprintf(t, sizeof t, "%s", tr(S::as_err_host_unknown)), warn = true; break;
+    case assign::Need::none:
+        if (g->user_name[0])
+            std::snprintf(t, sizeof t, tr(S::as_plays_as), who, g->user_name);
+        break;
+    }
+    c.text_wrap(Font::body, kLeft, 180, 1500, t, warn ? col::warn : col::text);
+    // the cursor's row (input_assign keeps it by user)
+    const int n = a.total();
+    int at = -1;
+    for (int i = 0; i < n; ++i)
+        if (a.selectable(i) && a.key(i) == assign_user_ && (assign_picked_ || i >= a.n))
+            at = i;
+    if (at < 0 && n)
+    {
+        const int first = assign::preselect(a.o, a.n, *g);
+        at = first >= 0 ? first : a.watch ? a.n : -1;
+    }
+    // at most 7 rows show; the list scrolls with the cursor
+    const int shown = 7, first = at >= shown ? at - shown + 1 : 0;
+    for (int i = first; i < n && i < first + shown; ++i)
+    {
+        const int y = 300 + (i - first) * 86;
+        if (i >= a.n)
+        {
+            draw_row(c, kLeft, y, 1100, 76, at == i, tr(S::as_watch), nullptr);
+            continue;
+        }
+        const assign::Option &o = a.o[i];
+        char r[160];
+        if (o.why == assign::Option::playing)
+            std::snprintf(r, sizeof r, tr(S::as_in_use), o.name, o.by[0] ? o.by : tr(S::host_friend));
+        else if (o.why == assign::Option::signed_out)
+            std::snprintf(r, sizeof r, tr(S::as_signed_out), o.name);
+        else
+            std::snprintf(r, sizeof r, "%s", o.name);
+        if (o.why == assign::Option::free)
+            draw_row(c, kLeft, y, 1100, 76, at == i, r, nullptr);
+        else
+        {
+            // shown, not choosable: greyed, never under the cursor
+            c.round_rect(kLeft, y, 1100, 76, 18, col::panel, 110);
+            c.text(Font::body, kLeft + 32, y + (76 - ui::font_height(Font::body)) / 2, r, col::muted, 1036);
+        }
+    }
+    // what PS5Upload refused just now
+    if (v.last_error[0] && net::now_us() - v.last_error_us < 6000000)
+    {
+        char buf[200];
+        if (const char *ae = assign_error(v.last_error))
+            std::snprintf(buf, sizeof buf, "%s", ae);
+        else
+            std::snprintf(buf, sizeof buf, tr(S::host_said_no), v.last_error);
+        c.text(Font::small, kLeft, 940, buf, col::warn, 1700);
+    }
+    const int gl[] = {G_CROSS, G_CIRCLE};
+    const S l[] = {S::hint_choose, S::hint_back};
+    draw_hints(c, gl, l, 2);
 }
 
 // ---- "Host a room" (host_start.hpp) --------------------------------------------------------------

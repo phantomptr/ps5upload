@@ -141,6 +141,19 @@ namespace play::ui
     X(play_codec_main10, "Your friend streams in HDR, which this app can't show yet. They can turn HDR off in PS5Upload › Play.") \
     X(play_took_host, "Your friend's stream ended: the user picked on the TV may have been theirs.")           \
     X(play_wait_profile, "The host is choosing which PS5 user you'll play as.") \
+    X(as_hint, "Choose a user") \
+    X(as_choose, "%s joined. Choose which PS5 user %s plays as:") \
+    X(as_plays_as, "%s plays as %s.") \
+    X(as_in_use, "%s · playing: %s") \
+    X(as_signed_out, "%s · sign it in on the PS5") \
+    X(as_gone, "%s signed out on the PS5. Sign it in again there, or choose another user. %s waits until then.") \
+    X(as_no_free, "No free user: sign one in on the PS5, or let them watch.") \
+    X(as_watch, "Move to viewers") \
+    X(as_seating, "Giving %s the user. This takes a few seconds.") \
+    X(as_err_signed_out, "That user isn't signed in on the PS5. Sign it in there first.") \
+    X(as_err_in_use, "Another player has that user. Choose another one.") \
+    X(as_err_host, "That's your own user. Choose another one.") \
+    X(as_err_host_unknown, "Choose your own PS5 user first: PS5Upload › Room settings › Get your PS5 ready.") \
     X(host_connecting, "Connecting to PS5Upload…")                                                              \
     X(host_from, "Hosted from %s")                                                                              \
     X(host_pair_title, "Pair this PS5 with PS5Upload")                                                          \

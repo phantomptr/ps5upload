@@ -767,6 +767,33 @@ int main(int argc, char **argv)
         app.fake_player_menu(4);
         shot("host-player-menu", App::Screen::menu, m);
     }
+    // "Choose a user" (13.1.11): Lee waits for a PS5 user; one in use, one signed out
+    {
+        App::Fake m = h;
+        CompanionDoc &md = m.host.doc;
+        md.assign_known = true;
+        md.host_user = 0x1000;
+        const struct
+        {
+            std::uint32_t id;
+            const char *name;
+            bool in;
+        } us[] = {{0x1000, "Me", true}, {0x2000, "User2", true}, {0x3000, "Cy", true}, {0x4000, "Dee", false}};
+        md.n_users = 4;
+        for (int i = 0; i < 4; ++i)
+        {
+            md.users[i].id = us[i].id;
+            std::snprintf(md.users[i].name, sizeof md.users[i].name, "%s", us[i].name);
+            md.users[i].signed_in = us[i].in;
+        }
+        md.guests[0].user = 0x2000;
+        std::snprintf(md.guests[0].user_name, sizeof md.guests[0].user_name, "User2");
+        md.guests[1].wait_profile = true;
+        shot("host-room-waiting-user", App::Screen::host, m);
+        app.fake(App::Screen::assign, m);
+        app.fake_assign(4);
+        shot("host-assign", App::Screen::assign, m);
+    }
     // viewers on the host's TV: an ask to watch, who watches apart from the players, a viewer's menu
     {
         App::Fake m = h;

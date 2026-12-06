@@ -52,6 +52,21 @@ inline bool seat_taken(const CompanionDoc &d, int seat) noexcept
     return false;
 }
 
+// To watching: while the room takes viewers and a place to watch is free. Not for the stream's
+// own controller (Player 1 goes back with "Take Player 1 back"), and not for one of several
+// controllers of a PS5 (they share its picture: the engine keeps them together). Nor for one
+// whose app is too old to watch (`can_watch`: PS5Upload would refuse it).
+inline bool may_watch(const CompanionDoc &d, const CompanionDoc::Guest &g) noexcept
+{
+    if (!(viewers_known(d) && d.viewers_max > 0 && d.n_viewers < d.viewers_max && g.player != 1 && !g.group && g.can_watch))
+        return false;
+    // other controllers of their PS5 play in their group
+    for (int k = 0; k < d.n_guests && k < 4; ++k)
+        if (d.guests[k].group == g.id)
+            return false;
+    return true;
+}
+
 // A player's menu: mute voice, mute chat, seats (give / take back Player 1, move), move to
 // watching, remove.
 inline int player_items(const CompanionDoc &d, const CompanionDoc::Guest &g, Item *out, int cap) noexcept
@@ -76,18 +91,8 @@ inline int player_items(const CompanionDoc &d, const CompanionDoc::Guest &g, Ite
             if (!seat_taken(d, to))
                 add(Item::move, to);
     }
-    // To watching: while the room takes viewers and a place to watch is free. Not for the
-    // stream's own controller (Player 1 goes back with "Take Player 1 back"), and not for one of
-    // several controllers of a PS5 (they share its picture: the engine keeps them together).
-    // Nor for one whose app is too old to watch (`can_watch`: PS5Upload would refuse it).
-    if (viewers_known(d) && d.viewers_max > 0 && d.n_viewers < d.viewers_max && g.player != 1 && !g.group && g.can_watch)
-    {
-        bool leads = false; // other controllers of their PS5 play in their group
-        for (int k = 0; k < d.n_guests && k < 4; ++k)
-            leads = leads || d.guests[k].group == g.id;
-        if (!leads)
-            add(Item::to_watch);
-    }
+    if (may_watch(d, g))
+        add(Item::to_watch);
     add(Item::remove);
     return n;
 }

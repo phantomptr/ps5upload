@@ -6,6 +6,7 @@
 #include "../src/app/companion.hpp"
 #include "../src/app/guest.hpp"
 #include "../src/core/json.hpp"
+#include "../src/app/assign_list.hpp"
 #include "../src/app/host_menu.hpp"
 #include "../src/app/host_start.hpp"
 #include "../src/app/rooms_net.hpp"
@@ -2820,8 +2821,81 @@ void test_host_start()
     CHECK(back.viewers_note && !Settings{}.viewers_note);
 }
 
+// Picking on the TV is off (13.1.11): the host gives each player a PS5 user from My room. The doc
+// says the PS5's users, the host's own, who waits and who has which; the list follows PS5Upload's
+// player card (the host's own never, in use with who has it, signed out greyed, last time's
+// first); the intent names the player by id.
+void test_assign_user()
+{
+    const char *doc = R"({"doc":{"paired":true,"together":{"open":true,"viewers_max":2,"viewers":[],
+      "guests":[
+        {"id":5,"player":2,"name":"Alex","wait_profile":true,"wait_why":"none","user":null,"user_gone":false,
+         "last_user":{"id":12288,"name":"Cy"},"stream_seat":false,"can_watch":true},
+        {"id":6,"player":3,"name":"Bea","wait_profile":false,"user":{"id":8192,"name":"User2"},"stream_seat":false},
+        {"id":7,"player":4,"name":"Kai","wait_profile":true,"wait_why":"not_seated","user":{"id":16384,"name":"User4"}}],
+      "ps5_users":{"users":[
+        {"id":4096,"name":"Me","signed_in":true,"foreground":true},
+        {"id":8192,"name":"User2","signed_in":true,"foreground":false},
+        {"id":12288,"name":"Cy","signed_in":true,"foreground":false},
+        {"id":16384,"name":"User4","signed_in":true,"foreground":false},
+        {"id":20480,"name":"Dee","signed_in":false,"foreground":false},
+        {"id":24576,"name":"","signed_in":true,"foreground":false}],
+        "host":{"id":4096,"name":"Me","chosen":true}}}}})";
+    static CompanionDoc d;
+    d = CompanionDoc{};
+    CHECK(parse_companion_doc(doc, std::strlen(doc), d) && d.assign_known && d.n_users == 6 && d.host_user == 4096);
+    const auto &alex = d.guests[0];
+    CHECK(alex.wait_profile && !alex.seating && alex.user == 0 && alex.last_user == 12288);
+    CHECK(d.guests[1].user == 8192 && !std::strcmp(d.guests[1].user_name, "User2"));
+    CHECK(d.guests[2].seating && d.guests[2].user == 16384);
+    // Alex's list: free first (Cy), then in use (User2 by Bea, User4 by Kai), then signed out;
+    // never the host's own, never one with no name
+    assign::Option o[16];
+    const int n = assign::options(d, alex, o, 16);
+    CHECK(n == 4);
+    CHECK(o[0].id == 12288 && o[0].why == assign::Option::free);
+    CHECK(o[1].id == 8192 && o[1].why == assign::Option::playing && !std::strcmp(o[1].by, "Bea"));
+    CHECK(o[2].id == 16384 && o[2].why == assign::Option::playing && !std::strcmp(o[2].by, "Kai"));
+    CHECK(o[3].id == 20480 && o[3].why == assign::Option::signed_out);
+    // last time's user is offered first (a ✕ still gives it)
+    CHECK(assign::preselect(o, n, alex) == 0);
+    CHECK(assign::need(d, alex) == assign::Need::choose);
+    CHECK(assign::need(d, d.guests[1]) == assign::Need::none);
+    CHECK(assign::need(d, d.guests[2]) == assign::Need::seating);
+    // Cy signed out meanwhile: nothing free; they may watch instead
+    d.users[2].signed_in = false;
+    CHECK(assign::need(d, alex) == assign::Need::no_free && host_menu::may_watch(d, alex));
+    CHECK(assign::preselect(o, assign::options(d, alex, o, 16), alex) == -1);
+    d.users[2].signed_in = true;
+    // the user given signed out on the PS5: choose again
+    d.guests[1].user_gone = true;
+    CHECK(assign::need(d, d.guests[1]) == assign::Need::signed_out);
+    // the host's own user not known: nothing can be given yet
+    d.host_user = 0;
+    CHECK(assign::need(d, alex) == assign::Need::host_unknown);
+    // the users not read yet: the list asks (no "nothing free")
+    d.host_user = 4096;
+    d.n_users = -1;
+    CHECK(assign::need(d, alex) == assign::Need::choose);
+    // the intent, by id
+    char b[96];
+    const std::size_t len = intents::assign(b, sizeof b, 5, 12288);
+    CHECK(len && !std::strcmp(b, "\"assign\":{\"id\":5,\"user\":12288}"));
+    // an older PS5Upload (no ps5_users): nothing to give, nothing asked of the host
+    const char *old = R"({"doc":{"paired":true,"together":{"open":true,"guests":[{"id":5,"player":2,"name":"Alex"}]}}})";
+    static CompanionDoc od;
+    od = CompanionDoc{};
+    CHECK(parse_companion_doc(old, std::strlen(old), od) && !od.assign_known && od.n_users == -1);
+    CHECK(assign::need(od, od.guests[0]) == assign::Need::none);
+    // ps5_users null (not read yet) still says this PS5Upload takes the intent
+    const char *unread = R"({"doc":{"paired":true,"together":{"open":true,"ps5_users":null,"guests":[]}}})";
+    od = CompanionDoc{};
+    CHECK(parse_companion_doc(unread, std::strlen(unread), od) && od.assign_known && od.n_users == -1);
+}
+
 int main()
 {
+    test_assign_user();
     test_host_start();
     test_findable_hint();
     test_seat_ask_logic();

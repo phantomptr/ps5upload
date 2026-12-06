@@ -668,6 +668,7 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     case Screen::confirm: input_confirm(p); break;
     case Screen::menu: input_menu(p); break;
     case Screen::host_start: input_host_start(p); break;
+    case Screen::assign: input_assign(p); break;
     }
 }
 
@@ -1433,7 +1434,7 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     else
         rv_ = fake_.rooms;
     // Keep the console awake while playing or hosting (every 10 s).
-    const bool hosting_screen = screen_ == Screen::host || screen_ == Screen::host_start;
+    const bool hosting_screen = screen_ == Screen::host || screen_ == Screen::host_start || screen_ == Screen::assign;
     if ((streaming_ || hosting_screen) && now - last_tick_ >= 10000000)
     {
         last_tick_ = now;
@@ -1456,7 +1457,10 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     else if (screen_ == Screen::home)
         hs_auto_ = false;
     if (!fake_.on)
+    {
         host_start_frame(hv);
+        assign_frame(hv);
+    }
     // Animated or live screens redraw a few times a second; the rest only when something changed.
     const bool live_screen = screen_ == Screen::joining || screen_ == Screen::playing || hosting_screen ||
                              screen_ == Screen::pick || screen_ == Screen::rooms || screen_ == Screen::keyboard;
@@ -1503,6 +1507,7 @@ void App::draw(std::uint32_t *ui_px, std::uint32_t *layer, std::uint64_t now, bo
     case Screen::confirm: draw_confirm(c); break;
     case Screen::menu: draw_menu(c); break;
     case Screen::host_start: draw_host_start(c); break;
+    case Screen::assign: draw_assign(c); break;
     case Screen::playing:
     {
         const GuestView v = guest_view();

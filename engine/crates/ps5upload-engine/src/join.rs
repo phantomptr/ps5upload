@@ -995,6 +995,140 @@ fn last_user(console: &str, g: &Guest) -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
+/// The PS5's users as last read here (by [`host_key`]): the signed-in ones (read by `GET
+/// /api/join/profiles`, every assign, and PS5Upload Play's `users` intent), and every user on it
+/// (read at most once per [`STORED_USERS_EVERY`]: the ones to sign in first). PS5Upload Play's
+/// list for giving a player a user is made from it ([`users_view`]).
+#[derive(Default)]
+struct SeenUsers {
+    signed_in: Vec<vpad::ConsoleUser>,
+    stored: Vec<(u32, String)>,
+    stored_at: Option<Instant>,
+}
+static SEEN_USERS: Mutex<Option<HashMap<String, SeenUsers>>> = Mutex::new(None);
+const STORED_USERS_EVERY: Duration = Duration::from_secs(60);
+
+fn with_seen<R>(console: &str, f: impl FnOnce(&mut SeenUsers) -> R) -> R {
+    let mut g = SEEN_USERS.lock().unwrap_or_else(|e| e.into_inner());
+    f(g.get_or_insert_with(HashMap::new)
+        .entry(host_key(console))
+        .or_default())
+}
+
+/// The users signed in on `console` were read now: kept for the views, and a player whose user
+/// signed out on the PS5 (after a restart, most often) has their input stopped and their page
+/// waits, until it is signed in again.
+pub(crate) fn users_seen(console: &str, users: &[vpad::ConsoleUser]) {
+    with_seen(console, |s| s.signed_in = users.to_vec());
+    let fx = with_party(&host_key(console), |p| {
+        let mut fx = Vec::new();
+        for g in p.guests.iter_mut().filter(|g| g.active()) {
+            let Some(a) = g.assigned.as_ref() else {
+                continue;
+            };
+            let gone = g.slot_open && !users.iter().any(|u| u.id == a.user);
+            if gone != g.user_gone {
+                g.user_gone = gone;
+                fx.push(Effect::Log(format!(
+                    "join: Player {}'s user on {} is {}",
+                    g.player,
+                    p.console,
+                    if gone {
+                        "signed out: their input stops"
+                    } else {
+                        "signed in again"
+                    }
+                )));
+            }
+        }
+        fx
+    })
+    .unwrap_or_default();
+    apply(console, fx);
+}
+
+/// The users on `console` for giving a player one (PS5Upload Play's `together.ps5_users`), or
+/// null before they were read: `users` (`{id, name, signed_in, foreground}`: the signed-in ones,
+/// then the others on the PS5) and `host` (`{id, name, chosen}`: the host's own user, never a
+/// player's: the one the host chose, else the one in front, as [`assign_check`] takes it; null
+/// when neither is known).
+pub(crate) fn users_view(console: &str) -> serde_json::Value {
+    let Some((signed_in, stored)) = SEEN_USERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&host_key(console)))
+        .map(|s| (s.signed_in.clone(), s.stored.clone()))
+    else {
+        return serde_json::Value::Null;
+    };
+    let host = host_user(console)
+        .map(|(id, name)| (id, name, true))
+        .or_else(|| {
+            signed_in
+                .iter()
+                .find(|u| u.foreground)
+                .map(|u| (u.id, clean_name(Some(&u.name)), false))
+        });
+    let mut users: Vec<serde_json::Value> = signed_in
+        .iter()
+        .map(|u| {
+            serde_json::json!({
+                "id": u.id,
+                "name": clean_name(Some(&u.name)),
+                "signed_in": true,
+                "foreground": u.foreground,
+            })
+        })
+        .collect();
+    for (id, name) in &stored {
+        if !signed_in.iter().any(|u| u.id == *id) {
+            users.push(serde_json::json!({
+                "id": id,
+                "name": clean_name(Some(name)),
+                "signed_in": false,
+                "foreground": false,
+            }));
+        }
+    }
+    serde_json::json!({
+        "users": users,
+        "host": host.map(|(id, name, chosen)| serde_json::json!({"id": id, "name": name, "chosen": chosen})),
+    })
+}
+
+/// Reads the users on `console` now (PS5Upload Play's `users` intent): the signed-in ones, and
+/// every one on it when [`STORED_USERS_EVERY`] passed (an older helper that can't say is left at
+/// what it said last). The answer is [`users_view`]; 502-like `unreachable` when the console
+/// doesn't answer.
+pub(crate) async fn read_users(console: &str) -> Result<serde_json::Value, &'static str> {
+    let due = with_seen(console, |s| {
+        s.stored_at
+            .is_none_or(|t| t.elapsed() >= STORED_USERS_EVERY)
+    });
+    let c = console.to_string();
+    let r = tokio::task::spawn_blocking(move || {
+        let port = link::port_for(&c);
+        let users = port.users(&c)?;
+        let stored = due.then(|| port.stored_users(&c).ok());
+        anyhow::Ok((users, stored))
+    })
+    .await;
+    let Ok(Ok((users, stored))) = r else {
+        return Err("unreachable");
+    };
+    users_seen(console, &users);
+    if let Some(stored) = stored {
+        with_seen(console, |s| {
+            s.stored_at = Some(Instant::now());
+            if let Some(v) = stored {
+                s.stored = v;
+            }
+        });
+    }
+    Ok(users_view(console))
+}
+
 /// Why user `user` can't be given to guest `id` now, or Ok with its name and whether it is in
 /// front. `users`: the users signed in on the PS5 (only those can be given).
 /// - `signed_out`: not signed in on the PS5;
@@ -7466,6 +7600,17 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                 "own": g.meta.own,
                 // The host may move this player to watching (as GET /api/join's `can_watch`).
                 "can_watch": p.may_watch(g),
+                // The PS5 user the host gave them (`{id, name}`, seated or not yet), and, as GET
+                // /api/join has them: waiting for one (`wait_profile`, `wait_why`), theirs
+                // signed out on the PS5 (`user_gone`), the one they had last time here
+                // (`last_user`), on the stream's own controller (`stream_seat`). My room's
+                // "Choose a user" list is made from these and `ps5_users`.
+                "user": g.assigned.as_ref().map(|a| serde_json::json!({"id": a.user, "name": a.name})),
+                "wait_profile": g.awaits_seat,
+                "wait_why": g.awaits_seat.then(|| wait_why(g)),
+                "user_gone": g.user_gone,
+                "last_user": last_user(&p.console, g),
+                "stream_seat": g.on_seat(),
             })
         };
         let guests: Vec<_> = p
@@ -7548,6 +7693,9 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
         "max_guests": MAX_GUESTS,
         "room": room,
         "session": {"user": front},
+        // The PS5's users for giving a player one (as last read: the `users` intent reads them
+        // again), null before they were read.
+        "ps5_users": users_view(&c),
     });
     crate::join_comms::extend_state(&c, &mut v);
     if let Some(r) = v.get_mut("room").and_then(|r| r.as_object_mut()) {
@@ -8070,34 +8218,11 @@ pub async fn profiles(
         Ok(Err(e)) => return bad(StatusCode::BAD_GATEWAY, &format!("unreachable: {e:#}")),
         Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
-    let key = host_key(&q.addr);
     // A player's user signed out on the PS5 (after a restart, most often): their input stops and
     // their page says to wait, until it is signed in again (read here, as the host's page asks).
-    let (companion, seats, fx) = with_party(&key, |p| {
-        let mut fx = Vec::new();
-        for g in p.guests.iter_mut().filter(|g| g.active()) {
-            let Some(a) = g.assigned.as_ref() else {
-                continue;
-            };
-            let gone = g.slot_open && !users.iter().any(|u| u.id == a.user);
-            if gone != g.user_gone {
-                g.user_gone = gone;
-                fx.push(Effect::Log(format!(
-                    "join: Player {}'s user on {} is {}",
-                    g.player,
-                    p.console,
-                    if gone {
-                        "signed out: their input stops"
-                    } else {
-                        "signed in again"
-                    }
-                )));
-            }
-        }
-        (p.companion.clone(), p.seats(), fx)
-    })
-    .unwrap_or((None, Vec::new(), Vec::new()));
-    apply(&q.addr, fx);
+    users_seen(&q.addr, &users);
+    let (companion, seats) = with_party(&host_key(&q.addr), |p| (p.companion.clone(), p.seats()))
+        .unwrap_or((None, Vec::new()));
     Json(serde_json::json!({
         "users": users,
         "seats": seats,
@@ -8509,6 +8634,10 @@ pub(crate) mod link {
         fn users(&self, _host: &str) -> Result<Vec<ConsoleUser>> {
             Ok(Vec::new())
         }
+        /// Every user on the console, signed in or not (`{id, name}`; PROFILE_INFO's `users`).
+        fn stored_users(&self, _host: &str) -> Result<Vec<(u32, String)>> {
+            Ok(Vec::new())
+        }
         /// A notification on the console's screen (the helper's `toast.send`).
         fn toast(&self, _host: &str, _title: &str, _body: &str) -> Result<()> {
             Ok(())
@@ -8532,6 +8661,13 @@ pub(crate) mod link {
         }
         fn users(&self, host: &str) -> Result<Vec<ConsoleUser>> {
             vpad::users(host)
+        }
+        fn stored_users(&self, host: &str) -> Result<Vec<(u32, String)>> {
+            Ok(ps5upload_core::profile::profile_info(host)?
+                .users
+                .into_iter()
+                .map(|u| (u.uid, u.username))
+                .collect())
         }
         fn states(&self, host: &str, items: &[StateItem]) -> Result<Option<Ack>> {
             vpad::states(host, items)
@@ -11810,6 +11946,8 @@ mod tests {
         /// seated opens answer "starting" first, whether the console refuses the bind
         signed_in: Mutex<Vec<u32>>,
         foreground: Mutex<u32>,
+        /// every user on the console (PROFILE_INFO), signed in or not
+        stored: Mutex<Vec<(u32, String)>>,
         bind_starting: std::sync::atomic::AtomicUsize,
         bind_fails: AtomicBool,
         /// every open's seat request, in order
@@ -11924,6 +12062,10 @@ mod tests {
                     foreground: id == fg,
                 })
                 .collect())
+        }
+        fn stored_users(&self, _h: &str) -> anyhow::Result<Vec<(u32, String)>> {
+            self.up()?;
+            Ok(self.stored.lock().unwrap().clone())
         }
         fn companion(&self, _h: &str) -> anyhow::Result<Option<vpad::Companion>> {
             self.up()?;
@@ -14156,6 +14298,145 @@ mod tests {
         assert!(taken.is_empty(), "{taken:?}");
 
         drop((sam, ann));
+        let (ci, h) = local();
+        close(
+            ci,
+            h,
+            Query(Default::default()),
+            Json(CloseBody {
+                addr: console.into(),
+                confirm_friends: true,
+            }),
+        )
+        .await;
+        set_live(console, 0);
+    }
+
+    /// PS5Upload Play's host gives a waiting player a user from the TV: the status carries the
+    /// list's facts (the PS5's users, the host's own, who waits, who has which), the `users`
+    /// intent reads them again, and `assign` takes and refuses exactly as `POST /api/join/assign`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_tv_app_gives_a_player_a_user_as_the_host_page_does() {
+        let _turn = PARTY_TESTS.lock().await;
+        let console = "10.77.0.43";
+        let f = seat_helper(&[0x2000, 0x3000, 0x1000], 0x1000);
+        *f.stored.lock().unwrap() = vec![
+            (0x1000, "Host".into()),
+            (0x2000, "Bea".into()),
+            (0x3000, "Cy".into()),
+            (0x4000, "Dee".into()),
+        ];
+        set_helper(console, f.clone());
+        set_host_user(console, None);
+        let url = serve().await;
+        set_live(console, 1);
+        let (ci, h) = local();
+        let s = body(
+            open(
+                ci,
+                h,
+                Json(AddrBody {
+                    addr: console.into(),
+                    room: None,
+                }),
+            )
+            .await,
+        )
+        .await;
+        let key = s["invite"]["key"].as_str().unwrap().to_string();
+        let mut sam = guest(
+            &url,
+            serde_json::json!({"hello": {"invite": key, "name": "Sam"}}),
+        )
+        .await;
+        assert_eq!(next(&mut sam).await["stage"], "asking");
+        allow_next(console, true).await;
+        assert_eq!(next(&mut sam).await["player"], 2);
+
+        // The app's status: Sam waits for a user, none given; the users are read when asked.
+        let v = app_view(console, true);
+        let g = &v["guests"][0];
+        assert_eq!(
+            (&g["wait_profile"], &g["wait_why"], &g["user"]),
+            (&true.into(), &"none".into(), &serde_json::Value::Null),
+            "{v}"
+        );
+        let act = |k: &'static str, b: serde_json::Value| async move {
+            crate::play_app::act(k, &b, console).await
+        };
+        let r = act("users", serde_json::json!({})).await.unwrap();
+        let u = &r["ps5_users"];
+        assert_eq!(
+            u["host"],
+            serde_json::json!({"id": 0x1000, "name": "user4096", "chosen": false})
+        );
+        let ids: Vec<(u64, bool)> = u["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| (x["id"].as_u64().unwrap(), x["signed_in"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                (0x2000, true),
+                (0x3000, true),
+                (0x1000, true),
+                (0x4000, false)
+            ],
+            "signed in first, then the others on the PS5"
+        );
+        assert_eq!(
+            app_view(console, true)["ps5_users"],
+            *u,
+            "the status says the same"
+        );
+
+        // Refused as the host page's call is: the host's own, one signed out, nothing named.
+        let sam_id = v["guests"][0]["id"].as_u64().unwrap();
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 2, "user": 0x1000})).await,
+            Err("host_user".to_string())
+        );
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 2, "user": 0x4000})).await,
+            Err("signed_out".to_string())
+        );
+        assert_eq!(
+            act("assign", serde_json::json!({"user": 0x2000})).await,
+            Err("player".to_string())
+        );
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 2})).await,
+            Err("user".to_string())
+        );
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 4, "user": 0x2000})).await,
+            Err("no_guest".to_string())
+        );
+        // Given by id: seated at once, and the status says who has which.
+        assert_eq!(
+            act("assign", serde_json::json!({"id": sam_id, "user": 0x2000})).await,
+            Ok(serde_json::json!({"player": 2, "seated": true}))
+        );
+        assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+        let g = app_view(console, true)["guests"][0].clone();
+        assert_eq!(
+            g["user"],
+            serde_json::json!({"id": 0x2000, "name": "user8192"})
+        );
+        assert_eq!(g["wait_profile"], false);
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 2, "user": 0x3000})).await,
+            Err("not_waiting".to_string())
+        );
+
+        // Bea signs out on the PS5: the next read says so on Sam's row.
+        f.signed_in.lock().unwrap().retain(|&u| u != 0x2000);
+        act("users", serde_json::json!({})).await.unwrap();
+        assert_eq!(app_view(console, true)["guests"][0]["user_gone"], true);
+
+        drop(sam);
         let (ci, h) = local();
         close(
             ci,

@@ -532,6 +532,16 @@ def app(ws, args, state):
         d["together"] = {"open": False, "settings": d["together"]["settings"], "max_guests": 3}
         d["remote_play"] = {"paired": True, "host": True,
                             "users": [{"name": "play-cli", "chosen": True}, {"name": "Bea", "chosen": False}]}
+    if args.assign:
+        # Picking on the TV is off (13.1.11): Alex waits for the host to give a PS5 user; the
+        # users are read when the app asks (`users`), then User2 is Bea's and Cy is free.
+        g = full["doc"]["together"]["guests"][0]
+        g.update({"wait_profile": True, "wait_why": "none", "user": None, "user_gone": False,
+                  "last_user": None, "stream_seat": False, "can_watch": True})
+        full["doc"]["together"]["guests"].append(
+            {"id": 4, "player": 3, "name": "Bea", "state": "playing", "wait_profile": False,
+             "user": {"id": 8192, "name": "User2"}})
+        full["doc"]["together"]["ps5_users"] = None
     if h.get("token") and not good:
         ws.text({"auth": "invalid"})
     ws.text(full if good else {"doc": {"engine": True, "version": "13.0.0", "paired": False}})
@@ -570,6 +580,31 @@ def app(ws, args, state):
             time.sleep(0.2)
             ws.text(full)
             ws.text({"hosting": {"stage": "open", "req": req}})
+            continue
+        if kind == "users" and args.assign:
+            pu = {"users": [{"id": 4096, "name": "Me", "signed_in": True, "foreground": True},
+                            {"id": 8192, "name": "User2", "signed_in": True, "foreground": False},
+                            {"id": 12288, "name": "Cy", "signed_in": True, "foreground": False},
+                            {"id": 16384, "name": "Dee", "signed_in": False, "foreground": False}],
+                  "host": {"id": 4096, "name": "Me", "chosen": True}}
+            full["doc"]["together"]["ps5_users"] = pu
+            ws.text({"done": kind, "req": req, "ok": True, "ps5_users": pu})
+            ws.text(full)
+            continue
+        if kind == "assign" and args.assign:
+            a = m["assign"]
+            users = (full["doc"]["together"]["ps5_users"] or {}).get("users", [])
+            u = next((x for x in users if x["id"] == a.get("user")), None)
+            taken = [g["user"]["id"] for g in full["doc"]["together"]["guests"] if g.get("user")]
+            why = ("signed_out" if not u or not u["signed_in"] else "host_user" if u["id"] == 4096
+                   else "in_use" if u["id"] in taken else None)
+            if why:
+                ws.text({"done": kind, "req": req, "ok": False, "error": why})
+                continue
+            g = next(g for g in full["doc"]["together"]["guests"] if g["id"] == a.get("id"))
+            g.update({"wait_profile": False, "wait_why": None, "user": {"id": u["id"], "name": u["name"]}})
+            ws.text({"done": kind, "req": req, "ok": True, "player": g["player"], "seated": True})
+            ws.text(full)
             continue
         ws.text({"done": kind, "req": req, "ok": True})
         if kind == "decide":
@@ -830,6 +865,8 @@ def main():
     ap.add_argument("--host", action="store_true",
                     help="the app channel takes the host intent: idle, room closed, two paired PS5 users")
     ap.add_argument("--host-refuse", help="the host intent is refused with this word")
+    ap.add_argument("--assign", action="store_true",
+                    help="the app channel has a player waiting for a PS5 user (users, assign intents)")
     ap.add_argument("--rooms-429", type=int, default=0, help="the first N GET /rooms answer 429 Retry-After 1")
     ap.add_argument("--old-hub", action="store_true", help="GET /rooms as a hub from before the tabs (no only=locked)")
     ap.add_argument("--resume-mute", type=int, default=0,
