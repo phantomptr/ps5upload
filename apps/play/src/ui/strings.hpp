@@ -68,6 +68,8 @@ namespace play::ui
     X(code_finding, "Looking for the room…")                                                                    \
     X(code_no_room, "No open room has that room code. Check it with your friend.")                                   \
     X(fail_ps4_internet, "This room is only reachable over the internet, which PS5Upload Play on PS4 can't do yet. Join from the same network as the host.") \
+    X(why_already_asking, "You already asked to join. Wait for your friend to answer.") \
+    X(why_address, "Your friend's PS5Upload couldn't take this connection. Join from the same network as the host, or over Tailscale.") \
     X(fail_no_way, "Couldn't find a way to your friend's game. Try again, or join from the same network as the host.") \
     X(addr_title, "Type the computer's address")                                                                \
     X(addr_help, "PS5Upload shows it on its Play Room screen. Add :port if it is not 19113.")               \
@@ -571,7 +573,8 @@ namespace play::ui
     X(seat_asking, "Asking…") \
     X(seat_playing, "Player %d") \
     X(seat_away, "Controller off") \
-    X(seat_full, "The game is full (3 friends at most).") \
+    X(seat_full, "The game is full.") \
+    X(seat_full_n, "The game is full (%d players at most).") \
     X(toast_asking, "%s: asking to join…") \
     X(toast_in, "%s is in the game") \
     X(pair_confirm, "Confirm on %s: does it show this code? Press Pair there.") \

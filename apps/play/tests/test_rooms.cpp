@@ -1018,6 +1018,40 @@ void test_chat_display_safe()
 // network first, then Tailscale (through the helper), and only addresses that are those.
 void test_knock_ways()
 {
+    // a knock's "no" (audit D5): tries_left (or the older left), and the name offered
+    {
+        const char *t[] = {"{\"knock\":\"no\",\"why\":\"password\",\"tries_left\":2}",
+                           "{\"knock\":\"no\",\"why\":\"password\",\"left\":1}",
+                           "{\"knock\":\"no\",\"why\":\"name_taken\",\"suggest\":\"Sam (2)\"}",
+                           "{\"knock\":\"no\",\"why\":\"code\"}"};
+        json::Token tok[16];
+        char why[24], sug[40];
+        int left = 0;
+        json::Doc d0(tok, 16);
+        CHECK(d0.parse(t[0], std::strlen(t[0])));
+        sug[0] = 0;
+        read_knock_no(d0, 0, why, sizeof why, &left, sug, sizeof sug);
+        CHECK(!std::strcmp(why, "password") && left == 2 && !sug[0]);
+        json::Doc d1(tok, 16);
+        CHECK(d1.parse(t[1], std::strlen(t[1])));
+        read_knock_no(d1, 0, why, sizeof why, &left, sug, sizeof sug);
+        CHECK(left == 1);
+        json::Doc d2(tok, 16);
+        CHECK(d2.parse(t[2], std::strlen(t[2])));
+        read_knock_no(d2, 0, why, sizeof why, &left, sug, sizeof sug);
+        CHECK(!std::strcmp(why, "name_taken") && !std::strcmp(sug, "Sam (2)") && left == -1);
+        json::Doc d3(tok, 16);
+        CHECK(d3.parse(t[3], std::strlen(t[3])));
+        read_knock_no(d3, 0, why, sizeof why, &left, sug, sizeof sug);
+        CHECK(!std::strcmp(why, "code") && left == -1);
+    }
+    // hub errors while knocking (audit D4): wait and knock again, ignore, not listed, the end
+    CHECK(hub_error("rate_limited", true) == HubError::retry);
+    CHECK(hub_error("rate_limited", false) == HubError::fatal);
+    CHECK(hub_error("knock_pending", true) == HubError::ignore && hub_error("not_approved", true) == HubError::ignore);
+    CHECK(hub_error("knocks_off", true) == HubError::not_listed && hub_error("no_lobby", false) == HubError::not_listed);
+    CHECK(hub_error("no_room", true) == HubError::fatal && hub_error("", true) == HubError::fatal &&
+          hub_error(nullptr, true) == HubError::fatal);
     // the knock: a room found by its code is its own kind of entry, with the code; others as before
     {
         JoinExtras x;
@@ -1084,8 +1118,12 @@ void test_route_candidates_by_id()
     std::snprintf(found[2].info.name, sizeof found[2].info.name, "%s", "Den PC");
     found[2].info.port = 19113;
     route::Candidate out[8];
-    // as before for a join with nothing to keep: by name when no id is known
-    CHECK(route_candidates(found, 3, "Den PC", "", nullptr, 0, out, 8) == 3);
+    // a join with nothing to keep, picked at an address: by name when no id is known
+    CHECK(route_candidates(found, 3, "Den PC", "", "192.168.1.20", 19113, out, 8) == 3);
+    // a name alone (no id, no address: a room from the hub with no way of its own, audit D1): no
+    // engine is taken by its name
+    CHECK(route_candidates(found, 3, "Den PC", "", nullptr, 0, out, 8) == 0);
+    CHECK(route_candidates(found, 3, "Den PC", "", "", 0, out, 8) == 0);
     // an id known: answers with another id are not it; one without an id still goes by name
     int n = route_candidates(found, 3, "Den PC", "id-real", nullptr, 0, out, 8);
     CHECK(n == 2 && !std::strcmp(out[0].addr, "192.168.1.20") && !std::strcmp(out[1].addr, "192.168.1.67"));

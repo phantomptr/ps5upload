@@ -152,6 +152,22 @@ struct JoinExtras
     char room_code[8] = {};
 };
 
+// A hub error while joining a room on the hub (PROTOCOL.md Rooms › Knocks): retry the knock after
+// the hub's wait (rate_limited while knocking), ignore (knock_pending, not_approved: the socket
+// stays), not_listed (knocks_off, no_lobby: the room takes no knocks), or the end of this way.
+enum class HubError : std::uint8_t
+{
+    retry,
+    ignore,
+    not_listed,
+    fatal,
+};
+HubError hub_error(const char *why, bool knocking) noexcept;
+// A knock's "no" (data.knock == "no"): its why, the password tries left (`tries_left`, else the
+// older `left`; -1 none) and, for name_taken, the name the engine offers (`suggest`).
+void read_knock_no(const json::Doc &d, int obj, char *why, std::size_t why_cap, int *tries_left, char *suggest,
+                   std::size_t suggest_cap) noexcept;
+
 // The knock this app makes on a room's lobby (PROTOCOL.md "Knocks"): its JSON object into w. A
 // room found by its code (x.room_code) knocks as `"via":"code"` with `"code"` (docs/ROOM_CODES.md).
 void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const char *version) noexcept;

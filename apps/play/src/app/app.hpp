@@ -508,6 +508,8 @@ class App
     char code_room_[24] = {};     // the room the code found ...
     char code_for_room_[8] = {};  // ... and the code: join_card seals it into the knock
     void start_find() noexcept;
+    // "The game is full", with the room's size when known (audit D9).
+    void seat_full_text(char *out, std::size_t cap) noexcept;
     void found_code() noexcept;
     // The pick screen (or the address keypad over it) was opened for a code the hub didn't know.
     bool code_waits_for_computer() const noexcept;

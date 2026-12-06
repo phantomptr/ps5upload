@@ -1803,13 +1803,15 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
         {"friend", S::why_friend},     {"password", S::why_password_plain}, {"locked_out", S::why_locked_out},
         {"locked", S::why_locked},     {"host_away", S::why_host_away},     {"not_listed", S::why_not_listed},
         {"old", S::why_old},           {"no", S::why_denied},      {"watch_old", S::vw_why_old},
+        {"already_asking", S::why_already_asking}, {"busy", S::fail_busy}, {"address", S::why_address},
     };
     static const Why ended[] = {
         {"left", S::end_left},           {"kicked", S::end_kicked},     {"closed", S::end_closed},
         {"replaced", S::end_replaced},   {"host_stopped", S::end_host_stopped}, {"lost", S::end_lost},
         {"seat_taken", S::end_seat_taken},
     };
-    const char *engine = engine_name_[0] ? engine_name_ : v.engine;
+    // the host's name, its address, or (neither known) plain words: never ":0"
+    const char *engine = engine_name_[0] ? engine_name_ : v.engine[0] ? v.engine : tr(S::host_friend);
     switch (v.phase)
     {
     case GuestView::idle:

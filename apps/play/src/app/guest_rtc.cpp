@@ -63,6 +63,34 @@ bool signal_candidate(HubSend &h, const char *line, const char *mid) noexcept
 }
 } // namespace
 
+HubError hub_error(const char *why, bool knocking) noexcept
+{
+    if (!why)
+        return HubError::fatal;
+    if (!std::strcmp(why, "rate_limited"))
+        return knocking ? HubError::retry : HubError::fatal;
+    if (!std::strcmp(why, "knock_pending") || !std::strcmp(why, "not_approved"))
+        return HubError::ignore;
+    if (!std::strcmp(why, "knocks_off") || !std::strcmp(why, "no_lobby"))
+        return HubError::not_listed;
+    return HubError::fatal;
+}
+
+void read_knock_no(const json::Doc &d, int obj, char *why, std::size_t why_cap, int *tries_left, char *suggest,
+                   std::size_t suggest_cap) noexcept
+{
+    why[0] = 0;
+    d.str(d.get(obj, "why"), why, why_cap);
+    // the engine's `tries_left` (a wrong password); `left` from older answers
+    int left = d.get(obj, "tries_left");
+    if (left < 0 || d.is_null(left))
+        left = d.get(obj, "left");
+    *tries_left = left >= 0 && !d.is_null(left) ? static_cast<int>(d.integer(left)) : -1;
+    // the name is taken: the name the engine offers instead, for the name-taken screen
+    if (!std::strcmp(why, "name_taken"))
+        d.str(d.get(obj, "suggest"), suggest, suggest_cap);
+}
+
 void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const char *version) noexcept
 {
     // A room found by its code knocks as its own kind of entry, `code` (the engine checks the
@@ -135,10 +163,8 @@ int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend 
     if (d.str_is(k, "no"))
     {
         char w[24] = {};
-        d.str(d.get(obj, "why"), w, sizeof w);
-        const int left = d.get(obj, "left");
         pthread_mutex_lock(&lock_);
-        view_.tries_left = left >= 0 && !d.is_null(left) ? static_cast<int>(d.integer(left)) : -1;
+        read_knock_no(d, obj, w, sizeof w, &view_.tries_left, view_.suggest, sizeof view_.suggest);
         pthread_mutex_unlock(&lock_);
         std::snprintf(why, why_cap, "knock_%s", w[0] ? w : "no");
         return -1;
@@ -210,6 +236,7 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
     bool ok = false;
     bool answered = false, offer_sent = false, knocking = c.lobby;
     bool direct = false; // let in, and the guest socket opened on a way the "ok" named
+    std::uint64_t knock_again = 0; // the hub's knock limit: the knock goes again at this time
     int trickled = 0, n_early = 0;
     char early[kEarlyMax][160];
     char own_early[kTrickleMax][160];
@@ -289,6 +316,17 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
             fail(answered ? "no_direct" : "hub");
             break;
         }
+        if (knock_again && now >= knock_again && knocking && hub->is_open())
+        {
+            knock_again = 0;
+            char k[600];
+            json::Writer w(k, sizeof k);
+            w.raw("{\"knock\":");
+            knock_json(w);
+            w.raw("}");
+            if (w.ok())
+                hub_signal(&hs, k);
+        }
         // what STUN found: trickled (held until the offer went)
         char line[160];
         while (peer && ch->next_local(line, sizeof line))
@@ -329,32 +367,62 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
                 trickled += signal_candidate(hs, own_early[i], mid);
             n_own_early = 0;
         };
+        const auto send_knock = [&]() {
+            char k[600];
+            json::Writer w(k, sizeof k);
+            w.raw("{\"knock\":");
+            knock_json(w);
+            w.raw("}");
+            if (w.ok())
+                hub_signal(&hs, k);
+        };
         if (d.str_is(t, "joined") && !offer_sent)
         {
             d.str(d.get(0, "gid"), gid, sizeof gid);
             if (knocking)
-            {
-                char k[600];
-                json::Writer w(k, sizeof k);
-                w.raw("{\"knock\":");
-                knock_json(w);
-                w.raw("}");
-                if (w.ok())
-                    hub_signal(&hs, k);
-            }
+                send_knock();
             else
                 send_offer();
             continue;
         }
         if (d.str_is(t, "closed"))
         {
-            fail("no_room");
+            // a room from Rooms (or found by its code) that closed while knocking: the room isn't
+            // open now, not an invite to ask again for
+            fail(c.lobby ? "knock_closed" : "no_room");
             break;
         }
         if (d.str_is(t, "error"))
         {
+            // Hub errors that leave the socket open are not the end (PROTOCOL.md Rooms › Knocks;
+            // the join page's rtcTransport does the same).
             const int why = d.get(0, "why");
-            fail(d.str_is(why, "no_room") ? "no_room" : d.str_is(why, "room_full") ? "room_full" : "hub");
+            const auto e = hub_error(d.str_is(why, "rate_limited") ? "rate_limited"
+                                     : d.str_is(why, "knock_pending") ? "knock_pending"
+                                     : d.str_is(why, "not_approved")  ? "not_approved"
+                                     : d.str_is(why, "knocks_off")    ? "knocks_off"
+                                     : d.str_is(why, "no_lobby")      ? "no_lobby"
+                                     : d.str_is(why, "no_room")       ? "no_room"
+                                     : d.str_is(why, "room_full")     ? "room_full"
+                                                                      : "",
+                                     knocking);
+            if (e == HubError::retry)
+            {
+                // past the hub's knock limit: wait what it says, quietly, then knock again
+                const int r = d.get(0, "retry_s");
+                long s = r >= 0 && !d.is_null(r) ? static_cast<long>(d.integer(r)) : 5;
+                s = s < 1 ? 1 : s > 300 ? 300 : s;
+                knock_again = net::now_us() + static_cast<std::uint64_t>(s) * 1000000;
+                deadline = knock_again + kKnockUs;
+                log("route: the hub asks to wait %ld s before knocking again", s);
+                continue;
+            }
+            if (e == HubError::ignore)
+                continue;
+            fail(e == HubError::not_listed ? "knock_not_listed"
+                 : d.str_is(why, "no_room") ? "no_room"
+                 : d.str_is(why, "room_full") ? "room_full"
+                                               : "hub");
             break;
         }
         if (!d.str_is(t, "signal") || !d.str_is(d.get(0, "from"), "host"))
