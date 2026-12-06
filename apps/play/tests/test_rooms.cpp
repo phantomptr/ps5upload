@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/app/companion.hpp"
 #include "../src/app/guest.hpp"
+#include "../src/core/json.hpp"
 #include "../src/app/host_menu.hpp"
 #include "../src/app/host_start.hpp"
 #include "../src/app/rooms_net.hpp"
@@ -1017,6 +1018,21 @@ void test_chat_display_safe()
 // network first, then Tailscale (through the helper), and only addresses that are those.
 void test_knock_ways()
 {
+    // the knock: a room found by its code is its own kind of entry, with the code; others as before
+    {
+        JoinExtras x;
+        std::snprintf(x.via, sizeof x.via, "%s", "friends");
+        std::snprintf(x.device, sizeof x.device, "%s", "dev1");
+        char k[600];
+        json::Writer w(k, sizeof k);
+        knock_object(w, x, "Sam", "13.1.10");
+        CHECK(w.ok() && std::strstr(k, "\"via\":\"friends\"") && !std::strstr(k, "\"code\""));
+        std::snprintf(x.room_code, sizeof x.room_code, "%s", "K7P2Q9");
+        json::Writer w2(k, sizeof k);
+        knock_object(w2, x, "Sam", "13.1.10");
+        CHECK(w2.ok() && std::strstr(k, "{\"via\":\"code\",") && std::strstr(k, "\"code\":\"K7P2Q9\"") &&
+              !std::strstr(k, "password"));
+    }
     route::Candidate w[4];
     int n = knock_ways("192.168.1.20:19113", "100.101.102.103:19113", w, 4);
     CHECK(n == 2);

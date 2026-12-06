@@ -152,6 +152,10 @@ struct JoinExtras
     char room_code[8] = {};
 };
 
+// The knock this app makes on a room's lobby (PROTOCOL.md "Knocks"): its JSON object into w. A
+// room found by its code (x.room_code) knocks as `"via":"code"` with `"code"` (docs/ROOM_CODES.md).
+void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const char *version) noexcept;
+
 class Guest
 {
   public:

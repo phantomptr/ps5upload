@@ -63,21 +63,28 @@ bool signal_candidate(HubSend &h, const char *line, const char *mid) noexcept
 }
 } // namespace
 
-void Guest::knock_json(json::Writer &w) noexcept
+void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const char *version) noexcept
 {
-    w.raw("{\"via\":").str(extras_.via[0] ? extras_.via : "rooms");
-    w.raw(",\"name\":").str(name_).raw(",\"device\":").str(extras_.device);
+    // A room found by its code knocks as its own kind of entry, `code` (the engine checks the
+    // code, then the password and the host's say as for any knock; docs/ROOM_CODES.md).
+    const bool by_code = x.room_code[0] != 0;
+    w.raw("{\"via\":").str(by_code ? "code" : x.via[0] ? x.via : "rooms");
+    w.raw(",\"name\":").str(name).raw(",\"device\":").str(x.device);
     // what this app can do (the host may move someone between a seat and watching only when
     // their app lists "viewers"), and the ask to watch
     w.raw(",\"proto\":2,\"caps\":[").raw(proto::kRoomFeatures).raw("]");
-    if (extras_.viewer)
+    if (x.viewer)
         w.raw(",\"role\":\"viewer\"");
-    // a room found by its code (docs/ROOM_CODES.md): said here, never the code itself (the hub
-    // forwards this part as it is); the host's engine then always challenges, and the code goes
-    // sealed with the password
-    if (extras_.room_code[0])
-        w.raw(",\"code\":true");
-    w.raw(",\"client\":\"ps5\",\"ver\":").str(version_).raw("}");
+    // The code itself, for the host's engine to check. When the engine challenges (a password,
+    // or to have the code sealed), the code goes sealed with the password too (knock_answer).
+    if (by_code)
+        w.raw(",\"code\":").str(x.room_code);
+    w.raw(",\"client\":\"ps5\",\"ver\":").str(version).raw("}");
+}
+
+void Guest::knock_json(json::Writer &w) noexcept
+{
+    knock_object(w, extras_, name_, version_);
 }
 
 int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend send, void *arg, char *why,

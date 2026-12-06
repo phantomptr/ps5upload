@@ -10,7 +10,7 @@ namespace play::ui
     X(app_name, "PS5Upload Play")                                                                               \
     X(tagline, "Play together with friends, from the couch.")                                                   \
     X(home_join, "Join a friend's game")                                                                        \
-    X(home_join_sub, "Rooms, games on this network, invites and codes")                                         \
+    X(home_join_sub, "Rooms, games on this network, invites and room codes")                                         \
     X(home_open_one, "1 public room open now")                                                                  \
     X(home_open_many, "%d public rooms open now")                                                               \
     X(home_host, "Host from this PS5")                                                                          \
@@ -32,7 +32,7 @@ namespace play::ui
     X(hint_phone, "Phone code")                                                                                 \
     X(inv_got, "%s sent you an invite.")                                                                        \
     X(inv_unreachable, "This PS5 can't reach %s's game. It needs to be on this network or on Tailscale.")       \
-    X(why_friend, "Your friend's PS5Upload doesn't remember this PS5 any more. Join once with a code, then Play again works.") \
+    X(why_friend, "Your friend's PS5Upload doesn't remember this PS5 any more. Join once with a room code, then Play again works.") \
     X(hint_choose, "Choose")                                                                                    \
     X(hint_back, "Back")                                                                                        \
     X(hint_settings, "Settings")                                                                                \
@@ -58,15 +58,15 @@ namespace play::ui
     X(pick_type, "Type an address")                                                                             \
     X(pick_type_sub, "The address PS5Upload shows, like 192.168.1.20:19113")                                    \
     X(way_title, "Join a game on %s")                                                                           \
-    X(way_code, "Enter a code")                                                                                 \
+    X(way_code, "Enter a room code")                                                                                 \
     X(way_code_sub, "Your friend reads it out from PS5Upload › Play › Play Room")                                  \
-    X(way_nearby, "Ask to join without a code")                                                                 \
+    X(way_nearby, "Ask to join without a room code")                                                                 \
     X(way_nearby_sub, "Works when a Play Room is open on that computer")                                  \
-    X(code_title, "Enter your friend's code")                                                                   \
-    X(code_help, "Six letters and numbers, like KMX-4R7. Your friend sees it in PS5Upload › Play › Play Room.")    \
+    X(code_title, "Enter the room code")                                                                   \
+    X(code_help, "Six letters and numbers, like KMX-4R7. Your friend sees the room code in PS5Upload › Play › Play Room.")    \
     X(code_join, "Join")                                                                                        \
     X(code_finding, "Looking for the room…")                                                                    \
-    X(code_no_room, "No open room has that code. Check it with your friend.")                                   \
+    X(code_no_room, "No open room has that room code. Check it with your friend.")                                   \
     X(fail_ps4_internet, "This room is only reachable over the internet, which PS5Upload Play on PS4 can't do yet. Join from the same network as the host.") \
     X(fail_no_way, "Couldn't find a way to your friend's game. Try again, or join from the same network as the host.") \
     X(addr_title, "Type the computer's address")                                                                \
@@ -93,7 +93,7 @@ namespace play::ui
     X(st_picture, "Waiting for the picture…")                                                                   \
     X(st_joined, "You're Player %d on %s")                                                                      \
     X(st_your_friend, "your friend's PS5")                                                                      \
-    X(why_key, "That code didn't work. Check it with your friend and try again.")                               \
+    X(why_key, "That room code didn't work. Check it with your friend and try again.")                               \
     X(why_expired, "That invite has run out. Ask your friend for a new code.")                                  \
     X(why_full, "The game is full right now.")                                                                  \
     X(why_denied, "Your friend said no this time.")                                                             \
@@ -102,7 +102,7 @@ namespace play::ui
     X(why_not_playing, "Your friend isn't playing right now. They start Remote Play in PS5Upload first.")       \
     X(why_old_helper, "Your friend's PS5 needs a newer PS5Upload helper. They can update it in PS5Upload.")     \
     X(why_unreachable_ps5, "PS5Upload couldn't reach your friend's PS5.")                                       \
-    X(why_slow_down, "Too many wrong codes. Wait a minute, then try again.")                                    \
+    X(why_slow_down, "Too many wrong room codes. Wait a minute, then try again.")                                    \
     X(why_seat_taken, "Your friend needed that controller back. Join again to get your own.")                   \
     X(why_hello, "PS5Upload didn't understand this app. Update PS5Upload Play.")                                \
     X(why_other, "Your friend's computer said no (%s).")                                                        \
@@ -174,11 +174,11 @@ namespace play::ui
     X(host_together_closed, "Your Play Room is closed.")                                                         \
     X(host_together_open, "Open a Play Room")                                                                 \
     X(host_together_wait, "Friends can join once you play. Start Remote Play in PS5Upload › Play.")             \
-    X(host_code, "Invite code")                                                                                 \
+    X(host_code, "Room code")                                                                                 \
     X(host_code_left, "Works for %d more minutes")                                                              \
     X(host_works_anywhere, "Scan to join from anywhere")                                                        \
     X(host_works_wifi, "Scan to join on this Wi-Fi")                                                            \
-    X(host_new_code, "New invite code")                                                                         \
+    X(host_new_code, "New room code")                                                                         \
     X(host_close, "Close the Play Room")                                                                        \
     X(host_asks, "%s wants to play")                                                                            \
     X(host_asks_ps5, "%s wants to play (on a PS5)")                                                             \
@@ -258,7 +258,7 @@ namespace play::ui
     X(priv_games, "%d private games running now") \
     X(priv_players_one, "1 player") \
     X(priv_players, "%d players") \
-    X(priv_note, "Private rooms need the host's code to join.") \
+    X(priv_note, "Private rooms need the host's room code to join.") \
     X(priv_none, "No private games right now.") \
     X(card_ask, "Ask to join") \
     X(card_join, "Join") \
@@ -271,11 +271,11 @@ namespace play::ui
     X(card_pw, "Needs a password") \
     X(card_from, "%s invited you") \
     X(card_locked, "Locked") \
-    X(rooms_code, "Enter a code") \
+    X(rooms_code, "Enter a room code") \
     X(rooms_address, "Type an address") \
     X(pub_none, "No public rooms right now. This list updates by itself.") \
     X(card_private, "Private room") \
-    X(card_private_why, "Private room. Ask the host for the code.") \
+    X(card_private_why, "Private room. Ask the host for the room code.") \
     X(card_open_min, "Open for %d min") \
     X(card_open_h, "Open for %d h %d min") \
     X(card_players, "%d/%d players") \
