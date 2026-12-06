@@ -1578,3 +1578,110 @@ async fn a_private_room_is_found_by_its_code_and_the_code_is_checked() {
     set_live(console, 0);
     fresh_settings();
 }
+
+/// M2 (13.1.10): a stranger never picks a profile on the TV ("Who's using this controller?"
+/// offers the host's own user, and picking it ends the host's stream). With no profile chosen
+/// for their player they get no pad and wait (`wait_profile`), nothing they press goes anywhere;
+/// a profile the host marked as their own is never used for them; once the host chooses one, the
+/// pad is made seated in it. An invited friend still gets a pad the TV asks about, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stranger_plays_only_in_a_profile_the_host_chose() {
+    let _turn = PARTY_TESTS.lock().await;
+    fresh_settings();
+    let console = "10.77.0.51";
+    let f = seat_helper(&[0x2000, 0x3000, 0x1000], 0x1000);
+    set_helper(console, f.clone());
+    let url = serve().await;
+    set_live(console, 1);
+    // Only the host's own profile is chosen: never for a stranger.
+    set_seat_profiles(
+        console,
+        vec![SeatProfile {
+            player: 2,
+            user: 0x1000,
+            name: "Host".into(),
+            owner: true,
+        }],
+    );
+    let s = open_room(console).await;
+    let (code, v) = set_room(console, serde_json::json!({"visibility": "public"})).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let mut jo = guest(
+        &url,
+        serde_json::json!({"hello": {"name": "Jo", "knock": {"via": "rooms"}, "proto": 2}}),
+    )
+    .await;
+    assert_eq!(next(&mut jo).await["stage"], "asking");
+    allow_next(console, true).await;
+    let j = next(&mut jo).await;
+    assert_eq!(j["stage"], "joined", "{j}");
+    let player = j["player"].as_u64().unwrap() as u8;
+    assert_eq!(player, 2);
+    let state = || {
+        with_party(&host_key(console), |p| {
+            p.guests
+                .iter()
+                .find(|g| g.name == "Jo")
+                .map(|g| (g.awaits_seat, g.slot_open, g.plays_as.clone(), g.id))
+        })
+        .flatten()
+        .unwrap()
+    };
+    let (waits, open, plays, id) = state();
+    assert!(waits && !open && plays.is_none());
+    assert!(
+        !f.log().contains(&"open2".to_string()),
+        "no pad: {:?}",
+        f.log()
+    );
+    assert!(f.binds.lock().unwrap().is_empty(), "the host's own profile is never asked for");
+    let st = with_party(&host_key(console), |p| p.guest_status(id)).flatten().unwrap();
+    assert_eq!(st["status"]["wait_profile"], true, "{st}");
+    assert_eq!(
+        with_party(&host_key(console), |p| p.strip_mask(id)).flatten(),
+        None,
+        "nothing they press goes anywhere"
+    );
+    // The host chooses a guest profile: the pad is made, seated in it.
+    set_seat_profiles(
+        console,
+        vec![SeatProfile {
+            player: 2,
+            user: 0x2000,
+            name: "Guest 1".into(),
+            owner: false,
+        }],
+    );
+    seat_waiting(console).await;
+    let (waits, open, plays, _) = state();
+    assert!(!waits && open, "seated");
+    assert_eq!(plays.map(|p| p.0), Some(0x2000));
+    assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+
+    // An invited friend with no profile for their player: a pad the TV asks about, as before.
+    set_seat_profiles(console, Vec::new());
+    let key = s["invite"]["key"].as_str().unwrap().to_string();
+    let mut mia = guest(
+        &url,
+        serde_json::json!({"hello": {"invite": key, "name": "Mia"}}),
+    )
+    .await;
+    assert_eq!(next(&mut mia).await["stage"], "asking");
+    allow_next(console, true).await;
+    let j = next(&mut mia).await;
+    assert_eq!(j["stage"], "joined", "{j}");
+    let p3 = j["player"].as_u64().unwrap();
+    assert!(f.log().contains(&format!("open{p3}")), "{:?}", f.log());
+    let mia_waits = with_party(&host_key(console), |p| {
+        p.guests.iter().find(|g| g.name == "Mia").map(|g| g.awaits_seat)
+    })
+    .flatten();
+    assert_eq!(mia_waits, Some(false));
+
+    drop((jo, mia));
+    test_close_party(console);
+    crate::join_net::lobby::changed();
+    set_seat_profiles(console, Vec::new());
+    set_live(console, 0);
+    fresh_settings();
+}
