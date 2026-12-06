@@ -6,6 +6,14 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **PS4 players get a picture with one click.** PS5Upload Play PS4 can only show H.264. When a PS4 joins while your stream uses HEVC, its card on your screen now shows **Switch to H.264**: the stream restarts in H.264 and the room stays open. The PS4 is shown as a PS4 everywhere ("On a PS4"), and the room list on a PS4 marks rooms whose host must switch first. Needs the host's PS5Upload and the rooms service updated. Not tested on a PS4 yet.
+- **Play on my PS5 / PS4.** The invite page's button for sending an invite to your console now names both, and PS5Upload Play's phone code says the same words.
+- **PS5Upload Play: "Join a room".** The home screen's first choice is now **Join a room**. The PS4 app no longer offers **Host from this PS4**: PS5Upload streams from a PS5 only.
+- **Friends' consoles.** The list of consoles that played with you now covers PS4s too.
+- **The "Added to the queue" note goes away (#1017).** On the Minion page the green note stayed on screen after the install finished; it now goes after a few seconds.
+- **Game cards show the file or folder name (#1140).** On the Minion page's library, a card now shows the name of the game's file or folder under its title when the two differ, so a game whose title is in another language is easy to find.
+- Test and build housekeeping.
+
 ## 13.1.10
 
 - **Faster, steadier installs straight from a network share (#1017).** Since 13.1.0 an install from a share read the package one piece at a time, so it was slower and more uneven than copying. With **Faster copy from network shares** on (the default), it now keeps several reads going at once and reads further ahead, as copies do. The helper's log says how fast each install read and how long the PS5 waited. Send the helper again after updating. Not tested on a PS5 yet.
