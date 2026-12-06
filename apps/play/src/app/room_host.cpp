@@ -65,7 +65,7 @@ const char *src_text(const char *via) noexcept
 
 const char *vis_text(const char *v) noexcept
 {
-    return tr(!std::strcmp(v, "public") ? S::vis_public : !std::strcmp(v, "friends") ? S::vis_friends : S::vis_private);
+    return tr(!std::strcmp(v, "public") ? S::vis_public : S::vis_private);
 }
 
 const char *listed_why(const char *w) noexcept
@@ -473,9 +473,9 @@ void App::input_host(std::uint32_t p) noexcept
     case Row::room_vis:
         if (change)
         {
-            static const char *order[] = {"private", "friends", "public"};
-            int at = !std::strcmp(d.room.vis, "public") ? 2 : !std::strcmp(d.room.vis, "friends") ? 1 : 0;
-            const int to = (at + (left ? 2 : 1)) % 3;
+            // Private or Public (13.1.10: an older PS5Upload's "friends" is Private)
+            const int at = !std::strcmp(d.room.vis, "public") ? 2 : 0;
+            const int to = at == 2 ? 0 : 2;
             // wider is loosening: the owner only; Public also needs the notice and one confirm
             if (to > at && !owner)
                 return host_action_denied(d);
@@ -493,9 +493,9 @@ void App::input_host(std::uint32_t p) noexcept
                 }
             }
             char js[24];
-            std::snprintf(js, sizeof js, "\"%s\"", order[to]);
+            std::snprintf(js, sizeof js, "\"%s\"", to == 2 ? "public" : "private");
             ok(host_->room_set("visibility", js));
-            // Private and Friends rooms show in the rooms list as a locked card: say what it shows
+            // Private rooms show in the rooms list as a locked card: say what it shows
             if (to < 2)
                 std::snprintf(note_, sizeof note_, "%s %s", tr(S::vis_note), tr(S::vis_locked_sub));
             else
@@ -1805,7 +1805,7 @@ void App::input_host_start(std::uint32_t p) noexcept
     {
     case hs_who:
         if (cross || left || right)
-            hs_.vis = (hs_.vis + 3 + dir) % 3, platform::blip(platform::Blip::move);
+            hs_.vis = hs_.vis == 2 ? 0 : 2, platform::blip(platform::Blip::move);
         break;
     case hs_players:
         if (cross || left || right)
@@ -1880,9 +1880,9 @@ void App::draw_host_start(Canvas &c) noexcept
         {
         case hs_who:
             std::snprintf(title, sizeof title, "%s", tr(S::hs_who));
-            value = hs_.vis == 2 ? tr(S::vis_public) : hs_.vis == 1 ? tr(S::vis_friends) : tr(S::hs_who_code);
+            value = hs_.vis == 2 ? tr(S::vis_public) : tr(S::hs_who_code);
             // (a code-only room still shows in the rooms list, as a locked card: what it shows)
-            sub = tr(hs_.vis == 2 ? S::vis_public_sub : hs_.vis == 1 ? S::vis_friends_sub : S::vis_locked_sub);
+            sub = tr(hs_.vis == 2 ? S::vis_public_sub : S::vis_locked_sub);
             break;
         case hs_players:
             std::snprintf(title, sizeof title, "%s", tr(S::hs_players));

@@ -155,7 +155,7 @@ export function PlayTogetherStartView({
           {tr(
             "room_intro",
             undefined,
-            "Play your PS5 games with friends. They join from a phone, a computer or their own PS5, with their own controller.",
+            "Play your PS5 games with friends. They join from a phone, a computer, or their own PS5 or PS4, with their own controller.",
           )}
         </p>
       </div>

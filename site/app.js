@@ -192,8 +192,10 @@ const KINDS = [
   { re: /-android-armv7\.apk$/, os: "android", label: () => t("dl.android_armv7", "Older 32-bit phones"), note: ".apk" },
   { re: /-ios-unsigned\.ipa$/, os: "ios", label: () => t("dl.ios", "iPhone, sideload"), note: ".ipa" },
   // For the PS5 itself: PS5Upload Play (the package, and the app folder PS5Upload installs) and the helper.
-  { re: /^PS5Upload-Play-[\w-]*?[\d.]+\.pkg$/, os: "ps5", label: () => t("dl.play_pkg", "PS5Upload Play, package"), note: ".pkg" },
-  { re: /^PS5Upload-Play-[\w-]*?[\d.]+\.zip$/, os: "ps5", label: () => t("dl.play_zip", "PS5Upload Play, app folder"), note: ".zip" },
+  // PS5Upload Play PS4 first: the PS5 app's rule below would also take its name.
+  { re: /^PS5Upload-Play-PS4-[\w-]*?[\d.]+\.pkg$/, os: "ps4", label: () => t("dl.play_ps4_pkg", "PS5Upload Play PS4, package"), note: ".pkg" },
+  { re: /^PS5Upload-Play-[\w-]*?[\d.]+\.pkg$/, os: "ps5", label: () => t("dl.play_pkg", "PS5Upload Play PS5, package"), note: ".pkg" },
+  { re: /^PS5Upload-Play-[\w-]*?[\d.]+\.zip$/, os: "ps5", label: () => t("dl.play_zip", "PS5Upload Play PS5, app folder"), note: ".zip" },
   { re: /^ps5upload-[\d.]+\.elf$/, os: "ps5", label: () => t("dl.payload", "PS5 helper (payload)"), note: ".elf" },
   { re: /^ps5upload-engine-/, os: "extra", label: null, note: "" },
 ];
@@ -204,6 +206,7 @@ const OS = {
   android: "Android",
   ios: "iPhone",
   ps5: "PS5",
+  ps4: "PS4",
 };
 
 /** Chromium's exact CPU, which its user agent no longer tells. Never holds the page up. */
@@ -336,7 +339,7 @@ function markdown(md) {
 // ── Render ─────────────────────────────────────────────────────────────────
 
 function renderDownloads(rel, mine) {
-  const groups = { mac: [], windows: [], linux: [], android: [], ios: [], ps5: [], extra: [] };
+  const groups = { mac: [], windows: [], linux: [], android: [], ios: [], ps5: [], ps4: [], extra: [] };
   for (const a of rel.assets) {
     const i = KINDS.findIndex((k) => k.re.test(a.name));
     if (i < 0) continue;
@@ -345,7 +348,7 @@ function renderDownloads(rel, mine) {
   }
   // KINDS order (x64 before ARM64, installer before portable), not GitHub's alphabetical one.
   for (const g of Object.values(groups)) g.sort((a, b) => a.order - b.order);
-  const order = ["mac", "windows", "linux", "android", "ios", "ps5"].sort((a, b) => (a === mine ? -1 : b === mine ? 1 : 0));
+  const order = ["mac", "windows", "linux", "android", "ios", "ps5", "ps4"].sort((a, b) => (a === mine ? -1 : b === mine ? 1 : 0));
   const el = document.getElementById("downloads");
   el.innerHTML = order
     .filter((os) => groups[os].length)

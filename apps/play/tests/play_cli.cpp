@@ -473,7 +473,7 @@ int companion(int argc, char **argv)
         if (host_room && !sent_host && v.phase == CompanionView::paired && v.doc.can_host)
         {
             host_start::Plan p = host_start::from_doc(v.doc);
-            p.vis = 1;
+            p.vis = 0;
             p.players = 2;
             p.viewers = 1;
             p.pw = 1;

@@ -1619,6 +1619,8 @@ jobs:
           | Linux | `PS5Upload-@V@-linux-x64.AppImage`, `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, Bazzite); ARM: the `linux-arm64` files |
           | Android | `PS5Upload-@V@-android.apk` (older 32-bit phones: `PS5Upload-@V@-android-armv7.apk`) |
           | iPhone | `PS5Upload-@V@-ios-unsigned.ipa`, installed with AltStore or Sideloadly (see the README) |
+          | PS5Upload Play PS5 (on a PS5) | `PS5Upload-Play-FAKE99261-@V@.pkg`, for consoles set up to install packages (most people install it from ProsperoStore or from PS5Upload) |
+          | PS5Upload Play PS4 (on a PS4) | `PS5Upload-Play-PS4-FAKE99262-@V@.pkg`, for a PS4 set up to install packages: joins Play Rooms, can't host. Don't install it on a PS5 |
           | Engine only (servers, Docker, advanced) | `ps5upload-engine-@V@-<system>`: not the app, it has no window |
 
           <!-- /downloads -->

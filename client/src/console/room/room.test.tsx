@@ -54,6 +54,8 @@ describe("parseRoom", () => {
     expect(r.players).toEqual([{ name: "A", ping_ms: null, seat: null, bars: null, via: "" }]);
     expect(r.playing).toBe(1); /* never fewer than listed */
     expect(r.game).toBeNull();
+    // Friends rooms (13.0 to 13.1.9) are Private now
+    expect(parseRoom({ name: "x", visibility: "friends" })!.visibility).toBe("private");
   });
 });
 

@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  PS5Upload gets your games, apps and homebrew onto a jailbroken PS5 quickly and reliably: uploads resume after a dropped connection, installs pick the route that works, and you can browse files, manage the console and run cheats from your computer, phone or browser. Play your PS5 from anywhere, and open a Play Room so friends join your game from a browser, the app or their own PS5 with PS5Upload Play.
+  PS5Upload gets your games, apps and homebrew onto a jailbroken PS5 quickly and reliably: uploads resume after a dropped connection, installs pick the route that works, and you can browse files, manage the console and run cheats from your computer, phone or browser. Play your PS5 from anywhere, and open a Play Room so friends join your game from a browser, the app, or their own PS5 or PS4 with PS5Upload Play.
 </p>
 
 <p align="center">
@@ -109,15 +109,19 @@
   - **Stick dead zones** per controller (Play › Settings › Controls › Controllers) for a stick
     that drifts.
   - **Play Rooms:** open a room for the game you're playing and friends join as Player 2, 3 and
-    4, each with their own controller on the PS5. Keep it **Private** (only people you invite),
-    **Friends** (people you've played with see it's open) or **Public** (anyone finds it in
-    **Rooms**, in the app and [on the website](https://ps5upload.phantomptr.com/rooms/)), with an
-    optional password. Rooms has a Public and a Private tab; a Private or Friends room shows there
+    4, each with their own controller on the PS5. Keep it **Private** (not listed: people join with
+    your room link or room code, and people you've played with see it's open) or **Public** (anyone
+    finds it in **Rooms**, in the app and [on the website](https://ps5upload.phantomptr.com/rooms/)),
+    with an optional password. Rooms has a Public and a Private tab; a Private room shows there
     only as a locked card (the game and the player count). People can also watch a room without
-    taking a seat. You still decide who
-    plays, and can remove, block, move or lock. Friends join from a link, a QR code, a short code,
-    the Rooms list, **Play again**, or nearby on your Wi-Fi; from any browser (a phone, a TV
-    with its remote, Android TV), the PS5Upload app, or their own PS5 with **PS5Upload Play**.
+    taking a seat. You still decide who plays (people you've played with can get in without asking,
+    if you turn that on), and can remove, block, move or lock. Each open room has a 6-character
+    **room code** that finds it from anywhere: in the app, under **Have a room code?** on the
+    website's Rooms and join pages, and in PS5Upload Play; the password, if set, is still asked.
+    Friends join from a link, a QR code, the room code, the Rooms list, **Play again**, or nearby
+    on your Wi-Fi; from any browser (a phone, a TV with its remote, Android TV), the PS5Upload app,
+    or their own PS5 or PS4 with **PS5Upload Play**. Room settings show the five that matter (who
+    can see it, password, size, people you've played with, viewers); the rest is under **Advanced**.
     The app picks the best way for each friend (home network, Tailscale or the internet) and
     shows how good it is. Friends play with a controller, the keyboard or the on-screen controls
     on a phone, and hear the game (with Mute); a short drop keeps their place, and they play as
@@ -126,14 +130,22 @@
     them off) and pings per player, and the app asks before anything ends friends' game. Phone
     controllers and watch links work over the internet too. The hub only introduces you: picture,
     sound, chat and voice go straight between you.
-- **PS5Upload Play:** a native app on the PS5. On a friend's PS5 it joins your Play
-  Room full screen with their own controller (picture, sound, rumble, chat and voice with the
-  DualSense mic), several controllers on one PS5 if they like; on your own PS5 it runs your room
-  from the couch (who's asking, who's playing, the invite QR code). Install it from ProsperoStore,
-  or from PS5Upload (Settings › This PS5, the Play Room screen, or Minion on the PS5), which also
-  updates and removes it. It pairs with PS5Upload by itself when the helper runs. Each release
-  also has it as a PS5 package (`PS5Upload-Play-FAKE99261-<version>.pkg`) for consoles that install
-  fake packages; ProsperoStore and PS5Upload's own install stay the main way.
+- **PS5Upload Play:** native console apps that join Play Rooms on the TV. PS5Upload itself
+  stays a PS5 app.
+  - **PS5Upload Play PS5:** on a friend's PS5 it joins your Play Room full screen with their own
+    controller (picture, sound, rumble, chat and voice with the DualSense mic), from the Rooms
+    list, with a room code or nearby, several controllers on one PS5 if they like; on your own PS5
+    it runs your room from the couch (who's asking, who's playing, the room code and its QR code).
+    Install it from ProsperoStore, or from PS5Upload (Settings › This PS5, the Play Room screen, or
+    Minion on the PS5), which also updates and removes it. It pairs with PS5Upload by itself when
+    the helper runs. Each release also has it as a PS5 package
+    (`PS5Upload-Play-FAKE99261-<version>.pkg`) for consoles that install fake packages;
+    ProsperoStore and PS5Upload's own install stay the main way.
+  - **PS5Upload Play PS4:** the same app for a PS4 that installs packages
+    (`PS5Upload-Play-PS4-FAKE99262-<version>.pkg` in each release). It joins rooms from the Rooms
+    list or with a room code, on the same network or over the internet, with room voice, and plays
+    as Player 2, 3 or 4 or watches. It can't host a room. It refuses to run on a PS5; don't install
+    it on one. Not tested on a PS4 yet.
   - **Go live** to YouTube, Twitch, Kick, Facebook or any RTMP/SRT server, several at once,
     straight from Play (desktop apps and the web UI), or add the stream to **OBS** for your own
     scenes and overlays.
@@ -228,7 +240,8 @@ Pre-built downloads land on the
 | Linux — NixOS (x64 / ARM64) | no release artifact | Packaged in [NUR](https://github.com/GriefNorth/nur-packages) as `ps5upload` — see **NixOS** below. |
 | Android | `PS5Upload-<ver>-android.apk` (older 32-bit phones: `-android-armv7.apk`) | Enable "install unknown apps" for your browser/file manager, then open the `.apk`. Same interface, mobile-friendly; connects to and manages your PS5 over Wi-Fi. On Android 17, allow local network access ("nearby devices") when asked. |
 | iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | iOS 15 or later; Play needs iOS 16 or later (on iOS 15 it has no sound and controllers may not work). Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
-| PS5Upload Play (on the PS5) | `PS5Upload-Play-FAKE99261-<ver>.pkg` | Usually installed from ProsperoStore or from PS5Upload (Settings › This PS5), which also update it. The `.pkg` is for consoles set up to install packages. |
+| PS5Upload Play PS5 (on the PS5) | `PS5Upload-Play-FAKE99261-<ver>.pkg` | Usually installed from ProsperoStore or from PS5Upload (Settings › This PS5), which also update it. The `.pkg` is for consoles set up to install packages. |
+| PS5Upload Play PS4 (on a PS4) | `PS5Upload-Play-PS4-FAKE99262-<ver>.pkg` | For a PS4 set up to install packages: joins and watches Play Rooms, can't host. Don't install it on a PS5. |
 | Engine only (servers, Docker, advanced) | `ps5upload-engine-<ver>-<system>` | Not the app: the engine on its own, with no window. See [Self-hosted engine and web UI](#self-hosted-engine-and-web-ui). For the app, use the files above. |
 
 ### NixOS
@@ -695,6 +708,7 @@ adapted file by file), **library** (a dependency the build pulls in), **fetched 
 * [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) (Streetpea and the Chiaki authors) — Remote Play streaming: its session, control, Takion, crypto, FEC, video and audio receiving code, ported to Rust in `engine/crates/ps5upload-core/src/rp_stream/`
 * [Tailscale](https://github.com/tailscale/tailscale) (Tailscale Inc & contributors, BSD-3-Clause) and [wireguard-go](https://git.zx2c4.com/wireguard-go) (WireGuard LLC, MIT) — the tailnet core in `tailnet/` (its Noise IK client, control, netmap, DERP, disco and WireGuard handshake) ports their protocol code to C; no Go code is linked ([tailnet/NOTICE](tailnet/NOTICE))
 * PS5Term (its native app boilerplate is by BlackBearReloaded; GPL-3.0-or-later) — PS5Upload Play's native app boilerplate, toolchain and clean-room libc, its tiled framebuffer and pad structures, and its font, asset and translation tools, adapted in `apps/play/` ([apps/play/NOTICE.md](apps/play/NOTICE.md))
+* [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) (OpenOrbis contributors, GPL-3.0; its LLVM binaries Apache-2.0) — builds PS5Upload Play PS4: its headers, its musl libc and libc++, the libkernel and libSce* import stubs, its start files and `link.x` link script, and `create-fself`, which makes the package's `eboot.bin`; the package also carries `sce_module/libc.prx`, `sce_module/libSceFios2.prx` and `sce_sys/about/right.sprx` as its samples do (pinned release v0.5.4, downloaded and checked at build time; `scripts/play-app-ci.sh`, `apps/play/tools/ps4-spike.sh`)
 
 **Libraries:**
 * Desktop client: [Tauri](https://tauri.app/), [React](https://react.dev/), [react-router](https://reactrouter.com/), [Zustand](https://github.com/pmndrs/zustand), [lucide-react](https://lucide.dev/) icons, built with [Vite](https://vitejs.dev/) and [Tailwind CSS](https://tailwindcss.com/)
