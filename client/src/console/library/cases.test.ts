@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { copiesOf, dlcToInstall, groupEntries, titleIdIn } from "./group";
+import { copiesOf, dlcToInstall, fileLabel, groupEntries, titleIdIn } from "./group";
 import type { Entry, LibItem } from "./model";
 
 const RUNNER = "minion";
@@ -134,5 +134,21 @@ describe("Install all DLC (#1096)", () => {
     ];
     const got = dlcToInstall(parts, (e) => e.key === "d");
     expect(got.map((e) => e.key)).toEqual(["a2", "c"]);
+  });
+});
+
+describe("the file or folder name on a card (#1140)", () => {
+  const part = (name: string, role: "base" | "dlc" = "base") => ({
+    entry: { key: name, kind: "pkg", path: `/x/${name}`, name } as unknown as Entry,
+    role,
+    format: "pkg" as const,
+    backport: false,
+  });
+  it("shows the main file's name when it differs from the title", () => {
+    expect(fileLabel([part("add-on.pkg", "dlc"), part("艾尔登法环 [PPSA04609].pkg")], "ELDEN RING")).toBe("艾尔登法环 [PPSA04609].pkg");
+  });
+  it("hides it when it only repeats the title", () => {
+    expect(fileLabel([part("Elden_Ring.pkg")], "Elden Ring")).toBe("");
+    expect(fileLabel([], "Elden Ring")).toBe("");
   });
 });

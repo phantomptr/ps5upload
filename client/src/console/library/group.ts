@@ -185,6 +185,19 @@ export function titleFromFileName(name: string, titleId: string): string {
   return n || name;
 }
 
+/**
+ * The name of the game's main file or folder on the drive (#1140), when it says something the title
+ * doesn't: "Elden Ring [CUSA...]" next to a title in another language. "" when they match.
+ */
+export function fileLabel(parts: readonly Part[], title: string): string {
+  if (!parts.length) return "";
+  const main = parts.find((p) => p.role === "base") ?? parts[0];
+  const name = (main.entry.name || "").trim();
+  if (!name) return "";
+  const plain = (x: string) => x.toLowerCase().replace(/\.[a-z0-9]{2,6}$/, "").replace(/[\s._-]+/g, "");
+  return plain(name) === plain(title) ? "" : name;
+}
+
 function bestTitle(parts: Part[]): string {
   const base = parts.find((p) => p.role === "base" && p.entry.title);
   const any = base ?? parts.find((p) => p.entry.title && p.role !== "dlc") ?? parts.find((p) => p.entry.title);

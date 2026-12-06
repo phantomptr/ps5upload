@@ -1392,6 +1392,14 @@ button {
   font-weight: 600;
   overflow: hidden;
 }
+.cw-libcard-file {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cw-libcard-meta {
   display: block;
   margin-top: 0.15rem;

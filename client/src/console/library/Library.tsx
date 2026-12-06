@@ -22,6 +22,7 @@ import {
   ALL_PLACES,
   compareVersions,
   copiesOf,
+  fileLabel,
   entriesIn,
   dlcToInstall,
   gameSize,
@@ -756,6 +757,11 @@ function GameCard({ s, p }: { s: StoreGame; p: LibraryViewProps }) {
           </span>
         ) : null}
         <span className="cw-libcard-name">{s.title}</span>
+        {g && fileLabel(g.parts, s.title) ? (
+          <span className="cw-libcard-file cw-mono cw-dim" title={fileLabel(g.parts, s.title)}>
+            {fileLabel(g.parts, s.title)}
+          </span>
+        ) : null}
         <span className="cw-libcard-meta cw-dim">{meta}</span>
         <span className="cw-gcard-tags">
           {text ? <span className={`cw-tag cw-libbadge is-${badge.kind}`}>{text}</span> : null}
