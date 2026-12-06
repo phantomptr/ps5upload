@@ -1,4 +1,4 @@
-import { HardDrive, PackageOpen, ShieldCheck, Trash2 } from "lucide-react";
+import { CircleDot, HardDrive, PackageOpen, ShieldCheck, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router";
 
 import type { GameView } from "../../api/games";
@@ -6,18 +6,19 @@ import { Button, Card } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { bestConvertible } from "../../lib/collectionConvert";
 import { formatCollectionBytes } from "../../lib/collectionView";
-import { extraCopies } from "../../lib/extraCopies";
+import { duplicateSets, identicalCopies } from "../../lib/extraCopies";
 import { isRemotePath } from "../../lib/remotePath";
 import { useCollectionStore } from "../../state/collection";
 import { useTr } from "../../state/lang";
 import { trashCopies } from "../Collection/trashCopies";
 import { CopyRow } from "./CopyRow";
+import { KeepCopyPicker } from "./KeepCopyPicker";
 import { useSmpState } from "./SmpNeeded";
 import { firmwareShortfall } from "../../lib/collectionInsights";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { useConnectionStore } from "../../state/connection";
 import { refreshCopyChecks, startCopyChecks } from "../../state/copyChecks";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 /** Every copy of the game on this computer's drives and saved servers. */
 export function DrivesCard({
@@ -45,10 +46,15 @@ export function DrivesCard({
   useSmpState(connectedHost && copies.some((l) => l.type === "pkg") ? connectedHost : "");
   const trash = (paths: string[]) =>
     void trashCopies(paths, confirm, tr).then(onChanged);
-  const extra = extraCopies({ locations: copies }).filter(
-    (l) => !isRemotePath(l.absolute_path),
-  );
+  // Duplicate cleanup (#1096): each release with more than one copy on this computer. Only copies
+  // known to be the same bytes are cleaned up in one press; otherwise the user picks the one to keep.
+  const sets = duplicateSets({
+    locations: copies.filter((l) => !isRemotePath(l.absolute_path)),
+  });
+  const identical = sets.length > 0 && sets.every((s) => identicalCopies(s));
+  const extra = sets.flatMap((s) => s.slice(1));
   const extraBytes = extra.reduce((n, l) => n + l.size_bytes, 0);
+  const [picking, setPicking] = useState(false);
   // The copy Convert opens with: a folder before an image, archive or base package.
   const convertible = bestConvertible(copies);
   // Against the connected console's firmware: a game that asks for newer one may not start.
@@ -137,25 +143,54 @@ export function DrivesCard({
         </p>
       ) : (
         <>
-          {canTrash && extra.length > 0 && (
+          {canTrash && sets.length > 0 && (
             <div className="mb-3">
-              <Button
-                size="sm"
-                variant="danger"
-                leftIcon={<Trash2 size={13} />}
-                onClick={() => trash(extra.map((l) => l.absolute_path))}
-                title={tr(
-                  "collection.keep_largest_hint",
-                  undefined,
-                  "Keeps the largest full copy and moves the other copies to the Trash. Updates and DLC stay.",
-                )}
-              >
-                {tr(
-                  "collection.keep_largest",
-                  { size: formatCollectionBytes(extraBytes) },
-                  "Keep the largest copy, free {size}",
-                )}
-              </Button>
+              {identical ? (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  leftIcon={<Trash2 size={13} />}
+                  onClick={() => trash(extra.map((l) => l.absolute_path))}
+                  title={tr(
+                    "collection.keep_one_hint",
+                    undefined,
+                    "These copies are exactly the same. Keeps one and moves the others to the Trash. Updates and DLC stay.",
+                  )}
+                >
+                  {tr(
+                    "collection.keep_one",
+                    { size: formatCollectionBytes(extraBytes) },
+                    "Keep one copy, free {size}",
+                  )}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<CircleDot size={13} />}
+                  data-testid="game-choose-keep"
+                  onClick={() => setPicking(true)}
+                  title={tr(
+                    "collection.choose_keep_hint",
+                    undefined,
+                    "Pick the copy to keep. The others go to the Trash. Updates and DLC stay.",
+                  )}
+                >
+                  {tr(
+                    "collection.choose_keep",
+                    undefined,
+                    "Choose the copy to keep…",
+                  )}
+                </Button>
+              )}
+              {picking && (
+                <KeepCopyPicker
+                  title={view?.title ?? ""}
+                  sets={sets}
+                  onClose={() => setPicking(false)}
+                  onTrash={trash}
+                />
+              )}
             </div>
           )}
           <ul className="flex flex-col gap-1.5" data-testid="game-copies">

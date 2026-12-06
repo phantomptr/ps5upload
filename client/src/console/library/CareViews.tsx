@@ -1,5 +1,5 @@
 /**
- * Library care on the console (R3/R4): a game's duplicate copies with "Keep the largest copy", the
+ * Library care on the console (R3/R4): a game's duplicate copies ("Choose the copy to keep"), the
  * PS5Upload trash, Organize, Check the copy and Mount. The rules are in care.ts and organize.ts; the
  * helper does each step under a lease (payload/include/webui_care.h).
  *
@@ -7,7 +7,7 @@
  * its safe choice (Cancel) has the focus, and the removal itself needs ✕ held for about a second.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Archive, ArchiveRestore, Check, FolderTree, HardDrive, Square, Trash2, Undo2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, Circle, CircleDot, FolderTree, HardDrive, Square, Trash2, Undo2, X } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { MOUNT_DEFAULT_SUBPATH, MOUNT_PRESETS, resolveMountPath } from "../../lib/mountDest";
 import { ApiError } from "../api";
@@ -25,6 +25,7 @@ import {
   deleteShareCopy,
   duplicatesOf,
   emptyTrash,
+  keepChoice,
   listTrash,
   loadBound,
   mountImage,
@@ -39,7 +40,8 @@ import {
   type SizeOf,
   type TrashItem,
 } from "./care";
-import type { GameGroup } from "./group";
+import { formatText } from "./formatText";
+import type { GameGroup, Part } from "./group";
 import { CONSOLE_SOURCE, type Entry } from "./model";
 import {
   applyOrganize,
@@ -187,32 +189,124 @@ function placeOf(e: Entry): string {
   return e.source === CONSOLE_SOURCE ? e.at.replace(/\/[^/]*$/, "") || "/" : `${e.sourceName} · ${e.path.replace(/\/[^/]*$/, "") || "/"}`;
 }
 
-/** "Keep the largest copy, free N": shown on a game page with more than one full copy. */
+/**
+ * Duplicate copies on a game page with more than one full copy (#1096). The page never decides on
+ * its own which copy stays when the copies differ: "Choose the copy to keep" lists them and the user
+ * picks one per release. Only copies known to be the same bytes get "Keep one copy, free N".
+ */
 export function DuplicatesBox({ g, sizeOf, bound, onRemoved }: { g: GameGroup; sizeOf: SizeOf; bound: Bound | null; onRemoved: (gone: Entry[]) => void }) {
   const d = useMemo(() => duplicatesOf(g, sizeOf), [g, sizeOf]);
-  const [asking, setAsking] = useState(false);
-  if (d.extra.length === 0) return null;
+  const [picking, setPicking] = useState(false);
+  const [plan, setPlan] = useState<{ keep: Entry[]; extra: Entry[] } | null>(null);
+  if (d.sets.length === 0) return null;
   return (
     <div className="cw-care-dups" data-care="duplicates">
       <p className="cw-dim">{t("cw_care_dups_note", { n: d.extra.length + d.keep.length })}</p>
-      <button type="button" className="cw-focusable cw-button is-danger" data-action="care-keep-largest" disabled={d.sizing} onClick={() => setAsking(true)}>
-        <Trash2 aria-hidden />
-        <span>{d.sizing ? t("cw_care_dups_sizing") : t("cw_care_keep_largest", { size: formatBytes(d.bytes) })}</span>
-      </button>
-      {asking ? (
+      {d.identical ? (
+        <button type="button" className="cw-focusable cw-button is-danger" data-action="care-keep-one" onClick={() => setPlan({ keep: d.keep, extra: d.extra })}>
+          <Trash2 aria-hidden />
+          <span>{t("cw_care_keep_one", { size: formatBytes(d.bytes) })}</span>
+        </button>
+      ) : (
+        <button type="button" className="cw-focusable cw-button" data-action="care-choose-keep" disabled={d.sizing} onClick={() => setPicking(true)}>
+          <CircleDot aria-hidden />
+          <span>{d.sizing ? t("cw_care_dups_sizing") : t("cw_care_choose_keep")}</span>
+        </button>
+      )}
+      {picking ? (
+        <KeepPicker
+          title={g.title}
+          sets={d.sets}
+          sizeOf={sizeOf}
+          onClose={() => setPicking(false)}
+          onPicked={(picked) => {
+            setPicking(false);
+            setPlan(keepChoice(d.sets, picked));
+          }}
+        />
+      ) : null}
+      {plan ? (
         <RemovalDialog
           title={g.title}
-          keep={d.keep}
-          items={removalPlan(d.extra, sizeOf, bound)}
-          onClose={() => setAsking(false)}
+          keep={plan.keep}
+          items={removalPlan(plan.extra, sizeOf, bound)}
+          onClose={() => setPlan(null)}
           onRemoved={(gone, done) => {
             // Some failed: the dialog stays open and says why (the page says what went).
-            if (done) setAsking(false);
+            if (done) setPlan(null);
             onRemoved(gone);
           }}
         />
       ) : null}
     </div>
+  );
+}
+
+/** One pick per set: the copy to keep. Nothing is picked at first; Next opens the removal list. */
+export function KeepPicker({
+  title,
+  sets,
+  sizeOf,
+  onClose,
+  onPicked,
+}: {
+  title: string;
+  sets: Part[][];
+  sizeOf: SizeOf;
+  onClose: () => void;
+  onPicked: (picked: Entry[]) => void;
+}) {
+  const [picked, setPicked] = useState<(Entry | null)[]>(() => sets.map(() => null));
+  const ready = picked.every((e) => e != null);
+  return (
+    <Modal label={t("cw_care_pick_title", { name: title })} className="cw-sheet cw-care-remove" onBack={onClose}>
+      <h2 className="cw-sheet-title">{t("cw_care_pick_title", { name: title })}</h2>
+      <p className="cw-dim">{t("cw_care_pick_note")}</p>
+      {sets.map((set, s) => (
+        <ul key={s} className="cw-care-list" data-care="keep-list" role="radiogroup" aria-label={t("cw_care_pick_title", { name: title })}>
+          {set.map((p) => {
+            const on = picked[s] === p.entry;
+            const size = sizeOf(p.entry);
+            return (
+              <li key={p.entry.key}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  className="cw-focusable cw-button cw-care-item"
+                  data-care-keep={p.entry.at}
+                  onClick={() => setPicked(picked.map((x, k) => (k === s ? p.entry : x)))}
+                >
+                  {on ? <CircleDot aria-hidden /> : <Circle aria-hidden />}
+                  <span className="cw-care-item-text">
+                    <span dir="auto">{p.entry.name}</span>
+                    <span className="cw-dim">
+                      {[formatText(p.format), size != null ? formatBytes(size) : t("cw_care_size_unknown"), placeOf(p.entry)].join(" · ")}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ))}
+      <div className="cw-dialog-buttons">
+        <button type="button" className="cw-focusable cw-button" data-nav-default="" data-action="care-pick-cancel" onClick={onClose}>
+          <X aria-hidden />
+          <span>{t("cw_care_keep_all")}</span>
+        </button>
+        <button
+          type="button"
+          className="cw-focusable cw-button is-primary"
+          data-action="care-pick-next"
+          disabled={!ready}
+          onClick={() => onPicked(picked.filter((e): e is Entry => e != null))}
+        >
+          <Check aria-hidden />
+          <span>{t("cw_care_pick_next")}</span>
+        </button>
+      </div>
+    </Modal>
   );
 }
 
