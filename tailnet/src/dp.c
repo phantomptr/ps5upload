@@ -103,6 +103,7 @@ struct tn_dp {
 	dp_peer *peers;
 	uint32_t n_peers, cap;
 	int last_peer;             /* cache for the receive path */
+	int32_t rx_path;           /* the packet being delivered came direct (0), via DERP region N, or -1 */
 	tn_derp_region *regions;
 	uint32_t n_regions, cap_regions;
 	uint32_t self_addr4;
@@ -1070,6 +1071,12 @@ static void deliver(tn_ctx *c, tn_dp *d, dp_peer *p, uint8_t *pkt, size_t n)
 	if (!inbound_ok(c, d, &ip)) {
 		if (refuses(c, d, &ip))
 			tn_fwd_refuse_syn(c, pkt, &ip);
+		else if (c->n_serve && ip.proto == TN_IPPROTO_TCP && (ip.tcp_flags & 0x16) == 0x02)
+			/* a new connection dropped (the peer only sees it time out): why, for the log */
+			tn_fwd_log_drop(c, &ip,
+					!filter_allows(d, ip.src, ip.proto, ip.dport) ? "tailnet_acl"
+					: !tn_peer_allowed(&c->allow, ip.src)          ? "peer_not_on_list"
+										       : "port_not_on");
 		return;
 	}
 	if (ip.proto == TN_IPPROTO_ICMP && ip.icmp_type == 8) {
@@ -1163,7 +1170,9 @@ static void handle_wg(tn_ctx *c, tn_dp *d, uint8_t *pkt, size_t n, const dp_src 
 		p->last_active = d->now;
 		if (!p->wg.keepalive_due)
 			p->wg.keepalive_due = d->now + TN_WG_KEEPALIVE_MS;
+		d->rx_path = from->derp ? (from->region > 0 ? from->region : -1) : 0;
 		deliver(c, d, p, pkt + 16, (size_t)m);
+		d->rx_path = -1;
 		break;
 	}
 	default:
@@ -1514,6 +1523,20 @@ static void emit_path(tn_ctx *c, tn_dp *d, dp_peer *p)
 	else
 		snprintf(text, sizeof text, "%s: idle", p->name);
 	tn_emit(c, TN_EV_PATH, 0, text);
+}
+
+int32_t tn_dp_rx_path(tn_ctx *c) { return c->dp ? c->dp->rx_path : -1; }
+
+int32_t tn_dp_peer_path(tn_ctx *c, uint32_t addr)
+{
+	tn_dp *d = c->dp;
+	dp_peer *p = d ? peer_by_ip(d, addr) : NULL;
+	if (!p)
+		return -1;
+	if (trusted(d, p) && !c->cfg.no_direct)
+		return 0;
+	int32_t r = peer_region(p);
+	return r > 0 ? r : -1;
 }
 
 static int any_active(const tn_dp *d)
@@ -1914,6 +1937,7 @@ int tn_dp_create(tn_ctx *c)
 	}
 	d->udp = -1;
 	d->last_peer = -1;
+	d->rx_path = -1;
 	d->home_lat_us = -1;
 	for (int i = 0; i < DERP_CONNS; i++)
 		d->conns[i].fd = -1;
