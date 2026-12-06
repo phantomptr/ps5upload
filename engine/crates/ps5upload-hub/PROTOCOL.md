@@ -552,6 +552,8 @@ A lobby guest may send only knock signals until its host lets it in:
   most 2 KiB (larger: `bad_data`, close).
 - The host lets the guest in with `{"knock":"ok"}` or any signal that is not a knock answer (an
   offer). `{"knock":"no",…}` ends the knock; `wait` and `challenge` keep it open.
+- A knock ends with its `ok` or `no` (13.1.10; before, only when the guest left): the same
+  guest may knock again on its connection (a retry with a password or a friend pass).
 - A knock on a room found by its code (13.1.10) says so with `"code": true` in its first
   `{"knock":{…}}` (never the code itself: the hub forwards that part unsealed), with `via`
   `rooms` (or `friends`). The host engine then always answers `challenge`, and the guest seals
@@ -566,12 +568,13 @@ A lobby guest may send only knock signals until its host lets it in:
   needed when one is set, and the host's approval runs as for any knock from that way (asked,
   unless the password lets people in by the host's choice). Only an invite link (its key) skips
   the password, as before.
-- A sealed knock's `ok` (13.1.10) adds `"ways":"<blob>"`, the ways to reach the host directly
-  when the engine knows them, sealed back to that guest (room_seal.rs, "Sealed answer"; the hub
-  never reads them): `{"lan":"192.168.1.20:19113","ts":"100.101.102.103:19113"}` (its address on
-  its home network, as its invite links use it, and on Tailscale; each only when known). The
-  guest tries them in that order before peer to peer. An engine before 13.1.10 ignores `code`
-  (such a knock is a plain one) and sends no `ways`.
+- A code knock's `ok` (13.1.10) adds the ways to reach the host directly, best first, each only
+  when the engine knows it: `"lan":"192.168.1.20:19113"` (its address on its home network, the
+  one its invite links use) and `"ts":"100.101.102.103:19113"` (Tailscale). Only after approval,
+  as the addresses in the connection's own candidates. The guest tries them in that order before
+  peer to peer, and says hello there with the `ok`'s `token` (`{"hello":{"resume":"<token>"}}`):
+  it is in at once, the host is not asked again. An engine before 13.1.10 ignores `code` (such a
+  knock is a plain one) and sends neither.
 - Answers to the guest, none of which closes the socket: `{"t":"error","why":"not_approved"}`
   (a non-knock signal before approval, dropped), `knock_pending` (one open knock per guest),
   `bad_knock`, `knocks_off`, and `{"t":"error","why":"rate_limited","retry_s":N}`: more than 5
