@@ -14,6 +14,14 @@ pub enum IpKey {
 }
 
 impl IpKey {
+    /// The IPv6 /48 of a /64 key (None for IPv4), as [`v6_site`] says it for an address.
+    pub fn v6_site(self) -> Option<u64> {
+        match self {
+            IpKey::V4(_) => None,
+            IpKey::V6Prefix(p) => Some(p >> 16),
+        }
+    }
+
     pub fn of(ip: IpAddr) -> Self {
         match canonical_ip(ip) {
             IpAddr::V4(v4) => IpKey::V4(u32::from(v4)),

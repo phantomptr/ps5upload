@@ -1383,6 +1383,10 @@ pub(crate) struct Guest {
     /// A socket of theirs has been attached at least once (a knock's guest that never connected
     /// has not: [`release_unconnected`]).
     ever_attached: bool,
+    /// A stranger with no pad yet (13.1.10, M2): they play only in a profile the host chose
+    /// ("Guests play as"), so with none chosen for their player no pad is made and they wait
+    /// (`wait_profile`); the pad is made, seated, once the host chooses one ([`seat_waiting`]).
+    awaits_seat: bool,
     left: Option<(Instant, &'static str)>,
     /// The guest picked a user on the TV (✕ after PS on "Who's using this controller?"), their
     /// pad was seated in a profile, or the host said they are in.
@@ -2310,6 +2314,7 @@ impl Party {
             ip: None,
             away_since: Some(now),
             ever_attached: false,
+            awaits_seat: false,
             left: None,
             playing: false,
             ps_pressed: false,
@@ -2594,6 +2599,9 @@ impl Party {
         }
         if g.seat_move != SeatMove::No {
             return None; // between the stream's controller and their pad: nowhere to go yet
+        }
+        if g.awaits_seat {
+            return None; // no pad until the host chooses a profile for them
         }
         // While picking a user, PS answers "Who's using this controller?"; Create never helps.
         // People from the public Rooms list always have PS & Create blocked once playing.
@@ -3169,6 +3177,9 @@ impl Party {
             "plays_as": g.plays_as.as_ref().map(|(_, name)| name),
             // The host chose a profile for them that could not be used: the TV asks who they are.
             "seat_note": g.seat_note,
+            // A stranger waits for the host to choose a profile for them (13.1.10): no pad yet,
+            // nothing to pick on the TV.
+            "wait_profile": g.awaits_seat,
             // While they pick a user on the TV, ✕ waits for a move first (`move_first`), and the
             // name of the host's own user there (picking it ends the host's stream), or null.
             "move_first": g.cross_guard,
@@ -5216,7 +5227,7 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
-    let Some((player, token, open, kept, had)) = with_party(&key, |p| {
+    let Some((player, token, open, kept, had, stranger)) = with_party(&key, |p| {
         p.guests
             .iter()
             .find(|g| g.id == id && g.active())
@@ -5229,6 +5240,7 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
                     g.slot_open || g.seat_move != SeatMove::No || g.viewer(),
                     g.slot_open && g.seat_move == SeatMove::No,
                     g.seat.clone(),
+                    g.meta.stranger(),
                 )
             })
     })
@@ -5237,7 +5249,31 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
     };
     // The host may have chosen another profile for their player while they were away: their pad
     // is seated in the choice now (the link makes it again in that profile), not the old one.
-    let want = seat_profile(&console, player);
+    // A stranger only in a profile the host chose, never the host's own (13.1.10, M2).
+    let want = if stranger {
+        stranger_seat(&console, player)
+    } else {
+        seat_profile(&console, player)
+    };
+    if stranger && want.is_none() && player != STREAM_SEAT && (!open || kept) {
+        // Nothing they may be seated in: no pad (one they had goes), and they wait for the host.
+        if kept {
+            link::send(
+                &console,
+                link::Cmd::Close {
+                    slot: player,
+                    token: token.clone(),
+                },
+            );
+        }
+        with_party(&key, |p| {
+            if let Some(g) = p.guest_mut(id).filter(|g| g.active()) {
+                g.slot_open = false;
+                g.awaits_seat = true;
+            }
+        });
+        return Some(Admit::Resume(console, id));
+    }
     let rebind = kept && player != STREAM_SEAT && seat_changed(had.as_ref(), want.as_ref());
     if kept && !rebind {
         // The same profile: only its name may be new (it is the one shown).
@@ -5261,12 +5297,29 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
             }
         );
         match open_slot(&console, player, &token, want.as_ref()).await {
+            r if r.is_ok() && stranger && !matches!(r, link::OpenResult::Seated(_)) => {
+                // Not seated (the console would ask them): the pad goes, and they wait.
+                link::send(
+                    &console,
+                    link::Cmd::Close {
+                        slot: player,
+                        token: token.clone(),
+                    },
+                );
+                with_party(&key, |p| {
+                    if let Some(g) = p.guest_mut(id).filter(|g| g.active()) {
+                        g.slot_open = false;
+                        g.awaits_seat = true;
+                    }
+                });
+            }
             r if r.is_ok() => {
                 // Still in? A kick or a loss while the pad was made means nobody will close
                 // it later, so it goes now.
                 let ok = with_party(&key, |p| {
                     p.guest_mut(id).filter(|g| g.active()).map(|g| {
                         g.slot_open = true;
+                        g.awaits_seat = false;
                         g.pad_made(&r, Some(want.clone()));
                     })
                 })
@@ -5292,6 +5345,69 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
         }
     }
     Some(Admit::Resume(console, id))
+}
+
+/// The profile a stranger may be seated in for `player` (13.1.10, M2): only one the host chose,
+/// never the host's own. A stranger never picks on the TV ("Who's using this controller?" offers
+/// the host's own user, and picking it ends the host's stream).
+fn stranger_seat(console: &str, player: u8) -> Option<SeatProfile> {
+    seat_profile(console, player).filter(|s| !s.owner)
+}
+
+/// Strangers waiting for a profile on `console` get their pads now that the host chose some
+/// (13.1.10, M2): each seated in the choice for their player, or still waiting.
+pub(crate) async fn seat_waiting(console: &str) {
+    let key = host_key(console);
+    let waiting: Vec<(u64, u8, String)> = with_party(&key, |p| {
+        p.guests
+            .iter()
+            .filter(|g| g.active() && g.awaits_seat)
+            .map(|g| (g.id, g.player, g.pad_token.clone()))
+            .collect()
+    })
+    .unwrap_or_default();
+    for (id, player, token) in waiting {
+        let Some(seat) = stranger_seat(console, player) else {
+            continue;
+        };
+        let r = open_slot(console, player, &token, Some(&seat)).await;
+        if !matches!(r, link::OpenResult::Seated(_)) {
+            if r.is_ok() {
+                link::send(
+                    console,
+                    link::Cmd::Close {
+                        slot: player,
+                        token,
+                    },
+                );
+            }
+            continue;
+        }
+        let ok = with_party(&key, |p| {
+            p.guest_mut(id).filter(|g| g.active()).map(|g| {
+                g.slot_open = true;
+                g.awaits_seat = false;
+                g.pad_made(&r, Some(Some(seat.clone())));
+            })
+        })
+        .flatten()
+        .is_some();
+        if !ok {
+            link::send(
+                console,
+                link::Cmd::Close {
+                    slot: player,
+                    token,
+                },
+            );
+            continue;
+        }
+        crate::log_at!(
+            Info,
+            "together",
+            "join: Player {player} on {console} plays as the profile the host chose"
+        );
+    }
 }
 
 /// Makes Player `slot`'s pad for `token`, seated in the profile the host chose for that player
@@ -6132,9 +6248,61 @@ async fn seat_guest(key: &str, console: &str, name: &str, meta: Meta, me: bool) 
             );
             return Admit::New(console, gid);
         }
-        // A stranger never sits in the host's own profile: the TV asks them instead.
-        let seat = seat_profile(&console, player).filter(|s| !(stranger && s.owner));
-        let r = open_slot(&console, player, &pad_token, seat.as_ref()).await;
+        // A stranger plays only in a profile the host chose, never the host's own, and never
+        // picks on the TV (13.1.10, M2): with none chosen, no pad yet (they wait); one the helper
+        // could not seat them in goes again.
+        let seat = if stranger {
+            stranger_seat(&console, player)
+        } else {
+            seat_profile(&console, player)
+        };
+        if stranger && seat.is_none() {
+            let ok = with_party(key, |p| {
+                p.guest_mut(gid).filter(|g| g.active()).map(|g| {
+                    g.awaits_seat = true;
+                    g.joined_at = now;
+                })
+            })
+            .flatten()
+            .is_some();
+            if !ok {
+                return Admit::Refused("closed");
+            }
+            crate::log_at!(
+                Info,
+                "together",
+                "join: guest {gid} is Player {player} on {console}, waiting for the host to choose a profile for them"
+            );
+            return Admit::New(console, gid);
+        }
+        let mut r = open_slot(&console, player, &pad_token, seat.as_ref()).await;
+        if stranger && r.is_ok() && !matches!(r, link::OpenResult::Seated(_)) {
+            // Not seated (the console would ask them): the pad goes, and they wait.
+            link::send(
+                &console,
+                link::Cmd::Close {
+                    slot: player,
+                    token: pad_token.clone(),
+                },
+            );
+            r = link::OpenResult::Failed("unseated".into());
+            let ok = with_party(key, |p| {
+                p.guest_mut(gid).filter(|g| g.active()).map(|g| {
+                    g.awaits_seat = true;
+                    g.joined_at = Instant::now();
+                })
+            })
+            .flatten()
+            .is_some();
+            if ok {
+                crate::log_at!(
+                    Info,
+                    "together",
+                    "join: guest {gid} on {console} could not be seated in the profile the host chose: waiting"
+                );
+                return Admit::New(console, gid);
+            }
+        }
         let now = Instant::now();
         if r.is_ok() {
             let ok = with_party(key, |p| {
@@ -7990,6 +8158,9 @@ async fn apply_settings(mut b: SettingsBody) -> Response {
     // Everything checked: the profiles take effect with the rest (each pad made from now on).
     if let Some((addr, v)) = &seats {
         set_seat_profiles(addr, v.clone());
+        // Strangers waiting for a profile get their pads, seated in the new choices.
+        let a = addr.clone();
+        tokio::spawn(async move { seat_waiting(&a).await });
         crate::log_at!(
             Info,
             "together",

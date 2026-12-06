@@ -102,6 +102,11 @@ pub struct Config {
     pub client_ip_header: String,
 
     pub max_guests_per_room: usize,
+    /// Guest sockets one client (an IPv4 address or an IPv6 /64) may have in one room at once,
+    /// and one IPv6 /48 (13.1.10): one person can't take all of a room's places. Past it the
+    /// join is refused `too_many_seats`.
+    pub max_guests_per_client: usize,
+    pub max_guests_per_v6_site: usize,
     pub max_signals_per_guest: u32,
     /// Signals one guest client (an address, see `limits.rs`) may send in one room per window,
     /// all its guests there together, those that left included: joining again does not refill
@@ -318,6 +323,9 @@ impl Default for Config {
             trusted_proxies: Vec::new(),
             client_ip_header: "x-forwarded-for".to_string(),
             max_guests_per_room: 8,
+            // A household with a couple of devices each; a /48 is often one home or office.
+            max_guests_per_client: 3,
+            max_guests_per_v6_site: 6,
             // One try of a guest: its offer, then every ICE candidate its browser finds, one
             // signal each. Firefox on one network found 20 for the Play Together page as it was
             // (a data channel, a video and an audio track: a set of candidates for each), so with
@@ -425,6 +433,16 @@ impl Config {
             c.client_ip_header = v.trim().to_ascii_lowercase();
         }
         num(get, "HUB_MAX_GUESTS_PER_ROOM", &mut c.max_guests_per_room)?;
+        num(
+            get,
+            "HUB_MAX_GUESTS_PER_CLIENT",
+            &mut c.max_guests_per_client,
+        )?;
+        num(
+            get,
+            "HUB_MAX_GUESTS_PER_V6_SITE",
+            &mut c.max_guests_per_v6_site,
+        )?;
         num(
             get,
             "HUB_MAX_SIGNALS_PER_GUEST",

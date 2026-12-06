@@ -970,6 +970,23 @@ fn on_join(
     if room.guests.len() >= seats {
         return Err(ErrorKind::RoomFull);
     }
+    // One person can't take all of a room's places (13.1.10): at most so many guest sockets per
+    // client, and per IPv6 /48 (65,536 of the /64s counted as clients), in one room at once.
+    if room.guests.values().filter(|g| g.client == ip).count() >= cfg.max_guests_per_client {
+        shared.metrics.limited(Limit::SeatsPerClient);
+        return Err(ErrorKind::TooManySeats);
+    }
+    if let Some(site) = ip.v6_site() {
+        let n = room
+            .guests
+            .values()
+            .filter(|g| g.client.v6_site() == Some(site))
+            .count();
+        if n >= cfg.max_guests_per_v6_site {
+            shared.metrics.limited(Limit::SeatsPerV6Site);
+            return Err(ErrorKind::TooManySeats);
+        }
+    }
     // The client's signal budget here outlives its guests: before, each join came with a fresh
     // one, so one client joining again and again (30 times a minute) sent the host 600 signals
     // a minute where one guest may send 20. A client that has used it up is refused now rather

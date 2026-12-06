@@ -33,6 +33,8 @@ pub enum ErrorKind {
     NoRoom,
     /// The room has its maximum of guests.
     RoomFull,
+    /// This client (or its IPv6 /48) already has its maximum of guests in the room.
+    TooManySeats,
     /// Over a per-minute limit.
     RateLimited,
     /// The hub has its maximum of rooms (or of connections: HTTP 503 before the upgrade).
@@ -57,7 +59,7 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-    pub const ALL: [ErrorKind; 23] = [
+    pub const ALL: [ErrorKind; 24] = [
         ErrorKind::BadJson,
         ErrorKind::BadVersion,
         ErrorKind::UnknownType,
@@ -71,6 +73,7 @@ impl ErrorKind {
         ErrorKind::RoomTaken,
         ErrorKind::NoRoom,
         ErrorKind::RoomFull,
+        ErrorKind::TooManySeats,
         ErrorKind::RateLimited,
         ErrorKind::ServerFull,
         ErrorKind::TooManyRooms,
@@ -98,6 +101,7 @@ impl ErrorKind {
             ErrorKind::RoomTaken => "room_taken",
             ErrorKind::NoRoom => "no_room",
             ErrorKind::RoomFull => "room_full",
+            ErrorKind::TooManySeats => "too_many_seats",
             ErrorKind::RateLimited => "rate_limited",
             ErrorKind::ServerFull => "server_full",
             ErrorKind::TooManyRooms => "too_many_rooms",
@@ -145,10 +149,14 @@ pub enum Limit {
     Rooms,
     /// Rooms per client.
     RoomsPerClient,
+    /// Guests of one client in one room.
+    SeatsPerClient,
+    /// Guests of one IPv6 /48 in one room.
+    SeatsPerV6Site,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 11] = [
+    pub const ALL: [Limit; 13] = [
         Limit::JoinRate,
         Limit::RoomClients,
         Limit::ClientBudget,
@@ -160,6 +168,8 @@ impl Limit {
         Limit::Connections,
         Limit::Rooms,
         Limit::RoomsPerClient,
+        Limit::SeatsPerClient,
+        Limit::SeatsPerV6Site,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -175,6 +185,8 @@ impl Limit {
             Limit::Connections => "connections",
             Limit::Rooms => "rooms",
             Limit::RoomsPerClient => "rooms_per_client",
+            Limit::SeatsPerClient => "seats_per_client",
+            Limit::SeatsPerV6Site => "seats_per_v6_site",
         }
     }
 
