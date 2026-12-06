@@ -14,7 +14,7 @@
 #include <sys/socket.h>
 #include <time.h>
 
-#ifdef PLAY_PS5
+#if defined(PLAY_PS5) || defined(PLAY_PS4)
 extern "C" int sysctl(const int *name, unsigned namelen, void *oldp, std::size_t *oldlenp, const void *newp,
                       std::size_t newlen);
 extern "C" int sceNetResolverCreate(const char *name, int memid, int flags);
@@ -243,7 +243,7 @@ long Tls::read(void *out, std::size_t cap, unsigned timeout_ms) noexcept
 
 bool secure_random(std::uint8_t *out, std::size_t n) noexcept
 {
-#ifdef PLAY_PS5
+#if defined(PLAY_PS5) || defined(PLAY_PS4)
     // The kernel's generator (kern.arandom through libkernel's sysctl). libSceRandom is not loaded
     // for this app: calling sceRandomGetRandomNumber ended it (seen on the Pro, 13.60).
     while (n)
@@ -288,7 +288,7 @@ bool resolve_name(const char *host, std::uint32_t *ip_be) noexcept
 {
     if (resolve(host, ip_be)) // a dotted quad (and, on a computer, any name)
         return true;
-#ifdef PLAY_PS5
+#if defined(PLAY_PS5) || defined(PLAY_PS4)
     // The console's resolver needs a memory pool of its own (libSceNet).
     const int pool = sceNetPoolCreate("play-dns", 4 * 1024, 0);
     if (pool < 0)

@@ -190,7 +190,7 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
         !n_ways && (!addr_[0] || !port_))
     {
         // Nowhere to go from this console (Guest::start refuses it): said plainly, no join screen.
-        std::snprintf(note_, sizeof note_, "%s", tr(kHasWebRtc ? S::fail_no_way : S::fail_ps4_internet));
+        std::snprintf(note_, sizeof note_, "%s", tr(S::fail_no_way));
         note_until_ = net::now_us() + 6000000;
         platform::blip(platform::Blip::bad);
         log("app: no way to this game from this console");

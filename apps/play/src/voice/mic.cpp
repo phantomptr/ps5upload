@@ -1,5 +1,6 @@
 // PS5Upload Play - microphone capture.
-// libSceAudioIn is imported at link time (build-in-container.sh makes its stub): loading it at
+// libSceAudioIn is imported at link time (on the PS5 build-in-container.sh makes its stub; the
+// PS4 build links OpenOrbis's libSceAudioIn stub): loading it at
 // run time with sceKernelLoadStartModule/sceKernelDlsym does not work for an app (public
 // reports: 0x80020002 from /system/common/lib, no symbols from the sandbox path). Signatures
 // as public PS4 emulator sources and PS5 homebrew give them; the results are in docs/MIC.md.
@@ -18,7 +19,7 @@ extern "C"
     int sceAudioInClose(std::int32_t handle);
 }
 
-namespace play::ps5::mic
+namespace play::mic
 {
 int init() noexcept
 {
@@ -48,4 +49,4 @@ int close(int handle) noexcept
 {
     return sceAudioInClose(handle);
 }
-} // namespace play::ps5::mic
+} // namespace play::mic

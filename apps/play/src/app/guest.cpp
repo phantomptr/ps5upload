@@ -208,8 +208,13 @@ bool Guest::connect_and_hello(bool resume) noexcept
 // The hello for a join or a resume, on any way (a change of way sends the same one, with the token).
 std::size_t Guest::make_hello(char *out, std::size_t cap, bool resume, int way) noexcept
 {
+#ifdef PLAY_PS4
+    // The PS4 build decodes H.264 only (src/ps4/video.cpp): no HEVC, no HDR.
+    const proto::ClientCaps caps{version_, false, false, true, true};
+#else
     // main10: HDR pictures are shown, tone-mapped to SDR (display.cpp, core/hdr.cpp).
     const proto::ClientCaps caps{version_, true, true, true, true};
+#endif
     // Coming back: the token, and the code too in case the seat is gone but the invite still works.
     proto::HelloExtras x;
     x.invite = extras_.invite;

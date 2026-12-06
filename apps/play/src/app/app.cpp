@@ -1869,9 +1869,9 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
                 return tr(S::fail_bridge_room);
             if (!std::strcmp(r, "room_full"))
                 return tr(S::why_full);
-            // let in, but no way this console reaches directly, and none across the internet here
+            // let in on a knock only, but no way this console reaches directly
             if (!std::strcmp(r, "internet_only"))
-                return tr(S::fail_ps4_internet);
+                return tr(S::fail_no_way);
             std::snprintf(buf, cap, tr(S::fail_rtc_other), r);
             return buf;
         }
@@ -1906,13 +1906,7 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
             return tr(S::fail_closed);
         // No address at all (a room with no way from here): never "PS5Upload at :0".
         if (!v.engine[0] || v.engine[0] == ':')
-        {
-#ifdef PLAY_PS4
-            return tr(S::fail_ps4_internet);
-#else
             return tr(S::fail_no_way);
-#endif
-        }
         std::snprintf(buf, cap, tr(S::fail_unreachable), v.engine);
         return buf;
     }

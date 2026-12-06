@@ -5,7 +5,7 @@
 #pragma once
 #include <cstdint>
 
-namespace play::ps5::mic
+namespace play::mic
 {
 // Port types (SceAudioInType values as public PS4/PS5 homebrew sources give them).
 enum Type : int
@@ -42,4 +42,4 @@ int read(int handle, std::int16_t *out) noexcept;
 // Silent bits (see Silent), or a negative error code.
 int silent(int handle) noexcept;
 int close(int handle) noexcept;
-} // namespace play::ps5::mic
+} // namespace play::mic

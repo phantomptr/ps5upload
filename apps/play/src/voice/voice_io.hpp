@@ -12,7 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace play::ps5::voice_io
+namespace play::voice_io
 {
 // Starts the capture thread for this user (the port opens only when the mic is switched on).
 bool init(int user) noexcept;
@@ -29,4 +29,4 @@ void volume(int speaker, int percent, bool muted) noexcept;
 void duck(int level) noexcept;
 std::uint32_t speaking() noexcept;
 void set_headset(bool on) noexcept;
-} // namespace play::ps5::voice_io
+} // namespace play::voice_io

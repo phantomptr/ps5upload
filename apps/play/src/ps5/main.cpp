@@ -5,13 +5,13 @@
 #include "../app/platform.hpp"
 #include "../core/files.hpp"
 #include "../net/net.hpp"
+#include "../pad/padio.hpp"
 #include "../ui/canvas.hpp"
 #include "display.hpp"
-#include "padio.hpp"
 #include "sound.hpp"
 #include "sys.hpp"
 #include "video.hpp"
-#include "voice.hpp"
+#include "../voice/voice_io.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -50,7 +50,7 @@ class Sinks final : public GuestSinks
     {
         ps5::video::end();
         ps5::sound::stream_end();
-        ps5::padio::rumble(0, 0);
+        padio::rumble(0, 0);
     }
     void video_header(const std::uint8_t *d, std::size_t n) override
     {
@@ -70,11 +70,11 @@ class Sinks final : public GuestSinks
     }
     void rumble(std::uint8_t l, std::uint8_t r) override
     {
-        ps5::padio::rumble(l, r);
+        padio::rumble(l, r);
     }
     void light(std::uint8_t r, std::uint8_t g, std::uint8_t b) override
     {
-        ps5::padio::light(r, g, b);
+        padio::light(r, g, b);
     }
     bool wants_keyframe() override
     {
@@ -82,7 +82,7 @@ class Sinks final : public GuestSinks
     }
     void voice(std::uint8_t speaker, std::uint16_t seq, const std::uint8_t *d, std::size_t n) override
     {
-        ps5::voice_io::packet(speaker, seq, d, n);
+        voice_io::packet(speaker, seq, d, n);
     }
     void stats(char *out, std::size_t cap) override
     {
@@ -107,7 +107,7 @@ class SeatSinks final : public GuestSinks
     void begin(bool) override {}
     void end() override
     {
-        ps5::padio::extra_rumble(user, 0, 0);
+        padio::extra_rumble(user, 0, 0);
     }
     void video_header(const std::uint8_t *, std::size_t) override {}
     void video(const std::uint8_t *, std::size_t, std::uint64_t) override {}
@@ -115,11 +115,11 @@ class SeatSinks final : public GuestSinks
     void audio(std::uint16_t, const std::uint8_t *, std::size_t) override {}
     void rumble(std::uint8_t l, std::uint8_t r) override
     {
-        ps5::padio::extra_rumble(user, l, r);
+        padio::extra_rumble(user, l, r);
     }
     void light(std::uint8_t r, std::uint8_t g, std::uint8_t b) override
     {
-        ps5::padio::extra_light(user, r, g, b);
+        padio::extra_light(user, r, g, b);
     }
     bool wants_keyframe() override
     {
@@ -162,54 +162,54 @@ namespace play::platform
 {
 Input input() noexcept
 {
-    return ps5::padio::input();
+    return padio::input();
 }
 void stream_pad(Guest *guest) noexcept
 {
-    ps5::padio::stream_to(guest);
-    ps5::voice_io::set_guest(guest);
+    padio::stream_to(guest);
+    voice_io::set_guest(guest);
 }
 Chords chords() noexcept
 {
-    return ps5::padio::chords();
+    return padio::chords();
 }
 Chords chords_peek() noexcept
 {
-    return ps5::padio::chords_peek();
+    return padio::chords_peek();
 }
 void pad_to_menu(bool on) noexcept
 {
-    ps5::padio::to_menu(on);
+    padio::to_menu(on);
 }
 void ptt_on_create(bool on) noexcept
 {
-    ps5::padio::ptt_on_create(on);
+    padio::ptt_on_create(on);
 }
 void voice_allow(const voice::Allow &a) noexcept
 {
-    ps5::voice_io::allow(a);
+    voice_io::allow(a);
 }
 MicState mic_state() noexcept
 {
-    return ps5::voice_io::state();
+    return voice_io::state();
 }
 void voice_volume(int speaker, int percent, bool muted) noexcept
 {
-    ps5::voice_io::volume(speaker, percent, muted);
+    voice_io::volume(speaker, percent, muted);
 }
 void voice_duck(int level) noexcept
 {
-    ps5::voice_io::duck(level);
+    voice_io::duck(level);
 }
 std::uint32_t voice_speaking() noexcept
 {
-    return ps5::voice_io::speaking();
+    return voice_io::speaking();
 }
 int local_pads(LocalPad *out) noexcept
 {
-    ps5::padio::Extra e[ps5::padio::kExtra];
-    const int n = ps5::padio::extras(e);
-    for (int i = 0; i < kLocalPads && i < ps5::padio::kExtra; ++i)
+    padio::Extra e[padio::kExtra];
+    const int n = padio::extras(e);
+    for (int i = 0; i < kLocalPads && i < padio::kExtra; ++i)
     {
         out[i] = LocalPad{};
         out[i].user = e[i].user;
@@ -222,11 +222,11 @@ int local_pads(LocalPad *out) noexcept
 }
 void attach_pad(int user, Guest *g) noexcept
 {
-    ps5::padio::attach(user, g);
+    padio::attach(user, g);
 }
 bool pad_leave(int user) noexcept
 {
-    return ps5::padio::extra_leave(user);
+    return padio::extra_leave(user);
 }
 GuestSinks &seat_sinks(int place, int user) noexcept
 {
@@ -309,7 +309,7 @@ int system_language() noexcept
 void exit_app() noexcept
 {
     log("app: exit");
-    ps5::padio::stream_to(nullptr);
+    padio::stream_to(nullptr);
     sceKernelUsleep(50000);
     const int rc = sceSystemServiceLoadExec("exit", nullptr);
     log("app: sceSystemServiceLoadExec returned %#x", rc);
@@ -370,8 +370,10 @@ int main()
     sceUserServiceGetInitialUser(&user_id);
     if (sceUserServiceGetUserName(user_id, user_name_buf, sizeof user_name_buf) != 0)
         user_name_buf[0] = 0;
-    ps5::padio::open(user_id);
-    ps5::voice_io::init(user_id); // the mic opens only when switched on in a room
+    padio::Options pad_opts;
+    pad_opts.vibration_mode = scePadSetVibrationMode; // the DualSense's two classic motors
+    padio::open(user_id, pad_opts);
+    voice_io::init(user_id); // the mic opens only when switched on in a room
     msg_buf[0] = ps5::big_alloc(kMsgCap);
     msg_buf[1] = ps5::big_alloc(kMsgCap);
     auto *ui_px = reinterpret_cast<std::uint32_t *>(ps5::big_alloc(ui::kW * ui::kH * 4));
@@ -488,7 +490,7 @@ int main()
             const auto v = ps5::video::stats();
             const auto s = ps5::sound::stats();
             const auto d = ps5::display::stats();
-            const auto r = ps5::padio::rumbles();
+            const auto r = padio::rumbles();
             if (v.decoded || s.decoded)
                 log("stats: pictures decoded %u shown %u skipped %u dropped %u errors %u key waits %u, decode %.2f ms, "
                     "convert %.2f ms%s, flips %u (waits %u), gaps over 25 ms %u, worst %.1f ms; sound decoded %u "
@@ -496,7 +498,7 @@ int main()
                     v.decoded, v.shown, v.skipped, v.dropped, v.errors, v.key_waits, static_cast<double>(v.decode_ms),
                     static_cast<double>(d.convert_ms), v.ten_bit ? " (10-bit HDR to SDR)" : "", d.flips, d.waits,
                     d.slow, static_cast<double>(d.worst_ms), s.decoded, s.concealed, s.recovered, s.underruns,
-                    s.dropped, s.late, ps5::padio::sent(), r.calls, r.nonzero, static_cast<unsigned>(r.last_rc));
+                    s.dropped, s.late, padio::sent(), r.calls, r.nonzero, static_cast<unsigned>(r.last_rc));
         }
         beat(Beat::main, 12);
         sceKernelUsleep(8000);

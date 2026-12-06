@@ -4,7 +4,7 @@ What the app does for Play Rooms, how it talks to the engine, the hub and the he
 departs from the designs (the Play Rooms design, 2026-11-28, and the integration design,
 2026-11-27, in the docs repo). Code: `src/core/{rooms,chat,voice,seats,textkb,notice}.*`,
 `src/net/seal.*`, `src/app/{rooms_net,rooms_ui,room_host,room_overlay,seats_app}.cpp`,
-`src/ps5/voice.cpp`.
+`src/voice/voice_io.cpp`.
 
 ## Screens
 
