@@ -68,7 +68,8 @@ case "${1:-}" in
     if [ ! -d "$deps/PS4Toolchain" ]; then
       mkdir -p "$deps"
       curl -fsSL --retry 3 -o "$deps/toolchain.tar.gz" "$oo_url"
-      echo "$oo_sha  $deps/toolchain.tar.gz" | sha256sum --check --strict
+      got="$( (sha256sum "$deps/toolchain.tar.gz" 2>/dev/null || shasum -a 256 "$deps/toolchain.tar.gz") | cut -d' ' -f1)"
+      [ "$got" = "$oo_sha" ] || { echo "OpenOrbis toolchain sha256 mismatch: $got" >&2; rm -f "$deps/toolchain.tar.gz"; exit 1; }
       tar -xzf "$deps/toolchain.tar.gz" -C "$deps"
       rm -f "$deps/toolchain.tar.gz"
       [ -d "$deps/PS4Toolchain" ] || mv "$deps"/*/PS4Toolchain "$deps/" 2>/dev/null || true
