@@ -146,6 +146,9 @@ Host receives:
 
 - No such room, or its host is away: `{"t":"error","why":"no_room"}`, close.
 - Room has 8 guests: `{"t":"error","why":"room_full"}`, close.
+- This client already has 3 guests in the room, or its IPv6 /48 has 6 (13.1.10: one person
+  can't take all of a room's places): `{"t":"error","why":"too_many_seats"}`, close. A guest that
+  leaves frees its place for the same client.
 - After `closed` the hub closes the socket (code 1000).
 - A guest leaves once its connection to the host is up. One still in the room **3 minutes**
   after it joined is removed: `{"t":"error","why":"timeout"}`, close (4000); the host gets
@@ -210,6 +213,7 @@ Forwarded as `{"t":"signal","from":"host"|"<gid>","data":<data unchanged>}`.
 | `room_taken` | `host` with the wrong secret (for a bound room id: one it was not made from) |
 | `no_room` | `join` to a room that does not exist or has no host right now |
 | `room_full` | `join` to a room with 8 guests |
+| `too_many_seats` | `join` from a client with 3 guests in that room already, or an IPv6 /48 with 6 (13.1.10) |
 | `rate_limited` | over a per-minute limit (below; a host's signals past its limit are dropped instead) |
 | `server_full` | `host` when the hub has 5,000 rooms |
 | `too_many_rooms` | `host` from a client that already has 8 rooms |
@@ -223,6 +227,8 @@ Forwarded as `{"t":"signal","from":"host"|"<gid>","data":<data unchanged>}`.
 | Limit | Default |
 |-------|---------|
 | guests per room | 8 |
+| guests per client in one room (13.1.10; `HUB_MAX_GUESTS_PER_CLIENT`) | 3 |
+| guests per IPv6 /48 in one room (13.1.10; `HUB_MAX_GUESTS_PER_V6_SITE`) | 6 |
 | signals per guest | 60 per minute (was 20: one try of a browser that trickles each candidate went past it) |
 | signals per guest client in one room (its guests together, joins again included) | 300 per minute (was 60) |
 | signals per host (all its guests together) | 200 per minute (past it: dropped) |
