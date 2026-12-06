@@ -17,8 +17,8 @@ stage=${1:-compile}
 mkdir -p "$out/obj" "$out/logs" "$out/deps"
 
 # A test build only: its own title id, beside the PS5 app (FAKE99261).
-title_id=FAKE99262
-content_id=IV0000-FAKE99262_00-PS5UPLOADPLAYPS4
+title_id=FAKE99261
+content_id=IV0000-FAKE99261_00-PS5UPLOADPLAYPS4
 title='PS5Upload Play (PS4 test)'
 app_ver=00.01
 paid=0x3800000000000011
