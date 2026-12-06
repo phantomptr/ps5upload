@@ -40,7 +40,7 @@ version = "13.1.7"
 # (`make ava1-version-check` fails when they differ). ava1-chaos (a fault-injecting TCP proxy for
 # the lab and tests) is not published and does not depend on ava1, so the path dep adds no
 # second ava1 to the graph.
-ava1 = "=1.0.14"
+ava1 = "=1.0.15"
 ava1-chaos = { path = "../third_party/ava1/crates/ava1-chaos" }
 anyhow = "1.0"
 # "multipart" is for the backport library import (fakelibs_api.rs): users pick
@@ -102,11 +102,6 @@ strip = true
 # latent out-of-bounds read in release. 0.5.8 is the latest release, so
 # there is nothing upstream to take. See third_party/unrar/README.md and
 # docs/unrar-upstream-bug.md.
-[patch.crates-io]
-# #1120 (unfinished uploads): job.parked, job.discard and JF_REVERIFY are in the third_party/ava1
-# submodule and not on crates.io yet. Remove this line once that AVA1 release is published and the
-# pin above moves to it (`make ava1-version-check` fails until then, on purpose).
-ava1 = { path = "../third_party/ava1/crates/ava1" }
 unrar = { path = "../third_party/unrar" }
 # 32-bit fix: archive sizes stay u64 (third_party/sevenz-rust2/README.md, #434).
 sevenz-rust2 = { path = "../third_party/sevenz-rust2" }

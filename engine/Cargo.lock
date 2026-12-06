@@ -151,7 +151,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "ava1"
-version = "1.0.14"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c469345a97da27b1fcc6a79fc13d5d38ba59184e50f4e949b18287c39f42caba"
 dependencies = [
  "blake2",
  "blake3",
@@ -167,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "ava1-chaos"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "tokio",
 ]
@@ -3413,6 +3415,8 @@ dependencies = [
 [[package]]
 name = "sevenz-rust2"
 version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a4f883677093690e91fef8ae81fad8bce9e2c3a079b61054f05ce0d3ecf681e"
 dependencies = [
  "aes",
  "bzip2",
@@ -4213,6 +4217,8 @@ dependencies = [
 [[package]]
 name = "unrar"
 version = "0.5.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92ec61343a630d2b50d13216dea5125e157d3fc180a7d3f447d22fe146b648fc"
 dependencies = [
  "bitflags",
  "regex",
