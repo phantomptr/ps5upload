@@ -74,7 +74,8 @@ export type KnockReply =
    *  `ts`: the host's own address on its home network and on Tailscale (`host:port`), when it
    *  gives them (ROOM_CODES.md); the join still goes peer to peer through the hub for now. */
   | { kind: "ok"; token: string | null; lobby: string | null; lan: string | null; ts: string | null }
-  | { kind: "no"; why: KnockNo; triesLeft: number | null; suggest: string | null };
+  /** `allowed`: with `full`, how many players the room takes (the engine says it). */
+  | { kind: "no"; why: KnockNo; triesLeft: number | null; suggest: string | null; allowed?: number };
 
 export function b64url(b: Uint8Array): string {
   let s = "";
@@ -120,7 +121,8 @@ export function readKnockReply(data: unknown): KnockReply | null {
     const left = typeof o.tries_left === "number" ? o.tries_left : null;
     const nt = o.name_taken as { suggest?: unknown } | undefined;
     const suggest = typeof o.suggest === "string" ? o.suggest : typeof nt?.suggest === "string" ? nt.suggest : null;
-    return { kind: "no", why, triesLeft: left, suggest };
+    const allowed = typeof o.allowed === "number" && o.allowed > 0 ? o.allowed : null;
+    return { kind: "no", why, triesLeft: left, suggest, ...(allowed != null ? { allowed } : {}) };
   }
   return null;
 }

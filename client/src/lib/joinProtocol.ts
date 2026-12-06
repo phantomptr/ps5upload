@@ -180,7 +180,8 @@ export type ServerMessage =
   | { kind: "waiting" }
   /** `track`: the pictures come on the internet connection's video track (join/rtcTransport). */
   | { kind: "joined"; player: number; token: string; hevc: boolean; track: boolean; audio: boolean; friend?: string; viewer?: ViewerInfo }
-  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null }
+  /** `allowed`: with `full`, how many players the room takes. */
+  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null; allowed?: number }
   /** Viewers: a pause or the leave to talk changed; the host moved this guest between a seat
    *  and watching (same connection); the answer to this viewer's ask for a seat. */
   | { kind: "viewer"; viewer: ViewerInfo }
@@ -441,12 +442,14 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
     const why = String(v.why ?? "");
     const nt = v.name_taken as { suggest?: unknown } | undefined;
     const triesLeft = numOr(v.tries_left);
+    const allowed = numOr(v.allowed);
     const suggest = strOr(v.suggest) ?? strOr(nt?.suggest);
     return {
       kind: "refused",
       why: REFUSE.has(why) ? (why as RefuseWhy) : "refused",
       ...(triesLeft != null ? { triesLeft } : {}),
       ...(suggest ? { suggest } : {}),
+      ...(allowed != null && allowed > 0 ? { allowed } : {}),
     };
   }
   // The hello's name is taken (design 3.5): `{"name_taken": {"suggest": "Sam (2)"}}`.

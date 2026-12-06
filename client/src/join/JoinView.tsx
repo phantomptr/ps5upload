@@ -99,7 +99,7 @@ function seatTakenText(tr: Tr, host: string): string {
 
 /** The message for a guest who is not (or no longer) in the game. `internet`: an internet invite
  *  (WebRTC), where "the same network" is not the advice. */
-export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false): string {
+export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false, room = false): string {
   if (stage.kind === "refused") {
     // Asked to watch: "full" is about the viewers' places.
     if (watch && stage.why === "full") return tr("join_watch_full", undefined, "No more viewers fit in this room right now.");
@@ -111,7 +111,10 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
       case "expired":
         return tr("join_refused_expired", { host }, `Your place in the game was lost. Ask ${host} to let you in again.`);
       case "full":
-        return tr("join_refused_full", undefined, "The game is full: four players already.");
+        // The room's own size, when the engine says it (a room can take 2 to 4).
+        return stage.allowed && stage.allowed > 1
+          ? tr("join_refused_full_n", { n: stage.allowed }, `The game is full: ${stage.allowed} players already.`)
+          : tr("join_refused_full_now", undefined, "The game is full.");
       case "denied":
         return tr("join_refused_denied", { host }, `${host} didn't let you in this time.`);
       case "no_answer":
@@ -240,6 +243,8 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
           `Your router is strict, so you can only join a host with an open port. Ask ${host} to turn on UPnP on their router or forward their port, or try another network. Tailscale on both sides works too.`,
         );
       case "no_room":
+        // A room knocked on (no invite): there is no link to ask for; the room closed.
+        if (room) return tr("room_no_closed", undefined, "This room is closed.");
         return tr("join_net_no_room", { host }, `This invite isn't open any more. Ask ${host} for a new link.`);
       case "net_full":
         return tr("join_net_full", { host }, `${host}'s game has no room for another friend right now. Try again in a moment.`);
@@ -908,7 +913,7 @@ export function JoinView({
       >
         <Users size={28} className="text-white/60" />
         <p className="max-w-sm text-base" data-testid="join-ended-text">
-          {endText(tr, stage, host, session.opts.internet ?? !!session.opts.transport, !!session.opts.role)}
+          {endText(tr, stage, host, session.opts.internet ?? !!session.opts.transport, !!session.opts.role, !session.opts.invite && !!session.opts.internet)}
         </p>
         {/* The invite service can't be reached: on the host's Wi-Fi, their own page still works. */}
         {lanUrl && stage.why === "no_hub" && <OpenOnWifi href={lanUrl} />}

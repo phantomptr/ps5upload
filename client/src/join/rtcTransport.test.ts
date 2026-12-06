@@ -881,6 +881,26 @@ describe("Play Rooms knocks over the hub", () => {
     }
   });
 
+  it("a full room says its own size; a room that closed is not an invite to renew", async () => {
+    const tr = ((_k: string, _v: unknown, f: string) => f) as unknown as Parameters<typeof endText>[0];
+    knocker(null, null);
+    await vi.advanceTimersByTimeAsync(0);
+    const hub = FakeHub.all[0];
+    hub.open();
+    hub.say({ t: "joined", gid: "G1" });
+    await vi.advanceTimersByTimeAsync(0);
+    hub.say({ t: "signal", from: "host", data: { knock: "no", why: "full", allowed: 2, in: 2 } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stages[stages.length - 1]).toEqual({ kind: "refused", why: "full", allowed: 2 });
+    expect(endText(tr, stages[stages.length - 1], "Sam")).toBe("The game is full: 2 players already.");
+    // No size from an older engine: no number guessed.
+    expect(endText(tr, { kind: "refused", why: "full" }, "Sam")).toBe("The game is full.");
+    // The hub says the room is gone: a Rooms knock is told the room closed, an invite to ask again.
+    const gone = { kind: "ended" as const, why: "no_room" as const };
+    expect(endText(tr, gone, "Sam", true, false, true)).toBe("This room is closed.");
+    expect(endText(tr, gone, "Sam", true)).toBe("This invite isn't open any more. Ask Sam for a new link.");
+  });
+
   it("answers a challenge with the secret sealed to the room key", async () => {
     const subtle = globalThis.crypto.subtle;
     const room = (await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
