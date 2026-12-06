@@ -23,7 +23,7 @@
 //!   `not_waiting` (a viewer, or seated already), `signed_out`, `host_user`, `host_unknown`,
 //!   `in_use`; 502 `unreachable`.
 //! * `POST /api/join/host_user {addr, user}` → `{ok, host_user}`: the host's own user (Player
-//!   1), chosen and confirmed before the room opens; 409 `open` while a room is open,
+//!   1), chosen and confirmed before the room opens; 409 `open` to change it while one is open,
 //!   `signed_out`; 502 `unreachable`.
 //! * Mutes and the chat/voice modes: join_comms.rs (`/api/join/mute`, `/api/join/comms`); the
 //!   room's own settings route hands the modes over too.
@@ -927,8 +927,8 @@ pub struct HostUserBody {
 
 /// `POST /api/join/host_user {addr, user}` → `{ok, host_user: {id, name}}`: the host's own user
 /// on that PS5 (Player 1, the one the stream plays as), chosen and confirmed by the host before
-/// the room opens. Never given to a player. 409 `open` while a room is open on it (it can't
-/// change then), `signed_out`; 502 `unreachable`.
+/// the room opens. Never given to a player. 409 `open` to change it while a room is open on it
+/// (choosing it the first time is fine then), `signed_out`; 502 `unreachable`.
 pub async fn host_user_set(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
@@ -950,7 +950,8 @@ pub async fn host_user_set(
 
 /// [`host_user_set`] once the request is checked.
 pub(crate) async fn host_user_sel(addr: &str, user: u32) -> Result<(u32, String), &'static str> {
-    if with_party(&host_key(addr), |_| ()).is_some() {
+    let had = host_user(addr).map(|(id, _)| id);
+    if with_party(&host_key(addr), |_| ()).is_some() && had.is_some_and(|h| h != user) {
         return Err("open");
     }
     let users = signed_in(addr).await?;

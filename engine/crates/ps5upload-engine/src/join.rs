@@ -14124,8 +14124,10 @@ mod tests {
             Ok((3, true))
         );
 
-        // The host's own user can't change while the room is open.
-        assert_eq!(room_api::host_user_sel(console, 0x1000).await, Err("open"));
+        // The host's own user: chosen once while open, then it can't change.
+        assert!(room_api::host_user_sel(console, 0x1000).await.is_ok());
+        assert_eq!(room_api::host_user_sel(console, 0x2000).await, Err("open"));
+        set_host_user(console, None);
 
         // Sam drops and comes back with his token: the same user, the pad he had.
         let token = j["token"].as_str().unwrap().to_string();

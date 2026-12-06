@@ -404,7 +404,8 @@ those don't spell out, or where they read something two ways.
 | Password | yes (a hash) | `play_room_secret.json` (0600) |
 | Blocked "on this computer", friends (passes), recent players | yes | their own files (0600) |
 | Lock, the picked game, "not back in this room" blocks, mutes, the ready check | this room only | memory |
-| "Guests play as" (profiles) | until the engine restarts | memory (as documented in join.rs) |
+| The PS5 user each player plays as | while they stay (also within the return window) | memory, on the player (join.rs `assigned`) |
+| The host's own PS5 user, last time's user per friend | until the engine restarts | memory (join.rs `HOST_USER`, `LAST_USER`) |
 
 One set for every console of that engine; it survives closing the room, a restart and an update,
 and is the same from the app, the web UI, PS5Upload Play and Minion, which all host through that

@@ -117,7 +117,7 @@
   "play_codec_hevc": "Lo stream del tuo amico usa un formato d'immagine che questa PS5 non può mostrare. Può scegliere H.264 in PS5Upload › Gioca.",
   "play_codec_main10": "Il tuo amico trasmette in HDR, che questa app non può ancora mostrare. Può disattivare l'HDR in PS5Upload › Gioca.",
   "play_took_host": "Lo stream del tuo amico è terminato: forse l'utente scelto sulla TV era il suo.",
-  "play_wait_profile": "In attesa che l'host scelga un profilo per te o ti lasci sceglierlo sulla TV.",
+  "play_wait_profile": "L'host sta scegliendo con quale utente PS5 giocherai.",
   "host_connecting": "Connessione a PS5Upload…",
   "host_from": "Ospitata da %s",
   "host_pair_title": "Abbina questa PS5 a PS5Upload",

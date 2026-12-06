@@ -117,7 +117,7 @@
   "play_codec_hevc": "フレンドのストリームは、この PS5 では表示できない映像形式です。PS5Upload › プレイ で H.264 を選んでもらってください。",
   "play_codec_main10": "フレンドは HDR で配信していますが、このアプリはまだ HDR を表示できません。PS5Upload › プレイ で HDR をオフにしてもらってください。",
   "play_took_host": "フレンドのストリームが終わりました。テレビで選んだユーザーがフレンドのユーザーだったのかもしれません。",
-  "play_wait_profile": "ホストがあなたのプロフィールを選ぶか、テレビで選べるようにするのを待っています。",
+  "play_wait_profile": "ホストがあなたの使う PS5 ユーザーを選んでいます。",
   "host_connecting": "PS5Upload に接続中…",
   "host_from": "%s からホスト中",
   "host_pair_title": "この PS5 を PS5Upload とペアリング",

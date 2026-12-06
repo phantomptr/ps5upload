@@ -38,20 +38,25 @@ export interface JoinGuest {
   /** The connection goes over IPv6 (`link.ipv6`): how a home behind its provider's shared IPv4
    *  (CGNAT) is reached directly. False when the engine doesn't say. */
   ipv6: boolean;
-  /** Seated in the PS5 profile the host chose for their player ("Players play as"): its name. */
+  /** Seated in the PS5 user the host gave them: its name. */
   playsAs: string | null;
+  /** That user's id (null: not seated). */
+  playsAsId: number | null;
   /** A profile was chosen for their player but couldn't be used, so the TV asks who they are:
    *  why ("signed_out", "owner", "starting", "unavailable", "failed", "old_helper", "unknown"). */
   seatNote: string | null;
-  /** A guest from the Rooms list or a room code waits, with no controller, for the host to choose
-   *  the profile they play as ("Guests play as", 13.1.10). False from an older engine. */
+  /** A player waits, with no controller, for the host to give them a PS5 user (`POST
+   *  /api/join/assign`; nobody picks on the TV). False from an older engine. */
   waitProfile: boolean;
-  /** Why they wait (engine `wait_why`, 13.1.11): "none" (no profile chosen for their player),
-   *  "owner" (the one chosen is the host's own, never given to someone from Rooms), "not_seated"
-   *  (chosen, not given yet: the helper may still be starting); null when not waiting. */
+  /** Why they wait (engine `wait_why`): "none" (no user given yet), "not_seated" (given, not
+   *  seated yet: the helper may still be starting), "owner" (an older engine); null when not
+   *  waiting. */
   waitWhy: WaitWhy;
-  /** The host let this one guest pick who they are on the TV (`POST /api/join/let_pick`). */
-  tvPick: boolean;
+  /** The user they play as is signed out on the PS5 now: their input is stopped. */
+  userGone: boolean;
+  /** The user they played as last time here (a friend, or the same device): offered first, never
+   *  given without the host's confirm. */
+  lastUser: { id: number; name: string } | null;
   /** The PS5 keeps refusing their controller (#1079): nothing they press reaches the TV. */
   padRefused: boolean;
   /** How the picture looks on their side, from their page's own report: "smooth", "stutters",
@@ -111,7 +116,7 @@ export interface JoinViewer {
 /** A picture a guest's app said it can't show (engine join.rs `codec_warning`). */
 export type CodecWarning = "hevc" | "main10" | null;
 
-/** Why a guest from Rooms waits for a profile (engine `wait_why`). */
+/** Why a player waits for a user (engine `wait_why`). */
 export type WaitWhy = "none" | "owner" | "not_seated" | null;
 
 /** The engine's `wait_why`; anything else is null. */
@@ -146,31 +151,34 @@ export interface GuestLink {
   rttMs: number | null;
 }
 
-/** A PS5 profile signed in on the console (GET /api/join/profiles). */
+/** A PS5 user signed in on the console (GET /api/join/profiles). */
 export interface ConsoleProfile {
   id: number;
   name: string;
-  /** The one in front on the TV: the host's own. */
+  /** The one in front on the TV (not always the host's: someone may have switched). */
   foreground: boolean;
 }
 
-/** "Players play as": the profile one guest's player gets on this console. */
+/** The user one player plays as, by their player number now. */
 export interface SeatProfile {
   /** 2-4. */
   player: number;
   user: number;
   name: string;
-  /** The host confirmed it although it is their own profile (saves and trophies). */
+  /** The user was in front when it was given (the helper needs to know). */
   owner: boolean;
 }
 
-/** What Settings › Play Together shows for "Guests play as". */
+/** The PS5's signed-in users, the users the players have, and the host's own. */
 export interface ProfilesState {
   users: ConsoleProfile[];
   seats: SeatProfile[];
-  /** The helper's companion that seats guests: "running", "starting", "no_bind", "unavailable",
+  /** The helper's companion that seats players: "running", "starting", "no_bind", "unavailable",
    *  "off", "old_helper", "unreachable"; null when not asked yet (Play Together closed). */
   companion: string | null;
+  /** The host's own user as the host chose it before opening (POST /api/join/host_user); null:
+   *  not chosen (or an older engine). */
+  hostUser?: { id: number; name: string } | null;
 }
 
 /** An internet guest's connection the engine knows of, in the game or not (yet). */
@@ -500,10 +508,12 @@ export function readJoinState(v: unknown): JoinHostState {
       ipv6: (g.link as { ipv6?: unknown } | null | undefined)?.ipv6 === true,
       // An older engine says nothing: the TV asks every guest.
       playsAs: str((g.plays_as as Record<string, unknown> | null | undefined)?.name),
+      playsAsId: num((g.plays_as as Record<string, unknown> | null | undefined)?.id),
       seatNote: str(g.seat_note),
       waitProfile: g.wait_profile === true,
       waitWhy: g.wait_profile === true ? readWaitWhy(g.wait_why) : null,
-      tvPick: g.tv_pick === true,
+      userGone: g.user_gone === true,
+      lastUser: readUserRef(g.last_user),
       padRefused: g.pad_refused === true,
       quality: readQuality(g.quality),
       carries: readCarries(g.link),
@@ -656,20 +666,16 @@ export function readProfiles(v: unknown): ProfilesState {
       owner: s.owner === true,
     }))
     .filter((s) => s.player >= 2 && s.player <= 4);
-  return { users, seats, companion: str(o.companion) };
+  return { users, seats, companion: str(o.companion), hostUser: readUserRef(o.host_user) };
 }
 
-/** The seats with `player` set to `user` (null: the TV asks), as POST /api/join/settings takes
- *  them. A profile is on one player at most: choosing it for another moves it. */
-export function withSeat(
-  seats: SeatProfile[],
-  player: number,
-  user: ConsoleProfile | null,
-  owner: boolean,
-): SeatProfile[] {
-  const rest = seats.filter((s) => s.player !== player && (!user || s.user !== user.id));
-  const next = user ? [...rest, { player, user: user.id, name: user.name, owner }] : rest;
-  return next.sort((a, b) => a.player - b.player);
+/** `{id, name}` of a user as the engine names one, or null. */
+export function readUserRef(v: unknown): { id: number; name: string } | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const id = typeof o.id === "number" && Number.isFinite(o.id) ? o.id : null;
+  if (id == null) return null;
+  return { id, name: typeof o.name === "string" ? o.name : "" };
 }
 
 /** The guest socket of an invite link's computer. */
@@ -1050,31 +1056,32 @@ export const joinApi = {
   },
   decide: (addr: string, id: number, allow: boolean) => change("/api/join/decide", addr, { id, allow }),
   kick: (addr: string, player: number) => change("/api/join/kick", addr, { player }),
-  /** "Let them pick on the TV": this one guest from Rooms waiting for a profile picks who they
-   *  are on the TV, as a friend does (POST /api/join/let_pick; an older engine answers 404). */
-  letPick: (addr: string, id: number) => changeOrWhy("/api/join/let_pick", addr, { id }),
+  /** Gives one player a PS5 user (POST /api/join/assign); a refusal says why (`signed_out`,
+   *  `host_user`, `host_unknown`, `in_use`, `not_waiting`, `no_guest`). */
+  assign: (addr: string, id: number, user: number) => changeOrWhy("/api/join/assign", addr, { id, user }),
+  /** The host's own user (Player 1), before the room opens (POST /api/join/host_user); 409
+   *  `open` while a room is open. */
+  hostUser: async (addr: string, user: number): Promise<{ error: string | null }> => {
+    try {
+      const r = await request("/api/join/host_user", { addr, user });
+      return { error: r.ok ? null : errorOf(r.json) };
+    } catch {
+      return { error: "engine" };
+    }
+  },
   settings: (addr: string, s: { block_system_buttons?: boolean; max_players?: number; stream_seat?: boolean }) =>
     change("/api/join/settings", addr, s),
   /** Internet invite settings; a refusal says which (`hub_url`, `stun`). */
   netSettings: (addr: string, s: NetSettingsBody) => changeOrWhy("/api/join/settings", addr, s),
-  /** "Players play as": the PS5's signed-in profiles and the host's choices for this console;
-   *  null when the engine or the console didn't answer (or an engine from before it). */
+  /** The PS5's signed-in users, the players' users and the host's own; null when the engine or
+   *  the console didn't answer (or an engine from before it). Asking also tells the engine when a
+   *  player's user signed out. */
   profiles: async (addr: string): Promise<ProfilesState | null> => {
     try {
       const r = await request(`/api/join/profiles?addr=${encodeURIComponent(addr)}`);
       return r.ok ? readProfiles(r.json) : null;
     } catch {
       return null;
-    }
-  },
-  /** Sets every guest player's profile on this console; a refusal says why (`owner_confirm`: the
-   *  host's own profile without `owner`, `duplicate`, `player`, `user`). */
-  seats: async (addr: string, seats: SeatProfile[]): Promise<{ error: string | null }> => {
-    try {
-      const r = await request("/api/join/settings", { addr, guest_profiles: seats });
-      return { error: r.ok ? null : errorOf(r.json) };
-    } catch {
-      return { error: "engine" };
     }
   },
 };
@@ -1127,23 +1134,6 @@ export async function openUntilPlaying(
     await wait(everyMs);
     if (!alive()) return null;
   }
-}
-
-/** Sets one guest player's profile (`withSeat`). When the PS5 can't say which profile is the host's
- *  own (`owner_unknown`), the chosen one may be: `ask` puts the same question as for the host's own,
- *  and a yes saves it as confirmed (`owner`). A no changes nothing (`cancelled`). */
-export async function saveSeat(
-  addr: string,
-  seats: SeatProfile[],
-  player: number,
-  user: ConsoleProfile | null,
-  owner: boolean,
-  ask: () => Promise<boolean>,
-): Promise<{ error: string | null }> {
-  const r = await joinApi.seats(addr, withSeat(seats, player, user, owner));
-  if (r.error !== "owner_unknown" || !user || owner) return r;
-  if (!(await ask())) return { error: "cancelled" };
-  return joinApi.seats(addr, withSeat(seats, player, user, true));
 }
 
 /** The engine's Play Together state for a console: every second while it is open (the delays

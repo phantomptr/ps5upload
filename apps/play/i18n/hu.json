@@ -117,7 +117,7 @@
   "play_codec_hevc": "A barátod streamje olyan képformátumot használ, amelyet ez a PS5 nem tud megjeleníteni. A PS5Upload › Játék alatt választhatja a H.264-et.",
   "play_codec_main10": "A barátod HDR-ben streamel, amit ez az alkalmazás még nem tud megjeleníteni. A HDR-t a PS5Upload › Játék alatt kapcsolhatja ki.",
   "play_took_host": "A barátod streamje véget ért: lehet, hogy a tévén kiválasztott felhasználó az övé volt.",
-  "play_wait_profile": "Várakozás, hogy a házigazda profilt válasszon neked, vagy hagyja, hogy a tévén válassz.",
+  "play_wait_profile": "A házigazda választja ki, melyik PS5-felhasználóként játszol.",
   "host_connecting": "Kapcsolódás a PS5Uploadhoz…",
   "host_from": "Gazdagép: %s",
   "host_pair_title": "Párosítsd ezt a PS5-öt a PS5Uploaddal",

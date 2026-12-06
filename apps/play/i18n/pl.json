@@ -117,7 +117,7 @@
   "play_codec_hevc": "Strumień znajomego używa formatu obrazu, którego ta PS5 nie wyświetli. Znajomy może wybrać H.264 w PS5Upload › Graj.",
   "play_codec_main10": "Znajomy przesyła obraz w HDR, którego ta aplikacja jeszcze nie wyświetla. Może wyłączyć HDR w PS5Upload › Graj.",
   "play_took_host": "Strumień znajomego się zakończył: użytkownik wybrany na telewizorze mógł być jego.",
-  "play_wait_profile": "Czekasz, aż gospodarz wybierze dla ciebie profil albo pozwoli ci wybrać go na telewizorze.",
+  "play_wait_profile": "Gospodarz wybiera, jako który użytkownik PS5 zagrasz.",
   "host_connecting": "Łączenie z PS5Upload…",
   "host_from": "Hostowany z %s",
   "host_pair_title": "Sparuj tę PS5 z PS5Upload",

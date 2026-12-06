@@ -117,7 +117,7 @@
   "play_codec_hevc": "Stream teman Anda memakai format gambar yang tidak bisa ditampilkan PS5 ini. Dia bisa memilih H.264 di PS5Upload › Main.",
   "play_codec_main10": "Teman Anda melakukan stream dalam HDR, yang belum bisa ditampilkan aplikasi ini. Dia bisa mematikan HDR di PS5Upload › Main.",
   "play_took_host": "Stream teman Anda berakhir: pengguna yang dipilih di TV mungkin miliknya.",
-  "play_wait_profile": "Menunggu host memilih profil untuk Anda atau membiarkan Anda memilihnya di TV.",
+  "play_wait_profile": "Host sedang memilih pengguna PS5 yang akan Anda pakai.",
   "host_connecting": "Menyambung ke PS5Upload…",
   "host_from": "Di-host dari %s",
   "host_pair_title": "Pasangkan PS5 ini dengan PS5Upload",

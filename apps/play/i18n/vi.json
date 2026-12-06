@@ -117,7 +117,7 @@
   "play_codec_hevc": "Luồng của bạn bè dùng định dạng hình mà PS5 này không hiển thị được. Họ có thể chọn H.264 trong PS5Upload › Chơi.",
   "play_codec_main10": "Bạn bè đang phát bằng HDR, ứng dụng này chưa hiển thị được. Họ có thể tắt HDR trong PS5Upload › Chơi.",
   "play_took_host": "Luồng của bạn bè đã kết thúc: người dùng được chọn trên TV có thể là của họ.",
-  "play_wait_profile": "Đang chờ chủ phòng chọn hồ sơ cho bạn hoặc cho bạn tự chọn trên TV.",
+  "play_wait_profile": "Chủ phòng đang chọn người dùng PS5 cho bạn.",
   "host_connecting": "Đang kết nối tới PS5Upload…",
   "host_from": "Tổ chức từ %s",
   "host_pair_title": "Ghép đôi PS5 này với PS5Upload",

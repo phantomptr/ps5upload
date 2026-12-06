@@ -35,8 +35,8 @@ export function afterRefusedSave<T>(cur: T, shown: T, before: T): T {
  * Settings › App › Play Together: where invites work. Anywhere: one link (through the signalling
  * hub, the friend's browser connecting straight to this computer over WebRTC, staying on the Wi-Fi
  * when the friend is on it); Only on my Wi-Fi: the home network's link. The engine keeps one set of
- * these for every console, so any console's address reads and writes it. Which PS5 profile each
- * guest plays as is one console's (Settings › This PS5, PlayTogetherGuestProfiles).
+ * these for every console, so any console's address reads and writes it. Which PS5 user each
+ * player plays as is given on their card in the room as they join.
  */
 export function PlayTogetherSettings() {
   const tr = useTr();

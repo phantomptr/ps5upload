@@ -53,8 +53,9 @@ import { RoomSettings, viaText } from "./PlayRoom/RoomSettings";
 import { refusalText, useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
 import { pushNotification } from "../../state/notifications";
 import { ViewersGroup, ViewersTrustNote } from "./PlayRoom/Viewers";
-import { PlayTogetherGuestProfiles } from "../Settings/PlayTogetherGuestProfiles";
-import { useConfirm } from "../../components/ConfirmDialog";
+import { AssignUser, TvPickOffNotice } from "./PlayRoom/AssignUser";
+import { useRoomReadiness } from "./PlayRoom/RoomReadyChecklist";
+import { assignNeed, assignOptions, consoleUsers, type ConsoleUserFacts } from "./PlayRoom/roomSetup";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -287,86 +288,30 @@ function PassedNote({ friend, onTakeBack }: { friend: JoinGuest | null; onTakeBa
   );
 }
 
-/** Why a player from Rooms waits for a profile, in words (13.1.11). */
-export function waitWhyText(tr: Tr, why: JoinGuest["waitWhy"]): string {
-  if (why === "owner")
-    return tr("pt_wait_owner", undefined, "You chose your own profile. People from Rooms can't play as it: choose another one.");
-  if (why === "not_seated")
-    return tr("pt_wait_not_seated", undefined, "Giving them the profile you chose. This can take a few seconds.");
-  return tr(
-    "pt_wait_profile_why",
-    undefined,
-    "People from Rooms can't play as your own user. Sign in another user on your PS5 and choose it in Players play as, or let them pick on the TV.",
-  );
-}
 
-/** A guest from Rooms or a code waits, with no controller, for the host to choose who they play
- *  as (13.1.10): said next to them with why, Guests play as (Settings › This PS5) right here, and
- *  "Let them pick on the TV" for this one guest (13.1.11: the host trusts them; the TV asks who
- *  they are, as for a friend). */
-function WaitProfileNote({ addr, guest }: { addr: string; guest: JoinGuest }) {
-  const tr = useTr();
-  const { confirm, dialog } = useConfirm();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const name = friendName(tr, guest.name);
-  const letPick = async () => {
-    const ok = await confirm({
-      title: tr("pt_let_pick_title", { name }, `Let ${name} pick on the TV?`),
-      message: tr(
-        "pt_let_pick_body",
-        { name },
-        `Your TV asks who they are. They can pick any profile signed in on your PS5, yours too, and picking yours ends your stream. Only for ${name}, this time.`,
-      ),
-      confirmLabel: tr("pt_let_pick", undefined, "Let them pick on the TV"),
-      destructive: true,
-    });
-    if (!ok) return;
-    setBusy(true);
-    const r = await joinApi.letPick(addr, guest.id);
-    setBusy(false);
-    setFailed(!!r.error);
-  };
-  return (
-    <div className="space-y-1.5" data-testid="pt-player-wait-profile" data-why={guest.waitWhy ?? ""}>
-      <p className="text-xs text-[var(--color-warn)]" role="status">
-        {tr("pt_wait_profile", undefined, "Waiting for you to choose who they play as")}
-      </p>
-      <p className="text-xs text-[var(--color-muted)]" data-testid="pt-player-wait-why">
-        {waitWhyText(tr, guest.waitWhy)}
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        {!open && (
-          <Button size="sm" variant="primary" onClick={() => setOpen(true)} data-testid="pt-player-wait-profile-choose">
-            {tr("pt_set_guests_as", undefined, "Players play as")}
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={() => void letPick()} disabled={busy} data-testid="pt-player-let-pick">
-          {tr("pt_let_pick", undefined, "Let them pick on the TV")}
-        </Button>
-      </div>
-      {failed && (
-        <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-let-pick-failed">
-          {tr("pt_let_pick_failed", undefined, "Couldn't give them a controller. Try again.")}
-        </p>
-      )}
-      {open && <PlayTogetherGuestProfiles host={addr} />}
-      {dialog}
-    </div>
-  );
+/** "on a PS5" / "on a PS4" for a player's card (null: a computer or a phone, not told apart). */
+function deviceText(tr: Tr, g: JoinGuest): string | null {
+  if (g.onPs5) return tr("room_on_ps5", undefined, "on a PS5");
+  if (g.onPs4) return tr("room_on_ps4", undefined, "on a PS4");
+  return null;
 }
 
 function PlayerCard({
   addr,
   player,
   guest,
+  guests,
+  users,
   actions,
   menu,
 }: {
   addr: string;
   player: number;
   guest: JoinGuest | null;
+  /** Everyone in the room (who has which user). */
+  guests: JoinGuest[];
+  /** The PS5's users (null: not read yet). */
+  users: ConsoleUserFacts[] | null;
   actions: RoomActions;
   /** What the player menu may offer (room size, seats taken, permissions). */
   menu: Parameters<typeof PlayerMenu>[0]["options"];
@@ -438,12 +383,21 @@ function PlayerCard({
               )}
             </p>
           )}
-          {guest.playsAs && guest.status !== "left" && (
-            <p className="truncate text-xs text-[var(--color-muted)]" data-testid="pt-player-plays-as">
-              {tr("pt_plays_as", { profile: guest.playsAs }, `Plays as ${guest.playsAs}`)}
+          {deviceText(tr, guest) && guest.status !== "left" && (
+            <p className="text-xs text-[var(--color-muted)]" data-testid="pt-player-device">
+              {deviceText(tr, guest)}
             </p>
           )}
-          {guest.waitProfile && guest.status !== "left" && <WaitProfileNote addr={addr} guest={guest} />}
+          {guest.status !== "left" && !onSeat && (
+            <AssignUser
+              addr={addr}
+              guest={guest}
+              guests={guests}
+              users={users}
+              name={friendName(tr, guest.name)}
+              onWatch={guest.canWatch && menu.viewerPlace ? () => void actions.toViewer(guest.id) : null}
+            />
+          )}
           {guest.seatNote && guest.status !== "left" && (
             <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-seat-note" data-note={guest.seatNote}>
               {seatNoteText(tr, guest.seatNote)}
@@ -684,6 +638,11 @@ export function PlayTogetherPanel({
   }, [addr, onState]);
 
   const helperOk = why !== "old_helper";
+  // The PS5's users for the players' "Plays as" lists, read every 3 s while the room shows (the
+  // read also tells the engine when a player's user signed out).
+  const roomReady = useRoomReadiness(addr, state.open && helperOk);
+  const roomUsers = roomReady.join ? consoleUsers(roomReady.join, roomReady.info, roomReady.stream) : null;
+  const needsAssign = state.guests.some((g) => assignNeed(g, roomUsers ? assignOptions(roomUsers, state.guests, g) : null).kind !== "none");
   // An invite lasts 30 minutes: when it lapses while the panel is open, make the next one
   // (otherwise the panel showed "…" with no link and no way to get one).
   const lapsed = state.open && !state.invite && helperOk && !failed;
@@ -1072,7 +1031,7 @@ export function PlayTogetherPanel({
               {tr(
                 "pt_step_tv_body",
                 undefined,
-                "Nothing to do on your side. Your friend presses PS on their own controller (on their screen) and picks Quick Play or their user on the TV.",
+                "Nothing to do on the TV. Each player plays as the PS5 user you give them on their card below.",
               )}
             </p>
             <p className="text-xs text-[var(--color-muted)]">
@@ -1099,6 +1058,8 @@ export function PlayTogetherPanel({
               addr={addr}
               player={player}
               guest={guest}
+              guests={state.guests}
+              users={roomUsers}
               actions={actions}
               menu={{
                 size: roomSize,
@@ -1113,6 +1074,8 @@ export function PlayTogetherPanel({
           ))}
         </ul>
       )}
+
+      {helperOk && !failed && needsAssign && <TvPickOffNotice />}
 
       {helperOk && !failed && <ViewersGroup state={state} actions={actions} />}
 
