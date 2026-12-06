@@ -38,6 +38,11 @@ export type RefuseWhy =
   | "name_taken"
   /** Asked to watch a room that takes no viewers (13.0.8). */
   | "no_viewers"
+  /** A room found by its code: the code is wrong or old (ROOM_CODES.md). */
+  | "code"
+  /** Too many knocks on the room at once; this device is already asking (another tab). */
+  | "busy"
+  | "already_asking"
   | "refused";
 
 /** How a joined guest's game ended, from the engine (`{"bye": …}`). */
@@ -175,7 +180,8 @@ export type ServerMessage =
   | { kind: "waiting" }
   /** `track`: the pictures come on the internet connection's video track (join/rtcTransport). */
   | { kind: "joined"; player: number; token: string; hevc: boolean; track: boolean; audio: boolean; friend?: string; viewer?: ViewerInfo }
-  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null }
+  /** `allowed`: with `full`, how many players the room takes. */
+  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null; allowed?: number }
   /** Viewers: a pause or the leave to talk changed; the host moved this guest between a seat
    *  and watching (same connection); the answer to this viewer's ask for a seat. */
   | { kind: "viewer"; viewer: ViewerInfo }
@@ -360,6 +366,9 @@ const REFUSE: ReadonlySet<string> = new Set([
   "old",
   "name_taken",
   "no_viewers",
+  "code",
+  "busy",
+  "already_asking",
 ]);
 const BYE: Readonly<Record<string, ByeWhy>> = {
   kicked: "kicked",
@@ -433,12 +442,14 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
     const why = String(v.why ?? "");
     const nt = v.name_taken as { suggest?: unknown } | undefined;
     const triesLeft = numOr(v.tries_left);
+    const allowed = numOr(v.allowed);
     const suggest = strOr(v.suggest) ?? strOr(nt?.suggest);
     return {
       kind: "refused",
       why: REFUSE.has(why) ? (why as RefuseWhy) : "refused",
       ...(triesLeft != null ? { triesLeft } : {}),
       ...(suggest ? { suggest } : {}),
+      ...(allowed != null && allowed > 0 ? { allowed } : {}),
     };
   }
   // The hello's name is taken (design 3.5): `{"name_taken": {"suggest": "Sam (2)"}}`.
@@ -705,6 +716,8 @@ export interface RoomJoin {
   tag?: string;
   /** Ask to watch, not to play (a room that takes viewers). */
   watch?: boolean;
+  /** The room's code, when it was found by it (lib/room/roomCode): sealed in the knock. */
+  code?: string;
 }
 
 /** The link pasted into the app (or scanned), or null when it is not one. */
@@ -745,7 +758,7 @@ export function parseJoinLink(text: string): JoinLink | null {
       invite: null,
       name: room.host,
       code: null,
-      room: { lobby: room.lobby, hub: room.hub, via: room.via, pk: null, password: null, tag: room.tag, ...(room.watch === "go" ? { watch: true } : {}) },
+      room: { lobby: room.lobby, hub: room.hub, via: room.via, pk: null, password: null, tag: room.tag, ...(room.watch === "go" ? { watch: true } : {}), ...(room.code ? { code: room.code } : {}) },
     };
   }
   const hash = new URLSearchParams(u.hash.replace(/^#/, ""));

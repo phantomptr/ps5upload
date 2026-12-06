@@ -58,6 +58,14 @@ class RoomsNet
         // answer that came (ms, -1 none).
         rooms::Server server = rooms::Server::checking;
         int server_ms = -1;
+        // A room by its code (find(), docs/ROOM_CODES.md): `find_done` once the hub answered (or
+        // couldn't), then `find` says how, with the room in `found` and a 429's wait in
+        // `find_retry_s`. `find_seq` is the ask it answers.
+        bool find_done = false;
+        std::uint32_t find_seq = 0;
+        rooms::Find find = rooms::Find::failed;
+        rooms::Card found;
+        int find_retry_s = 0;
     };
 
     void init(const char *hub_ws_url) noexcept;
@@ -104,6 +112,10 @@ class RoomsNet
     void set_friends(const char *const *lobbies, const char *const *names, int n) noexcept;
     // Details for a card (the preview, and a round trip on a direct way: a nearby game).
     void details(const rooms::Card &c) noexcept;
+    // Asks the hub for the room with this code (GET /rooms/find with its fingerprint; the code
+    // never leaves this PS5). Asked at once while the thread runs (start() it); the answer lands
+    // in View (find_done). Returns the ask's number (View::find_seq), 0 when `code` is not a code.
+    std::uint32_t find(const char *code) noexcept;
     void clear_details() noexcept;
     View view() noexcept;
     std::uint32_t rev() const noexcept
@@ -125,6 +137,7 @@ class RoomsNet
     void note_count(const rooms::List &l, bool ok, int status) noexcept;
     void fetch_friends() noexcept;
     void fetch_details() noexcept;
+    void fetch_find() noexcept;
     // `server`: this answer says how the hub is (the list, the count, a friends lookup; not a preview).
     int hub_get(const char *path, std::uint64_t &next_ok, int *status, bool server = true) noexcept;
 
@@ -136,7 +149,10 @@ class RoomsNet
     std::atomic<std::uint32_t> rev_{0};
     View v_;
     // asks (under lock_)
-    bool want_list_ = false, want_more_ = false, want_detail_ = false;
+    bool want_list_ = false, want_more_ = false, want_detail_ = false, want_find_ = false;
+    char find_ck_[24] = {};
+    std::uint32_t find_seq_ = 0;
+    std::uint64_t next_find_ = 0; // a 429's wait for lookups by code
     rooms::Tab tab_ = rooms::Tab::pub;
     rooms::Sort sort_ = rooms::Sort::best;
     rooms::Filter filter_;

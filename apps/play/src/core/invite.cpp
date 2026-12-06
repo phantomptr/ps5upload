@@ -3,6 +3,7 @@
 #include "invite.hpp"
 
 #include "json.hpp"
+#include "proto.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -460,6 +461,21 @@ void room_for_secret(const char *secret, char out[23]) noexcept
     std::memcpy(out, b, 21);
     out[21] = 'h';
     out[22] = 0;
+}
+
+bool code_key(const char *code, char out[23]) noexcept
+{
+    out[0] = 0;
+    char c[proto::kCodeLen + 1];
+    if (!code || !proto::normalize_code(code, c))
+        return false;
+    static const char domain[] = "ps5upload-room-code/1:";
+    Sha256 s;
+    s.update(domain, sizeof domain - 1); // without its zero byte
+    s.update(c, std::strlen(c));
+    std::uint8_t h[32];
+    s.finish(h);
+    return b64url(h, 16, out, 23) == 22;
 }
 
 std::size_t qr_link(char *out, std::size_t cap, const char *page, const char *room, const char *nonce,

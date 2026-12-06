@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/app/companion.hpp"
 #include "../src/app/guest.hpp"
+#include "../src/core/json.hpp"
 #include "../src/app/host_menu.hpp"
 #include "../src/app/host_start.hpp"
 #include "../src/app/rooms_net.hpp"
@@ -945,6 +946,18 @@ void test_seal()
     char plain[512];
     CHECK(seal::open(blob, challenge, room_sk, plain, sizeof plain));
     CHECK(!std::strcmp(plain, "{\"secret\":\"hunter22\",\"gid\":\"g7\",\"challenge\":\"AAECAwQFBgcICQoLDA0ODw\"}"));
+    // a room found by its code: the code sealed with the password, or alone (docs/ROOM_CODES.md)
+    {
+        char cb[1024], cp[512];
+        CHECK(seal::seal(pk64, challenge, "g7", "hunter22", cb, sizeof cb, "K7P2Q9"));
+        CHECK(seal::open(cb, challenge, room_sk, cp, sizeof cp));
+        CHECK(!std::strcmp(cp, "{\"secret\":\"hunter22\",\"code\":\"K7P2Q9\",\"gid\":\"g7\",\"challenge\":\"AAECAwQFBgcICQoLDA0ODw\"}"));
+        CHECK(seal::seal(pk64, challenge, "g7", "", cb, sizeof cb, "K7P2Q9"));
+        CHECK(seal::open(cb, challenge, room_sk, cp, sizeof cp));
+        CHECK(!std::strcmp(cp, "{\"secret\":\"\",\"code\":\"K7P2Q9\",\"gid\":\"g7\",\"challenge\":\"AAECAwQFBgcICQoLDA0ODw\"}"));
+        CHECK(seal::seal(pk64, challenge, "g7", "pw", cb, sizeof cb, "") && seal::open(cb, challenge, room_sk, cp, sizeof cp) &&
+              !std::strstr(cp, "code"));
+    }
     // another challenge (a replay) doesn't open
     CHECK(!seal::open(blob, "BBECAwQFBgcICQoLDA0ODw", room_sk, plain, sizeof plain));
     // a changed byte doesn't open
@@ -1001,6 +1014,94 @@ void test_chat_display_safe()
 }
 
 // A join that carries a pass, a key or a token takes a discovery answer only by engine id.
+// The ways a host's "ok" names for a room found by its code (docs/ROOM_CODES.md): its home
+// network first, then Tailscale (through the helper), and only addresses that are those.
+void test_knock_ways()
+{
+    // a knock's "no" (audit D5): tries_left (or the older left), and the name offered
+    {
+        const char *t[] = {"{\"knock\":\"no\",\"why\":\"password\",\"tries_left\":2}",
+                           "{\"knock\":\"no\",\"why\":\"password\",\"left\":1}",
+                           "{\"knock\":\"no\",\"why\":\"name_taken\",\"suggest\":\"Sam (2)\"}",
+                           "{\"knock\":\"no\",\"why\":\"code\"}"};
+        json::Token tok[16];
+        char why[24], sug[40];
+        int left = 0;
+        json::Doc d0(tok, 16);
+        CHECK(d0.parse(t[0], std::strlen(t[0])));
+        sug[0] = 0;
+        read_knock_no(d0, 0, why, sizeof why, &left, sug, sizeof sug);
+        CHECK(!std::strcmp(why, "password") && left == 2 && !sug[0]);
+        json::Doc d1(tok, 16);
+        CHECK(d1.parse(t[1], std::strlen(t[1])));
+        read_knock_no(d1, 0, why, sizeof why, &left, sug, sizeof sug);
+        CHECK(left == 1);
+        json::Doc d2(tok, 16);
+        CHECK(d2.parse(t[2], std::strlen(t[2])));
+        read_knock_no(d2, 0, why, sizeof why, &left, sug, sizeof sug);
+        CHECK(!std::strcmp(why, "name_taken") && !std::strcmp(sug, "Sam (2)") && left == -1);
+        json::Doc d3(tok, 16);
+        CHECK(d3.parse(t[3], std::strlen(t[3])));
+        read_knock_no(d3, 0, why, sizeof why, &left, sug, sizeof sug);
+        CHECK(!std::strcmp(why, "code") && left == -1);
+    }
+    // hub errors while knocking (audit D4): wait and knock again, ignore, not listed, the end
+    CHECK(hub_error("rate_limited", true) == HubError::retry);
+    CHECK(hub_error("rate_limited", false) == HubError::fatal);
+    CHECK(hub_error("knock_pending", true) == HubError::ignore && hub_error("not_approved", true) == HubError::ignore);
+    CHECK(hub_error("knocks_off", true) == HubError::not_listed && hub_error("no_lobby", false) == HubError::not_listed);
+    CHECK(hub_error("no_room", true) == HubError::fatal && hub_error("", true) == HubError::fatal &&
+          hub_error(nullptr, true) == HubError::fatal);
+    // the knock: a room found by its code is its own kind of entry, with the code; others as before
+    {
+        JoinExtras x;
+        std::snprintf(x.via, sizeof x.via, "%s", "friends");
+        std::snprintf(x.device, sizeof x.device, "%s", "dev1");
+        char k[600];
+        json::Writer w(k, sizeof k);
+        knock_object(w, x, "Sam", "13.1.10");
+        CHECK(w.ok() && std::strstr(k, "\"via\":\"friends\"") && !std::strstr(k, "\"code\""));
+        std::snprintf(x.room_code, sizeof x.room_code, "%s", "K7P2Q9");
+        json::Writer w2(k, sizeof k);
+        knock_object(w2, x, "Sam", "13.1.10");
+        // the code never goes in the clear (the hub forwards this part): only that there is one
+        CHECK(w2.ok() && std::strstr(k, "{\"via\":\"code\",") && std::strstr(k, "\"code\":true") &&
+              !std::strstr(k, "K7P2Q9") && !std::strstr(k, "password"));
+    }
+    route::Candidate w[4];
+    int n = knock_ways("192.168.1.20:19113", "100.101.102.103:19113", w, 4);
+    CHECK(n == 2);
+    CHECK(w[0].kind == route::Kind::lan && w[0].way == route::Way::direct && !std::strcmp(w[0].addr, "192.168.1.20") &&
+          w[0].port == 19113);
+    CHECK(w[1].kind == route::Kind::tailscale && w[1].way == route::Way::helper &&
+          !std::strcmp(w[1].addr, "100.101.102.103") && w[1].port == 19113);
+    // lan first whatever the order they were read in; either alone
+    n = knock_ways("", "100.64.0.9:19200", w, 4);
+    CHECK(n == 1 && w[0].kind == route::Kind::tailscale && w[0].port == 19200);
+    n = knock_ways("10.0.0.5:19113", nullptr, w, 4);
+    CHECK(n == 1 && w[0].kind == route::Kind::lan);
+    // a Tailscale name (MagicDNS)
+    n = knock_ways(nullptr, "den-pc.tail1234.ts.net:19113", w, 4);
+    CHECK(n == 1 && w[0].kind == route::Kind::tailscale && !std::strcmp(w[0].addr, "den-pc.tail1234.ts.net"));
+    // not ways: a public address, a Tailscale address said as lan, no port, a public address as
+    // ts, rubbish
+    CHECK(knock_ways("8.8.8.8:19113", "8.8.4.4:19113", w, 4) == 0);
+    CHECK(knock_ways("100.101.102.103:19113", "", w, 4) == 0);
+    CHECK(knock_ways("192.168.1.20", "100.101.102.103", w, 4) == 0);
+    CHECK(knock_ways("192.168.1.20:0", "100.101.102.103:99999", w, 4) == 0);
+    CHECK(knock_ways("192.168.1.20:x", "a b:1", w, 4) == 0);
+    CHECK(knock_ways(nullptr, nullptr, w, 4) == 0);
+    // room for one: the home network's
+    n = knock_ways("192.168.1.20:19113", "100.101.102.103:19113", w, 1);
+    CHECK(n == 1 && w[0].kind == route::Kind::lan);
+    // the knock-only way (a build without WebRTC) is the same lobby, knocked on only
+    route::Candidate k;
+    CHECK(route_knock("AbCdEfGhIjKlMnOpQrStUh", k) && k.knock_only && k.lobby && k.way == route::Way::rtc &&
+          !std::strcmp(k.room, "AbCdEfGhIjKlMnOpQrStUh"));
+    CHECK(!route_knock("short", k));
+    CHECK(route_rtc("AbCdEfGhIjKlMnOpQrStUh", "", true, k) && !k.knock_only);
+}
+
 void test_route_candidates_by_id()
 {
     net::Answer found[3] = {};
@@ -1018,8 +1119,12 @@ void test_route_candidates_by_id()
     std::snprintf(found[2].info.name, sizeof found[2].info.name, "%s", "Den PC");
     found[2].info.port = 19113;
     route::Candidate out[8];
-    // as before for a join with nothing to keep: by name when no id is known
-    CHECK(route_candidates(found, 3, "Den PC", "", nullptr, 0, out, 8) == 3);
+    // a join with nothing to keep, picked at an address: by name when no id is known
+    CHECK(route_candidates(found, 3, "Den PC", "", "192.168.1.20", 19113, out, 8) == 3);
+    // a name alone (no id, no address: a room from the hub with no way of its own, audit D1): no
+    // engine is taken by its name
+    CHECK(route_candidates(found, 3, "Den PC", "", nullptr, 0, out, 8) == 0);
+    CHECK(route_candidates(found, 3, "Den PC", "", "", 0, out, 8) == 0);
     // an id known: answers with another id are not it; one without an id still goes by name
     int n = route_candidates(found, 3, "Den PC", "id-real", nullptr, 0, out, 8);
     CHECK(n == 2 && !std::strcmp(out[0].addr, "192.168.1.20") && !std::strcmp(out[1].addr, "192.168.1.67"));
@@ -2727,6 +2832,7 @@ int main()
     test_companion_never_waits();
     test_chat_display_safe();
     test_route_candidates_by_id();
+    test_knock_ways();
     test_files();
     test_worker();
     test_list_sort_filter();

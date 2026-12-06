@@ -3,6 +3,7 @@
 #include "rooms_net.hpp"
 
 #include "../net/net.hpp"
+#include "../core/invite.hpp"
 #include "../net/route_probe.hpp"
 #include "log.hpp"
 
@@ -138,6 +139,72 @@ void RoomsNet::details(const rooms::Card &c) noexcept
         v_.preview = rooms::Preview{};
         v_.measured_ms = -1;
         want_detail_ = true;
+        rev_.fetch_add(1);
+    }
+    pthread_mutex_unlock(&lock_);
+}
+
+std::uint32_t RoomsNet::find(const char *code) noexcept
+{
+    char ck[23];
+    if (!invite::code_key(code, ck))
+        return 0;
+    pthread_mutex_lock(&lock_);
+    std::snprintf(find_ck_, sizeof find_ck_, "%s", ck);
+    want_find_ = true;
+    const std::uint32_t seq = ++find_seq_;
+    v_.find_done = false;
+    v_.find_seq = seq;
+    rev_.fetch_add(1);
+    pthread_mutex_unlock(&lock_);
+    work_.want(true);
+    work_.pump(entry, this);
+    return seq;
+}
+
+void RoomsNet::fetch_find() noexcept
+{
+    pthread_mutex_lock(&lock_);
+    char ck[24];
+    std::snprintf(ck, sizeof ck, "%s", find_ck_);
+    const std::uint32_t seq = find_seq_;
+    pthread_mutex_unlock(&lock_);
+    rooms::Card c;
+    int retry = 0;
+    rooms::Find f;
+    const std::uint64_t now = net::now_us();
+    if (now < next_find_)
+    {
+        // still the hub's wait from the last 429: said again, not asked
+        f = rooms::Find::slow;
+        retry = static_cast<int>((next_find_ - now) / 1000000) + 1;
+    }
+    else
+    {
+        char path[64];
+        int st = -1;
+        std::uint64_t next_ok = 0;
+        if (rooms::find_query(path, sizeof path, ck))
+            hub_get(path, next_ok, &st);
+        f = rooms::parse_find(st, body_, st < 0 ? 0 : std::strlen(body_), c, &retry);
+        // a hub with rooms switched off answers {"off":true}: no room is found there
+        if (f == rooms::Find::failed && st == 200 && std::strstr(body_, "\"off\":true"))
+            f = rooms::Find::none;
+        if (f == rooms::Find::slow)
+            next_find_ = net::now_us() + static_cast<std::uint64_t>(retry) * 1000000;
+        log("rooms: a room by its code: http %d, %s", st,
+            f == rooms::Find::found  ? "found"
+            : f == rooms::Find::none ? "none"
+            : f == rooms::Find::slow ? "slow down"
+                                     : "no answer");
+    }
+    pthread_mutex_lock(&lock_);
+    if (seq == find_seq_)
+    {
+        v_.find_done = true;
+        v_.find = f;
+        v_.found = c;
+        v_.find_retry_s = retry;
         rev_.fetch_add(1);
     }
     pthread_mutex_unlock(&lock_);
@@ -402,7 +469,8 @@ void RoomsNet::main() noexcept
     while (work_.keep())
     {
         pthread_mutex_lock(&lock_);
-        const bool list = want_list_, more = want_more_, detail = want_detail_;
+        const bool list = want_list_, more = want_more_, detail = want_detail_, find = want_find_;
+        want_find_ = false;
         const bool friends = n_lobbies_ > 0 && net::now_us() >= next_friends_;
         const bool home = home_;
         const std::uint64_t next_count = next_count_;
@@ -411,7 +479,9 @@ void RoomsNet::main() noexcept
         const std::uint64_t next_auto = next_auto_;
         pthread_mutex_unlock(&lock_);
         const std::uint64_t now = net::now_us();
-        if (detail && now >= next_preview_)
+        if (find)
+            fetch_find(); // a person waits on it: before anything else
+        else if (detail && now >= next_preview_)
         {
             pthread_mutex_lock(&lock_);
             want_detail_ = false;

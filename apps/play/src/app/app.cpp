@@ -411,6 +411,62 @@ void App::start_join(const char *code) noexcept
     start_join_how(code, x);
 }
 
+bool App::code_waits_for_computer() const noexcept
+{
+    return code_hub_ && !for_host_ && depth_ > 0 && stack_[depth_ - 1] == Screen::code;
+}
+
+void App::start_find() noexcept
+{
+    // The fake rooms (pictures, tests) have no hub: the computers on this network, as before.
+    finding_ = fake_.on ? 0 : rooms_net_->find(code_);
+    dirty_ = true;
+    if (!finding_)
+    {
+        go(Screen::pick);
+        return;
+    }
+    rooms_net_->start();
+    log("app: looking for the code's room on the hub");
+}
+
+void App::found_code() noexcept
+{
+    finding_ = 0;
+    dirty_ = true;
+    if (screen_ != Screen::code)
+        return; // the person went on meanwhile
+    switch (rv_.find)
+    {
+    case rooms::Find::found:
+    {
+        // Knocked on as a friend's room (the notice, a password, the host's say), with the code
+        // sealed in the knock (join_card).
+        const rooms::Card k = rv_.found;
+        std::snprintf(code_room_, sizeof code_room_, "%s", k.room);
+        std::snprintf(code_for_room_, sizeof code_for_room_, "%s", code_);
+        log("app: the code's room is on the hub (%s, %d of %d)", k.pw ? "a password" : "no password", k.in, k.max);
+        choose_card(k, code_watch_);
+        return;
+    }
+    case rooms::Find::slow:
+        std::snprintf(note_, sizeof note_, "%s", tr(S::why_slow_down));
+        note_until_ = net::now_us() + 5000000;
+        platform::blip(platform::Blip::bad);
+        return;
+    case rooms::Find::none:
+        // No room on the hub has it (or a hub from before codes): it may still be a computer's on
+        // this network (an engine from before codes puts none on the hub).
+        std::snprintf(note_, sizeof note_, "%s", tr(S::code_no_room));
+        note_until_ = net::now_us() + 6000000;
+        [[fallthrough]];
+    case rooms::Find::failed:
+        log("app: the code's room is not on the hub; the computers on this network");
+        go(Screen::pick);
+        return;
+    }
+}
+
 void App::start_host() noexcept
 {
     remember_current();
@@ -768,6 +824,8 @@ void App::input_pick(std::uint32_t p) noexcept
         start_host();
         go(Screen::host);
     }
+    else if (code_waits_for_computer())
+        start_join(code_); // the code was typed already
     else
         go(Screen::way);
 }
@@ -785,6 +843,7 @@ void App::input_way(std::uint32_t p) noexcept
         {
             code_[0] = 0;
             code_watch_ = false;
+            code_hub_ = false; // a computer is picked: the code goes to it
             go(Screen::code);
         }
         else
@@ -797,7 +856,12 @@ void App::input_code(std::uint32_t p) noexcept
     // 31 letters and digits + delete (index 31) on 4 rows of 8; Join (32) below.
     constexpr int kCols = 8, kKeys = 32;
     if (p & pad::kCircle)
+    {
+        finding_ = 0; // its answer, when it comes, is for nobody
         return back();
+    }
+    if (finding_)
+        return; // the hub is being asked: the code stays as it is
     const std::size_t len = std::strlen(code_);
     auto del = [&] {
         if (len)
@@ -826,7 +890,10 @@ void App::input_code(std::uint32_t p) noexcept
         if (full)
         {
             platform::blip(platform::Blip::choose);
-            start_join(code_);
+            if (code_hub_)
+                start_find(); // the hub first: the room from any network
+            else
+                start_join(code_);
         }
         else
             platform::blip(platform::Blip::bad);
@@ -892,6 +959,8 @@ void App::input_address(std::uint32_t p) noexcept
                 start_host();
                 go(Screen::host);
             }
+            else if (code_waits_for_computer())
+                start_join(code_); // the code was typed already
             else
                 go(Screen::way);
         }
@@ -1343,7 +1412,7 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
             if (f.addr[0] && f.lobby[0] && nl < 8)
                 lob[nl] = f.lobby, names[nl++] = f.name;
         const bool home = screen_ == Screen::home && !streaming_;
-        const bool want = rooms_screen || home;
+        const bool want = rooms_screen || home || finding_ != 0;
         rooms_net_->set_home(home);
         if (want && !rooms_net_->running())
             rooms_net_->start();
@@ -1358,6 +1427,8 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
             rv_ = rooms_net_->view();
             dirty_ = true;
         }
+        if (finding_ && rv_.find_done && rv_.find_seq == finding_)
+            found_code();
     }
     else
         rv_ = fake_.rooms;
@@ -1620,7 +1691,7 @@ void App::draw_way(Canvas &c) noexcept
 void App::draw_code(Canvas &c) noexcept
 {
     draw_frame(c, tr(S::code_title));
-    c.text(Font::small, kLeft, kTop + 70, tr(S::code_help), col::muted);
+    c.text(Font::small, kLeft, kTop + 70, tr(finding_ ? S::code_finding : S::code_help), finding_ ? col::text : col::muted);
     // the six boxes: ABC-DEF
     const int bw = 104, bh = 136, gap = 18;
     int x = kLeft;
@@ -1724,7 +1795,7 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
         S s;
     };
     static const Why refused[] = {
-        {"key", S::why_key},           {"expired", S::why_expired},       {"full", S::why_full},
+        {"key", S::why_key},           {"code", S::why_key},              {"expired", S::why_expired},       {"full", S::why_full},
         {"denied", S::why_denied},     {"no_answer", S::why_no_answer},   {"closed", S::why_closed},
         {"not_playing", S::why_not_playing}, {"old_helper", S::why_old_helper},
         {"unreachable", S::why_unreachable_ps5}, {"slow_down", S::why_slow_down},
@@ -1732,13 +1803,15 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
         {"friend", S::why_friend},     {"password", S::why_password_plain}, {"locked_out", S::why_locked_out},
         {"locked", S::why_locked},     {"host_away", S::why_host_away},     {"not_listed", S::why_not_listed},
         {"old", S::why_old},           {"no", S::why_denied},      {"watch_old", S::vw_why_old},
+        {"already_asking", S::why_already_asking}, {"busy", S::fail_busy}, {"address", S::why_address},
     };
     static const Why ended[] = {
         {"left", S::end_left},           {"kicked", S::end_kicked},     {"closed", S::end_closed},
         {"replaced", S::end_replaced},   {"host_stopped", S::end_host_stopped}, {"lost", S::end_lost},
         {"seat_taken", S::end_seat_taken},
     };
-    const char *engine = engine_name_[0] ? engine_name_ : v.engine;
+    // the host's name, its address, or (neither known) plain words: never ":0"
+    const char *engine = engine_name_[0] ? engine_name_ : v.engine[0] ? v.engine : tr(S::host_friend);
     switch (v.phase)
     {
     case GuestView::idle:
@@ -1796,6 +1869,9 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
                 return tr(S::fail_bridge_room);
             if (!std::strcmp(r, "room_full"))
                 return tr(S::why_full);
+            // let in, but no way this console reaches directly, and none across the internet here
+            if (!std::strcmp(r, "internet_only"))
+                return tr(S::fail_ps4_internet);
             std::snprintf(buf, cap, tr(S::fail_rtc_other), r);
             return buf;
         }
@@ -1828,6 +1904,15 @@ const char *App::guest_message(const GuestView &v, char *buf, std::size_t cap) c
             return tr(S::fail_old_engine);
         if (!std::strcmp(v.why, "closed"))
             return tr(S::fail_closed);
+        // No address at all (a room with no way from here): never "PS5Upload at :0".
+        if (!v.engine[0] || v.engine[0] == ':')
+        {
+#ifdef PLAY_PS4
+            return tr(S::fail_ps4_internet);
+#else
+            return tr(S::fail_no_way);
+#endif
+        }
         std::snprintf(buf, cap, tr(S::fail_unreachable), v.engine);
         return buf;
     }

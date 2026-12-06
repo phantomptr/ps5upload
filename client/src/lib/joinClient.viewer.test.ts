@@ -416,6 +416,7 @@ describe("join client, watching", () => {
     d.start();
     last().open();
     last().say({ stage: "refused", why: "full", role: "viewer", allowed: 2, in: 2 });
-    expect(stages[stages.length - 1]).toEqual({ kind: "refused", why: "full" });
+    // (The size rides along; a viewer's "full" is said with the viewers' own words.)
+    expect(stages[stages.length - 1]).toEqual({ kind: "refused", why: "full", allowed: 2 });
   });
 });

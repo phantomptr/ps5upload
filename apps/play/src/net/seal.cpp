@@ -71,10 +71,15 @@ bool ecdh(const std::uint8_t point[kPoint], const std::uint8_t *scalar, std::siz
     return true;
 }
 
-std::size_t plaintext(const char *challenge, const char *gid, const char *secret, char *out, std::size_t cap) noexcept
+std::size_t plaintext(const char *challenge, const char *gid, const char *secret, const char *code, char *out,
+                      std::size_t cap) noexcept
 {
     json::Writer w(out, cap);
-    w.raw("{\"secret\":").str(secret ? secret : "").raw(",\"gid\":").str(gid ? gid : "").raw(",\"challenge\":");
+    w.raw("{\"secret\":").str(secret ? secret : "");
+    // a room found by its code (docs/ROOM_CODES.md): the code, sealed with the password
+    if (code && *code)
+        w.raw(",\"code\":").str(code);
+    w.raw(",\"gid\":").str(gid ? gid : "").raw(",\"challenge\":");
     w.str(challenge ? challenge : "").raw("}");
     return w.ok() ? w.len() : 0;
 }
@@ -104,7 +109,8 @@ long b64url_decode(const char *in, std::uint8_t *out, std::size_t cap) noexcept
 }
 
 std::size_t seal_with(const char *room_pk, const char *challenge, const char *gid, const char *secret,
-                      const std::uint8_t eph_sk[32], const std::uint8_t nonce[12], char *out, std::size_t cap) noexcept
+                      const std::uint8_t eph_sk[32], const std::uint8_t nonce[12], char *out, std::size_t cap,
+                      const char *code) noexcept
 {
     std::uint8_t pk[80], salt[64];
     if (b64url_decode(room_pk, pk, sizeof pk) != static_cast<long>(kPoint))
@@ -122,7 +128,7 @@ std::size_t seal_with(const char *room_pk, const char *challenge, const char *gi
         return 0;
     derive(shared, salt, static_cast<std::size_t>(sl), key);
     char plain[512];
-    const std::size_t pl = plaintext(challenge, gid, secret, plain, sizeof plain);
+    const std::size_t pl = plaintext(challenge, gid, secret, code, plain, sizeof plain);
     if (!pl)
         return 0;
     std::uint8_t box[1 + kPoint + kNonce + sizeof plain + kTag];
@@ -143,7 +149,7 @@ std::size_t seal_with(const char *room_pk, const char *challenge, const char *gi
 }
 
 std::size_t seal(const char *room_pk, const char *challenge, const char *gid, const char *secret, char *out,
-                 std::size_t cap) noexcept
+                 std::size_t cap, const char *code) noexcept
 {
     std::uint8_t seed[48], nonce[kNonce];
     if (!net::secure_random(seed, sizeof seed) || !net::secure_random(nonce, sizeof nonce))
@@ -154,7 +160,7 @@ std::size_t seal(const char *room_pk, const char *challenge, const char *gid, co
     br_ec_private_key sk;
     if (br_ec_keygen(&rng.vtable, &br_ec_p256_m31, &sk, kbuf, BR_EC_secp256r1) != 32)
         return 0;
-    const std::size_t n = seal_with(room_pk, challenge, gid, secret, kbuf, nonce, out, cap);
+    const std::size_t n = seal_with(room_pk, challenge, gid, secret, kbuf, nonce, out, cap, code);
     std::memset(kbuf, 0, sizeof kbuf);
     std::memset(seed, 0, sizeof seed);
     return n;

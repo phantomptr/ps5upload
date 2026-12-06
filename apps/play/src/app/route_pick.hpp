@@ -8,6 +8,14 @@
 
 namespace play
 {
+// This build has the app's own WebRTC way across the internet (rtc/; the PS4 build has none: its
+// internet rooms go through this home's PS5Upload, the bridge, or a way the host's "ok" names).
+#ifdef PLAY_PS4
+constexpr bool kHasWebRtc = false;
+#else
+constexpr bool kHasWebRtc = true;
+#endif
+
 // Every address discovery found for the engine the person picked (the same engine id, or the
 // same name when an answer has no id: the helper's mesh says no id), each as a way: a Tailscale
 // one through the helper's forward, the rest dialled directly. The picked address itself too
@@ -25,6 +33,17 @@ int route_candidates(const net::Answer *found, int n_found, const char *picked_n
 // certificate, the host's "ok" names it), joined by this app itself over the hub (Way::rtc,
 // app/guest_rtc.cpp). Used when no direct way answers, before the bridge.
 bool route_rtc(const char *room, const char *fp, bool lobby, route::Candidate &out) noexcept;
+
+// A Play Room's lobby knocked on through the hub with no peer to peer channel of this app's own
+// (Candidate::knock_only): for a build without WebRTC (the PS4's), where the host's "ok" must name
+// a way this console reaches directly. route_rtc is used where it can be.
+bool route_knock(const char *room, route::Candidate &out) noexcept;
+
+// The ways the host's sealed "ok" names (docs/ROOM_CODES.md), best first: `lan` ("a.b.c.d:port",
+// the host's engine on its home network: only a private address) and then `ts` ("host:port",
+// Tailscale: through the helper's forward). Either may be null or "". Tried before this app's own
+// peer to peer way and the bridge. Returns how many went into out.
+int knock_ways(const char *lan, const char *ts, route::Candidate *out, int cap) noexcept;
 
 // An internet invite (room + the host engine's certificate) joined through this home's PS5Upload
 // at bridge_addr:bridge_port (engine /api/join/bridge). For the easy-join flow, which knows the

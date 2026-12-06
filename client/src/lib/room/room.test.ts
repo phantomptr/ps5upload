@@ -558,8 +558,8 @@ describe("voice", () => {
 describe("knocks", () => {
   it("reads the host's answers", () => {
     expect(readKnockReply({ knock: "wait" })).toEqual({ kind: "wait" });
-    expect(readKnockReply({ knock: "ok" })).toEqual({ kind: "ok", token: null, lobby: null });
-    expect(readKnockReply({ knock: "ok", token: "T1", lobby: "L" })).toEqual({ kind: "ok", token: "T1", lobby: "L" });
+    expect(readKnockReply({ knock: "ok" })).toEqual({ kind: "ok", token: null, lobby: null, lan: null, ts: null });
+    expect(readKnockReply({ knock: "ok", token: "T1", lobby: "L" })).toEqual({ kind: "ok", token: "T1", lobby: "L", lan: null, ts: null });
     expect(readKnockReply({ knock: "no", why: "password", tries_left: 4 })).toEqual({ kind: "no", why: "password", triesLeft: 4, suggest: null });
     expect(readKnockReply({ knock: "no", why: "name_taken", name_taken: { suggest: "Sam (2)" } })).toMatchObject({ why: "name_taken", suggest: "Sam (2)" });
     expect(readKnockReply({ knock: "no", why: "weird" })).toMatchObject({ why: "no" });

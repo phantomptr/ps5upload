@@ -9,24 +9,74 @@
 //   ephemeral P-256 key pair E; shared = ECDH(E, room pk) (the 32-byte x coordinate)
 //   key = HKDF-SHA256(ikm shared, salt = challenge (16 B), info = "ps5upload room knock v1") → 16 B
 //   AES-128-GCM, 12-byte random nonce, no additional data
-//   plaintext = JSON {"secret": "<password, or friend pass>", "gid": "...", "challenge": "<as sent>"}
+//   plaintext = JSON {"secret": "<password, or friend pass>", "gid": "...", "challenge": "<as sent>",
+//                     "code": "<room code>" (a room found by its code, ROOM_CODES.md; else absent)}
+// A knock on a room found by its room code is its own kind: `"via": "code", "code": true` in the
+// first knock (a flag, never the code: nothing on the hub sees it in the clear). The host answers
+// with a challenge, and the code goes only inside the sealed blob, beside the password ("" when
+// the room has none).
 //   blob = base64url(0x01 ‖ eph public key, uncompressed 65 B ‖ nonce 12 B ‖ ciphertext with tag)
 // The gid and the challenge inside the sealed text bind it to this guest and this challenge.
 
 import type { Via } from "./room";
 import { ROOM_CAPS, ROOM_PROTO } from "./rooms";
 
-export type KnockNo = "no" | "full" | "locked" | "password" | "locked_out" | "host_away" | "not_listed" | "old" | "name_taken" | "closed" | "not_playing" | "no_viewers";
+export type KnockNo =
+  | "no"
+  | "full"
+  | "locked"
+  | "password"
+  | "locked_out"
+  | "host_away"
+  | "not_listed"
+  | "old"
+  | "name_taken"
+  | "closed"
+  | "not_playing"
+  | "no_viewers"
+  | "code"
+  /** The guest session's own refusals, passed on by the host's knock (join.rs): too many knocks
+   *  at once, too many wrong codes, the PS5 not reached, an old helper, a lost place, and this
+   *  device already asking. Said as they are, not as a plain "no". */
+  | "busy"
+  | "slow_down"
+  | "unreachable"
+  | "old_helper"
+  | "expired"
+  | "already_asking";
 
-const NOS: readonly KnockNo[] = ["no", "full", "locked", "password", "locked_out", "host_away", "not_listed", "old", "name_taken", "closed", "not_playing", "no_viewers"];
+const NOS: readonly KnockNo[] = [
+  "no",
+  "full",
+  "locked",
+  "password",
+  "locked_out",
+  "host_away",
+  "not_listed",
+  "old",
+  "name_taken",
+  "closed",
+  "not_playing",
+  "no_viewers",
+  "code",
+  "busy",
+  "slow_down",
+  "unreachable",
+  "old_helper",
+  "expired",
+  "already_asking",
+];
 
 /** The host's answers to a knock. */
 export type KnockReply =
   | { kind: "challenge"; c: Uint8Array; pk: string | null }
   | { kind: "wait" }
-  /** Let in: `token` resumes the seat on the data channel's hello (join_net/lobby.rs). */
-  | { kind: "ok"; token: string | null; lobby: string | null }
-  | { kind: "no"; why: KnockNo; triesLeft: number | null; suggest: string | null };
+  /** Let in: `token` resumes the seat on the data channel's hello (join_net/lobby.rs). `lan` and
+   *  `ts`: the host's own address on its home network and on Tailscale (`host:port`), when it
+   *  gives them (ROOM_CODES.md); the join still goes peer to peer through the hub for now. */
+  | { kind: "ok"; token: string | null; lobby: string | null; lan: string | null; ts: string | null }
+  /** `allowed`: with `full`, how many players the room takes (the engine says it). */
+  | { kind: "no"; why: KnockNo; triesLeft: number | null; suggest: string | null; allowed?: number };
 
 export function b64url(b: Uint8Array): string {
   let s = "";
@@ -58,22 +108,41 @@ export function readKnockReply(data: unknown): KnockReply | null {
   }
   if (k === "wait") return { kind: "wait" };
   if (k === "ok") {
-    return { kind: "ok", token: typeof o.token === "string" && o.token ? o.token : null, lobby: typeof o.lobby === "string" && o.lobby ? o.lobby : null };
+    const way = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9.:[\]_-]{3,100}:\d{1,5}$/.test(v) ? v : null);
+    return {
+      kind: "ok",
+      token: typeof o.token === "string" && o.token ? o.token : null,
+      lobby: typeof o.lobby === "string" && o.lobby ? o.lobby : null,
+      lan: way(o.lan),
+      ts: way(o.ts),
+    };
   }
   if (k === "no") {
     const why = typeof o.why === "string" && (NOS as readonly string[]).includes(o.why) ? (o.why as KnockNo) : "no";
     const left = typeof o.tries_left === "number" ? o.tries_left : null;
     const nt = o.name_taken as { suggest?: unknown } | undefined;
     const suggest = typeof o.suggest === "string" ? o.suggest : typeof nt?.suggest === "string" ? nt.suggest : null;
-    return { kind: "no", why, triesLeft: left, suggest };
+    const allowed = typeof o.allowed === "number" && o.allowed > 0 ? o.allowed : null;
+    return { kind: "no", why, triesLeft: left, suggest, ...(allowed != null ? { allowed } : {}) };
   }
   return null;
 }
 
 /** The first knock signal: who asks and how they found the room. */
-export function knockHello(o: { via: Via; name: string; device: string; client: string; ver: string; role?: "viewer" }): Record<string, unknown> {
+export function knockHello(o: { via: Via | "code"; name: string; device: string; client: string; ver: string; role?: "viewer"; code?: boolean }): Record<string, unknown> {
   return {
-    knock: { via: o.via, name: o.name, device: o.device, client: o.client, ver: o.ver, proto: ROOM_PROTO, caps: [...ROOM_CAPS], ...(o.role ? { role: o.role } : {}) },
+    knock: {
+      via: o.via,
+      name: o.name,
+      device: o.device,
+      client: o.client,
+      ver: o.ver,
+      proto: ROOM_PROTO,
+      caps: [...ROOM_CAPS],
+      ...(o.role ? { role: o.role } : {}),
+      // A room found by its room code (`via: "code"`): a flag only; the code is sealed.
+      ...(o.code ? { code: true } : {}),
+    },
   };
 }
 
@@ -102,10 +171,14 @@ export function knockPlan(o: {
   dropPass?: (pass: string) => void;
   /** Ask to watch, not to play (a room whose card lists `"viewers"`). */
   role?: "viewer";
+  /** The room's code, for a room found by it (lib/room/roomCode): sealed with the password. */
+  code?: string | null;
 }): KnockPlan {
   const who = { name: o.name, device: o.device, client: o.client, ver: o.ver, ...(o.role ? { role: o.role } : {}) };
-  const pw: KnockSecret | null = o.password ? { pw: o.password } : null;
+  const pw: KnockSecret | null = o.password || o.code ? { ...(o.password ? { pw: o.password } : {}), ...(o.code ? { code: o.code } : {}) } : null;
   const plain = (via: Via): KnockPlan => ({ hello: knockHello({ via, ...who }), secret: pw, pk: o.pk });
+  // A room found by its room code: that kind of knock, whatever the room's card would say.
+  if (o.code) return { hello: knockHello({ via: "code", code: true, ...who }), secret: pw, pk: o.pk };
   if (!o.pass || (o.via !== "friends" && o.via !== "again")) return plain(o.via === "again" ? "friends" : o.via);
   const pass = o.pass;
   const back = plain("friends");
@@ -122,6 +195,8 @@ export interface KnockSecret {
   pw?: string;
   /** A friend pass (Play again / Friends). */
   pass?: string;
+  /** The room's code (a room found by it). */
+  code?: string;
 }
 
 const INFO = new TextEncoder().encode("ps5upload room knock v1");
@@ -146,7 +221,9 @@ export async function seal(pk: string, gid: string, challenge: Uint8Array, secre
     const nonce = cryptoImpl.getRandomValues(new Uint8Array(12));
     // One secret: the password, or the friend pass of a Play again knock (the host engine knows
     // which from the knock's `via`).
-    const body = new TextEncoder().encode(JSON.stringify({ secret: secret.pw ?? secret.pass ?? "", gid, challenge: b64url(challenge) }));
+    const body = new TextEncoder().encode(
+      JSON.stringify({ secret: secret.pw ?? secret.pass ?? "", gid, challenge: b64url(challenge), ...(secret.code ? { code: secret.code } : {}) }),
+    );
     const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce }, aes, body));
     const out = new Uint8Array(1 + pub.length + nonce.length + ct.length);
     out[0] = SEAL_VERSION;

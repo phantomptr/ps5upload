@@ -539,7 +539,7 @@ export function RoomsBrowserCore({
               ) : (
                 <>
                   <p className={`text-sm ${muted}`}>
-                    {tr("rooms_none", undefined, "No public rooms right now.")} {tr("rooms_none_explain", undefined, "Private rooms need the host's code. This list updates by itself.")}
+                    {tr("rooms_none", undefined, "No public rooms right now.")} {tr("rooms_none_explain", undefined, "Private rooms need the host's room code. This list updates by itself.")}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {onCreate && (

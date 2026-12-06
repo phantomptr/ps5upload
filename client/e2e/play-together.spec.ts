@@ -555,7 +555,7 @@ test("a friend is told why they can't play, and can ask again", async ({ page })
   const answers = ["not_playing", "full", "denied", "key"];
   const texts: Record<string, string> = {
     not_playing: "Ann isn't playing right now. Ask Ann to start Play first.",
-    full: "The game is full: four players already.",
+    full: "The game is full.",
     denied: "Ann didn't let you in this time.",
     key: "This invite has expired. Ask Ann for a new link.",
   };

@@ -672,6 +672,58 @@ std::size_t status_query(char *out, std::size_t cap, const char *const *lobbies,
     return w.ok() && used ? w.len() : 0;
 }
 
+std::size_t find_query(char *out, std::size_t cap, const char *ck) noexcept
+{
+    bool ok = ck && std::strlen(ck) == 22;
+    for (const char *p = ck; ok && *p; ++p)
+        ok = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_';
+    if (!ok)
+        return 0;
+    const int n = std::snprintf(out, cap, "/rooms/find?k=%s", ck);
+    return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
+}
+
+Find parse_find(int status, const char *text, std::size_t len, Card &c, int *retry_s) noexcept
+{
+    c = Card{};
+    if (retry_s)
+        *retry_s = 0;
+    // 404: {"why":"no_room"}, or a hub before codes (its plain 404 for a route it doesn't have):
+    // either way the hub knows no room by this code.
+    if (status == 404)
+        return Find::none;
+    json::Token toks[96];
+    json::Doc d(toks, 96);
+    const bool parsed = text && len && d.parse(text, len) && d.type(0) == json::Type::object;
+    if (status == 429)
+    {
+        if (retry_s)
+        {
+            const int r = parsed ? num_or(d, d.get(0, "retry_s"), 60) : 60;
+            *retry_s = r < 1 ? 1 : r > 3600 ? 3600 : r;
+        }
+        return Find::slow;
+    }
+    if (status != 200 || !parsed)
+        return Find::failed;
+    read_card(d, 0, c);
+    c.group = Group::friends;
+    // a lobby id (22 base64url characters, as route_rtc takes it); anything else can't be knocked on
+    bool ok = std::strlen(c.room) == 22;
+    for (const char *p = c.room; ok && *p; ++p)
+        ok = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_';
+    if (!ok)
+    {
+        c = Card{};
+        return Find::failed;
+    }
+    if (d.type(d.get(0, "listed")) == json::Type::boolean)
+        std::snprintf(c.vis, sizeof c.vis, "%s", d.boolean(d.get(0, "listed")) ? "public" : "friends");
+    // `find` carries no capabilities from an older card: a room's protocol 2 knocks (as read_card)
+    c.cap_knock = c.cap_knock || c.proto >= 2;
+    return Find::found;
+}
+
 bool parse_preview(const char *text, std::size_t len, Preview &p) noexcept
 {
     static json::Token toks[512];

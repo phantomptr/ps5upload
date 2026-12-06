@@ -46,7 +46,7 @@ export type JoinStage =
   /** The socket dropped; trying again until `deadline` (ms, the client's clock). `hostStopped`:
    *  the host stopped playing, and the guest waits for them to start again. */
   | { kind: "reconnecting"; player: number; attempt: number; deadline: number; hostStopped?: boolean }
-  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null }
+  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null; allowed?: number }
   /** `gave_up`: the place was lost (60 s without the host); `lost`: never got in; `left`: Leave;
    *  a NetWhy: an internet invite's connection could not be made (join/rtcTransport). */
   | { kind: "ended"; why: ByeWhy | "gave_up" | "lost" | "left" | NetWhy };
@@ -388,6 +388,7 @@ export class JoinClient {
             kind: "refused",
             why: m.why,
             ...(m.triesLeft != null ? { triesLeft: m.triesLeft } : {}),
+            ...(m.allowed != null ? { allowed: m.allowed } : {}),
             ...(m.suggest ? { suggest: m.suggest } : {}),
           });
         return;

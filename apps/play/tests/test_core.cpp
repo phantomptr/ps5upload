@@ -8,6 +8,7 @@
 #include "../src/core/json.hpp"
 #include "../src/core/proto.hpp"
 #include "../src/core/resume.hpp"
+#include "../src/core/rooms.hpp"
 #include "../src/core/settings.hpp"
 #include "../src/core/ws.hpp"
 #include "../src/ui/i18n.hpp"
@@ -811,8 +812,81 @@ void test_hdr()
     }
 }
 
+// A room by its code (docs/ROOM_CODES.md): the fingerprint the hub is asked with, the code as
+// people type it, the ask's path and the hub's answers.
+void test_room_codes()
+{
+    char ck[23];
+    // Python: base64.urlsafe_b64encode(hashlib.sha256(b"ps5upload-room-code/1:K7P2Q9").digest()[:16])
+    CHECK(invite::code_key("K7P2Q9", ck) && !std::strcmp(ck, "zNloswNOxe18IJVZbc6l3Q"));
+    CHECK(std::strlen(ck) == 22);
+    // the hub's own vector (ps5upload-hub rooms.rs code_key)
+    CHECK(invite::code_key("K7M2QX", ck) && !std::strcmp(ck, "MIR1CYPYcDD89kfjB2Bl9w"));
+    CHECK(invite::code_key("ABCDEF", ck) && !std::strcmp(ck, "fpQ1KkGsGR_NEOLefjaYdw"));
+    // as typed: lower case, spaces, a dash
+    CHECK(invite::code_key("k7p-2q9", ck) && !std::strcmp(ck, "zNloswNOxe18IJVZbc6l3Q"));
+    CHECK(invite::code_key(" k7p 2q9", ck) && !std::strcmp(ck, "zNloswNOxe18IJVZbc6l3Q"));
+    CHECK(invite::code_key("K7P - 2Q9", ck) && !std::strcmp(ck, "zNloswNOxe18IJVZbc6l3Q"));
+    // not a code: nothing to ask with
+    CHECK(!invite::code_key("K7P2Q", ck) && !ck[0]);       // too short
+    CHECK(!invite::code_key("K7P2Q9X", ck));                // too long
+    CHECK(!invite::code_key("K7P2Q0", ck));                 // 0 is not in the alphabet
+    CHECK(!invite::code_key("K7P2QI", ck));                 // nor I, L, O, 1
+    CHECK(!invite::code_key("K7P_Q9", ck));
+    CHECK(!invite::code_key("", ck) && !invite::code_key(nullptr, ck));
+    CHECK(!invite::code_key("https://x/join#i=K7P2Q9", ck)); // a link is not a code
+    char c[8];
+    CHECK(proto::normalize_code("k7p 2-q9", c) && !std::strcmp(c, "K7P2Q9"));
+
+    // the ask
+    char path[64];
+    CHECK(rooms::find_query(path, sizeof path, "zNloswNOxe18IJVZbc6l3Q") &&
+          !std::strcmp(path, "/rooms/find?k=zNloswNOxe18IJVZbc6l3Q"));
+    CHECK(!rooms::find_query(path, sizeof path, "short"));
+    CHECK(!rooms::find_query(path, sizeof path, "zNloswNOxe18IJVZbc6l3&"));
+    CHECK(!rooms::find_query(path, 10, "zNloswNOxe18IJVZbc6l3Q"));
+
+    // the answers
+    rooms::Card k;
+    int retry = -1;
+    const char *found = "{\"room\":\"AbCdEfGhIjKlMnOpQrStUh\",\"listed\":false,\"locked\":false,\"slots\":[1,4],"
+                        "\"viewers\":[0,2],\"pw\":true,\"proto\":2,\"game\":{\"title\":\"Astro Bot\",\"id\":\"PPSA05678\"},"
+                        "\"pk\":\"BPk_key\",\"caps\":[\"ps5app\",\"viewers\"]}";
+    CHECK(rooms::parse_find(200, found, std::strlen(found), k, &retry) == rooms::Find::found && retry == 0);
+    CHECK(!std::strcmp(k.room, "AbCdEfGhIjKlMnOpQrStUh") && k.group == rooms::Group::friends);
+    CHECK(k.pw && k.in == 1 && k.max == 4 && k.proto == 2 && !std::strcmp(k.pk, "BPk_key"));
+    CHECK(k.v_in == 0 && k.v_max == 2 && k.cap_viewers && k.cap_knock && !std::strcmp(k.vis, "friends"));
+    CHECK(!std::strcmp(k.game_id, "PPSA05678") && !k.name[0] && !k.host[0]);
+    CHECK(rooms::compatible(k));
+    // a Public room, no password, nothing optional
+    const char *pub = "{\"room\":\"AbCdEfGhIjKlMnOpQrStUh\",\"listed\":true,\"slots\":[0,2],\"pw\":false,\"proto\":2,\"pk\":\"k\"}";
+    CHECK(rooms::parse_find(200, pub, std::strlen(pub), k, &retry) == rooms::Find::found);
+    CHECK(!k.pw && !std::strcmp(k.vis, "public") && k.v_max == 0);
+    // no such room; a hub from before codes (a plain 404, no JSON)
+    const char *none = "{\"why\":\"no_room\"}";
+    CHECK(rooms::parse_find(404, none, std::strlen(none), k, &retry) == rooms::Find::none && !k.room[0]);
+    CHECK(rooms::parse_find(404, "Not Found", 9, k, &retry) == rooms::Find::none);
+    CHECK(rooms::parse_find(404, "", 0, k, &retry) == rooms::Find::none);
+    // too many wrong codes: wait what the hub says (bounded), 60 s when it can't be read
+    const char *slow = "{\"why\":\"rate_limited\",\"retry_s\":42}";
+    CHECK(rooms::parse_find(429, slow, std::strlen(slow), k, &retry) == rooms::Find::slow && retry == 42);
+    CHECK(rooms::parse_find(429, "", 0, k, &retry) == rooms::Find::slow && retry == 60);
+    const char *odd = "{\"why\":\"rate_limited\",\"retry_s\":-5}";
+    CHECK(rooms::parse_find(429, odd, std::strlen(odd), k, &retry) == rooms::Find::slow && retry == 1);
+    // no answer, a server error, garbage, a room id that is not one, rooms switched off
+    CHECK(rooms::parse_find(-1, "", 0, k, &retry) == rooms::Find::failed);
+    CHECK(rooms::parse_find(503, "{}", 2, k, &retry) == rooms::Find::failed);
+    CHECK(rooms::parse_find(200, "<html>", 6, k, &retry) == rooms::Find::failed);
+    const char *bad = "{\"room\":\"short\",\"slots\":[1,4]}";
+    CHECK(rooms::parse_find(200, bad, std::strlen(bad), k, &retry) == rooms::Find::failed && !k.room[0]);
+    const char *bad2 = "{\"room\":\"AbCdEfGhIjKlMnOpQrSt/h\"}";
+    CHECK(rooms::parse_find(200, bad2, std::strlen(bad2), k, &retry) == rooms::Find::failed);
+    CHECK(rooms::parse_find(200, "{\"off\":true}", 12, k, &retry) == rooms::Find::failed);
+}
+
 int main()
 {
+    test_room_codes();
     test_invite_links();
     test_handoff();
     test_waiting_room_ids();

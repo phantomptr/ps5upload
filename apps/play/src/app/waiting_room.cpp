@@ -4,6 +4,7 @@
 
 #include "../core/json.hpp"
 #include "helper.hpp"
+#include "route_pick.hpp"
 #include "log.hpp"
 
 #include <cstdio>
@@ -310,7 +311,9 @@ void WaitingRoom::session() noexcept
             // played over the internet by this app itself, with this home's PS5Upload (the bridge,
             // docs/ROUTES.md §6) as the fallback when there is one on this network.
             const bool reach = pick_route(inv);
-            const bool internet = !reach && (inv.room[0] || inv.lobby[0]);
+            // ... only where this PS5 can: its own WebRTC way, or this home's PS5Upload (a PS4
+            // build has no WebRTC: without the bridge it can't play such an invite, so says no)
+            const bool internet = !reach && (inv.room[0] || inv.lobby[0]) && (kHasWebRtc || bridge_.load());
             answer(link, gid, reach || internet, reach || internet ? nullptr : "route");
             log("room: an invite (%s, %s)", from_tv ? "the phone in front of this TV" : "sent by a host",
                 reach                       ? "reachable"

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JoinClient, type JoinStage, type JoinStorage } from "../lib/joinClient";
 import { IDLE_PAD } from "../lib/remotePlayStream";
 import { endText } from "./JoinView";
+import { fromB64url, knockPlan, type KnockPlan } from "../lib/room/knock";
 import {
   DC_MAX,
   framePieces,
@@ -788,6 +789,117 @@ describe("Play Rooms knocks over the hub", () => {
     expect(stages[stages.length - 1]).toEqual({ kind: "refused", why: "password", triesLeft: 4 });
     const tr = ((_k: string, _v: unknown, f: string) => f) as unknown as Parameters<typeof endText>[0];
     expect(endText(tr, stages[stages.length - 1], "Sam")).toBe("Wrong password. 4 tries left.");
+  });
+
+  it("a room found by its room code: code knock, password sealed with the code, password refusals as ever", async () => {
+    const subtle = globalThis.crypto.subtle;
+    const room = (await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+    const raw = new Uint8Array(await subtle.exportKey("raw", room.publicKey));
+    const pk = btoa(String.fromCharCode(...raw)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    vi.useRealTimers();
+    const run = async (plan: KnockPlan) => {
+      FakeHub.all = [];
+      stages = [];
+      const c = new JoinClient({
+        url: "ws://127.0.0.1:8787/ws",
+        invite: null,
+        name: "Jo",
+        readPad: () => ({ ...IDLE_PAD }),
+        onStage: (st) => stages.push(st),
+        storage: new MemStorage(),
+        WebSocketImpl: rtcTransport({ room: ROOM, key: "", fp: "", hub: "127.0.0.1:8787" }, {
+          WebSocketImpl: FakeHub as unknown as typeof WebSocket,
+          PeerConnection: FakePC as unknown as typeof RTCPeerConnection,
+          knock: plan,
+        }),
+        now: () => Date.now(),
+        raf: () => 0,
+        cancelRaf: () => {},
+      });
+      c.start();
+      await new Promise((r) => setTimeout(r, 0));
+      const hub = FakeHub.all[0];
+      hub.open();
+      hub.say({ t: "joined", gid: "G1" });
+      return hub;
+    };
+    const plan = knockPlan({ via: "rooms", name: "Jo", device: "D", client: "web", ver: "13.1.10", password: "hunter22", pass: null, pk: null, code: "K7P2Q9" });
+    const hub = await run(plan);
+    // The first knock: the code kind with a flag; neither the code nor the password in the clear.
+    expect(hub.sent[1]).toMatchObject({ t: "signal", to: "host", data: { knock: { via: "code", code: true, name: "Jo" } } });
+    expect(JSON.stringify(hub.sent)).not.toContain("K7P2Q9");
+    expect(JSON.stringify(hub.sent)).not.toContain("hunter22");
+    hub.say({ t: "signal", from: "host", data: { knock: "challenge", c: "AAAAAAAAAAAAAAAAAAAAAA", pk } });
+    for (let i = 0; i < 50 && !hub.sent.some((m) => (m.data as { knock?: unknown } | undefined)?.knock === "sealed"); i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const sealed = hub.sent.find((m) => (m.data as { knock?: unknown } | undefined)?.knock === "sealed");
+    // Opened as the host engine does: the password and the code.
+    const blob = fromB64url((sealed!.data as { blob: string }).blob)!;
+    const eph = await subtle.importKey("raw", blob.slice(1, 66), { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const shared = await subtle.deriveBits({ name: "ECDH", public: eph }, room.privateKey, 256);
+    const hk = await subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    const info = new TextEncoder().encode("ps5upload room knock v1");
+    const key = await subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(16), info }, hk, { name: "AES-GCM", length: 128 }, false, ["decrypt"]);
+    const plain = JSON.parse(new TextDecoder().decode(await subtle.decrypt({ name: "AES-GCM", iv: blob.slice(66, 78) }, key, blob.slice(78))));
+    expect(plain).toMatchObject({ secret: "hunter22", code: "K7P2Q9", gid: "G1" });
+    // A wrong (or missing) password: the room's own password words.
+    hub.say({ t: "signal", from: "host", data: { knock: "no", why: "password", tries_left: 2 } });
+    await new Promise((r) => setTimeout(r, 0));
+    const tr = ((_k: string, _v: unknown, f: string) => f) as unknown as Parameters<typeof endText>[0];
+    expect(stages[stages.length - 1]).toEqual({ kind: "refused", why: "password", triesLeft: 2 });
+    expect(endText(tr, stages[stages.length - 1], "Sam")).toBe("Wrong password. 2 tries left.");
+    // A wrong room code: its own words.
+    const hub2 = await run(knockPlan({ via: "rooms", name: "Jo", device: "D", client: "web", ver: "13.1.10", password: null, pass: null, pk: null, code: "ABCDEF" }));
+    hub2.say({ t: "signal", from: "host", data: { knock: "no", why: "code" } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(endText(tr, stages[stages.length - 1], "Sam")).toBe("That room code didn't work.");
+  });
+
+  it("passes the session's own refusals through, each with its own words", async () => {
+    const tr = ((_k: string, _v: unknown, f: string) => f) as unknown as Parameters<typeof endText>[0];
+    const want: Record<string, string> = {
+      busy: "Too many people are asking to join this room right now. Try again in a moment.",
+      slow_down: "Too many wrong room codes. Wait a minute, then try again.",
+      unreachable: "Sam's computer couldn't reach their PS5. Try again in a moment.",
+      old_helper: "Sam's PS5 needs an updated helper for Play Rooms.",
+      expired: "Your place in the game was lost. Ask Sam to let you in again.",
+      already_asking: "You're already asking Sam from this device. Wait for their answer.",
+    };
+    for (const [why, text] of Object.entries(want)) {
+      FakeHub.all = [];
+      stages = [];
+      knocker(null, null);
+      await vi.advanceTimersByTimeAsync(0);
+      const hub = FakeHub.all[0];
+      hub.open();
+      hub.say({ t: "joined", gid: "G1" });
+      await vi.advanceTimersByTimeAsync(0);
+      hub.say({ t: "signal", from: "host", data: { knock: "no", why } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stages[stages.length - 1]).toEqual({ kind: "refused", why });
+      expect(endText(tr, stages[stages.length - 1], "Sam")).toBe(text);
+    }
+  });
+
+  it("a full room says its own size; a room that closed is not an invite to renew", async () => {
+    const tr = ((_k: string, _v: unknown, f: string) => f) as unknown as Parameters<typeof endText>[0];
+    knocker(null, null);
+    await vi.advanceTimersByTimeAsync(0);
+    const hub = FakeHub.all[0];
+    hub.open();
+    hub.say({ t: "joined", gid: "G1" });
+    await vi.advanceTimersByTimeAsync(0);
+    hub.say({ t: "signal", from: "host", data: { knock: "no", why: "full", allowed: 2, in: 2 } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stages[stages.length - 1]).toEqual({ kind: "refused", why: "full", allowed: 2 });
+    expect(endText(tr, stages[stages.length - 1], "Sam")).toBe("The game is full: 2 players already.");
+    // No size from an older engine: no number guessed.
+    expect(endText(tr, { kind: "refused", why: "full" }, "Sam")).toBe("The game is full.");
+    // The hub says the room is gone: a Rooms knock is told the room closed, an invite to ask again.
+    const gone = { kind: "ended" as const, why: "no_room" as const };
+    expect(endText(tr, gone, "Sam", true, false, true)).toBe("This room is closed.");
+    expect(endText(tr, gone, "Sam", true)).toBe("This invite isn't open any more. Ask Sam for a new link.");
   });
 
   it("answers a challenge with the secret sealed to the room key", async () => {

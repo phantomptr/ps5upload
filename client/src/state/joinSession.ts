@@ -79,6 +79,8 @@ export const useJoinStore = create<JoinStoreState>((set, get) => ({
               pk: room.pk,
               dropPass,
               ...(room.watch ? { role: "viewer" as const } : {}),
+              // A room found by its code: the code goes sealed in the knock.
+              code: room.code ?? null,
             }),
           })
         : null
