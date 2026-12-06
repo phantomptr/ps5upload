@@ -42,6 +42,10 @@ vi.mock("../api/ps5", async (importOriginal) => {
     pkgInstallStop: vi.fn(async () => {}),
   };
 });
+vi.mock("../api/unfinished", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/unfinished")>();
+  return { ...actual, startTransferDirRecover: vi.fn(async () => "recover-job") };
+});
 vi.mock("../api/ava1", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ava1")>();
   return { ...actual, startPs5ToPs5: vi.fn(async () => "c2c-job") };
@@ -545,6 +549,88 @@ describe("an item from another console", () => {
     const item = useUploadQueueStore.getState().items.find((i) => i.id === id);
     expect(item?.adopt).toBeNull();
     expect(item?.status).toBe("done");
+  });
+});
+
+// ── Unfinished uploads (#1120) ───────────────────────────────────────────────
+
+describe("an unfinished upload resumed from another folder", () => {
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.useFakeTimers();
+    useUploadQueueStore.setState({ items: [], running: false, runningHosts: {}, loaded: true });
+  });
+
+  it("starts as a recovery of the PS5's upload, under that upload's id", async () => {
+    const { startTransferDirRecover } = await import("../api/unfinished");
+    const { startTransferDir, startTransferDirReconcile } = await import("../api/ps5");
+    vi.mocked(startTransferDirRecover).mockClear();
+    vi.mocked(startTransferDir).mockClear();
+    vi.mocked(startTransferDirReconcile).mockClear();
+    const tx = "00112233445566778899aabbccddeeff";
+    const id = useUploadQueueStore.getState().add({
+      sourceKind: "folder",
+      sourcePath: "/Volumes/Backup/Game",
+      displayName: "Game",
+      resolvedDest: "/data/homebrew/Game",
+      addr: "192.168.1.99",
+      strategy: "resume",
+      reconcileMode: "fast",
+      excludes: [],
+      mountAfterUpload: false,
+      mountReadOnly: false,
+      registerAfterUpload: false,
+      txIdHex: tx,
+      recover: true,
+    });
+    mockedJobStatus.mockResolvedValue({
+      status: "done",
+      bytes_sent: 100,
+      elapsed_ms: 10,
+    } as Awaited<ReturnType<typeof jobStatus>>);
+    const p = useUploadQueueStore.getState().start();
+    await vi.advanceTimersByTimeAsync(5000);
+    await p;
+    expect(vi.mocked(startTransferDirRecover)).toHaveBeenCalledWith(
+      "/Volumes/Backup/Game",
+      "/data/homebrew/Game",
+      "192.168.1.99",
+      tx,
+      [],
+      expect.anything(),
+    );
+    expect(vi.mocked(startTransferDir)).not.toHaveBeenCalled();
+    expect(vi.mocked(startTransferDirReconcile)).not.toHaveBeenCalled();
+    const item = useUploadQueueStore.getState().items.find((i) => i.id === id);
+    expect(item?.txIdHex).toBe(tx);
+    expect(item?.status).toBe("done");
+  });
+
+  it("a plain folder row never takes the recovery path", async () => {
+    const { startTransferDirRecover } = await import("../api/unfinished");
+    vi.mocked(startTransferDirRecover).mockClear();
+    useUploadQueueStore.getState().add({
+      sourceKind: "folder",
+      sourcePath: "/games/Game",
+      displayName: "Game",
+      resolvedDest: "/data/homebrew/Game",
+      addr: "192.168.1.99",
+      strategy: "overwrite",
+      reconcileMode: "fast",
+      excludes: [],
+      mountAfterUpload: false,
+      mountReadOnly: false,
+      registerAfterUpload: false,
+    });
+    mockedJobStatus.mockResolvedValue({
+      status: "done",
+      bytes_sent: 100,
+      elapsed_ms: 10,
+    } as Awaited<ReturnType<typeof jobStatus>>);
+    const p = useUploadQueueStore.getState().start();
+    await vi.advanceTimersByTimeAsync(5000);
+    await p;
+    expect(vi.mocked(startTransferDirRecover)).not.toHaveBeenCalled();
   });
 });
 

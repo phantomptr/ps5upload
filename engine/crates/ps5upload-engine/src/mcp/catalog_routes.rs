@@ -908,6 +908,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/transfer/ps5-to-ps5/test"),
     ("POST", "/api/transfer/rar"),
     ("POST", "/api/transfer/tar"),
+    ("GET", "/api/transfer/unfinished"),
+    ("POST", "/api/transfer/unfinished/discard"),
     ("POST", "/api/transfer/zip"),
     ("GET", "/api/version"),
     ("GET", "/api/workshop/jobs"),

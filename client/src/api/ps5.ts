@@ -5166,6 +5166,21 @@ export function humanizeJobErrorReason(
         "joberr.file_too_large",
         "This file is too big for the destination drive's format: FAT32 holds at most 4 GiB per file. Use a drive formatted as exFAT, or the PS5's internal storage.",
       );
+    case "unfinished_mismatch":
+      return trStatic(
+        "joberr.unfinished_mismatch",
+        "This folder does not have the same files as the unfinished upload (other names, sizes or number of files). Pick the folder it was sent from, or a copy of it.",
+      );
+    case "unfinished_not_found":
+      return trStatic(
+        "joberr.unfinished_not_found",
+        "The PS5 no longer has this unfinished upload. Send the folder again as a new upload.",
+      );
+    case "unfinished_running":
+      return trStatic(
+        "joberr.unfinished_running",
+        "This upload is being sent right now. Wait for it to stop, then try again.",
+      );
     case "source_missing":
       return trStatic(
         "joberr.source_missing",

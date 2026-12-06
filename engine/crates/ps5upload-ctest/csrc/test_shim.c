@@ -1967,7 +1967,7 @@ int ava1_test_server_start_data(const uint8_t secret[32], const char *peers_path
     cfg.handshake_ms = handshake_ms;
     cfg.rpc = data_rpc; /* the data plane's methods, then node.info */
     cfg.data = ava1_data_hooks();
-    cfg.caps = AVA1_CAP_DATA_PLANE | AVA1_CAP_SHARED_JOBS; /* what an embedder (ps5upload's ava1_glue.c) does */
+    cfg.caps = AVA1_CAP_DATA_PLANE | AVA1_CAP_SHARED_JOBS | AVA1_CAP_JOB_RECOVERY; /* what an embedder (ps5upload's ava1_glue.c) does */
     if (__atomic_load_n(&g_rb_cap, __ATOMIC_SEQ_CST)) cfg.caps |= AVA1_CAP_READBACK; /* ... since #783 */
     rc = ava1_server_start(&cfg);
     if (rc != 0) {
