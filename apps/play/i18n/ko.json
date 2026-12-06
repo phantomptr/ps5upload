@@ -44,7 +44,6 @@
   "code_join": "참가",
   "code_finding": "방을 찾는 중…",
   "code_no_room": "그 룸 코드로 열린 방이 없어요. 친구와 확인하세요.",
-  "fail_ps4_internet": "이 방은 인터넷으로만 들어갈 수 있는데, PS4용 PS5Upload Play는 아직 그렇게 할 수 없어요. 호스트와 같은 네트워크에서 참가하세요.",
   "fail_no_way": "친구의 게임으로 연결할 방법을 찾지 못했어요. 다시 시도하거나 호스트와 같은 네트워크에서 참가하세요.",
   "why_already_asking": "이미 참가를 요청했어요. 친구의 답을 기다리세요.",
   "why_address": "친구의 PS5Upload가 이 연결을 받을 수 없었어요. 호스트와 같은 네트워크나 Tailscale로 참가하세요.",

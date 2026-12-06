@@ -223,8 +223,8 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
     char stun_names[3][80];
     const int n_stun = net::stun_servers(extras_.hub, stun_names, 3);
     const char *stun[3] = {stun_names[0], stun_names[1], stun_names[2]};
-    // A knock only (a build without WebRTC, Candidate::knock_only): no channel of its own; the
-    // host's "ok" must name a way this console reaches directly.
+    // A knock only (Candidate::knock_only): no channel of its own; the host's "ok" must name a way
+    // this console reaches directly.
     const bool peer = !c.knock_only;
     auto *ch = peer ? new (std::nothrow) net::RtcChannel(msg_cap_) : nullptr;
     auto *hub = new (std::nothrow) net::HubLink();

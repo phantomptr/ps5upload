@@ -44,7 +44,6 @@
   "code_join": "Beitreten",
   "code_finding": "Raum wird gesucht…",
   "code_no_room": "Kein offener Raum hat diesen Raumcode. Prüfe ihn mit deinem Freund.",
-  "fail_ps4_internet": "Dieser Raum ist nur über das Internet erreichbar, und das kann PS5Upload Play auf der PS4 noch nicht. Tritt aus demselben Netzwerk wie der Host bei.",
   "fail_no_way": "Es wurde kein Weg zum Spiel deines Freundes gefunden. Versuch es nochmal oder tritt aus demselben Netzwerk wie der Host bei.",
   "why_already_asking": "Du hast schon gefragt. Warte, bis dein Freund antwortet.",
   "why_address": "PS5Upload deines Freundes konnte diese Verbindung nicht annehmen. Tritt aus demselben Netzwerk wie der Host oder über Tailscale bei.",

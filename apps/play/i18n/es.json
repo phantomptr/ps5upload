@@ -44,7 +44,6 @@
   "code_join": "Unirse",
   "code_finding": "Buscando la sala…",
   "code_no_room": "No hay ninguna sala abierta con ese código de sala. Compruébalo con tu amigo.",
-  "fail_ps4_internet": "A esta sala solo se llega por internet, y PS5Upload Play en PS4 todavía no puede hacerlo. Únete desde la misma red que el anfitrión.",
   "fail_no_way": "No se encontró ninguna forma de llegar a la partida de tu amigo. Vuelve a intentarlo o únete desde la misma red que el anfitrión.",
   "why_already_asking": "Ya has pedido unirte. Espera a que tu amigo responda.",
   "why_address": "El PS5Upload de tu amigo no pudo aceptar esta conexión. Únete desde la misma red que el anfitrión o por Tailscale.",

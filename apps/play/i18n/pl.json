@@ -44,7 +44,6 @@
   "code_join": "Dołącz",
   "code_finding": "Szukanie pokoju…",
   "code_no_room": "Żaden otwarty pokój nie ma tego kodu pokoju. Sprawdź go ze znajomym.",
-  "fail_ps4_internet": "Do tego pokoju można dołączyć tylko przez internet, a PS5Upload Play na PS4 jeszcze tego nie potrafi. Dołącz z tej samej sieci co gospodarz.",
   "fail_no_way": "Nie znaleziono drogi do gry znajomego. Spróbuj ponownie albo dołącz z tej samej sieci co gospodarz.",
   "why_already_asking": "Już poprosiłeś o dołączenie. Poczekaj na odpowiedź znajomego.",
   "why_address": "PS5Upload znajomego nie mógł przyjąć tego połączenia. Dołącz z tej samej sieci co gospodarz albo przez Tailscale.",

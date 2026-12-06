@@ -67,7 +67,6 @@ namespace play::ui
     X(code_join, "Join")                                                                                        \
     X(code_finding, "Looking for the room…")                                                                    \
     X(code_no_room, "No open room has that room code. Check it with your friend.")                                   \
-    X(fail_ps4_internet, "This room is only reachable over the internet, which PS5Upload Play on PS4 can't do yet. Join from the same network as the host.") \
     X(why_already_asking, "You already asked to join. Wait for your friend to answer.") \
     X(why_address, "Your friend's PS5Upload couldn't take this connection. Join from the same network as the host, or over Tailscale.") \
     X(fail_no_way, "Couldn't find a way to your friend's game. Try again, or join from the same network as the host.") \

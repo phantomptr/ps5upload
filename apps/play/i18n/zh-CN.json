@@ -44,7 +44,6 @@
   "code_join": "加入",
   "code_finding": "正在查找房间…",
   "code_no_room": "没有使用该房间代码的开放房间。请和好友核对。",
-  "fail_ps4_internet": "这个房间只能通过互联网进入，而 PS4 版 PS5Upload Play 暂时还做不到。请从与房主相同的网络加入。",
   "fail_no_way": "找不到通往好友游戏的路径。请重试，或从与房主相同的网络加入。",
   "why_already_asking": "你已经请求加入了。请等待好友回复。",
   "why_address": "好友的 PS5Upload 无法接受这个连接。请从与房主相同的网络加入，或通过 Tailscale 加入。",

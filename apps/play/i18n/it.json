@@ -44,7 +44,6 @@
   "code_join": "Entra",
   "code_finding": "Ricerca della stanza…",
   "code_no_room": "Nessuna stanza aperta ha questo codice stanza. Controllalo con il tuo amico.",
-  "fail_ps4_internet": "Questa stanza è raggiungibile solo via internet, cosa che PS5Upload Play su PS4 non sa ancora fare. Entra dalla stessa rete dell'host.",
   "fail_no_way": "Non è stato trovato un modo per raggiungere la partita del tuo amico. Riprova, o entra dalla stessa rete dell'host.",
   "why_already_asking": "Hai già chiesto di entrare. Aspetta la risposta del tuo amico.",
   "why_address": "Il PS5Upload del tuo amico non ha potuto accettare questa connessione. Entra dalla stessa rete dell'host, o tramite Tailscale.",

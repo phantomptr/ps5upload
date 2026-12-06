@@ -133,6 +133,30 @@ for s in "$bearssl"/src/*/*.c; do
 done
 rm -f "$out/libbearssl.a" && llvm-ar-18 rcs "$out/libbearssl.a" "${br_objs[@]}"
 
+# The WebRTC library (rtc/, Rust: str0m), as the PS5 build makes it (tools/build-in-container.sh):
+# x86_64-unknown-freebsd stands in for the console (OpenOrbis's libc.a is musl, but its threads,
+# clocks, errno and sockets are libkernel's, which is FreeBSD's ABI, the ABI Rust's std expects
+# here), std rebuilt with emulated TLS and immediate-abort panics, randomness from the app
+# (prtc_platform_random). Only -C target-cpu differs: the PS4's Jaguar (btver2). Emulated TLS
+# needs __emutls_get_address, which OpenOrbis does not have: src/ps4/emutls.c is the app's own.
+# The import check below (tools/ps4-preflight.py) covers the library's imports with the app's.
+rust_toolchain=${PLAY_RUST_TOOLCHAIN:-nightly-2026-11-29}
+rtc_target="$out/rtc"
+rtc_lib="$rtc_target/x86_64-unknown-freebsd/release/libps5rtc.a"
+export CARGO_HOME="$out/cargo"
+if [[ ! -d $CARGO_HOME/registry && -d $root/.deps/cargo/registry ]]; then
+    mkdir -p "$CARGO_HOME" && cp -R "$root/.deps/cargo/registry" "$CARGO_HOME/" # the PS5 build's downloads
+fi
+if (cd "$root/rtc" && RUSTUP_TOOLCHAIN="$rust_toolchain" \
+    RUSTFLAGS='-Z tls-model=emulated -Z unstable-options -C panic=immediate-abort -C target-cpu=btver2 --cfg getrandom_backend="custom"' \
+    cargo build --locked -q --release --lib --target x86_64-unknown-freebsd \
+    -Z build-std=std,panic_abort -Z panic-immediate-abort --target-dir "$rtc_target" \
+    --config 'profile.release.panic="immediate-abort"' >"$out/logs/rtc.log" 2>&1); then
+    echo "ok   rtc rtc/ (libps5rtc.a)" >>"$results"
+else
+    echo "FAIL rtc rtc/ (libps5rtc.a, see logs/rtc.log)" >>"$results"
+fi
+
 # The app: everything the PS5 build compiles except src/ps5/ (src/pad/ is shared), plus src/ps4/.
 objs=()
 for s in "$root"/src/core/*.cpp "$root"/src/net/*.cpp "$root"/src/ui/*.cpp "$root"/src/app/*.cpp "$root"/src/pad/*.cpp "$root"/src/ps4/*.cpp; do
@@ -156,14 +180,19 @@ if grep -q '^FAIL' "$results"; then
     echo "not linking: some sources failed"
     exit 1
 fi
+# The system modules the app links (each one's libX.so import stub in the toolchain's lib/).
+ps4_libs=(kernel SceNet SceSysmodule SceUserService SceSystemService SceVideoOut ScePad SceVideodec2
+          SceAudioOut SceAudioIn)
 # The sample Makefile's link line (OpenOrbis link.x, crt1.o, musl libc + libc++ and the
 # libkernel/libSce* import stubs).
 "$ld" -m elf_x86_64 -pie --script "$tc/link.x" --eh-frame-hdr --gc-sections -o "$out/play.elf" \
-    "$tc/lib/crt1.o" "${objs[@]}" "$out/libopus.a" "$out/libbearssl.a" -L"$tc/lib" \
-    -lc++ -lc++abi -lc -lkernel -lSceNet -lSceSysmodule -lSceUserService -lSceSystemService \
-    -lSceVideoOut -lScePad -lSceVideodec2 -lSceAudioOut \
+    "$tc/lib/crt1.o" "${objs[@]}" "$out/libopus.a" "$out/libbearssl.a" "$rtc_lib" -L"$tc/lib" \
+    -lc++ -lc++abi -lc "${ps4_libs[@]/#/-l}" \
     >"$out/logs/link.log" 2>&1
 rc=$?
 cat "$out/logs/link.log"
-[[ $rc == 0 ]] && ls -l "$out/play.elf"
-exit $rc
+[[ $rc == 0 ]] || exit $rc
+ls -l "$out/play.elf"
+# Every import against the system modules it links (OpenOrbis's stubs, taken from the firmware),
+# and no undefined weak symbol left at 0: a missing one stops the app at start or when called.
+python3 "$root/tools/ps4-preflight.py" "$out/play.elf" "$tc/lib" "${ps4_libs[@]}" --rust "$rtc_lib"

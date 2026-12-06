@@ -76,14 +76,9 @@ int route_candidates(const net::Answer *found, int n_found, const char *picked_n
 
 bool route_rtc(const char *room, const char *fp, bool lobby, route::Candidate &out) noexcept
 {
-    if (!kHasWebRtc || !room || std::strlen(room) != 22 || (!lobby && (!fp || !fp[0])) ||
+    if (!room || std::strlen(room) != 22 || (!lobby && (!fp || !fp[0])) ||
         (fp && std::strlen(fp) >= sizeof out.fp))
         return false;
-#ifdef PLAY_PS4
-    // No WebRTC library for the PS4 (rtc/ is a Rust staticlib built for the PS5 only): the
-    // engine's bridge is the internet way there (src/ps4/rtc_off.c stands in at link time).
-    return false;
-#endif
     out = route::Candidate{};
     out.kind = route::Kind::internet;
     out.way = route::Way::rtc;

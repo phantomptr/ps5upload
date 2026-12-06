@@ -44,7 +44,6 @@
   "code_join": "Belépés",
   "code_finding": "Szoba keresése…",
   "code_no_room": "Nincs nyitott szoba ezzel a szobakóddal. Egyeztesd a barátoddal.",
-  "fail_ps4_internet": "Ez a szoba csak interneten érhető el, ezt pedig a PS5Upload Play PS4-en még nem tudja. Csatlakozz ugyanarról a hálózatról, amelyen a házigazda van.",
   "fail_no_way": "Nem található út a barátod játékához. Próbáld újra, vagy csatlakozz ugyanarról a hálózatról, amelyen a házigazda van.",
   "why_already_asking": "Már kérted a csatlakozást. Várd meg a barátod válaszát.",
   "why_address": "A barátod PS5Uploadja nem tudta fogadni ezt a kapcsolatot. Csatlakozz ugyanarról a hálózatról, amelyen a házigazda van, vagy Tailscale-en.",
