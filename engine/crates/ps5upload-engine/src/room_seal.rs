@@ -19,6 +19,9 @@
 //!
 //! The engine opens a blob only for the challenge it sent that gid, once: a captured blob can't be
 //! replayed to another gid or for another challenge.
+//!
+//! **Room code** (13.1.10): a knock on a room found by its code (the hub's `/rooms/find`) adds
+//! `"code": "<CODE>"` to the plaintext, beside `secret` (`""` when no password is asked).
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes128Gcm, Nonce};
@@ -169,6 +172,8 @@ impl RoomKey {
         }
         Some(Sealed {
             secret: s("secret").unwrap_or_default(),
+            // At most a few characters more than a code (a typed one may have a dash).
+            code: s("code").map(|c| c.chars().take(16).collect()),
         })
     }
 }
@@ -187,6 +192,8 @@ fn knock_key(shared: &[u8], challenge: &str) -> Option<[u8; 16]> {
 pub(crate) struct Sealed {
     /// The password, or the friend pass for a Play again knock.
     pub secret: String,
+    /// The room code typed to find the room (13.1.10), as sent: None when the knock had none.
+    pub code: Option<String>,
 }
 
 /// A fresh knock challenge (16 random bytes, base64url).
@@ -198,12 +205,27 @@ pub(crate) fn challenge() -> Option<String> {
 /// for `gid` to the room key `pk` with `challenge`.
 #[cfg(test)]
 pub(crate) fn seal(pk: &str, gid: &str, challenge: &str, secret: &str) -> Option<String> {
+    seal_with_code(pk, gid, challenge, secret, None)
+}
+
+/// [`seal`] with a room code (13.1.10).
+#[cfg(test)]
+pub(crate) fn seal_with_code(
+    pk: &str,
+    gid: &str,
+    challenge: &str,
+    secret: &str,
+    code: Option<&str>,
+) -> Option<String> {
     let host = PublicKey::from_sec1_bytes(&unb64(pk)?).ok()?;
     let eph = RoomKey::generate()?;
     let epk = eph.0.public_key().to_sec1_point(false);
     let shared = p256::ecdh::diffie_hellman(eph.0.to_nonzero_scalar(), host.as_affine());
     let key = knock_key(shared.raw_secret_bytes().as_slice(), challenge)?;
-    let body = serde_json::json!({"secret": secret, "gid": gid, "challenge": challenge});
+    let mut body = serde_json::json!({"secret": secret, "gid": gid, "challenge": challenge});
+    if let Some(c) = code {
+        body["code"] = c.into();
+    }
     let nonce = random::<12>()?;
     let ct = Aes128Gcm::new_from_slice(&key)
         .ok()?
@@ -251,7 +273,8 @@ mod tests {
         assert_eq!(
             k.open(&blob, "gid1", &c),
             Some(Sealed {
-                secret: "couch42".into()
+                secret: "couch42".into(),
+                code: None,
             })
         );
         // The guest socket's knocks have no hub id.
@@ -275,6 +298,21 @@ mod tests {
         assert!(back.open(&blob, "gid1", &c).is_some());
     }
 
+    /// A knock on a room found by its code carries the code beside the password.
+    #[test]
+    fn a_code_rides_in_the_seal() {
+        let k = RoomKey::generate().unwrap();
+        let c = challenge().unwrap();
+        let blob = seal_with_code(&k.public(), "g1", &c, "", Some("K7M-2QX")).unwrap();
+        let sealed = k.open(&blob, "g1", &c).unwrap();
+        assert_eq!(sealed.secret, "");
+        assert_eq!(sealed.code.as_deref(), Some("K7M-2QX"));
+        assert_eq!(k.open(&blob, "g2", &c), None);
+        // A blob without a code says none.
+        let plain = seal(&k.public(), "g1", &c, "pw12").unwrap();
+        assert_eq!(k.open(&plain, "g1", &c).unwrap().code, None);
+    }
+
     /// Blobs made by the web page's `seal()` (client/src/lib/room/knock.ts; the page, the desktop
     /// and phone apps all use it): the engine opens them. The page once sealed another way (HKDF
     /// info with the ephemeral key, the gid as AES-GCM data, `pw`/`c` keys, no version byte), and
@@ -294,13 +332,15 @@ mod tests {
         assert_eq!(
             k.open(pw, "Gid-hub-0001", c),
             Some(Sealed {
-                secret: "couch42".into()
+                secret: "couch42".into(),
+                code: None,
             })
         );
         assert_eq!(
             k.open(pass, "Gid-hub-0001", c),
             Some(Sealed {
-                secret: "friendpass-123".into()
+                secret: "friendpass-123".into(),
+                code: None,
             })
         );
         assert_eq!(k.open(pw, "Gid-hub-0002", c), None);

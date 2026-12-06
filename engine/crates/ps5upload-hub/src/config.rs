@@ -225,6 +225,14 @@ pub struct RoomsConfig {
     pub knock_max_bytes: usize,
     /// Knocks per client per room ("5 a 10 minutes": a password retried a few times is fine).
     pub knock_client: Rule,
+    /// Misses on `/rooms/find` per client (13.1.10): 10, then one a minute (10 per 10 minutes).
+    /// A code typed wrong a few times is fine; a guesser gets nowhere (31^6 codes).
+    pub find_misses: Rule,
+    /// ... and per IPv6 /48 (all its /64s together): 30, then three a minute.
+    pub find_misses_v6_site: Rule,
+    /// ... and on the whole hub: 120, then one a second. A person types a code wrong now and
+    /// then; past this the hub is being guessed at, and everyone waits a little (429).
+    pub find_misses_all: Rule,
     /// Per-client buckets by class and when refusals escalate (`throttle.rs`).
     pub throttle: Rules,
     pub escalation: Escalation,
@@ -283,6 +291,9 @@ impl Default for RoomsConfig {
             status_max_ids: 16,
             knock_max_bytes: 2048,
             knock_client: Rule::per_min(5.0, 0.5),
+            find_misses: Rule::per_min(10.0, 1.0),
+            find_misses_v6_site: Rule::per_min(30.0, 3.0),
+            find_misses_all: Rule::per_min(120.0, 60.0),
             throttle: Rules::default(),
             escalation: Escalation::default(),
             conn_messages: Rule::new(100.0, 30.0),

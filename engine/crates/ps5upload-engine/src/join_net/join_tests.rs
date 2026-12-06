@@ -562,12 +562,14 @@ async fn an_internet_room_takes_no_hello_without_the_current_invite() {
         "nobody was put in front of the host"
     );
 
-    // The home network's own join still may ask with nothing: the host decides.
+    // The home network's own join with nothing: not in a Private room (13.1.10: "Show on this
+    // network" is for Public rooms only), and nobody is put in front of the host.
     let signal = serve().await.replace("/api/join/ws", "/api/join/signal");
     let mut near = crate::join_net::tests::connect_guest_lan(&signal, false).await;
     near.text(serde_json::json!({"hello": {"name": "Near"}}));
-    assert_eq!(near.next_with("stage").await["stage"], "asking");
-    allow_next(console, false).await;
+    let v = near.next_with("stage").await;
+    assert_eq!((&v["stage"], &v["why"]), (&"refused".into(), &"not_listed".into()), "{v}");
+    assert_eq!(host_state(console).await["pending"], serde_json::json!([]));
 
     close_party(console).await;
     *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;

@@ -133,6 +133,9 @@ pub(crate) struct CardIn {
     pub viewers_in: u8,
     /// How long the room has been open (a locked summary shows it, to the minute).
     pub open_s: u64,
+    /// The room's code (kept while it is open; None before its first invite): its fingerprint
+    /// goes on the card (`ck`, 13.1.10).
+    pub code: Option<String>,
 }
 
 pub(crate) fn card_input() -> Option<CardIn> {
@@ -148,6 +151,7 @@ pub(crate) fn card_input() -> Option<CardIn> {
             size: p.settings.max_players.clamp(1, MAX_GUESTS) + 1,
             viewers_in: p.viewers_in() as u8,
             open_s: p.room.opened_at.elapsed().as_secs(),
+            code: p.invite_code(),
         })
     })?;
     let away = c.host_away || host_device_away(&c.console);
@@ -481,6 +485,8 @@ pub(crate) fn room_view(p: &Party, now: Instant) -> serde_json::Value {
             .chain(jr::blocked_always_list().iter().map(Block::json))
             .collect::<Vec<_>>(),
         "many_wrong_passwords": jr::many_wrong_passwords(),
+        // Many wrong room codes (13.1.10): "Many wrong codes. Change it?" (New link).
+        "many_wrong_codes": jr::many_wrong_codes(),
         "open_for_s": now.saturating_duration_since(p.room.opened_at).as_secs(),
         "host_tag": jr::host_tag(),
         "lobby": crate::join_net::lobby::lobby_id(),
@@ -1750,7 +1756,7 @@ pub async fn rooms_proxy(
     if let Some(r) = guard(&peer, &headers) {
         return r;
     }
-    hub_proxy(rooms_path(uri.query())).await
+    hub_proxy(rooms_path(uri.query()), Ask::Rooms).await
 }
 
 /// `GET /api/join/rooms/status?r=<lobby ids>`: the hub's `/rooms/status` (friends' rooms open).
@@ -1762,7 +1768,7 @@ pub async fn rooms_status_proxy(
     if let Some(r) = guard(&peer, &headers) {
         return r;
     }
-    hub_proxy(q.r.as_deref().and_then(status_path)).await
+    hub_proxy(q.r.as_deref().and_then(status_path), Ask::Rooms).await
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -1783,13 +1789,52 @@ pub async fn rooms_art_proxy(
     if let Some(r) = guard(&peer, &headers) {
         return r;
     }
-    hub_proxy(q.i.as_deref().and_then(art_path)).await
+    hub_proxy(q.i.as_deref().and_then(art_path), Ask::Rooms).await
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct RoomsFindQuery {
+    /// A room code's fingerprint (`ck`, 22 base64url characters).
+    #[serde(default)]
+    k: Option<String>,
+}
+
+/// The hub path of the lookup by code for the fingerprint `k` (None: not one).
+pub(crate) fn find_path(k: &str) -> Option<String> {
+    ps5upload_hub::rooms::valid_ck(k).then(|| format!("/rooms/find?k={k}"))
+}
+
+/// `GET /api/join/rooms/find?k=<ck>` (13.1.10): the hub's `/rooms/find` (the room whose card
+/// carries this code fingerprint), its answers passed on as they are: 200, 404 `no_room`, 429
+/// `rate_limited` (with `Retry-After`; a hub before 13.1.10: its own 404). 400 `bad` for
+/// anything that is not a fingerprint. Never cached, and a 429 here holds up only lookups by
+/// code, not the list.
+pub async fn rooms_find_proxy(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<RoomsFindQuery>,
+) -> Response {
+    if let Some(r) = guard(&peer, &headers) {
+        return r;
+    }
+    hub_proxy(q.k.as_deref().and_then(find_path), Ask::Find).await
+}
+
+/// Tests: the lookup by code through this engine's proxy (status and body).
+#[cfg(test)]
+pub(crate) async fn rooms_find_proxy_for_test(k: &str) -> (u16, String) {
+    let r = hub_proxy(find_path(k), Ask::Find).await;
+    let code = r.status().as_u16();
+    let body = axum::body::to_bytes(r.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    (code, String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Tests: the art lookup through this engine's proxy (status and body).
 #[cfg(test)]
 pub(crate) async fn rooms_art_proxy_for_test(ids: &str) -> (u16, String) {
-    let r = hub_proxy(art_path(ids)).await;
+    let r = hub_proxy(art_path(ids), Ask::Rooms).await;
     let code = r.status().as_u16();
     let body = axum::body::to_bytes(r.into_body(), 64 * 1024)
         .await
@@ -1806,11 +1851,20 @@ pub async fn rooms_preview_proxy(
     if let Some(r) = guard(&peer, &headers) {
         return r;
     }
-    hub_proxy(preview_path(&id)).await
+    hub_proxy(preview_path(&id), Ask::Rooms).await
+}
+
+/// What a proxied ask is: the list and its lookups share a wait after a 429 and a short cache;
+/// a lookup by code has neither (its 429 is about wrong codes, and a room just found or gone
+/// must show at once).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Rooms,
+    Find,
 }
 
 /// One proxied ask of the hub at `path` (None: a bad ask).
-async fn hub_proxy(path: Option<String>) -> Response {
+async fn hub_proxy(path: Option<String>, ask: Ask) -> Response {
     let Some(base) = hub_http(&settings().hub_url) else {
         return bad(StatusCode::BAD_GATEWAY, "hub");
     };
@@ -1818,7 +1872,11 @@ async fn hub_proxy(path: Option<String>) -> Response {
         return bad(StatusCode::BAD_REQUEST, "bad");
     };
     let now = Instant::now();
-    if let Some(t) = *HUB_WAIT.lock().unwrap_or_else(|e| e.into_inner()) {
+    if let Some(t) = HUB_WAIT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .filter(|_| ask == Ask::Rooms)
+    {
         if t > now {
             return crate::public_limit::slow_down(t.duration_since(now).as_secs().max(1));
         }
@@ -1828,7 +1886,7 @@ async fn hub_proxy(path: Option<String>) -> Response {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .and_then(|m| m.get(&path).cloned());
-    if let Some((at, code, body)) = cached {
+    if let Some((at, code, body)) = cached.filter(|_| ask == Ask::Rooms) {
         if now.saturating_duration_since(at) < HUB_CACHE_FOR {
             return hub_answer(code, tag_list(&path, body), None);
         }
@@ -1884,6 +1942,10 @@ async fn hub_proxy(path: Option<String>) -> Response {
                     Some(format!("http {code}")),
                 );
             }
+            if code == 429 && ask == Ask::Find {
+                let wait = retry.unwrap_or(60).clamp(1, 3600);
+                return hub_answer(code, body, Some(wait));
+            }
             if code == 429 {
                 let wait = Duration::from_secs(retry.unwrap_or(10).clamp(1, 600));
                 let mut b = [0u8; 1];
@@ -1892,7 +1954,7 @@ async fn hub_proxy(path: Option<String>) -> Response {
                 *HUB_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(now + wait + jit);
                 return hub_answer(code, body, Some(wait.as_secs()));
             }
-            if code == 200 {
+            if code == 200 && ask == Ask::Rooms {
                 let mut g = HUB_CACHE.lock().unwrap_or_else(|e| e.into_inner());
                 let m = g.get_or_insert_with(HashMap::new);
                 if m.len() > 128 {

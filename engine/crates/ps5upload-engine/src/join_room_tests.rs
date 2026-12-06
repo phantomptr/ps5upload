@@ -97,7 +97,8 @@ async fn room_settings_stay_for_the_next_room() {
         (
             &"Couch chaos".into(),
             &"Alex".into(),
-            &"friends".into(),
+            // Friends is Private now (13.1.10), as an older app still sends it.
+            &"private".into(),
             &3.into(),
             &true.into(),
             &false.into(),
@@ -114,7 +115,7 @@ async fn room_settings_stay_for_the_next_room() {
     let r = &s["room"];
     assert_eq!(r["name"], "Couch chaos", "{s}");
     assert_eq!((&r["player"], &r["player_custom"]), (&"Alex".into(), &true.into()));
-    assert_eq!((&r["visibility"], &r["size"], &r["password"]), (&"friends".into(), &3.into(), &true.into()));
+    assert_eq!((&r["visibility"], &r["size"], &r["password"]), (&"private".into(), &3.into(), &true.into()));
     assert_eq!(r["approval"]["friends"], false);
     assert_eq!(s["room_saved"]["name"], "Couch chaos");
     // Locked, closed and opened again: the lock was that room's; the rest stays.
@@ -1291,6 +1292,288 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
     set_room(console, serde_json::json!({"visibility": "private"})).await;
     test_close_party(console);
     crate::join_net::lobby::changed();
+    crate::join_net::lobby::TEST_LOBBY.store(false, Ordering::Relaxed);
+    set_live(console, 0);
+    fresh_settings();
+}
+
+/// Join any room by its code (13.1.10, apps/play/docs/ROOM_CODES.md): a Private room's card
+/// carries its code's fingerprint, the hub finds the room by it, and a knock that seals the code
+/// gets in only with the right code, then the password and the host's answer as always. The
+/// `ok` carries the ways to reach the host (`lan`, `ts`), and the guest's token lets it in on
+/// the home network's socket without asking again. New link changes the fingerprint at once;
+/// the old code then finds nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_private_room_is_found_by_its_code_and_the_code_is_checked() {
+    use futures_util::{SinkExt, StreamExt};
+    let _turn = PARTY_TESTS.lock().await;
+    let mut cfg = ps5upload_hub::Config {
+        http_listen: "127.0.0.1:0".parse().unwrap(),
+        stun_listen: Vec::new(),
+        ..ps5upload_hub::Config::default()
+    };
+    cfg.rooms.pow_bits = 8;
+    // The test looks codes up over and over from one address.
+    cfg.rooms.find_misses = ps5upload_hub::throttle::Rule::new(10_000.0, 1_000.0);
+    cfg.rooms.throttle.0[ps5upload_hub::throttle::Class::Status.index()] =
+        ps5upload_hub::throttle::Rule::new(10_000.0, 1_000.0);
+    cfg.rooms.knock_client = ps5upload_hub::throttle::Rule::new(10_000.0, 1_000.0);
+    cfg.rooms.throttle.0[ps5upload_hub::throttle::Class::Knock.index()] =
+        ps5upload_hub::throttle::Rule::new(10_000.0, 1_000.0);
+    let hub = ps5upload_hub::Hub::start(cfg, std::sync::Arc::new(|_: &str| {}))
+        .await
+        .unwrap();
+    let hub_ws = format!("ws://{}/ws", hub.http_addr);
+    let hub_http = format!("http://{}", hub.http_addr);
+    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settings {
+        hub_url: hub_ws.clone(),
+        stun: Vec::new(),
+        upnp: false,
+        ..Settings::default()
+    });
+    let _ = jr::set_password(Some("couch42"));
+    jr::test_clear_blocks();
+    crate::join_net::lobby::TEST_LOBBY.store(true, Ordering::Relaxed);
+    let console = "10.77.0.47";
+    let f = Arc::new(FakeHelper::default());
+    set_helper(console, f.clone());
+    set_live(console, 1);
+    open_room(console).await;
+    assert_eq!(settings().room.visibility, jr::Visibility::Private);
+    let code = with_party(&host_key(console), |p| p.invite_code())
+        .flatten()
+        .expect("the room has a code from the start");
+    let find = |code: String| {
+        let url = format!(
+            "{hub_http}/rooms/find?k={}",
+            ps5upload_hub::rooms::code_key(&code)
+        );
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let cfg = ureq::Agent::config_builder()
+                    .http_status_as_error(false)
+                    .proxy(None)
+                    .build();
+                let mut r = ureq::Agent::new_with_config(cfg)
+                    .get(&url)
+                    .header("origin", SITE)
+                    .call()
+                    .unwrap();
+                let status = r.status().as_u16();
+                let body = r.body_mut().read_to_string().unwrap();
+                (status, serde_json::from_str::<serde_json::Value>(&body).unwrap())
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let mut found = (0, serde_json::Value::Null);
+    for _ in 0..100 {
+        found = find(code.clone()).await;
+        if found.0 == 200 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(found.0, 200, "{}", found.1);
+    let lobby = crate::join_net::lobby::lobby_id().expect("the lobby runs");
+    let pk = jr::with_secrets(|x| x.key.public()).unwrap();
+    let v = found.1;
+    assert_eq!(v["room"], serde_json::json!(lobby));
+    assert_eq!(v["listed"], false);
+    assert_eq!(v["pw"], true);
+    assert_eq!(v["pk"], serde_json::json!(pk));
+    for k in ["name", "host", "tag", "region", "lang", "ck"] {
+        assert!(v.get(k).is_none(), "{k} in {v}");
+    }
+    // Lower case finds it too (the app upper-cases; the fingerprint is of the upper case).
+    assert_eq!(find(code.to_lowercase()).await.0, 200);
+    // This engine's proxy (the desktop app asks it) passes the hub's answers on as they are.
+    let ck = ps5upload_hub::rooms::code_key(&code);
+    let (st, b) = crate::join::room_api::rooms_find_proxy_for_test(&ck).await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&b).unwrap(), v);
+    let (st, b) =
+        crate::join::room_api::rooms_find_proxy_for_test(&ps5upload_hub::rooms::code_key("NOPE22"))
+            .await;
+    assert_eq!((st, b.as_str()), (404, "{\"why\":\"no_room\"}"));
+    assert_eq!(
+        crate::join::room_api::rooms_find_proxy_for_test("not-a-ck").await.0,
+        400
+    );
+
+    // Guests knock over the hub: each knock says it has a code, the code comes sealed.
+    let mut req = tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+        hub_ws.as_str(),
+    )
+    .unwrap();
+    req.headers_mut().insert("origin", SITE.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    let send = |v: serde_json::Value| TMsg::Text(v.to_string().into());
+    ws.send(send(serde_json::json!({"v": 1, "t": "join", "room": lobby})))
+        .await
+        .unwrap();
+    let read = async |ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >| loop {
+        let m = tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .expect("the hub answers")
+            .unwrap()
+            .unwrap();
+        if let TMsg::Text(t) = m {
+            return serde_json::from_str::<serde_json::Value>(t.as_str()).unwrap();
+        }
+    };
+    let j = read(&mut ws).await;
+    assert_eq!(j["t"], "joined", "{j}");
+    let gid = j["gid"].as_str().unwrap().to_string();
+    // An old app's knock (no code) on a Private room: not listed, as before.
+    ws.send(send(serde_json::json!({"v": 1, "t": "signal", "to": "host",
+        "data": {"knock": {"via": "rooms", "name": "Jo", "proto": 2, "device": "devJo-0000000047"}}})))
+        .await
+        .unwrap();
+    let c = read(&mut ws).await;
+    assert_eq!(c["data"]["knock"], "challenge", "the room has a password: {c}");
+    let blob = crate::room_seal::seal(
+        c["data"]["pk"].as_str().unwrap(),
+        &gid,
+        c["data"]["c"].as_str().unwrap(),
+        "couch42",
+    )
+    .unwrap();
+    ws.send(send(serde_json::json!({"v": 1, "t": "signal", "to": "host",
+        "data": {"knock": "sealed", "blob": blob}})))
+        .await
+        .unwrap();
+    let no = read(&mut ws).await;
+    assert_eq!(no["data"]["knock"], "no", "{no}");
+    assert_eq!(no["data"]["why"], "not_listed", "{no}");
+    // knock with the code: (way it says, code, password) → the answer
+    let knock = async |ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+                       gid: &str,
+                       via: &str,
+                       code: Option<&str>,
+                       pw: &str| {
+        ws.send(send(serde_json::json!({"v": 1, "t": "signal", "to": "host",
+            "data": {"knock": {"via": via, "code": true, "name": "Jo", "proto": 2,
+                               "device": "devJo-0000000047"}}})))
+            .await
+            .unwrap();
+        let c = read(ws).await;
+        assert_eq!(c["data"]["knock"], "challenge", "{c}");
+        let blob = crate::room_seal::seal_with_code(
+            c["data"]["pk"].as_str().unwrap(),
+            gid,
+            c["data"]["c"].as_str().unwrap(),
+            pw,
+            code,
+        )
+        .unwrap();
+        ws.send(send(serde_json::json!({"v": 1, "t": "signal", "to": "host",
+            "data": {"knock": "sealed", "blob": blob}})))
+            .await
+            .unwrap();
+        read(ws).await
+    };
+    // A wrong code, and a code missing from the seal: `code`, with the tries left.
+    let a = knock(&mut ws, &gid, "code", Some("ZZZZZZ"), "couch42").await;
+    assert_eq!(a["data"]["knock"], "no", "{a}");
+    assert_eq!(a["data"]["why"], "code", "{a}");
+    assert_eq!(a["data"]["tries_left"], jr::PW_TRIES - 1, "{a}");
+    let a = knock(&mut ws, &gid, "rooms", None, "couch42").await;
+    assert_eq!(a["data"]["why"], "code", "{a}");
+    // The right code is not an invite: the password is still needed, missing or wrong.
+    let a = knock(&mut ws, &gid, "code", Some(&code), "").await;
+    assert_eq!(a["data"]["why"], "password", "{a}");
+    // The right code (as typed, with a dash) and a wrong password: the password counts as ever.
+    let typed = format!("{}-{}", &code[..3], &code[3..]).to_lowercase();
+    let a = knock(&mut ws, &gid, "rooms", Some(&typed), "wrong-pw").await;
+    assert_eq!(a["data"]["why"], "password", "{a}");
+    // Right code and password, whatever way the knock says (Play says "friends"): the host is
+    // asked ("Ask me": not let in by itself), and lets them in.
+    let w = knock(&mut ws, &gid, "friends", Some(&code), "couch42").await;
+    assert_eq!(w["data"]["knock"], "wait", "{w}");
+    let s = host_state(console).await;
+    assert_eq!(s["pending"][0]["password_ok"], true, "{s}");
+    allow_next(console, true).await;
+    let ok = read(&mut ws).await;
+    assert_eq!(ok["data"]["knock"], "ok", "{ok}");
+    assert!(crate::join_net::lobby::may_offer(&lobby, &gid));
+    // The ways to reach the host, when this machine has an address: each an address and the
+    // port guests use (the host's requests came to 19113).
+    for k in ["lan", "ts"] {
+        if let Some(w) = ok["data"].get(k) {
+            let a: std::net::SocketAddr = w.as_str().unwrap().parse().unwrap();
+            assert_eq!(a.port(), 19113, "{ok}");
+        }
+    }
+    // The guest connects straight to the host's home network socket with the knock's token: in
+    // at once, the same seat, nobody asked again.
+    let token = ok["data"]["token"].as_str().unwrap().to_string();
+    let url = serve().await;
+    let mut direct = guest(&url, serde_json::json!({"hello": {"resume": token}})).await;
+    let j = next(&mut direct).await;
+    assert_eq!(j["stage"], "joined", "{j}");
+    assert_eq!(host_state(console).await["pending"], serde_json::json!([]));
+    drop(direct);
+
+    // A Public room with no password: a code knock still gets its challenge (the code comes
+    // sealed), and the host decides. A guest on another connection.
+    let _ = jr::set_password(None);
+    set_room(console, serde_json::json!({"visibility": "public", "name": "Couch chaos"})).await;
+    let mut req2 =
+        tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(
+            hub_ws.as_str(),
+        )
+        .unwrap();
+    req2.headers_mut().insert("origin", SITE.parse().unwrap());
+    let (mut ws2, _) = tokio_tungstenite::connect_async(req2).await.unwrap();
+    ws2.send(send(serde_json::json!({"v": 1, "t": "join", "room": lobby})))
+        .await
+        .unwrap();
+    let j2 = read(&mut ws2).await;
+    assert_eq!(j2["t"], "joined", "{j2}");
+    let gid2 = j2["gid"].as_str().unwrap().to_string();
+    let a = knock(&mut ws2, &gid2, "code", Some("ZZZZZZ"), "").await;
+    assert_eq!((&a["data"]["knock"], &a["data"]["why"]), (&"no".into(), &"code".into()), "{a}");
+    let a = knock(&mut ws2, &gid2, "code", Some(&code), "").await;
+    assert_eq!(a["data"]["knock"], "wait", "{a}");
+    allow_next(console, false).await;
+    let no = read(&mut ws2).await;
+    assert_eq!((&no["data"]["knock"], &no["data"]["why"]), (&"no".into(), &"no".into()), "{no}");
+    drop(ws2);
+
+    // New link: the hub finds the room by the new code at once, by the old one no more.
+    let renewed = with_party(&host_key(console), |p| p.invite(true, Instant::now()))
+        .flatten()
+        .unwrap();
+    assert_ne!(renewed.code, code);
+    crate::join_net::lobby::changed();
+    let mut moved = false;
+    for _ in 0..100 {
+        if find(renewed.code.clone()).await.0 == 200 && find(code.clone()).await.0 == 404 {
+            moved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(moved, "the card's fingerprint follows New link");
+
+    // Closed: the card and its fingerprint go.
+    test_close_party(console);
+    crate::join_net::lobby::changed();
+    let mut gone = false;
+    for _ in 0..100 {
+        if find(renewed.code.clone()).await.0 == 404 {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone, "a closed room is found by no code");
     crate::join_net::lobby::TEST_LOBBY.store(false, Ordering::Relaxed);
     set_live(console, 0);
     fresh_settings();
