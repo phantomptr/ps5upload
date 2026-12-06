@@ -29451,7 +29451,7 @@
     },
     "/api/join/host_user": {
       "post": {
-        "description": "`POST /api/join/host_user {addr, user}` → `{ok, host_user: {id, name}}`: the host's own user\non that PS5 (Player 1, the one the stream plays as), chosen and confirmed by the host before\nthe room opens. Never given to a player. 409 `open` while a room is open on it (it can't\nchange then), `signed_out`; 502 `unreachable`.",
+        "description": "`POST /api/join/host_user {addr, user}` → `{ok, host_user: {id, name}}`: the host's own user\non that PS5 (Player 1, the one the stream plays as), chosen and confirmed by the host before\nthe room opens. Never given to a player. 409 `open` to change it while a room is open on it\n(choosing it the first time is fine then), `signed_out`; 502 `unreachable`.",
         "requestBody": {
           "content": {
             "application/json": {
