@@ -271,8 +271,9 @@ async fn play_cli_rooms_end_to_end() {
         port,
         "POST",
         "/api/join/room",
-        // Public: a knock from nearby is for Public rooms only (13.1.10)
-        Some(serde_json::json!({"addr": console, "visibility": "public", "password": "hunter22", "name": "Couch chaos"})),
+        // Public: a knock from nearby is for Public rooms only (13.1.10); typed chat, open voice and nobody muted on joining (Public rooms
+        // start with quick messages, push-to-talk and new players muted)
+        Some(serde_json::json!({"addr": console, "visibility": "public", "chat": "on", "voice": "open", "start_muted": false, "password": "hunter22", "name": "Couch chaos"})),
     )
     .await;
     assert_eq!(code, 200, "{v}");
