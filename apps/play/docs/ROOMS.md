@@ -10,7 +10,7 @@ departs from the designs (the Play Rooms design, 2026-11-28, and the integration
 
 - **Home** (role-aware): the best next step first — back to a game this PS5 was in (kept 5 minutes,
   `resume.txt`), a friend's room open (the hub's `/rooms/status`, at its `every_s` pace), a pushed
-  invite, a game nearby, Play again — then Join a friend's game, Host from this PS5, Settings,
+  invite, a game nearby, Play again — then Join a room, Host from this PS5, Settings,
   Thanks & Support, Close. Footer: the PS5Upload this PS5 knows and the version.
 - **Join** (the Join list, laid out as the website's Rooms page): two tabs beside the title,
   Public and Private (L2/R2; the one last on show is kept in the settings, `rooms_tab=private`;

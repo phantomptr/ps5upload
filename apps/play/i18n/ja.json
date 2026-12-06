@@ -1,7 +1,7 @@
 {
   "app_name": "PS5Upload Play",
   "tagline": "ソファーから、フレンドといっしょに遊ぼう。",
-  "home_join": "フレンドのゲームに参加",
+  "home_join": "ルームに参加",
   "home_join_sub": "ルーム一覧、このネットワークのゲーム、招待、ルームコード",
   "home_open_one": "現在 1 件の公開ルームが開いています",
   "home_open_many": "現在 %d 件の公開ルームが開いています",

@@ -1737,7 +1737,7 @@ void App::input_filter(std::uint32_t p) noexcept
 }
 
 // Back on a list from a screen opened from it: the cursor goes to the row it was on, never to row
-// 0 by default. Home: "Host from this PS5" after Host, not "Join a friend's game"; when its row
+// 0 by default. Home: "Host from this PS5" after Host, not "Join a room"; when its row
 // went (a game nearby that closed): the first of home's own rows, never a game. The Join list: as
 // from Filter.
 void App::settle_back(const stay::Kept &was) noexcept
@@ -1746,7 +1746,7 @@ void App::settle_back(const stay::Kept &was) noexcept
     {
         EasyRow easy[kEasyRows];
         const int ne = easy_rows(easy, kEasyRows);
-        const int n = ne + 5;
+        const int n = ne + kHomeN;
         const auto key_of = [&](int i, char *out, std::size_t cap) { home_key(easy, ne, i, out, cap); };
         bool found = false;
         // nothing kept (no press there yet): the top row, as before

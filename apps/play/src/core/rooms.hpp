@@ -180,7 +180,7 @@ void private_counts(const List &l, int *rooms, int *players) noexcept;
 // else its many form (one %d). Returns the length written (0: did not fit).
 std::size_t private_count_line(char *out, std::size_t cap, int rooms, int players, const char *games_one,
                                const char *games, const char *players_one, const char *players_many) noexcept;
-// Home's "N public rooms open now" under "Join a friend's game": the rooms of the Join list's first
+// Home's "N public rooms open now" under "Join a room": the rooms of the Join list's first
 // page (its default query: list_query(best, Filter{}, 0)) that this app can join. 0 for a list the
 // hub has switched off.
 int open_count(const List &l) noexcept;

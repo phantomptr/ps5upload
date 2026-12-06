@@ -4179,7 +4179,7 @@ In **Rooms** (13.0.0), in three places with the same rooms:
 - **The website's Rooms page** (`https://ps5upload.phantomptr.com/rooms/`): pick a room, then
   **Join in this browser**, **Open in PS5Upload**, or **Play on my PS5** (see "What's the easiest
   way for a friend to join?").
-- **PS5Upload Play** on a PS5: **Join a friend's game** (see "How do I join a game on my TV with
+- **PS5Upload Play** on a PS5: **Join a room** (see "How do I join a game on my TV with
   PS5Upload Play?").
 
 Each card shows the game, the players and the room's size, a lock when it needs a password, and your
@@ -4399,7 +4399,7 @@ Settings › App › Play Room; off, type the computer's address in PS5Upload Pl
 **Q: How do I join a game on my TV with PS5Upload Play?**
 Open it: the home screen puts the best next step first, one press each: **Back to …'s game**, **…'s
 room is open**, **… invites you to play**, **Join …'s game** (on this network) or **Play again
-with …**. Otherwise **Join a friend's game** lists **Your friends' rooms**, **Shared with you**,
+with …**. Otherwise **Join a room** lists **Your friends' rooms**, **Shared with you**,
 **Nearby** and **Public rooms**, then **Enter a room code** and **Type an address**. L1 / R1 change the
 sort, △ opens the filters, □ opens a room's details. Then type a name (and a password, on the
 keyboard, if the room has one), wait while the host lets you in, and play.

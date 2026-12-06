@@ -360,7 +360,7 @@ void App::home_key(const EasyRow *easy, int ne, int i, char *out, std::size_t ca
 {
     if (i >= ne)
     {
-        std::snprintf(out, cap, "own%d", i - ne);
+        std::snprintf(out, cap, "own%d", static_cast<int>(kHomeRows[i - ne]));
         return;
     }
     const EasyRow &r = easy[i];

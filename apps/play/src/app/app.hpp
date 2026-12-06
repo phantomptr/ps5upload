@@ -691,6 +691,16 @@ class App
         char key[132] = {};
     };
     static constexpr int kEasyRows = 2; // at most, above the home screen's own rows
+    // The home screen's own rows under the easy ones. The PS4 build has no Host: PS5Upload streams
+    // from a PS5 only, so a PS4 can join rooms but has none of its own to run.
+    enum class HomeRow : int { join, host, settings, thanks, exit };
+#ifdef PLAY_PS4
+    static constexpr HomeRow kHomeRows[] = {HomeRow::join, HomeRow::settings, HomeRow::thanks, HomeRow::exit};
+#else
+    static constexpr HomeRow kHomeRows[] = {HomeRow::join, HomeRow::host, HomeRow::settings, HomeRow::thanks,
+                                            HomeRow::exit};
+#endif
+    static constexpr int kHomeN = static_cast<int>(sizeof kHomeRows / sizeof kHomeRows[0]);
     void easy_init() noexcept;
     void easy_frame(std::uint64_t now) noexcept;
     int easy_rows(EasyRow *out, int cap) noexcept;

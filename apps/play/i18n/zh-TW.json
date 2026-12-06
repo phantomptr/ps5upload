@@ -1,7 +1,7 @@
 {
   "app_name": "PS5Upload Play",
   "tagline": "窩在沙發上，和好友一起玩。",
-  "home_join": "加入好友的遊戲",
+  "home_join": "加入房間",
   "home_join_sub": "房間清單、此網路中的遊戲、邀請和房間代碼",
   "home_open_one": "目前有 1 個公開房間開放中",
   "home_open_many": "目前有 %d 個公開房間開放中",

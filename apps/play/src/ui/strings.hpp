@@ -9,7 +9,7 @@ namespace play::ui
 #define PLAY_STRINGS(X)                                                                                         \
     X(app_name, "PS5Upload Play")                                                                               \
     X(tagline, "Play together with friends, from the couch.")                                                   \
-    X(home_join, "Join a friend's game")                                                                        \
+    X(home_join, "Join a room")                                                                                 \
     X(home_join_sub, "Rooms, games on this network, invites and room codes")                                         \
     X(home_open_one, "1 public room open now")                                                                  \
     X(home_open_many, "%d public rooms open now")                                                               \
