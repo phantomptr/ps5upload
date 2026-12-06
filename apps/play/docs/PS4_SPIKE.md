@@ -1,8 +1,8 @@
 # PS4 spike: PS5Upload Play as a PS4 package (not for release)
 
 Question: can PS5Upload Play be built as a PS4 app (fPKG) and run, first on a PS5 through
-backward compatibility, later on a PS4? This page is the spike's record. Branch `spike-play-ps4`
-only.
+backward compatibility, later on a PS4? This page is the spike's record (branch `spike-play-ps4`, merged into `ps4-full` with WebRTC,
+room voice and the PS5 check on 2026-12-06).
 
 ## How to build
 
@@ -49,8 +49,9 @@ binary run under Rosetta; other non-x86 hosts skip it).
      `ps4-app-pkg check <pkg> --content-id ...` repeats the check and lists the files.
 - No nptitle.dat, npbind.dat or trophies: the app uses no PSN services. The writer makes the
   licence (license.dat/info), keystone and PlayGo files itself, as `pkg_build` does.
-- Output: `$PS4_OUT/IV0000-FAKE99262_00-PS5UPLOADPLAYPS4.pkg` (about 33 MB with the menu music).
-  Title id `FAKE99262`, name "PS5Upload Play (PS4 test)", APP_VER/VERSION `00.01`, category `gd`.
+- Output: `$PS4_OUT/UP9000-FAKE99262_00-PS5UPLOADPLAYPS4.pkg` (about 35.5 MB with the menu music
+  and the WebRTC library). Title id `FAKE99262`, name "PS5Upload Play PS4", APP_VER/VERSION
+  `00.01`, category `gd`. (Earlier spike packages were `IV0000-...`, "PS5Upload Play (PS4 test)".)
   The in-app version string is `ps4-test-0.1`.
 - Checked on 2026-12-05 without a console: `make ps4-spike` built the package (33,161,216
   bytes); `ps4-app-pkg check` and a separate extraction with our reader gave all 39 files, every
@@ -77,11 +78,86 @@ warnings** (with `-Wall -Wextra`), and links into one ELF:
 | BearSSL | 293 | ok |
 | qrcodegen | 1 | ok |
 | src/pad (shared with the PS5) | 1 | ok |
-| src/ps4 (new) | 6 .cpp + rtc_off.c | ok |
+| src/ps4 (new) | 8 .cpp + emutls.c | ok |
+| src/voice (shared with the PS5) | 2 | ok |
+| the WebRTC library (`rtc/`, Rust) | 1 staticlib | ok |
 
-The WebRTC library (`apps/play/rtc`, Rust) is left out: `src/ps4/rtc_off.c` answers its C calls
-with "not available", and `route_pick.cpp` never offers the WebRTC route. The engine's bridge is
-the internet way on the PS4.
+Every import of the linked ELF is checked on every build (`tools/ps4-preflight.py`, below).
+
+## WebRTC on the PS4 (2026-12-06; built, not run)
+
+The PS4 app joins rooms over the internet by itself, as the PS5 app does (docs/ROUTES.md): the
+same WebRTC library (`rtc/`, str0m 0.26), the same `src/net/rtc.cpp` and `app/guest_rtc.cpp`;
+`route_pick.cpp` offers the WebRTC way on every build (the PS4-only "only reachable over the
+internet" message and its fallbacks are gone; a WebRTC failure says what failed, as on the PS5).
+
+- Built in `tools/ps4-spike.sh compile`, in the play build image, with the PS5 build's command
+  (`tools/build-in-container.sh`): `cargo build --release --target x86_64-unknown-freebsd
+  -Z build-std=std,panic_abort -Z panic-immediate-abort`, RUSTFLAGS `-Z tls-model=emulated
+  -C panic=immediate-abort --cfg getrandom_backend="custom"`, plus `-C target-cpu=btver2` (Jaguar).
+  Into `$PS4_OUT/rtc`; `CARGO_HOME` is `$PS4_OUT/cargo` (seeded from the PS5 build's downloads).
+- Why the FreeBSD target fits: OpenOrbis's `libc.a` is musl, but its threads, clocks, errno
+  (`__errno_location` calls libkernel's `__error`) and sockets are libkernel's, i.e. FreeBSD's ABI,
+  which is what Rust's std for FreeBSD expects. The library's imports after linking, all
+  libkernel's: `__error`, `_umtx_op`, `clock_gettime` (Rust passes FreeBSD's CLOCK_MONOTONIC = 4,
+  the right id for libkernel), `pthread_getthreadid_np`, `pthread_key_create`,
+  `pthread_key_delete`, `pthread_setspecific`. Its libc calls (malloc, posix_memalign, memcpy,
+  strerror_r, log, pow, ...) come from musl's `libc.a`, linked in.
+- Two things OpenOrbis does not have, now the app's own:
+  - `__emutls_get_address` (`src/ps4/emutls.c`): emulated TLS, compiler-rt's scheme (an index per
+    variable, a per-thread array in a libkernel pthread key, freed at thread end). It uses no
+    `pthread_once` or mutex: musl's headers size those types differently from libkernel's. Tried
+    off the console with 16 threads x 100,000 updates of four thread-local variables (initial
+    value, zeroed, 100 bytes, 64-byte aligned): no mix-ups (x86 Linux, clang `-femulated-tls`).
+  - `arc4random_buf` (`src/ps4/rtc_glue.cpp`): std's hash-map keys only; from `kern.arandom` (the
+    app's `secure_random`), else the app's own mixer. The library's keys and certificates come
+    from `prtc_platform_random`, as on the PS5.
+- The import check, `tools/ps4-preflight.py` (run by `ps4-spike.sh` after linking): each import of
+  `play.elf` must be exported by one of the modules it links (OpenOrbis's stubs: libkernel,
+  libSceNet, libSceSysmodule, libSceUserService, libSceSystemService, libSceVideoOut, libScePad,
+  libSceVideodec2, libSceAudioOut, libSceAudioIn), and an undefined weak symbol fails it (it
+  would be called at address 0). 2026-12-06: 114 imports, 7 of them the WebRTC library's,
+  0 missing.
+- Size: `play.elf` went from 1.7 MB to 4.7 MB; the package from 33 MB to 35.5 MB.
+
+Untested (needs a PS4): that the app starts with the library in; emulated TLS over libkernel's
+pthread keys; `_umtx_op`; UDP to the internet from a PS4 app (STUN, ICE, DTLS through a home
+router); the AES-GCM and SCTP rate on a 1.6 GHz Jaguar next to the picture decode.
+
+## Room voice on the PS4 (2026-12-06; built, not run)
+
+`src/ps5/voice.cpp` and `mic.cpp` moved to `src/voice/` (`voice_io.cpp`, `mic.cpp`) and are
+built for both consoles unchanged: the microphone on a thread of its own through libSceAudioIn
+(the voice-chat port, 16 kHz mono, 256-sample grains, opened only while the mic is switched on
+in a room and the app is in front), Opus at 24 kb/s in 20 ms frames (12 kb/s in 40 ms when the
+engine says so), the voice-activity gate for open mic, the host's mute, the others' voices
+decoded and mixed into `src/ps4/sound.cpp`'s output with the game's sound dipped under them,
+volume and mute per person, and the speaking indicator. `sound.cpp` also checks for a headset
+every 2 s (`sceAudioOutGetPortState`, bit 0x40), as on the PS5: open mic needs one.
+
+The one difference: **no push-to-talk button.** The DualShock 4's SHARE is the PS4's and never
+reaches an app, so `platform::kTalkButton` is false on the PS4 and the Room menu's mic switch is
+the talk switch ("While my mic is on"), as on a PS5 where the host lets the game have Create.
+
+Untested (needs a PS4): `sceAudioInOpen(user, 0, 0, 256, 16000, 0)` on a PS4 (the PS5's
+parameters; public PS4 sources give the same for the voice port), with the DualShock 4's own mic
+and a headset on its jack; `sceAudioInGetSilentState`; the headset bit; the Opus encoder's CPU
+time on a Jaguar beside the decode.
+
+## The PS5 check (2026-12-06; built, not run)
+
+A PS5 installs PS4 packages and opens them in its PS4 mode. At start the PS4 app reads the CPU
+with CPUID (`src/ps4/console.cpp`, an instruction, no system call, logged as `cpu: ...`): every
+PS4 and PS4 Pro has AMD Jaguar cores, family 16h; a PS5 has Zen 2, family 17h. Anything but an
+AMD family 16h gets a screen in the console's language, "This is PS5Upload Play for PS4, and this
+console is a PS5 ...", and the app closes on ✕ or ○; nothing else starts (no network, rooms or
+sound). The family arithmetic is tested on the host (`test_ps4`).
+
+Not known: whether a PS5's PS4 mode reports its own CPU to a PS4 app or a Jaguar. If it reports
+a Jaguar, the check lets the app run there, as before. No other signal was found to be reliable
+without a PS5 to look at: OpenOrbis's libkernel has no `sceKernelIsProspero`-style call, and
+`sceKernelGetCompiledSdkVersion` is the app's own SDK, not the console's. And it cannot help
+where the console powers off at launch (below): that happens before the app starts.
 
 ## What needed `#ifdef`s
 
@@ -94,7 +170,7 @@ Only small ones, all `PLAY_PS4` next to the existing `PLAY_PS5`:
   PS4 build passes 4.
 - `net/tls.cpp`: random numbers from `kern.arandom`, names through `sceNetResolver*` (same as the
   PS5).
-- `app/route_pick.cpp`: no WebRTC route.
+- `app/platform.hpp`: `kTalkButton` (false: the DualShock 4 has no talk button for an app).
 - Compiler flags: `-D_DEFAULT_SOURCE` (musl hides `usleep`/`nanosleep`/clock ids under
   `-std=c++20` otherwise); no `-mavx2 -mfma`.
 
@@ -139,7 +215,7 @@ Only small ones, all `PLAY_PS4` next to the existing `PLAY_PS5`:
   laid out byte by byte as the PS4's ScePadData through to the engine's pad frame.
 - `platform.cpp`: `sceUserServiceInitialize` / `GetInitialUser` / `GetUserName`, the system
   language, files under `/data/ps5upload-play`, assets from `/app0/assets`, and `main`.
-- Stubs (log once, do nothing): microphone and room voice, power tick.
+- Room voice: `src/voice/` (shared with the PS5), below. No-op: the power tick.
 
 ### Video and sound: written, built, not run (2026-12-05)
 
@@ -160,8 +236,6 @@ assumed, to check first on a real PS4 (each is logged):
 - Speed: the conversion is 4 threads of SSE4.1 rows on a 1.6 GHz Jaguar, plus the hardware
   decode. The log's `stats:` line every 10 s gives decode and convert times; 1080p60 may not
   keep up, 720p (the likely PS4 stream) has the better chance.
-- The microphone and room voice are for later (`sceAudioIn` + libopus encode, as
-  `src/ps5/mic.cpp` / `voice.cpp`).
 
 ### The controller: written, built, not run (2026-12-05)
 
@@ -257,7 +331,7 @@ route: it does not cause this.
   The PS4 guest cannot be tested on a PS5 until kstuff supports PS4 fake packages on 13.60;
   testing on a real PS4 is the other way forward.
 - Video and sound: written (above), not run anywhere yet.
-- Room voice: `sceAudioIn` + libopus encode not ported (libopus builds already).
+- Room voice and WebRTC: written and built (above), not run anywhere yet.
 - Speed: a real PS4 (1.6 GHz Jaguar) will be slower than the PS5 in PS4 mode; any decode-time
   number measured on a PS5 says little about a PS4.
 
@@ -272,7 +346,8 @@ route: it does not cause this.
    on a real PS4, check the assumptions listed above from the log, then speed (the GPU, if 4
    threads of SSE4.1 rows are still too slow): 1-3 days with the console.
 4. sceAudioOut sound and game audio: written (2026-12-05); check on a PS4: 0.5 day.
-5. Mic / room voice: 1-2 days.
+5. Mic / room voice: written (2026-12-06, the PS5's code); check on a PS4: 0.5 day.
+5b. WebRTC across the internet: written (2026-12-06); check against a room on the internet: 0.5-1 day.
 6. A real PS4 for testing (BC on the PS5 is not the same hardware, firmware or loader).
 
 Refined estimate for a usable PS4 guest (home, join, picture, sound, pad; no voice): about

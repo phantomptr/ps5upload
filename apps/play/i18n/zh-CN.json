@@ -45,6 +45,7 @@
   "code_finding": "正在查找房间…",
   "code_no_room": "没有使用该房间代码的开放房间。请和好友核对。",
   "fail_no_way": "找不到通往好友游戏的路径。请重试，或从与房主相同的网络加入。",
+  "ps4_on_ps5": "这是 PS4 版的 PS5Upload Play，而这台主机是 PS5。请关闭它，改用 PS5 版的 PS5Upload Play。",
   "why_already_asking": "你已经请求加入了。请等待好友回复。",
   "why_address": "好友的 PS5Upload 无法接受这个连接。请从与房主相同的网络加入，或通过 Tailscale 加入。",
   "addr_title": "输入电脑的地址",

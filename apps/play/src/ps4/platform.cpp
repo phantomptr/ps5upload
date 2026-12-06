@@ -3,8 +3,8 @@
 // H.264), sound (sound.cpp, sceAudioOut: the game's Opus, menu music, button sounds), the
 // controller (src/pad/padio.cpp, shared with the PS5: the menus, the pad to the host while joined,
 // the host's rumble and light bar, the other signed-in users' controllers on seats of their own),
-// the signed-in user and the system language. Stubbed (each logs once and does nothing): the
-// microphone and room voice.
+// the signed-in user and the system language, room voice (src/voice/voice_io.cpp, shared with the
+// PS5: the microphone through libSceAudioIn, the others' voices mixed into sound.cpp's output).
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../app/app.hpp"
 #include "../app/log.hpp"
@@ -13,6 +13,10 @@
 #include "../net/net.hpp"
 #include "../pad/padio.hpp"
 #include "../ui/canvas.hpp"
+#include "../ui/i18n.hpp"
+#include "../ui/strings.hpp"
+#include "../voice/voice_io.hpp"
+#include "console.hpp"
 #include "sys4.hpp"
 
 #include <cerrno>
@@ -28,15 +32,6 @@ namespace
 {
 constexpr const char *kDir = "/data/ps5upload-play";
 constexpr std::size_t kMsgCap = 4u << 20; // the PS4 has 5 GiB for apps; the PS5's 8 MiB halved
-
-// Logs the first call of each stubbed part only.
-#define STUB_ONCE(what)                                                                                      \
-    do                                                                                                       \
-    {                                                                                                        \
-        static bool said;                                                                                    \
-        if (!said)                                                                                           \
-            said = true, log("ps4 stub: %s", what);                                                          \
-    } while (0)
 
 // The game's picture and sound, as the PS5's main.cpp Sinks.
 class Sinks final : public GuestSinks
@@ -63,6 +58,10 @@ class Sinks final : public GuestSinks
     void rumble(std::uint8_t l, std::uint8_t r) override { padio::rumble(l, r); }
     void light(std::uint8_t r, std::uint8_t g, std::uint8_t b) override { padio::light(r, g, b); }
     bool wants_keyframe() override { return ps4::video::wants_keyframe(); }
+    void voice(std::uint8_t speaker, std::uint16_t seq, const std::uint8_t *d, std::size_t n) override
+    {
+        voice_io::packet(speaker, seq, d, n);
+    }
     void stats(char *out, std::size_t cap) override
     {
         const auto v = ps4::video::stats();
@@ -144,18 +143,22 @@ std::uint8_t *load_asset(const char *path, std::size_t *len) noexcept
 namespace play::platform
 {
 Input input() noexcept { return padio::input(); }
-void stream_pad(Guest *guest) noexcept { padio::stream_to(guest); }
+void stream_pad(Guest *guest) noexcept
+{
+    padio::stream_to(guest);
+    voice_io::set_guest(guest);
+}
 Chords chords() noexcept { return padio::chords(); }
 Chords chords_peek() noexcept { return padio::chords_peek(); }
 void pad_to_menu(bool on) noexcept { padio::to_menu(on); }
 // The DualShock 4's SHARE button is the system's (assumed never reported to an app, so there is no
-// Create bit to talk with); room voice is not on the PS4 yet either.
+// Create bit to talk with): platform::kTalkButton is false here and the app never asks for it.
 void ptt_on_create(bool on) noexcept { padio::ptt_on_create(on); }
-void voice_allow(const voice::Allow &) noexcept { STUB_ONCE("room voice"); }
-MicState mic_state() noexcept { return {}; }
-void voice_volume(int, int, bool) noexcept {}
-void voice_duck(int) noexcept {}
-std::uint32_t voice_speaking() noexcept { return 0; }
+void voice_allow(const voice::Allow &a) noexcept { voice_io::allow(a); }
+MicState mic_state() noexcept { return voice_io::state(); }
+void voice_volume(int speaker, int percent, bool muted) noexcept { voice_io::volume(speaker, percent, muted); }
+void voice_duck(int level) noexcept { voice_io::duck(level); }
+std::uint32_t voice_speaking() noexcept { return voice_io::speaking(); }
 int local_pads(LocalPad *out) noexcept
 {
     padio::Extra e[padio::kExtra];
@@ -259,6 +262,44 @@ MediaStats media_stats() noexcept
 }
 } // namespace play::platform
 
+namespace
+{
+// The PS4 app on a PS5 (console.hpp): it says so, in the console's language, and closes on ✕ or ○.
+// Nothing else starts (no network, no rooms, no sound).
+[[noreturn]] void refuse_on_ps5(std::uint32_t *px, const ui::Image &bg, const ui::Image &logo) noexcept
+{
+    const int lang = ui::i18n::from_system_id(platform::system_language());
+    if (lang > 0)
+    {
+        char path[48];
+        std::snprintf(path, sizeof path, "i18n/%s.bin", ui::i18n::code(lang));
+        std::size_t len = 0;
+        const std::uint8_t *d = platform::asset(path, &len);
+        if (!d || !ui::i18n::load(d, len) || ui::i18n::strings() != static_cast<std::uint32_t>(ui::S::count_))
+            ui::i18n::use_english();
+    }
+    for (;;)
+    {
+        ui::Canvas c(px);
+        if (bg.w)
+            c.copy_from(bg);
+        else
+            c.clear(ui::color::bg);
+        if (logo.w)
+            c.image(logo, 1480, 330); // where the app's other screens have it
+        const int y = 420 + c.text_wrap(ui::Font::title, 160, 420, 1200, ui::tr(ui::S::ps4_on_ps5), ui::color::text);
+        int x = 160;
+        x += c.button(ui::Canvas::Glyph::cross, x, y + 60, 44) + 12;
+        c.text(ui::Font::small, x, y + 82 - ui::font_height(ui::Font::small) / 2, ui::tr(ui::S::hint_close),
+               ui::color::muted);
+        platform::present(px);
+        if (platform::input().pressed & (proto::pad::kCross | proto::pad::kCircle))
+            platform::exit_app();
+        sceKernelUsleep(16000);
+    }
+}
+} // namespace
+
 int main()
 {
     mkdir(kDir, 0777);
@@ -293,6 +334,19 @@ int main()
     if (!ps4::display::open())
         log("display: did not open; nothing will show");
     padio::open(user_id, padio::Options{}); // no scePadSetVibrationMode on the PS4
+    // A PS4 package on a PS5 (its PS4 mode): say so and stop here.
+    {
+        const auto cpu = ps4::console::read();
+        log("cpu: %s, %s, signature %#x (family %xh, model %02xh)", cpu.brand[0] ? cpu.brand : "(no brand string)",
+            cpu.amd ? "AMD" : "not AMD", cpu.eax, ps4::console::family_of(cpu.eax), ps4::console::model_of(cpu.eax));
+        if (!ps4::console::is_ps4_cpu(cpu.amd, cpu.eax))
+        {
+            log("console: not a PS4's CPU (Jaguar, family 16h): this is a PS5 or something else; not starting");
+            sceSystemServiceHideSplashScreen();
+            refuse_on_ps5(ui_px, bg, logo);
+        }
+    }
+    voice_io::init(user_id);                 // the mic opens only when switched on in a room
     std::size_t music_len = 0;
     std::uint8_t *music = load_asset("/app0/assets/music.pcm", &music_len);
     ps4::sound::init(music, music_len);

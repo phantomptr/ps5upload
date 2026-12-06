@@ -159,7 +159,7 @@ fi
 
 # The app: everything the PS5 build compiles except src/ps5/ (src/pad/ is shared), plus src/ps4/.
 objs=()
-for s in "$root"/src/core/*.cpp "$root"/src/net/*.cpp "$root"/src/ui/*.cpp "$root"/src/app/*.cpp "$root"/src/pad/*.cpp "$root"/src/ps4/*.cpp; do
+for s in "$root"/src/core/*.cpp "$root"/src/net/*.cpp "$root"/src/ui/*.cpp "$root"/src/app/*.cpp "$root"/src/pad/*.cpp "$root"/src/voice/*.cpp "$root"/src/ps4/*.cpp; do
     kind=$(basename "$(dirname "$s")")
     o="$out/obj/${kind}_$(basename "${s%.cpp}").o"
     compile "$kind" "$s" "$o" "$cxx" "${target[@]}" "${cxx_inc[@]}" -std=c++20 "${common[@]}" \

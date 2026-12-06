@@ -46,6 +46,7 @@ extern "C"
     int sceAudioOutOpen(std::int32_t user, std::int32_t type, std::int32_t index, std::uint32_t len,
                         std::uint32_t freq, std::uint32_t param);
     int sceAudioOutOutput(std::int32_t handle, const void *buffer);
+    int sceAudioOutGetPortState(std::int32_t handle, void *state);
 }
 
 namespace play::ps4

@@ -45,6 +45,7 @@
   "code_finding": "Raum wird gesucht…",
   "code_no_room": "Kein offener Raum hat diesen Raumcode. Prüfe ihn mit deinem Freund.",
   "fail_no_way": "Es wurde kein Weg zum Spiel deines Freundes gefunden. Versuch es nochmal oder tritt aus demselben Netzwerk wie der Host bei.",
+  "ps4_on_ps5": "Das ist PS5Upload Play für die PS4, und diese Konsole ist eine PS5. Schließe es und nutze stattdessen PS5Upload Play für die PS5.",
   "why_already_asking": "Du hast schon gefragt. Warte, bis dein Freund antwortet.",
   "why_address": "PS5Upload deines Freundes konnte diese Verbindung nicht annehmen. Tritt aus demselben Netzwerk wie der Host oder über Tailscale bei.",
   "addr_title": "Gib die Adresse des Computers ein",

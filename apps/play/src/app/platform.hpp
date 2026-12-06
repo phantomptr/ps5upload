@@ -36,6 +36,14 @@ Chords chords_peek() noexcept;
 void pad_to_menu(bool on) noexcept;
 // Create is push-to-talk and never reaches the game (the Play Rooms design's 7A.3).
 void ptt_on_create(bool on) noexcept;
+// The controller has a button to hold for push-to-talk. The DualShock 4's SHARE is the PS4
+// system's and never reaches an app, so on the PS4 the Room menu's mic switch is the talk switch
+// (on = talking, "While my mic is on"), as on a PS5 where the host lets the game have Create.
+#ifdef PLAY_PS4
+constexpr bool kTalkButton = false;
+#else
+constexpr bool kTalkButton = true;
+#endif
 
 // ---- many controllers on one console (integration design (d); src/pad/padio.cpp) ------------
 struct LocalPad
@@ -57,7 +65,7 @@ bool pad_leave(int user) noexcept;
 GuestSinks &seat_sinks(int place, int user) noexcept;
 std::uint8_t *seat_buffer(int place, std::size_t *cap) noexcept;
 
-// ---- room voice (docs/ROOMS.md; src/ps5/voice.cpp) --------------------------------------------
+// ---- room voice (docs/ROOMS.md; src/voice/voice_io.cpp) --------------------------------------------
 // What may be sent (the app fills in the room's parts each frame; the capture thread adds the
 // console's silent state, the app in front and Create held).
 void voice_allow(const voice::Allow &a) noexcept;

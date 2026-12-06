@@ -45,6 +45,7 @@
   "code_finding": "Recherche du salon…",
   "code_no_room": "Aucun salon ouvert n'a ce code de salle. Vérifiez-le avec votre ami.",
   "fail_no_way": "Aucun moyen de joindre la partie de votre ami. Réessayez, ou rejoignez-la depuis le même réseau que l'hôte.",
+  "ps4_on_ps5": "Ceci est PS5Upload Play pour PS4, et cette console est une PS5. Ferme-le et utilise plutôt PS5Upload Play pour PS5.",
   "why_already_asking": "Vous avez déjà demandé à rejoindre. Attendez la réponse de votre ami.",
   "why_address": "Le PS5Upload de votre ami n'a pas pu accepter cette connexion. Rejoignez depuis le même réseau que l'hôte, ou via Tailscale.",
   "addr_title": "Saisissez l'adresse de l'ordinateur",

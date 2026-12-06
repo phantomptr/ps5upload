@@ -151,7 +151,7 @@ common=(-O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -fno-excep
         -fno-threadsafe-statics -fno-use-cxa-atexit -fno-math-errno -mavx2 -mfma
         -DPLAY_PS5 "-DPLAY_VERSION=\"$version\"" -I"$opus_src/include" -I"$bearssl/inc" -I"$rtc_dir/include")
 objs=()
-for s in "$root"/src/core/*.cpp "$root"/src/net/*.cpp "$root"/src/ui/*.cpp "$root"/src/pad/*.cpp "$root"/src/ps5/*.cpp \
+for s in "$root"/src/core/*.cpp "$root"/src/net/*.cpp "$root"/src/ui/*.cpp "$root"/src/pad/*.cpp "$root"/src/voice/*.cpp "$root"/src/ps5/*.cpp \
          "$root"/src/app/app.cpp "$root"/src/app/guest.cpp "$root"/src/app/companion.cpp "$root"/src/app/helper.cpp "$root"/src/app/log.cpp \
          "$root"/src/app/easy.cpp "$root"/src/app/waiting_room.cpp "$root"/src/app/rooms_net.cpp \
          "$root"/src/app/guest_route.cpp "$root"/src/app/guest_rtc.cpp "$root"/src/app/route_pick.cpp "$root"/src/app/route_ui.cpp \
@@ -183,7 +183,7 @@ bash "$root/tools/make-stub.sh" "$build/stubs/libSceVideodec2.so" libSceVideodec
     sceVideodec2ReleaseComputeQueue sceVideodec2QueryDecoderMemoryInfo \
     sceVideodec2CreateDecoder sceVideodec2DeleteDecoder sceVideodec2Decode \
     sceVideodec2Flush sceVideodec2Reset sceVideodec2GetPictureInfo
-# libSceAudioIn (the microphone, src/ps5/mic.cpp): loaded for every app, but the SDK has no stub.
+# libSceAudioIn (the microphone, src/voice/mic.cpp): loaded for every app, but the SDK has no stub.
 bash "$root/tools/make-stub.sh" "$build/stubs/libSceAudioIn.so" libSceAudioIn.sprx \
     sceAudioInInit sceAudioInOpen sceAudioInHqOpen sceAudioInInput sceAudioInGetSilentState \
     sceAudioInClose sceAudioInGetHandleStatusInfo

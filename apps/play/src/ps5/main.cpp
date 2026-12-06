@@ -11,7 +11,7 @@
 #include "sound.hpp"
 #include "sys.hpp"
 #include "video.hpp"
-#include "voice.hpp"
+#include "../voice/voice_io.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -82,7 +82,7 @@ class Sinks final : public GuestSinks
     }
     void voice(std::uint8_t speaker, std::uint16_t seq, const std::uint8_t *d, std::size_t n) override
     {
-        ps5::voice_io::packet(speaker, seq, d, n);
+        voice_io::packet(speaker, seq, d, n);
     }
     void stats(char *out, std::size_t cap) override
     {
@@ -167,7 +167,7 @@ Input input() noexcept
 void stream_pad(Guest *guest) noexcept
 {
     padio::stream_to(guest);
-    ps5::voice_io::set_guest(guest);
+    voice_io::set_guest(guest);
 }
 Chords chords() noexcept
 {
@@ -187,23 +187,23 @@ void ptt_on_create(bool on) noexcept
 }
 void voice_allow(const voice::Allow &a) noexcept
 {
-    ps5::voice_io::allow(a);
+    voice_io::allow(a);
 }
 MicState mic_state() noexcept
 {
-    return ps5::voice_io::state();
+    return voice_io::state();
 }
 void voice_volume(int speaker, int percent, bool muted) noexcept
 {
-    ps5::voice_io::volume(speaker, percent, muted);
+    voice_io::volume(speaker, percent, muted);
 }
 void voice_duck(int level) noexcept
 {
-    ps5::voice_io::duck(level);
+    voice_io::duck(level);
 }
 std::uint32_t voice_speaking() noexcept
 {
-    return ps5::voice_io::speaking();
+    return voice_io::speaking();
 }
 int local_pads(LocalPad *out) noexcept
 {
@@ -373,7 +373,7 @@ int main()
     padio::Options pad_opts;
     pad_opts.vibration_mode = scePadSetVibrationMode; // the DualSense's two classic motors
     padio::open(user_id, pad_opts);
-    ps5::voice_io::init(user_id); // the mic opens only when switched on in a room
+    voice_io::init(user_id); // the mic opens only when switched on in a room
     msg_buf[0] = ps5::big_alloc(kMsgCap);
     msg_buf[1] = ps5::big_alloc(kMsgCap);
     auto *ui_px = reinterpret_cast<std::uint32_t *>(ps5::big_alloc(ui::kW * ui::kH * 4));

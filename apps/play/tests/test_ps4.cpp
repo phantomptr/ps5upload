@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/core/padmap.hpp"
 #include "../src/core/proto.hpp"
+#include "../src/ps4/console.hpp"
 #include "../src/ps4/nv12.hpp"
 
 #include <cmath>
@@ -536,8 +537,25 @@ void test_pad_frame_from_ds4()
 }
 } // namespace
 
+// The PS5 check (src/ps4/console.hpp): the family from CPUID's signature, Jaguar only.
+void test_console_cpu()
+{
+    using namespace play::ps4::console;
+    CHECK(family_of(0x00700F01) == 0x16 && model_of(0x00700F01) == 0x00); // family 16h, model 00h
+    CHECK(family_of(0x00730F01) == 0x16 && model_of(0x00730F01) == 0x30); // family 16h, model 30h
+    CHECK(family_of(0x00870F10) == 0x17 && model_of(0x00870F10) == 0x71); // Zen 2 (family 17h)
+    CHECK(family_of(0x00860F01) == 0x17);
+    CHECK(family_of(0x00A20F12) == 0x19); // Zen 3
+    CHECK(family_of(0x000906EA) == 0x6);  // not AMD's
+    CHECK(is_ps4_cpu(true, 0x00700F01) && is_ps4_cpu(true, 0x00730F01));
+    CHECK(!is_ps4_cpu(true, 0x00870F10) && !is_ps4_cpu(true, 0x00860F01) && !is_ps4_cpu(true, 0x00A20F12));
+    CHECK(!is_ps4_cpu(false, 0x00700F01)); // a family 16h that is not AMD's
+    CHECK(!is_ps4_cpu(true, 0));           // CPUID unread
+}
+
 int main()
 {
+    test_console_cpu();
     test_pixel_reference();
     test_full_size_with_pitch();
     test_720p_scaled();

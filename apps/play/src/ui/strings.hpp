@@ -70,6 +70,7 @@ namespace play::ui
     X(why_already_asking, "You already asked to join. Wait for your friend to answer.") \
     X(why_address, "Your friend's PS5Upload couldn't take this connection. Join from the same network as the host, or over Tailscale.") \
     X(fail_no_way, "Couldn't find a way to your friend's game. Try again, or join from the same network as the host.") \
+    X(ps4_on_ps5, "This is PS5Upload Play for PS4, and this console is a PS5. Close it and use PS5Upload Play for PS5 instead.") \
     X(addr_title, "Type the computer's address")                                                                \
     X(addr_help, "PS5Upload shows it on its Play Room screen. Add :port if it is not 19113.")               \
     X(addr_bad, "That doesn't look like an address. Use numbers and dots, like 192.168.1.20.")                  \

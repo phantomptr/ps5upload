@@ -1,12 +1,13 @@
-// PS5Upload Play - PS4 port (docs/PS4_SPIKE.md): sound, src/ps5/sound.cpp without the room's
-// voices (no microphone or room voice on the PS4 yet) and without the headset check. Not run on a
-// PS4 yet. On the PS5, phase 0 found: sceAudioOutOpen(main, 256 frames, 48 kHz, S16 stereo) consumes blocks at exactly real
+// PS5Upload Play - PS4 port (docs/PS4_SPIKE.md): sound, as src/ps5/sound.cpp, with the room's
+// voices (src/voice/voice_io.cpp, shared) mixed over the game and the same headset check. Not run
+// on a PS4 yet. On the PS5, phase 0 found: sceAudioOutOpen(main, 256 frames, 48 kHz, S16 stereo) consumes blocks at exactly real
 // time; the first three calls return at once (about 16 ms queued), then each blocks for its block.
 // The engine sends 10 ms Opus frames (480 samples); they are decoded into a ring and taken out
 // 256 frames at a time.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../app/log.hpp"
 #include "../core/jitter.hpp"
+#include "../voice/voice_io.hpp"
 #include "sys4.hpp"
 
 #include <opus.h>
@@ -129,6 +130,25 @@ void *thread_main(void *) noexcept
             ring.pop(block, kBlock);
         }
         pthread_mutex_unlock(&lock);
+        // the room's voices over the game (which dips a little under them)
+        if (stream)
+            voice_io::mix(block, kBlock);
+        // a headset on the controller (open mic needs one: no echo cancelling here), every 2 s
+        static unsigned blocks;
+        if (++blocks % 375 == 0)
+        {
+            struct
+            {
+                std::uint16_t output;
+                std::uint8_t channel, reserved;
+                std::int16_t volume;
+                std::uint16_t reroute;
+                std::uint64_t flag, reserved2[2];
+            } ps{};
+            // bit 0x40: headphones (the PS4's own headers name it so; not yet seen on a console)
+            if (sceAudioOutGetPortState(port, &ps) == 0)
+                voice_io::set_headset((ps.output & 0x40) != 0);
+        }
         if (!stream)
         {
             const unsigned serial = blip_serial.load();
@@ -210,6 +230,7 @@ void stream_end() noexcept
     streaming = false;
     ring.clear();
     pthread_mutex_unlock(&lock);
+    voice_io::stream_end();
 }
 
 void stream_header(const std::uint8_t *d, std::size_t n) noexcept
