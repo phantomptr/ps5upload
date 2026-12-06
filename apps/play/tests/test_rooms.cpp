@@ -945,6 +945,18 @@ void test_seal()
     char plain[512];
     CHECK(seal::open(blob, challenge, room_sk, plain, sizeof plain));
     CHECK(!std::strcmp(plain, "{\"secret\":\"hunter22\",\"gid\":\"g7\",\"challenge\":\"AAECAwQFBgcICQoLDA0ODw\"}"));
+    // a room found by its code: the code sealed with the password, or alone (docs/ROOM_CODES.md)
+    {
+        char cb[1024], cp[512];
+        CHECK(seal::seal(pk64, challenge, "g7", "hunter22", cb, sizeof cb, "K7P2Q9"));
+        CHECK(seal::open(cb, challenge, room_sk, cp, sizeof cp));
+        CHECK(!std::strcmp(cp, "{\"secret\":\"hunter22\",\"code\":\"K7P2Q9\",\"gid\":\"g7\",\"challenge\":\"AAECAwQFBgcICQoLDA0ODw\"}"));
+        CHECK(seal::seal(pk64, challenge, "g7", "", cb, sizeof cb, "K7P2Q9"));
+        CHECK(seal::open(cb, challenge, room_sk, cp, sizeof cp));
+        CHECK(!std::strcmp(cp, "{\"secret\":\"\",\"code\":\"K7P2Q9\",\"gid\":\"g7\",\"challenge\":\"AAECAwQFBgcICQoLDA0ODw\"}"));
+        CHECK(seal::seal(pk64, challenge, "g7", "pw", cb, sizeof cb, "") && seal::open(cb, challenge, room_sk, cp, sizeof cp) &&
+              !std::strstr(cp, "code"));
+    }
     // another challenge (a replay) doesn't open
     CHECK(!seal::open(blob, "BBECAwQFBgcICQoLDA0ODw", room_sk, plain, sizeof plain));
     // a changed byte doesn't open
@@ -1001,6 +1013,44 @@ void test_chat_display_safe()
 }
 
 // A join that carries a pass, a key or a token takes a discovery answer only by engine id.
+// The ways a host's "ok" names for a room found by its code (docs/ROOM_CODES.md): its home
+// network first, then Tailscale (through the helper), and only addresses that are those.
+void test_knock_ways()
+{
+    route::Candidate w[4];
+    int n = knock_ways("192.168.1.20:19113", "100.101.102.103:19113", w, 4);
+    CHECK(n == 2);
+    CHECK(w[0].kind == route::Kind::lan && w[0].way == route::Way::direct && !std::strcmp(w[0].addr, "192.168.1.20") &&
+          w[0].port == 19113);
+    CHECK(w[1].kind == route::Kind::tailscale && w[1].way == route::Way::helper &&
+          !std::strcmp(w[1].addr, "100.101.102.103") && w[1].port == 19113);
+    // lan first whatever the order they were read in; either alone
+    n = knock_ways("", "100.64.0.9:19200", w, 4);
+    CHECK(n == 1 && w[0].kind == route::Kind::tailscale && w[0].port == 19200);
+    n = knock_ways("10.0.0.5:19113", nullptr, w, 4);
+    CHECK(n == 1 && w[0].kind == route::Kind::lan);
+    // a Tailscale name (MagicDNS)
+    n = knock_ways(nullptr, "den-pc.tail1234.ts.net:19113", w, 4);
+    CHECK(n == 1 && w[0].kind == route::Kind::tailscale && !std::strcmp(w[0].addr, "den-pc.tail1234.ts.net"));
+    // not ways: a public address, a Tailscale address said as lan, no port, a public address as
+    // ts, rubbish
+    CHECK(knock_ways("8.8.8.8:19113", "8.8.4.4:19113", w, 4) == 0);
+    CHECK(knock_ways("100.101.102.103:19113", "", w, 4) == 0);
+    CHECK(knock_ways("192.168.1.20", "100.101.102.103", w, 4) == 0);
+    CHECK(knock_ways("192.168.1.20:0", "100.101.102.103:99999", w, 4) == 0);
+    CHECK(knock_ways("192.168.1.20:x", "a b:1", w, 4) == 0);
+    CHECK(knock_ways(nullptr, nullptr, w, 4) == 0);
+    // room for one: the home network's
+    n = knock_ways("192.168.1.20:19113", "100.101.102.103:19113", w, 1);
+    CHECK(n == 1 && w[0].kind == route::Kind::lan);
+    // the knock-only way (a build without WebRTC) is the same lobby, knocked on only
+    route::Candidate k;
+    CHECK(route_knock("AbCdEfGhIjKlMnOpQrStUh", k) && k.knock_only && k.lobby && k.way == route::Way::rtc &&
+          !std::strcmp(k.room, "AbCdEfGhIjKlMnOpQrStUh"));
+    CHECK(!route_knock("short", k));
+    CHECK(route_rtc("AbCdEfGhIjKlMnOpQrStUh", "", true, k) && !k.knock_only);
+}
+
 void test_route_candidates_by_id()
 {
     net::Answer found[3] = {};
@@ -2727,6 +2777,7 @@ int main()
     test_companion_never_waits();
     test_chat_display_safe();
     test_route_candidates_by_id();
+    test_knock_ways();
     test_files();
     test_worker();
     test_list_sort_filter();

@@ -26,6 +26,17 @@ int route_candidates(const net::Answer *found, int n_found, const char *picked_n
 // app/guest_rtc.cpp). Used when no direct way answers, before the bridge.
 bool route_rtc(const char *room, const char *fp, bool lobby, route::Candidate &out) noexcept;
 
+// A Play Room's lobby knocked on through the hub with no peer to peer channel of this app's own
+// (Candidate::knock_only): for a build without WebRTC (the PS4's), where the host's "ok" must name
+// a way this console reaches directly. route_rtc is used where it can be.
+bool route_knock(const char *room, route::Candidate &out) noexcept;
+
+// The ways the host's sealed "ok" names (docs/ROOM_CODES.md), best first: `lan` ("a.b.c.d:port",
+// the host's engine on its home network: only a private address) and then `ts` ("host:port",
+// Tailscale: through the helper's forward). Either may be null or "". Tried before this app's own
+// peer to peer way and the bridge. Returns how many went into out.
+int knock_ways(const char *lan, const char *ts, route::Candidate *out, int cap) noexcept;
+
 // An internet invite (room + the host engine's certificate) joined through this home's PS5Upload
 // at bridge_addr:bridge_port (engine /api/join/bridge). For the easy-join flow, which knows the
 // invite; appended after the direct ways (it is only used when none of them answers, and after

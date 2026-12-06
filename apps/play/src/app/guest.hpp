@@ -147,6 +147,9 @@ struct JoinExtras
     // The hub this app's own way across the internet signals through (Way::rtc, docs/ROUTES.md):
     // the waiting room's hub, ws:// or wss://. "" = none.
     char hub[128] = {};
+    // A room found on the hub by its code (docs/ROOM_CODES.md): the code, upper case, in the knock
+    // (`"code"`, next to the password when one is asked) for the host's engine to check. "" none.
+    char room_code[8] = {};
 };
 
 class Guest
@@ -239,6 +242,10 @@ class Guest
     // A failed join on the app's own internet way: the bridge to try next, -1 none (or the
     // failure was one the bridge would meet too).
     int route_rtc_fallback() noexcept;
+    // Let in by a knock whose "ok" named the host's home network (`lan`) or Tailscale (`ts`)
+    // address (docs/ROOM_CODES.md): the guest socket opened there instead (lan first), that way
+    // then the one in use. False: neither answered (or none was named).
+    bool knock_direct(net::WsClient &ws, const char *lan, const char *ts) noexcept;
     // The knock this app makes on a room's lobby (PROTOCOL.md "Knocks"), for the rtc way and the
     // bridge's v2 ask: its JSON object into w.
     void knock_json(json::Writer &w) noexcept;

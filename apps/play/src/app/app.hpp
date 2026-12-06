@@ -499,6 +499,18 @@ class App
     // list's choice on the card under the cursor (← Join, → Watch), kept only for that card.
     bool pending_watch_ = false, join_watch_ = false;
     bool code_watch_ = false; // the enter-code screen's "Watch only" (△)
+    // A room by its code (docs/ROOM_CODES.md). The code screen opened from the Join list has no
+    // computer picked (`code_hub_`): its Join asks the hub for the room (RoomsNet::find, `finding_`
+    // the ask's number while it is out) and knocks on it with the code; not found, the computers
+    // on this network as before (the pick screen right over the code screen joins with the code).
+    bool code_hub_ = false;
+    std::uint32_t finding_ = 0;
+    char code_room_[24] = {};     // the room the code found ...
+    char code_for_room_[8] = {};  // ... and the code: join_card seals it into the knock
+    void start_find() noexcept;
+    void found_code() noexcept;
+    // The pick screen (or the address keypad over it) was opened for a code the hub didn't know.
+    bool code_waits_for_computer() const noexcept;
     bool pick_watch_ = false;
     char pick_key_[72] = {};
     // The Join list's row (and its Watch pick) when the Filter sheet opened: the cursor goes back

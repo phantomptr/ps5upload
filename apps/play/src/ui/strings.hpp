@@ -65,6 +65,10 @@ namespace play::ui
     X(code_title, "Enter your friend's code")                                                                   \
     X(code_help, "Six letters and numbers, like KMX-4R7. Your friend sees it in PS5Upload › Play › Play Room.")    \
     X(code_join, "Join")                                                                                        \
+    X(code_finding, "Looking for the room…")                                                                    \
+    X(code_no_room, "No open room has that code. Check it with your friend.")                                   \
+    X(fail_ps4_internet, "This room is only reachable over the internet, which PS5Upload Play on PS4 can't do yet. Join from the same network as the host.") \
+    X(fail_no_way, "Couldn't find a way to your friend's game. Try again, or join from the same network as the host.") \
     X(addr_title, "Type the computer's address")                                                                \
     X(addr_help, "PS5Upload shows it on its Play Room screen. Add :port if it is not 19113.")               \
     X(addr_bad, "That doesn't look like an address. Use numbers and dots, like 192.168.1.20.")                  \

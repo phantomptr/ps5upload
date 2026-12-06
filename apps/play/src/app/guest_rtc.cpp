@@ -72,6 +72,11 @@ void Guest::knock_json(json::Writer &w) noexcept
     w.raw(",\"proto\":2,\"caps\":[").raw(proto::kRoomFeatures).raw("]");
     if (extras_.viewer)
         w.raw(",\"role\":\"viewer\"");
+    // a room found by its code (docs/ROOM_CODES.md): said here, never the code itself (the hub
+    // forwards this part as it is); the host's engine then always challenges, and the code goes
+    // sealed with the password
+    if (extras_.room_code[0])
+        w.raw(",\"code\":true");
     w.raw(",\"client\":\"ps5\",\"ver\":").str(version_).raw("}");
 }
 
@@ -88,10 +93,14 @@ int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend 
         char pk[100] = {};
         if (d.str(d.get(obj, "pk"), pk, sizeof pk) && pk[0])
             std::snprintf(room_pk_, sizeof room_pk_, "%s", pk);
+        // A room found by its code: the code sealed too, with the password when there is one
+        // ("" when the room has none: the engine asks for the code alone).
         char blob[1024];
-        if (!extras_.password[0] || !seal::seal(room_pk_, challenge_, gid, extras_.password, blob, sizeof blob))
+        const bool code = extras_.room_code[0] != 0;
+        if ((!extras_.password[0] && !code) ||
+            !seal::seal(room_pk_, challenge_, gid, extras_.password, blob, sizeof blob, extras_.room_code))
         {
-            std::snprintf(why, why_cap, "%s", extras_.password[0] ? "seal" : "password");
+            std::snprintf(why, why_cap, "%s", extras_.password[0] || code ? "seal" : "password");
             return -1;
         }
         char sm[1100];
@@ -144,7 +153,10 @@ int Guest::route_rtc_fallback() noexcept
     // The bridge meets the same room, host and password: only a way that failed on this
     // network's side (strict NAT, UDP blocked, the hub out of reach from here, an error of ours)
     // is worth the bridge.
-    static const char *const kNetwork[] = {"no_direct", "hub", "udp", "offer", "peer", "lost", "ended", "closed"};
+    // (`internet_only`: a knock-only way was let in but reaches no named way: this home's
+    // PS5Upload can still carry it across the internet)
+    static const char *const kNetwork[] = {"no_direct", "hub",   "udp",    "offer",
+                                           "peer",      "lost",  "ended",  "closed", "internet_only"};
     bool network = false;
     for (const char *w : kNetwork)
         network = network || !std::strcmp(rtc_why_, w);
@@ -178,7 +190,10 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
     char stun_names[3][80];
     const int n_stun = net::stun_servers(extras_.hub, stun_names, 3);
     const char *stun[3] = {stun_names[0], stun_names[1], stun_names[2]};
-    auto *ch = new (std::nothrow) net::RtcChannel(msg_cap_);
+    // A knock only (a build without WebRTC, Candidate::knock_only): no channel of its own; the
+    // host's "ok" must name a way this console reaches directly.
+    const bool peer = !c.knock_only;
+    auto *ch = peer ? new (std::nothrow) net::RtcChannel(msg_cap_) : nullptr;
     auto *hub = new (std::nothrow) net::HubLink();
     constexpr std::size_t kSdp = 8192;
     char *offer = static_cast<char *>(std::malloc(kSdp));
@@ -187,6 +202,7 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
     const std::uint64_t t0 = net::now_us();
     bool ok = false;
     bool answered = false, offer_sent = false, knocking = c.lobby;
+    bool direct = false; // let in, and the guest socket opened on a way the "ok" named
     int trickled = 0, n_early = 0;
     char early[kEarlyMax][160];
     char own_early[kTrickleMax][160];
@@ -195,29 +211,39 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
     char gid[40] = {};
     HubSend hs{hub};
     std::uint64_t deadline = t0 + kTryUs;
-    if (!ch || !hub || !offer || !answer || !dbuf)
+    if ((peer && !ch) || !hub || !offer || !answer || !dbuf)
     {
         fail("memory");
         goto done;
     }
-    // Each step said as it ends: when the app stops in one, the log shows which.
-    log("route: the internet from this PS5: making the peer (its key and certificate)");
-    if (!ch->start(stun, n_stun))
+    if (!peer && !knocking)
     {
-        log("route: the internet from this PS5: no UDP socket (%s)", ch->error());
-        fail("udp");
+        fail("internet_only"); // nothing to knock on, and no channel to offer
         goto done;
     }
-    log("route: the internet from this PS5: peer ready in %llu ms",
-        static_cast<unsigned long long>((net::now_us() - t0) / 1000));
-    if (!ch->offer(offer, kSdp))
+    if (peer)
     {
-        fail("offer");
-        goto done;
+        // Each step said as it ends: when the app stops in one, the log shows which.
+        log("route: the internet from this PS5: making the peer (its key and certificate)");
+        if (!ch->start(stun, n_stun))
+        {
+            log("route: the internet from this PS5: no UDP socket (%s)", ch->error());
+            fail("udp");
+            goto done;
+        }
+        log("route: the internet from this PS5: peer ready in %llu ms",
+            static_cast<unsigned long long>((net::now_us() - t0) / 1000));
+        if (!ch->offer(offer, kSdp))
+        {
+            fail("offer");
+            goto done;
+        }
+        net::sdp::first_mid(offer, mid, sizeof mid);
+        log("route: the internet from this PS5: offer made (%zu bytes); to the hub",
+            std::strlen(offer));
     }
-    net::sdp::first_mid(offer, mid, sizeof mid);
-    log("route: the internet from this PS5: offer made (%zu bytes); to the hub",
-        std::strlen(offer));
+    if (!peer)
+        log("route: a knock through the hub (no peer to peer way on this console)");
     if (!hub->open(extras_.hub, kHubOpenMs))
     {
         log("route: the internet from this PS5: the hub: %s", hub->error());
@@ -239,7 +265,7 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
             fail("stopped");
             break;
         }
-        const auto st = ch->state();
+        const auto st = peer ? ch->state() : net::RtcChannel::State::connecting;
         if (st == net::RtcChannel::State::open)
         {
             ok = true;
@@ -258,7 +284,7 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
         }
         // what STUN found: trickled (held until the offer went)
         char line[160];
-        while (ch->next_local(line, sizeof line))
+        while (peer && ch->next_local(line, sizeof line))
         {
             if (trickled + n_own_early >= kTrickleMax)
                 continue;
@@ -341,6 +367,23 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
             }
             if (r > 0)
             {
+                // Let in. The ways the host's "ok" names, best first (docs/ROOM_CODES.md): its
+                // home network's address, then Tailscale; the guest socket opens there with the
+                // token, and the hub is left.
+                char lan[64] = {}, ts[96] = {};
+                d.str(d.get(data, "lan"), lan, sizeof lan);
+                d.str(d.get(data, "ts"), ts, sizeof ts);
+                if ((lan[0] || ts[0]) && knock_direct(ws, lan, ts))
+                {
+                    direct = ok = true;
+                    break;
+                }
+                if (!peer)
+                {
+                    // nothing this console reaches directly, and no way across the internet here
+                    fail("internet_only");
+                    break;
+                }
                 // let in: the certificate the host's engine names (the link has none for a lobby)
                 char named[100] = {};
                 if (!fp[0] && d.str(d.get(data, "fp"), named, sizeof named))
@@ -408,6 +451,14 @@ done:
     std::free(offer);
     std::free(answer);
     std::free(dbuf);
+    if (direct)
+    {
+        // the guest socket is the direct one (knock_direct): no channel here
+        if (ch)
+            ch->close();
+        delete ch;
+        return true;
+    }
     if (!ok)
     {
         log("route: the internet from this PS5: failed (%s) after %llu ms", rtc_why_,

@@ -71,6 +71,11 @@ bool private_v4(const char *addr, bool *tailnet) noexcept;
 // The hub's bound room id for a secret (hub.rs room_for_secret): base64url of
 // SHA-256("ps5upload-hub room\0" + secret), 21 characters, then 'h'. out: 23 bytes.
 void room_for_secret(const char *secret, char out[23]) noexcept;
+// A room code's fingerprint for the hub (docs/ROOM_CODES.md): base64url without padding of the
+// first 16 bytes of SHA-256("ps5upload-room-code/1:" + CODE), 22 characters. The code is read as
+// people type it (lower case, spaces and dashes: proto::normalize_code); false when it is not a
+// code. The code itself never goes to the hub, only this.
+bool code_key(const char *code, char out[23]) noexcept;
 // base64url without padding of n bytes into out (terminated); returns its length.
 std::size_t b64url(const std::uint8_t *in, std::size_t n, char *out, std::size_t cap) noexcept;
 // The QR code's link: `<page>#ps5=<room>&t=<nonce>&hub=<hub host>`.

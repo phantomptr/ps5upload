@@ -373,4 +373,19 @@ bool password_ok(const char *pw) noexcept;
 
 // The friend's room lookup query: ?r=a,b,c (at most 16 ids).
 std::size_t status_query(char *out, std::size_t cap, const char *const *lobbies, int n) noexcept;
+
+// ---- a room by its code (docs/ROOM_CODES.md) --------------------------------------------------
+// GET /rooms/find?k=<the code's fingerprint, invite::code_key>. 0: not a fingerprint.
+std::size_t find_query(char *out, std::size_t cap, const char *ck) noexcept;
+enum class Find : std::uint8_t
+{
+    found,  // the room: knock on it with the code
+    none,   // no open room has the code (404 {"why":"no_room"}), or a hub from before codes (its 404)
+    slow,   // 429 {"why":"rate_limited","retry_s":N}: too many wrong codes, wait
+    failed, // no answer, a 5xx, or an answer that can't be read: the hub can't say
+};
+// The hub's answer (`status` the HTTP status, -1 none) into a card to knock on: the room id, its
+// key, the password flag, the places, the protocol, the capabilities; shown as a friend's room
+// (Group::friends: it was not picked from the public list). `retry_s`: a 429's wait (else 0).
+Find parse_find(int status, const char *text, std::size_t len, Card &c, int *retry_s) noexcept;
 } // namespace play::rooms

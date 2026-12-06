@@ -3,6 +3,7 @@
 #include "route_pick.hpp"
 
 #include "../core/proto.hpp"
+#include "../core/settings.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -80,6 +81,66 @@ bool route_rtc(const char *room, const char *fp, bool lobby, route::Candidate &o
     std::snprintf(out.room, sizeof out.room, "%s", room);
     std::snprintf(out.fp, sizeof out.fp, "%s", fp ? fp : "");
     return true;
+}
+
+bool route_knock(const char *room, route::Candidate &out) noexcept
+{
+    if (!route_rtc(room, "", true, out))
+    {
+        // (a build where route_rtc offers no WebRTC way: the same lobby, knocked on only)
+        if (!room || std::strlen(room) != 22)
+            return false;
+        out = route::Candidate{};
+        out.kind = route::Kind::internet;
+        out.way = route::Way::rtc;
+        out.lobby = true;
+        std::snprintf(out.room, sizeof out.room, "%s", room);
+    }
+    out.knock_only = true;
+    return true;
+}
+
+int knock_ways(const char *lan, const char *ts, route::Candidate *out, int cap) noexcept
+{
+    int n = 0;
+    char a[64];
+    std::uint16_t port = 0;
+    bool tailnet = false;
+    // the home network's: a private IPv4 address that is not Tailscale's, with its port
+    if (lan && *lan && n < cap && std::strchr(lan, ':') && split_address(lan, a, sizeof a, &port, 0) && port &&
+        invite::private_v4(a, &tailnet) && !tailnet)
+    {
+        route::Candidate &c = out[n++];
+        c = route::Candidate{};
+        c.kind = route::Kind::lan;
+        c.way = route::Way::direct;
+        std::snprintf(c.addr, sizeof c.addr, "%s", a);
+        c.port = port;
+    }
+    // Tailscale: a 100.64/10 address or a name (MagicDNS), through the helper's forward
+    if (ts && *ts && n < cap && std::strchr(ts, ':') && split_address(ts, a, sizeof a, &port, 0) && port)
+    {
+        // (an address that is not Tailscale's, private or public, is no Tailscale way; a name has a
+        // letter in it, so a public dotted address is not taken for one)
+        const bool v4 = invite::private_v4(a, &tailnet);
+        bool letter = false, name = !v4;
+        for (const char *p = a; name && *p; ++p)
+        {
+            const bool alpha = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z');
+            letter = letter || alpha;
+            name = alpha || (*p >= '0' && *p <= '9') || *p == '-' || *p == '.';
+        }
+        if ((v4 && tailnet) || (name && letter && std::strchr(a, '.')))
+        {
+            route::Candidate &c = out[n++];
+            c = route::Candidate{};
+            c.kind = route::Kind::tailscale;
+            c.way = route::Way::helper;
+            std::snprintf(c.addr, sizeof c.addr, "%s", a);
+            c.port = port;
+        }
+    }
+    return n;
 }
 
 bool route_bridge(const char *bridge_addr, std::uint16_t bridge_port, const char *room, const char *fp,

@@ -850,6 +850,9 @@ void App::join_card(const rooms::Card &k, const char *password, bool watch) noex
     // earlier room's password, and it would be sealed to this room's key
     std::snprintf(x.password, sizeof x.password, "%s", password ? password : "");
     std::snprintf(x.pk, sizeof x.pk, "%s", k.pk);
+    // a room found by its code: the code goes sealed in the knock (docs/ROOM_CODES.md)
+    if (code_room_[0] && k.room[0] && !std::strcmp(k.room, code_room_))
+        std::snprintf(x.room_code, sizeof x.room_code, "%s", code_for_room_);
     for_host_ = false;
     if (k.group == rooms::Group::nearby)
     {
@@ -874,7 +877,10 @@ void App::join_card(const rooms::Card &k, const char *password, bool watch) noex
     std::snprintf(x.via, sizeof x.via, "%s", k.group == rooms::Group::friends ? "friends" : "rooms");
     route::Candidate ways[2];
     int n_ways = 0;
-    if (route_rtc(k.room, "", true, ways[n_ways]))
+    // This app's own way (the knock, then peer to peer); a build without WebRTC (the PS4's)
+    // knocks only, and plays over a way the host's "ok" names that it reaches directly. Either
+    // way the "ok"'s home network and Tailscale addresses are tried first.
+    if (route_rtc(k.room, "", true, ways[n_ways]) || route_knock(k.room, ways[n_ways]))
         ++n_ways;
     if (can_bridge)
     {
@@ -886,6 +892,14 @@ void App::join_card(const rooms::Card &k, const char *password, bool watch) noex
         std::snprintf(way.addr, sizeof way.addr, "%s", own);
         way.port = own_port;
         std::snprintf(way.room, sizeof way.room, "%s", k.room);
+    }
+    if (!n_ways)
+    {
+        // no way at all from here: said plainly, never a join to an empty address
+        std::snprintf(note_, sizeof note_, "%s", tr(S::fail_no_way));
+        note_until_ = net::now_us() + 6000000;
+        platform::blip(platform::Blip::bad);
+        return;
     }
     std::snprintf(addr_, sizeof addr_, "%s", can_bridge ? own : "");
     port_ = can_bridge ? own_port : 0;
@@ -1028,9 +1042,15 @@ void App::input_rooms(std::uint32_t p) noexcept
         rooms_net_->more();
         break;
     case JoinItem::code:
+        // Straight to the code keyboard: the hub finds the room from any network, and only a code
+        // it doesn't know asks which computer (docs/ROOM_CODES.md).
         platform::blip(platform::Blip::choose);
         for_host_ = false;
-        go(Screen::pick); // which computer, then the code
+        code_[0] = 0;
+        code_watch_ = false;
+        code_hub_ = true;
+        finding_ = 0;
+        go(Screen::code);
         break;
     case JoinItem::address:
         platform::blip(platform::Blip::choose);

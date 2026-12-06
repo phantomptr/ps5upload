@@ -19,6 +19,7 @@
 
 #include "../net/seal.hpp"
 #include "helper.hpp"
+#include "route_pick.hpp"
 #include "log.hpp"
 
 #include <cstdio>
@@ -254,6 +255,41 @@ bool Guest::route_open(net::WsClient &ws, int way, int *status) noexcept
     log("route: through this home's PS5Upload: no answer in %u s", kBridgeMs / 1000);
     std::snprintf(bridge_why_, sizeof bridge_why_, "%s", "no_direct");
     ws.close();
+    return false;
+}
+
+bool Guest::knock_direct(net::WsClient &ws, const char *lan, const char *ts) noexcept
+{
+    route::Candidate ways[2];
+    const int n = knock_ways(lan, ts, ways, 2);
+    for (int k = 0; k < n && !stop_.load(); ++k)
+    {
+        char addr[64];
+        std::uint16_t port = 0;
+        int status = 0;
+        const std::uint64_t t0 = net::now_us();
+        if (!dial_addr(ways[k], addr, sizeof addr, &port) || !ws.open(addr, port, "/api/join/ws", 3000, &status))
+        {
+            log("route: let in; the host's %s way did not answer (http %d)", kind_text(static_cast<int>(ways[k].kind)),
+                status);
+            continue;
+        }
+        // that way is the one in use from now on (a reconnect goes there, with the token)
+        const std::uint64_t now = net::now_us();
+        pthread_mutex_lock(&route_lock_);
+        const int i = sel_.add(ways[k]);
+        if (i >= 0)
+        {
+            n_routes_ = sel_.size();
+            sel_.meter(i).need_kbps(kNeedKbps);
+            sel_.meter(i).rtt(now - t0, now);
+            sel_.use(i, now, "knock");
+        }
+        pthread_mutex_unlock(&route_lock_);
+        log("route: let in; straight to the host over its %s way", kind_text(static_cast<int>(ways[k].kind)));
+        route_view();
+        return true;
+    }
     return false;
 }
 

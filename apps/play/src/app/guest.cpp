@@ -524,7 +524,7 @@ bool Guest::seal_and_send(const char *pw) noexcept
         return false;
     char blob[1024];
     // The gid is the hub's on a lobby knock; on the guest socket there is none.
-    if (!seal::seal(room_pk_, challenge_, "", pw, blob, sizeof blob))
+    if (!seal::seal(room_pk_, challenge_, "", pw, blob, sizeof blob, extras_.room_code))
     {
         log("guest: the knock's secret could not be sealed");
         return false;
