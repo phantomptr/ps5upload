@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # PS5Upload Play - PS4 feasibility spike (docs/PS4_SPIKE.md): compiles the portable code
 # (core, net, ui, app) plus libopus, BearSSL and qrcodegen for the PS4 (x86_64, Jaguar = btver2)
-# with the OpenOrbis PS4 Toolchain, links an ELF with the minimal src/ps4 platform layer, and (stage
-# `pkg`) makes an fself and an fPKG with OpenOrbis's tools.
+# with the OpenOrbis PS4 Toolchain, links an ELF with the src/ps4 platform layer, and (stage `pkg`)
+# makes the fself with the toolchain's create-fself and the PS4 package with our own writer.
 #   tools/ps4-spike.sh compile   (clang-18 + lld-18; the play build image has both)
-#   tools/ps4-spike.sh pkg       (x86_64 Linux: create-fself, create-gp4, PkgTool.Core)
+#   tools/ps4-spike.sh pkg       (on the host: macOS or x86_64 Linux, cargo)
 # Needs OO_PS4_TOOLCHAIN (the unpacked release) and PS4_OUT (a scratch folder).
 # Every source is compiled even when one fails; the results go to $PS4_OUT/results.txt.
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -24,13 +24,24 @@ app_ver=00.01
 paid=0x3800000000000011
 
 if [[ $stage == pkg ]]; then
+    # Runs on the host, no container: create-fself (the toolchain's, for this OS) makes the
+    # fake-signed eboot.bin; the param.sfo and the package are ours (engine crate ps5upload-fpkg,
+    # bin ps4-app-pkg), and the package is read back file for file before it is kept.
     set -e
-    tb="$tc/bin/linux"
+    out=$(cd "$out" && pwd)
+    case "$(uname -s)-$(uname -m)" in
+    Darwin-*) fself="$tc/bin/macos/create-fself-macos" ;; # x86_64; Rosetta on Apple Silicon
+    Linux-x86_64) fself="$tc/bin/linux/create-fself" ;;
+    *) echo "no create-fself for $(uname -s)-$(uname -m) in the toolchain"; exit 2 ;;
+    esac
     pk="$out/pkg"
     assets="$root/build/assets" # from the PS5 build (make -C apps/play app): font, art, translations
     [[ -f $assets/font.bin ]] || { echo "build the PS5 app first (make -C apps/play app) for build/assets"; exit 2; }
+    [[ -f $out/play.elf ]] || { echo "no $out/play.elf: run the compile stage first (make -C apps/play ps4-spike)"; exit 2; }
     rm -rf "$pk" && mkdir -p "$pk/sce_sys/about" "$pk/sce_module" "$pk/assets/i18n"
-    "$tb/create-fself" -in="$out/play.elf" -out="$out/play.oelf" --eboot "$pk/eboot.bin" --paid "$paid"
+    # A relative input path: create-fself writes it into the output, so the bytes don't depend on
+    # where the build ran.
+    (cd "$out" && OO_PS4_TOOLCHAIN="$tc" "$fself" -in=play.elf -out=play.oelf --eboot "$pk/eboot.bin" --paid "$paid")
     # The toolchain samples' about/right.sprx and sce_module (libc.prx, libSceFios2.prx).
     cp "$tc/samples/graphics/sce_sys/about/right.sprx" "$pk/sce_sys/about/"
     cp "$tc/samples/graphics/sce_module/"*.prx "$pk/sce_module/"
@@ -38,27 +49,12 @@ if [[ $stage == pkg ]]; then
     cp "$assets/font.bin" "$assets/ui-bg.rgba" "$assets/logo.rgba" "$assets/music.pcm" "$pk/assets/"
     cp "$assets/i18n/"*.bin "$pk/assets/i18n/"
     cp "$root/../../client/src/data/supporters.json" "$pk/assets/"
-    cd "$pk"
-    sfo=sce_sys/param.sfo
-    export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-    "$tb/PkgTool.Core" sfo_new $sfo
-    "$tb/PkgTool.Core" sfo_setentry $sfo APP_TYPE --type Integer --maxsize 4 --value 1
-    "$tb/PkgTool.Core" sfo_setentry $sfo APP_VER --type Utf8 --maxsize 8 --value "$app_ver"
-    "$tb/PkgTool.Core" sfo_setentry $sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
-    "$tb/PkgTool.Core" sfo_setentry $sfo CATEGORY --type Utf8 --maxsize 4 --value 'gd'
-    "$tb/PkgTool.Core" sfo_setentry $sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$content_id"
-    "$tb/PkgTool.Core" sfo_setentry $sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-    "$tb/PkgTool.Core" sfo_setentry $sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
-    "$tb/PkgTool.Core" sfo_setentry $sfo TITLE --type Utf8 --maxsize 128 --value "$title"
-    "$tb/PkgTool.Core" sfo_setentry $sfo TITLE_ID --type Utf8 --maxsize 12 --value "$title_id"
-    "$tb/PkgTool.Core" sfo_setentry $sfo VERSION --type Utf8 --maxsize 8 --value "$app_ver"
-    files=$(find eboot.bin sce_sys sce_module assets -type f | LC_ALL=C sort | tr '\n' ' ')
-    "$tb/create-gp4" -out pkg.gp4 --content-id="$content_id" --files "$files"
-    # create-gp4 writes a fixed folder tree (assets/{audio,fonts,images,misc,videos}): add i18n.
-    sed 's|<dir targ_name="audio" />|<dir targ_name="audio" /><dir targ_name="i18n" />|' pkg.gp4 >pkg.gp4.new
-    mv pkg.gp4.new pkg.gp4
-    "$tb/PkgTool.Core" pkg_build pkg.gp4 "$out"
-    ls -l "$out"/*.pkg
+    pkg="$out/$content_id.pkg"
+    rm -f "$pkg"
+    cd "$root/../../engine"
+    tool() { cargo run -q --locked -p ps5upload-fpkg --bin ps4-app-pkg -- "$@"; }
+    tool sfo --out "$pk/sce_sys/param.sfo" --content-id "$content_id" --title "$title" --version "$app_ver"
+    tool build --in "$pk" --out "$pkg"
     exit 0
 fi
 

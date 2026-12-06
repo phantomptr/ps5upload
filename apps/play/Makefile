@@ -10,6 +10,8 @@
 #                               knocks, chat, voice, many controllers, the companion); needs cargo
 #   make -C apps/play ps4-spike OO_PS4_TOOLCHAIN=/path/PS4Toolchain [PS4_OUT=build/ps4]
 #                               the PS4 feasibility spike (docs/PS4_SPIKE.md): an ELF and an fPKG
+#   make -C apps/play ps4-pkg OO_PS4_TOOLCHAIN=... [PS4_OUT=...]
+#                               only the PS4 package from an already compiled play.elf (no Docker)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 HOST_CXX ?= clang++
@@ -54,7 +56,7 @@ PS4_CPU := -arch x86_64 -march=btver2
 endif
 PS4_CPU_TEST := $(if $(PS4_CPU),$(T)/test_ps4_btver2)
 
-.PHONY: all app release pkg test unit e2e e2e-engine shots ps4-spike clean
+.PHONY: all app release pkg test unit e2e e2e-engine shots ps4-spike ps4-pkg clean
 
 all: app
 
@@ -160,7 +162,9 @@ shots: $(T)/ui-shot
 	$(T)/ui-shot build/assets $(T)/shots $(LANG_CODE)
 
 # PS4 spike (docs/PS4_SPIKE.md): compile and link in the play build image (clang-18/lld-18), then
-# create-fself and PkgTool.Core (x86_64 Linux tools; PkgTool needs libssl1.1, so Ubuntu 20.04).
+# ps4-pkg on the host: the toolchain's create-fself for eboot.bin, our param.sfo and our PS4 package
+# writer (engine/crates/ps5upload-fpkg, bin ps4-app-pkg), read back before it is kept. No container
+# for the package. Never launch this package on a PS5 (docs/PS4_SPIKE.md: FW 13.60 powers off).
 PS4_OUT ?= build/ps4
 PS4_MOUNTS = -v "$(abspath ../..):/repo:ro" -v "$(abspath $(OO_PS4_TOOLCHAIN)):/oo:ro" -v "$(abspath $(PS4_OUT)):/out"
 ps4-spike:
@@ -169,10 +173,11 @@ ps4-spike:
 	docker image inspect ps5upload-play-build:3 >/dev/null 2>&1 || docker build -t ps5upload-play-build:3 docker
 	docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e OO_PS4_TOOLCHAIN=/oo -e PS4_OUT=/out $(PS4_MOUNTS) \
 	    -w /repo/apps/play ps5upload-play-build:3 bash tools/ps4-spike.sh compile
-	docker run --rm --platform linux/amd64 -e HOME=/tmp -e OO_PS4_TOOLCHAIN=/oo -e PS4_OUT=/out $(PS4_MOUNTS) \
-	    -w /repo/apps/play ubuntu:20.04 bash -c "apt-get update -qq >/dev/null && \
-	    apt-get install -y -qq --no-install-recommends libssl1.1 libicu66 >/dev/null && \
-	    bash tools/ps4-spike.sh pkg; rc=\$$?; chown -R $$(id -u):$$(id -g) /out; exit \$$rc"
+	$(MAKE) ps4-pkg
+
+ps4-pkg:
+	@test -n "$(OO_PS4_TOOLCHAIN)" || { echo "set OO_PS4_TOOLCHAIN to the unpacked OpenOrbis release"; exit 2; }
+	OO_PS4_TOOLCHAIN="$(abspath $(OO_PS4_TOOLCHAIN))" PS4_OUT="$(abspath $(PS4_OUT))" bash tools/ps4-spike.sh pkg
 
 clean:
 	rm -rf build dist

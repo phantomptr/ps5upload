@@ -9,8 +9,13 @@ only.
 ```
 make -C apps/play app                      # the PS5 build: makes build/assets (font, art, translations)
 make -C apps/play ps4-spike OO_PS4_TOOLCHAIN=/path/to/OpenOrbis/PS4Toolchain PS4_OUT=/scratch/ps4
+make -C apps/play ps4-pkg OO_PS4_TOOLCHAIN=... PS4_OUT=/scratch/ps4   # only the package, from play.elf
 make -C apps/play unit                     # host tests; build/host-tests/test_ps4 checks the PS4 picture conversion and the controller mapping
 ```
+
+**Never install or launch this package on the owner's PS5s.** Launching any PS4 fake package
+there (FW 13.60, kstuff-ng 1.02) powers the console off (below). Check it without a console
+(`ps4-app-pkg check`), and run it only on a real PS4.
 
 `make unit` builds `test_ps4` twice: for the host (the scalar picture rows) and as
 `test_ps4_btver2` with `-march=btver2` (the SSE4.1 rows; on an Apple Silicon Mac it is an x86_64
@@ -22,12 +27,40 @@ binary run under Rosetta; other non-x86 hosts skip it).
 - Stage `compile` runs in the play build image (clang-18, lld-18). Target
   `x86_64-pc-freebsd12-elf -march=btver2` (Jaguar has AVX and F16C, no AVX2 or FMA), with
   OpenOrbis's musl headers, libc++ and the libkernel/libSce* import stubs, and its `link.x`.
-- Stage `pkg` runs in `ubuntu:20.04` (amd64; PkgTool.Core needs libssl1.1). It uses
-  `create-fself` (paid 0x3800000000000011), `PkgTool.Core sfo_*`, `create-gp4` and `pkg_build`.
-- Output: `IV0000-FAKE99262_00-PS5UPLOADPLAYPS4.pkg` (about 33 MB with the menu music). Title id `FAKE99262`, name
-  "PS5Upload Play (PS4 test)", APP_VER/VERSION `00.01`, category `gd`. The in-app version string
-  is `ps4-test-0.1`. The PS5 app's icon0.png is reused. The samples' `sce_module` (libc.prx,
-  libSceFios2.prx) and `about/right.sprx` are included, as every OpenOrbis sample does.
+- Stage `pkg` (`make ps4-pkg`, `tools/ps4-spike.sh pkg`) runs on the host, no container (macOS,
+  or x86_64 Linux; needs cargo):
+  1. The toolchain's `create-fself` (`bin/macos/create-fself-macos`, x86_64, Rosetta on Apple
+     Silicon; `bin/linux/create-fself` on Linux) turns `play.elf` into the fake-signed
+     `eboot.bin` (paid 0x3800000000000011). It is still needed: it converts the ELF into the
+     PS4's own executable form (its dynamic tables), which our `fself.rs` does not do (that
+     wraps executables already in that form, for PS5 games). It is run on the relative path
+     `play.elf`, because it writes the input path into its output.
+  2. The folder `$PS4_OUT/pkg`: `eboot.bin`, `sce_sys/icon0.png` (the PS5 app's), the samples'
+     `sce_sys/about/right.sprx` and `sce_module/` (libc.prx, libSceFios2.prx), as every
+     OpenOrbis sample has, and `assets/`.
+  3. `sce_sys/param.sfo` by our code: `cargo run -p ps5upload-fpkg --bin ps4-app-pkg -- sfo`
+     (`ps4_app_pkg::param_sfo`): APP_TYPE 1, APP_VER/VERSION `00.01`, ATTRIBUTE 0, CATEGORY `gd`,
+     CONTENT_ID, DOWNLOAD_DATA_SIZE 0, SYSTEM_VER 0, TITLE, TITLE_ID. Byte for byte what
+     `PkgTool.Core sfo_new` + `sfo_setentry` wrote for the spike (a test checks it).
+  4. The package by our writer: `ps4-app-pkg build` (`ps4_app_pkg::build`, which uses
+     `ps4_pkg_write`, the writer Convert uses for PS4 games). It refuses an `eboot.bin` that is not
+     a PS4 SELF, writes `<content id>.pkg.partial`, reads it back with our PS4 reader and compares
+     every file's SHA-256, then renames it and checks content id, title id and CATEGORY.
+     `ps4-app-pkg check <pkg> --content-id ...` repeats the check and lists the files.
+- No nptitle.dat, npbind.dat or trophies: the app uses no PSN services. The writer makes the
+  licence (license.dat/info), keystone and PlayGo files itself, as `pkg_build` does.
+- Output: `$PS4_OUT/IV0000-FAKE99262_00-PS5UPLOADPLAYPS4.pkg` (about 33 MB with the menu music).
+  Title id `FAKE99262`, name "PS5Upload Play (PS4 test)", APP_VER/VERSION `00.01`, category `gd`.
+  The in-app version string is `ps4-test-0.1`.
+- Checked on 2026-12-05 without a console: `make ps4-spike` built the package (33,161,216
+  bytes); `ps4-app-pkg check` and a separate extraction with our reader gave all 39 files, every
+  file of the folder with the same bytes, content id `IV0000-FAKE99262_00-PS5UPLOADPLAYPS4`,
+  TITLE_ID `FAKE99262`, CATEGORY `gd`. Against the earlier package (Docker, `create-gp4` +
+  `PkgTool.Core pkg_build`): `play.elf` is the same; `eboot.bin` differs only in the input path
+  `create-fself` writes into it (`play.elf`, was `/out/play.elf`); `param.sfo` and
+  `playgo-chunk.dat` only in the build date (and `playgo-chunk.sha`, their hashes); the old one
+  also had five empty folders (`assets/audio`, `fonts`, `images`, `misc`, `videos`) that
+  `create-gp4` always adds. Not installed or launched anywhere.
 
 ## What compiled
 
