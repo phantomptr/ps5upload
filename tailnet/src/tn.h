@@ -425,6 +425,12 @@ int tn_dp_output(tn_ctx *c, const uint8_t *pkt, size_t n);
 int tn_dp_inbound_ok(tn_ctx *c, const tn_ip_info *ip);
 /* Turned away by tn_dp_inbound_ok AND answered with a RST (extra ports on; see dp.c refuses). */
 int tn_dp_refuses(tn_ctx *c, const tn_ip_info *ip);
+/* How the packet being delivered right now arrived: 0 direct, N = via DERP region N, -1 unknown
+ * (not delivering one, or no data plane). dp_mu held. */
+int32_t tn_dp_rx_path(tn_ctx *c);
+/* How packets to the peer owning `addr` go now: 0 direct, N = via DERP region N, -1 no session
+ * or no such peer. dp_mu held. */
+int32_t tn_dp_peer_path(tn_ctx *c, uint32_t addr);
 /* Tests: the tailnet filter (as from control) and our address, without a running node. */
 void tn_test_set_filter(tn_ctx *c, const tn_filter_rule *rules, uint32_t n, uint32_t self_addr4);
 int tn_dp_create(tn_ctx *c);
@@ -490,6 +496,11 @@ void tn_fwd_extra_changed(tn_ctx *c);
 /* Answer the peer's SYN in `ip` with a RST (connection refused), counted in extra_refused. */
 void tn_fwd_refuse_syn(tn_ctx *c, const uint8_t *pkt, const tn_ip_info *ip);
 uint32_t tn_fwd_extra_active(tn_ctx *c);
+/* The connection log (#1055): a new TCP connection from `ip` the filter dropped, and why. One line
+ * per connection opened, refused or closed, never payload, at most TN_CONN_LOG_PER_S a second
+ * (then one line counting the rest). dp_mu held. */
+#define TN_CONN_LOG_PER_S 8
+void tn_fwd_log_drop(tn_ctx *c, const tn_ip_info *ip, const char *why);
 /* An FTP server's reply line (with its line end) for a peer, rewritten: a "227 ...(a,b,c,d,p1,p2)"
  * gets `addr` (host order) in place of a.b.c.d. *port: the passive port a 227 or "229 ...(|||p|)"
  * line offers, else 0. Returns the length written to out (the line as it was when it is no
