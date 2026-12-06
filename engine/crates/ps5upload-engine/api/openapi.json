@@ -928,6 +928,40 @@
         ],
         "type": "object"
       },
+      "AssignBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "id": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "player": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "user": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "addr",
+          "user"
+        ],
+        "type": "object"
+      },
       "AttachedImage": {
         "properties": {
           "device": {
@@ -6889,6 +6923,26 @@
         },
         "required": [
           "host"
+        ],
+        "type": "object"
+      },
+      "HostUserBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "user": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "addr",
+          "user"
         ],
         "type": "object"
       },
@@ -16120,19 +16174,19 @@
         ],
         "type": "object"
       },
-      "SeatProfile.request": {
-        "description": "\"Guests play as\": the console profile a guest on Player `player` gets, chosen by the host for\none console (user ids are that console's). The helper seats the guest's pad in it as it is made\n(`vpad.open` with `bind_user`), so the console never asks \"Who's using this controller?\" and the\nguest cannot pick another profile. No entry for a player: the console asks (as before).",
+      "SeatProfile": {
+        "description": "The PS5 user a player plays as: given by the host to that one player (`POST\n/api/join/assign`), never chosen on the TV (picking on the TV is off for everyone: the TV\noffers the host's own user first, and picking it ends the host's stream). The helper seats the\nplayer's pad in it as it is made (`vpad.open` with `bind_user`), so the console never asks\n\"Who's using this controller?\". It belongs to the player, not to a player number: it follows\nthem when they move, comes back with them within the return window, and is free again once\nthey leave or move to watching.",
         "properties": {
           "name": {
-            "description": "The profile's name as the console showed it when the host chose it.",
+            "description": "The user's name as the console showed it when the host gave it.",
             "type": "string"
           },
           "owner": {
-            "description": "The host confirmed this profile although it is their own (the one in front): the guest can\nuse its saves and trophies. Without it the helper refuses that profile.",
+            "description": "The user was in front when it was given (and is not the host's: the host's own is never\ngiven). The helper seats the one in front only with this flag.",
             "type": "boolean"
           },
           "player": {
-            "description": "2-4.",
+            "description": "Their player number now, 2-4.",
             "minimum": 0,
             "type": "integer"
           },
@@ -16145,36 +16199,6 @@
         "required": [
           "player",
           "user"
-        ],
-        "type": "object"
-      },
-      "SeatProfile.response": {
-        "description": "\"Guests play as\": the console profile a guest on Player `player` gets, chosen by the host for\none console (user ids are that console's). The helper seats the guest's pad in it as it is made\n(`vpad.open` with `bind_user`), so the console never asks \"Who's using this controller?\" and the\nguest cannot pick another profile. No entry for a player: the console asks (as before).",
-        "properties": {
-          "name": {
-            "description": "The profile's name as the console showed it when the host chose it.",
-            "type": "string"
-          },
-          "owner": {
-            "description": "The host confirmed this profile although it is their own (the one in front): the guest can\nuse its saves and trophies. Without it the helper refuses that profile.",
-            "type": "boolean"
-          },
-          "player": {
-            "description": "2-4.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "user": {
-            "description": "The console's user id (`user.list`).",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "player",
-          "user",
-          "name",
-          "owner"
         ],
         "type": "object"
       },
@@ -16427,7 +16451,7 @@
           "guest_profiles": {
             "description": "\"Guests play as\": the profile for each guest's player on `addr` (`{player: 2-4, user,\nname, owner}`), replacing the last; empty: the TV asks every guest.",
             "items": {
-              "$ref": "#/components/schemas/SeatProfile.request"
+              "$ref": "#/components/schemas/SeatProfile"
             },
             "type": [
               "array",
@@ -28759,6 +28783,81 @@
         }
       }
     },
+    "/api/join/assign": {
+      "post": {
+        "description": "`POST /api/join/assign {addr, player | id, user}` → `{ok, player, seated}`: the host gives\nthis one player a PS5 user. Picking on the TV is off for everyone (it offers the host's own\nuser first, and picking it ends the host's stream), so a player has no controller until then.\nTheir pad is made now, seated in it (or, while the helper's companion starts, as soon as it\nruns: `seated` false). The user is theirs while they stay, also away within the return window;\nfree again once they leave or move to watching. 400 `player`, 404 `no_guest`, 409\n`not_waiting` (a viewer, or seated already: move them to watching first to change it),\n`signed_out`, `host_user`, `host_unknown`, `in_use`; 502 `unreachable`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "player": {},
+                    "seated": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{ok, player, seated}`: the host gives this one player a PS5 user",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/join/bridge": {
       "get": {
         "description": "`GET /api/join/bridge`: PS5Upload Play on a PS5 (a native app, no WebRTC) joins a friend's Play\nTogether over the internet through this engine: it sends the invite link's room and\nfingerprint, this engine joins the room on the hub as a WebRTC guest, checks the host engine's\ncertificate against the fingerprint, and then passes the guest socket's messages through\nunchanged (join_net/bridge.rs). Reached from the LAN: the PS5 is another machine. It reaches\nonly the hub in the Play Together settings and the engine that answers there, and at most two\nbridges per address run at once.",
@@ -29346,6 +29445,80 @@
         ],
         "x-ps5upload": {
           "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/host_user": {
+      "post": {
+        "description": "`POST /api/join/host_user {addr, user}` → `{ok, host_user: {id, name}}`: the host's own user\non that PS5 (Player 1, the one the stream plays as), chosen and confirmed by the host before\nthe room opens. Never given to a player. 409 `open` while a room is open on it (it can't\nchange then), `signed_out`; 502 `unreachable`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostUserBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "host_user": {
+                      "properties": {
+                        "id": {},
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{ok, host_user: {id, name}}`: the host's own user on that PS5 (Player 1, the one the stream plays as), chosen and confirmed by the host before the room opens",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
           "response_schema": "literal"
         }
       }
@@ -29940,12 +30113,16 @@
                 "schema": {
                   "properties": {
                     "companion": {},
-                    "seats": {
-                      "items": {
-                        "$ref": "#/components/schemas/SeatProfile.response"
+                    "host_user": {
+                      "properties": {
+                        "id": {},
+                        "name": {
+                          "type": "string"
+                        }
                       },
-                      "type": "array"
+                      "type": "object"
                     },
+                    "seats": {},
                     "users": {
                       "$ref": "#/components/schemas/Users"
                     }
@@ -30721,10 +30898,6 @@
           "403": {
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "description": "Conflict"
           },
           "default": {
             "$ref": "#/components/responses/Error",

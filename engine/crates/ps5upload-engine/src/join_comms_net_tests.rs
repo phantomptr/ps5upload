@@ -228,6 +228,7 @@ async fn four_talkers_leave_the_pads_latency_alone_and_fit_the_budget() {
     let _turn = PARTY_TESTS.lock().await;
     *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settings::default());
     let console = "10.77.0.61";
+    crate::join::set_test_auto_users("10.77.0.61", true);
     let timed = Arc::new(TimedHelper {
         inner: Arc::new(FakeHelper::default()),
         seen: Mutex::new(Vec::new()),
