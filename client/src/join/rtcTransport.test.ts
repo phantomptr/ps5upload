@@ -825,8 +825,9 @@ describe("Play Rooms knocks over the hub", () => {
     };
     const plan = knockPlan({ via: "rooms", name: "Jo", device: "D", client: "web", ver: "13.1.10", password: "hunter22", pass: null, pk: null, code: "K7P2Q9" });
     const hub = await run(plan);
-    // The first knock: the code kind, the code with it; the password never in the clear.
-    expect(hub.sent[1]).toMatchObject({ t: "signal", to: "host", data: { knock: { via: "code", code: "K7P2Q9", name: "Jo" } } });
+    // The first knock: the code kind with a flag; neither the code nor the password in the clear.
+    expect(hub.sent[1]).toMatchObject({ t: "signal", to: "host", data: { knock: { via: "code", code: true, name: "Jo" } } });
+    expect(JSON.stringify(hub.sent)).not.toContain("K7P2Q9");
     expect(JSON.stringify(hub.sent)).not.toContain("hunter22");
     hub.say({ t: "signal", from: "host", data: { knock: "challenge", c: "AAAAAAAAAAAAAAAAAAAAAA", pk } });
     for (let i = 0; i < 50 && !hub.sent.some((m) => (m.data as { knock?: unknown } | undefined)?.knock === "sealed"); i++) {

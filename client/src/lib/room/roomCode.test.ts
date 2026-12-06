@@ -106,14 +106,17 @@ describe("room codes", () => {
     expect(once.length).toBe(1);
   });
 
-  it("knocks as a code knock with the code, and seals it again with the password", async () => {
+  it("knocks as a code knock with a flag in the clear, the code only sealed with the password", async () => {
     const plan = knockPlan({ via: "rooms", name: "Sam", device: "d1", client: "app", ver: "13.1.10", password: null, pass: null, pk: PK, code: "K7P2Q9" });
     const hello = plan.hello.knock as Record<string, unknown>;
-    expect(hello).toMatchObject({ via: "code", code: "K7P2Q9", name: "Sam" });
+    expect(hello).toMatchObject({ via: "code", code: true, name: "Sam" });
+    // Never the code itself in the clear knock (the hub forwards it as is).
+    expect(JSON.stringify(plan.hello)).not.toContain("K7P2Q9");
     expect(plan.secret).toEqual({ code: "K7P2Q9" });
     // A friend pass does not turn a code knock into Play again.
     const withPass = knockPlan({ via: "friends", name: "Sam", device: "d1", client: "app", ver: "13.1.10", password: null, pass: "p-1", pk: PK, code: "K7P2Q9" });
-    expect(withPass.hello.knock).toMatchObject({ via: "code", code: "K7P2Q9" });
+    expect(withPass.hello.knock).toMatchObject({ via: "code", code: true });
+    expect(JSON.stringify(withPass.hello)).not.toContain("K7P2Q9");
     const withPw = knockPlan({ via: "rooms", name: "Sam", device: "d1", client: "app", ver: "13.1.10", password: "hunter22", pass: null, pk: PK, code: "K7P2Q9" });
     expect(withPw.secret).toEqual({ pw: "hunter22", code: "K7P2Q9" });
     // A knock on a room not found by code: no flag, nothing more sealed than before.

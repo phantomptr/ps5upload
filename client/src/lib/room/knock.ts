@@ -11,9 +11,10 @@
 //   AES-128-GCM, 12-byte random nonce, no additional data
 //   plaintext = JSON {"secret": "<password, or friend pass>", "gid": "...", "challenge": "<as sent>",
 //                     "code": "<room code>" (a room found by its code, ROOM_CODES.md; else absent)}
-// A knock on a room found by its room code is its own kind (`"via": "code"`, the code beside it in
-// the first knock: it is the room's for its whole life, the host checks it first); the code is
-// sealed again with the password when a challenge comes (harmless, and the host may want it).
+// A knock on a room found by its room code is its own kind: `"via": "code", "code": true` in the
+// first knock (a flag, never the code: nothing on the hub sees it in the clear). The host answers
+// with a challenge, and the code goes only inside the sealed blob, beside the password ("" when
+// the room has none).
 //   blob = base64url(0x01 ‖ eph public key, uncompressed 65 B ‖ nonce 12 B ‖ ciphertext with tag)
 // The gid and the challenge inside the sealed text bind it to this guest and this challenge.
 
@@ -128,7 +129,7 @@ export function readKnockReply(data: unknown): KnockReply | null {
 }
 
 /** The first knock signal: who asks and how they found the room. */
-export function knockHello(o: { via: Via | "code"; name: string; device: string; client: string; ver: string; role?: "viewer"; code?: string }): Record<string, unknown> {
+export function knockHello(o: { via: Via | "code"; name: string; device: string; client: string; ver: string; role?: "viewer"; code?: boolean }): Record<string, unknown> {
   return {
     knock: {
       via: o.via,
@@ -139,8 +140,8 @@ export function knockHello(o: { via: Via | "code"; name: string; device: string;
       proto: ROOM_PROTO,
       caps: [...ROOM_CAPS],
       ...(o.role ? { role: o.role } : {}),
-      // A room found by its room code (`via: "code"`): the code itself.
-      ...(o.code ? { code: o.code } : {}),
+      // A room found by its room code (`via: "code"`): a flag only; the code is sealed.
+      ...(o.code ? { code: true } : {}),
     },
   };
 }
@@ -177,7 +178,7 @@ export function knockPlan(o: {
   const pw: KnockSecret | null = o.password || o.code ? { ...(o.password ? { pw: o.password } : {}), ...(o.code ? { code: o.code } : {}) } : null;
   const plain = (via: Via): KnockPlan => ({ hello: knockHello({ via, ...who }), secret: pw, pk: o.pk });
   // A room found by its room code: that kind of knock, whatever the room's card would say.
-  if (o.code) return { hello: knockHello({ via: "code", code: o.code, ...who }), secret: pw, pk: o.pk };
+  if (o.code) return { hello: knockHello({ via: "code", code: true, ...who }), secret: pw, pk: o.pk };
   if (!o.pass || (o.via !== "friends" && o.via !== "again")) return plain(o.via === "again" ? "friends" : o.via);
   const pass = o.pass;
   const back = plain("friends");
