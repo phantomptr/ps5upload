@@ -361,11 +361,11 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
   const canScan = scanAvailable();
   const codeMiss =
     bad === "code"
-      ? tr("join_code_unknown", undefined, "No one nearby is hosting with that code. Check it, or paste the link.")
+      ? tr("join_code_unknown", undefined, "No one nearby is hosting with that room code. Check it, or paste the link.")
       : bad === "none"
-        ? tr("join_code_no_room", undefined, "No open room has that code. Check it with your friend.")
+        ? tr("join_code_no_room", undefined, "No open room has that room code. Check it with your friend.")
         : bad === "busy"
-          ? tr("join_refused_slow_down", undefined, "Too many wrong codes. Wait a minute, then try again.")
+          ? tr("join_refused_slow_down", undefined, "Too many wrong room codes. Wait a minute, then try again.")
           : undefined;
   return (
     <div className="space-y-4" data-testid="join-a-friend" ref={formBox}>
@@ -424,7 +424,7 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
           )}
         </div>
         <Input
-          label={tr("join_code_label", undefined, "Or the short code")}
+          label={tr("join_code_label", undefined, "Or the room code")}
           value={codeText}
           onChange={(e) => {
             setCodeText(e.target.value);

@@ -756,7 +756,7 @@ export function PlayTogetherPanel({
                 {invite?.code && (
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]">
-                      {tr("pt_code_label", undefined, "Short code")}
+                      {tr("pt_code_label", undefined, "Room code")}
                       <span className="font-mono text-lg font-semibold tracking-wider text-[var(--color-text)]" data-testid="pt-code">
                         {formatCode(invite.code)}
                       </span>
@@ -767,7 +767,7 @@ export function PlayTogetherPanel({
                         onClick={() => void copyCode()}
                         data-testid="pt-copy-code"
                       >
-                        {codeCopied ? tr("pt_copied", undefined, "Copied") : tr("pt_copy_code", undefined, "Copy code")}
+                        {codeCopied ? tr("pt_copied", undefined, "Copied") : tr("pt_copy_code", undefined, "Copy room code")}
                       </Button>
                     </div>
                     <p className="text-xs text-[var(--color-muted)]">

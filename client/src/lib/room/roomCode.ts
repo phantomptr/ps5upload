@@ -92,3 +92,19 @@ export async function findRoom(src: RoomsSource, code: string, o: HubOptions = {
   if (src.fallback && (a.kind === "old_hub" || (r.status === 502 && a.kind === "unreachable"))) return findRoom(src.fallback, code, o);
   return a;
 }
+
+/** What a typed room code or link leads to on the website (join/CodeBox): a link to open, the
+ *  room the hub found, or why not (`none` also for text that is no code at all). */
+export async function lookUpCode(
+  text: string,
+  src: RoomsSource,
+  isLink: (t: string) => boolean,
+  find: typeof findRoom = findRoom,
+): Promise<{ link: string } | { room: FoundRoom; code: string } | { miss: "none" | "busy" | "unreachable" }> {
+  const t = text.trim();
+  if (isLink(t)) return { link: /^https?:\/\//i.test(t) ? t : `https://${t}` };
+  const code = roomCodeOf(t);
+  const a = code ? await find(src, code) : null;
+  if (a?.kind === "found") return { room: a.room, code: code! };
+  return { miss: a?.kind === "busy" ? "busy" : a?.kind === "unreachable" ? "unreachable" : "none" };
+}

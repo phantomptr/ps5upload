@@ -61,7 +61,9 @@ import { pageCss } from "./vite.pageCss";
 // 702 (699.6 measured, 13.1.7): a guest changes their own keyboard keys in the controller check
 // (join/guestKeymap.ts, the host's list screens/Play/KeyRemap.tsx); about 8.6 KiB with the
 // controls' names in English.
-const RAW_BUDGET = 702 * 1024;
+// 706 (704.8 measured, 13.1.10): "Have a room code?" on the website's bare join page (join/CodeBox,
+// the hub lookup lib/room/roomCode, the code knock); about 4 KiB with its English.
+const RAW_BUDGET = 706 * 1024;
 /** One language's file: the largest (Hindi) is 29 KiB. */
 const LANG_BUDGET = 40 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));

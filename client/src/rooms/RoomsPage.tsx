@@ -5,8 +5,8 @@ import { RoomsBrowserCore, Sheet } from "../components/RoomsBrowserCore";
 import { usePageNotice } from "../join/PageNotice";
 import { roomFragment } from "../join/roomFragment";
 import { DEFAULT_HUB, SITE } from "../join/ps5Handoff";
-import { formatCode, joinAppLink, parseJoinLink } from "../lib/joinProtocol";
-import { findRoom, roomCodeOf } from "../lib/room/roomCode";
+import { formatCode, joinAppLink } from "../lib/joinProtocol";
+import { CodeBox } from "../join/CodeBox";
 import { ownRegion } from "../lib/room/regions";
 import { APP_VERSION } from "../lib/room/version";
 import type { RoomCard } from "../lib/room/rooms";
@@ -36,70 +36,17 @@ export function joinUrl(
   return `${base}/join/${roomFragment({ lobby: card.room, hub, host: card.host, tag: card.tag, pw: card.pw, via: "rooms", ...w, ...code })}`;
 }
 
-/** "Join with a code/link" on the website: a link opens; a code is looked up on the hub
- *  (ROOM_CODES.md) and its room gets the same three ways in as a card. */
+/** "Join with a code/link" on the website: the join page's own box (join/CodeBox); a room it
+ *  finds gets the same three ways in as a card. */
 function CodeSheet({ source, onRoom, onClose }: { source: { base: string; viaEngine: boolean }; onRoom: (r: PickedRoom) => void; onClose: () => void }) {
   const tr = useTr();
-  const [text, setText] = useState("");
-  const [miss, setMiss] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const go = async () => {
-    const link = parseJoinLink(text);
-    if (link) return void location.assign(/^[a-z][a-z0-9+.-]*:\/\//i.test(text.trim()) ? text.trim() : `https://${text.trim()}`);
-    const code = roomCodeOf(text);
-    if (!code) return setMiss(tr("join_bad_link_v2", undefined, "That isn't a Play Room invite link."));
-    setBusy(true);
-    const a = await findRoom(source, code).finally(() => setBusy(false));
-    if (a.kind === "found") {
-      const r = a.room;
-      return onRoom({ name: formatCode(code), room: r.lobby, host: "", tag: "", pw: r.pw, viewersMax: r.viewersMax, code });
-    }
-    setMiss(
-      a.kind === "busy"
-        ? tr("join_refused_slow_down", undefined, "Too many wrong codes. Wait a minute, then try again.")
-        : a.kind === "unreachable"
-          ? tr("try_again", undefined, "Try again in a moment.")
-          : tr("join_code_no_room", undefined, "No open room has that code. Check it with your friend."),
-    );
-  };
   return (
     <Sheet dark onClose={onClose}>
-      <form
-        className="space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!busy && text.trim()) void go();
-        }}
-        data-testid="rooms-code-sheet"
-      >
-        <h2 className="text-base font-semibold">{tr("rooms_code_link", undefined, "Join with a code/link")}</h2>
-        <input
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setMiss(null);
-          }}
-          aria-label={tr("rooms_code_link", undefined, "Join with a code/link")}
-          placeholder="K7P-2Q9"
-          autoCapitalize="characters"
-          autoComplete="off"
-          className="block w-full rounded-lg border border-white/15 bg-black px-3 py-2 font-mono text-base text-white outline-none focus:border-white/50"
-          data-testid="rooms-code-input"
-        />
-        {miss && (
-          <p className="text-xs text-amber-400" role="alert" data-testid="rooms-code-miss">
-            {miss}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={busy || !text.trim()}
-          className="w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black disabled:opacity-40"
-          data-testid="rooms-code-go"
-        >
-          {tr("join_button", undefined, "Join")}
-        </button>
-      </form>
+      <CodeBox
+        source={source}
+        title={tr("rooms_code_link", undefined, "Join with a code/link")}
+        onRoom={(r, code) => onRoom({ name: formatCode(code), room: r.lobby, host: "", tag: "", pw: r.pw, viewersMax: r.viewersMax, code })}
+      />
     </Sheet>
   );
 }

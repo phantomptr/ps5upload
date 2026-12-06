@@ -48,7 +48,7 @@ export function RoomsPrivate({
   return (
     <div className="space-y-3" data-testid={`${testId}-private`}>
       <p className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs ${muted}`}>
-        <span data-testid={`${testId}-private-note`}>{tr("rooms_private_note", undefined, "Private rooms need the host's code to join.")}</span>
+        <span data-testid={`${testId}-private-note`}>{tr("rooms_private_note", undefined, "Private rooms need the host's room code to join.")}</span>
         {onCode && (
           <button
             type="button"
@@ -56,7 +56,7 @@ export function RoomsPrivate({
             onClick={onCode}
             data-testid={`${testId}-private-code`}
           >
-            {tr("rooms_enter_code", undefined, "Enter a code")}
+            {tr("rooms_enter_code", undefined, "Enter a room code")}
           </button>
         )}
       </p>
