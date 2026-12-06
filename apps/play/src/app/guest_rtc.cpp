@@ -103,10 +103,10 @@ void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const 
     w.raw(",\"proto\":2,\"caps\":[").raw(proto::kRoomFeatures).raw("]");
     if (x.viewer)
         w.raw(",\"role\":\"viewer\"");
-    // The code itself, for the host's engine to check. When the engine challenges (a password,
-    // or to have the code sealed), the code goes sealed with the password too (knock_answer).
+    // Said, never the code itself: the hub forwards this part as it is. The host's engine then
+    // always challenges, and the code goes only sealed, with the password (knock_answer).
     if (by_code)
-        w.raw(",\"code\":").str(x.room_code);
+        w.raw(",\"code\":true");
     w.raw(",\"client\":\"ps5\",\"ver\":").str(version).raw("}");
 }
 

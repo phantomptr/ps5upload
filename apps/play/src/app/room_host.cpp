@@ -1539,8 +1539,8 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
     {
         c.text(Font::small, rx, 210, tr(S::host_code), col::muted);
         c.text(Font::big, rx, 240, d.code_display, col::text);
-        std::snprintf(buf, sizeof buf, tr(S::host_code_left), (d.invite_left_s + 59) / 60);
-        c.text(Font::small, rx, 330, buf, col::muted);
+        // (the room keeps its room code while it is open: no time left to show; "New room code"
+        // makes another)
         if (d.url[0])
         {
             static std::uint8_t qr[qrcodegen_BUFFER_LEN_MAX], tmp[qrcodegen_BUFFER_LEN_MAX];

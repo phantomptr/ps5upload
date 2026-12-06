@@ -1064,8 +1064,9 @@ void test_knock_ways()
         std::snprintf(x.room_code, sizeof x.room_code, "%s", "K7P2Q9");
         json::Writer w2(k, sizeof k);
         knock_object(w2, x, "Sam", "13.1.10");
-        CHECK(w2.ok() && std::strstr(k, "{\"via\":\"code\",") && std::strstr(k, "\"code\":\"K7P2Q9\"") &&
-              !std::strstr(k, "password"));
+        // the code never goes in the clear (the hub forwards this part): only that there is one
+        CHECK(w2.ok() && std::strstr(k, "{\"via\":\"code\",") && std::strstr(k, "\"code\":true") &&
+              !std::strstr(k, "K7P2Q9") && !std::strstr(k, "password"));
     }
     route::Candidate w[4];
     int n = knock_ways("192.168.1.20:19113", "100.101.102.103:19113", w, 4);

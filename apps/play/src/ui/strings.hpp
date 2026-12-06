@@ -177,7 +177,6 @@ namespace play::ui
     X(host_together_open, "Open a Play Room")                                                                 \
     X(host_together_wait, "Friends can join once you play. Start Remote Play in PS5Upload › Play.")             \
     X(host_code, "Room code")                                                                                 \
-    X(host_code_left, "Works for %d more minutes")                                                              \
     X(host_works_anywhere, "Scan to join from anywhere")                                                        \
     X(host_works_wifi, "Scan to join on this Wi-Fi")                                                            \
     X(host_new_code, "New room code")                                                                         \
