@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.9
 
 - **Stream & Install through a USB adapter no longer fetches parts of the package twice (#986).** A 64.6 GB install moved 73.6 GB over the adapter: the PS5 kept data it had fetched ahead only until something else needed the room, often before the installer read it, and fetched again pieces the installer had already read. Data fetched ahead now stays until the installer has read it, and the PS5 only fetches ahead as far as it has room for. In a test on one computer with the installer's reading pattern, up to 28% extra traffic went down to none, at the same speed. Bug reports now show how much was fetched twice. Send the helper again after updating. Not tested on a PS5 yet.
 - **Duplicate cleanup asks which copy to keep (#1096).** "Keep the largest copy" could keep a big game image and move a smaller package of the same game to the Trash. Now **Choose the copy to keep** lists each copy with its kind, size and place, and you pick the one that stays; the others go to the Trash as before, and updates and DLC stay. PS5Upload keeps one copy by itself only when the copies are exactly the same. Same on the game's page in the app and on the Minion page.
