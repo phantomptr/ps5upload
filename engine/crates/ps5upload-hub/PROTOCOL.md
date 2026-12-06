@@ -554,6 +554,11 @@ A lobby guest may send only knock signals until its host lets it in:
   offer). `{"knock":"no",…}` ends the knock; `wait` and `challenge` keep it open.
 - A knock ends with its `ok` or `no` (13.1.10; before, only when the guest left): the same
   guest may knock again on its connection (a retry with a password or a friend pass).
+- A guest already let in whose direct way failed (13.1.10) knocks again with its seat's token,
+  `{"knock":{"resume":"<token>"}}`: the host engine answers `ok` at once (the same seat, the host
+  not asked again; `"role":"viewer"` for a viewer's seat), or `{"knock":"no","why":"expired"}`
+  when the token holds no seat any more. A guest let in that leaves the hub before ever
+  connecting gives its seat back at once.
 - A knock on a room found by its code (13.1.10) says so with `"code": true` in its first
   `{"knock":{…}}` (never the code itself: the hub forwards that part unsealed), with `via`
   `rooms` (or `friends`). The host engine then always answers `challenge`, and the guest seals

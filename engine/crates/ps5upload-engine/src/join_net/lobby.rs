@@ -834,6 +834,37 @@ fn on_signal(
     cmd: &mpsc::UnboundedSender<Cmd>,
 ) {
     if let Some(k) = data.get("knock") {
+        // A guest already let in whose direct way failed knocks again with its seat's token
+        // (`{"knock": {"resume": "<token>"}}`, 13.1.10): the same seat, without asking the host
+        // twice. A token that holds no seat in this lobby's room: `expired`.
+        if let Some(token) = k
+            .get("resume")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        {
+            let answer = match crate::join::held_seat(token) {
+                Some(viewer) => {
+                    approve(
+                        room,
+                        gid,
+                        Approved {
+                            via: jr::Via::Rooms,
+                            at: Instant::now(),
+                            token: Some(token.to_string()),
+                        },
+                    );
+                    let mut a = json!({"knock": "ok", "token": token, "friend": null,
+                                       "lobby": room, "fp": super::fingerprint()});
+                    if viewer {
+                        a["role"] = "viewer".into();
+                    }
+                    a
+                }
+                None => json!({"knock": "no", "why": "expired"}),
+            };
+            let _ = sig.send((gid.to_string(), answer));
+            return;
+        }
         if k.is_object() {
             if knocks.contains_key(gid) || knocks.len() >= KNOCKS_MAX {
                 let _ = sig.send((gid.to_string(), json!({"knock": "no", "why": "busy"})));
@@ -1234,6 +1265,49 @@ mod tests {
             "{}",
             big.to_string().len()
         );
+    }
+
+    /// D3: a guest let in whose direct way failed knocks again over the hub with its seat's token:
+    /// let in again at once (the same seat, the host not asked), its offers then taken. A token
+    /// that holds no seat here is `expired`.
+    #[tokio::test]
+    async fn a_knock_with_a_held_seats_token_is_let_in_again_without_asking() {
+        let console = "10.77.0.249";
+        let token = crate::join::test_party_guest_token(console);
+        let (sig, mut rx) = mpsc::unbounded_channel();
+        let (cmd, _cmd_rx) = mpsc::unbounded_channel();
+        let mut knocks = HashMap::new();
+        on_signal(
+            "lobbyD3",
+            "g-d3",
+            json!({"knock": {"resume": "not-a-token"}}),
+            &mut knocks,
+            &sig,
+            &cmd,
+        );
+        let (to, a) = rx.recv().await.unwrap();
+        assert_eq!(
+            (to.as_str(), &a),
+            ("g-d3", &json!({"knock": "no", "why": "expired"}))
+        );
+        assert!(!may_offer("lobbyD3", "g-d3"));
+        {
+            on_signal(
+                "lobbyD3",
+                "g-d3",
+                json!({"knock": {"resume": token}}),
+                &mut knocks,
+                &sig,
+                &cmd,
+            );
+            let (_, a) = rx.recv().await.unwrap();
+            assert_eq!(a["knock"], "ok", "{a}");
+            assert_eq!(a["token"], json!(token));
+            assert_eq!(a["lobby"], "lobbyD3");
+            assert!(may_offer("lobbyD3", "g-d3"));
+            assert!(knocks.is_empty(), "no knock is left open");
+        }
+        crate::join::test_close_party(console);
     }
 
     /// A knock ends with its `ok` or `no` (so the same guest may knock again on its connection),

@@ -3421,6 +3421,29 @@ pub(crate) fn together_open() -> bool {
     with_parties(|m| !m.is_empty())
 }
 
+/// The seat `token` holds in a room of this engine, while it is still held (the guest in, or
+/// within its resume window): whether it is a viewer's. None: no such seat. A knock that comes
+/// back with it over the hub (13.1.10: the direct way failed, the app tries the bridge) is let
+/// in again without asking the host twice, as a resume on the home network's socket is.
+pub(crate) fn held_seat(token: &str) -> Option<bool> {
+    with_parties(|m| {
+        m.values().find_map(|p| {
+            let id = p.by_token(token)?;
+            p.guests.iter().find(|g| g.id == id).map(|g| g.viewer())
+        })
+    })
+}
+
+/// A party with one guest in (never connected), for other modules' tests: its token.
+#[cfg(test)]
+pub(crate) fn test_party_guest_token(console: &str) -> String {
+    let mut p = Party::new(console, 1, "Desk".into(), Settings::default());
+    let player = p.free_player(&[]).unwrap();
+    let token = p.admit("Jo", player, Instant::now()).unwrap().token.clone();
+    with_parties(|m| m.insert(host_key(console), p));
+    token
+}
+
 /// A guest let in by a knock over the hub who left the hub before ever connecting (13.1.10): its
 /// seat is given back now instead of after the resume window, so it holds no place (a retry is
 /// not told the room is full) and the host sees no one who never came. A guest who connected
