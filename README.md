@@ -829,8 +829,8 @@ Thank you to everyone who has supported PS5Upload. Every coffee keeps it going. 
 the website list you too, under Thanks & Support.)
 
 <!-- supporters:start (scripts/supporters.mjs) -->
-Sponge Bob · Niftyas · BigPapii420 · clincher · Heng · Ice · Marv530e · mikekay1 · San · aazzawe · TheOnlyDRAGooN (z3rounit) · Dennis · gabuscus · Slappula · b1ackcoffee · Bud · DM · drsam · f0d · GorFMan · Jasx316 · Joe Szymkowicz · John Malpas · Khairul Hazziq Zufar Che Zulkifly · kheops · LEO · Lucky · MagneTo · Peejay571 · PS5FOREVA · Ronnie K. · The One Piece Is Real · Mohd Rahimi Samsuddin · KreeD · Moleculdoooo · SailorJill · Waleed · B3aver08 · Beetle · David Rabilero · Florian · Gr33k420 · hernanr1993 · JB · Joey Lam · kuttenkop de kutjelikker · Mehmet · Niko · Ry · StrijderNL · thanks · TOPMUSICMAN8 · Ferko · GerardoPTC · AciDFliX · Angry Cj · Bakasur · giorgen71 · Griffdaddy · K3n1ch1V · here · Kornakkel · Marc · Mayankk! · Pedro Madureira · reo · Rubén · Snowcone Wizard · Turcan Vadim · Zeiko · Christian · peter
+Sponge Bob · Niftyas · BigPapii420 · clincher · Heng · Ice · Marv530e · mikekay1 · San · aazzawe · TheOnlyDRAGooN (z3rounit) · Dennis · gabuscus · Slappula · b1ackcoffee · Bud · DM · drsam · f0d · GorFMan · Jasx316 · Joe Szymkowicz · John Malpas · Khairul Hazziq Zufar Che Zulkifly · kheops · LEO · Lucky · MagneTo · Peejay571 · PS5FOREVA · Ronnie K. · RunWhiteboyRun · The One Piece Is Real · Mohd Rahimi Samsuddin · KreeD · Moleculdoooo · nebula · SailorJill · Waleed · B3aver08 · Beetle · David Rabilero · Florian · Gr33k420 · hernanr1993 · JB · Joey Lam · kuttenkop de kutjelikker · Mehmet · Niko · Ry · StrijderNL · thanks · TOPMUSICMAN8 · Ferko · GerardoPTC · Christian · Meylan · Milan Jana · Dan · Muucuusss · Tom · AciDFliX · Angry Cj · Bakasur · giorgen71 · Griffdaddy · here · K3n1ch1V · Kornakkel · Marc · Mayankk! · Pedro Madureira · peter · reo · Rubén · Snowcone Wizard · Turcan Vadim · Zeiko
 
-…and 11 anonymous supporters. Thank you all! 💛
+…and 12 anonymous supporters. Thank you all! 💛
 
 <!-- supporters:end -->
