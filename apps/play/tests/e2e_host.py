@@ -171,7 +171,7 @@ r = finish(p, rep)
 it = [{k: v for k, v in i.items() if k != "req"} for i in r["intents"]]
 hosts = [i["host"] for i in it if "host" in i]
 check("host_users n=2 clash=1 other=Bea" in out, "the couch's user would be Remote Play's: another paired user offered")
-check(hosts == [{"set": {"visibility": "friends", "size": 3, "viewers": 1, "password": "hunter22"}, "user": "Bea"}],
+check(hosts == [{"set": {"visibility": "private", "size": 3, "viewers": 1, "password": "hunter22"}, "user": "Bea"}],
       "one host intent: who can join, players, viewers, password, the other user")
 check("hosting starting -" in out and "hosting room -" in out and "hosting open -" in out,
       "the TV follows it: starting, opening the room, open")
