@@ -18,12 +18,12 @@ def tag_icon(img, tag):
     if img.size != (512, 512):
         img = img.resize((512, 512), Image.LANCZOS)
     dr = ImageDraw.Draw(img)
-    font = ImageFont.truetype(str(FONT), 50)
+    font = ImageFont.truetype(str(FONT), 44)
     # A 2 px outline in the text's own colour reads as bold (only the regular weight is bundled).
     l, t, r, b = dr.textbbox((0, 0), tag, font=font, stroke_width=2)
     w, h = r - l, b - t
-    padx, pady, gap = 20, 14, 8
-    x1, y0 = 500, 14
+    padx, pady, gap = 18, 12, 8
+    x1, y0 = 478, 34
     x0, y1 = x1 - (w + 2 * padx), y0 + h + 2 * pady
     dr.rounded_rectangle((x0 - gap, y0 - gap, x1 + gap, y1 + gap), radius=(y1 - y0) // 2 + gap, fill=(255, 255, 255))
     dr.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) // 2, fill=(17, 17, 17))
