@@ -1144,17 +1144,27 @@ async fn an_idle_hub_logs_no_summary() {
         ..cfg()
     })
     .await;
+    let count = |t: &TestHub| {
+        t.logs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.starts_with("hub: summary"))
+            .count()
+    };
     tokio::time::sleep(Duration::from_millis(100)).await;
+    // Idle: nothing.
+    assert_eq!(count(&t), 0, "{:?}", t.logs.lock().unwrap());
     let r = room(81);
     let _h = host(&t, &r, &secret(81)).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let logs = t.logs.lock().unwrap().clone();
-    let summaries = logs
-        .iter()
-        .filter(|l| l.starts_with("hub: summary"))
-        .count();
-    // One for the room that opened; none for the idle time before or after it.
-    assert_eq!(summaries, 1, "{logs:?}");
+    // The room opening: at least one (its connection and its hosting may fall in two 1 ms
+    // windows on a loaded machine, so two is fine).
+    let after = count(&t);
+    assert!(after >= 1, "{:?}", t.logs.lock().unwrap());
+    // Idle again: no more.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(count(&t), after, "{:?}", t.logs.lock().unwrap());
 }
 
 /// One plain HTTP request; the whole answer (status line, headers, body).

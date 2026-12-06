@@ -10,7 +10,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use ps5upload_hub::geo::Geo;
 use ps5upload_hub::hub::room_for_secret;
-use ps5upload_hub::rooms::{art_id, solve_pow};
+use ps5upload_hub::rooms::{art_id, pow_ok, solve_pow};
 use ps5upload_hub::{Config, Hub, LogSink};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -238,6 +238,15 @@ fn no_address(text: &str) {
     assert!(!text.contains("127.0.0.1"), "{text}");
 }
 
+/// An answer this nonce's proof of work refuses. A fixed string like "nope" passes 8 bits by
+/// chance about once in 256 runs (the nonce is fresh each time), which made tests flaky.
+fn wrong_pow(nonce: &str) -> String {
+    (0u32..)
+        .map(|i| format!("wrong{i}"))
+        .find(|a| !pow_ok(nonce, a, 8))
+        .unwrap()
+}
+
 #[tokio::test]
 async fn a_card_is_created_listed_updated_renewed_and_delisted() {
     let mut c = cfg();
@@ -249,7 +258,7 @@ async fn a_card_is_created_listed_updated_renewed_and_delisted() {
     assert_eq!(recv(&mut h).await, json!({"t":"ad_refused","why":"pow"}));
     send(
         &mut h,
-        json!({"t":"ad","ad":card("Couch chaos"),"pow":"nope"}),
+        json!({"t":"ad","ad":card("Couch chaos"),"pow":wrong_pow(&nonce)}),
     )
     .await;
     assert_eq!(recv(&mut h).await, json!({"t":"ad_refused","why":"pow"}));
@@ -1403,14 +1412,21 @@ async fn a_robot_is_slowed_down_and_others_are_not() {
         json!({"v":1,"t":"host","room":room_for_secret(&s),"secret":s}),
     )
     .await;
-    for _ in 0..150 {
-        let _ = w.send(Message::text("{\"t\":\"ad\"}")).await;
-    }
+    // Many more than any app sends: on a loaded runner the sends go out slowly enough for the
+    // bucket to refill, so 150 was sometimes not a flood. A send that fails means it is closed.
     let mut closed = false;
-    while let Ok(Some(Ok(m))) = tokio::time::timeout(WAIT, w.next()).await {
-        if let Message::Close(f) = m {
-            closed = f.is_some();
+    for _ in 0..2000 {
+        if w.send(Message::text("{\"t\":\"ad\"}")).await.is_err() {
+            closed = true;
             break;
+        }
+    }
+    // The hub closes it: a Close frame, or (after a long flood) the connection simply ends.
+    while !closed {
+        match tokio::time::timeout(WAIT, w.next()).await {
+            Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Ok(Some(Err(_))) => closed = true,
+            Ok(Some(Ok(_))) => {}
+            Err(_) => break,
         }
     }
     assert!(closed);
@@ -1733,7 +1749,7 @@ async fn summaries_count_toward_the_card_limits() {
     let (mut h, _, nonce) = lobby(&t, 1, &ip(1)).await;
     send(
         &mut h,
-        json!({"t":"ad","ad":summary(60),"pow":"not-an-answer"}),
+        json!({"t":"ad","ad":summary(60),"pow":wrong_pow(&nonce)}),
     )
     .await;
     assert_eq!(recv(&mut h).await["why"], "pow");
