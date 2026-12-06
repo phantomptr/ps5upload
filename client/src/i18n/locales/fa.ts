@@ -10580,6 +10580,7 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "room_no_password": "رمز اشتباه است.",
 "room_no_locked_out": "تلاش‌ها بیش از حد بود. ۱۰ دقیقهٔ دیگر دوباره امتحان کنید.",
 "room_no_closed": "این اتاق بسته شده است.",
+"room_reopen": "باز کردن اتاق جدید",
 "room_no_old": "برای پیوستن به‌روزرسانی کنید (PS5Upload 13.0.0 یا جدیدتر لازم است).",
 "room_no_name_taken": "کسی در این اتاق همین نام را دارد.",
 "room_no_said_no": "{host} نپذیرفت.",

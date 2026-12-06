@@ -10309,6 +10309,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "room_no_password": "Yanlış şifre.",
 "room_no_locked_out": "Çok fazla deneme. 10 dakika sonra tekrar dene.",
 "room_no_closed": "Bu oda kapandı.",
+"room_reopen": "Yeni oda aç",
 "room_no_old": "Katılmak için güncelle (PS5Upload 13.0.0 veya daha yenisi gerekir).",
 "room_no_name_taken": "Bu odada bu adı kullanan biri zaten var.",
 "room_no_said_no": "{host} reddetti.",

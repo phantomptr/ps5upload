@@ -10317,6 +10317,7 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "room_no_password": "Senha errada.",
 "room_no_locked_out": "Tentativas demais. Tente de novo em 10 minutos.",
 "room_no_closed": "Esta sala foi fechada.",
+"room_reopen": "Abrir uma nova sala",
 "room_no_old": "Atualize para entrar (precisa do PS5Upload 13.0.0 ou mais recente).",
 "room_no_name_taken": "Alguém nesta sala já usa esse nome.",
 "room_no_said_no": "{host} recusou.",

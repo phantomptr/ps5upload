@@ -10321,6 +10321,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "room_no_password": "パスワードが違います。",
 "room_no_locked_out": "試行回数が多すぎます。10分後にもう一度お試しください。",
 "room_no_closed": "このルームは閉じられています。",
+"room_reopen": "新しいルームを開く",
 "room_no_old": "参加するにはアップデートしてください（PS5Upload 13.0.0 以降が必要）。",
 "room_no_name_taken": "このルームにはすでに同じ名前の人がいます。",
 "room_no_said_no": "{host}さんに断られました。",

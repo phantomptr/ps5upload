@@ -10267,6 +10267,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "room_no_password": "密碼錯誤。",
 "room_no_locked_out": "嘗試次數過多。請 10 分鐘後再試。",
 "room_no_closed": "這個房間已關閉。",
+"room_reopen": "開一個新房間",
 "room_no_old": "請更新後加入（需要 PS5Upload 13.0.0 或更新版本）。",
 "room_no_name_taken": "這個房間裡已經有人用了這個名稱。",
 "room_no_said_no": "{host} 拒絕了。",

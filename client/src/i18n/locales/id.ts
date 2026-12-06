@@ -10311,6 +10311,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "room_no_password": "Kata sandi salah.",
 "room_no_locked_out": "Terlalu banyak percobaan. Coba lagi dalam 10 menit.",
 "room_no_closed": "Ruang ini sudah ditutup.",
+"room_reopen": "Buka ruang baru",
 "room_no_old": "Perbarui untuk bergabung (perlu PS5Upload 13.0.0 atau lebih baru).",
 "room_no_name_taken": "Sudah ada orang di ruang ini dengan nama itu.",
 "room_no_said_no": "{host} menolak.",

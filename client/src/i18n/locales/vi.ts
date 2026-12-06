@@ -10304,6 +10304,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "room_no_password": "Sai mật khẩu.",
 "room_no_locked_out": "Thử quá nhiều lần. Hãy thử lại sau 10 phút.",
 "room_no_closed": "Phòng này đã đóng.",
+"room_reopen": "Mở phòng mới",
 "room_no_old": "Hãy cập nhật để tham gia (cần PS5Upload 13.0.0 trở lên).",
 "room_no_name_taken": "Đã có người trong phòng dùng tên này.",
 "room_no_said_no": "{host} đã từ chối.",

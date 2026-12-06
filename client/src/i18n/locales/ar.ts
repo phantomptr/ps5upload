@@ -10302,6 +10302,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "room_no_password": "كلمة المرور خاطئة.",
 "room_no_locked_out": "محاولات كثيرة جدًا. حاول مرة أخرى بعد 10 دقائق.",
 "room_no_closed": "هذه الغرفة مغلقة.",
+"room_reopen": "افتح غرفة جديدة",
 "room_no_old": "حدّث التطبيق للانضمام (يلزم PS5Upload 13.0.0 أو أحدث).",
 "room_no_name_taken": "يوجد في هذه الغرفة من يحمل هذا الاسم بالفعل.",
 "room_no_said_no": "رفض {host} طلبك.",

@@ -10539,6 +10539,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "room_no_password": "Złe hasło.",
 "room_no_locked_out": "Za dużo prób. Spróbuj ponownie za 10 minut.",
 "room_no_closed": "Ten pokój jest zamknięty.",
+"room_reopen": "Otwórz nowy pokój",
 "room_no_old": "Zaktualizuj, aby dołączyć (wymaga PS5Upload 13.0.0 lub nowszego).",
 "room_no_name_taken": "Ktoś w tym pokoju ma już taką nazwę.",
 "room_no_said_no": "{host} odmówił.",

@@ -10319,6 +10319,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "room_no_password": "비밀번호가 틀렸어요.",
 "room_no_locked_out": "시도 횟수가 너무 많아요. 10분 뒤에 다시 해 보세요.",
 "room_no_closed": "이 룸은 닫혔어요.",
+"room_reopen": "새 룸 열기",
 "room_no_old": "참여하려면 업데이트하세요(PS5Upload 13.0.0 이상 필요).",
 "room_no_name_taken": "이 룸에 이미 같은 이름을 쓰는 사람이 있어요.",
 "room_no_said_no": "{host} 님이 거절했어요.",

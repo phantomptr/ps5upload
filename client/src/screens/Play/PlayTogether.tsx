@@ -444,6 +444,7 @@ export function PlayTogetherPanel({
   state,
   onState,
   onClose,
+  onRoomClosed,
   onPhones,
   focusOnOpen,
 }: {
@@ -454,6 +455,9 @@ export function PlayTogetherPanel({
   state: JoinHostState;
   onState: (s: JoinHostState) => void;
   onClose: () => void;
+  /** The host closed the room (Close room, confirmed): showing the panel again must not open a
+   *  new one by itself. */
+  onRoomClosed?: () => void;
   /** Open the phones panel (a phone as your controller, or to watch). */
   onPhones: () => void;
 }) {
@@ -633,6 +637,7 @@ export function PlayTogetherPanel({
             onRules={notice.show}
             onClose={() => {
               void joinApi.close(addr).then((r) => r.state && onState(r.state));
+              onRoomClosed?.();
               onClose();
             }}
           />
@@ -1370,6 +1375,36 @@ export function JoinAsks({
         data-testid="pt-deny"
       >
         {tr("room_say_no", undefined, "Say no")}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Where the room panel shows after the host closed the room: it stays closed (the panel opens a
+ * room whenever it shows, so Your room used to start a new one at once and Close room seemed to do
+ * nothing) until the host opens a new one here.
+ */
+export function RoomClosedCard({ onOpen, onHide }: { onOpen: () => void; onHide: () => void }) {
+  const tr = useTr();
+  return (
+    <div
+      role="region"
+      className="flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-4"
+      data-testid="pt-room-closed"
+    >
+      <Users size={16} className="shrink-0" />
+      <span className="min-w-0 flex-1 text-sm">{tr("room_no_closed", undefined, "This room is closed.")}</span>
+      <Button size="sm" variant="secondary" onClick={onOpen} data-testid="pt-room-reopen">
+        {tr("room_reopen", undefined, "Open a new room")}
+      </Button>
+      <button
+        type="button"
+        onClick={onHide}
+        aria-label={tr("rp_phone_close", undefined, "Close")}
+        className="rounded p-1 hover:bg-[var(--color-surface-3)]"
+      >
+        <X size={16} />
       </button>
     </div>
   );

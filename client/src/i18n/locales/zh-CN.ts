@@ -10273,6 +10273,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "room_no_password": "密码错误。",
 "room_no_locked_out": "尝试次数过多。请 10 分钟后再试。",
 "room_no_closed": "这个房间已关闭。",
+"room_reopen": "开一个新房间",
 "room_no_old": "请更新后加入（需要 PS5Upload 13.0.0 或更高版本）。",
 "room_no_name_taken": "这个房间里已经有人用了这个名字。",
 "room_no_said_no": "{host} 拒绝了。",

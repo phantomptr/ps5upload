@@ -10302,6 +10302,7 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "room_no_password": "ভুল পাসওয়ার্ড।",
 "room_no_locked_out": "অনেকবার চেষ্টা করা হয়েছে। 10 মিনিট পরে আবার চেষ্টা করুন।",
 "room_no_closed": "এই রুমটি বন্ধ।",
+"room_reopen": "নতুন রুম খুলুন",
 "room_no_old": "যোগ দিতে আপডেট করুন (PS5Upload 13.0.0 বা নতুন লাগবে)।",
 "room_no_name_taken": "এই রুমে কেউ ইতিমধ্যে এই নাম ব্যবহার করছে।",
 "room_no_said_no": "{host} না বলেছে।",

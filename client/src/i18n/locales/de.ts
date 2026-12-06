@@ -10316,6 +10316,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "room_no_password": "Falsches Passwort.",
 "room_no_locked_out": "Zu viele Versuche. Versuch es in 10 Minuten noch einmal.",
 "room_no_closed": "Dieser Raum ist geschlossen.",
+"room_reopen": "Neuen Raum öffnen",
 "room_no_old": "Aktualisiere, um beizutreten (braucht PS5Upload 13.0.0 oder neuer).",
 "room_no_name_taken": "Jemand in diesem Raum hat diesen Namen schon.",
 "room_no_said_no": "{host} hat abgelehnt.",

@@ -10318,6 +10318,7 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "room_no_password": "Mot de passe incorrect.",
 "room_no_locked_out": "Trop d'essais. Réessayez dans 10 minutes.",
 "room_no_closed": "Cette salle est fermée.",
+"room_reopen": "Ouvrir une nouvelle salle",
 "room_no_old": "Mettez à jour pour rejoindre (PS5Upload 13.0.0 ou plus récent requis).",
 "room_no_name_taken": "Quelqu'un dans cette salle porte déjà ce nom.",
 "room_no_said_no": "{host} a refusé.",

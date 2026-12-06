@@ -10316,6 +10316,7 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "room_no_password": "गलत पासवर्ड।",
 "room_no_locked_out": "बहुत ज़्यादा कोशिशें। 10 मिनट बाद फिर कोशिश करें।",
 "room_no_closed": "यह रूम बंद हो चुका है।",
+"room_reopen": "नया रूम खोलें",
 "room_no_old": "जुड़ने के लिए अपडेट करें (PS5Upload 13.0.0 या नया चाहिए)।",
 "room_no_name_taken": "इस रूम में किसी का यह नाम पहले से है।",
 "room_no_said_no": "{host} ने मना कर दिया।",

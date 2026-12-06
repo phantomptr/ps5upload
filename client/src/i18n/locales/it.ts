@@ -10256,6 +10256,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "room_no_password": "Password errata.",
 "room_no_locked_out": "Troppi tentativi. Riprova tra 10 minuti.",
 "room_no_closed": "Questa stanza è chiusa.",
+"room_reopen": "Apri una nuova stanza",
 "room_no_old": "Aggiorna per entrare (serve PS5Upload 13.0.0 o successivo).",
 "room_no_name_taken": "Qualcuno in questa stanza ha già quel nome.",
 "room_no_said_no": "{host} ha detto di no.",

@@ -10309,6 +10309,7 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "room_no_password": "รหัสผ่านไม่ถูกต้อง",
 "room_no_locked_out": "ลองหลายครั้งเกินไป ลองใหม่อีกครั้งใน 10 นาที",
 "room_no_closed": "ห้องนี้ปิดแล้ว",
+"room_reopen": "เปิดห้องใหม่",
 "room_no_old": "อัปเดตเพื่อเข้าร่วม (ต้องใช้ PS5Upload 13.0.0 ขึ้นไป)",
 "room_no_name_taken": "มีคนในห้องนี้ใช้ชื่อนี้อยู่แล้ว",
 "room_no_said_no": "{host} ปฏิเสธ",

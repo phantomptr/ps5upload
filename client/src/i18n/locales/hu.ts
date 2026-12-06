@@ -10594,6 +10594,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "room_no_password": "Hibás jelszó.",
 "room_no_locked_out": "Túl sok próbálkozás. Próbáld újra 10 perc múlva.",
 "room_no_closed": "Ez a szoba bezárt.",
+"room_reopen": "Új szoba nyitása",
 "room_no_old": "Frissíts a csatlakozáshoz (PS5Upload 13.0.0 vagy újabb kell).",
 "room_no_name_taken": "Ebben a szobában valaki már ezt a nevet használja.",
 "room_no_said_no": "{host} nemet mondott.",
