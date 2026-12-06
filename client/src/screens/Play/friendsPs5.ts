@@ -1,4 +1,4 @@
-// "Friends' PS5s" in Play Together (apps/play/docs/EASY_JOIN.md, way 5): friends who joined from
+// "Friends' consoles" in Play Together (apps/play/docs/EASY_JOIN.md, way 5): friends who joined from
 // PS5Upload Play before, and the host's push of the current invite to their TV
 // (engine join_friends.rs: GET /api/join/friends, POST /api/join/friends/send and /forget).
 
@@ -61,11 +61,11 @@ export function outcomeText(tr: Tr, o: SendOutcome, name: string): string | null
     case "sent":
       return tr("pt_friends_sent", { name }, `Sent. ${name} sees it on their TV.`);
     case "not_open":
-      return tr("pt_friends_not_open", { name }, `PS5Upload Play isn't open on ${name}'s PS5 right now.`);
+      return tr("pt_friends_not_open", { name }, `PS5Upload Play isn't open on ${name}'s console right now.`);
     case "not_playing":
       return tr("pt_friends_not_playing", undefined, "Start playing first, then send the invite.");
     case "refused":
-      return tr("pt_friends_refused", { name }, `${name}'s PS5 didn't take the invite.`);
+      return tr("pt_friends_refused", { name }, `${name}'s console didn't take the invite.`);
     case "hub":
       return tr("pt_friends_hub", undefined, "Couldn't send it. Check this computer's internet and try again.");
     default:

@@ -1,4 +1,4 @@
-// "Play on my PS5" (apps/play/docs/EASY_JOIN.md, way 4): the phone hands an invite link to
+// "Play on my PS5 / PS4" (apps/play/docs/EASY_JOIN.md, way 4): the phone hands an invite link to
 // PS5Upload Play on the friend's own PS5. The app's TV shows a QR code (`#ps5=<room>&t=<nonce>&hub=…`,
 // a room it hosts on the hub); this page joins that room for a moment, signals the link and
 // leaves. Either order works: the page keeps the last invite opened on this phone for 30 minutes

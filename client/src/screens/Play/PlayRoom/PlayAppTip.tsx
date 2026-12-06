@@ -39,7 +39,7 @@ export function PlayAppTip() {
             {tr(
               "room_tip_play_app_how",
               undefined,
-              "On a PS5 they install PS5Upload Play from ProsperoStore, or from PS5Upload on their own computer (Play › Play Room); on a PS4 set up to install packages, the PS5Upload Play PS4 package from the website. They open it, pick Join and type your room code, or find your room in Rooms when it's Public. On a PS5 they can also scan your room's QR code with their phone and tap Play on my PS5.",
+              "On a PS5 they install PS5Upload Play from ProsperoStore, or from PS5Upload on their own computer (Play › Play Room); on a PS4 set up to install packages, the PS5Upload Play PS4 package from the website. They open it, pick Join and type your room code, or find your room in Rooms when it's Public. They can also scan your room's QR code with their phone and tap Play on my PS5 / PS4.",
             )}
           </p>
         )}

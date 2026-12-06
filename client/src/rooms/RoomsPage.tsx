@@ -186,7 +186,7 @@ export function RoomsPage() {
                 className="block w-full rounded-full bg-white/15 py-2.5 text-center text-sm"
                 data-testid="rooms-join-ps5"
               >
-                {tr("join_ps5_play", undefined, "Play on my PS5")}
+                {tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}
               </a>
             )}
             <a

@@ -28,7 +28,7 @@ installArrowNav();
 
 const hash = new URLSearchParams(location.hash.slice(1));
 const host = hash.get("n")?.trim() || null;
-// "Play on my PS5" (ps5Handoff.ts): the QR code on PS5Upload Play's screen (`#ps5=…`), or an
+// "Play on my PS5 / PS4" (ps5Handoff.ts): the QR code on PS5Upload Play's screen (`#ps5=…`), or an
 // invite page on the home network handing its link over (`#play=<link>`).
 const ps5 = parsePs5Fragment(location.hash);
 const play = hash.get("play");
