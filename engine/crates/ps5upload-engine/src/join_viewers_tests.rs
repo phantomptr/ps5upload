@@ -1209,6 +1209,7 @@ async fn older_pages_apps_engines_and_hubs_work_as_before() {
         password: false,
         game: None,
         stream: None,
+        codec: None,
         host_link: None,
         players: Vec::new(),
         asking: 0,

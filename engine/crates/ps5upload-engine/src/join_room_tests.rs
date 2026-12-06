@@ -1687,3 +1687,170 @@ async fn a_stranger_plays_only_in_a_profile_the_host_chose() {
     set_live(console, 0);
     fresh_settings();
 }
+
+/// A stranger waiting for a profile while only the host's own is chosen (13.1.11): the host sees
+/// why (`wait_why` "owner"), and "Let them pick on the TV" (`let_pick`) makes their pad unseated
+/// for that one guest (the console asks who they are, as for a friend), never in the host's
+/// own profile. Another stranger keeps waiting; one not waiting is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_lets_one_stranger_pick_on_the_tv() {
+    let _turn = PARTY_TESTS.lock().await;
+    fresh_settings();
+    let console = "10.77.0.52";
+    let f = seat_helper(&[0x1000], 0x1000);
+    set_helper(console, f.clone());
+    let url = serve().await;
+    set_live(console, 1);
+    set_seat_profiles(
+        console,
+        vec![SeatProfile {
+            player: 2,
+            user: 0x1000,
+            name: "Host".into(),
+            owner: true,
+        }],
+    );
+    let _s = open_room(console).await;
+    let (code, v) = set_room(console, serde_json::json!({"visibility": "public", "size": 4})).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let mut ids = Vec::new();
+    let mut socks = Vec::new();
+    for name in ["Jo", "Kai"] {
+        let mut g = guest(
+            &url,
+            serde_json::json!({"hello": {"name": name, "knock": {"via": "rooms"}, "proto": 2}}),
+        )
+        .await;
+        assert_eq!(next(&mut g).await["stage"], "asking");
+        allow_next(console, true).await;
+        let j = next(&mut g).await;
+        assert_eq!(j["stage"], "joined", "{j}");
+        ids.push(
+            with_party(&host_key(console), |p| {
+                p.guests.iter().find(|g| g.name == name).map(|g| g.id)
+            })
+            .flatten()
+            .unwrap(),
+        );
+        socks.push(g);
+    }
+    let snap = || {
+        with_party(&host_key(console), |p| p.snapshot(Instant::now(), serde_json::Value::Null))
+            .unwrap()
+    };
+    let row = |id: u64| {
+        snap()["guests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(row(ids[0])["wait_profile"], true);
+    assert_eq!(row(ids[0])["wait_why"], "owner", "{}", snap());
+    assert_eq!(row(ids[0])["tv_pick"], false);
+    let jo_player = row(ids[0])["player"].as_u64().unwrap() as u8;
+
+    // The host lets Jo pick: a pad is made, unseated (no bind, never the host's profile).
+    let p = room_api::let_pick_sel(console, room_api::Sel::Id(ids[0])).await;
+    assert_eq!(p, Ok(jo_player));
+    assert!(
+        f.log().contains(&format!("open{jo_player}")),
+        "{:?}",
+        f.log()
+    );
+    assert!(f.binds.lock().unwrap().iter().all(|b| b.is_none()), "never the host's own profile");
+    let jo = row(ids[0]);
+    assert_eq!(jo["wait_profile"], false, "{jo}");
+    assert!(jo["wait_why"].is_null());
+    assert_eq!(jo["tv_pick"], true);
+    assert_eq!(jo["state"], "picking_user", "{jo}");
+    let st = with_party(&host_key(console), |p| p.guest_status(ids[0])).flatten().unwrap();
+    assert_eq!(st["status"]["wait_profile"], false, "{st}");
+    // Only Jo: Kai still waits.
+    assert_eq!(row(ids[1])["wait_profile"], true);
+    assert_eq!(row(ids[1])["tv_pick"], false);
+    // Jo is not waiting any more; a guest who is not in is nobody.
+    assert_eq!(
+        room_api::let_pick_sel(console, room_api::Sel::Id(ids[0])).await,
+        Err("not_waiting")
+    );
+    assert_eq!(
+        room_api::let_pick_sel(console, room_api::Sel::Id(999_999)).await,
+        Err("no_guest")
+    );
+
+    drop(socks);
+    test_close_party(console);
+    crate::join_net::lobby::changed();
+    set_seat_profiles(console, Vec::new());
+    set_live(console, 0);
+    fresh_settings();
+}
+
+/// 1c (13.1.11): a profile chosen while the helper's pad-binding companion is still starting
+/// can't be given then. Nothing is tried while it starts (no pad made and closed again), and the
+/// waiting stranger is seated the moment it runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_stranger_is_seated_when_the_companion_runs() {
+    let _turn = PARTY_TESTS.lock().await;
+    fresh_settings();
+    let console = "10.77.0.53";
+    let f = seat_helper(&[0x2000, 0x1000], 0x1000);
+    set_helper(console, f.clone());
+    let url = serve().await;
+    set_live(console, 1);
+    let _s = open_room(console).await;
+    let (code, v) = set_room(console, serde_json::json!({"visibility": "public"})).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    let mut jo = guest(
+        &url,
+        serde_json::json!({"hello": {"name": "Jo", "knock": {"via": "rooms"}, "proto": 2}}),
+    )
+    .await;
+    assert_eq!(next(&mut jo).await["stage"], "asking");
+    allow_next(console, true).await;
+    assert_eq!(next(&mut jo).await["stage"], "joined");
+    let waits = || {
+        with_party(&host_key(console), |p| {
+            p.guests.iter().find(|g| g.name == "Jo").map(|g| (g.awaits_seat, g.slot_open))
+        })
+        .flatten()
+        .unwrap()
+    };
+    assert_eq!(waits(), (true, false));
+    let key = host_key(console);
+    // The host chooses Guest 1 while the companion is starting: nothing is tried yet.
+    with_party(&key, |p| p.companion = Some("starting".into()));
+    set_seat_profiles(
+        console,
+        vec![SeatProfile {
+            player: 2,
+            user: 0x2000,
+            name: "Guest 1".into(),
+            owner: false,
+        }],
+    );
+    let opens = || f.log().iter().filter(|l| l.starts_with("open")).count();
+    let before = opens();
+    seat_waiting(console).await;
+    assert_eq!(waits(), (true, false), "still waiting while it starts");
+    assert_eq!(opens(), before, "no pad made to go again");
+    let snap = with_party(&key, |p| p.snapshot(Instant::now(), serde_json::Value::Null)).unwrap();
+    assert_eq!(snap["guests"][0]["wait_why"], "not_seated", "{snap}");
+    // Still starting: no change, nothing tried.
+    companion_seen(&key, console, "starting".into()).await;
+    assert_eq!(waits(), (true, false));
+    // It runs: Jo is seated in Guest 1.
+    companion_seen(&key, console, "running".into()).await;
+    assert_eq!(waits(), (false, true), "seated once the companion runs");
+    assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+
+    drop(jo);
+    test_close_party(console);
+    crate::join_net::lobby::changed();
+    set_seat_profiles(console, Vec::new());
+    set_live(console, 0);
+    fresh_settings();
+}
