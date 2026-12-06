@@ -18,3 +18,7 @@ file for file, as this reader. Every 4 KiB the reader never reads was then zeroe
 `cargo run -p ps5upload-fpkg --example ps4_fixture_trim -- <in.pkg> <out.pkg>`, which checks that
 the copy reads back the same, and the result gzipped (`gzip -9 -n`). The update and the add-on stay
 around 1 MB because their image blocks are encrypted.
+
+`play-ps4-param.sfo`: the `param.sfo` of PS5Upload Play's PS4 test build as the OpenOrbis v0.5.4
+toolchain's `PkgTool.Core sfo_new` + `sfo_setentry` wrote it (`apps/play/tools/ps4-spike.sh` before
+it used our own); `ps4_app_pkg::param_sfo` must write the same bytes.

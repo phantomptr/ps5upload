@@ -15,7 +15,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#ifndef PLAY_PS5
+#if !defined(PLAY_PS5) && !defined(PLAY_PS4)
 #include <fcntl.h>
 #endif
 
@@ -31,7 +31,7 @@ constexpr int kSendFlags = 0;
 
 void nonblocking(int fd, bool on) noexcept
 {
-#ifdef PLAY_PS5
+#if defined(PLAY_PS5) || defined(PLAY_PS4)
     int v = on ? 1 : 0;
     setsockopt(fd, SOL_SOCKET, 0x1200 /* SO_NBIO */, &v, sizeof v);
 #else
