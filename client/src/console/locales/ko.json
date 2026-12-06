@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "압축 푸는 중",
   "cw_queue_failed": "실패: {why}",
   "cw_queue_full": "대기열이 가득 찼습니다. 완료 항목을 지운 뒤 다시 시도하세요.",
+  "cw_queue_install_unstoppable": "PS5에 설치 중입니다 — 지금은 중지할 수 없습니다. 원하지 않으면 끝난 뒤 제거하세요.",
   "cw_queue_installing": "설치 중",
   "cw_queue_kind_extract": "압축 풀기",
   "cw_queue_pause": "일시 정지",

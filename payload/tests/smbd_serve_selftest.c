@@ -9,7 +9,14 @@
  * stays unreadable fails the session; the scan refusal (serve_busy_on) holds only while Sony still
  * has bytes to read; a server that cannot read from the middle is refused before Sony is handed the
  * package (its end is read at the start), and one that starts refusing mid-install fails the session at
- * once instead of after the retry time. */
+ * once instead of after the retry time.
+ *
+ * #1017, several reads in flight (serve_opts_t.window): on a share whose every read takes a few
+ * milliseconds, a whole GET is much faster with a window than one read at a time; every byte of the
+ * package is read from the share exactly once and comes out right, also with short answers, a
+ * server that caps the reads out at once, and reads that fail mid-window (all out fail together,
+ * as a dropped connection does); a refusal mid-window still fails at once; and a session stopped
+ * with reads out waits for them before its memory goes (ASan). */
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -57,8 +64,12 @@ static volatile int g_fail_forever; /* every read fails */
 static volatile int g_reconnects;
 static volatile int g_reads;
 static volatile int g_no_seek;      /* reads past offset 0 are refused (an FTP server with no REST) */
+static volatile unsigned g_delay_us; /* every read of the share takes this long (a NAS on a LAN) */
+static uint8_t *g_hits;              /* when set: how many times each byte was read from the share */
+static uint64_t g_hits_len;
 
-static long long flaky_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off) {
+static long long raw_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off) {
+    long long k;
     __sync_add_and_fetch(&g_reads, 1);
     if (g_no_seek && off > 0) return XE_NOT_SUPPORTED;
     if (g_fail_forever) return XE_DISCONNECTED;
@@ -66,11 +77,105 @@ static long long flaky_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t 
         __sync_sub_and_fetch(&g_fail_reads, 1);
         return XE_DISCONNECTED;
     }
-    return g_local->pread(fs, fh, buf, n, off);
+    k = g_local->pread(fs, fh, buf, n, off);
+    if (k > 0 && g_hits) {
+        uint64_t i;
+        for (i = off; i < off + (uint64_t)k && i < g_hits_len; i++)
+            if (g_hits[i] < 255) g_hits[i]++;
+    }
+    return k;
+}
+
+static long long flaky_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off) {
+    if (g_delay_us) usleep(g_delay_us);
+    return raw_pread(fs, fh, buf, n, off);
+}
+
+/* ---- the share's window (read_window / read_start / read_wait), as smbd_smbfs.c's ----
+ * A queued read is answered g_delay_us after it was queued, however many are out (they overlap,
+ * as reads in flight on one connection do). g_credits caps the reads out ("not now" past it);
+ * g_short answers at most half of what was asked. A read failing as a dropped connection fails
+ * every read out at once and the wait itself. Only the fetcher thread calls these. */
+
+#define WQ_MAX 64
+static int g_window_on;
+static unsigned g_credits; /* 0 = WQ_MAX */
+static int g_short;
+static struct {
+    xread_t *r;
+    void *fh;
+    double due;
+} g_q[WQ_MAX];
+static unsigned g_nq, g_max_nq, g_busy;
+
+static double now_s(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static size_t w_read_window(xfs_t *fs) {
+    (void)fs;
+    return g_window_on ? 1024u * 1024u : 0;
+}
+
+static int w_read_start(xfs_t *fs, void *fh, xread_t *r) {
+    if (!r->len || r->done) {
+        fprintf(stderr, "FAIL: read_start misuse\n");
+        g_fail++;
+    }
+    if (g_nq >= (g_credits ? g_credits : WQ_MAX)) {
+        g_busy++;
+        return 1;
+    }
+    (void)fs;
+    g_q[g_nq].r = r;
+    g_q[g_nq].fh = fh;
+    g_q[g_nq].due = now_s() + (double)g_delay_us / 1e6;
+    g_nq++;
+    if (g_nq > g_max_nq) g_max_nq = g_nq;
+    return 0;
+}
+
+static int w_read_wait(xfs_t *fs) {
+    double first = 0, t;
+    unsigned i;
+    if (!g_nq) return 0;
+    for (i = 0; i < g_nq; i++)
+        if (!first || g_q[i].due < first) first = g_q[i].due;
+    t = now_s();
+    if (first > t) usleep((useconds_t)((first - t) * 1e6) + 1);
+    t = now_s();
+    for (i = 0; i < g_nq;) {
+        xread_t *r = g_q[i].r;
+        void *fh = g_q[i].fh;
+        size_t want = r->len;
+        if (g_q[i].due > t) {
+            i++;
+            continue;
+        }
+        g_q[i] = g_q[--g_nq];
+        if (g_short && want > 1) want /= 2;
+        r->got = raw_pread(fs, fh, r->buf, want, r->off);
+        r->done = 1;
+        if (r->got == XE_DISCONNECTED) { /* the connection: every read out fails with it */
+            while (g_nq) {
+                g_nq--;
+                g_q[g_nq].r->got = XE_DISCONNECTED;
+                g_q[g_nq].r->done = 1;
+            }
+            return XE_DISCONNECTED;
+        }
+    }
+    return 0;
 }
 
 static int flaky_reconnect(xfs_t *fs) {
     (void)fs;
+    if (g_nq) { /* the fetcher reconnects only once every read it sent is in */
+        fprintf(stderr, "FAIL: reconnect with %u read(s) out\n", g_nq);
+        g_fail++;
+    }
     __sync_add_and_fetch(&g_reconnects, 1);
     return g_fail_forever ? XE_UNREACHABLE : 0;
 }
@@ -82,6 +187,9 @@ static void share_init(xfs_t *fs) {
     g_ops.pread = flaky_pread;
     g_ops.reconnect = flaky_reconnect;
     g_ops.close_read = NULL;
+    g_ops.read_window = w_read_window;
+    g_ops.read_start = w_read_start;
+    g_ops.read_wait = w_read_wait;
     fs->ops = &g_ops;
 }
 
@@ -192,6 +300,38 @@ static int start(serve_info_t *si, const serve_opts_t *o) {
 
 static int same(const resp_t *r, uint64_t from, uint64_t len) {
     return r->len == len && !memcmp(r->body, g_data + from, (size_t)len);
+}
+
+/* Every byte of the file read from the share exactly once since hits_reset. */
+static void hits_reset(void) { memset(g_hits, 0, g_hits_len); }
+
+static int hits_once(void) {
+    uint64_t i;
+    for (i = 0; i < g_hits_len; i++)
+        if (g_hits[i] != 1) {
+            fprintf(stderr, "byte %llu read %u time(s)\n", (unsigned long long)i, g_hits[i]);
+            return 0;
+        }
+    return 1;
+}
+
+/* A new session with `o`, the whole file in one GET, the session stopped: the seconds the GET took
+ * (-1 when the body was wrong). */
+static double whole_get(const serve_opts_t *o) {
+    serve_info_t si;
+    resp_t r;
+    char target[128];
+    double t0, t;
+    int ok;
+    if (start(&si, o) != 0) return -1;
+    snprintf(target, sizeof target, "/%s/PPSA01234.pkg", si.id);
+    t0 = now_s();
+    http(si.port, "GET", target, NULL, &r);
+    t = now_s() - t0;
+    ok = r.status == 200 && !r.closed_early && same(&r, 0, FILE_SIZE);
+    resp_free(&r);
+    (void)serve_stop(si.id);
+    return ok ? t : -1;
 }
 
 int main(void) {
@@ -364,6 +504,123 @@ int main(void) {
         CHECK(serve_start(&fs, NULL, "/tmp", "x.pkg", "", &o, &a) == XE_IS_DIR);
         serve_stop_all();
         CHECK(!serve_active());
+    }
+
+    /* ---- #1017: several reads in flight on a slow share ---- */
+    {
+        serve_opts_t w = o, one;
+        double t_one, t_win;
+        g_hits_len = FILE_SIZE;
+        g_hits = calloc(1, FILE_SIZE);
+        w.block = 64u * 1024u; /* 81 blocks */
+        w.cache_bytes = 128u * w.block; /* the whole file fits: nothing is dropped and read again */
+        w.retry_s = 5;
+        one = w;
+        g_window_on = 1;
+        g_delay_us = 4000;
+
+        /* one read at a time: at least 81 x 4 ms */
+        hits_reset();
+        t_one = whole_get(&one);
+        CHECK(t_one > 0 && hits_once());
+        CHECK(g_max_nq == 0); /* no window asked for: never a queued read */
+
+        /* a window of 8: the same bytes, each read once, in a fraction of the time */
+        w.window = 8;
+        hits_reset();
+        t_win = whole_get(&w);
+        CHECK(t_win > 0 && hits_once());
+        CHECK(g_max_nq > 1 && g_max_nq <= 8);
+        CHECK(t_win * 2 < t_one);
+        printf("  slow share, whole file: one read at a time %.0f ms, window of 8 %.0f ms\n", t_one * 1000, t_win * 1000);
+
+        /* the reads out are what makes it fast: a window of 2 is slower than one of 8 */
+        {
+            serve_opts_t w2 = w;
+            double t2;
+            w2.window = 2;
+            hits_reset();
+            t2 = whole_get(&w2);
+            CHECK(t2 > 0 && hits_once());
+            CHECK(t_win < t2);
+        }
+
+        /* answers shorter than asked: the rest of each block is asked for at its own offset */
+        g_short = 1;
+        hits_reset();
+        CHECK(whole_get(&w) > 0 && hits_once());
+        g_short = 0;
+
+        /* a server that lets only 3 reads out at once ("not now" past them) */
+        g_credits = 3;
+        g_max_nq = 0;
+        g_busy = 0;
+        hits_reset();
+        CHECK(whole_get(&w) > 0 && hits_once());
+        CHECK(g_max_nq == 3 && g_busy > 0);
+        g_credits = 0;
+
+        /* reads failing mid-window (each drop fails every read out): reconnected, the whole body
+         * still arrives, and no byte comes from the share twice (the blocks that came in are kept) */
+        {
+            serve_info_t si2;
+            char t2[128];
+            hits_reset(); /* before the start: its read of the tail counts too */
+            CHECK(start(&si2, &w) == 0);
+            snprintf(t2, sizeof t2, "/%s/PPSA01234.pkg", si2.id);
+            g_reconnects = 0;
+            g_fail_reads = 3;
+            http(si2.port, "GET", t2, NULL, &r);
+            CHECK(r.status == 200 && !r.closed_early && same(&r, 0, FILE_SIZE));
+            resp_free(&r);
+            CHECK(g_fail_reads == 0 && g_reconnects >= 1);
+            CHECK(hits_once());
+            status_of(si2.id, &covered, state, sizeof state);
+            CHECK(covered == FILE_SIZE && !strcmp(state, "serving"));
+            CHECK(serve_stop(si2.id) == 0);
+        }
+
+        /* a refusal mid-window fails the session at once, not after retry_s */
+        {
+            serve_info_t si2;
+            serve_opts_t slow = w;
+            char t2[128];
+            double t0;
+            slow.retry_s = 30;
+            CHECK(start(&si2, &slow) == 0);
+            snprintf(t2, sizeof t2, "/%s/PPSA01234.pkg", si2.id);
+            g_no_seek = 1;
+            t0 = now_s();
+            http(si2.port, "GET", t2, "bytes=2000000-2999999", &r);
+            CHECK(r.status == 206 && r.closed_early);
+            CHECK(now_s() - t0 < 25);
+            resp_free(&r);
+            status_of(si2.id, &covered, state, sizeof state);
+            CHECK(!strcmp(state, "failed"));
+            g_no_seek = 0;
+            serve_stop_all();
+        }
+
+        /* stopped with reads out: they come in before the session's memory goes (ASan would see a
+         * read landing in a freed block) */
+        {
+            serve_info_t si2;
+            char t2[128];
+            g_delay_us = 150000;
+            CHECK(start(&si2, &w) == 0);
+            snprintf(t2, sizeof t2, "/%s/PPSA01234.pkg", si2.id);
+            http(si2.port, "GET", t2, "bytes=0-99", &r); /* sets read-ahead going */
+            CHECK(r.status == 206 && same(&r, 0, 100));
+            resp_free(&r);
+            usleep(20000);
+            CHECK(serve_stop(si2.id) == 0);
+            CHECK(g_nq == 0);
+            g_delay_us = 0;
+        }
+
+        g_window_on = 0;
+        free(g_hits);
+        g_hits = NULL;
     }
 
     unlink(g_path);

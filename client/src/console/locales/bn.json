@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "এক্সট্র্যাক্ট হচ্ছে",
   "cw_queue_failed": "ব্যর্থ: {why}",
   "cw_queue_full": "সারি ভরে গেছে। শেষ হওয়াগুলো মুছে আবার চেষ্টা করুন।",
+  "cw_queue_install_unstoppable": "PS5-এ ইনস্টল হচ্ছে — এখন এটি থামানো যাবে না। না চাইলে পরে আনইনস্টল করুন।",
   "cw_queue_installing": "ইনস্টল হচ্ছে",
   "cw_queue_kind_extract": "এক্সট্র্যাক্ট",
   "cw_queue_pause": "বিরতি",

@@ -6217,6 +6217,7 @@ c2c_test_deep_bad: "4 KiB-এর পরীক্ষামূলক পাঠা�
 "cw_queue_err_interrupted": "থেমে গেছে: হেল্পার আবার চালু হয়েছে",
 "cw_queue_failed": "ব্যর্থ: {why}",
 "cw_queue_cancelled": "বাতিল হয়েছে",
+"cw_queue_install_unstoppable": "PS5-এ ইনস্টল হচ্ছে — এখন এটি থামানো যাবে না। না চাইলে পরে আনইনস্টল করুন।",
 "cw_queue_wait_convert": "এই PS5-এ রূপান্তর শেষ হওয়ার অপেক্ষায়",
 "cw_queue_wait_install": "PS5-এর অন্য একটি ইনস্টল শেষ হওয়ার অপেক্ষায়",
 "cw_queue_wait_app": "অপেক্ষা: আপনার কম্পিউটারের অ্যাপ এই PS5-এ ইনস্টল করছে",

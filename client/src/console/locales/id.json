@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Mengekstrak",
   "cw_queue_failed": "Gagal: {why}",
   "cw_queue_full": "Antrean penuh. Hapus yang selesai, lalu coba lagi.",
+  "cw_queue_install_unstoppable": "Sedang dipasang di PS5 — ini tidak bisa dihentikan sekarang. Copot pemasangannya nanti jika tidak ingin.",
   "cw_queue_installing": "Memasang",
   "cw_queue_kind_extract": "Ekstrak",
   "cw_queue_pause": "Jeda",

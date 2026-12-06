@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "Kibontás",
   "cw_queue_failed": "Sikertelen: {why}",
   "cw_queue_full": "A sor megtelt. Töröld a befejezetteket, majd próbáld újra.",
+  "cw_queue_install_unstoppable": "Telepítés a PS5-re – ez most már nem állítható le. Ha nem kell, utána távolítsd el.",
   "cw_queue_installing": "Telepítés",
   "cw_queue_kind_extract": "Kibontás",
   "cw_queue_pause": "Szünet",

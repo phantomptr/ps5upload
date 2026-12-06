@@ -119,6 +119,10 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
     return id;
 }
 
+int cq_unstoppable(const cq_item_t *it) {
+    return it->kind == CQ_INSTALL && it->state == CQ_RUNNING && it->step >= 1 && it->job[0] != '\0';
+}
+
 int cq_cancel(uint32_t id, char job[CQ_JOB_MAX]) {
     cq_item_t *it;
     int rc;
@@ -131,6 +135,8 @@ int cq_cancel(uint32_t id, char job[CQ_JOB_MAX]) {
         it->wait[0] = '\0';
         rc = 1;
         g_dirty = 1;
+    } else if (it->state == CQ_RUNNING && cq_unstoppable(it)) {
+        rc = -2; /* Sony owns the install now: nothing would stop it, and "Stopping" would end "Done" */
     } else if (it->state == CQ_RUNNING) {
         it->cancel = 1;
         if (job) copy_str(job, CQ_JOB_MAX, it->job);

@@ -938,7 +938,12 @@ button {
   flex: 1;
   min-width: 0;
   margin: 0;
-  word-break: break-all;
+  /* Words stay whole (a title id, a version); only what has no room at all (a long path) breaks,
+   * anywhere (#1017: "PPSA0165" then "0" on the next line on a phone). break-word first for an
+   * older WebKit without "anywhere". */
+  word-break: normal;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 /* A package's preview (files/PkgDialog.tsx): its icon a little larger than a folder banner's. */
 .cw-pkg {
@@ -1567,6 +1572,14 @@ button {
   }
   .cw-libview-info dt {
     width: 7rem;
+  }
+  /* A game's sheet on a phone (#1017): its details over its actions, the labels narrower. */
+  .cw-game-sheet-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cw-game-sheet .cw-info dt {
+    width: 6rem;
+    padding-inline-end: 0.5rem;
   }
   .cw-libpart {
     flex-direction: column;

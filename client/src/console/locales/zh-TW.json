@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "正在解壓縮",
   "cw_queue_failed": "失敗：{why}",
   "cw_queue_full": "佇列已滿。清除已完成的項目後再試。",
+  "cw_queue_install_unstoppable": "正在 PS5 上安裝——現在無法停止。如果不需要，請在完成後解除安裝。",
   "cw_queue_installing": "正在安裝",
   "cw_queue_kind_extract": "解壓縮",
   "cw_queue_pause": "暫停",

@@ -6234,6 +6234,7 @@ c2c_test_deep_bad: "4 KiB 테스트 전송이 도착하지 않았습니다: {det
 "cw_queue_err_interrupted": "중단됨: 헬퍼가 다시 시작됨",
 "cw_queue_failed": "실패: {why}",
 "cw_queue_cancelled": "취소됨",
+"cw_queue_install_unstoppable": "PS5에 설치 중입니다 — 지금은 중지할 수 없습니다. 원하지 않으면 끝난 뒤 제거하세요.",
 "cw_queue_wait_convert": "이 PS5의 변환이 끝날 때까지 기다리는 중",
 "cw_queue_wait_install": "PS5가 다른 설치를 마칠 때까지 기다리는 중",
 "cw_queue_wait_app": "대기 중: 컴퓨터의 앱이 이 PS5에 설치하는 중입니다",

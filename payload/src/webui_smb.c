@@ -959,6 +959,9 @@ char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap) {
     sj_raw(&req, "\"op\":\"serve\"");
     conn_fields(&req, s);
     sj_kv_str(&req, 1, "path", rel);
+    /* "Faster copy from network shares" reads a streamed package with several reads in flight too
+     * (#1017); off, the request is as before (one read at a time) */
+    if (webui_smb_read_ahead()) sj_raw(&req, ",\"read_ahead\":true");
     rc = req.err || !req.buf ? -1 : smbc_request(req.buf, req.len, 45000, 1, &r, tok, sizeof tok);
     if (req.buf) crypto_wipe(req.buf, req.cap);
     sj_free(&req);

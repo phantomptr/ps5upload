@@ -1299,6 +1299,7 @@
   "cw_queue_extracting": "正在解压",
   "cw_queue_failed": "失败：{why}",
   "cw_queue_full": "队列已满。清除已完成的项目后再试。",
+  "cw_queue_install_unstoppable": "正在 PS5 上安装——现在无法停止。如果不需要，请在完成后卸载。",
   "cw_queue_installing": "正在安装",
   "cw_queue_kind_extract": "解压",
   "cw_queue_pause": "暂停",

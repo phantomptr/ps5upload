@@ -68,6 +68,11 @@ typedef struct session {
     uint64_t requests, reconnects;
     uint64_t ra_from; /* read-ahead starts here: the block after the last one asked for */
     double last_req;
+    unsigned ra;  /* blocks read ahead */
+    unsigned win; /* reads in flight at once (fetcher_window); 0 = one at a time (fetcher) */
+    /* for the line logged at the end (under mu) */
+    double t_first, t_last, fetch_s, wait_s; /* t_first: the first request; t_last: the last byte sent */
+    uint64_t fetches, sent;
 } session_t;
 
 typedef struct {
@@ -202,7 +207,7 @@ static slot_t *next_locked(session_t *s) {
         pick->state = SL_FETCHING;
         return pick;
     }
-    end = s->ra_from + SERVE_READAHEAD;
+    end = s->ra_from + s->ra;
     if (end > s->nblocks) end = s->nblocks;
     for (b = s->ra_from; b < end; b++) {
         if (find_locked(s, (int64_t)b)) continue;
@@ -218,10 +223,48 @@ static slot_t *next_locked(session_t *s) {
  * REST, a WebDAV server with no Range). Anything else may be a NAS coming back: tried again. */
 static int refused_for_good(int rc) { return rc == XE_NOT_SUPPORTED; }
 
+/* A read of block b failed with rc (mu held, and held again on return): 0 = waited, reconnected
+ * (when the side can) and the caller tries again; -1 = the session failed (refused for good, or
+ * unreadable for retry_s). The same for one read at a time and for a window. */
+static int after_failure(session_t *s, int rc, int64_t b, double *fail_since, unsigned *attempt) {
+    if (!*fail_since) *fail_since = mono_s();
+    if (refused_for_good(rc)) {
+        /* the server says no, not "not now": waiting the retry time out would only hold Sony */
+        smbd_log("serve %s: block %lld refused (%d); the session fails", s->id, (long long)b, rc);
+        s->failed = 1;
+        snprintf(s->err, sizeof s->err, "share_refused");
+        pthread_cond_broadcast(&s->cv);
+        return -1;
+    }
+    smbd_log("serve %s: block %lld not read (%d); trying again", s->id, (long long)b, rc);
+    if (mono_s() - *fail_since >= (double)s->opts.retry_s) {
+        s->failed = 1;
+        snprintf(s->err, sizeof s->err, "share_unreadable");
+        pthread_cond_broadcast(&s->cv);
+        return -1;
+    }
+    pthread_mutex_unlock(&s->mu);
+    nap_ms(s->opts.backoff_ms((*attempt)++));
+    /* every handle is invalid after a reconnect; the file is opened again by the next read */
+    if (s->fs.ops->reconnect) {
+        if (s->fs.ops->reconnect(&s->fs) == 0) {
+            pthread_mutex_lock(&s->mu);
+            s->reconnects++;
+            pthread_mutex_unlock(&s->mu);
+        }
+        s->fh = NULL;
+    } else if (s->fh) {
+        s->fs.ops->close(&s->fs, s->fh);
+        s->fh = NULL;
+    }
+    pthread_mutex_lock(&s->mu);
+    return 0;
+}
+
 static void *fetcher(void *arg) {
     session_t *s = arg;
     uint8_t *tmp = malloc(s->block);
-    double fail_since = 0;
+    double fail_since = 0, t0;
     unsigned attempt = 0;
     smbd_name_thread();
     pthread_mutex_lock(&s->mu);
@@ -243,6 +286,7 @@ static void *fetcher(void *arg) {
         }
         b = x->blk;
         len = block_len(s, b);
+        t0 = mono_s();
         pthread_mutex_unlock(&s->mu);
         /* read into a buffer of our own: the slot's could be handed to a sender the moment it is ready */
         rc = read_block(s, b, tmp, len);
@@ -252,6 +296,8 @@ static void *fetcher(void *arg) {
             x->len = len;
             x->state = SL_READY;
             x->used = mono_s();
+            s->fetches++;
+            s->fetch_s += x->used - t0;
             fail_since = 0;
             attempt = 0;
             pthread_cond_broadcast(&s->cv);
@@ -259,51 +305,179 @@ static void *fetcher(void *arg) {
         }
         /* not read: a request waiting for it keeps waiting; read-ahead lets it go */
         x->state = x->waiters ? SL_WANTED : SL_FREE;
-        if (!fail_since) fail_since = mono_s();
-        if (refused_for_good(rc)) {
-            /* the server says no, not "not now": waiting the retry time out would only hold Sony */
-            smbd_log("serve %s: block %lld refused (%d); the session fails", s->id, (long long)b, rc);
-            s->failed = 1;
-            snprintf(s->err, sizeof s->err, "share_refused");
-            pthread_cond_broadcast(&s->cv);
-            break;
-        }
-        smbd_log("serve %s: block %lld not read (%d); trying again", s->id, (long long)b, rc);
-        if (mono_s() - fail_since >= (double)s->opts.retry_s) {
-            s->failed = 1;
-            snprintf(s->err, sizeof s->err, "share_unreadable");
-            pthread_cond_broadcast(&s->cv);
-            break;
-        }
-        pthread_mutex_unlock(&s->mu);
-        nap_ms(s->opts.backoff_ms(attempt++));
-        /* every handle is invalid after a reconnect; the file is opened again by the next read */
-        if (s->fs.ops->reconnect) {
-            if (s->fs.ops->reconnect(&s->fs) == 0) {
-                pthread_mutex_lock(&s->mu);
-                s->reconnects++;
-                pthread_mutex_unlock(&s->mu);
-            }
-            s->fh = NULL;
-        } else if (s->fh) {
-            s->fs.ops->close(&s->fs, s->fh);
-            s->fh = NULL;
-        }
-        pthread_mutex_lock(&s->mu);
+        if (after_failure(s, rc, b, &fail_since, &attempt) != 0) break;
     }
     pthread_mutex_unlock(&s->mu);
     free(tmp);
     return NULL;
 }
 
+/* ---- several reads in flight at once (#1017) ----
+ *
+ * One read at a time leaves the line idle for a round trip and the server's own disk between
+ * blocks. A side that can (read_window) gets up to s->win reads in flight on its one connection,
+ * each one whole block read straight into the block's slot (a slot being fetched is never handed
+ * out or reused: claim_locked takes only free or ready ones), answered in any order. Blocks a
+ * request waits for go first (next_locked), then read-ahead.
+ *
+ * A short answer asks again for the rest of that block at its own offset. A failed read (or an
+ * answer of 0: the file got shorter) stops new ones; once every read out is in, the blocks not yet
+ * complete are let go as one read failing is (a request waiting keeps its block wanted) and the
+ * same after_failure runs: refused for good fails at once, else wait, reconnect, try again, and
+ * fail after retry_s. The thread never ends with a read out: its buffer is a slot's, freed after
+ * the join (teardown). */
+
+typedef struct {
+    slot_t *x; /* NULL: unused */
+    int64_t b;
+    uint32_t len, fill;
+    int flying;
+    double t0;
+    xread_t r;
+} wreq_t;
+
+/* Called without mu: the slot's buffer does not move while it is being fetched. */
+static int win_issue(session_t *s, wreq_t *e) {
+    e->r.buf = e->x->buf + e->fill;
+    e->r.len = e->len - e->fill;
+    e->r.off = (uint64_t)e->b * s->block + e->fill;
+    e->r.got = 0;
+    e->r.done = 0;
+    return s->fs.ops->read_start(&s->fs, s->fh, &e->r);
+}
+
+/* The answers that came in (mu held). An error is kept in *err (the first one). */
+static void win_collect(session_t *s, wreq_t *q, unsigned *inflight, int *err, double *fail_since, unsigned *attempt) {
+    double now = mono_s();
+    unsigned i;
+    for (i = 0; i < s->win; i++) {
+        wreq_t *e = &q[i];
+        if (!e->flying || !e->r.done) continue;
+        e->flying = 0;
+        (*inflight)--;
+        if (e->r.got < 0) {
+            if (!*err) *err = (int)e->r.got;
+        } else if (e->r.got == 0 || (unsigned long long)e->r.got > e->r.len) {
+            if (!*err) *err = XE_IO; /* shorter than when the session started, or a broken answer */
+        } else {
+            e->fill += (uint32_t)e->r.got;
+            if (e->fill == e->len) {
+                e->x->len = e->len;
+                e->x->state = SL_READY;
+                e->x->used = now;
+                s->fetches++;
+                s->fetch_s += now - e->t0;
+                e->x = NULL;
+                *fail_since = 0;
+                *attempt = 0;
+                pthread_cond_broadcast(&s->cv);
+            }
+        }
+    }
+}
+
+static void *fetcher_window(void *arg) {
+    session_t *s = arg;
+    wreq_t *q = calloc(s->win, sizeof *q);
+    double fail_since = 0;
+    unsigned attempt = 0, inflight = 0, i;
+    int err = 0, rc;
+    smbd_name_thread();
+    pthread_mutex_lock(&s->mu);
+    if (!q) {
+        s->failed = 1;
+        snprintf(s->err, sizeof s->err, "out_of_memory");
+        pthread_cond_broadcast(&s->cv);
+    }
+    while (q && s->running && !s->failed) {
+        int busy = 0, pass;
+        if (!err && !s->fh) { /* at the start and after a reconnect */
+            void *fh = NULL;
+            pthread_mutex_unlock(&s->mu);
+            rc = s->fs.ops->open_read(&s->fs, s->path, &fh);
+            pthread_mutex_lock(&s->mu);
+            if (rc != 0) err = rc;
+            else s->fh = fh;
+        }
+        /* pass 0: the rest of blocks that came back short; pass 1: new blocks while there is room */
+        for (pass = 0; pass < 2 && !err && !busy; pass++) {
+            for (i = 0; i < s->win && !err && !busy && s->running; i++) {
+                wreq_t *e = &q[i];
+                if (e->flying || (pass == 0) != (e->x != NULL)) continue;
+                if (!e->x) {
+                    slot_t *x = next_locked(s);
+                    if (!x) break;
+                    e->x = x;
+                    e->b = x->blk;
+                    e->len = block_len(s, x->blk);
+                    e->fill = 0;
+                    e->t0 = mono_s();
+                }
+                pthread_mutex_unlock(&s->mu);
+                rc = win_issue(s, e);
+                pthread_mutex_lock(&s->mu);
+                if (rc == 0) {
+                    e->flying = 1;
+                    inflight++;
+                } else if (rc == 1) {
+                    busy = 1; /* the answers on their way make room */
+                } else {
+                    err = rc;
+                }
+            }
+        }
+        if (inflight == 0) {
+            int64_t b = -1;
+            if (!err && busy) err = XE_IO; /* "not now" with nothing out would never change */
+            if (!err) {
+                struct timespec ts;
+                abs_in(&ts, 1000);
+                pthread_cond_timedwait(&s->cv, &s->mu, &ts);
+                continue;
+            }
+            /* every read is in: the blocks not complete are let go, as one failed read is */
+            for (i = 0; i < s->win; i++) {
+                wreq_t *e = &q[i];
+                if (!e->x) continue;
+                if (b < 0 || e->b < b) b = e->b;
+                e->x->state = e->x->waiters ? SL_WANTED : SL_FREE;
+                e->x = NULL;
+            }
+            rc = err;
+            err = 0;
+            if (after_failure(s, rc, b, &fail_since, &attempt) != 0) break;
+            continue;
+        }
+        pthread_mutex_unlock(&s->mu);
+        rc = s->fs.ops->read_wait(&s->fs);
+        pthread_mutex_lock(&s->mu);
+        win_collect(s, q, &inflight, &err, &fail_since, &attempt);
+        if (rc < 0 && !err) err = rc;
+    }
+    /* Stopped (or failed) with reads out: they land in slot buffers, so they come in first (each is
+     * bounded by the share's own timeout; a failed wait ends them all). */
+    while (inflight) {
+        int dummy = 0;
+        pthread_mutex_unlock(&s->mu);
+        (void)s->fs.ops->read_wait(&s->fs);
+        pthread_mutex_lock(&s->mu);
+        win_collect(s, q, &inflight, &dummy, &fail_since, &attempt);
+    }
+    pthread_mutex_unlock(&s->mu);
+    free(q);
+    return NULL;
+}
+
 /* Block b ready and held (refs) for the caller: the slot, or NULL when the session ends or failed. */
 static slot_t *get_block(session_t *s, int64_t b) {
     slot_t *x;
+    double since = 0; /* when this request started waiting on the share */
     pthread_mutex_lock(&s->mu);
     /* read-ahead follows the stream, not Sony's visits to the head and the tail */
     if (!pinned(s, b)) s->ra_from = (uint64_t)b + 1;
     for (;;) {
         if (!s->running || s->failed) {
+            if (since) s->wait_s += mono_s() - since;
             pthread_mutex_unlock(&s->mu);
             return NULL;
         }
@@ -311,9 +485,11 @@ static slot_t *get_block(session_t *s, int64_t b) {
         if (x && x->state == SL_READY) {
             x->refs++;
             x->used = mono_s();
+            if (since) s->wait_s += x->used - since;
             pthread_mutex_unlock(&s->mu);
             return x;
         }
+        if (!since) since = mono_s();
         if (!x) {
             x = claim_locked(s, b);
             if (x) pthread_cond_broadcast(&s->cv);
@@ -368,7 +544,9 @@ static int send_range(session_t *s, int conn, uint64_t start, uint64_t end) {
         put_block(s, x);
         pthread_mutex_lock(&s->mu);
         inst_coverage_add(&s->cov, off, off + n - 1);
+        s->sent += n;
         s->last_req = mono_s(); /* a body still moving is not idle */
+        s->t_last = s->last_req;
         pthread_mutex_unlock(&s->mu);
         off += n;
     }
@@ -396,6 +574,7 @@ static int serve_one(session_t *s, int conn, const char *req, size_t rlen) {
     pthread_mutex_lock(&s->mu);
     s->requests++;
     s->last_req = mono_s();
+    if (!s->t_first) s->t_first = s->last_req;
     pthread_mutex_unlock(&s->mu);
     end = s->size ? s->size - 1 : 0;
     if (inst_http_header(req, "Range", rangev, sizeof rangev)) rr = inst_parse_range(rangev, s->size, &start, &end);
@@ -545,6 +724,24 @@ static void summarize(const session_t *s, const char *state) {
     g_last.port = s->port;
 }
 
+/* One line when a session ends (#1017): how fast the share fed Sony, and how long Sony waited. */
+static void log_summary(session_t *s) {
+    double secs;
+    uint64_t covered;
+    pthread_mutex_lock(&s->mu);
+    /* from Sony's first request to the last byte sent (the session lives on idle after that) */
+    secs = s->t_first && s->t_last > s->t_first ? s->t_last - s->t_first : 0;
+    covered = inst_coverage_bytes(&s->cov);
+    smbd_log("serve %s: done: %llu of %llu bytes (%llu sent) in %.1f s, %.1f MiB/s; %llu requests, %llu reconnects; "
+             "%llu blocks read, %.1f ms each on average, %u at once%s; Sony waited %.1f s on the share",
+             s->id, (unsigned long long)covered, (unsigned long long)s->size, (unsigned long long)s->sent, secs,
+             secs > 0 ? (double)s->sent / (1024.0 * 1024.0) / secs : 0.0, (unsigned long long)s->requests,
+             (unsigned long long)s->reconnects, (unsigned long long)s->fetches,
+             s->fetches ? s->fetch_s * 1000.0 / (double)s->fetches : 0.0, s->win ? s->win : 1u,
+             s->win ? " (window)" : "", s->wait_s);
+    pthread_mutex_unlock(&s->mu);
+}
+
 /* Ends a session nobody else can reach any more (detached from g_live). */
 static void teardown(session_t *s) {
     int i;
@@ -555,6 +752,7 @@ static void teardown(session_t *s) {
     if (s->have_listener) pthread_join(s->listener, NULL);
     if (s->listen_fd >= 0) close(s->listen_fd);
     if (s->have_fetcher) pthread_join(s->fetcher, NULL);
+    if (s->have_fetcher) log_summary(s);
     pthread_mutex_lock(&s->mu);
     for (i = 0; i < SERVE_CONNS_MAX; i++)
         if (s->conns[i] >= 0) shutdown(s->conns[i], SHUT_RDWR);
@@ -629,6 +827,18 @@ int serve_start(xfs_t *fs, void (*fs_close)(xfs_t *), const char *path, const ch
     s->nblocks = (st.size + s->block - 1) / s->block;
     s->nslots = s->opts.cache_bytes / s->block;
     if (s->nslots < SERVE_TAIL_BLOCKS + 3) s->nslots = SERVE_TAIL_BLOCKS + 3;
+    /* Read-ahead and the window take at most half the cache: more would drop blocks read ahead
+     * before Sony asks for them, and read them again. */
+    s->ra = s->opts.readahead ? s->opts.readahead : SERVE_READAHEAD;
+    if (s->ra > s->nslots / 2) s->ra = s->nslots / 2;
+    if (s->ra < 1) s->ra = 1;
+    s->win = s->opts.window;
+    if (s->win > SERVE_WINDOW_MAX) s->win = SERVE_WINDOW_MAX;
+    if (s->win > s->nslots / 2) s->win = s->nslots / 2;
+    if (s->win > s->ra) s->win = s->ra;
+    if (s->win < 2 || !s->fs.ops->read_window || !s->fs.ops->read_start || !s->fs.ops->read_wait ||
+        !s->fs.ops->read_window(&s->fs))
+        s->win = 0; /* one read at a time */
     s->slots = calloc(s->nslots, sizeof *s->slots);
     pthread_mutex_init(&s->mu, NULL);
     pthread_cond_init(&s->cv, NULL);
@@ -675,7 +885,7 @@ int serve_start(xfs_t *fs, void (*fs_close)(xfs_t *), const char *path, const ch
         teardown(s);
         return XE_IO;
     }
-    if (pthread_create(&s->fetcher, NULL, fetcher, s) != 0) {
+    if (pthread_create(&s->fetcher, NULL, s->win ? fetcher_window : fetcher, s) != 0) {
         teardown(s);
         return XE_NOMEM;
     }
@@ -694,7 +904,8 @@ int serve_start(xfs_t *fs, void (*fs_close)(xfs_t *), const char *path, const ch
     snprintf(out->id, sizeof out->id, "%s", s->id);
     out->port = s->port;
     out->size = s->size;
-    smbd_log("serve %s: %llu bytes on 127.0.0.1:%u", s->id, (unsigned long long)s->size, (unsigned)s->port);
+    smbd_log("serve %s: %llu bytes on 127.0.0.1:%u, %u blocks read ahead, %u read(s) at once", s->id,
+             (unsigned long long)s->size, (unsigned)s->port, s->ra, s->win ? s->win : 1u);
     return 0;
 }
 
