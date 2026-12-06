@@ -18,7 +18,12 @@ export function CodeBox({ source, title, onRoom }: { source: RoomsSource; title?
   const go = async () => {
     setBusy(true);
     const r = await lookUpCode(text, source, (t) => !!parseJoinLink(t)).finally(() => setBusy(false));
-    if ("link" in r) return location.assign(r.link);
+    if ("link" in r) {
+      // Only an http(s) join link the parser accepted is followed, never another scheme.
+      const u = new URL(r.link, location.href);
+      if (u.protocol === "https:" || u.protocol === "http:") return location.assign(u.href);
+      return setMiss(tr("join_code_no_room", undefined, "No open room has that room code. Check it with your friend."));
+    }
     if ("room" in r) return onRoom(r.room, r.code);
     setMiss(
       r.miss === "busy"
