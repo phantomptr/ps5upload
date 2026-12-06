@@ -19,7 +19,7 @@ mkdir -p "$out/obj" "$out/logs" "$out/deps"
 # A test build only: its own title id, beside the PS5 app (FAKE99261).
 title_id=FAKE99261
 content_id=UP9000-FAKE99261_00-PS5UPLOADPLAY000
-title='PS5Upload Play (PS4 test)'
+title='PS5Upload Play'
 app_ver=00.01
 paid=0x3800000000000011
 
