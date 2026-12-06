@@ -25,7 +25,7 @@
 static char g_log[1024];
 /* The last lines that say what a scan left out: a package not read, and the scan's count of them. */
 static char g_not_listed[1024], g_left_out[1024], g_not_looked[1024], g_unlisted[1024], g_stopped[1024];
-static char g_covers[1024], g_bigdir[1024];
+static char g_covers[1024], g_bigdir[1024], g_passed[1024], g_saves[1024];
 /* Every "not listed" line of the run, one after another (they come in the order the share lists). */
 static char g_all_not_listed[8192];
 void smbd_log(const char *fmt, ...) {
@@ -46,6 +46,8 @@ void smbd_log(const char *fmt, ...) {
     if (strstr(g_log, "stopped at its limit")) memcpy(g_stopped, g_log, sizeof g_stopped);
     if (strstr(g_log, "covers not kept")) memcpy(g_covers, g_log, sizeof g_covers);
     if (strstr(g_log, "the rest of this folder")) memcpy(g_bigdir, g_log, sizeof g_bigdir);
+    if (strstr(g_log, "the rest of it passed over")) memcpy(g_passed, g_log, sizeof g_passed);
+    if (strstr(g_log, "save data folders passed over")) memcpy(g_saves, g_log, sizeof g_saves);
 }
 
 static int g_fail;
@@ -441,9 +443,11 @@ int main(void) {
         memcpy(saved, g_root, sizeof saved);
         snprintf(g_root, sizeof g_root, "%s/two", base);
         mkdir(g_root, 0777);
+        /* the files right in the root: its own listing uses the budget (a folder below it would
+         * walk on its own share, and one with no game in it does not mark the result) */
         for (k = 0; k < 10; k++) {
             char f[64];
-            snprintf(f, sizeof f, "a/junk/f%d.txt", k);
+            snprintf(f, sizeof f, "a/f%d.txt", k);
             put(f, "x", 1);
         }
         put_pkg_as("b/Game.pkg", "01.00", "gd", "Second Drive Game", "CUSA11111", "UP0000-CUSA11111_00-SECONDDRIVEGAME0");
@@ -460,25 +464,115 @@ int main(void) {
         free(j);
         CHECK(strstr(g_stopped, "/two/a: stopped at its limit (entries)") != NULL);
 
-        /* one folder over LIB_DIR_ENTRIES_MAX is left part read; the walk goes on to the others */
+        /* one folder over LIB_DIR_ENTRIES_MAX is left part read; the walk goes on to the others.
+         * Its top folder held a game, so the result is not whole. */
         snprintf(g_root, sizeof g_root, "%s/three", base);
         mkdir(g_root, 0777);
-        mkdirs("big");
+        mkdirs("box/big");
         for (k = 0; k <= (int)LIB_DIR_ENTRIES_MAX; k++) {
             char f[64];
-            snprintf(f, sizeof f, "big/f%05d", k);
+            snprintf(f, sizeof f, "box/big/f%05d", k);
             put(f, "", 0);
         }
+        put_pkg_as("box/Mine.pkg", "01.00", "gd", "Beside The Big Folder", "CUSA22223", "UP0000-CUSA22223_00-BESIDETHEBIGFOLD");
         put_pkg_as("zz/Game.pkg", "01.00", "gd", "After The Big Folder", "CUSA22222", "UP0000-CUSA22222_00-AFTERTHEBIGFOLDR");
         memset(&pr, 0, sizeof pr);
         g_bigdir[0] = '\0';
         CHECK(lib_scan(&fs, "three", g_root, NULL, g_out, NULL, &pr) == 0);
         snprintf(p2, sizeof p2, "%s/three.json", g_out);
         j = slurp(p2);
-        CHECK(j && strstr(j, "\"title\":\"After The Big Folder\"") && strstr(j, "\"complete\":false") &&
-              strstr(j, "\"stopped\":\"entries\""));
+        CHECK(j && strstr(j, "\"title\":\"After The Big Folder\"") && strstr(j, "\"title\":\"Beside The Big Folder\"") &&
+              strstr(j, "\"complete\":false") && strstr(j, "\"stopped\":\"entries\""));
         free(j);
-        CHECK(strstr(g_bigdir, "/three/big: over 5000 entries") != NULL);
+        CHECK(strstr(g_bigdir, "/three/box/big: over 5000 entries") != NULL);
+
+        /* #1096: the same big folder with no game anywhere in its top folder (an emulator's files)
+         * is passed over with a line in the log, and the result stays complete */
+        snprintf(g_root, sizeof g_root, "%s/three", base);
+        {
+            char from[700], to[700];
+            snprintf(from, sizeof from, "%s/box/Mine.pkg", g_root);
+            snprintf(to, sizeof to, "%s/Mine.pkg.moved", base);
+            CHECK(rename(from, to) == 0);
+        }
+        memset(&pr, 0, sizeof pr);
+        g_passed[0] = '\0';
+        CHECK(lib_scan(&fs, "three", g_root, NULL, g_out, NULL, &pr) == 0);
+        j = slurp(p2);
+        CHECK(j && strstr(j, "\"title\":\"After The Big Folder\"") && strstr(j, "\"complete\":true") &&
+              strstr(j, "\"stopped\":null"));
+        free(j);
+        CHECK(strstr(g_passed, "/three/box: no games in its first") != NULL);
+
+        /* #1096: a save tool's export (<user id>/<save>/sce_sys/param.sfo CATEGORY "sd", its
+         * icon0.png beside) is no game: not listed, and nothing inside it either */
+        snprintf(g_root, sizeof g_root, "%s/saves", base);
+        mkdir(g_root, 0777);
+        {
+            static const char *keys[] = { "CATEGORY", "TITLE", "TITLE_ID", "SAVEDATA_DIRECTORY" };
+            static const char *svals[] = { "sd", "Some Game", "CUSA55555", "SAVEDATA00" };
+            static const char *gvals[] = { "gd", "Real Dump", "CUSA66666", "" };
+            uint8_t sfo[4096];
+            size_t sl = build_sfo(sfo, keys, svals, 4);
+            put("PS4/SAVEDATA/17803973/sce_sys/param.sfo", sfo, sl);
+            put("PS4/SAVEDATA/17803973/sce_sys/icon0.png", k_png, sizeof k_png);
+            put("PS4/SAVEDATA/17803973/sdimg_SAVEDATA00", "save", 4);
+            /* a folder below it with a game's param file: still the save's, not walked into */
+            sl = build_sfo(sfo, keys, gvals, 3);
+            put("PS4/SAVEDATA/17803973/SAVEDATA00/sce_sys/param.sfo", sfo, sl);
+            put("PS4/SAVEDATA/17803973/SAVEDATA00/sce_sys/icon0.png", k_png, sizeof k_png);
+            put("Games/CUSA66666/sce_sys/param.sfo", sfo, sl);
+            put("Games/CUSA66666/sce_sys/icon0.png", k_png, sizeof k_png);
+        }
+        memset(&pr, 0, sizeof pr);
+        g_log[0] = '\0';
+        CHECK(lib_scan(&fs, "saves", g_root, NULL, g_out, NULL, &pr) == 0);
+        snprintf(p2, sizeof p2, "%s/saves.json", g_out);
+        j = slurp(p2);
+        CHECK(j && count_items(j) == 1 && strstr(j, "\"title\":\"Real Dump\"") && strstr(j, "/Games/CUSA66666\"") &&
+              !strstr(j, "17803973") && !strstr(j, "SAVEDATA00") && strstr(j, "\"complete\":true"));
+        free(j);
+        CHECK(count_icons("saves-") == 1); /* the dump's cover; the save's icon0.png is not kept */
+        CHECK(strstr(g_saves, "saves: 1 save data folders passed over") != NULL);
+
+        /* #1096: each folder at the top of a root walks on its own share of the root's entries. A
+         * huge folder with no game in it (emulator data, Minecraft add-ons on /data) used the whole
+         * root, and "some games may be missing" showed on every scan. Now it is passed over and the
+         * result is complete; the games beside it are found. */
+        snprintf(g_root, sizeof g_root, "%s/shares", base);
+        mkdir(g_root, 0777);
+        for (k = 0; k < 120; k++) {
+            char f[64];
+            snprintf(f, sizeof f, "emu/sdmc/d%d/f%d.bin", k % 6, k);
+            put(f, "x", 1);
+        }
+        put_pkg_as("games/Game.pkg", "01.00", "gd", "Beside The Emulator", "CUSA77777", "UP0000-CUSA77777_00-BESIDETHEEMULATR");
+        put_pkg_as("pkgs/Other.pkg", "01.00", "gd", "Another Folder", "CUSA77778", "UP0000-CUSA77778_00-ANOTHERFOLDER000");
+        memset(&pr, 0, sizeof pr);
+        memset(&lim, 0, sizeof lim);
+        lim.entries_max = 60;
+        g_stopped[0] = g_passed[0] = '\0';
+        CHECK(lib_scan(&fs, "shares", g_root, NULL, g_out, &lim, &pr) == 0);
+        snprintf(p2, sizeof p2, "%s/shares.json", g_out);
+        j = slurp(p2);
+        CHECK(j && strstr(j, "\"title\":\"Beside The Emulator\"") && strstr(j, "\"title\":\"Another Folder\"") &&
+              strstr(j, "\"complete\":true") && strstr(j, "\"stopped\":null"));
+        free(j);
+        CHECK(strstr(g_passed, "/shares/emu: no games in its first") != NULL);
+        CHECK(g_stopped[0] == '\0');
+
+        /* ... but a huge folder that held a game and ran out of its share is part read: the
+         * result says so, as before */
+        put_pkg_as("emu/Emulated.pkg", "01.00", "gd", "Inside The Big Folder", "CUSA88888", "UP0000-CUSA88888_00-INSIDETHEBIGFOLD");
+        memset(&pr, 0, sizeof pr);
+        g_stopped[0] = g_passed[0] = '\0';
+        CHECK(lib_scan(&fs, "shares", g_root, NULL, g_out, &lim, &pr) == 0);
+        j = slurp(p2);
+        CHECK(j && strstr(j, "\"title\":\"Inside The Big Folder\"") && strstr(j, "\"title\":\"Beside The Emulator\"") &&
+              strstr(j, "\"title\":\"Another Folder\"") && strstr(j, "\"complete\":false") && strstr(j, "\"stopped\":\"entries\""));
+        free(j);
+        CHECK(strstr(g_stopped, "/shares/emu: stopped at its limit (entries)") != NULL);
+        CHECK(g_passed[0] == '\0');
 
         /* one game's many add-ons, each with a cover, used the whole cover budget and the games
          * after them had none: add-ons get a share of it (#1096) */

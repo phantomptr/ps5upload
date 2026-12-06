@@ -12,14 +12,12 @@ import type { JoinStatus, ViewerInfo } from "../lib/joinProtocol";
 import { gamepadsOf } from "../lib/nativePad";
 import { deadzonesFor, profileFor } from "../lib/padProfiles";
 import {
-  DEFAULT_KEYMAP,
   IDLE_PAD,
   mergePads,
   padFromGamepads,
   PadButton,
   padFromKeys,
   playRumble,
-  type KeyAction,
   type PadState,
 } from "../lib/remotePlayStream";
 import { makeWatchPlayer, type MsePlayer, type SoundReport, type WatchPlayer, type WatchProblem } from "../pad/watchPlayer";
@@ -29,6 +27,7 @@ import { setPadForwardReason } from "../lib/androidPadBridge";
 import type { NetPath } from "./netPath";
 import type { JoinTransport } from "./rtcTransport";
 import { TrackPlayer } from "./trackPlayer";
+import { guestKeymap } from "./guestKeymap";
 import { classify, RttMeter, type Tier } from "./routeTier";
 import { RoomLink } from "./roomLink";
 import { deviceId, friendKeys, keepPass, passFor, rememberPlayed } from "../lib/room/played";
@@ -122,11 +121,9 @@ export function roomHello(knock: JoinSessionOptions["knock"] = null, keys: reado
 /** How often the way is read again while joined (ICE may move to another pair). */
 export const PATH_EVERY_MS = 5000;
 
-/** A guest's keyboard (#654): Remote Play's default keys, except Escape, which stays the
- *  browser's (it leaves full screen). */
-export const GUEST_KEYMAP: Record<string, KeyAction> = Object.fromEntries(
-  Object.entries(DEFAULT_KEYMAP).filter(([code]) => code !== "Escape"),
-);
+/** A guest's keyboard (#654): guestKeymap.ts (Remote Play's keys, changeable on this device;
+ *  never Escape, which stays the browser's, nor the push-to-talk key). */
+export { GUEST_KEYMAP } from "./guestKeymap";
 
 /** The keys held on this device (KeyboardEvent.code), while a session listens. */
 export const guestHeld = new Set<string>();
@@ -135,7 +132,7 @@ export const guestHeld = new Set<string>();
 export function isPadKey(
   e: Pick<KeyboardEvent, "code" | "target" | "ctrlKey" | "metaKey" | "altKey"> & { shiftKey?: boolean },
 ): boolean {
-  if (!(e.code in GUEST_KEYMAP) || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (!(e.code in guestKeymap()) || e.ctrlKey || e.metaKey || e.altKey) return false;
   const t = e.target as (HTMLElement & { isContentEditable?: boolean }) | null;
   // Tab is the game's Options: Shift+Tab is how a keyboard reaches the page's own buttons (Leave),
   // and from there Tab moves between them.
@@ -201,7 +198,7 @@ export function devicePad(): PadState {
   if (padChecking) return { ...IDLE_PAD };
   const pads = padFromGamepads(gamepadsOf(typeof navigator === "undefined" ? undefined : navigator), profileFor, deadzonesFor);
   const touch = rpInput.touchPad;
-  const merged = mergePads(mergePads(pads, padFromKeys(guestHeld, GUEST_KEYMAP)), touch);
+  const merged = mergePads(mergePads(pads, padFromKeys(guestHeld, guestKeymap())), touch);
   // The page's own PS button (the bar's, the guide's).
   const buttons = rpInput.ps ? merged.buttons | PadButton.PS : merged.buttons;
   return { ...merged, buttons, touch: touch.touch ?? null, motion: rpInput.motion ?? null };

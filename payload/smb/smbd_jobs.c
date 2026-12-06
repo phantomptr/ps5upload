@@ -64,7 +64,10 @@ static void *job_main(void *arg) {
     localfs_init(&local);
     memset(&smb, 0, sizeof smb);
     if (j->kind == JOB_SCAN_LOCAL) {
-        rc = lib_scan(&local, j->dst, SMBD_LIB_CONSOLE_ROOTS, SMBD_LIB_CONSOLE_SKIP, SMBD_LIB_DIR, NULL, &j->pr);
+        lib_limits_t lim;
+        memset(&lim, 0, sizeof lim); /* 0: the LIB_* default */
+        lim.entries_max = LIB_CONSOLE_ENTRIES_MAX;
+        rc = lib_scan(&local, j->dst, SMBD_LIB_CONSOLE_ROOTS, SMBD_LIB_CONSOLE_SKIP, SMBD_LIB_DIR, &lim, &j->pr);
     } else if ((rc = rfs_open(&smb, &j->conn, j->detail, sizeof j->detail, &j->cert)) == 0) {
         copy_opts_t o;
         memset(&o, 0, sizeof o);

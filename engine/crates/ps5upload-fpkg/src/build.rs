@@ -357,14 +357,40 @@ fn build_mode(
     if files.is_empty() {
         return format_err(format!("{} has no files", tree.describe()));
     }
-    // Leftovers of an earlier build stay out of this one (see `sdk_rules`).
+    // Leftovers of an earlier build stay out of this one (see `sdk_rules`). In an Unreal game,
+    // what a run left in its `Saved` folders stays out too, empty folders included.
+    let unreal = sdk_rules::is_unreal_game(files.iter().map(|f| f.path.as_str()));
+    let empty_dirs: Vec<String> = tree
+        .empty_dirs()
+        .iter()
+        .filter(|d| {
+            let why = if unreal {
+                sdk_rules::unreal_saved(d)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                progress(&format!("leaving out {d}/ ({why})"));
+            }
+            why.is_none()
+        })
+        .cloned()
+        .collect();
     let before = files.len();
-    files.retain(|f| match sdk_rules::excluded(&f.path) {
-        Some(why) => {
-            progress(&format!("leaving out {} ({why})", f.path));
-            false
+    files.retain(|f| {
+        match sdk_rules::excluded(&f.path).or_else(|| {
+            if unreal {
+                sdk_rules::unreal_saved(&f.path)
+            } else {
+                None
+            }
+        }) {
+            Some(why) => {
+                progress(&format!("leaving out {} ({why})", f.path));
+                false
+            }
+            None => true,
         }
-        None => true,
     });
     if files.len() != before {
         progress(&format!(
@@ -397,7 +423,7 @@ fn build_mode(
         && std::env::var("PS5UPLOAD_FPKG_KRAKEN_STORE").as_deref() != Ok("1");
     let mut notes: Vec<String> = Vec::new();
     {
-        let early = plan::build_tree(&files, tree.empty_dirs(), request.kraken)?;
+        let early = plan::build_tree(&files, &empty_dirs, request.kraken)?;
         let stored = estimate_size(&early)?;
         let stored = stored + package_limit::container_allowance(stored / BLOCK);
         let fit = fit_of(stored, false);
@@ -714,7 +740,7 @@ fn build_mode(
 
     enter(control, Stage::Plan);
     progress(&format!("planning {}", tree.describe()));
-    let mut plan = plan::build_tree(&files, tree.empty_dirs(), request.kraken)?;
+    let mut plan = plan::build_tree(&files, &empty_dirs, request.kraken)?;
     plan.mark_modules(|path| {
         tree.read_range(path, 0, 4)
             .is_ok_and(|head| plan::is_module_header(&head))

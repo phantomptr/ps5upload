@@ -47,6 +47,8 @@ export type SheetAction =
   | "hex"
   | "unpack"
   | "install"
+  /** Install selected (#1121): the packages among the selection, each queued in turn. */
+  | "installsel"
   /** Add to the console's queue (#982): a package's install, or a copy from a share. */
   | "queue"
   | "loadpayload"
@@ -78,6 +80,7 @@ const ITEMS: Record<SheetAction, { icon: LucideIcon; key: string }> = {
   hex: { icon: Binary, key: "cw_files_vw_as_hex" },
   unpack: { icon: FileArchive, key: "cw_files_unpack" },
   install: { icon: PackagePlus, key: "cw_pkg_install" },
+  installsel: { icon: PackagePlus, key: "cw_files_install_sel" },
   queue: { icon: ListPlus, key: "cw_queue_add" },
   loadpayload: { icon: Rocket, key: "cw_payload_load" },
   extract: { icon: PackageOpen, key: "cw_files_extract" },

@@ -26,8 +26,14 @@
  * the same title id and are each an item ("type" says which), wherever in the walk they sit. One
  * whose header does not read is left out, and the daemon's log names it and why.
  *
+ * A folder whose sce_sys/param.sfo says save data (CATEGORY "sd": a save tool's export) is no game:
+ * not listed and not walked into.
+ *
  * Bounded, because a share can be huge: LIB_DEPTH_MAX folders deep, LIB_ENTRIES_MAX entries looked
- * at in each root (the console's drives are roots of one scan), LIB_DIR_ENTRIES_MAX per folder,
+ * at in each root (the console's drives are roots of one scan, LIB_CONSOLE_ENTRIES_MAX each), each
+ * folder at a root's top walking on its own share of them (an even part of what the root has left:
+ * one huge folder never uses up its root; one that runs out with no game found in it is passed
+ * over, logged, and the result stays complete), LIB_DIR_ENTRIES_MAX per folder,
  * LIB_ITEMS_MAX items, LIB_TIME_MAX_S, covers up to LIB_ICON_MAX each and LIB_ICON_BUDGET together.
  * Items, time or the result's size end the walk with "stopped" naming it; a root or a folder over
  * its entries limit is left part read and the walk goes on, the result then "entries" and not
@@ -52,6 +58,11 @@
  * time limits are what bound a walk of a big share, this only how far a single branch goes. */
 #define LIB_DEPTH_MAX 12
 #define LIB_ENTRIES_MAX 20000u
+/* A console drive's own (#1096): /data keeps emulator, mod and app folders of tens of thousands of
+ * files beside the games. Its listing is local (no round trip per folder as on a share) and the
+ * walk holds one folder's listing at a time (at most LIB_DIR_ENTRIES_MAX), so more entries cost
+ * only time, and LIB_TIME_MAX_S still bounds that and says "time" when it does. */
+#define LIB_CONSOLE_ENTRIES_MAX 100000u
 #define LIB_DIR_ENTRIES_MAX 5000u
 /* 500 until #1096: one game's add-on pack can hold 246 packages, so a share with a few of them
  * stopped before its later folders. The result's own size (LIB_RESULT_MAX) also ends a walk. */
