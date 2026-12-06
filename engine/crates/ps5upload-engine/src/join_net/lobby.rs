@@ -51,6 +51,9 @@ pub(crate) struct Approved {
     #[allow(dead_code)]
     pub via: jr::Via,
     pub at: Instant,
+    /// The seat's token the knock's `ok` gave (None: not known): the seat is given back at once
+    /// when the guest leaves the hub without ever connecting.
+    pub token: Option<String>,
 }
 
 /// An approved gid has this long to connect (design 9.3 #5; the seat waits the resume window).
@@ -115,6 +118,11 @@ pub(crate) fn approve(room: &str, gid: &str, a: Approved) {
             .retain(|_, x| now.saturating_duration_since(x.at) < APPROVED_FOR);
         b.approved.insert((room.to_string(), gid.to_string()), a);
     });
+}
+
+/// The approval of `gid` in `room`, taken out (the guest left the hub).
+fn take_approved(room: &str, gid: &str) -> Option<Approved> {
+    with_book(|b| b.approved.remove(&(room.to_string(), gid.to_string())))
 }
 
 /// `gid` may send SDP/ICE in `room`: approved by a knock (lobby rooms take nothing else).
@@ -469,7 +477,13 @@ async fn session(
                             }
                         }
                         forget_guest(id, &gid);
-                        let _ = cmd.send(Cmd::Left { room: id.to_string(), gid });
+                        let approved = take_approved(id, &gid).and_then(|a| a.token);
+                        let _ = cmd.send(Cmd::Left { room: id.to_string(), gid: gid.clone() });
+                        // Let in, then gone before connecting: the seat goes now (one whose
+                        // peer connected, or who ever came in, keeps the resume window).
+                        if let Some(token) = approved {
+                            let _ = cmd.send(Cmd::ReleaseUnconnected { room: id.to_string(), gid, token });
+                        }
                     }
                     "signal" => {
                         let gid = s("from");
@@ -1058,6 +1072,7 @@ impl crate::join::GuestSocket for KnockSocket {
                     Approved {
                         via: self.via,
                         at: Instant::now(),
+                        token: a.get("token").and_then(Value::as_str).map(str::to_string),
                     },
                 );
             }
@@ -1104,6 +1119,7 @@ mod tests {
             Approved {
                 via: jr::Via::Rooms,
                 at: Instant::now(),
+                token: None,
             },
         );
         assert!(may_offer("lobbyA", "g1"));
@@ -1115,6 +1131,7 @@ mod tests {
             Approved {
                 via: jr::Via::Rooms,
                 at: Instant::now() - APPROVED_FOR,
+                token: None,
             },
         );
         assert!(!may_offer("lobbyA", "g3"));

@@ -1380,6 +1380,9 @@ pub(crate) struct Guest {
     ip: Option<IpAddr>,
     /// Since when the guest's socket is gone (Reconnecting).
     away_since: Option<Instant>,
+    /// A socket of theirs has been attached at least once (a knock's guest that never connected
+    /// has not: [`release_unconnected`]).
+    ever_attached: bool,
     left: Option<(Instant, &'static str)>,
     /// The guest picked a user on the TV (✕ after PS on "Who's using this controller?"), their
     /// pad was seated in a profile, or the host said they are in.
@@ -2306,6 +2309,7 @@ impl Party {
             conn: None,
             ip: None,
             away_since: Some(now),
+            ever_attached: false,
             left: None,
             playing: false,
             ps_pressed: false,
@@ -2352,6 +2356,7 @@ impl Party {
                 fx.push(Effect::Say(old.tx, Out::Bye("replaced")));
             }
             g.away_since = None;
+            g.ever_attached = true;
         }
         fx
     }
@@ -3414,6 +3419,39 @@ fn with_party<R>(key: &str, f: impl FnOnce(&mut Party) -> R) -> Option<R> {
 /// A Play Together is open on some console here (the checks socket answers only then).
 pub(crate) fn together_open() -> bool {
     with_parties(|m| !m.is_empty())
+}
+
+/// A guest let in by a knock over the hub who left the hub before ever connecting (13.1.10): its
+/// seat is given back now instead of after the resume window, so it holds no place (a retry is
+/// not told the room is full) and the host sees no one who never came. A guest who connected
+/// once keeps the window to come back. Returns whether one was let go.
+pub(crate) fn release_unconnected(token: &str) -> bool {
+    let now = Instant::now();
+    let done = with_parties(|m| {
+        for p in m.values_mut() {
+            let Some(id) = p.by_token(token) else {
+                continue;
+            };
+            let never = p
+                .guests
+                .iter()
+                .any(|g| g.id == id && g.conn.is_none() && !g.ever_attached);
+            if !never {
+                return None;
+            }
+            let fx = p.leave(id, "left", now);
+            return Some((p.console.clone(), fx));
+        }
+        None
+    });
+    match done {
+        Some((console, fx)) => {
+            apply(&console, fx);
+            crate::join_net::lobby::changed();
+            true
+        }
+        None => false,
+    }
 }
 
 fn apply(console: &str, fx: Vec<Effect>) {
@@ -9775,6 +9813,40 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// D8: a guest a knock let in who left the hub without ever connecting gives its seat
+    /// back at once; one who connected once keeps the resume window.
+    #[test]
+    fn a_knocked_guest_that_never_came_gives_its_seat_back_at_once() {
+        let console = "10.77.0.248";
+        let mut p = Party::new(console, 1, "Desk".into(), Settings::default());
+        let t = Instant::now();
+        let never = admit(&mut p, "Never", t);
+        let came = admit(&mut p, "Came", t);
+        let (tx, _rx) = conn();
+        p.attach(came, 1, tx);
+        p.detach(came, 1, t);
+        let tok = |p: &Party, id| p.guests.iter().find(|g| g.id == id).unwrap().token.clone();
+        let (t_never, t_came) = (tok(&p, never), tok(&p, came));
+        with_parties(|m| m.insert(host_key(console), p));
+        assert!(
+            !release_unconnected(&t_came),
+            "it came once: the window stays"
+        );
+        assert!(release_unconnected(&t_never));
+        assert!(!release_unconnected(&t_never), "once");
+        assert!(!release_unconnected("no-such-token"));
+        let left = with_party(&host_key(console), |p| {
+            p.guests
+                .iter()
+                .filter(|g| g.active())
+                .map(|g| g.name.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+        assert_eq!(left, ["Came"]);
+        with_parties(|m| m.remove(&host_key(console)));
     }
 
     /// A room keeps one code while it is open (13.1.10): an invite that lapsed past its 30
