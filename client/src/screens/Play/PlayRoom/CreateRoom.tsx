@@ -185,13 +185,16 @@ export function CreateRoomFields({
         data-testid="room-password"
       />
       {pwKept && (
-        <Button size="sm" variant="ghost" onClick={() => set({ password_remove: true })} data-testid="room-password-remove">
-          {tr("room_password_remove", undefined, "Remove password")}
-        </Button>
+        <div>
+          <Button size="sm" variant="ghost" onClick={() => set({ password_remove: true })} data-testid="room-password-remove">
+            {tr("room_password_remove", undefined, "Remove password")}
+          </Button>
+        </div>
       )}
+      {/* Block-level, one per line: inline buttons here ran together on one line with no gap. */}
       <button
         type="button"
-        className="text-sm font-medium text-[var(--color-accent)]"
+        className="block text-left text-sm font-medium text-[var(--color-accent)] hover:underline"
         aria-expanded={more}
         onClick={() => setMore(!more)}
         data-testid="room-more"
@@ -232,7 +235,9 @@ export function CreateRoomFields({
           />
         </div>
       )}
-      <RulesLink onShow={notice.show} />
+      <div>
+        <RulesLink onShow={notice.show} />
+      </div>
       {notice.dialog}
       {dialog}
     </div>
