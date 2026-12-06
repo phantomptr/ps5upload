@@ -307,6 +307,9 @@ struct KnockSt {
     req: Value,
     challenge: Option<String>,
     left: Option<oneshot::Sender<()>>,
+    /// The knock said it comes with the room's code (`"code": true`, 13.1.10): the code itself
+    /// comes sealed.
+    code: bool,
 }
 
 fn frame(v: Value) -> WsMsg {
@@ -363,6 +366,12 @@ async fn session(
                 }
             }
             s = sig_rx.recv() => if let Some((to, data)) = s {
+                // A knock's last word (let in, or refused): the knock is over, and the same guest
+                // may knock again on this connection (a retry with a friend pass or a password)
+                // instead of hearing `busy` until it leaves the hub.
+                if knock_ended(&data) {
+                    knocks.remove(&to);
+                }
                 if ws.send(frame(json!({"v": 1, "t": "signal", "to": to, "data": data}))).await.is_err() {
                     return End::Again(None);
                 }
@@ -496,6 +505,16 @@ async fn session(
     }
 }
 
+/// A knock answer that ends the knock: `ok`, or `no` (not the `busy` a second knock hears while
+/// the first is still open: that one is the first knock's).
+fn knock_ended(data: &Value) -> bool {
+    match data.get("knock").and_then(Value::as_str) {
+        Some("ok") => true,
+        Some("no") => data.get("why").and_then(Value::as_str) != Some("busy"),
+        _ => false,
+    }
+}
+
 fn pow_of(v: &Value) -> Option<(String, u32)> {
     let p = v.get("ad_pow")?;
     let n = p.get("n")?.as_str()?.to_string();
@@ -603,9 +622,17 @@ fn card_now(card: &mut Card) -> Result<CardNow, Listed> {
             }
         },
     };
+    // The fingerprint of the room's invite code (`ck`, 13.1.10): the hub finds the room by its
+    // code, whatever its visibility. The code made when the room opened (join.rs `room_code`),
+    // kept while the room is open (a lapsed invite link does not change it), or a New link's.
+    let pk = jr::with_secrets(|x| x.key.public()).unwrap_or_default();
+    let viewers = (r.viewers_in, s.room.viewers.min(jr::VIEWERS_MAX));
     if private {
         return jr::summary_ad(&s.room, game.as_ref(), r.guests_in, r.size)
-            .map(|ad| (ad, None, r.open_s))
+            .map(|mut ad| {
+                jr::with_code(&mut ad, r.code.as_deref(), &pk, jr::has_password(), viewers);
+                (ad, None, r.open_s)
+            })
             .ok_or(Listed::Off);
     }
     let host = ps5upload_hub::names::clean_name(&r.host, 1, 24, &[])
@@ -620,7 +647,6 @@ fn card_now(card: &mut Card) -> Result<CardNow, Listed> {
             jr::room_name(&jr::default_name(&host)).unwrap_or_else(|_| "Play Room".to_string()),
         );
     }
-    let pk = jr::with_secrets(|x| x.key.public()).unwrap_or_default();
     let art = match &game {
         Some(g) if jr::wants_art(&cfg) => Some((r.console.clone(), g.id.clone())),
         _ => None,
@@ -637,7 +663,10 @@ fn card_now(card: &mut Card) -> Result<CardNow, Listed> {
         &pk,
         r.viewers_in,
     )
-    .map(|ad| (ad, art, r.open_s))
+    .map(|mut ad| {
+        jr::with_code(&mut ad, r.code.as_deref(), &pk, jr::has_password(), viewers);
+        (ad, art, r.open_s)
+    })
     .ok_or(Listed::Off)
 }
 
@@ -714,9 +743,13 @@ async fn publish(ws: &mut super::hub::Ws, card: &mut Card, force: bool) -> Resul
                 return Ok(());
             }
             let since = card.sent_at.map(|t| now.saturating_duration_since(t));
-            // Who may see the room changed (Private, Friends, Public): sent now, not with the
-            // next update (the host just chose it, and the list should follow at once).
-            let shown = |a: Option<&Value>| a.map(|a| (a["listed"].clone(), a["sum"].clone()));
+            // Who may see the room changed (Private, Friends, Public), or its code (a New link,
+            // a lapsed one): sent now, not with the next update (the host just chose it, and
+            // the list and the lookup by code should follow at once; an old code must stop
+            // finding the room).
+            let shown = |a: Option<&Value>| {
+                a.map(|a| (a["listed"].clone(), a["sum"].clone(), a["ck"].clone()))
+            };
             let urgent = shown(card.sent.as_ref()) != shown(Some(&ad));
             if card.sent.as_ref() != Some(&ad)
                 && (force || urgent || since.is_none_or(|s| s >= UPDATE_GAP))
@@ -800,11 +833,15 @@ fn on_signal(
                 .and_then(jr::Via::from_word)
                 .filter(|v| matches!(v, jr::Via::Rooms | jr::Via::Friends | jr::Via::Again))
                 .unwrap_or(jr::Via::Rooms);
-            let needs = (jr::has_password() && via.needs_password()) || via == jr::Via::Again;
+            // A knock on a room found by its code (13.1.10) seals the code: always a challenge.
+            let code = k.get("code") == Some(&Value::Bool(true));
+            let needs =
+                (jr::has_password() && via.needs_password()) || via == jr::Via::Again || code;
             let mut st = KnockSt {
                 req: k.clone(),
                 challenge: None,
                 left: None,
+                code,
             };
             if needs {
                 let Some(c) = crate::room_seal::challenge() else {
@@ -901,6 +938,15 @@ fn start_knock(
     if r.get("role").and_then(Value::as_str) == Some("viewer") {
         hello["role"] = "viewer".into();
     }
+    // The room code (13.1.10), from the seal only: a knock that said it has one and sealed none
+    // (or a blob that did not open) is checked as a wrong one.
+    if st.code {
+        let code = sealed
+            .as_ref()
+            .and_then(|x| x.code.clone())
+            .unwrap_or_default();
+        hello["knock"]["code"] = code.into();
+    }
     // The one sealed secret: the friend pass for Play again, else the room password.
     if let Some(sl) = sealed.filter(|x| !x.secret.is_empty()) {
         if via == "again" {
@@ -926,6 +972,7 @@ fn start_knock(
         via: jr::Via::from_word(&via).unwrap_or(jr::Via::Rooms),
         // The room the card showed: the lobby's, whatever other console hosts here too.
         console: crate::join::room_api::lobby_console(),
+        code: st.code,
     };
     tokio::spawn(crate::join::guest_session(sock, ip));
 }
@@ -941,6 +988,9 @@ pub(crate) struct KnockSocket {
     via: jr::Via,
     /// The console of the room the lobby stood for when the knock came.
     console: Option<String>,
+    /// The knock came with the room's code (13.1.10): its `ok` names the ways to reach the
+    /// host directly.
+    code: bool,
 }
 
 impl KnockSocket {
@@ -970,6 +1020,18 @@ impl KnockSocket {
                 // Let in to watch.
                 if v.get("role").and_then(Value::as_str) == Some("viewer") {
                     a["role"] = "viewer".into();
+                }
+                // How to reach this engine directly (13.1.10), for a guest that came with the
+                // room's code: `lan` (its home network address, as its invite links use it) and
+                // `ts` (Tailscale), each when known. Only after approval, like every address the
+                // connection itself exchanges.
+                if let (true, Some(c)) = (self.code, &self.console) {
+                    let ways = crate::join::lobby_ways(c);
+                    for k in ["lan", "ts"] {
+                        if let Some(w) = ways.get(k) {
+                            a[k] = w.clone();
+                        }
+                    }
                 }
                 Some(a)
             }
@@ -1155,6 +1217,19 @@ mod tests {
         );
     }
 
+    /// A knock ends with its `ok` or `no` (so the same guest may knock again on its connection),
+    /// never with `wait`, `challenge` or the `busy` a second knock hears.
+    #[test]
+    fn a_knock_ends_with_ok_or_no_but_not_busy() {
+        assert!(knock_ended(&json!({"knock": "ok", "token": "t"})));
+        assert!(knock_ended(&json!({"knock": "no", "why": "friend"})));
+        assert!(knock_ended(&json!({"knock": "no", "why": "code"})));
+        assert!(!knock_ended(&json!({"knock": "no", "why": "busy"})));
+        assert!(!knock_ended(&json!({"knock": "wait"})));
+        assert!(!knock_ended(&json!({"knock": "challenge", "c": "x"})));
+        assert!(!knock_ended(&json!({"type": "answer"})));
+    }
+
     #[test]
     fn knock_answers_follow_the_protocol() {
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -1166,6 +1241,7 @@ mod tests {
             left: None,
             via: jr::Via::Rooms,
             console: None,
+            code: false,
         };
         assert_eq!(
             k.answer(&json!({"stage": "asking"})),

@@ -799,7 +799,15 @@ pub(crate) struct PwTries {
     checking: std::collections::HashSet<String>,
     /// The host has been told about many wrong passwords (cleared by a new password).
     pub warned: bool,
+    /// Wrong room codes in this room (13.1.10), the last [`PW_WINDOW`].
+    codes: VecDeque<Instant>,
+    /// [`CODE_ROOM_WRONG`] of them came: the host is asked "Change it?" (cleared by a New link
+    /// or a new password). The code never changes by itself: people it was shared with keep it.
+    pub code_warned: bool,
 }
+
+/// Wrong room codes in a room within [`PW_WINDOW`] before the host is told.
+pub(crate) const CODE_ROOM_WRONG: usize = 20;
 
 /// The result of a password check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -841,7 +849,23 @@ impl PwTries {
             .map(|t| t.duration_since(now).as_secs().max(1))
     }
 
+    /// A wrong room code: counted toward `key`'s lockout and the room's code warning, never
+    /// toward the room's password pause.
+    fn wrong_code(&mut self, key: &str, now: Instant) -> PwCheck {
+        prune(&mut self.codes, now);
+        self.codes.push_back(now);
+        if self.codes.len() >= CODE_ROOM_WRONG {
+            self.codes.clear();
+            self.code_warned = true;
+        }
+        self.wrong_by(key, now, false)
+    }
+
     fn wrong(&mut self, key: &str, now: Instant) -> PwCheck {
+        self.wrong_by(key, now, true)
+    }
+
+    fn wrong_by(&mut self, key: &str, now: Instant, room: bool) -> PwCheck {
         if self.by.len() > 4096 {
             self.by.retain(|_, (q, until)| {
                 prune(q, now);
@@ -851,12 +875,14 @@ impl PwTries {
         let (q, until) = self.by.entry(key.to_string()).or_default();
         prune(q, now);
         q.push_back(now);
-        prune(&mut self.room, now);
-        self.room.push_back(now);
-        if self.room.len() >= PW_ROOM_TRIES {
-            self.paused_until = Some(now + PW_LOCKOUT);
-            self.room.clear();
-            self.warned = true;
+        if room {
+            prune(&mut self.room, now);
+            self.room.push_back(now);
+            if self.room.len() >= PW_ROOM_TRIES {
+                self.paused_until = Some(now + PW_LOCKOUT);
+                self.room.clear();
+                self.warned = true;
+            }
         }
         if q.len() >= PW_TRIES {
             q.clear();
@@ -937,6 +963,50 @@ pub(crate) fn check_password(
         PwCheck::Ok
     } else {
         t.wrong(&key, now)
+    }
+}
+
+/// Checks the room code a knock came with (13.1.10: a room found on the hub by its code) against
+/// the room's `current` invite code: upper case, only [`crate::join::CODE_ALPHABET`], compared
+/// in constant time. Wrong ones count toward `who`'s lockout with wrong passwords (the same
+/// tries and wait), not toward the room's ("many wrong passwords": the host's password is not
+/// what was guessed). Answers `Ok`, `Wrong(tries left)` or `LockedOut(seconds)`.
+pub(crate) fn check_code(given: &str, current: Option<&str>, who: &Who, now: Instant) -> PwCheck {
+    let key = who.limit_key();
+    let mut g = PW_TRIES_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let t = g.get_or_insert_with(PwTries::default);
+    if let Some(s) = t.wait(&key, now) {
+        return PwCheck::LockedOut(s);
+    }
+    let code = crate::join::normalize_code(given);
+    let shaped = code.len() == crate::join::CODE_LEN
+        && code
+            .bytes()
+            .all(|b| crate::join::CODE_ALPHABET.contains(&b));
+    if shaped && current.is_some_and(|c| crate::pad_link::same_key(c, &code)) {
+        return PwCheck::Ok;
+    }
+    t.wrong_code(&key, now)
+}
+
+/// Many wrong room codes lately (the host is asked "Many wrong codes. Change it?", a New link).
+pub(crate) fn many_wrong_codes() -> bool {
+    PW_TRIES_ALL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|t| t.code_warned)
+}
+
+/// The room's code changed (New link): the warning about wrong codes is over.
+pub(crate) fn clear_code_warning() {
+    if let Some(t) = PW_TRIES_ALL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        t.code_warned = false;
+        t.codes.clear();
     }
 }
 
@@ -1094,6 +1164,10 @@ pub(crate) struct Asker {
     /// Asks to watch, not to play. The same door (lock, block, visibility, password, the host's
     /// answer), counted against the viewers' places.
     pub viewer: bool,
+    /// Came with the room's current code (13.1.10: found on the hub by it, the code checked by
+    /// [`check_code`]): the way in is open whatever the room's visibility. The password and the
+    /// host's answer still apply as for the way it says (`via`).
+    pub code: bool,
 }
 
 /// What happens to an ask.
@@ -1121,12 +1195,13 @@ pub(crate) fn gate(r: &RoomNow, a: &Asker) -> Gate {
     if r.locked {
         return Gate::Refuse(Refusal::Locked);
     }
-    let path_open = match a.via {
-        Via::Invite | Via::Again | Via::Group => true,
-        Via::Nearby => r.nearby,
-        Via::Friends => r.visibility != Visibility::Private,
-        Via::Rooms => r.visibility == Visibility::Public,
-    };
+    let path_open = a.code
+        || match a.via {
+            Via::Invite | Via::Again | Via::Group => true,
+            Via::Nearby => r.nearby,
+            Via::Friends => r.visibility != Visibility::Private,
+            Via::Rooms => r.visibility == Visibility::Public,
+        };
     if !path_open {
         return Gate::Refuse(Refusal::NotListed);
     }
@@ -1599,6 +1674,40 @@ pub(crate) fn with_open_time(ad: &mut Value, open_s: u64) {
     }
 }
 
+/// Puts the fingerprint of the room's invite `code` on its card (`ck`, 13.1.10), so the hub's
+/// `/rooms/find` answers the room to anyone who types the code (the code itself never goes). On a
+/// Private room's summary also what a knock needs, which the hub keeps for that lookup only: the
+/// room key, the password flag and the viewers. Nothing when there is no code (none out now).
+pub(crate) fn with_code(
+    ad: &mut Value,
+    code: Option<&str>,
+    pk: &str,
+    password: bool,
+    viewers: (u8, u8),
+) {
+    let Some(code) = code.filter(|c| !c.is_empty()) else {
+        return;
+    };
+    let summary = ad["sum"] == "only";
+    let Some(o) = ad.as_object_mut() else {
+        return;
+    };
+    o.insert(
+        "ck".into(),
+        ps5upload_hub::rooms::code_key(&crate::join::normalize_code(code)).into(),
+    );
+    if summary {
+        o.insert("pk".into(), pk.into());
+        o.insert("pw".into(), password.into());
+        if viewers.1 > 0 {
+            o.insert(
+                "viewers".into(),
+                json!([viewers.0.min(viewers.1), viewers.1]),
+            );
+        }
+    }
+}
+
 /// The most a card may be for the hub (its `ad_max_bytes`).
 const AD_MAX_BYTES: usize = 1024;
 
@@ -1759,6 +1868,7 @@ mod tests {
             household: false,
             proto: Some(PROTO),
             viewer: false,
+            code: false,
         }
     }
 
@@ -2122,6 +2232,193 @@ mod tests {
         }
         assert!(t.warned);
         assert!(t.wait("ip:new", now).is_some());
+    }
+
+    /// A room code (13.1.10) is checked in constant time against the current one, any case and
+    /// with a dash; a wrong, old, misshapen or missing one counts toward the guesser's lockout
+    /// with wrong passwords, never toward the room's ("many wrong passwords").
+    #[test]
+    fn room_codes_are_checked_and_wrong_ones_lock_out_with_passwords() {
+        let now = Instant::now();
+        let who = |c: &str| Who {
+            cid: Some(format!("codetest-{c}")),
+            ..Who::default()
+        };
+        let a = who("a");
+        assert_eq!(check_code("K7M2QX", Some("K7M2QX"), &a, now), PwCheck::Ok);
+        assert_eq!(check_code("k7m-2qx", Some("K7M2QX"), &a, now), PwCheck::Ok);
+        assert_eq!(
+            check_code(" K7M 2QX ", Some("K7M2QX"), &a, now),
+            PwCheck::Ok
+        );
+        // Wrong, none out, not of the alphabet (O, 0, I, 1 are never in a code), too short.
+        assert_eq!(
+            check_code("K7M2QY", Some("K7M2QX"), &a, now),
+            PwCheck::Wrong(PW_TRIES - 1)
+        );
+        assert_eq!(
+            check_code("K7M2QX", None, &a, now),
+            PwCheck::Wrong(PW_TRIES - 2)
+        );
+        assert_eq!(
+            check_code("O0I1OO", Some("O0I1OO"), &a, now),
+            PwCheck::Wrong(PW_TRIES - 3)
+        );
+        assert_eq!(check_code("", Some("K7M2QX"), &a, now), PwCheck::Wrong(1));
+        assert_eq!(
+            check_code("K7M2Q", Some("K7M2QX"), &a, now),
+            PwCheck::LockedOut(PW_LOCKOUT.as_secs())
+        );
+        // Locked out: even the right code waits, and so does a password.
+        assert!(matches!(
+            check_code("K7M2QX", Some("K7M2QX"), &a, now),
+            PwCheck::LockedOut(_)
+        ));
+        assert!(matches!(
+            check_password(true, Some("x"), &a, now),
+            PwCheck::LockedOut(_) | PwCheck::NotNeeded
+        ));
+        assert_eq!(
+            check_code("K7M2QX", Some("K7M2QX"), &a, now + PW_LOCKOUT),
+            PwCheck::Ok,
+            "the wait ends"
+        );
+        // Someone else is not held up.
+        assert_eq!(
+            check_code("K7M2QX", Some("K7M2QX"), &who("b"), now),
+            PwCheck::Ok
+        );
+        // Wrong passwords count toward the same lockout; wrong codes never toward the room's
+        // ("many wrong passwords": the host is not asked to change it).
+        let mut t = PwTries::default();
+        for _ in 0..PW_TRIES - 1 {
+            t.wrong("cid:x", now);
+        }
+        assert_eq!(
+            t.wrong_code("cid:x", now),
+            PwCheck::LockedOut(PW_LOCKOUT.as_secs())
+        );
+        assert!(!t.warned && t.room.len() == PW_TRIES - 1);
+        // Many wrong codes in the room, from anyone: the host is told (not before), and nobody
+        // else is held up by it.
+        let mut t = PwTries::default();
+        for i in 0..CODE_ROOM_WRONG - 1 {
+            t.wrong_code(&format!("cid:{i}"), now);
+        }
+        assert!(!t.code_warned);
+        t.wrong_code("cid:last", now);
+        assert!(t.code_warned && !t.warned);
+        assert_eq!(t.wait("cid:new", now), None);
+        // Spread past the window they never add up.
+        let mut t = PwTries::default();
+        for i in 0..CODE_ROOM_WRONG * 2 {
+            t.wrong_code(&format!("cid:{i}"), now + PW_WINDOW * (i as u32) / 10);
+        }
+        assert!(!t.code_warned);
+    }
+
+    /// A verified code opens the way into a room of any visibility; the password and the host's
+    /// answer still apply as for the way the knock says.
+    #[test]
+    fn a_room_code_opens_the_way_in_and_nothing_more() {
+        let private = RoomNow {
+            password_set: true,
+            approval: Approval {
+                password: true,
+                ..Approval::default()
+            },
+            ..room()
+        };
+        assert_eq!(private.visibility, Visibility::Private);
+        let rooms = |code, pw| Asker {
+            code,
+            password: pw,
+            ..asker(Via::Rooms)
+        };
+        assert_eq!(
+            gate(&private, &rooms(false, PwCheck::Ok)),
+            Gate::Refuse(Refusal::NotListed)
+        );
+        assert_eq!(
+            gate(&private, &rooms(true, PwCheck::Missing)),
+            Gate::Refuse(Refusal::Password(None))
+        );
+        assert_eq!(
+            gate(&private, &rooms(true, PwCheck::Wrong(3))),
+            Gate::Refuse(Refusal::Password(Some(3)))
+        );
+        // The password lets in without asking only when the host said so.
+        assert_eq!(gate(&private, &rooms(true, PwCheck::Ok)), Gate::LetIn);
+        let ask_me = RoomNow {
+            approval: Approval::default(),
+            ..private
+        };
+        assert_eq!(gate(&ask_me, &rooms(true, PwCheck::Ok)), Gate::Ask);
+        // No password set: the host decides.
+        let open = RoomNow {
+            password_set: false,
+            ..room()
+        };
+        assert_eq!(gate(&open, &rooms(true, PwCheck::NotNeeded)), Gate::Ask);
+        // Locked, blocked, full and old are as before.
+        let locked = RoomNow {
+            locked: true,
+            ..open
+        };
+        assert_eq!(
+            gate(&locked, &rooms(true, PwCheck::NotNeeded)),
+            Gate::Refuse(Refusal::Locked)
+        );
+        let blocked = Asker {
+            blocked: true,
+            ..rooms(true, PwCheck::NotNeeded)
+        };
+        assert_eq!(gate(&open, &blocked), Gate::Refuse(Refusal::No));
+    }
+
+    /// A card carries the fingerprint of the room's code, never the code; a Private room's
+    /// summary also what a knock needs, which the hub keeps for its lookup by code only.
+    #[test]
+    fn a_card_carries_the_codes_fingerprint_and_never_the_code() {
+        let pk = "A".repeat(87);
+        let ck = ps5upload_hub::rooms::code_key("K7M2QX");
+        for v in [Visibility::Public, Visibility::Friends] {
+            let c = RoomCfg {
+                visibility: v,
+                ..RoomCfg::default()
+            };
+            let mut a = ad(&c, "Sam", "4F2A", None, 1, 4, true, false, &pk, 0).unwrap();
+            let before = a.clone();
+            with_code(&mut a, None, &pk, true, (0, 2));
+            assert_eq!(a, before, "no code out: nothing");
+            with_code(&mut a, Some("k7m-2qx"), &pk, true, (0, 2));
+            assert_eq!(a["ck"], ck);
+            assert!(!a.to_string().contains("K7M2QX"));
+            let k = ps5upload_hub::rooms::parse_card(&a, &[]).unwrap();
+            assert_eq!(k.ck.as_deref(), Some(ck.as_str()));
+        }
+        let c = RoomCfg::default();
+        let mut s = summary_ad(&c, None, 1, 4).unwrap();
+        with_code(&mut s, Some("K7M2QX"), &pk, true, (1, 2));
+        let mut keys: Vec<&str> = s.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["ck", "game", "pk", "proto", "pw", "slots", "sum", "ver", "viewers"]
+        );
+        assert!(!s.to_string().contains("K7M2QX"));
+        let k = ps5upload_hub::rooms::parse_card(&s, &[]).unwrap();
+        assert_eq!(k.sum, ps5upload_hub::rooms::Summary::Only);
+        assert_eq!(k.ck.as_deref(), Some(ck.as_str()));
+        assert_eq!(
+            (k.pk.as_deref(), k.pw, k.viewers),
+            (Some(pk.as_str()), true, (1, 2))
+        );
+        assert!(k.name.is_empty() && k.host.is_empty() && k.tag.is_empty());
+        // Without a code the summary is as before.
+        let mut s = summary_ad(&c, None, 1, 4).unwrap();
+        with_code(&mut s, None, &pk, true, (1, 2));
+        assert!(s.get("pk").is_none() && s.get("ck").is_none());
     }
 
     #[test]

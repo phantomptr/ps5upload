@@ -1495,6 +1495,9 @@ pub(crate) struct Meta {
     /// They asked to watch (`"role": "viewer"`), not to play: the same door, a viewer's place.
     /// What they are once in is the room's to say ([`Guest::viewer`]), never this.
     pub viewer: bool,
+    /// They knocked with the room's current code (13.1.10, checked: [`lobby_code`]): the way in
+    /// is open whatever the room's visibility (`join_room::Asker::code`).
+    pub code: bool,
 }
 
 impl Meta {
@@ -1848,6 +1851,11 @@ pub(crate) struct Party {
     host_gone: Option<Instant>,
     host_name: String,
     invite: Option<Invite>,
+    /// The room's code (13.1.10): one for as long as the room is open, whatever the invite's
+    /// 30 minutes ([`INVITE_TTL`]) do. A lapsed invite made again keeps it; only New link
+    /// (`renew`) or closing the room changes it. Its fingerprint is on the room's card (`ck`),
+    /// and a knock on a room found by it is checked against it ([`lobby_code`]).
+    room_code: Option<String>,
     pending: Vec<Ask>,
     guests: Vec<Guest>,
     settings: Settings,
@@ -1902,6 +1910,7 @@ impl Party {
             host_gone: None,
             host_name,
             invite: None,
+            room_code: None,
             pending: Vec::new(),
             guests: Vec::new(),
             settings,
@@ -1925,11 +1934,18 @@ impl Party {
             if let Some(old) = &self.invite {
                 self.room.remember_invite(&old.key, &old.code, now);
             }
+            // The room's code stays while the room is open: a link that lapsed gets a new key
+            // (and its 30 minutes), the code people already shared still works.
+            let code = match (&self.room_code, renew) {
+                (Some(c), false) => c.clone(),
+                _ => new_code()?,
+            };
             self.invite = Some(Invite {
                 key: random_key()?,
-                code: new_code()?,
+                code: code.clone(),
                 until: now + INVITE_TTL,
             });
+            self.room_code = Some(code);
         }
         self.current_invite(now)
     }
@@ -1966,6 +1982,13 @@ impl Party {
         self.invite
             .as_ref()
             .is_some_and(|i| i.until > now && same_key(&i.key, key))
+    }
+
+    /// The room's code (the invite's short code; kept while the room is open, see
+    /// [`Party::room_code`]): what its card's `ck` is made from and a knock by code is checked
+    /// against. None before the room's first invite.
+    pub(crate) fn invite_code(&self) -> Option<String> {
+        self.room_code.clone()
     }
 
     /// `code` (already normalized) is the invite's short code.
@@ -4502,6 +4525,49 @@ fn lobby_knock<S: GuestSocket>(socket: &S, hello: &Hello) -> bool {
         )
 }
 
+/// A knock's room code (13.1.10: the room was found on the hub by it) against the code of
+/// `console`'s room (kept while it is open, [`Party::invite_code`]). A wrong or old one (or none, from a knock that said it had one) is
+/// refused `code` with the tries left; too many wrong ones (with wrong passwords) `locked_out`.
+fn lobby_code(
+    console: &str,
+    given: &str,
+    who: &crate::join_room::Who,
+    now: Instant,
+) -> Result<(), Admit> {
+    use crate::join_room::PwCheck;
+    let current = with_party(&host_key(console), |p| p.invite_code()).flatten();
+    match crate::join_room::check_code(given, current.as_deref(), who, now) {
+        PwCheck::Ok | PwCheck::NotNeeded => Ok(()),
+        PwCheck::LockedOut(s) => Err(Admit::RefusedWith(
+            crate::join_room::Refusal::LockedOut(s).json(),
+        )),
+        PwCheck::Wrong(left) => Err(Admit::RefusedWith(
+            serde_json::json!({"stage": "refused", "why": "code", "tries_left": left}),
+        )),
+        PwCheck::Missing => Err(Admit::Refused("code")),
+    }
+}
+
+/// The ways a guest let in through the lobby can reach this engine directly (13.1.10), best
+/// first, as the invite links name them: `lan`, its address on the home network toward
+/// `console` (`ip:port`, the address the room's LAN socket and links use), and `ts`, its
+/// Tailscale address when it has one. Empty when the port guests use is not known yet.
+pub(crate) fn lobby_ways(console: &str) -> serde_json::Value {
+    let port = with_party(&host_key(console), |p| p.reach.port).unwrap_or(0);
+    let mut v = serde_json::json!({});
+    if port == 0 {
+        return v;
+    }
+    let (ips, ts) = crate::pad_link::reach_ips(Some(console));
+    if let Some(ip) = ips.iter().find(|ip| Some(**ip) != ts) {
+        v["lan"] = std::net::SocketAddr::new(*ip, port).to_string().into();
+    }
+    if let Some(ip) = ts.filter(|t| ips.contains(t)) {
+        v["ts"] = std::net::SocketAddr::new(ip, port).to_string().into();
+    }
+    v
+}
+
 static WRONG_CODES: Mutex<Option<HashMap<IpAddr, VecDeque<Instant>>>> = Mutex::new(None);
 
 fn recent(q: &mut VecDeque<Instant>, now: Instant) {
@@ -4603,6 +4669,7 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
         // (Another controller of a PS5 already in is a player: `group` is about controllers.)
         viewer: hello.role.as_deref() == Some("viewer")
             && hello.group.as_deref().is_none_or(str::is_empty),
+        code: false,
     };
     // Many controllers: this socket carries no picture or sound (the first player's does).
     let media = hello.media != Some(false);
@@ -4818,19 +4885,38 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
                 if over_hub && meta.via == Some(crate::join_room::Via::Friends) {
                     meta.group_stranger = true;
                 }
-                match ask(
-                    &mut socket,
-                    e,
-                    &name,
-                    &client,
-                    ip,
-                    meta.clone(),
-                    knock_password.clone(),
-                )
-                .await
-                {
+                // A knock on a room found by its code (13.1.10): the code first, then everything
+                // else as for any knock. Without one, as before.
+                let code = match (&e, hello.knock_field("code")) {
+                    (Entry::Lobby(console), Some(c)) => {
+                        Some(lobby_code(console, &c, &meta.who, Instant::now()))
+                    }
+                    _ => None,
+                };
+                let refused = match code {
+                    Some(Err(a)) => Some(a),
+                    Some(Ok(())) => {
+                        meta.code = true;
+                        None
+                    }
+                    None => None,
+                };
+                match refused {
                     Some(a) => a,
-                    None => return,
+                    None => match ask(
+                        &mut socket,
+                        e,
+                        &name,
+                        &client,
+                        ip,
+                        meta.clone(),
+                        knock_password.clone(),
+                    )
+                    .await
+                    {
+                        Some(a) => a,
+                        None => return,
+                    },
                 }
             }
             None => Admit::Refused(again_refused.unwrap_or("key")),
@@ -5667,6 +5753,7 @@ async fn ask<S: GuestSocket>(
             household,
             proto: meta.proto,
             viewer: meta.viewer,
+            code: meta.code,
         };
         let r = match crate::join_room::gate(&now_room, &asker) {
             // The host let every player from that PS5 in: nobody has to answer, so neither the
@@ -6654,8 +6741,8 @@ async fn play<S: GuestSocket>(
 #[path = "join_room_api.rs"]
 pub(crate) mod room_api;
 pub use room_api::{
-    close, kick, preview, ready, room, rooms_art_proxy, rooms_preview_proxy, rooms_proxy,
-    rooms_status_proxy, seat, unblock, viewer_set,
+    close, kick, preview, ready, room, rooms_art_proxy, rooms_find_proxy, rooms_preview_proxy,
+    rooms_proxy, rooms_status_proxy, seat, unblock, viewer_set,
 };
 #[cfg(test)]
 use room_api::{CloseBody, KickBody};
@@ -7384,7 +7471,7 @@ pub(crate) fn make_invite(addr: &str, new: bool, internet: bool, share: bool) ->
     }
     let now = Instant::now();
     let key = host_key(&b.addr);
-    match with_party(&key, |p| {
+    let made = with_party(&key, |p| {
         let inv = p.invite(b.new, now);
         // A room that closed by itself (the invite before this one lapsed with no internet guest
         // in) is gone for good: this invite gets a new one. Kept, it left every later invite on
@@ -7404,7 +7491,15 @@ pub(crate) fn make_invite(addr: &str, new: bool, internet: bool, share: bool) ->
         }
         let net = p.internet_json(inv.as_ref());
         (inv, net, p.console.clone(), p.reach.clone())
-    }) {
+    });
+    // New link: a new code. The room's card carries its fingerprint (`ck`), so the hub finds the
+    // room by the new code at once and by the old one no more; and the warning about many wrong
+    // codes is over.
+    if b.new {
+        crate::join_room::clear_code_warning();
+    }
+    crate::join_net::lobby::changed();
+    match made {
         None => bad(StatusCode::CONFLICT, "closed"),
         Some((None, ..)) => bad(StatusCode::INTERNAL_SERVER_ERROR, "no_random"),
         Some((inv, net, c, reach)) => Json(invite_json(&c, &reach, inv, net, now)).into_response(),
@@ -7918,6 +8013,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route("/api/join/hub-status", get(crate::hub_status::route))
         .route("/api/join/rooms/status", get(rooms_status_proxy))
         .route("/api/join/rooms/art", get(rooms_art_proxy))
+        .route("/api/join/rooms/find", get(rooms_find_proxy))
         .route("/api/join/rooms/{id}/preview", get(rooms_preview_proxy))
         .route("/api/join/playing", post(playing))
         .route("/api/join/settings", post(set_settings))
@@ -9676,6 +9772,35 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A room keeps one code while it is open (13.1.10): an invite that lapsed past its 30
+    /// minutes is made again with a new key and the same code (the card's `ck` stays); only New
+    /// link changes it.
+    #[test]
+    fn a_rooms_code_outlives_its_invites_and_changes_on_new_link() {
+        let mut p = party();
+        let t = Instant::now();
+        assert_eq!(p.invite_code(), None);
+        let first = p.invite(false, t).unwrap();
+        assert_eq!(p.invite_code().as_deref(), Some(first.code.as_str()));
+        let ck = ps5upload_hub::rooms::code_key(&first.code);
+        // Past the invite's life: the link has lapsed, the room's code has not.
+        let later = t + INVITE_TTL + Duration::from_secs(1);
+        assert!(p.current_invite(later).is_none());
+        assert_eq!(p.invite_code().as_deref(), Some(first.code.as_str()));
+        let again = p.invite(false, later).unwrap();
+        assert_ne!(again.key, first.key, "a new link");
+        assert_eq!(again.code, first.code, "the same code");
+        assert_eq!(
+            ps5upload_hub::rooms::code_key(&p.invite_code().unwrap()),
+            ck
+        );
+        // New link: a new code, and so a new fingerprint.
+        let renewed = p.invite(true, later).unwrap();
+        assert_ne!(renewed.code, first.code);
+        assert_eq!(p.invite_code().as_deref(), Some(renewed.code.as_str()));
+        assert_ne!(ps5upload_hub::rooms::code_key(&renewed.code), ck);
     }
 
     /// A bug report gets counts, stages and health, never the invite key or code, a guest's

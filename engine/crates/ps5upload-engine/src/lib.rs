@@ -14953,6 +14953,8 @@ fn build_app_and_mcp(
         .route("/api/join/hub-status", get(hub_status::route))
         .route("/api/join/rooms/status", get(join::rooms_status_proxy))
         .route("/api/join/rooms/art", get(join::rooms_art_proxy))
+        // A room by its code's fingerprint (13.1.10), through to the hub's /rooms/find.
+        .route("/api/join/rooms/find", get(join::rooms_find_proxy))
         .route(
             "/api/join/rooms/{id}/preview",
             get(join::rooms_preview_proxy),
