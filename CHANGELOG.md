@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.8
 
 - **The PS5 page no longer lists PS4 save exports as games, and big folders without games no longer stop the scan (#1096).** A PS4 save export keeps its own game info and cover, so each one showed up as a game named after a number. Folders that say they hold save data are now passed over. A folder with thousands of files and no games in it (emulator data, Minecraft add-ons) used up the scan's share for its drive and left the note "the scan stopped at its limit"; each top folder now gets its own share, and such a folder is skipped without that note. Needs the updated helper; press **Scan** again. Not tested on a PS5 yet.
 - **Friends who join with a link can change their keyboard keys.** On the invite page, press the controller button on the top bar and open **Keyboard controls**. Not tested on every browser yet.
