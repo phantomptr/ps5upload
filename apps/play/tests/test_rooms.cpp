@@ -155,7 +155,7 @@ void test_list_sort_filter()
 void test_locked_rooms()
 {
     const char *list = R"({"rooms":[
-  {"room":"r1","name":"Couch chaos","host":"Sam","tag":"4F2A","proto":2,"ver":"13.0.0","caps":["ps5app"],
+  {"room":"r1","name":"Couch chaos","host":"Sam","tag":"4F2A","proto":2,"ver":"13.0.0","codec":"hevc","caps":["ps5app"],
    "slots":[1,4],"est_ms":20,"age_s":30,"net":"o"},
   {"lid":"AbCdEfGh12345678","locked":true,"game":{"title":"ASTRO BOT","id":"PPSA02345"},"slots":[2,4],"age_s":1500},
   {"lid":"ZZZZZZZZZZZZZZZZ","locked":true,"slots":[4,4],"age_s":7260},
@@ -168,6 +168,7 @@ void test_locked_rooms()
     CHECK(rooms::parse_list(list, std::strlen(list), l));
     // the joinable card only; every `locked` row is apart, and one without a good listing id goes
     CHECK(l.n == 1 && !std::strcmp(l.cards[0].room, "r1") && l.cards[0].net == 'o');
+    CHECK(!std::strcmp(l.cards[0].codec, "hevc")); // the stream's format (13.1.11)
     CHECK(l.n_locked == 3);
     const rooms::Locked &a = l.locked[0];
     CHECK(!std::strcmp(a.lid, "AbCdEfGh12345678") && !std::strcmp(a.game_title, "ASTRO BOT") &&

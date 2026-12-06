@@ -1188,6 +1188,11 @@ void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms
             std::snprintf(net, sizeof net, tr(S::net_host), tr(word));
             piece(net, k.net == 'o' ? col::good : k.net == 'm' ? col::warn : col::bad);
         }
+#ifdef PLAY_PS4
+        // a PS4 shows H.264 only: the host switches with one click once you ask (the room stays open)
+        if (!std::strcmp(k.codec, "hevc"))
+            piece(tr(S::card_needs_h264), col::warn);
+#endif
     }
     if (sel)
     {

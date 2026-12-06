@@ -25,7 +25,7 @@ namespace play::ui
     X(home_invite, "%s invites you to play")                                                                    \
     X(home_invite_sub, "Join now. Your friend lets you in.")                                                    \
     X(phone_title, "Invite on your phone?")                                                                     \
-    X(phone_text, "Scan this with your phone, then tap Play on my PS5.")                                        \
+    X(phone_text, "Scan this with your phone, then tap Play on my PS5 / PS4.")                                  \
     X(phone_wait, "Getting the phone code…")                                                                    \
     X(phone_offline, "The phone code needs the internet, and this PS5 can't reach it right now.")               \
     X(phone_again, "The phone code is off. Press △ to show it again.")                                          \
@@ -140,7 +140,7 @@ namespace play::ui
     X(play_codec_hevc, "Your friend's stream uses a picture format this PS5 can't show. They can pick H.264 in PS5Upload › Play.") \
     X(play_codec_main10, "Your friend streams in HDR, which this app can't show yet. They can turn HDR off in PS5Upload › Play.") \
     X(play_took_host, "Your friend's stream ended: the user picked on the TV may have been theirs.")           \
-    X(play_wait_profile, "Waiting for the host to pick a profile for you. You'll be able to play as soon as they do.") \
+    X(play_wait_profile, "Waiting for the host to choose a profile for you or let you pick one on the TV.") \
     X(host_connecting, "Connecting to PS5Upload…")                                                              \
     X(host_from, "Hosted from %s")                                                                              \
     X(host_pair_title, "Pair this PS5 with PS5Upload")                                                          \
@@ -286,6 +286,7 @@ namespace play::ui
     X(net_open, "Open") \
     X(net_moderate, "Moderate") \
     X(net_strict, "Strict") \
+    X(card_needs_h264, "Host must switch to H.264") \
     X(region_na_west, "North America West") \
     X(region_na_east, "North America East") \
     X(region_central_am, "Central America & Caribbean") \

@@ -68,6 +68,8 @@ struct Card
     // How reachable the host's network is, as its own engine's check found it (the list's `net`,
     // 13.0.8): 'o' open, 'm' moderate, 's' strict; 0 not said.
     char net = 0;
+    // The stream's picture format while it runs (`codec`, 13.1.11): "h264" / "hevc"; "" not said.
+    char codec[6] = {};
     // A friend's room that also shows in the list as a locked card (GET /rooms/status `lid`): that
     // locked card is hidden here, where the friend's room is shown in full.
     char lid[20] = {};
