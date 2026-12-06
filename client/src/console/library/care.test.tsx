@@ -9,6 +9,7 @@ import {
   driveOf,
   duplicatesOf,
   inUseOf,
+  keepChoice,
   loadBound,
   mountOf,
   overlaps,
@@ -18,7 +19,7 @@ import {
   trashable,
   type Bound,
 } from "./care";
-import { careActions, holdStep, mountName, organizeRoots, RemovalDialog, removalBytes, runRemoval, followCheck, organizePlan } from "./CareViews";
+import { careActions, holdStep, KeepPicker, mountName, organizeRoots, RemovalDialog, removalBytes, runRemoval, followCheck, organizePlan } from "./CareViews";
 import { groupEntries } from "./group";
 import { entriesOf, type Entry, type LibItem, type LibScan } from "./model";
 
@@ -57,8 +58,8 @@ function game(console: LibItem[], share: LibItem[] = []) {
 const GAME = "Astro Bot";
 const sizeOf = (e: Entry) => (e.size > 0 ? e.size : null);
 
-describe("duplicates: the app's rule (largest copy of each release stays)", () => {
-  it("keeps the largest full copy and offers the rest, never an update or DLC", () => {
+describe("duplicates: the app's rule (one set per release, never an update or DLC)", () => {
+  it("lists the full copies of a release and never an update or DLC", () => {
     const { g } = game(
       [
         item({ path: "/data/homebrew/big.pkg", name: "big.pkg", size: 900 }),
@@ -73,6 +74,45 @@ describe("duplicates: the app's rule (largest copy of each release stays)", () =
     expect(d.extra.map((e) => e.name).sort()).toEqual(["share.pkg", "small.pkg"]);
     expect(d.bytes).toBe(400);
     expect(d.sizing).toBe(false);
+    expect(d.sets.map((s) => s.map((p) => p.entry.name))).toEqual([["big.pkg", "small.pkg", "share.pkg"]]);
+    // copies of other sizes, no hash known: the user picks (#1096)
+    expect(d.identical).toBe(false);
+  });
+
+  it("keeps one by itself only when every copy is the same bytes (#1096)", () => {
+    const { g } = game([
+      item({ path: "/data/homebrew/a.pkg", name: "a.pkg", size: 500 }),
+      item({ path: "/mnt/usb0/games/b.pkg", name: "b.pkg", size: 500 }),
+    ]);
+    expect(duplicatesOf(g, sizeOf).identical).toBe(false);
+    expect(duplicatesOf(g, sizeOf, () => "abc").identical).toBe(true);
+    expect(duplicatesOf(g, sizeOf, (e) => e.name).identical).toBe(false);
+  });
+
+  it("a package beside a bigger game image always asks, and the user's pick stays", () => {
+    const { g } = game([
+      item({ kind: "image", path: "/data/homebrew/Astro.exfat", name: "Astro.exfat", size: 900 }),
+      item({ path: "/data/homebrew/astro.pkg", name: "astro.pkg", size: 300 }),
+    ]);
+    const d = duplicatesOf(g, sizeOf, () => "same");
+    expect(d.identical).toBe(false);
+    const pkg = d.sets[0].find((p) => p.entry.name === "astro.pkg")!.entry;
+    const plan = keepChoice(d.sets, [pkg]);
+    expect(plan.keep.map((e) => e.name)).toEqual(["astro.pkg"]);
+    expect(plan.extra.map((e) => e.name)).toEqual(["Astro.exfat"]);
+  });
+
+  it("the picker starts with nothing picked and names each copy's place", () => {
+    const { g } = game([
+      item({ kind: "image", path: "/data/homebrew/Astro.exfat", name: "Astro.exfat", size: 900 }),
+      item({ path: "/mnt/usb0/astro.pkg", name: "astro.pkg", size: 300 }),
+    ]);
+    const d = duplicatesOf(g, sizeOf);
+    const h = renderToStaticMarkup(<KeepPicker title={GAME} sets={d.sets} sizeOf={sizeOf} onClose={() => {}} onPicked={() => {}} />);
+    expect(h).toContain(t("cw_care_pick_note"));
+    expect(h).not.toContain('aria-checked="true"');
+    expect(h).toContain("/mnt/usb0");
+    expect(h).toMatch(/data-action="care-pick-next"[^>]*disabled/);
   });
 
   it("two releases (other content ids) each keep their largest", () => {

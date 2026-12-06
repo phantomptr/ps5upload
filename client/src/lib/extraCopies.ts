@@ -102,3 +102,37 @@ export function extraCopies(
     [...ls].sort((a, b) => b.size_bytes - a.size_bytes).slice(1),
   );
 }
+
+/** A game's releases with more than one full copy ([`copySets`]), each list largest first:
+ *  where duplicate cleanup has something to offer. */
+export function duplicateSets(
+  g: Pick<CollectionGame, "locations">,
+): CollectionLocation[][] {
+  return copySets(g)
+    .filter((ls) => ls.length > 1)
+    .map((ls) => [...ls].sort((a, b) => b.size_bytes - a.size_bytes));
+}
+
+/** A copy's content hash when one is known ("" or null: not known). */
+export type HashOf = (l: CollectionLocation) => string | null | undefined;
+
+/** Whether duplicate cleanup may keep one of `copies` by itself (#1096): only when they are the
+ *  same bytes, so it does not matter which one stays. That needs one kind, one size and the same
+ *  known content hash for every copy. A package beside a game image, two sizes, or any copy whose
+ *  hash is not known: the user picks the copy to keep. Neither the app nor the console page has a
+ *  hash of a whole copy today, so both ask; a caller that has hashes passes `hashOf`. */
+export function identicalCopies(
+  copies: CollectionLocation[],
+  hashOf: HashOf = () => null,
+): boolean {
+  if (copies.length < 2) return false;
+  const [first] = copies;
+  const want = (hashOf(first) ?? "").trim().toLowerCase();
+  if (!want) return false;
+  return copies.every(
+    (l) =>
+      l.type === first.type &&
+      l.size_bytes === first.size_bytes &&
+      (hashOf(l) ?? "").trim().toLowerCase() === want,
+  );
+}
