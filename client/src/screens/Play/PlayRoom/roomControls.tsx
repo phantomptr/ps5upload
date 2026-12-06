@@ -1,34 +1,27 @@
-import { Globe, Lock, Users } from "lucide-react";
-import type { ReactNode } from "react";
+import { ChevronRight, Globe, Lock } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
-import { Select } from "../../../components";
+import { Select, Toggle } from "../../../components";
 import { LANGUAGES } from "../../../state/lang";
 import { useTr } from "../../../state/lang";
 import type { ChatMode } from "../../../lib/room/chat";
 import { REGIONS, type Region } from "../../../lib/room/regions";
 import { regionLabel } from "../../../lib/room/regionText";
-import type { Visibility, VoiceMode } from "../../../lib/room/room";
+import { shownVisibility, type Visibility, type VoiceMode } from "../../../lib/room/room";
 
 type Tr = ReturnType<typeof useTr>;
 
-/** Visibility in a word and its one-line meaning (design 8). */
+/** Visibility in a word and its one-line meaning (design 8). Friends is merged into Private. */
 export function visibilityText(tr: Tr, v: Visibility): { label: string; hint: string } {
-  switch (v) {
-    case "private":
-      return { label: tr("room_vis_private", undefined, "Private"), hint: tr("room_vis_private_hint", undefined, "Only people you invite") };
-    case "friends":
-      return {
-        label: tr("room_vis_friends", undefined, "Friends"),
-        hint: tr("room_vis_friends_hint", undefined, "People you've played with see it's open"),
-      };
-    case "public":
-      return { label: tr("room_vis_public", undefined, "Public"), hint: tr("room_vis_public_hint", undefined, "Anyone can find it in Rooms") };
-  }
+  return shownVisibility(v) === "public"
+    ? { label: tr("room_vis_public", undefined, "Public"), hint: tr("room_vis_public_hint", undefined, "Anyone can find it in Rooms") }
+    : { label: tr("room_vis_private", undefined, "Private"), hint: tr("room_vis_private_hint", undefined, "Only people you invite") };
 }
 
-const VIS_ICON = { private: Lock, friends: Users, public: Globe } as const;
+const VIS_ICON = { private: Lock, public: Globe } as const;
 
-/** Private / Friends / Public as three radio rows. `publicWhy`: why Public can't be picked now. */
+/** Private / Public as two radio rows (a saved "friends" shows as Private). `publicWhy`: why
+ *  Public can't be picked now. */
 export function VisibilityPicker({
   value,
   onPick,
@@ -41,46 +34,44 @@ export function VisibilityPicker({
   name?: string;
 }) {
   const tr = useTr();
+  const shown = shownVisibility(value);
   return (
     <fieldset className="space-y-1.5" data-testid="room-visibility">
-      <legend className="mb-1 text-sm font-medium">{tr("room_who_sees", undefined, "Who can see it")}</legend>
-      {(["private", "friends", "public"] as const).map((v) => {
-        const t = visibilityText(tr, v);
-        const Icon = VIS_ICON[v];
-        const off = v === "public" && !!publicWhy;
-        return (
-          <label
-            key={v}
-            className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
-              value === v ? "border-[var(--color-accent)] bg-[var(--color-accent-soft)]" : "border-[var(--color-border)]"
-            } ${off ? "cursor-not-allowed opacity-60" : ""}`}
-            data-testid={`room-vis-${v}`}
-          >
-            <input type="radio" name={name} className="mt-1" checked={value === v} disabled={off} onChange={() => onPick(v)} />
-            <Icon size={14} className="mt-0.5 shrink-0" aria-hidden />
-            <span className="min-w-0">
-              <span className="font-medium">{t.label}</span>
-              <span className="block text-xs text-[var(--color-muted)]">{off ? publicWhy : t.hint}</span>
-            </span>
-          </label>
-        );
-      })}
-      {value !== "public" && (
+      <legend className="mb-1.5 text-sm font-medium">{tr("room_who_sees", undefined, "Who can see it")}</legend>
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        {(["private", "public"] as const).map((v) => {
+          const t = visibilityText(tr, v);
+          const Icon = VIS_ICON[v];
+          const off = v === "public" && !!publicWhy;
+          return (
+            <label
+              key={v}
+              className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${
+                shown === v ? "border-[var(--color-accent)] bg-[var(--color-accent-soft)]" : "border-[var(--color-border)]"
+              } ${off ? "cursor-not-allowed opacity-60" : ""}`}
+              data-testid={`room-vis-${v}`}
+            >
+              <input type="radio" name={name} className="mt-0.5 h-4 w-4 shrink-0" checked={shown === v} disabled={off} onChange={() => onPick(v)} />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <Icon size={14} className="shrink-0" aria-hidden />
+                  {t.label}
+                </span>
+                <span className="block text-xs text-[var(--color-muted)]">{off ? publicWhy : t.hint}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {shown === "private" ? (
         <p className="text-xs text-[var(--color-muted)]" data-testid="room-locked-how">
-          {value === "private"
-            ? tr(
-                "room_vis_private_locked",
-                undefined,
-                "In Rooms, a private room shows as a locked card with the game and player count, but no name and no way in.",
-              )
-            : tr(
-                "room_vis_friends_locked",
-                undefined,
-                "Anyone who isn't a friend sees it in Rooms as a locked card with the game and player count, but no name and no way in.",
-              )}
+          {tr(
+            "room_vis_private_locked",
+            undefined,
+            "In Rooms, a private room shows as a locked card with the game and player count, but no name and no way in.",
+          )}
         </p>
-      )}
-      {value !== "private" && (
+      ) : (
         <p className="text-xs text-[var(--color-muted)]" data-testid="room-friends-how">
           {tr(
             "room_friends_how",
@@ -90,6 +81,41 @@ export function VisibilityPicker({
         </p>
       )}
     </fieldset>
+  );
+}
+
+/** "Advanced": the room's other settings, folded (ROOM_CODES.md "The model" 9). */
+export function AdvancedFold({ testId, children }: { testId: string; children: ReactNode }) {
+  const tr = useTr();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-3">
+      <button
+        type="button"
+        className="flex items-center gap-1.5 rounded-md py-1 text-sm font-medium text-[var(--color-accent)]"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        data-testid={`${testId}-toggle`}
+      >
+        <ChevronRight size={16} aria-hidden className={`shrink-0 transition-transform ${open ? "rotate-90" : "rtl:rotate-180"}`} />
+        {tr("pt_set_advanced", undefined, "Advanced")}
+      </button>
+      {open && (
+        <div className="space-y-4 rounded-lg border border-[var(--color-border)] p-3" data-testid={testId}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "Let people I've played with in without asking": their friend pass counts on every way in. */
+export function PlayedWithToggle({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) {
+  const tr = useTr();
+  return (
+    <div data-testid="room-approval-friends">
+      <Toggle checked={checked} onChange={onChange} label={tr("room_let_played_in", undefined, "Let people I've played with in without asking")} />
+    </div>
   );
 }
 
@@ -108,27 +134,31 @@ export function ChoiceRow<T extends string | number>({
   testId: string;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm" role="radiogroup" aria-label={label} data-testid={testId}>
-      <span className="min-w-[5rem] text-[var(--color-muted)]">{label}</span>
-      {choices.map((c) => (
-        <button
-          key={String(c.value)}
-          type="button"
-          role="radio"
-          aria-checked={value === c.value}
-          disabled={c.disabled}
-          title={c.title}
-          onClick={() => onPick(c.value)}
-          className={`rounded-full border px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
-            value === c.value
-              ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-on-accent,#fff)]"
-              : "border-[var(--color-border)] hover:bg-[var(--color-surface-3)]"
-          }`}
-          data-testid={`${testId}-${c.value}`}
-        >
-          {c.label}
-        </button>
-      ))}
+    // The label above the choices on a phone, beside them from `sm` up; the choices wrap among
+    // themselves, so a second line starts under the first choice, not under the label.
+    <div className="flex flex-col gap-1.5 text-sm sm:flex-row sm:items-center sm:gap-3" role="radiogroup" aria-label={label} data-testid={testId}>
+      <span className="shrink-0 text-[var(--color-muted)] sm:w-24">{label}</span>
+      <div className="flex flex-wrap gap-2">
+        {choices.map((c) => (
+          <button
+            key={String(c.value)}
+            type="button"
+            role="radio"
+            aria-checked={value === c.value}
+            disabled={c.disabled}
+            title={c.title}
+            onClick={() => onPick(c.value)}
+            className={`rounded-full border px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
+              value === c.value
+                ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-on-accent,#fff)]"
+                : "border-[var(--color-border)] hover:bg-[var(--color-surface-3)]"
+            }`}
+            data-testid={`${testId}-${c.value}`}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

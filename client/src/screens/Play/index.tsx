@@ -138,30 +138,34 @@ export default function PlayScreen() {
           </div>
         }
       />
+      {/* Both rows of choices in one wrapping line, a gap between them: side by side they were
+          two inline groups with nothing between "Play Room" and "Your room". */}
       {!lean && !tv && (
-        <SegmentedControl
-          ariaLabel={tr("play_mode_label", undefined, "What to play")}
-          value={mode === "mine" ? "mine" : "room"}
-          onChange={(v) => setMode(v === "mine" ? "mine" : joined ? "friend" : "together")}
-          segments={[
-            { value: "mine", label: tr("play_mode_mine", undefined, "Play my PS5"), icon: MonitorPlay },
-            // The stream bar's Play Together button has the same icon.
-            { value: "room", label: tr("room_title", undefined, "Play Room"), icon: Users },
-          ]}
-        />
-      )}
-      {/* Play Room: your room, the Rooms list, or a code/link (design 7.1). */}
-      {!lean && !tv && mode !== "mine" && (
-        <SegmentedControl
-          ariaLabel={tr("room_title", undefined, "Play Room")}
-          value={mode}
-          onChange={(v) => setMode(v as PlayMode)}
-          segments={[
-            { value: "together", label: tr("room_your_room", undefined, "Your room"), icon: DoorOpen },
-            { value: "rooms", label: tr("rooms_title", undefined, "Rooms"), icon: LayoutGrid },
-            { value: "friend", label: tr("rooms_code_link", undefined, "Join with a code/link"), icon: LogIn },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="play-modes">
+          <SegmentedControl
+            ariaLabel={tr("play_mode_label", undefined, "What to play")}
+            value={mode === "mine" ? "mine" : "room"}
+            onChange={(v) => setMode(v === "mine" ? "mine" : joined ? "friend" : "together")}
+            segments={[
+              { value: "mine", label: tr("play_mode_mine", undefined, "Play my PS5"), icon: MonitorPlay },
+              // The stream bar's Play Together button has the same icon.
+              { value: "room", label: tr("room_title", undefined, "Play Room"), icon: Users },
+            ]}
+          />
+        {/* Play Room: your room, the Rooms list, or a code/link (design 7.1). */}
+        {mode !== "mine" && (
+          <SegmentedControl
+            ariaLabel={tr("room_title", undefined, "Play Room")}
+            value={mode}
+            onChange={(v) => setMode(v as PlayMode)}
+            segments={[
+              { value: "together", label: tr("room_your_room", undefined, "Your room"), icon: DoorOpen },
+              { value: "rooms", label: tr("rooms_title", undefined, "Rooms"), icon: LayoutGrid },
+              { value: "friend", label: tr("rooms_code_link", undefined, "Join with a code/link"), icon: LogIn },
+            ]}
+          />
+        )}
+        </div>
       )}
       {/* Rooms open now, a link to them: not on Rooms itself, nor while the game needs the room. */}
       {!lean && !tv && mode !== "rooms" && <RoomsOpenLine testId="play-rooms-open" />}

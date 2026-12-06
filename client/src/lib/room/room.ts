@@ -107,6 +107,8 @@ export interface RoomInfo {
   chatLog: HostChatLine[];
   /** Many wrong passwords lately (20 in 10 minutes): "Change it?". */
   manyWrongPasswords: boolean;
+  /** The engine counted many wrong room codes (20 in 10 minutes); a new code clears it. */
+  manyWrongCodes: boolean;
   /** This computer's device tag, and the room's lobby id on the hub (Friends/Public). */
   hostTag: string | null;
   lobby: string | null;
@@ -154,6 +156,7 @@ export const DEFAULT_ROOM: RoomInfo = {
   known: false,
   chatLog: [],
   manyWrongPasswords: false,
+  manyWrongCodes: false,
   hostTag: null,
   lobby: null,
 };
@@ -167,6 +170,12 @@ export function visibilityDefaults(v: Visibility): Pick<RoomInfo, "chat" | "voic
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+/** The two kinds of room the apps offer (ROOM_CODES.md "The model" 2): Friends is merged into
+ *  Private, so a saved or older engine's `friends` shows and is treated as Private. */
+export function shownVisibility(v: Visibility): "private" | "public" {
+  return v === "public" ? "public" : "private";
+}
 
 export function readVisibility(v: unknown): Visibility | null {
   return v === "private" || v === "friends" || v === "public" ? v : null;
@@ -272,6 +281,7 @@ export function readRoom(v: unknown): RoomInfo {
       (num(o.opened_at) != null ? num(o.opened_at)! * 1000 : num(o.open_for_s) != null ? Date.now() - num(o.open_for_s)! * 1000 : null),
     known: true,
     manyWrongPasswords: o.many_wrong_passwords === true,
+    manyWrongCodes: o.many_wrong_codes === true,
     hostTag: str(o.host_tag),
     lobby: str(o.lobby),
     chatLog: (Array.isArray(o.chat_log) ? o.chat_log : []).flatMap((l, i) => {
