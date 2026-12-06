@@ -327,6 +327,17 @@ export function JoinFlow({
           </button>
         )}
         {(invite || room) && <PlayOnPs5 />}
+        {/* A room is picked from the website's Rooms list: Cancel goes back to it. */}
+        {room && (
+          <button
+            type="button"
+            onClick={backToRooms}
+            className="w-full rounded-full py-2 text-sm text-white/70 hover:text-white"
+            data-testid="join-cancel"
+          >
+            {tr("join_cancel", undefined, "Cancel")}
+          </button>
+        )}
         {hubDown && lanUrl && <OpenOnWifi href={lanUrl} />}
         {room && (
           <button type="button" className="block w-full text-center text-xs text-white/60 underline" onClick={notice.show} data-testid="room-rules">
@@ -347,4 +358,18 @@ export function JoinFlow({
   // A link opened in a browser: offer the app first (Slack-style); a typed code has no link. The
   // app joins an internet invite too (state/joinSession), so it is offered for every link.
   return invite ? <OpenInAppGate appLink={joinAppLink(location.href)}>{nameStep}</OpenInAppGate> : nameStep;
+}
+
+/** Back to the Rooms list this room was picked from: the browser's own Back when the guest came
+ *  from it (keeps its filters and scroll), else the Rooms page beside this one. */
+export function backToRooms(): void {
+  const rooms = new URL("../rooms/", window.location.href);
+  let fromRooms: boolean;
+  try {
+    fromRooms = !!document.referrer && new URL(document.referrer).pathname === rooms.pathname;
+  } catch {
+    fromRooms = false;
+  }
+  if (fromRooms && window.history.length > 1) window.history.back();
+  else window.location.assign(rooms.href);
 }
