@@ -124,5 +124,7 @@ typedef struct {
 } srelay_ranges_t;
 void srelay_ranges_add(srelay_ranges_t *r, uint64_t start, uint64_t end);
 uint64_t srelay_ranges_bytes(const srelay_ranges_t *r);
+/* 1 when every byte of [start, end] (inclusive) lies in the ranges. */
+int srelay_ranges_has(const srelay_ranges_t *r, uint64_t start, uint64_t end);
 
 #endif

@@ -485,6 +485,11 @@ static void test_pure(void) {
     srelay_ranges_add(r, 0, 49);
     srelay_ranges_add(r, 150, 160); /* inside */
     CHECK(r->n == 2 && srelay_ranges_bytes(r) == 350, "inside and before: %zu %" PRIu64, r->n, srelay_ranges_bytes(r));
+    CHECK(srelay_ranges_has(r, 0, 49) && srelay_ranges_has(r, 120, 399) && srelay_ranges_has(r, 399, 399),
+          "has: inside a range");
+    CHECK(!srelay_ranges_has(r, 40, 120) && !srelay_ranges_has(r, 50, 50) && !srelay_ranges_has(r, 300, 400) &&
+              !srelay_ranges_has(r, 1000, 1000),
+          "has: a gap, past the end");
     srelay_ranges_add(r, 40, 500);
     CHECK(r->n == 1 && r->start[0] == 0 && r->end[0] == 500, "spans all");
     memset(r, 0, sizeof *r);
@@ -910,6 +915,211 @@ static void test_two_readers_waste(void) {
           fetched / SRELAY_CHUNK, chunks);
 }
 
+/* ---- #986: each chunk crosses the adapter once ----
+ *
+ * The tester's 64.6 GB install moved 73.6 GB over the adapter: about 7.5 GB was fetched ahead,
+ * thrown out of the cache before the installer read it, and fetched again. The installer asks for
+ * ~18.8 MB at a time (not on chunk boundaries) over up to 2 connections. Below, installers read a
+ * package once, every byte checked; the lanes must carry each chunk about once (under 1% again, as
+ * the relay counts it and as the fake engine saw it), and as fast as before. */
+
+typedef struct {
+    int conns;           /* the installer's connections */
+    int parts;           /* 1: connection i reads part i of the package; 0: they take turns along it */
+    const char *order;   /* parts: the order the installer reads the connections' answers in ("AAB") */
+    int threads;         /* 1: each connection on its own thread, reading as fast as it can */
+    uint64_t chunks;     /* the package's size, in chunks (and a bit) */
+    int delay_ms;        /* a lane's time for one chunk */
+    unsigned mbps;       /* the installer's speed (0: as fast as answers come) */
+    const char *extra;   /* more of relay_start's body */
+} waste_t;
+
+#define WASTE_STEP 18800000ull /* the tester's installer: 64569 MB in 3434 requests */
+
+/* One request sent on a new connection; its fd, or -1. */
+static int req_send(uint16_t port, const char *path, uint64_t s, uint64_t e) {
+    char req[512];
+    int fd = dial(port), n;
+    if (fd < 0) return -1;
+    n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: x\r\nRange: bytes=%" PRIu64 "-%" PRIu64 "\r\n\r\n", path, s, e);
+    if (send_all(fd, req, (size_t)n)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* Its answer, read whole and checked at `mbps` MB/s (0: as it comes); 0 when it was right. */
+static int req_recv(int fd, uint64_t s, uint64_t e, unsigned mbps) {
+    char head[4096], *eoh = NULL;
+    size_t have = 0;
+    uint64_t cl, i = 0, bad = 0;
+    long long t0 = mono_ms();
+    int code = 0;
+    const char *v;
+    while (!eoh) {
+        ssize_t k = recv(fd, head + have, sizeof head - 1 - have, 0);
+        if (k <= 0) return close(fd), -1;
+        have += (size_t)k;
+        head[have] = 0;
+        eoh = strstr(head, "\r\n\r\n");
+    }
+    sscanf(head, "HTTP/1.1 %d", &code);
+    v = strstr(head, "Content-Length: ");
+    cl = v ? strtoull(v + 16, NULL, 10) : 0;
+    for (size_t j = (size_t)(eoh - head) + 4; j < have; j++, i++) bad += (uint8_t)head[j] != pat(s + i);
+    while (i < cl) {
+        uint8_t buf[65536];
+        size_t want = cl - i < sizeof buf ? (size_t)(cl - i) : sizeof buf;
+        ssize_t k = recv(fd, buf, want, 0);
+        if (k <= 0) break;
+        for (ssize_t j = 0; j < k; j++, i++) bad += buf[j] != pat(s + i);
+        if (mbps)
+            while (mono_ms() < t0 + (long long)(i / 1000 / mbps)) nap(1);
+    }
+    close(fd);
+    return code == 206 && !bad && i == e - s + 1 ? 0 : -1;
+}
+
+/* threads: connections take the next request along the package as soon as their last is read */
+typedef struct {
+    pthread_mutex_t mu;
+    uint64_t next, size;
+    uint16_t port;
+    const char *path;
+    unsigned mbps;
+    int bad;
+} turns_t;
+
+static void *turns_main(void *arg) {
+    turns_t *t = arg;
+    for (;;) {
+        uint64_t s, e;
+        int fd, bad;
+        pthread_mutex_lock(&t->mu);
+        s = t->next;
+        e = s + WASTE_STEP - 1 >= t->size ? t->size - 1 : s + WASTE_STEP - 1;
+        t->next = s < t->size ? e + 1 : s;
+        pthread_mutex_unlock(&t->mu);
+        if (s >= t->size) break;
+        fd = req_send(t->port, t->path, s, e);
+        bad = fd < 0 || req_recv(fd, s, e, t->mbps) != 0;
+        pthread_mutex_lock(&t->mu);
+        t->bad += bad;
+        pthread_mutex_unlock(&t->mu);
+    }
+    return NULL;
+}
+
+/* one installer thread: a request in flight on each connection, the answers read in turn (or in
+ * `order`), a connection's next request sent once its answer was read; an answer waiting its turn
+ * stops the relay's sender for it, as the PS5's does */
+static int one_reader(const waste_t *w, const started_t *st, uint64_t size) {
+    uint64_t start[8], end[8], next[8], stop[8];
+    int fd[8], open_n = 0, bad = 0;
+    const char *order = w->order;
+    for (int i = 0; i < w->conns; i++) {
+        next[i] = w->parts ? size / (uint64_t)w->conns * (uint64_t)i : WASTE_STEP * (uint64_t)i;
+        stop[i] = !w->parts || i == w->conns - 1 ? size : size / (uint64_t)w->conns * (uint64_t)(i + 1);
+        fd[i] = -2;
+    }
+    for (uint64_t k = 0;; k++) {
+        int i;
+        if (k < (uint64_t)w->conns) {
+            i = (int)k;
+        } else {
+            if (!open_n) break;
+            i = order ? order[k % strlen(order)] - 'A' : (int)(k % (uint64_t)w->conns);
+            if (fd[i] == -2) {
+                order = NULL; /* that part is done: the rest in turn */
+                continue;
+            }
+            bad += fd[i] < 0 || req_recv(fd[i], start[i], end[i], w->mbps) != 0;
+            open_n--;
+        }
+        start[i] = next[i];
+        end[i] = next[i] + WASTE_STEP - 1 >= stop[i] ? stop[i] - 1 : next[i] + WASTE_STEP - 1;
+        next[i] = w->parts ? end[i] + 1 : next[i] + WASTE_STEP * (uint64_t)w->conns;
+        fd[i] = -2;
+        if (start[i] < stop[i]) {
+            fd[i] = req_send(st->http_port, st->url_path, start[i], end[i]);
+            open_n++;
+        }
+    }
+    return bad;
+}
+
+static void waste_run(const waste_t *w) {
+    const uint64_t size = w->chunks * SRELAY_CHUNK + 12345;
+    started_t st;
+    lane_t l[6];
+    pthread_t lt[6], rt[8];
+    turns_t t;
+    char out[8192];
+    int bad = 0;
+    long long t0;
+    uint64_t fetched = 0, refetched, evicted, allow;
+    g_origin_size = size;
+    CHECK(start_relay(size, w->extra, &st) == 0, "start");
+    for (int i = 0; i < 6; i++) {
+        l[i] = lane_for(&st, size);
+        l[i].delay_ms = w->delay_ms;
+        lane_go(&l[i], &lt[i]);
+    }
+    lanes_live(&st, 6);
+    t0 = mono_ms();
+    if (w->threads) {
+        memset(&t, 0, sizeof t);
+        pthread_mutex_init(&t.mu, NULL);
+        t.size = size;
+        t.port = st.http_port;
+        t.path = st.url_path;
+        t.mbps = w->mbps;
+        for (int i = 0; i < w->conns; i++) pthread_create(&rt[i], NULL, turns_main, &t);
+        for (int i = 0; i < w->conns; i++) pthread_join(rt[i], NULL);
+        bad = t.bad;
+        pthread_mutex_destroy(&t.mu);
+    } else {
+        bad = one_reader(w, &st, size);
+    }
+    t0 = mono_ms() - t0;
+    CHECK(bad == 0, "every request read whole and right: %d bad", bad);
+    CHECK(wait_status(&st, "cache", "pending", 0, 0), "every fetch settled");
+    status_of(&st, out, sizeof out);
+    evicted = jnum(out, "cache", "evicted_unread");
+    refetched = jnum(out, "cache", "refetched_bytes");
+    stop_relay(&st, out, sizeof out);
+    for (int i = 0; i < 6; i++) {
+        pthread_join(lt[i], NULL);
+        fetched += l[i].bytes;
+    }
+    fprintf(stderr,
+            "  %d connection(s)%s%s%s at %u MB/s%s: %" PRIu64 " MiB fetched for %" PRIu64 " MiB (%" PRIu64
+            " MiB again, %" PRIu64 " thrown away unread) in %lld ms\n",
+            w->conns, w->parts ? ", parts" : ", in turns", w->order ? " " : "", w->order ? w->order : "", w->mbps,
+            w->extra ? w->extra : "", fetched / SRELAY_CHUNK, size / SRELAY_CHUNK, refetched / SRELAY_CHUNK, evicted,
+            t0);
+    /* parts: read-ahead past a part's end is fetched for the next part (read by it later, or already) */
+    allow = size + size / 100 + SRELAY_CHUNK + (w->parts ? (uint64_t)w->conns * 16 * SRELAY_CHUNK : 0);
+    CHECK(fetched <= allow, "each chunk fetched about once: %" PRIu64 " MiB for %" PRIu64 " MiB", fetched / SRELAY_CHUNK,
+          size / SRELAY_CHUNK);
+    CHECK(refetched <= size / 100, "under 1%% fetched again: %" PRIu64 " MiB", refetched / SRELAY_CHUNK);
+}
+
+static void test_each_chunk_once(void) {
+    static const waste_t runs[] = {
+        /* the tester's shape: 2 connections in turns, an installer slower than the adapter */
+        {2, 0, NULL, 0, 400, 8, 250, NULL},
+        {4, 0, NULL, 0, 400, 8, 250, NULL},
+        /* connections on their own, each taking the next request when its last is read */
+        {4, 0, NULL, 1, 400, 8, 0, NULL},
+        /* two parts, one read twice as often, and a small cache with slow lanes */
+        {2, 1, "AAB", 0, 300, 8, 250, ",\"cache_mb\":16"},
+        {2, 0, NULL, 0, 300, 27, 0, ",\"cache_mb\":16"},
+    };
+    for (size_t i = 0; i < sizeof runs / sizeof runs[0]; i++) waste_run(&runs[i]);
+}
+
 static void test_truncated(void) {
     const uint64_t size = 8 * 1024 * 1024;
     started_t st;
@@ -1331,13 +1541,16 @@ int main(void) {
             {"no lane at all", test_no_lane_at_all},
             {"truncated lane answer", test_truncated},
             {"two readers: nothing fetched twice", test_two_readers_waste},
+            {"each chunk crosses the adapter once", test_each_chunk_once},
             {"lane-only policy", test_lane_only},
             {"many lanes dialing in at once", test_lane_dial_storm},
             {"refusals", test_refusals},
         };
+        const char *only = getenv("PS5U_RELAY_ONLY"); /* run only the tests whose name has this in it */
         for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
             struct timespec a, b;
             int before = g_fail;
+            if (only && *only && !strstr(tests[i].name, only)) continue;
             clock_gettime(CLOCK_MONOTONIC, &a);
             tests[i].fn();
             clock_gettime(CLOCK_MONOTONIC, &b);
