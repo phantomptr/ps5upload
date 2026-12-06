@@ -7,6 +7,9 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **A room's join page has a Cancel button.** Picked a room from the Rooms list by mistake? **Cancel** takes you back to the list.
+
+## 13.1.8
+
 - **The PS5 page no longer lists PS4 save exports as games, and big folders without games no longer stop the scan (#1096).** A PS4 save export keeps its own game info and cover, so each one showed up as a game named after a number. Folders that say they hold save data are now passed over. A folder with thousands of files and no games in it (emulator data, Minecraft add-ons) used up the scan's share for its drive and left the note "the scan stopped at its limit"; each top folder now gets its own share, and such a folder is skipped without that note. Needs the updated helper; press **Scan** again. Not tested on a PS5 yet.
 - **Friends who join with a link can change their keyboard keys.** On the invite page, press the controller button on the top bar and open **Keyboard controls**. Not tested on every browser yet.
 - **Install several packages from a drive in one go (#1121).** In **Files**, and in Files on the Minion page, select packages and choose **Install selected**: you see them with their total size, base games first, then updates, then DLC, and can change the order. Each installs as its own item in the queue, one after another; one that fails doesn't stop the rest, and you're told which failed and why. Other selected files are listed as skipped. Not tested on a PS5 yet.
