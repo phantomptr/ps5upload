@@ -15,6 +15,7 @@
 #include "../ui/canvas.hpp"
 #include "sys4.hpp"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
@@ -100,23 +101,38 @@ char user_name_buf[32];
 
 std::uint8_t *load_asset(const char *path, std::size_t *len) noexcept
 {
+    // The size comes from lseek, not fstat: the toolchain's struct stat need not be the kernel's, and a
+    // wrong st_size made every asset look empty. Each failure is logged with its step and errno.
     *len = 0;
     const int fd = open(path, O_RDONLY);
     if (fd < 0)
-        return nullptr;
-    struct stat st{};
-    if (fstat(fd, &st) != 0 || st.st_size <= 0)
     {
+        log("asset %s: open failed, errno %d", path, errno);
+        return nullptr;
+    }
+    const off_t size = lseek(fd, 0, SEEK_END);
+    if (size <= 0 || lseek(fd, 0, SEEK_SET) != 0)
+    {
+        log("asset %s: size %lld, errno %d", path, static_cast<long long>(size), errno);
         close(fd);
         return nullptr;
     }
-    auto *d = static_cast<std::uint8_t *>(std::malloc(static_cast<std::size_t>(st.st_size)));
-    std::size_t got = 0;
-    while (d && got < static_cast<std::size_t>(st.st_size))
+    auto *d = static_cast<std::uint8_t *>(std::malloc(static_cast<std::size_t>(size)));
+    if (!d)
     {
-        const long r = read(fd, d + got, static_cast<std::size_t>(st.st_size) - got);
+        log("asset %s: no memory for %lld bytes", path, static_cast<long long>(size));
+        close(fd);
+        return nullptr;
+    }
+    std::size_t got = 0;
+    while (got < static_cast<std::size_t>(size))
+    {
+        const long r = read(fd, d + got, static_cast<std::size_t>(size) - got);
         if (r <= 0)
+        {
+            log("asset %s: read stopped at %zu of %lld (r %ld, errno %d)", path, got, static_cast<long long>(size), r, errno);
             break;
+        }
         got += static_cast<std::size_t>(r);
     }
     close(fd);
@@ -260,8 +276,10 @@ int main()
     if (!ui_px || !layer || !msg_buf[0] || !msg_buf[1])
         platform::exit_app();
     std::size_t n = 0;
-    if (std::uint8_t *font = load_asset("/app0/assets/font.bin", &n); !font || !ui::font_load(font, n))
+    if (std::uint8_t *font = load_asset("/app0/assets/font.bin", &n); !font)
         log("font: missing or unreadable");
+    else if (!ui::font_load(font, n))
+        log("font: %zu bytes read but not a usable font", n);
     ui::Image bg, logo;
     if (std::uint8_t *d = load_asset("/app0/assets/ui-bg.rgba", &n))
         ui::image_from_rgba(d, n, bg);
