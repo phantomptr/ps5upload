@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { installWindowStub } from "../../test-utils/storage";
-import { JoinAsks, PlayTogetherPanel } from "./PlayTogether";
+import { askLine, canSwitchToH264, codecWarningText, JoinAsks, PlayTogetherPanel } from "./PlayTogether";
 import { joinApi, readJoinState, readProfiles, saveSeat, withSeat } from "./playTogetherState";
 
 // "Guests play as": what the engine says (join.rs snapshot / state_json / profiles), field for field.
@@ -204,5 +204,81 @@ describe("a profile chosen while the PS5 can't say which one is the host's", () 
     expect(await saveSeat("192.168.1.100", [], 2, user, false, ask)).toEqual({ error: null });
     expect(ask).not.toHaveBeenCalled();
     expect(bodies).toHaveLength(1);
+  });
+});
+
+describe("a guest from Rooms waiting for a profile (13.1.11)", () => {
+  const waiting = (why: string | undefined) => ({
+    ...engine,
+    guests: [{ id: 9, name: "Eve", player: 2, state: "picking_user", connected: true, wait_profile: true, wait_why: why }],
+  });
+
+  it("says why they wait and offers Let them pick on the TV next to Guests play as", () => {
+    installWindowStub();
+    const s = readJoinState(waiting("owner"));
+    expect(s.guests[0]).toMatchObject({ waitProfile: true, waitWhy: "owner", tvPick: false });
+    const out = renderToStaticMarkup(
+      <PlayTogetherPanel addr="192.168.1.100" state={s} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
+    );
+    expect(out).toContain('data-why="owner"');
+    expect(out).toContain("You chose your own profile. People from Rooms can&#x27;t play as it: choose another one.");
+    expect(out).toMatch(/data-testid="pt-player-let-pick"[^>]*>(<span[^>]*>)?Let them pick on the TV</);
+    const none = renderToStaticMarkup(
+      <PlayTogetherPanel addr="192.168.1.100" state={readJoinState(waiting("none"))} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
+    );
+    expect(none).toContain("Sign in a second profile on your PS5 (like Guest 1)");
+    expect(readJoinState(waiting("not_seated")).guests[0].waitWhy).toBe("not_seated");
+    // An odd word reads as nothing said; not waiting: no why.
+    expect(readJoinState(waiting("zzz")).guests[0].waitWhy).toBeNull();
+    expect(readJoinState(engine).guests[0].waitWhy).toBeNull();
+  });
+
+  it("Let them pick on the TV asks the engine for that one guest", async () => {
+    const calls: Array<[string, unknown]> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push([url, init?.body ? JSON.parse(String(init.body)) : null]);
+        if (url.includes("/api/join/let_pick")) return new Response(JSON.stringify({ error: "not_waiting" }), { status: 409 });
+        return new Response("{}", { status: 200 });
+      }),
+    );
+    expect(await joinApi.letPick("192.168.1.100", 9)).toEqual({ error: "not_waiting" });
+    expect(calls[0][0]).toMatch(/\/api\/join\/let_pick$/);
+    expect(calls[0][1]).toEqual({ addr: "192.168.1.100", id: 9 });
+  });
+});
+
+describe("a PS4 guest and the stream's video format (13.1.11)", () => {
+  const tr = ((_k: string, _v: unknown, fallback: string) => fallback) as Parameters<typeof codecWarningText>[0];
+
+  it("reads a PS4 from the hello and names it in the ask, the chip and the warning", () => {
+    installWindowStub();
+    const s = readJoinState({
+      ...engine,
+      guests: [{ id: 5, name: "Kai", player: 2, state: "playing", connected: true, client_kind: "ps4", codec_warning: "hevc" }],
+      pending: [{ id: 11, name: "Dee", client_kind: "ps4", codec_warning: "hevc" }],
+    });
+    expect(s.guests[0]).toMatchObject({ onPs4: true, onPs5: false, codecWarning: "hevc" });
+    expect(s.asks[0]).toMatchObject({ onPs4: true, onPs5: false });
+    expect(askLine(tr, s.asks[0])).toBe("Dee wants to play with you on a PS4");
+    expect(codecWarningText(tr, "hevc", true)).toMatch(/^Their PS4 can't show/);
+    expect(codecWarningText(tr, "hevc")).toMatch(/^Their PS5 can't show/);
+    const out = renderToStaticMarkup(
+      <PlayTogetherPanel addr="192.168.1.100" state={s} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
+    );
+    expect(out).toContain('data-testid="pt-player-ps4"');
+    expect(out).toContain("On a PS4");
+    expect(out).toContain("Their PS4 can&#x27;t show this stream&#x27;s video format (HEVC).");
+  });
+
+  it("Switch to H.264 shows only while this computer streams that console in another format", () => {
+    const base = { stream: {}, target: { host: "192.168.1.100" }, sessionQuality: null, prefs: { codec: "auto" } };
+    expect(canSwitchToH264(base, "192.168.1.100")).toBe(true);
+    expect(canSwitchToH264({ ...base, stream: null }, "192.168.1.100")).toBe(false);
+    expect(canSwitchToH264(base, "192.168.1.101")).toBe(false);
+    expect(canSwitchToH264({ ...base, prefs: { codec: "h264" } }, "192.168.1.100")).toBe(false);
+    expect(canSwitchToH264({ ...base, sessionQuality: { codec: "h264" } }, "192.168.1.100")).toBe(false);
+    expect(canSwitchToH264({ ...base, prefs: { codec: "hdr" } }, "192.168.1.100")).toBe(true);
   });
 });

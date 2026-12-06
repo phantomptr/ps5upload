@@ -14953,6 +14953,7 @@ fn build_app_and_mcp(
         .route("/api/join/kick", post(join::kick))
         .route("/api/join/room", post(join::room))
         .route("/api/join/unblock", post(join::unblock))
+        .route("/api/join/let_pick", post(join::let_pick))
         .route("/api/join/seat", post(join::seat))
         // Play Rooms viewers: pause or resume one, let one talk (join_room_api.rs).
         .route("/api/join/viewer", post(join::viewer_set))

@@ -1450,7 +1450,7 @@ impl RoomRun {
 pub(crate) struct PreviewPlayer {
     pub name: String,
     pub seat: u8,
-    /// "host", "ps5", "web", "app", "phone".
+    /// "host", "ps5", "ps4", "web", "app", "phone".
     pub kind: &'static str,
     pub tier: Option<&'static str>,
     pub rtt_ms: Option<u32>,
@@ -1467,6 +1467,9 @@ pub(crate) struct PreviewIn {
     pub game: Option<Game>,
     /// `res`, `fps`, `codec`, `kbps`, `hdr` of the stream (None: no session).
     pub stream: Option<Value>,
+    /// The stream's codec, "h264" or "hevc" (None: no session): said whatever the host's switches
+    /// (PS5Upload Play on a PS4 shows H.264 only).
+    pub codec: Option<&'static str>,
     pub host_link: Option<(u32, &'static str)>,
     pub players: Vec<PreviewPlayer>,
     pub asking: usize,
@@ -1532,6 +1535,9 @@ pub(crate) fn preview(p: &PreviewIn) -> Value {
         },
         "game": p.game.as_ref().map(|g| json!({"id": g.id, "title": g.title})),
         "stream": if show.stream { p.stream.clone().unwrap_or(Value::Null) } else { Value::Null },
+        // The stream's codec ("h264" | "hevc"; null without a session), even with the stream's
+        // line hidden: an app that shows H.264 only (a PS4) can tell it can't show this room.
+        "codec": p.codec,
         "host_link": p.host_link.map(|(rtt, tier)| json!({"rtt_ms": rtt, "tier": tier})),
         "players": players,
         "asking": p.asking,
@@ -1635,6 +1641,15 @@ pub(crate) fn ad(
         ad["viewers"] = json!([viewers_in.min(viewers_max), viewers_max]);
     }
     Some(ad)
+}
+
+/// Puts the stream's codec on a room's card (`codec`, 13.1.11): "h264" or "hevc", whatever the
+/// host's preview switches, so an app that shows H.264 only (PS5Upload Play on a PS4) can mark
+/// rooms it can't show. Nothing without a session (the hub then lists no `codec`).
+pub(crate) fn with_codec(ad: &mut Value, codec: Option<&str>) {
+    if let Some(c) = codec.filter(|c| matches!(*c, "h264" | "hevc")) {
+        ad["codec"] = json!(c);
+    }
 }
 
 /// The longest time open a card says (the hub's limit is a week).
@@ -2470,6 +2485,7 @@ mod tests {
             stream: Some(
                 json!({"res": "1080p", "fps": 60, "codec": "hevc", "kbps": 15000, "hdr": false}),
             ),
+            codec: Some("hevc"),
             host_link: Some((2, "excellent")),
             players: vec![
                 PreviewPlayer {
@@ -2522,6 +2538,33 @@ mod tests {
         assert!(v["players"][1].get("rtt_ms").is_none());
         assert!(v["stream"].is_null());
         assert!(v["host"]["playing_for_min"].is_null());
+        // The codec stays with the stream's line hidden (a PS4 shows H.264 only).
+        assert_eq!(v["codec"], "hevc");
+        let none = PreviewIn {
+            codec: None,
+            ..hidden
+        };
+        assert!(preview(&none)["codec"].is_null());
+    }
+
+    #[test]
+    fn the_card_says_the_streams_codec() {
+        let c = RoomCfg {
+            visibility: Visibility::Public,
+            ..RoomCfg::default()
+        };
+        let pk = "P".repeat(44);
+        let mut a = ad(&c, "Sam", "4F2A", None, 1, 4, false, false, &pk, 0).unwrap();
+        with_codec(&mut a, None);
+        assert!(a.get("codec").is_none(), "no session: nothing said");
+        with_codec(&mut a, Some("av1"));
+        assert!(a.get("codec").is_none(), "only h264 or hevc");
+        with_codec(&mut a, Some("h264"));
+        assert_eq!(a["codec"], "h264");
+        let parsed = ps5upload_hub::rooms::parse_card(&a, &[]).unwrap();
+        assert_eq!(parsed.codec, Some("h264"), "the hub keeps it");
+        with_codec(&mut a, Some("hevc"));
+        assert_eq!(a["codec"], "hevc");
     }
 
     #[test]

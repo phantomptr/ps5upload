@@ -7,7 +7,7 @@ const tr = (key: string, vars: Record<string, string | number> | undefined, fall
 
 const ALEX: FriendPs5 = { id: "a1", name: "Alex", console: "192.168.1.20", madeUnix: 100, lastUnix: 200, canInvite: true };
 
-describe("Friends' PS5s", () => {
+describe("Friends' consoles", () => {
   it("reads the engine's list, skipping what isn't a friend", () => {
     expect(
       readFriends({
@@ -44,9 +44,9 @@ describe("Friends' PS5s", () => {
 
   it("says what happened, with the friend's name", () => {
     expect(outcomeText(tr, "sent", "Alex")).toBe('pt_friends_sent:{"name":"Alex"}|Sent. Alex sees it on their TV.');
-    expect(outcomeText(tr, "not_open", "Alex")).toContain("PS5Upload Play isn't open on Alex's PS5 right now.");
+    expect(outcomeText(tr, "not_open", "Alex")).toContain("PS5Upload Play isn't open on Alex's console right now.");
     expect(outcomeText(tr, "not_playing", "Alex")).toBe("pt_friends_not_playing|Start playing first, then send the invite.");
-    expect(outcomeText(tr, "refused", "Alex")).toContain("Alex's PS5 didn't take the invite.");
+    expect(outcomeText(tr, "refused", "Alex")).toContain("Alex's console didn't take the invite.");
     expect(outcomeText(tr, "hub", "Alex")).toContain("pt_friends_hub|");
     expect(outcomeText(tr, "no_inbox", "Alex")).toBeNull();
     expect(outcomeText(tr, "unknown", "Alex")).toBeNull();

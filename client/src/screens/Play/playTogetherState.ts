@@ -46,6 +46,12 @@ export interface JoinGuest {
   /** A guest from the Rooms list or a room code waits, with no controller, for the host to choose
    *  the profile they play as ("Guests play as", 13.1.10). False from an older engine. */
   waitProfile: boolean;
+  /** Why they wait (engine `wait_why`, 13.1.11): "none" (no profile chosen for their player),
+   *  "owner" (the one chosen is the host's own, never given to someone from Rooms), "not_seated"
+   *  (chosen, not given yet: the helper may still be starting); null when not waiting. */
+  waitWhy: WaitWhy;
+  /** The host let this one guest pick who they are on the TV (`POST /api/join/let_pick`). */
+  tvPick: boolean;
   /** The PS5 keeps refusing their controller (#1079): nothing they press reaches the TV. */
   padRefused: boolean;
   /** How the picture looks on their side, from their page's own report: "smooth", "stutters",
@@ -65,6 +71,8 @@ export interface JoinGuest {
   tier: Tier | null;
   /** Plays on a PS5 (PS5Upload Play), from the app's hello (`client_kind: "ps5"`). */
   onPs5: boolean;
+  /** Plays on a PS4 (PS5Upload Play's PS4 build, `client_kind: "ps4"`): H.264 only. */
+  onPs4: boolean;
   /** Their app said it can't show this stream's picture: "hevc" (no HEVC) or "main10" (no HDR);
    *  null when it can, or it didn't say. */
   codecWarning: CodecWarning;
@@ -96,17 +104,27 @@ export interface JoinViewer {
   /** Seconds left of a dropped viewer's window to come back. */
   reconnectingLeftS: number | null;
   onPs5: boolean;
+  onPs4: boolean;
   room: RoomPlayer;
 }
 
 /** A picture a guest's app said it can't show (engine join.rs `codec_warning`). */
 export type CodecWarning = "hevc" | "main10" | null;
 
+/** Why a guest from Rooms waits for a profile (engine `wait_why`). */
+export type WaitWhy = "none" | "owner" | "not_seated" | null;
+
+/** The engine's `wait_why`; anything else is null. */
+export function readWaitWhy(v: unknown): WaitWhy {
+  return v === "none" || v === "owner" || v === "not_seated" ? v : null;
+}
+
 /** A friend asking to join. */
 export interface JoinAsk {
   id: number;
   name: string;
   onPs5?: boolean;
+  onPs4?: boolean;
   codecWarning?: CodecWarning;
   /** Where the ask came from, the password check, tag, a ping hint (Play Rooms). */
   room?: RoomAsk;
@@ -484,12 +502,15 @@ export function readJoinState(v: unknown): JoinHostState {
       playsAs: str((g.plays_as as Record<string, unknown> | null | undefined)?.name),
       seatNote: str(g.seat_note),
       waitProfile: g.wait_profile === true,
+      waitWhy: g.wait_profile === true ? readWaitWhy(g.wait_why) : null,
+      tvPick: g.tv_pick === true,
       padRefused: g.pad_refused === true,
       quality: readQuality(g.quality),
       carries: readCarries(g.link),
       link: readLink(g.link),
       tier: readTier(g.tier),
       onPs5: g.client_kind === "ps5",
+      onPs4: g.client_kind === "ps4",
       codecWarning: readCodecWarning(g.codec_warning),
       room: readRoomPlayer(g),
       canWatch: typeof g.can_watch === "boolean" ? g.can_watch : Array.isArray(g.caps) && g.caps.includes("viewers"),
@@ -502,6 +523,7 @@ export function readJoinState(v: unknown): JoinHostState {
       id: a.id,
       name: typeof a.name === "string" ? a.name : "",
       onPs5: a.client_kind === "ps5",
+      onPs4: a.client_kind === "ps4",
       codecWarning: readCodecWarning(a.codec_warning),
       room: readRoomAsk(a),
     }));
@@ -571,6 +593,7 @@ export function readViewers(v: unknown): JoinViewer[] {
         asksSeatS: g.asks_seat === true ? num(g.asks_seat_s) : null,
         reconnectingLeftS: num(g.reconnect_left_s),
         onPs5: g.client_kind === "ps5",
+        onPs4: g.client_kind === "ps4",
         room: readRoomPlayer(g),
       };
     });
@@ -1027,6 +1050,9 @@ export const joinApi = {
   },
   decide: (addr: string, id: number, allow: boolean) => change("/api/join/decide", addr, { id, allow }),
   kick: (addr: string, player: number) => change("/api/join/kick", addr, { player }),
+  /** "Let them pick on the TV": this one guest from Rooms waiting for a profile picks who they
+   *  are on the TV, as a friend does (POST /api/join/let_pick; an older engine answers 404). */
+  letPick: (addr: string, id: number) => changeOrWhy("/api/join/let_pick", addr, { id }),
   settings: (addr: string, s: { block_system_buttons?: boolean; max_players?: number; stream_seat?: boolean }) =>
     change("/api/join/settings", addr, s),
   /** Internet invite settings; a refusal says which (`hub_url`, `stun`). */

@@ -17,6 +17,10 @@
 //! * `POST /api/join/kick {addr, player | id, block?: "room" | "always"}` → `{ok}`. `id` (a
 //!   guest's id from `guests` or `viewers`) is how a viewer is named: they have no player number.
 //! * `POST /api/join/unblock {addr?, tag}` → `{ok}`.
+//! * `POST /api/join/let_pick {addr, player | id}` → `{ok, player}`: a stranger waiting for a
+//!   profile picks who they are on the TV, as a friend does (the host's choice for that one
+//!   guest, for this stay). 404 `no_guest`, 409 `not_waiting`, `full`, `old_helper`,
+//!   `unreachable`.
 //! * Mutes and the chat/voice modes: join_comms.rs (`/api/join/mute`, `/api/join/comms`); the
 //!   room's own settings route hands the modes over too.
 //! * `POST /api/join/seat {addr, player | id, to: 2-4 | 1 | "back" | "watch" | "seat"}` →
@@ -782,6 +786,98 @@ pub(crate) fn kick_sel(addr: &str, who: Sel, block: Option<bool>) -> bool {
 }
 
 #[derive(serde::Deserialize)]
+pub struct LetPickBody {
+    #[serde(alias = "console", alias = "host")]
+    pub(crate) addr: String,
+    #[serde(default)]
+    pub(crate) player: Option<u8>,
+    #[serde(default)]
+    pub(crate) id: Option<u64>,
+}
+
+/// `POST /api/join/let_pick {addr, player | id}` → `{ok, player}`: the host trusts this one
+/// stranger waiting for a profile (`wait_profile`) to pick who they are on the TV, as a friend
+/// does. Their pad is made now (seated only in a profile other than the host's own chosen for
+/// their player; else the console asks who they are). Only this guest, only for this stay: never
+/// kept, and nobody else from Rooms gets it. 404 `no_guest`, 409 `not_waiting` (no stranger
+/// waiting for a profile), `full`, `old_helper`, `unreachable`.
+pub async fn let_pick(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<LetPickBody>,
+) -> Response {
+    if let Some(r) = guard(&peer, &headers) {
+        return r;
+    }
+    let Some(who) = Sel::from(b.id, b.player) else {
+        return bad(StatusCode::BAD_REQUEST, "player");
+    };
+    match let_pick_sel(&b.addr, who).await {
+        Ok(player) => Json(serde_json::json!({ "ok": true, "player": player })).into_response(),
+        Err("no_guest") => bad(StatusCode::NOT_FOUND, "no_guest"),
+        Err(why) => bad(StatusCode::CONFLICT, why),
+    }
+}
+
+/// [`let_pick`] once the request is checked: their player on success.
+pub(crate) async fn let_pick_sel(addr: &str, who: Sel) -> Result<u8, &'static str> {
+    let key = host_key(addr);
+    let found = with_party(&key, |p| {
+        let id = who.pick(p)?.id;
+        let console = p.console.clone();
+        let g = p.guest_mut(id)?;
+        if g.viewer() || !g.awaits_seat {
+            return Some(Err("not_waiting"));
+        }
+        g.tv_pick = true;
+        Some(Ok((g.id, g.player, g.pad_token.clone(), console)))
+    })
+    .flatten();
+    let (id, player, token, console) = match found {
+        None => return Err("no_guest"),
+        Some(Err(e)) => return Err(e),
+        Some(Ok(v)) => v,
+    };
+    crate::log_at!(
+        Info,
+        "together",
+        "join: the host lets guest {id} (Player {player}) on {console} pick who they are on the TV"
+    );
+    // Never the host's own profile: only another one chosen for their player, else the TV asks.
+    let seat = stranger_seat(&console, player);
+    let r = open_slot(&console, player, &token, seat.as_ref()).await;
+    if !r.is_ok() {
+        with_party(&key, |p| {
+            if let Some(g) = p.guest_mut(id) {
+                g.tv_pick = false;
+            }
+        });
+        return Err(r.why());
+    }
+    let ok = with_party(&key, |p| {
+        p.guest_mut(id).filter(|g| g.active()).map(|g| {
+            g.slot_open = true;
+            g.awaits_seat = false;
+            g.pad_made(&r, Some(seat.clone()));
+        })
+    })
+    .flatten()
+    .is_some();
+    if !ok {
+        // Gone while the pad was made: nobody will close it later.
+        link::send(
+            &console,
+            link::Cmd::Close {
+                slot: player,
+                token,
+            },
+        );
+        return Err("no_guest");
+    }
+    Ok(player)
+}
+
+#[derive(serde::Deserialize)]
 pub struct UnblockBody {
     #[serde(default, alias = "console", alias = "host")]
     addr: Option<String>,
@@ -1530,6 +1626,7 @@ pub(crate) fn preview_of(key: &str) -> Option<serde_json::Value> {
                 seat: g.player,
                 kind: match (g.client.kind.as_deref(), g.client.app.as_deref()) {
                     (Some("ps5"), _) => "ps5",
+                    (Some("ps4"), _) => "ps4",
                     (_, Some(_)) => "app",
                     _ => "web",
                 },
@@ -1545,6 +1642,7 @@ pub(crate) fn preview_of(key: &str) -> Option<serde_json::Value> {
             password: jr::has_password(),
             game: p.room.game.clone(),
             stream: stream.clone(),
+            codec: codec_word(&p.console),
             host_link: link,
             players,
             asking: p.pending.len(),

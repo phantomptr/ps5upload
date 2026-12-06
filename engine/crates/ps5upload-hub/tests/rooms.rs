@@ -2195,3 +2195,47 @@ async fn no_answer_ever_holds_a_cards_code_fingerprint() {
         }
     }
 }
+
+// ── The stream's codec (`codec`, 13.1.11) ───────────────────────────────────────────────────────
+
+/// A card may say the stream's codec ("h264" or "hevc"), so PS5Upload Play on a PS4 (H.264 only)
+/// can mark rooms it can't show; the list and the friends lookup pass it on. A card without one,
+/// or with anything else there, is listed as before.
+#[tokio::test]
+async fn the_list_carries_the_streams_codec() {
+    let mut c = cfg();
+    c.rooms.list_cache = Duration::from_millis(50);
+    let t = start(c).await;
+    let with = |name: &str, codec: Value| {
+        let mut c = card(name);
+        c["codec"] = codec;
+        c
+    };
+    let (_h1, h264) = listed(&t, 1, &ip(1), with("H264 room", json!("h264"))).await;
+    let (_h2, hevc) = listed(&t, 2, &ip(2), with("Hevc room", json!("hevc"))).await;
+    let (_h3, old) = listed(&t, 3, &ip(3), card("Older room")).await;
+    let (_h4, odd) = listed(&t, 4, &ip(4), with("Odd room", json!("av1"))).await;
+
+    let l = get(&t, "/rooms", &ip(50)).await;
+    assert_eq!(l.status, 200);
+    let rooms = l.json()["rooms"].as_array().unwrap().clone();
+    assert_eq!(rooms.len(), 4);
+    let of = |r: &str| {
+        rooms
+            .iter()
+            .find(|x| x["room"] == r)
+            .unwrap_or_else(|| panic!("{r} listed"))
+            .clone()
+    };
+    assert_eq!(of(&h264)["codec"], json!("h264"));
+    assert_eq!(of(&hevc)["codec"], json!("hevc"));
+    assert!(of(&old).get("codec").is_none());
+    assert!(of(&odd).get("codec").is_none());
+    let s = get(&t, &format!("/rooms/status?r={h264}"), &ip(50)).await;
+    assert_eq!(
+        s.json()["rooms"][&h264]["codec"],
+        json!("h264"),
+        "{}",
+        s.body
+    );
+}

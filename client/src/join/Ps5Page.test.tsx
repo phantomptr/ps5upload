@@ -26,13 +26,13 @@ function page(link: string | null): string {
   return renderToStaticMarkup(<Ps5Page target={TARGET} />);
 }
 
-describe('"Watch on my PS5" beside "Play on my PS5"', () => {
+describe('"Watch on my PS5" beside "Play on my PS5 / PS4"', () => {
   it("is offered for a room whose card said it takes viewers", () => {
     for (const w of ["1", "2"]) {
       const html = page(`${LOBBY}&watch=${w}`);
       expect(html).toContain('data-testid="ps5-send"');
       expect(html).toContain('data-testid="ps5-watch"');
-      expect(html).toContain("Watch Alex&#x27;s game on your PS5");
+      expect(html).toContain("Watch Alex&#x27;s game on your console");
     }
   });
 

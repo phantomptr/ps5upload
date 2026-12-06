@@ -454,6 +454,18 @@ pub struct Card {
     /// characters, never the code. `/rooms/find` answers this card for it, whatever its
     /// visibility. None: not said, or not a fingerprint (dropped, never a reason to refuse).
     pub ck: Option<String>,
+    /// The stream's codec (`codec`, 13.1.11): "h264" or "hevc". An app that shows H.264 only
+    /// (PS5Upload Play on a PS4) marks the other rooms. None: not said (an older engine, or no
+    /// stream yet); anything else is dropped, never a reason to refuse.
+    pub codec: Option<&'static str>,
+}
+
+/// The stream codecs a card may say ([`Card::codec`]).
+pub const CODECS: [&str; 2] = ["h264", "hevc"];
+
+/// A card's `codec`: one of [`CODECS`], else none.
+pub fn valid_codec(s: &str) -> Option<&'static str> {
+    CODECS.iter().find(|c| **c == s).copied()
 }
 
 /// The length of a room code's fingerprint (`ck`): base64url of 16 bytes, no padding.
@@ -737,6 +749,8 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
     let net = text("net").and_then(valid_net);
     // The code's fingerprint as well: anything but one is dropped.
     let ck = text("ck").filter(|c| valid_ck(c)).map(str::to_string);
+    // The stream's codec too: anything but "h264" or "hevc" is dropped.
+    let codec = text("codec").and_then(valid_codec);
     Ok(Card {
         listed,
         locked,
@@ -758,6 +772,7 @@ pub fn parse_card(v: &Value, words: &[String]) -> Result<Card, &'static str> {
         sum,
         up_s,
         ck,
+        codec,
     })
 }
 
@@ -862,6 +877,12 @@ fn parse_summary(o: &Map<String, Value>, up_s: Option<u32>) -> Result<Card, &'st
         sum: Summary::Only,
         up_s,
         ck,
+        // For `/rooms/find` only, as the rest of what a knock needs.
+        codec: o
+            .get("codec")
+            .and_then(Value::as_str)
+            .filter(|_| found)
+            .and_then(valid_codec),
     })
 }
 
@@ -2356,6 +2377,10 @@ fn build_list(
         if let Some(n) = k.net {
             e.insert("net".into(), json!(n));
         }
+        // The stream's codec ("h264" | "hevc"), when its engine said one.
+        if let Some(c) = k.codec {
+            e.insert("codec".into(), json!(c));
+        }
         e.insert(
             "age_s".into(),
             json!(now.duration_since(a.created).as_secs()),
@@ -2515,6 +2540,9 @@ fn status_entry(a: &Ad) -> Map<String, Value> {
     }
     if let Some(pk) = &k.pk {
         e.insert("pk".into(), json!(pk));
+    }
+    if let Some(c) = k.codec {
+        e.insert("codec".into(), json!(c));
     }
     e
 }

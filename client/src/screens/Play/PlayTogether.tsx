@@ -54,6 +54,7 @@ import { refusalText, useRoomActions, type RoomActions } from "./PlayRoom/useRoo
 import { pushNotification } from "../../state/notifications";
 import { ViewersGroup, ViewersTrustNote } from "./PlayRoom/Viewers";
 import { PlayTogetherGuestProfiles } from "../Settings/PlayTogetherGuestProfiles";
+import { useConfirm } from "../../components/ConfirmDialog";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -90,17 +91,63 @@ export function guestWayText(tr: Tr, g: JoinGuest): string | null {
   return null;
 }
 
-/** A picture a friend's PS5 app said it can't show, and what to do, in words (null: none). */
-export function codecWarningText(tr: Tr, w: CodecWarning | undefined): string | null {
+/** A picture a friend's PS5 or PS4 app said it can't show, and what to do, in words (null:
+ *  none). PS5Upload Play on a PS4 shows H.264 only. */
+export function codecWarningText(tr: Tr, w: CodecWarning | undefined, ps4 = false): string | null {
   if (w === "hevc")
-    return tr(
-      "pt_codec_hevc",
-      undefined,
-      "Their PS5 can't show this stream's video format (HEVC). Set Video format to H.264 and start again.",
-    );
+    return ps4
+      ? tr(
+          "pt_codec_hevc_ps4",
+          undefined,
+          "Their PS4 can't show this stream's video format (HEVC). Set Video format to H.264 and start again.",
+        )
+      : tr(
+          "pt_codec_hevc",
+          undefined,
+          "Their PS5 can't show this stream's video format (HEVC). Set Video format to H.264 and start again.",
+        );
   if (w === "main10")
-    return tr("pt_codec_main10", undefined, "Their PS5 can't show HDR. Set Video format to Auto or H.264 and start again.");
+    return ps4
+      ? tr("pt_codec_main10_ps4", undefined, "Their PS4 can't show HDR. Set Video format to H.264 and start again.")
+      : tr("pt_codec_main10", undefined, "Their PS5 can't show HDR. Set Video format to Auto or H.264 and start again.");
   return null;
+}
+
+/** "Switch to H.264" for a friend whose app can't show this stream's picture (a PS4 shows H.264
+ *  only): Video format becomes H.264 and the stream starts again in place, as "Lower to" does,
+ *  so the room stays open and everyone keeps their place. Only while this computer streams this
+ *  console in another format. */
+export function canSwitchToH264(
+  s: { stream: unknown; target: { host: string } | null; sessionQuality: { codec?: string } | null; prefs: { codec: string } },
+  addr: string,
+): boolean {
+  return !!s.stream && s.target?.host === addr && (s.sessionQuality?.codec ?? s.prefs.codec) !== "h264";
+}
+
+export function SwitchToH264({ addr, onDark = false }: { addr: string; onDark?: boolean }) {
+  const tr = useTr();
+  const can = useRemotePlayStore((s) => canSwitchToH264(s, addr));
+  const busy = useRpQualityStore((s) => !!s.switching);
+  if (!can) return null;
+  const go = () => {
+    useRemotePlayStore.getState().setPrefs({ codec: "h264" });
+    void useRpQualityStore.getState().restartWith({ codec: "h264" });
+  };
+  return onDark ? (
+    <button
+      type="button"
+      className="rounded-full bg-white px-3 py-1 text-xs font-medium text-black disabled:opacity-60"
+      onClick={go}
+      disabled={busy}
+      data-testid="pt-switch-h264"
+    >
+      {tr("pt_switch_h264", undefined, "Switch to H.264")}
+    </button>
+  ) : (
+    <Button size="sm" variant="primary" onClick={go} disabled={busy} data-testid="pt-switch-h264">
+      {tr("pt_switch_h264", undefined, "Switch to H.264")}
+    </Button>
+  );
 }
 
 /** What a friend is doing, in words. */
@@ -240,23 +287,72 @@ function PassedNote({ friend, onTakeBack }: { friend: JoinGuest | null; onTakeBa
   );
 }
 
+/** Why a guest from Rooms waits for a profile, in words (13.1.11). */
+export function waitWhyText(tr: Tr, why: JoinGuest["waitWhy"]): string {
+  if (why === "owner")
+    return tr("pt_wait_owner", undefined, "You chose your own profile. People from Rooms can't play as it: choose another one.");
+  if (why === "not_seated")
+    return tr("pt_wait_not_seated", undefined, "Giving them the profile you chose. This can take a few seconds.");
+  return tr(
+    "pt_wait_profile_why",
+    undefined,
+    "People from Rooms can't play as your own profile. Sign in a second profile on your PS5 (like Guest 1) and choose it in Guests play as, or let them pick on the TV.",
+  );
+}
+
 /** A guest from Rooms or a code waits, with no controller, for the host to choose who they play
- *  as (13.1.10): said next to them, with Guests play as (Settings › This PS5) right here. */
-function WaitProfileNote({ addr }: { addr: string }) {
+ *  as (13.1.10): said next to them with why, Guests play as (Settings › This PS5) right here, and
+ *  "Let them pick on the TV" for this one guest (13.1.11: the host trusts them; the TV asks who
+ *  they are, as for a friend). */
+function WaitProfileNote({ addr, guest }: { addr: string; guest: JoinGuest }) {
   const tr = useTr();
+  const { confirm, dialog } = useConfirm();
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const name = friendName(tr, guest.name);
+  const letPick = async () => {
+    const ok = await confirm({
+      title: tr("pt_let_pick_title", { name }, `Let ${name} pick on the TV?`),
+      message: tr(
+        "pt_let_pick_body",
+        { name },
+        `Your TV asks who they are. They can pick any profile signed in on your PS5, yours too, and picking yours ends your stream. Only for ${name}, this time.`,
+      ),
+      confirmLabel: tr("pt_let_pick", undefined, "Let them pick on the TV"),
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    const r = await joinApi.letPick(addr, guest.id);
+    setBusy(false);
+    setFailed(!!r.error);
+  };
   return (
-    <div className="space-y-1.5" data-testid="pt-player-wait-profile">
+    <div className="space-y-1.5" data-testid="pt-player-wait-profile" data-why={guest.waitWhy ?? ""}>
       <p className="text-xs text-[var(--color-warn)]" role="status">
         {tr("pt_wait_profile", undefined, "Waiting for you to choose who they play as")}
       </p>
-      {open ? (
-        <PlayTogetherGuestProfiles host={addr} />
-      ) : (
-        <Button size="sm" variant="primary" onClick={() => setOpen(true)} data-testid="pt-player-wait-profile-choose">
-          {tr("pt_set_guests_as", undefined, "Guests play as")}
+      <p className="text-xs text-[var(--color-muted)]" data-testid="pt-player-wait-why">
+        {waitWhyText(tr, guest.waitWhy)}
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {!open && (
+          <Button size="sm" variant="primary" onClick={() => setOpen(true)} data-testid="pt-player-wait-profile-choose">
+            {tr("pt_set_guests_as", undefined, "Guests play as")}
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={() => void letPick()} disabled={busy} data-testid="pt-player-let-pick">
+          {tr("pt_let_pick", undefined, "Let them pick on the TV")}
         </Button>
+      </div>
+      {failed && (
+        <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-let-pick-failed">
+          {tr("pt_let_pick_failed", undefined, "Couldn't give them a controller. Try again.")}
+        </p>
       )}
+      {open && <PlayTogetherGuestProfiles host={addr} />}
+      {dialog}
     </div>
   );
 }
@@ -347,7 +443,7 @@ function PlayerCard({
               {tr("pt_plays_as", { profile: guest.playsAs }, `Plays as ${guest.playsAs}`)}
             </p>
           )}
-          {guest.waitProfile && guest.status !== "left" && <WaitProfileNote addr={addr} />}
+          {guest.waitProfile && guest.status !== "left" && <WaitProfileNote addr={addr} guest={guest} />}
           {guest.seatNote && guest.status !== "left" && (
             <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-seat-note" data-note={guest.seatNote}>
               {seatNoteText(tr, guest.seatNote)}
@@ -379,6 +475,11 @@ function PlayerCard({
             {guest.onPs5 && guest.status !== "left" && (
               <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-xs font-medium" data-testid="pt-player-ps5">
                 {tr("pt_on_ps5", undefined, "On a PS5")}
+              </span>
+            )}
+            {guest.onPs4 && guest.status !== "left" && (
+              <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-xs font-medium" data-testid="pt-player-ps4">
+                {tr("pt_on_ps4", undefined, "On a PS4")}
               </span>
             )}
             {/* How good their connection is: bars, the word and ms, one table everywhere
@@ -449,9 +550,12 @@ function PlayerCard({
             )}
           </div>
           {guest.codecWarning && guest.status !== "left" && (
-            <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-codec" data-codec={guest.codecWarning}>
-              {codecWarningText(tr, guest.codecWarning)}
-            </p>
+            <div className="space-y-1.5">
+              <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-codec" data-codec={guest.codecWarning}>
+                {codecWarningText(tr, guest.codecWarning, guest.onPs4)}
+              </p>
+              <SwitchToH264 addr={addr} />
+            </div>
           )}
         </>
       ) : (
@@ -913,9 +1017,15 @@ export function PlayTogetherPanel({
                         {tr("pt_on_ps5", undefined, "On a PS5")}
                       </span>
                     )}
+                    {a.onPs4 && (
+                      <span className="rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-xs font-medium" data-testid="pt-ask-ps4">
+                        {tr("pt_on_ps4", undefined, "On a PS4")}
+                      </span>
+                    )}
                     {a.codecWarning && (
-                      <span className="order-last w-full text-xs text-[var(--color-warn)]" data-testid="pt-ask-codec">
-                        {codecWarningText(tr, a.codecWarning)}
+                      <span className="order-last flex w-full flex-wrap items-center gap-2 text-xs text-[var(--color-warn)]" data-testid="pt-ask-codec">
+                        {codecWarningText(tr, a.codecWarning, a.onPs4)}
+                        <SwitchToH264 addr={addr} />
                       </span>
                     )}
                     {a.room?.own && (
@@ -1261,6 +1371,7 @@ export function askSeat(a: JoinAsk): boolean {
 export function askLine(tr: Tr, a: JoinAsk): string {
   const name = friendName(tr, a.name);
   if (a.room?.role === "viewer") return tr("pt_asks_watch", { name }, `${name} wants to watch`);
+  if (a.onPs4) return tr("pt_asks_ps4", { name }, `${name} wants to play with you on a PS4`);
   return a.onPs5 ? tr("pt_asks_ps5", { name }, `${name} wants to play with you on a PS5`) : tr("pt_asks", { name }, `${name} wants to play with you`);
 }
 
@@ -1393,8 +1504,9 @@ export function JoinAsks({
         </span>
       )}
       {a.codecWarning && (
-        <span className="order-last w-full text-xs text-amber-200" data-testid="pt-ask-overlay-codec">
-          {codecWarningText(tr, a.codecWarning)}
+        <span className="order-last flex w-full flex-wrap items-center gap-2 text-xs text-amber-200" data-testid="pt-ask-overlay-codec">
+          {codecWarningText(tr, a.codecWarning, a.onPs4)}
+          <SwitchToH264 addr={addr} onDark />
         </span>
       )}
       {seat && seatNext && <SeatNextNote name={friendName(tr, a.name)} className="order-last w-full text-xs text-white/75" />}

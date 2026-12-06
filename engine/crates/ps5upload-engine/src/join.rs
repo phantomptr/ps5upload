@@ -1085,9 +1085,10 @@ impl PageReport {
                 Some("webcodecs") => Some("webcodecs"),
                 Some("mse") => Some("mse"),
                 Some("track") => Some("track"),
-                // A native app's own decoder (the PS5's).
+                // A native app's own decoder (the PS5's, the PS4's).
                 Some("native") => Some("native"),
                 Some("ps5") => Some("ps5"),
+                Some("ps4") => Some("ps4"),
                 _ => None,
             },
             jitter_ms: n("jitter_ms").map(|x| (x.min(60_000.0) * 10.0).round() / 10.0),
@@ -1113,6 +1114,7 @@ impl PageReport {
                 Some("mse") => Some("mse"),
                 Some("native") => Some("native"),
                 Some("ps5") => Some("ps5"),
+                Some("ps4") => Some("ps4"),
                 _ => None,
             },
             snd_decoded: n("snd_decoded").map(|x| x as u64),
@@ -1387,6 +1389,10 @@ pub(crate) struct Guest {
     /// ("Guests play as"), so with none chosen for their player no pad is made and they wait
     /// (`wait_profile`); the pad is made, seated, once the host chooses one ([`seat_waiting`]).
     awaits_seat: bool,
+    /// The host let this stranger pick who they are on the TV ("Let them pick on the TV",
+    /// [`let_pick`]): their pad is made like a friend's, unseated unless a profile other than the
+    /// host's own is chosen for their player. Only for this guest, for this stay (never kept).
+    tv_pick: bool,
     left: Option<(Instant, &'static str)>,
     /// The guest picked a user on the TV (✕ after PS on "Who's using this controller?"), their
     /// pad was seated in a profile, or the host said they are in.
@@ -2315,6 +2321,7 @@ impl Party {
             away_since: Some(now),
             ever_attached: false,
             awaits_seat: false,
+            tv_pick: false,
             left: None,
             playing: false,
             ps_pressed: false,
@@ -3039,7 +3046,7 @@ impl Party {
                 "client_kind": g.client.kind,
                 "client_app": g.client.app,
                 "client_v": g.client.v,
-                "codec_warning": g.codec_warning,
+                "codec_warning": codec_warning_now(g, live_codec(&self.console)),
                 // Play Rooms: how they came, their device tag, the host's mutes, a stranger
                 // from the public list, their rooms protocol.
                 "came": g.meta.via().word(),
@@ -3064,8 +3071,17 @@ impl Party {
             v["passed"] = (g.on_seat() && g.passed_from.is_some()).into();
             // The PS5 keeps refusing their controller: nothing they press reaches the TV.
             v["pad_refused"] = g.trace.input_refused().into();
-            // A stranger with no pad waits for the host to choose "Guests play as" (13.1.10).
+            // A stranger with no pad waits for the host to choose "Guests play as" (13.1.10), and
+            // why (`wait_why`): "none" (no profile chosen for their player), "owner" (the one chosen
+            // is the host's own, never a stranger's), "not_seated" (chosen, not given yet: the
+            // helper's companion may still be starting).
             v["wait_profile"] = g.awaits_seat.into();
+            v["wait_why"] = g
+                .awaits_seat
+                .then(|| wait_why(&self.console, g.player))
+                .into();
+            // The host let this stranger pick who they are on the TV (`POST /api/join/let_pick`).
+            v["tv_pick"] = g.tv_pick.into();
             v
         };
         // Players only: a host view from before viewers lists everyone here as "Player N".
@@ -3191,7 +3207,7 @@ impl Party {
             "queue": g.stats.queue.load(Ordering::Relaxed),
             "skipped": g.stats.skipped.load(Ordering::Relaxed),
             // The session's picture may not show on their app ("hevc", "main10").
-            "codec_warning": g.codec_warning,
+            "codec_warning": codec_warning_now(g, live_codec(&self.console)),
             // "player" or "viewer"; for a viewer `player` is 0 and `viewer` says whether they are
             // paused (`why`: "players" to keep the game smooth, "host") and may talk.
             "role": g.role(),
@@ -4018,20 +4034,31 @@ fn keep_companion(key: &str, console: &str, now: Instant) {
             Ok(Ok(_)) => "old_helper".to_string(),
             _ => "unreachable".to_string(),
         };
-        let changed = with_party(&k, |p| {
-            let changed = p.companion.as_deref() != Some(state.as_str());
-            p.companion = Some(state.clone());
-            changed
-        })
-        .unwrap_or(false);
-        if changed {
-            crate::log_at!(
-                Info,
-                "together",
-                "join: the helper's pad-binding companion on {c}: {state}"
-            );
-        }
+        companion_seen(&k, &c, state).await;
     });
+}
+
+/// The helper's companion on `console` is `state` now. Strangers waiting for a profile are seated
+/// when it comes up ("running"): a profile chosen while it was still starting could not be given
+/// then (the bind needs it), and nothing else asks again.
+async fn companion_seen(key: &str, console: &str, state: String) {
+    let changed = with_party(key, |p| {
+        let changed = p.companion.as_deref() != Some(state.as_str());
+        p.companion = Some(state.clone());
+        changed
+    })
+    .unwrap_or(false);
+    if !changed {
+        return;
+    }
+    crate::log_at!(
+        Info,
+        "together",
+        "join: the helper's pad-binding companion on {console}: {state}"
+    );
+    if state == "running" {
+        seat_waiting(console).await;
+    }
 }
 
 // ── Guest socket ─────────────────────────────────────────────────────────────────────────────────
@@ -4340,7 +4367,8 @@ impl GuestSocket for WebSocket {
     }
 }
 
-/// What a guest's app says about itself in its hello (`client`): `kind` ("ps5", …), `app`
+/// What a guest's app says about itself in its hello (`client`): `kind` ("ps5", "ps4" from
+/// PS5Upload Play's PS4 build, which shows H.264 only and says `caps.hevc` false, …), `app`
 /// ("play"), `v` (its version) and what it can do (`caps`). Everything optional and checked:
 /// short words only, unknown keys ignored, anything else as if not said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -4401,6 +4429,30 @@ impl ClientInfo {
 /// The session's codec on `console` ("h264", "h265", "h265_hdr"), or None.
 fn live_codec(console: &str) -> Option<&'static str> {
     crate::rp_stream_api::live_video(console).map(|(c, _)| c)
+}
+
+/// The stream's codec on `console` as a room's card and preview say it: "h264" or "hevc" (HDR
+/// too); None without a session. PS5Upload Play on a PS4 decodes H.264 only.
+pub(crate) fn codec_word(console: &str) -> Option<&'static str> {
+    live_codec(console).map(|c| if c == "h264" { "h264" } else { "hevc" })
+}
+
+/// A guest's codec warning now: from the session's codec while there is one (the host may have
+/// switched it to H.264 since they came), else the one they were told when they came.
+fn codec_warning_now(g: &Guest, codec: Option<&'static str>) -> Option<&'static str> {
+    match codec {
+        Some(_) => g.client.codec_warning(codec),
+        None => g.codec_warning,
+    }
+}
+
+/// Why a stranger waits for a profile on `console`'s `player` (the host guest view's `wait_why`).
+fn wait_why(console: &str, player: u8) -> &'static str {
+    match seat_profile(console, player) {
+        Some(s) if s.owner => "owner",
+        Some(_) => "not_seated",
+        None => "none",
+    }
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -5229,7 +5281,7 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
-    let Some((player, token, open, kept, had, stranger)) = with_party(&key, |p| {
+    let Some((player, token, open, kept, had, stranger, tv_pick)) = with_party(&key, |p| {
         p.guests
             .iter()
             .find(|g| g.id == id && g.active())
@@ -5242,7 +5294,9 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
                     g.slot_open || g.seat_move != SeatMove::No || g.viewer(),
                     g.slot_open && g.seat_move == SeatMove::No,
                     g.seat.clone(),
-                    g.meta.stranger(),
+                    // One the host let pick on the TV comes back as a friend does.
+                    g.meta.stranger() && !g.tv_pick,
+                    g.tv_pick,
                 )
             })
     })
@@ -5252,7 +5306,8 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
     // The host may have chosen another profile for their player while they were away: their pad
     // is seated in the choice now (the link makes it again in that profile), not the old one.
     // A stranger only in a profile the host chose, never the host's own (13.1.10, M2).
-    let want = if stranger {
+    // One the host let pick on the TV is never given the host's own profile either.
+    let want = if stranger || tv_pick {
         stranger_seat(&console, player)
     } else {
         seat_profile(&console, player)
@@ -5358,9 +5413,22 @@ fn stranger_seat(console: &str, player: u8) -> Option<SeatProfile> {
 
 /// Strangers waiting for a profile on `console` get their pads now that the host chose some
 /// (13.1.10, M2): each seated in the choice for their player, or still waiting.
+///
+/// While the helper's companion is known to be anything but running (starting, most often: it
+/// comes up some seconds after the first choice) nothing is tried: a pad made now could not be
+/// seated and would only go again. [`companion_seen`] calls this again once it runs.
 pub(crate) async fn seat_waiting(console: &str) {
     let key = host_key(console);
     let waiting: Vec<(u64, u8, String)> = with_party(&key, |p| {
+        if p.companion.as_deref().is_some_and(|c| c != "running") {
+            crate::log_at!(
+                Info,
+                "together",
+                "join: guests waiting for a profile on {console} are seated once the helper's companion runs ({})",
+                p.companion.as_deref().unwrap_or("-")
+            );
+            return Vec::new();
+        }
         p.guests
             .iter()
             .filter(|g| g.active() && g.awaits_seat)
@@ -6975,8 +7043,8 @@ async fn play<S: GuestSocket>(
 #[path = "join_room_api.rs"]
 pub(crate) mod room_api;
 pub use room_api::{
-    close, kick, preview, ready, room, rooms_art_proxy, rooms_find_proxy, rooms_preview_proxy,
-    rooms_proxy, rooms_status_proxy, seat, unblock, viewer_set,
+    close, kick, let_pick, preview, ready, room, rooms_art_proxy, rooms_find_proxy,
+    rooms_preview_proxy, rooms_proxy, rooms_status_proxy, seat, unblock, viewer_set,
 };
 #[cfg(test)]
 use room_api::{CloseBody, KickBody};
@@ -7283,7 +7351,7 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                 "tier_from": g.route_tier(now).2,
                 "client_kind": g.client.kind,
                 "client_app": g.client.app,
-                "codec_warning": g.codec_warning,
+                "codec_warning": codec_warning_now(g, codec),
                 "came": g.meta.via().word(),
                 "tag": g.meta.tag,
                 "from_rooms": g.meta.stranger(),
@@ -8237,6 +8305,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route("/api/join/kick", post(kick))
         .route("/api/join/room", post(room))
         .route("/api/join/unblock", post(unblock))
+        .route("/api/join/let_pick", post(let_pick))
         .route("/api/join/seat", post(seat))
         .route("/api/join/viewer", post(viewer_set))
         .route("/api/join/ready", post(room_api::ready))
@@ -9709,6 +9778,37 @@ mod tests {
         // Not said: no warning (a browser page says nothing and decides itself).
         assert_eq!(c(None, None).codec_warning(Some("h265_hdr")), None);
         assert_eq!(c(Some(false), Some(false)).codec_warning(None), None);
+    }
+
+    /// PS5Upload Play's PS4 build says `kind: "ps4"` and no HEVC: it is warned for an HEVC
+    /// stream, and the warning follows the stream (gone once the host switched to H.264, kept as
+    /// it was while no stream runs).
+    #[test]
+    fn a_ps4_guest_is_warned_for_hevc_and_the_warning_follows_the_stream() {
+        let c = ClientInfo::from_hello(Some(&serde_json::json!({
+            "kind": "ps4", "app": "play", "v": "13.1.11", "caps": {"hevc": false}
+        })));
+        assert_eq!(c.kind.as_deref(), Some("ps4"));
+        assert_eq!(c.codec_warning(Some("h265")), Some("hevc"));
+        assert_eq!(c.codec_warning(Some("h264")), None);
+        let now = Instant::now();
+        let mut p = Party::new("10.77.0.60", 1, "Host".into(), Settings::default());
+        let id = p.admit("Kai", 2, now).unwrap().id;
+        let g = p.guest_mut(id).unwrap();
+        g.client = c;
+        g.codec_warning = Some("hevc");
+        let g = p.guests.iter().find(|g| g.id == id).unwrap();
+        assert_eq!(codec_warning_now(g, Some("h265")), Some("hevc"));
+        assert_eq!(
+            codec_warning_now(g, Some("h264")),
+            None,
+            "switched to H.264"
+        );
+        assert_eq!(
+            codec_warning_now(g, None),
+            Some("hevc"),
+            "no stream: as told"
+        );
     }
 
     #[test]
