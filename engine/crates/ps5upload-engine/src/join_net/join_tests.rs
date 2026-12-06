@@ -119,6 +119,7 @@ async fn an_internet_guest_joins_over_webrtc_plays_and_gets_the_picture() {
         ..Settings::default()
     });
     let console = "10.77.0.41";
+    crate::join::set_test_auto_users("10.77.0.41", true);
     let f = Arc::new(FakeHelper::default());
     set_helper(console, f.clone());
     set_live(console, 1);

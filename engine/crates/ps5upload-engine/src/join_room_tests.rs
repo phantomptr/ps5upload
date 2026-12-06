@@ -1579,13 +1579,12 @@ async fn a_private_room_is_found_by_its_code_and_the_code_is_checked() {
     fresh_settings();
 }
 
-/// M2 (13.1.10): a stranger never picks a profile on the TV ("Who's using this controller?"
-/// offers the host's own user, and picking it ends the host's stream). With no profile chosen
-/// for their player they get no pad and wait (`wait_profile`), nothing they press goes anywhere;
-/// a profile the host marked as their own is never used for them; once the host chooses one, the
-/// pad is made seated in it. An invited friend still gets a pad the TV asks about, as before.
+/// Nobody picks a user on the TV ("Who's using this controller?" offers the host's own user, and
+/// picking it ends the host's stream): someone from Rooms and an invited friend alike get no pad
+/// and wait (`wait_profile`), nothing they press goes anywhere, until the host gives them a user
+/// (`POST /api/join/assign`); then the pad is made seated in it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stranger_plays_only_in_a_profile_the_host_chose() {
+async fn every_player_plays_only_in_a_user_the_host_gave() {
     let _turn = PARTY_TESTS.lock().await;
     fresh_settings();
     let console = "10.77.0.51";
@@ -1593,16 +1592,7 @@ async fn a_stranger_plays_only_in_a_profile_the_host_chose() {
     set_helper(console, f.clone());
     let url = serve().await;
     set_live(console, 1);
-    // Only the host's own profile is chosen: never for a stranger.
-    set_seat_profiles(
-        console,
-        vec![SeatProfile {
-            player: 2,
-            user: 0x1000,
-            name: "Host".into(),
-            owner: true,
-        }],
-    );
+    set_host_user(console, None);
     let s = open_room(console).await;
     let (code, v) = set_room(console, serde_json::json!({"visibility": "public"})).await;
     assert_eq!(code, StatusCode::OK, "{v}");
@@ -1644,24 +1634,17 @@ async fn a_stranger_plays_only_in_a_profile_the_host_chose() {
         None,
         "nothing they press goes anywhere"
     );
-    // The host chooses a guest profile: the pad is made, seated in it.
-    set_seat_profiles(
-        console,
-        vec![SeatProfile {
-            player: 2,
-            user: 0x2000,
-            name: "Guest 1".into(),
-            owner: false,
-        }],
+    // The host gives Jo a user: the pad is made, seated in it.
+    assert_eq!(
+        room_api::assign_sel(console, room_api::Sel::Id(id), 0x2000).await,
+        Ok((2, true))
     );
-    seat_waiting(console).await;
     let (waits, open, plays, _) = state();
     assert!(!waits && open, "seated");
     assert_eq!(plays.map(|p| p.0), Some(0x2000));
     assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
 
-    // An invited friend with no profile for their player: a pad the TV asks about, as before.
-    set_seat_profiles(console, Vec::new());
+    // An invited friend waits the same way: no pad the TV asks about.
     let key = s["invite"]["key"].as_str().unwrap().to_string();
     let mut mia = guest(
         &url,
@@ -1673,121 +1656,20 @@ async fn a_stranger_plays_only_in_a_profile_the_host_chose() {
     let j = next(&mut mia).await;
     assert_eq!(j["stage"], "joined", "{j}");
     let p3 = j["player"].as_u64().unwrap();
-    assert!(f.log().contains(&format!("open{p3}")), "{:?}", f.log());
+    assert!(!f.log().contains(&format!("open{p3}")), "{:?}", f.log());
     let mia_waits = with_party(&host_key(console), |p| {
         p.guests.iter().find(|g| g.name == "Mia").map(|g| g.awaits_seat)
     })
     .flatten();
-    assert_eq!(mia_waits, Some(false));
+    assert_eq!(mia_waits, Some(true));
 
     drop((jo, mia));
     test_close_party(console);
     crate::join_net::lobby::changed();
-    set_seat_profiles(console, Vec::new());
     set_live(console, 0);
     fresh_settings();
 }
 
-/// A stranger waiting for a profile while only the host's own is chosen (13.1.11): the host sees
-/// why (`wait_why` "owner"), and "Let them pick on the TV" (`let_pick`) makes their pad unseated
-/// for that one guest (the console asks who they are, as for a friend), never in the host's
-/// own profile. Another stranger keeps waiting; one not waiting is refused.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_host_lets_one_stranger_pick_on_the_tv() {
-    let _turn = PARTY_TESTS.lock().await;
-    fresh_settings();
-    let console = "10.77.0.52";
-    let f = seat_helper(&[0x1000], 0x1000);
-    set_helper(console, f.clone());
-    let url = serve().await;
-    set_live(console, 1);
-    set_seat_profiles(
-        console,
-        vec![SeatProfile {
-            player: 2,
-            user: 0x1000,
-            name: "Host".into(),
-            owner: true,
-        }],
-    );
-    let _s = open_room(console).await;
-    let (code, v) = set_room(console, serde_json::json!({"visibility": "public", "size": 4})).await;
-    assert_eq!(code, StatusCode::OK, "{v}");
-    let mut ids = Vec::new();
-    let mut socks = Vec::new();
-    for name in ["Jo", "Kai"] {
-        let mut g = guest(
-            &url,
-            serde_json::json!({"hello": {"name": name, "knock": {"via": "rooms"}, "proto": 2}}),
-        )
-        .await;
-        assert_eq!(next(&mut g).await["stage"], "asking");
-        allow_next(console, true).await;
-        let j = next(&mut g).await;
-        assert_eq!(j["stage"], "joined", "{j}");
-        ids.push(
-            with_party(&host_key(console), |p| {
-                p.guests.iter().find(|g| g.name == name).map(|g| g.id)
-            })
-            .flatten()
-            .unwrap(),
-        );
-        socks.push(g);
-    }
-    let snap = || {
-        with_party(&host_key(console), |p| p.snapshot(Instant::now(), serde_json::Value::Null))
-            .unwrap()
-    };
-    let row = |id: u64| {
-        snap()["guests"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|g| g["id"] == id)
-            .cloned()
-            .unwrap()
-    };
-    assert_eq!(row(ids[0])["wait_profile"], true);
-    assert_eq!(row(ids[0])["wait_why"], "owner", "{}", snap());
-    assert_eq!(row(ids[0])["tv_pick"], false);
-    let jo_player = row(ids[0])["player"].as_u64().unwrap() as u8;
-
-    // The host lets Jo pick: a pad is made, unseated (no bind, never the host's profile).
-    let p = room_api::let_pick_sel(console, room_api::Sel::Id(ids[0])).await;
-    assert_eq!(p, Ok(jo_player));
-    assert!(
-        f.log().contains(&format!("open{jo_player}")),
-        "{:?}",
-        f.log()
-    );
-    assert!(f.binds.lock().unwrap().iter().all(|b| b.is_none()), "never the host's own profile");
-    let jo = row(ids[0]);
-    assert_eq!(jo["wait_profile"], false, "{jo}");
-    assert!(jo["wait_why"].is_null());
-    assert_eq!(jo["tv_pick"], true);
-    assert_eq!(jo["state"], "picking_user", "{jo}");
-    let st = with_party(&host_key(console), |p| p.guest_status(ids[0])).flatten().unwrap();
-    assert_eq!(st["status"]["wait_profile"], false, "{st}");
-    // Only Jo: Kai still waits.
-    assert_eq!(row(ids[1])["wait_profile"], true);
-    assert_eq!(row(ids[1])["tv_pick"], false);
-    // Jo is not waiting any more; a guest who is not in is nobody.
-    assert_eq!(
-        room_api::let_pick_sel(console, room_api::Sel::Id(ids[0])).await,
-        Err("not_waiting")
-    );
-    assert_eq!(
-        room_api::let_pick_sel(console, room_api::Sel::Id(999_999)).await,
-        Err("no_guest")
-    );
-
-    drop(socks);
-    test_close_party(console);
-    crate::join_net::lobby::changed();
-    set_seat_profiles(console, Vec::new());
-    set_live(console, 0);
-    fresh_settings();
-}
 
 /// 1c (13.1.11): a profile chosen while the helper's pad-binding companion is still starting
 /// can't be given then. Nothing is tried while it starts (no pad made and closed again), and the
@@ -1821,20 +1703,17 @@ async fn a_waiting_stranger_is_seated_when_the_companion_runs() {
     };
     assert_eq!(waits(), (true, false));
     let key = host_key(console);
-    // The host chooses Guest 1 while the companion is starting: nothing is tried yet.
+    // The host gives Jo User1 while the companion is starting: nothing is tried yet.
     with_party(&key, |p| p.companion = Some("starting".into()));
-    set_seat_profiles(
-        console,
-        vec![SeatProfile {
-            player: 2,
-            user: 0x2000,
-            name: "Guest 1".into(),
-            owner: false,
-        }],
-    );
+    let id = with_party(&key, |p| p.guests.iter().find(|g| g.name == "Jo").map(|g| g.id))
+        .flatten()
+        .unwrap();
     let opens = || f.log().iter().filter(|l| l.starts_with("open")).count();
     let before = opens();
-    seat_waiting(console).await;
+    assert_eq!(
+        room_api::assign_sel(console, room_api::Sel::Id(id), 0x2000).await,
+        Ok((2, false))
+    );
     assert_eq!(waits(), (true, false), "still waiting while it starts");
     assert_eq!(opens(), before, "no pad made to go again");
     let snap = with_party(&key, |p| p.snapshot(Instant::now(), serde_json::Value::Null)).unwrap();
@@ -1850,7 +1729,6 @@ async fn a_waiting_stranger_is_seated_when_the_companion_runs() {
     drop(jo);
     test_close_party(console);
     crate::join_net::lobby::changed();
-    set_seat_profiles(console, Vec::new());
     set_live(console, 0);
     fresh_settings();
 }

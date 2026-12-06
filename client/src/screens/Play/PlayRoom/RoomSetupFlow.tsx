@@ -5,7 +5,7 @@ import { Button, Callout } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import type { SavedRoom } from "../../../lib/room/room";
 import type { CodecPref } from "../../../lib/rpHdr";
-import { useLangStore, useTr } from "../../../state/lang";
+import { useTr } from "../../../state/lang";
 import { useRemotePlayStore } from "../../../state/remotePlay";
 import { useRoomDraft } from "../../../state/roomDraft";
 import { CreateRoomFields } from "./CreateRoom";
@@ -14,14 +14,13 @@ import { RoomReadyChecklist, useRoomReadiness } from "./RoomReadyChecklist";
 import {
   audienceFrom,
   codecFor,
+  canGoTo,
   consoleUsers,
   draftFacts,
-  seatLines,
+  readyChecks,
   setupNotes,
   setupStages,
-  tvAsks,
   type Audience,
-  type SeatLine,
   type SetupNote,
   type SetupStage,
 } from "./roomSetup";
@@ -49,28 +48,12 @@ export function stageTitle(tr: Tr, s: SetupStage): string {
   }
 }
 
-/** The names of the guests' profiles, as a list in the app's language. */
-function namesList(lang: string, names: string[]): string {
-  // Intl.ListFormat is newer than the app's TypeScript library; every supported webview has it.
-  const LF = (Intl as unknown as { ListFormat?: new (l: string, o: { type: string }) => { format: (v: string[]) => string } }).ListFormat;
-  try {
-    if (!LF) throw new Error("no ListFormat");
-    return new LF(lang, { type: "conjunction" }).format(names);
-  } catch {
-    return names.join(", ");
-  }
-}
-
-/** "3 players · Guest 1 and Guest 2 · PS4s can join · Public · password on". */
+/** "3 players · PS4s can join · Public · password on". */
 export function setupSummary(
   tr: Tr,
-  lang: string,
-  s: { size: number; lines: SeatLine[]; audience: Audience | null; visibility: "private" | "public"; password: boolean },
+  s: { size: number; audience: Audience | null; visibility: "private" | "public"; password: boolean },
 ): string {
-  const names = s.lines.flatMap((l) => (l.state.kind === "ready" ? [l.state.name] : []));
   const parts = [tr("room_size_n", { n: s.size }, `${s.size} players`)];
-  // No lines: the PS5's profiles are not read yet.
-  if (s.lines.length) parts.push(names.length ? namesList(lang, names) : tr("room_setup_sum_tv", undefined, "guests pick on the TV"));
   if (s.audience === "any") parts.push(tr("room_setup_sum_ps4", undefined, "PS4s can join"));
   if (s.audience === "best") parts.push(tr("room_setup_sum_no_ps4", undefined, "no PS4s"));
   parts.push(visibilityText(tr, s.visibility).label);
@@ -84,7 +67,7 @@ export function noteText(tr: Tr, n: SetupNote): string {
       return tr(
         "room_setup_note_streaming",
         undefined,
-        "Remote Play is already running: no profile can be added now, and the picture stays as it started.",
+        "Remote Play is already running: no user can be added or signed in now, and the picture stays as it started.",
       );
     case "unread":
       return tr(
@@ -92,26 +75,16 @@ export function noteText(tr: Tr, n: SetupNote): string {
         undefined,
         "Couldn't read the PS5's profiles. Check that the PS5 is on and the helper is running.",
       );
-    case "cant_seat":
-      return tr(
-        "pt_set_guests_cant",
-        undefined,
-        "This PS5's helper can't give a friend a profile, so the TV asks them who they are. Update the helper.",
-      );
-    case "seat": {
-      const s = n.state;
-      if (s.kind === "signed_out" || s.kind === "waiting")
-        return tr(
-          "room_setup_note_signed_out",
-          { n: n.player, name: s.name },
-          `Player ${n.player}: ${s.name} is signed out. Sign it in on the PS5.`,
-        );
-      return tr(
-        "room_setup_note_none",
-        { n: n.player },
-        `Player ${n.player} has no profile: a friend picks on the TV, someone from Rooms waits.`,
-      );
-    }
+    case "rp":
+      return tr("room_note_rp", undefined, "Remote Play isn't set up for this PS5 yet.");
+    case "users":
+      return tr("room_note_users", { n: n.missing }, `Users still to add on the PS5: ${n.missing}. Back to Get your PS5 ready for the steps.`);
+    case "signed":
+      return n.names.length
+        ? tr("room_note_signed", { names: n.names.join(", ") }, `Signed out: ${n.names.join(", ")}. Sign them in at the PS5 before you open.`)
+        : tr("room_note_signed_none", { n: n.missing }, `Users still to sign in: ${n.missing}.`);
+    case "front":
+      return tr("room_note_front", { name: n.name }, `Switch back to ${n.name} on the PS5 before you open.`);
   }
 }
 
@@ -159,7 +132,6 @@ export function RoomSetupFlow({
   startAt?: SetupStage;
 }) {
   const tr = useTr();
-  const lang = useLangStore((s) => s.lang);
   const { confirm, dialog } = useConfirm();
   const savedCodec = useRemotePlayStore((s) => s.prefs.codec);
   const draft = useRoomDraft((s) => s.draft);
@@ -195,9 +167,9 @@ export function RoomSetupFlow({
     onStop();
   };
 
-  // Nothing said about the players before the PS5's profiles are read.
-  const lines = ready.join ? seatLines(facts.size, consoleUsers(ready.join, ready.info), ready.join.seats, host ? tvAsks(host) : new Set()) : [];
-  const notes = setupNotes({ lines, unread: ready.read && !ready.join, companion: ready.join?.companion ?? null, streaming });
+  // Nothing said about the PS5's users before they are read.
+  const checks = ready.join ? readyChecks(facts.size, consoleUsers(ready.join, ready.info, ready.stream), !!ready.paired) : undefined;
+  const notes = setupNotes({ unread: ready.read && !ready.join, streaming, checks });
   const next = stages[i + 1];
   const back = i > 0 ? stages[i - 1] : null;
 
@@ -206,14 +178,19 @@ export function RoomSetupFlow({
       <ol className="flex flex-wrap gap-1.5" aria-label={tr("room_setup_steps", undefined, "Steps")}>
         {stages.map((s, n) => (
           <li key={s}>
+            {/* Back to an earlier step only: forward is Next (and Stop first is left by Stop or
+                Continue anyway). */}
             <button
               type="button"
               aria-current={s === at ? "step" : undefined}
-              onClick={() => setWant(s)}
+              disabled={s !== at && !canGoTo(stages, at, s)}
+              onClick={() => canGoTo(stages, at, s) && setWant(s)}
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
                 s === at
                   ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-on-accent,#fff)]"
-                  : "border-[var(--color-border)] hover:bg-[var(--color-surface-3)]"
+                  : canGoTo(stages, at, s)
+                    ? "border-[var(--color-border)] hover:bg-[var(--color-surface-3)]"
+                    : "cursor-default border-[var(--color-border)] text-[var(--color-muted)] opacity-60"
               }`}
               data-testid={`room-setup-step-${s}`}
             >
@@ -275,7 +252,7 @@ export function RoomSetupFlow({
             {tr(
               "room_setup_ready_intro",
               undefined,
-              "A PS5 has 4 players at most and you are Player 1. Give each guest a profile made for them, such as a Play quickly guest.",
+              "You are Player 1. Each other player plays as their own user on your PS5: you give them one when they join. Make the users once and keep them.",
             )}
           </p>
           <ChoiceRow
@@ -291,7 +268,7 @@ export function RoomSetupFlow({
 
       {at === "who" && (
         <fieldset className="space-y-1.5" data-testid="room-setup-who">
-          <legend className="mb-1.5 text-sm font-medium">{tr("room_setup_who_q", undefined, "What will your guests play on?")}</legend>
+          <legend className="mb-1.5 text-sm font-medium">{tr("room_setup_who_q", undefined, "What will your friends play on?")}</legend>
           <div className="grid gap-1.5 sm:grid-cols-2">
             {(
               [
@@ -336,7 +313,7 @@ export function RoomSetupFlow({
       {at === "check" && (
         <div className="space-y-3" data-testid="room-setup-check">
           <p className="text-sm font-medium" data-testid="room-setup-summary">
-            {setupSummary(tr, lang, { ...facts, lines, audience: streaming ? null : audience })}
+            {setupSummary(tr, { ...facts, audience: streaming ? null : audience })}
           </p>
           {notes.length > 0 && (
             <ul className="space-y-1" data-testid="room-setup-notes">

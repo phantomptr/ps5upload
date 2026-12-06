@@ -13,7 +13,6 @@ import { payloadCardLink } from "../Payloads/payloadTabs";
 import { AutoBringUpToggle, BringUpPlaylistSelect } from "./ConsoleBringUp";
 import { MinionConsoleSettings } from "./MinionSettings";
 import { PlayAppInstall } from "../Play/PlayAppInstall";
-import { PlayTogetherGuestProfiles } from "./PlayTogetherGuestProfiles";
 import { RemovePs5Upload } from "./RemovePs5Upload";
 import { GroupHeading, Section } from "./SettingsLayout";
 import { settingsConsoleId } from "./settingsTabs";
@@ -206,10 +205,6 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
             )}
           />
         </div>
-      </Section>
-
-      <Section title={tr("pt_button", undefined, "Play Room")} full>
-        <PlayTogetherGuestProfiles host={host} />
       </Section>
 
       {/* "Put this PS5 on Tailscale": the same panel as on the Connection screen. */}

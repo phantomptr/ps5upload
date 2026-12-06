@@ -17,10 +17,14 @@
 //! * `POST /api/join/kick {addr, player | id, block?: "room" | "always"}` → `{ok}`. `id` (a
 //!   guest's id from `guests` or `viewers`) is how a viewer is named: they have no player number.
 //! * `POST /api/join/unblock {addr?, tag}` → `{ok}`.
-//! * `POST /api/join/let_pick {addr, player | id}` → `{ok, player}`: a stranger waiting for a
-//!   profile picks who they are on the TV, as a friend does (the host's choice for that one
-//!   guest, for this stay). 404 `no_guest`, 409 `not_waiting`, `full`, `old_helper`,
-//!   `unreachable`.
+//! * `POST /api/join/assign {addr, player | id, user}` → `{ok, player, seated}`: the host gives
+//!   one player a PS5 user (picking on the TV is off for everyone). Only a signed-in user, never
+//!   the host's own, never one another player has. 400 `player`/`user`, 404 `no_guest`, 409
+//!   `not_waiting` (a viewer, or seated already), `signed_out`, `host_user`, `host_unknown`,
+//!   `in_use`; 502 `unreachable`.
+//! * `POST /api/join/host_user {addr, user}` → `{ok, host_user}`: the host's own user (Player
+//!   1), chosen and confirmed before the room opens; 409 `open` to change it while one is open,
+//!   `signed_out`; 502 `unreachable`.
 //! * Mutes and the chat/voice modes: join_comms.rs (`/api/join/mute`, `/api/join/comms`); the
 //!   room's own settings route hands the modes over too.
 //! * `POST /api/join/seat {addr, player | id, to: 2-4 | 1 | "back" | "watch" | "seat"}` →
@@ -786,25 +790,37 @@ pub(crate) fn kick_sel(addr: &str, who: Sel, block: Option<bool>) -> bool {
 }
 
 #[derive(serde::Deserialize)]
-pub struct LetPickBody {
+pub struct AssignBody {
     #[serde(alias = "console", alias = "host")]
     pub(crate) addr: String,
     #[serde(default)]
     pub(crate) player: Option<u8>,
     #[serde(default)]
     pub(crate) id: Option<u64>,
+    pub(crate) user: u32,
 }
 
-/// `POST /api/join/let_pick {addr, player | id}` → `{ok, player}`: the host trusts this one
-/// stranger waiting for a profile (`wait_profile`) to pick who they are on the TV, as a friend
-/// does. Their pad is made now (seated only in a profile other than the host's own chosen for
-/// their player; else the console asks who they are). Only this guest, only for this stay: never
-/// kept, and nobody else from Rooms gets it. 404 `no_guest`, 409 `not_waiting` (no stranger
-/// waiting for a profile), `full`, `old_helper`, `unreachable`.
-pub async fn let_pick(
+/// The users signed in on `console` now.
+async fn signed_in(console: &str) -> Result<Vec<vpad::ConsoleUser>, &'static str> {
+    let c = console.to_string();
+    match tokio::task::spawn_blocking(move || link::port_for(&c).users(&c)).await {
+        Ok(Ok(u)) => Ok(u),
+        _ => Err("unreachable"),
+    }
+}
+
+/// `POST /api/join/assign {addr, player | id, user}` → `{ok, player, seated}`: the host gives
+/// this one player a PS5 user. Picking on the TV is off for everyone (it offers the host's own
+/// user first, and picking it ends the host's stream), so a player has no controller until then.
+/// Their pad is made now, seated in it (or, while the helper's companion starts, as soon as it
+/// runs: `seated` false). The user is theirs while they stay, also away within the return window;
+/// free again once they leave or move to watching. 400 `player`, 404 `no_guest`, 409
+/// `not_waiting` (a viewer, or seated already: move them to watching first to change it),
+/// `signed_out`, `host_user`, `host_unknown`, `in_use`; 502 `unreachable`.
+pub async fn assign(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
-    Json(b): Json<LetPickBody>,
+    Json(b): Json<AssignBody>,
 ) -> Response {
     if let Some(r) = guard(&peer, &headers) {
         return r;
@@ -812,28 +828,58 @@ pub async fn let_pick(
     let Some(who) = Sel::from(b.id, b.player) else {
         return bad(StatusCode::BAD_REQUEST, "player");
     };
-    match let_pick_sel(&b.addr, who).await {
-        Ok(player) => Json(serde_json::json!({ "ok": true, "player": player })).into_response(),
+    match assign_sel(&b.addr, who, b.user).await {
+        Ok((player, seated)) => {
+            Json(serde_json::json!({ "ok": true, "player": player, "seated": seated }))
+                .into_response()
+        }
         Err("no_guest") => bad(StatusCode::NOT_FOUND, "no_guest"),
+        Err("unreachable") => bad(StatusCode::BAD_GATEWAY, "unreachable"),
         Err(why) => bad(StatusCode::CONFLICT, why),
     }
 }
 
-/// [`let_pick`] once the request is checked: their player on success.
-pub(crate) async fn let_pick_sel(addr: &str, who: Sel) -> Result<u8, &'static str> {
+/// [`assign`] once the request is checked: their player, and whether they are seated now.
+pub(crate) async fn assign_sel(
+    addr: &str,
+    who: Sel,
+    user: u32,
+) -> Result<(u8, bool), &'static str> {
     let key = host_key(addr);
-    let found = with_party(&key, |p| {
+    let users = signed_in(addr).await?;
+    let host = host_user(addr).map(|(id, _)| id);
+    let given = with_party(&key, |p| {
         let id = who.pick(p)?.id;
         let console = p.console.clone();
+        let taken = p.taken_users(id);
         let g = p.guest_mut(id)?;
-        if g.viewer() || !g.awaits_seat {
+        if !g.active() || g.viewer() || !(vpad::FIRST_SLOT..=vpad::LAST_SLOT).contains(&g.player) {
             return Some(Err("not_waiting"));
         }
-        g.tv_pick = true;
-        Some(Ok((g.id, g.player, g.pad_token.clone(), console)))
+        if g.slot_open && !g.user_gone {
+            return Some(Err("not_waiting"));
+        }
+        let (name, front) = match assign_check(&users, host, &taken, user) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        g.assigned = Some(Assigned {
+            user,
+            name: name.clone(),
+            owner: front,
+        });
+        g.awaits_seat = !g.slot_open;
+        Some(Ok((
+            g.id,
+            g.player,
+            g.slot_open,
+            g.pad_token.clone(),
+            console,
+            name,
+        )))
     })
     .flatten();
-    let (id, player, token, console) = match found {
+    let (id, player, had_pad, token, console, name) = match given {
         None => return Err("no_guest"),
         Some(Err(e)) => return Err(e),
         Some(Ok(v)) => v,
@@ -841,30 +887,11 @@ pub(crate) async fn let_pick_sel(addr: &str, who: Sel) -> Result<u8, &'static st
     crate::log_at!(
         Info,
         "together",
-        "join: the host lets guest {id} (Player {player}) on {console} pick who they are on the TV"
+        "join: the host gave Player {player} (guest {id}) on {console} the user {name}"
     );
-    // Never the host's own profile: only another one chosen for their player, else the TV asks.
-    let seat = stranger_seat(&console, player);
-    let r = open_slot(&console, player, &token, seat.as_ref()).await;
-    if !r.is_ok() {
-        with_party(&key, |p| {
-            if let Some(g) = p.guest_mut(id) {
-                g.tv_pick = false;
-            }
-        });
-        return Err(r.why());
-    }
-    let ok = with_party(&key, |p| {
-        p.guest_mut(id).filter(|g| g.active()).map(|g| {
-            g.slot_open = true;
-            g.awaits_seat = false;
-            g.pad_made(&r, Some(seat.clone()));
-        })
-    })
-    .flatten()
-    .is_some();
-    if !ok {
-        // Gone while the pad was made: nobody will close it later.
+    if had_pad {
+        // Their user signed out mid-game and the host gave another one: the pad is made again in
+        // it (the old one goes first).
         link::send(
             &console,
             link::Cmd::Close {
@@ -872,9 +899,73 @@ pub(crate) async fn let_pick_sel(addr: &str, who: Sel) -> Result<u8, &'static st
                 token,
             },
         );
-        return Err("no_guest");
+        with_party(&key, |p| {
+            if let Some(g) = p.guest_mut(id).filter(|g| g.active()) {
+                g.slot_open = false;
+                g.awaits_seat = true;
+                g.user_gone = false;
+            }
+        });
     }
-    Ok(player)
+    // Seated now if the helper's companion runs; else as soon as it does (companion_seen).
+    seat_waiting(&console).await;
+    let seated = with_party(&key, |p| {
+        p.guests
+            .iter()
+            .any(|g| g.id == id && g.active() && !g.awaits_seat && g.slot_open)
+    })
+    .unwrap_or(false);
+    Ok((player, seated))
+}
+
+#[derive(serde::Deserialize)]
+pub struct HostUserBody {
+    #[serde(alias = "console", alias = "host")]
+    pub(crate) addr: String,
+    pub(crate) user: u32,
+}
+
+/// `POST /api/join/host_user {addr, user}` → `{ok, host_user: {id, name}}`: the host's own user
+/// on that PS5 (Player 1, the one the stream plays as), chosen and confirmed by the host before
+/// the room opens. Never given to a player. 409 `open` to change it while a room is open on it
+/// (choosing it the first time is fine then), `signed_out`; 502 `unreachable`.
+pub async fn host_user_set(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<HostUserBody>,
+) -> Response {
+    if let Some(r) = guard(&peer, &headers) {
+        return r;
+    }
+    match host_user_sel(&b.addr, b.user).await {
+        Ok((id, name)) => Json(serde_json::json!({
+            "ok": true,
+            "host_user": {"id": id, "name": name},
+        }))
+        .into_response(),
+        Err("unreachable") => bad(StatusCode::BAD_GATEWAY, "unreachable"),
+        Err(why) => bad(StatusCode::CONFLICT, why),
+    }
+}
+
+/// [`host_user_set`] once the request is checked.
+pub(crate) async fn host_user_sel(addr: &str, user: u32) -> Result<(u32, String), &'static str> {
+    let had = host_user(addr).map(|(id, _)| id);
+    if with_party(&host_key(addr), |_| ()).is_some() && had.is_some_and(|h| h != user) {
+        return Err("open");
+    }
+    let users = signed_in(addr).await?;
+    let Some(u) = users.iter().find(|u| u.id == user) else {
+        return Err("signed_out");
+    };
+    let name = clean_name(Some(&u.name));
+    set_host_user(addr, Some((user, name.clone())));
+    crate::log_at!(
+        Info,
+        "together",
+        "join: the host's own user on {addr} is {name}"
+    );
+    Ok((user, name))
 }
 
 #[derive(serde::Deserialize)]
@@ -1100,6 +1191,10 @@ pub(crate) fn to_viewer(addr: &str, who: Sel) -> Result<u8, &'static str> {
         g.plays_as = None;
         g.seat = None;
         g.seat_note = None;
+        // Viewers need no user: the one they had is free for another player.
+        g.assigned = None;
+        g.awaits_seat = false;
+        g.user_gone = false;
         g.meta.me = false;
         // "Let all from that PS5 in" was about its players.
         g.group_ok = false;
@@ -1239,7 +1334,7 @@ pub(crate) fn pass_seat(addr: &str, who: Sel) -> Result<u8, &'static str> {
 
 /// What giving a viewer a seat needs next.
 enum ToSeat {
-    Try(u8, String, bool),
+    Try(u8, String),
     Full,
 }
 
@@ -1298,11 +1393,10 @@ pub(crate) async fn to_seat(addr: &str, id: u64, want: Option<u8>) -> Result<u8,
                     None => return Ok(ToSeat::Full),
                 },
             };
-            let stranger = g.meta.stranger();
             let g = p.guest_mut(id).ok_or("no_guest")?;
             g.seat_move = SeatMove::Seating;
             g.player = n;
-            Ok(ToSeat::Try(n, g.pad_token.clone(), stranger))
+            Ok(ToSeat::Try(n, g.pad_token.clone()))
         })
         .ok_or("not_open")?;
         // Back to watching: the number held is let go.
@@ -1315,13 +1409,46 @@ pub(crate) async fn to_seat(addr: &str, id: u64, want: Option<u8>) -> Result<u8,
             });
             Err(why)
         };
-        let (player, token, stranger) = match step {
-            Ok(ToSeat::Try(n, t, s)) => (n, t, s),
+        let (player, token) = match step {
+            Ok(ToSeat::Try(n, t)) => (n, t),
             Ok(ToSeat::Full) => return back("full"),
             Err(why) => return back(why),
         };
-        // A stranger never sits in the host's own profile: the TV asks them instead.
-        let seat = seat_profile(&console, player).filter(|s| !(stranger && s.owner));
+        // A viewer has no user (it was freed as they moved to watching): they become Player
+        // `player` with no pad, and wait for the host to give them one (the TV never asks).
+        let seat = assigned_seat(&key, id, player);
+        if seat.is_none() {
+            let fx = with_party(&key, |p| {
+                let g = p
+                    .guest_mut(id)
+                    .filter(|g| g.active() && g.seat_move == SeatMove::Seating)?;
+                g.seat_move = SeatMove::No;
+                g.slot_open = false;
+                g.awaits_seat = true;
+                g.playing = false;
+                g.pause = None;
+                g.may_talk = false;
+                g.watch_since = None;
+                g.joined_at = Instant::now();
+                g.stats.watch.paused.store(false, Ordering::Relaxed);
+                g.stats.watch.on.store(false, Ordering::Relaxed);
+                let note = serde_json::json!({"role": {"role": "player", "player": player, "was": 0}});
+                let mut fx = vec![Effect::Log(format!(
+                    "join: the host gave viewer {id} on {console} a seat: Player {player}, waiting for a user"
+                ))];
+                if let Some(c) = &g.conn {
+                    fx.push(Effect::Say(c.tx.clone(), Out::Text(note)));
+                }
+                Some(fx)
+            })
+            .flatten();
+            let Some(fx) = fx else {
+                return back("no_guest");
+            };
+            apply(&console, fx);
+            crate::join_comms::set_role(&console, id, false, false, Some(player));
+            return Ok(player);
+        }
         let r = open_slot(&console, player, &token, seat.as_ref()).await;
         if r == link::OpenResult::Busy && want.is_none() {
             tried.push(player);
@@ -1536,13 +1663,25 @@ pub(crate) async fn move_seat(
                     token: token.clone(),
                 },
             );
-            let seat = seat_profile(&console, to).filter(|s| {
-                !(s.owner
-                    && with_party(&key, |p| {
-                        p.guests.iter().any(|g| g.id == id && g.meta.stranger())
-                    })
-                    .unwrap_or(true))
-            });
+            // Their own user moves with them. None yet: no pad on either number (the TV never
+            // asks who they are), only their number changes.
+            let seat = assigned_seat(&key, id, to);
+            if seat.is_none() {
+                let fx = with_party(&key, |p| {
+                    let g = p.guest_mut(id).filter(|g| g.active())?;
+                    g.player = to;
+                    g.slot_open = false;
+                    g.awaits_seat = true;
+                    let note = serde_json::json!({"seat": {"player": to, "was": from}});
+                    g.conn
+                        .as_ref()
+                        .map(|c| vec![Effect::Say(c.tx.clone(), Out::Text(note))])
+                })
+                .flatten()
+                .unwrap_or_default();
+                apply(&console, fx);
+                return Ok(to);
+            }
             let r = open_slot(&console, to, &token, seat.as_ref()).await;
             let ok = r.is_ok();
             // Removed or left while the pad was being made: nobody to move, so the new pad goes
@@ -1581,8 +1720,9 @@ pub(crate) async fn move_seat(
                 );
                 Ok(to)
             } else {
-                // Back where they were (best effort).
-                let _ = open_slot(&console, from, &token, None).await;
+                // Back where they were, in their own user (best effort).
+                let back = assigned_seat(&key, id, from);
+                let _ = open_slot(&console, from, &token, back.as_ref()).await;
                 with_party(&key, |p| {
                     if let Some(g) = p.guest_mut(id) {
                         g.slot_open = true;

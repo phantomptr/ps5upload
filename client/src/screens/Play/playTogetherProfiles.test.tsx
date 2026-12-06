@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { installWindowStub } from "../../test-utils/storage";
 import { askLine, canSwitchToH264, codecWarningText, JoinAsks, PlayTogetherPanel } from "./PlayTogether";
-import { joinApi, readJoinState, readProfiles, saveSeat, withSeat } from "./playTogetherState";
+import { joinApi, readJoinState, readProfiles } from "./playTogetherState";
 
-// "Guests play as": what the engine says (join.rs snapshot / state_json / profiles), field for field.
+// Who plays as which user: what the engine says (join.rs snapshot / state_json / profiles), field for field.
 const engine = {
   open: true,
   console: "192.168.1.100",
@@ -24,56 +24,50 @@ const engine = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Guests play as: the host's panel", () => {
-  it("reads who plays as which profile, why a choice wasn't used, and the next friend's", () => {
+describe("who plays as which PS5 user: the host's panel", () => {
+  it("reads who plays as which user, why one wasn't used, a signed-out one and last time's", () => {
     const s = readJoinState(engine);
-    expect(s.guests.map((g) => [g.name, g.playsAs, g.seatNote])).toEqual([
-      ["Ann", "Guest 1", null],
-      ["Ben", null, "signed_out"],
-      ["Cy", null, "failed"],
+    expect(s.guests.map((g) => [g.name, g.playsAs, g.playsAsId, g.seatNote])).toEqual([
+      ["Ann", "Guest 1", 8192, null],
+      ["Ben", null, null, "signed_out"],
+      ["Cy", null, null, "failed"],
     ]);
+    // An older engine's next_profile still reads (this engine sends none).
     expect(s.nextProfile).toEqual({ player: 2, name: "Guest 1" });
-    // An older engine says nothing: the TV asks every friend.
     const old = readJoinState({ ...engine, next_profile: undefined, guests: [{ id: 1, player: 2 }] });
     expect(old.nextProfile).toBeNull();
-    expect(old.guests[0]).toMatchObject({ playsAs: null, seatNote: null });
-    expect(readJoinState({ next_profile: { name: "X" } }).nextProfile).toBeNull();
+    expect(old.guests[0]).toMatchObject({ playsAs: null, seatNote: null, userGone: false, lastUser: null });
+    const back = readJoinState({
+      ...engine,
+      guests: [{ id: 3, name: "Bo", player: 2, state: "playing", plays_as: { id: 8192, name: "Guest 1" }, user_gone: true, last_user: { id: 8192, name: "Guest 1" } }],
+    });
+    expect(back.guests[0]).toMatchObject({ userGone: true, lastUser: { id: 8192, name: "Guest 1" } });
   });
 
-  it("player cards say the profile, or why the TV asks; the ask names the profile", () => {
+  it("a seated player's card says who they play as; one waiting is asked about by name", () => {
     installWindowStub();
     const out = renderToStaticMarkup(
       <PlayTogetherPanel addr="192.168.1.100" state={readJoinState(engine)} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
     );
-    expect(out).toMatch(/data-testid="pt-player-plays-as">Plays as Guest 1</);
-    expect(out.match(/data-testid="pt-player-plays-as"/g)).toHaveLength(1);
-    expect(out).toContain('data-note="signed_out"');
-    expect(out).toContain("Their chosen profile isn&#x27;t signed in on the PS5, so the TV asks who they are.");
-    expect(out).toContain("Their chosen profile couldn&#x27;t be used, so the TV asks who they are.");
-    expect(out).toMatch(/data-testid="pt-ask-profile">If you allow Dee, they play as Guest 1\.</);
-    expect(out).not.toContain("pt-player-wait-profile");
-  });
-
-  it("a guest from Rooms waiting for a profile: said next to them, with Guests play as (13.1.10)", () => {
-    installWindowStub();
-    const waiting = {
+    expect(out).toMatch(/data-testid="pt-player-plays-as">Ann plays as Guest 1\.</);
+    const waiting = readJoinState({
       ...engine,
-      guests: [{ id: 9, name: "Eve", player: 2, state: "picking_user", connected: true, plays_as: null, seat_note: null, wait_profile: true }],
-    };
-    const s = readJoinState(waiting);
-    expect(s.guests[0].waitProfile).toBe(true);
-    expect(readJoinState(engine).guests.every((g) => !g.waitProfile)).toBe(true);
-    const out = renderToStaticMarkup(
-      <PlayTogetherPanel addr="192.168.1.100" state={s} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
+      guests: [{ id: 9, name: "Eve", player: 2, state: "picking_user", connected: true, wait_profile: true, wait_why: "none", client_kind: "ps5" }],
+    });
+    expect(waiting.guests[0].waitProfile).toBe(true);
+    const w = renderToStaticMarkup(
+      <PlayTogetherPanel addr="192.168.1.100" state={waiting} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
     );
-    expect(out).toContain("Waiting for you to choose who they play as");
-    expect(out).toMatch(/data-testid="pt-player-wait-profile-choose">(<span[^>]*>)?Guests play as</);
-    // Not "Picking a user on the TV": they have no controller to pick with.
-    expect(out).toMatch(/data-testid="pt-player-status">Waiting</);
-    expect(out).not.toContain("Picking a user on the TV");
+    expect(w).toContain("Eve joined. Choose which PS5 user Eve plays as:");
+    expect(w).toContain('data-testid="pt-player-device">on a PS5<');
+    expect(w).toMatch(/data-testid="pt-player-status">Waiting</);
+    expect(w).not.toContain("Picking a user on the TV");
+    expect(w).not.toContain("pt-player-let-pick");
+    // Once: picking on the TV is off for now.
+    expect(w).toContain('data-testid="pt-tv-pick-off"');
   });
 
-  it("the Allow prompt over the picture names the profile, not when the stream's controller is next", () => {
+  it("the Allow prompt over the picture names an older engine's profile, not when the stream's controller is next", () => {
     const asks = [{ id: 11, name: "Dee" }];
     const withProfile = renderToStaticMarkup(<JoinAsks addr="c" asks={asks} nextProfile="Guest 1" />);
     expect(withProfile).toContain("If you allow Dee, they play as Guest 1.");
@@ -104,7 +98,7 @@ describe("Guests play as: the host's panel", () => {
   });
 });
 
-describe("Guests play as: Settings", () => {
+describe("the PS5's users and giving one to a player", () => {
   const profiles = {
     users: [
       { id: 268435458, name: "Me", foreground: true },
@@ -117,9 +111,10 @@ describe("Guests play as: Settings", () => {
       { player: 9, user: 1, name: "odd", owner: false },
     ],
     companion: "running",
+    host_user: { id: 268435458, name: "Me" },
   };
 
-  it("reads the signed-in profiles (never 0 or the PS5's 'nobody') and the choices", () => {
+  it("reads the signed-in users (never 0 or the PS5's 'nobody'), the players' and the host's own", () => {
     const p = readProfiles(profiles);
     expect(p.users.map((u) => [u.id, u.foreground])).toEqual([
       [268435458, true],
@@ -127,125 +122,31 @@ describe("Guests play as: Settings", () => {
     ]);
     expect(p.seats).toEqual([{ player: 2, user: 8192, name: "Guest 1", owner: false }]);
     expect(p.companion).toBe("running");
-    expect(readProfiles(null)).toEqual({ users: [], seats: [], companion: null });
+    expect(p.hostUser).toEqual({ id: 268435458, name: "Me" });
+    expect(readProfiles(null)).toEqual({ users: [], seats: [], companion: null, hostUser: null });
   });
 
-  it("a profile is on one player at most, and Let the TV ask removes the choice", () => {
-    const guest = { id: 8192, name: "Guest 1", foreground: false };
-    const me = { id: 268435458, name: "Me", foreground: true };
-    let seats = withSeat([], 3, guest, false);
-    expect(seats).toEqual([{ player: 3, user: 8192, name: "Guest 1", owner: false }]);
-    // chosen for Player 2: it moves there
-    seats = withSeat(seats, 2, guest, false);
-    expect(seats).toEqual([{ player: 2, user: 8192, name: "Guest 1", owner: false }]);
-    // the owner's profile carries the host's confirmation
-    seats = withSeat(seats, 4, me, true);
-    expect(seats.map((s) => [s.player, s.owner])).toEqual([
-      [2, false],
-      [4, true],
-    ]);
-    expect(withSeat(seats, 2, null, false).map((s) => s.player)).toEqual([4]);
-  });
-
-  it("sends the choices for this console, and says why the engine refused", async () => {
+  it("gives one player a user, and says why the engine refused", async () => {
     const calls: Array<[string, unknown]> = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
         calls.push([url, init?.body ? JSON.parse(String(init.body)) : null]);
+        if (url.includes("/api/join/assign")) return new Response(JSON.stringify({ error: "in_use" }), { status: 409 });
+        if (url.includes("/api/join/host_user")) return new Response(JSON.stringify({ error: "open" }), { status: 409 });
         if (url.includes("/api/join/profiles")) return new Response(JSON.stringify(profiles), { status: 200 });
-        return new Response(JSON.stringify({ error: "owner_confirm" }), { status: 409 });
-      }),
-    );
-    const seats = [{ player: 2, user: 268435458, name: "Me", owner: false }];
-    expect(await joinApi.seats("192.168.1.100", seats)).toEqual({ error: "owner_confirm" });
-    expect(calls[0][0]).toMatch(/\/api\/join\/settings$/);
-    expect(calls[0][1]).toEqual({ addr: "192.168.1.100", guest_profiles: seats });
-    const p = await joinApi.profiles("192.168.1.100");
-    expect(calls[1][0]).toMatch(/\/api\/join\/profiles\?addr=192\.168\.1\.100$/);
-    expect(p?.users).toHaveLength(2);
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 502 })));
-    expect(await joinApi.profiles("192.168.1.100")).toBeNull();
-  });
-});
-
-describe("a profile chosen while the PS5 can't say which one is the host's", () => {
-  const user = { id: 268435459, name: "Guest 1", foreground: false };
-  const answering = (first: string | null) => {
-    const bodies: unknown[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url: string, init?: RequestInit) => {
-        bodies.push(JSON.parse(String(init?.body)));
-        const error = bodies.length === 1 ? first : null;
-        return new Response(JSON.stringify(error ? { error } : { settings: {} }), { status: error ? 409 : 200 });
-      }),
-    );
-    return bodies;
-  };
-
-  it("asks the same question as for the host's own profile, and saves it confirmed on a yes", async () => {
-    const bodies = answering("owner_unknown");
-    const ask = vi.fn(async () => true);
-    expect(await saveSeat("192.168.1.100", [], 2, user, false, ask)).toEqual({ error: null });
-    expect(ask).toHaveBeenCalledTimes(1);
-    expect(bodies).toEqual([
-      { addr: "192.168.1.100", guest_profiles: [{ player: 2, user: user.id, name: "Guest 1", owner: false }] },
-      { addr: "192.168.1.100", guest_profiles: [{ player: 2, user: user.id, name: "Guest 1", owner: true }] },
-    ]);
-  });
-
-  it("changes nothing on a no, and asks nothing when the PS5 answered", async () => {
-    let bodies = answering("owner_unknown");
-    expect(await saveSeat("192.168.1.100", [], 2, user, false, async () => false)).toEqual({ error: "cancelled" });
-    expect(bodies).toHaveLength(1);
-    bodies = answering(null);
-    const ask = vi.fn(async () => true);
-    expect(await saveSeat("192.168.1.100", [], 2, user, false, ask)).toEqual({ error: null });
-    expect(ask).not.toHaveBeenCalled();
-    expect(bodies).toHaveLength(1);
-  });
-});
-
-describe("a guest from Rooms waiting for a profile (13.1.11)", () => {
-  const waiting = (why: string | undefined) => ({
-    ...engine,
-    guests: [{ id: 9, name: "Eve", player: 2, state: "picking_user", connected: true, wait_profile: true, wait_why: why }],
-  });
-
-  it("says why they wait and offers Let them pick on the TV next to Guests play as", () => {
-    installWindowStub();
-    const s = readJoinState(waiting("owner"));
-    expect(s.guests[0]).toMatchObject({ waitProfile: true, waitWhy: "owner", tvPick: false });
-    const out = renderToStaticMarkup(
-      <PlayTogetherPanel addr="192.168.1.100" state={s} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
-    );
-    expect(out).toContain('data-why="owner"');
-    expect(out).toContain("You chose your own profile. People from Rooms can&#x27;t play as it: choose another one.");
-    expect(out).toMatch(/data-testid="pt-player-let-pick"[^>]*>(<span[^>]*>)?Let them pick on the TV</);
-    const none = renderToStaticMarkup(
-      <PlayTogetherPanel addr="192.168.1.100" state={readJoinState(waiting("none"))} onState={() => {}} onClose={() => {}} onPhones={() => {}} />,
-    );
-    expect(none).toContain("Sign in a second profile on your PS5 (like Guest 1)");
-    expect(readJoinState(waiting("not_seated")).guests[0].waitWhy).toBe("not_seated");
-    // An odd word reads as nothing said; not waiting: no why.
-    expect(readJoinState(waiting("zzz")).guests[0].waitWhy).toBeNull();
-    expect(readJoinState(engine).guests[0].waitWhy).toBeNull();
-  });
-
-  it("Let them pick on the TV asks the engine for that one guest", async () => {
-    const calls: Array<[string, unknown]> = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push([url, init?.body ? JSON.parse(String(init.body)) : null]);
-        if (url.includes("/api/join/let_pick")) return new Response(JSON.stringify({ error: "not_waiting" }), { status: 409 });
         return new Response("{}", { status: 200 });
       }),
     );
-    expect(await joinApi.letPick("192.168.1.100", 9)).toEqual({ error: "not_waiting" });
-    expect(calls[0][0]).toMatch(/\/api\/join\/let_pick$/);
-    expect(calls[0][1]).toEqual({ addr: "192.168.1.100", id: 9 });
+    expect(await joinApi.assign("192.168.1.100", 9, 8192)).toEqual({ error: "in_use" });
+    expect(calls[0][0]).toMatch(/\/api\/join\/assign$/);
+    expect(calls[0][1]).toEqual({ addr: "192.168.1.100", id: 9, user: 8192 });
+    expect(await joinApi.hostUser("192.168.1.100", 268435458)).toEqual({ error: "open" });
+    expect(calls[1][1]).toEqual({ addr: "192.168.1.100", user: 268435458 });
+    const p = await joinApi.profiles("192.168.1.100");
+    expect(p?.users).toHaveLength(2);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 502 })));
+    expect(await joinApi.profiles("192.168.1.100")).toBeNull();
   });
 });
 

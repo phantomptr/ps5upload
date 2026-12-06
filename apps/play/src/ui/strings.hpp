@@ -140,7 +140,7 @@ namespace play::ui
     X(play_codec_hevc, "Your friend's stream uses a picture format this PS5 can't show. They can pick H.264 in PS5Upload › Play.") \
     X(play_codec_main10, "Your friend streams in HDR, which this app can't show yet. They can turn HDR off in PS5Upload › Play.") \
     X(play_took_host, "Your friend's stream ended: the user picked on the TV may have been theirs.")           \
-    X(play_wait_profile, "Waiting for the host to choose a profile for you or let you pick one on the TV.") \
+    X(play_wait_profile, "The host is choosing which PS5 user you'll play as.") \
     X(host_connecting, "Connecting to PS5Upload…")                                                              \
     X(host_from, "Hosted from %s")                                                                              \
     X(host_pair_title, "Pair this PS5 with PS5Upload")                                                          \
@@ -267,7 +267,7 @@ namespace play::ui
     X(card_join, "Join") \
     X(card_full, "Full") \
     X(card_update, "Update to join") \
-    X(card_no_ps5, "Not open to PS5 guests") \
+    X(card_no_ps5, "Not open to PS5 players") \
     X(card_about_ms, "about %d ms") \
     X(card_measured, "%d ms measured") \
     X(card_last, "last time %d ms") \
@@ -315,7 +315,7 @@ namespace play::ui
     X(rooms_intro, "Rooms are open games you can ask to join. The host decides who plays.") \
     X(rooms_is_full, "The room is full.") \
     X(rooms_update, "Needs PS5Upload %s or newer. Update PS5Upload Play in PS5Upload or ProsperoStore.") \
-    X(rooms_no_ps5, "This host doesn't take guests on a PS5 yet.") \
+    X(rooms_no_ps5, "This host doesn't take players on a PS5 yet.") \
     X(app_newer, "A newer PS5Upload Play is available (%s).") \
     X(hint_details, "Details") \
     X(hint_filter, "Filter") \
