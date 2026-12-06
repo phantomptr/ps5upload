@@ -186,6 +186,8 @@ test("Play together page: one link, nothing to choose; Start and invite from the
   // Nothing opened before the button.
   expect(posts.find((p) => p.path === "/api/join/open")).toBeUndefined();
 
+  // Create a Play Room is in stages: Open room is the last one's.
+  await start.getByTestId("room-setup-step-check").click();
   await start.getByTestId("pt-start-invite").focus();
   await page.keyboard.press("Enter");
   const panel = page.getByTestId("pt-panel");

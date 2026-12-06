@@ -62,6 +62,7 @@ import {
   soundToggle,
   useRemotePlayStore,
   type RpPrefs,
+  type SessionQuality,
 } from "../../state/remotePlay";
 import { SAFE_MIDDLE, TouchControls, useTouchFirst, type TouchLayout } from "./TouchControls";
 import {
@@ -1019,7 +1020,7 @@ export function StreamPanel({
   }, [full, showChrome]);
 
   const start = useCallback(
-    async (attach = false, host?: string) => {
+    async (attach = false, host?: string, quality: SessionQuality | null = null) => {
       const p = host ? profiles.find((x) => x.host === host) : profile;
       if (!p?.wake_regist_key || !p.wake_rp_key) return;
       // One thing at a time: a friend's game this app joined is left first (asked).
@@ -1038,7 +1039,7 @@ export function StreamPanel({
             // The PS5 user it plays as (#1041): the engine compares it with the one in front.
             ...streamUserTarget(p),
           },
-          { attach },
+          { attach, quality },
         );
         if (forTogether) return;
         stage.current?.focus();
@@ -1053,13 +1054,13 @@ export function StreamPanel({
 
   // Another console is streaming: stop it, wait for it to end (the store takes one stream at a
   // time), then start the selected one.
-  const switchHere = useCallback(async () => {
+  const switchHere = useCallback(async (quality: SessionQuality | null = null) => {
     if (!(await okToStop())) return;
     stopStream();
     for (let i = 0; i < 50 && useRemotePlayStore.getState().stream; i++) {
       await new Promise((r) => window.setTimeout(r, 100));
     }
-    if (!useRemotePlayStore.getState().stream) await start();
+    if (!useRemotePlayStore.getState().stream) await start(false, undefined, quality);
   }, [start, stopStream, okToStop]);
 
   // Home's Play card asks for the stream here, so it starts behind the same guards as Start.
@@ -1885,16 +1886,25 @@ export function StreamPanel({
               ? tr("pt_switch_invite", undefined, "Stop the other stream, start and invite")
               : togetherStart === "attach"
                 ? tr("pt_show_invite", undefined, "Show it here and invite")
-                : tr("room_create", undefined, "Create a Play Room")
+                : tr("room_open_go", undefined, "Open room")
           }
-          // Play my PS5's Start (or its Show it here / switch), the same code path.
-          onStart={() =>
+          // Play my PS5's Start (or its Show it here / switch), the same code path; the room's
+          // video format is for this stream alone.
+          onStart={(quality) =>
             void (togetherStart === "switch"
-              ? switchHere()
+              ? switchHere(quality)
               : togetherStart === "attach"
                 ? start(true, elsewhere ?? undefined)
-                : start())
+                : start(false, undefined, quality))
           }
+          // Remote Play on this PS5 that this page doesn't show: the room's first stage offers to
+          // stop it (users can't be switched or added during Remote Play).
+          streamingHere={togetherStart === "attach"}
+          onStop={() => {
+            if (!elsewhere) return;
+            stopEngineSession(elsewhere);
+            setElsewhere(null);
+          }}
           playAs={
             <>
               {profile && rpUsers.length > 1 && (

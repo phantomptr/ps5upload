@@ -232,6 +232,8 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
   await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
   await expect(page.getByTestId("pt-start")).toContainText("Play your PS5 games with friends");
   await expect(page.getByTestId("rp-start")).toHaveCount(0);
+  // Create a Play Room is in stages: Open room is the last one's.
+  await page.getByTestId("room-setup-step-check").click();
   await page.getByTestId("pt-start-invite").click();
 
   // Start and invite: the stream, then Play Together opened with its invite.
@@ -276,6 +278,8 @@ test("Play together with no console set up says so, and Start and invite waits",
   await routeEngine(page, (path) => (path === "/api/version" ? { version: "10.8.0", caps: {} } : path === "/api/ps5/rp/session" ? { host: null } : {}));
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  // Create a Play Room is in stages: Open room is the last one's.
+  await page.getByTestId("room-setup-step-check").click();
   await expect(page.getByTestId("pt-start-invite")).toBeDisabled();
   await expect(page.getByTestId("play-open-setup")).toBeVisible();
 });

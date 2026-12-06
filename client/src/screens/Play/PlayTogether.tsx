@@ -1131,6 +1131,7 @@ export function PlayTogetherPanel({
 
       {helperOk && !failed && (
         <RoomSettings
+          addr={addr}
           state={state}
           actions={actions}
           askNotice={() => notice.ask("public")}
