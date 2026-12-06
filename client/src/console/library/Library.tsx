@@ -968,8 +968,22 @@ const lib: LibState = { sources: [], scans: new Map(), loaded: false, task: null
 const listeners = new Set<() => void>();
 let stopAsked = false;
 
+/** How long a passing note ("Added to the queue: ...") stays; errors stay until replaced (#1017). */
+export const INFO_NOTE_MS = 8000;
+let infoTimer: ReturnType<typeof setTimeout> | null = null;
+
 function patch(p: Partial<LibState>): void {
   Object.assign(lib, p);
+  if (p.message !== undefined) {
+    if (infoTimer) clearTimeout(infoTimer);
+    infoTimer = null;
+    const shown = p.message;
+    if (shown && shown.tone === "info")
+      infoTimer = setTimeout(() => {
+        infoTimer = null;
+        if (lib.message === shown) patch({ message: null });
+      }, INFO_NOTE_MS);
+  }
   for (const fn of Array.from(listeners)) fn();
 }
 

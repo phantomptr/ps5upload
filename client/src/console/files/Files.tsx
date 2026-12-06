@@ -1476,6 +1476,12 @@ export function Files({ ctx }: { ctx: SectionContext }) {
   const clip = useClipboard();
   const conflict = useConflict();
   const [message, setMessage] = useState<Message | null>(null);
+  // A passing note ("Added to the queue: ...") goes by itself; errors stay until replaced (#1017).
+  useEffect(() => {
+    if (message?.tone !== "info") return;
+    const id = setTimeout(() => setMessage((m) => (m === message ? null : m)), 8000);
+    return () => clearTimeout(id);
+  }, [message]);
   const [askBusy, setAskBusy] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const { prefs, settled: prefsSettled, pin, unpin, visit, forget } = usePrefs();
