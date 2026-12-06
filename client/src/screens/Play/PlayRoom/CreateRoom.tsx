@@ -1,16 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { Button, Checkbox, Input, Toggle } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { nameProblem } from "../../../lib/room/names";
 import { nameProblemText } from "../../../lib/room/nameText";
 import { ownRegion, type Region } from "../../../lib/room/regions";
-import { approvalFor, savedIsOwn, visibilityDefaults, type Approval, type RoomBody, type SavedRoom, type Visibility } from "../../../lib/room/room";
+import { approvalFor, savedIsOwn, shownVisibility, visibilityDefaults, type Approval, type RoomBody, type SavedRoom, type Visibility } from "../../../lib/room/room";
 import { confirmPublic, publicConfirmed, useRoomDraft, type RoomDraft } from "../../../state/roomDraft";
 import { lastName } from "../../../join/guestName";
 import { defaultRoomName } from "../../../lib/room/nameText";
 import { useLangStore, useTr } from "../../../state/lang";
-import { ChoiceRow, chatChoices, LanguageSelect, RegionSelect, VisibilityPicker, voiceChoices } from "./roomControls";
+import { AdvancedFold, ChoiceRow, chatChoices, LanguageSelect, PlayedWithToggle, RegionSelect, VisibilityPicker, voiceChoices } from "./roomControls";
 import { RulesLink, useRoomNotice } from "./RoomNotice";
 import { viewersNeedNote } from "../../../lib/room/viewersNote";
 import { ViewersChoice, ViewersTrustNote } from "./Viewers";
@@ -70,7 +70,6 @@ export function CreateRoomFields({
   const set = useRoomDraft((s) => s.set);
   const notice = useRoomNotice();
   const { confirm, dialog } = useConfirm();
-  const [more, setMore] = useState(false);
   // Nothing kept as the host's name yet: the name they last joined a friend with on this
   // device, shown in the field (and sent with the room) so it is theirs to change.
   const noName = !!saved && !saved.player;
@@ -81,6 +80,7 @@ export function CreateRoomFields({
     if (mine && !["iPhone", "iPad", "Android"].includes(mine) && !nameProblem(mine, 1, 24)) set({ player: mine });
   }, [noName, set]);
   const visibility: Visibility = draft.visibility ?? saved?.visibility ?? "private";
+  const shown = shownVisibility(visibility);
   const defs = visibilityDefaults(visibility);
   const player = draft.player ?? saved?.player ?? "";
   const playerIssue = player.trim() ? nameProblem(player, 1, 24) : null;
@@ -155,96 +155,85 @@ export function CreateRoomFields({
           error={nameIssue ? nameProblemText(tr, nameIssue, true) : undefined}
           data-testid="room-name"
         />
-        <ChoiceRow
-          label={tr("room_size", undefined, "Size")}
-          value={size}
-          choices={[2, 3, 4].map((n) => ({ value: n, label: tr("room_size_n", { n }, `${n} players`) }))}
-          onPick={(n) => set({ size: n })}
-          testId="room-size"
-        />
       </div>
       <p className="text-xs text-[var(--color-muted)]" data-testid="room-game-auto">
         {tr("room_game_auto", undefined, "Game: picked up from what your PS5 is playing.")}
       </p>
       <VisibilityPicker value={visibility} onPick={(v) => void pick(v)} publicWhy={publicWhy} />
-      <ViewersTrustNote when={viewersNeedNote(viewers, visibility)} />
-      <Input
-        label={tr("room_password", undefined, "Password")}
-        type="password"
-        autoComplete="new-password"
-        value={pw}
-        maxLength={64}
-        placeholder={tr("room_password_optional", undefined, "optional")}
-        onChange={(e) => set({ password: e.target.value })}
-        hint={
-          pwKept
-            ? tr("room_password_kept", undefined, "Your room still has the password from last time. Type a new one to change it.")
-            : tr("room_password_hint", undefined, "Needs 4 or more characters. People you invite never need it.")
-        }
-        error={pwShort ? tr("room_password_short", undefined, "Use 4 or more characters.") : undefined}
-        data-testid="room-password"
-      />
-      {pwKept && (
-        <div>
+      <div className="space-y-2">
+        <Input
+          label={tr("room_password", undefined, "Password")}
+          type="password"
+          autoComplete="new-password"
+          value={pw}
+          maxLength={64}
+          placeholder={tr("room_password_optional", undefined, "optional")}
+          onChange={(e) => set({ password: e.target.value })}
+          hint={
+            pwKept
+              ? tr("room_password_kept", undefined, "Your room still has the password from last time. Type a new one to change it.")
+              : tr("room_password_hint", undefined, "Needs 4 or more characters. People you invite never need it.")
+          }
+          error={pwShort ? tr("room_password_short", undefined, "Use 4 or more characters.") : undefined}
+          data-testid="room-password"
+        />
+        {pwKept && (
           <Button size="sm" variant="ghost" onClick={() => set({ password_remove: true })} data-testid="room-password-remove">
             {tr("room_password_remove", undefined, "Remove password")}
           </Button>
-        </div>
-      )}
-      {/* Block-level, one per line: inline buttons here ran together on one line with no gap. */}
-      <button
-        type="button"
-        className="block text-start text-sm font-medium text-[var(--color-accent)] hover:underline"
-        aria-expanded={more}
-        onClick={() => setMore(!more)}
-        data-testid="room-more"
-      >
-        {more ? "▾ " : "▸ "}
-        {tr("room_more", undefined, "More: approvals, chat, voice, language, region, watching")}
-      </button>
-      {more && (
-        <div className="space-y-3 rounded-lg bg-[var(--color-surface)] p-3" data-testid="room-more-body">
-          <ApprovalFields
-            approval={approval}
-            hasPassword={hasPw}
-            onChange={(a) => set({ approval: a })}
-          />
-          <ChoiceRow label={tr("room_chat", undefined, "Chat")} value={draft.chat ?? saved?.chat ?? defs.chat} choices={chatChoices(tr)} onPick={(c) => set({ chat: c })} testId="room-chat-mode" />
-          <ChoiceRow label={tr("room_voice", undefined, "Voice")} value={draft.voice ?? saved?.voice ?? defs.voice} choices={voiceChoices(tr)} onPick={(v) => set({ voice: v })} testId="room-voice-mode" />
-          <Toggle
-            checked={draft.start_muted ?? saved?.startMuted ?? defs.startMuted}
-            onChange={(on) => set({ start_muted: on })}
-            label={tr("room_start_muted", undefined, "New players start muted")}
-          />
-          <div className="flex flex-wrap gap-3">
-            <LanguageSelect value={langValue} onChange={(l) => set({ lang: l })} />
-            <RegionSelect value={regionValue} onChange={(r) => set({ region: r })} />
-          </div>
-          {viewers != null && <ViewersChoice value={viewers} onPick={(n) => set({ viewers: n })} testId="room-viewers" />}
-          <Toggle
-            checked={draft.nearby ?? saved?.nearby ?? true}
-            onChange={(on) => set({ nearby: on })}
-            label={tr("room_nearby", undefined, "Show on this network")}
-            hint={tr("room_nearby_hint", undefined, "PS5s and phones on your Wi-Fi can ask without a code.")}
-          />
-          <Toggle
-            checked={draft.cover_art ?? saved?.coverArt ?? true}
-            onChange={(on) => set({ cover_art: on })}
-            label={tr("room_cover_art", undefined, "Show the game's cover (blurred) in the Rooms list")}
-            hint={tr("room_cover_art_hint", undefined, "Only a small blur of the cover is sent, and only for a Public room.")}
-          />
-        </div>
-      )}
-      <div>
-        <RulesLink onShow={notice.show} />
+        )}
       </div>
+      <ChoiceRow
+        label={tr("room_size", undefined, "Size")}
+        value={size}
+        choices={[2, 3, 4].map((n) => ({ value: n, label: tr("room_size_n", { n }, `${n} players`) }))}
+        onPick={(n) => set({ size: n })}
+        testId="room-size"
+      />
+      <PlayedWithToggle checked={approval.friends} onChange={(on) => set({ approval: { ...approval, friends: on } })} />
+      {viewers != null && <ViewersChoice value={viewers} onPick={(n) => set({ viewers: n })} testId="room-viewers" />}
+      <ViewersTrustNote when={viewersNeedNote(viewers, shown)} />
+      <AdvancedFold testId="room-advanced">
+        <ApprovalFields approval={approval} hasPassword={hasPw} onChange={(a) => set({ approval: a })} />
+        <ChoiceRow label={tr("room_chat", undefined, "Chat")} value={draft.chat ?? saved?.chat ?? defs.chat} choices={chatChoices(tr)} onPick={(c) => set({ chat: c })} testId="room-chat-mode" />
+        <ChoiceRow label={tr("room_voice", undefined, "Voice")} value={draft.voice ?? saved?.voice ?? defs.voice} choices={voiceChoices(tr)} onPick={(v) => set({ voice: v })} testId="room-voice-mode" />
+        <Toggle
+          checked={draft.start_muted ?? saved?.startMuted ?? defs.startMuted}
+          onChange={(on) => set({ start_muted: on })}
+          label={tr("room_start_muted", undefined, "New players start muted")}
+        />
+        <div className="flex flex-wrap gap-3">
+          <LanguageSelect value={langValue} onChange={(l) => set({ lang: l })} />
+          {shown === "public" && <RegionSelect value={regionValue} onChange={(r) => set({ region: r })} />}
+        </div>
+        {/* Asking without a code on the same Wi-Fi, and the blurred cover in the list: Public
+            rooms only (the engine keeps a Private room off this network's list). */}
+        {shown === "public" && (
+          <>
+            <Toggle
+              checked={draft.nearby ?? saved?.nearby ?? true}
+              onChange={(on) => set({ nearby: on })}
+              label={tr("room_nearby", undefined, "Show on this network")}
+              hint={tr("room_nearby_hint", undefined, "PS5s and phones on your Wi-Fi can ask without a code.")}
+            />
+            <Toggle
+              checked={draft.cover_art ?? saved?.coverArt ?? true}
+              onChange={(on) => set({ cover_art: on })}
+              label={tr("room_cover_art", undefined, "Show the game's cover (blurred) in the Rooms list")}
+              hint={tr("room_cover_art_hint", undefined, "Only a small blur of the cover is sent, and only for a Public room.")}
+            />
+          </>
+        )}
+      </AdvancedFold>
+      <RulesLink onShow={notice.show} />
       {notice.dialog}
       {dialog}
     </div>
   );
 }
 
-/** Approvals (design 3.1): Ask me, with two opt-ins. */
+/** Approvals (design 3.1), the Advanced part: "Ask me", with two more ways in without asking.
+ *  People you've played with (the third) is its own switch, outside Advanced. */
 export function ApprovalFields({
   approval,
   hasPassword,
@@ -258,11 +247,6 @@ export function ApprovalFields({
   return (
     <div className="space-y-1.5" data-testid="room-approval">
       <p className="text-sm font-medium">{tr("room_approval", undefined, "Ask me before anyone joins, except:")}</p>
-      <Checkbox
-        checked={approval.friends}
-        onChange={(on) => onChange({ ...approval, friends: on })}
-        label={tr("room_approval_friends", undefined, "People you've played with get in without asking")}
-      />
       <Checkbox
         checked={approval.password && hasPassword}
         disabled={!hasPassword}

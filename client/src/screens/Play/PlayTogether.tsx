@@ -775,6 +775,20 @@ export function PlayTogetherPanel({
                     </p>
                   </div>
                 )}
+                {/* Someone keeps guessing: a new code stops it (the engine clears the warning). */}
+                {state.room.manyWrongCodes && (
+                  <div
+                    className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--color-warn-soft)] px-3 py-2 text-xs text-[var(--color-warn)]"
+                    data-testid="pt-many-wrong-codes"
+                  >
+                    <span className="min-w-0 flex-1 basis-[12rem]">
+                      {tr("room_many_wrong_codes", undefined, "Many wrong room codes were tried. Make a new code?")}
+                    </span>
+                    <Button size="sm" variant="secondary" leftIcon={<RefreshCw size={14} />} onClick={() => void askInvite(true)} data-testid="pt-many-wrong-codes-new">
+                      {tr("room_new_code", undefined, "New code")}
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : linkFailed ? (
               <div className="space-y-2">
@@ -977,7 +991,26 @@ export function PlayTogetherPanel({
         />
       )}
 
-      {helperOk && !failed && <RoomSettings state={state} actions={actions} askNotice={() => notice.ask("public")} />}
+      {helperOk && !failed && (
+        <RoomSettings
+          state={state}
+          actions={actions}
+          askNotice={() => notice.ask("public")}
+          advanced={
+            <div data-testid="pt-stream-seat">
+              <Toggle
+                checked={state.settings.streamSeat}
+                onChange={(on) => {
+                  onState({ ...state, settings: { ...state.settings, streamSeat: on } });
+                  void joinApi.settings(addr, { stream_seat: on }).then((s) => s && onState(s));
+                }}
+                label={tr("room_friends_may_p1", undefined, "Friends may get Player 1 (when this device shows no picture)")}
+                hint={tr("pt_stream_seat_hint", undefined, "Off: friends always get their own controller and pick a user on the TV.")}
+              />
+            </div>
+          }
+        />
+      )}
 
       {/* Friends who joined from PS5Upload Play before: an invite to their TV in one click. */}
       {helperOk && !failed && <FriendsPs5s addr={addr} open={state.open} />}
@@ -1093,20 +1126,6 @@ export function PlayTogetherPanel({
               undefined,
               "Friends get one press of PS to pick a user when they join; after that PS and Create are off.",
             )}
-          />
-        </div>
-      )}
-
-      {helperOk && !failed && (
-        <div data-testid="pt-stream-seat">
-          <Toggle
-            checked={state.settings.streamSeat}
-            onChange={(on) => {
-              onState({ ...state, settings: { ...state.settings, streamSeat: on } });
-              void joinApi.settings(addr, { stream_seat: on }).then((s) => s && onState(s));
-            }}
-            label={tr("room_friends_may_p1", undefined, "Friends may get Player 1 (when this device shows no picture)")}
-            hint={tr("pt_stream_seat_hint", undefined, "Off: friends always get their own controller and pick a user on the TV.")}
           />
         </div>
       )}
