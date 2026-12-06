@@ -30,5 +30,6 @@ describe("Play with a PS5 added", () => {
     ]);
     expect(out).toContain('data-testid="stream-panel" data-together="false"');
     expect(out).not.toContain("play-no-ps5");
-  });
+    // the first import loads the whole Play screen (its room setup too): seconds on a busy machine
+  }, 20_000);
 });
