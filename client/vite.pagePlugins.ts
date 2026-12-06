@@ -115,6 +115,18 @@ export function keysIn(source: string): string[] {
   return [...source.matchAll(/\b(?:tr|trStatic)\(\s*"([\w.]+)"/g)].map((m) => m[1]);
 }
 
+/** The built code without the English fallbacks its lookups carry where the page's own English
+ *  says the same (`tr("key", vars, "text")` → `tr("key", vars)`; the page's tr reads English
+ *  when its language has nothing): each such sentence was in the page twice. Only a key the page
+ *  carries, only a plain literal equal to English, and only as the call's last argument. */
+export function dropFallbacks(code: string, keys: ReadonlySet<string>, en: Record<string, string>): string {
+  return code.replace(
+    /(([`"'])([\w.]+)\2(?:,void 0|,\{[^{}()`"']*\})?),([`"'])((?:(?!\4)[^\\$])*)\4\)/g,
+    (all, call: string, _q: string, key: string, _q2: string, text: string) =>
+      keys.has(key) && en[key] === text ? `${call})` : all,
+  );
+}
+
 /** The modules a page swaps (see `pageStrings`), for what walks its files without the bundler. */
 export const pageModuleSwap = (file: string): string =>
   file === LANG ? PAGE_LANG : file === TR_STATIC ? TR_STATIC_PAGE : file;
@@ -124,7 +136,7 @@ export const pageModuleSwap = (file: string): string =>
  *  `split`: the page carries English only; each other language goes in the bundle as
  *  `lang/<code>.json` (`splitStrings`), for the page's build to write beside it, and the page's
  *  head starts fetching its own (src/join/langPreload.head.ts). */
-export function pageStrings(page: string, opts: { split?: boolean } = {}): Plugin {
+export function pageStrings(page: string, opts: { split?: boolean; dropFallbacks?: boolean } = {}): Plugin {
   let head = "";
   return {
     name: `ps5upload-${page}-strings`,
@@ -182,6 +194,10 @@ export function pageStrings(page: string, opts: { split?: boolean } = {}): Plugi
         }
       } else {
         json = JSON.stringify(packStrings(locales, [...keys].sort()));
+      }
+      if (opts.dropFallbacks) {
+        const keySet = new Set(keys);
+        for (const file of Object.values(bundle)) if (file.type === "chunk") file.code = dropFallbacks(file.code, keySet, en);
       }
       let placed = false;
       for (const file of Object.values(bundle)) {
