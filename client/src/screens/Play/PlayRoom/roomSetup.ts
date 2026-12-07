@@ -272,9 +272,6 @@ export type SetupNote =
   /** Someone other than the host is in front (or nobody): switch back before opening. */
   | { kind: "front"; name: string };
 
-/** Companion states in which the helper can't seat a player in a user. */
-const CANT_SEAT = new Set(["no_bind", "unavailable", "off", "old_helper"]);
-
 export function setupNotes(s: {
   /** The users could not be read. */
   unread: boolean;
