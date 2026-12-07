@@ -111,6 +111,7 @@ fn the_ids_the_gate_and_the_converters_key_on_are_the_schema_numbers() {
     assert_eq!(m::EVENTS.id, gen::METHOD_EVENTS);
     assert_eq!(m::LIBRARY.id, gen::METHOD_LIBRARY);
     assert_eq!(m::INSTALLER_ENSURE.id, gen::METHOD_INSTALLER_ENSURE);
+    assert_eq!(m::INSTALL_CANCEL.id, gen::METHOD_INSTALL_CANCEL);
     // The core's feature detect (an older helper) keys on the schema's unknown-method status.
     assert_eq!(
         ps5upload_core::console_files::ERR_UNKNOWN_METHOD,

@@ -111,6 +111,7 @@ import { NetworkFixActions } from "../InstallPackage/NetworkFixActions";
 import { archiveChoosable } from "../../lib/archiveChoice";
 import { ArchiveChooseCard, ArchiveChoiceText } from "./ArchiveChooseCard";
 import { formatNumber, formatDuration } from "../../lib/formatDate";
+import { stopRunningInstall } from "../../state/taskControls";
 
 /** One console's slice of the queue, in first-seen order. */
 interface ConsoleGroup {
@@ -1056,18 +1057,9 @@ export function QueueRow({
   const viewPath = queueItemViewPath(item);
   // A running install can be stopped (here, or after cancelling it on the PS5, which the app
   // cannot see): the PS5 just stops getting the package.
+  // When the console's helper can (#1017), Stop also cancels it on the PS5 (stopRunningInstall).
   const stopInstall = async () => {
-    const ok = await confirm({
-      title: tr("queue_stop_install_title", undefined, "Stop this install?"),
-      message: tr(
-        "queue_stop_install_body",
-        undefined,
-        "ps5upload stops sending the package and removes it from the queue. If the PS5 still lists the download, delete it in the PS5's Downloads.",
-      ),
-      confirmLabel: tr("queue_stop_install_ok", undefined, "Stop install"),
-      destructive: true,
-    });
-    if (ok) onCancel();
+    await stopRunningInstall(item, confirm, onCancel);
   };
   // Game identity for the row — so you can tell what's what at a glance.
   // pkg: title id parsed out of the ContentID drives the cover (appmeta/CDN)

@@ -648,6 +648,11 @@ value = 211
 name = "METHOD_INSTALLER_ENSURE"
 ty = "u16"
 value = 212
+# Cancel on the console an install its installer has taken, #1017 (payload/src/install_cancel_ps5.c)
+[[const]]
+name = "METHOD_INSTALL_CANCEL"
+ty = "u16"
+value = 213
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"

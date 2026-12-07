@@ -11,6 +11,63 @@ import { invoke } from "../lib/invokeLogged";
 import { trStatic } from "../lib/trStatic";
 import { useToastStore } from "./toasts";
 import { offersConflictActions } from "../lib/destinationConflict";
+import { cancelKindOf, consoleCanCancelInstall, consoleCancelInstall } from "../api/installCancel";
+import { hostOf } from "../lib/addr";
+
+type StopAsk = (ask: { title: string; message: string; confirmLabel: string; destructive: boolean }) => Promise<boolean>;
+
+/**
+ * Stop for a running install (Activity, the task list and the queue row ask the same question).
+ * The PS5 may have taken the install already: stopping the app's job then leaves its download.
+ * When the console's helper can cancel it (#1017), Stop cancels it on the PS5 too, which deletes
+ * what it installed so far, and the question says that. `stop` stops the app's job. False when
+ * the user said no.
+ */
+export async function stopRunningInstall(
+  item: { addr: string; contentId?: string | null; category?: string | null },
+  ask: StopAsk,
+  stop: () => void,
+): Promise<boolean> {
+  const kind = cancelKindOf(item.category);
+  const host = item.contentId && kind ? hostOf(item.addr) : "";
+  if (item.contentId && kind && (await consoleCanCancelInstall(host))) {
+    const ok = await ask({
+      title: trStatic("queue_stop_install_title", "Stop this install?"),
+      message: trStatic(
+        "queue_stop_install_console_body",
+        "The PS5 stops the install and deletes what it installed so far.",
+      ),
+      confirmLabel: trStatic("queue_stop_install_console_ok", "Stop and delete"),
+      destructive: true,
+    });
+    if (!ok) return false;
+    const r = await consoleCancelInstall(host, item.contentId, kind);
+    // no_task: the PS5 has no download for it (not taken yet, or done): the app's stop is all.
+    if (!r.ok && r.reason !== "no_task") {
+      useToastStore.getState().push({
+        tone: "warn",
+        message: trStatic(
+          "queue_stop_install_console_failed",
+          "The PS5 didn't stop its install, so it may go on. You can still cancel it from the PS5's Downloads list.",
+        ),
+      });
+    }
+    stop();
+    return true;
+  }
+  const ok = await ask({
+    title: trStatic("queue_stop_install_title", "Stop this install?"),
+    message: trStatic(
+      "queue_stop_install_body",
+      "ps5upload stops sending the package and removes it from the queue. If the PS5 still lists the download, delete it in the PS5's Downloads.",
+    ),
+    confirmLabel: trStatic("queue_stop_install_ok", "Stop install"),
+    destructive: true,
+  });
+  if (!ok) return false;
+  stop();
+  return true;
+}
 
 export type TaskCommand = "cancel" | "retry";
 
@@ -136,17 +193,7 @@ export async function commandTask(task: Task, command: TaskCommand): Promise<boo
     }
     const item = useUploadQueueStore.getState().items.find((it) => it.id === control.itemId);
     if (item && isInstallWork(item) && item.status === "running") {
-      // The same question the queue row asks before stopping an install.
-      const ok = await askInstall({
-        title: trStatic("queue_stop_install_title", "Stop this install?"),
-        message: trStatic(
-          "queue_stop_install_body",
-          "ps5upload stops sending the package and removes it from the queue. If the PS5 still lists the download, delete it in the PS5's Downloads.",
-        ),
-        confirmLabel: trStatic("queue_stop_install_ok", "Stop install"),
-        destructive: true,
-      });
-      if (!ok) return false;
+      return stopRunningInstall(item, askInstall, () => useUploadQueueStore.getState().cancelItem(control.itemId));
     }
     useUploadQueueStore.getState().cancelItem(control.itemId);
     return true;

@@ -12,7 +12,71 @@ import { installCauseText } from "../files/pkg";
 import { deviceNameText } from "../../lib/consoleLeases";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
-import { cancelQueued, clearFinished, installTaken, linePosition, moveToTop, setPaused, unfinished, useQueue, type Queue, type QueueItem } from "./queue";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
+import {
+  cancelOnConsole,
+  cancelQueued,
+  clearFinished,
+  installTaken,
+  linePosition,
+  moveToTop,
+  setPaused,
+  stopsOnConsole,
+  unfinished,
+  useQueue,
+  type Queue,
+  type QueueItem,
+} from "./queue";
+
+/**
+ * Stop for an install the console has taken (#1017): asks first, since the console deletes what it
+ * installed so far, then has the console cancel it. A refusal stays in the dialog (the install goes
+ * on). Shown only when the helper can (stopsOnConsole).
+ */
+export function ConsoleStopButton({ id, className, navDefault }: { id: number; className?: string; navDefault?: string }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const close = () => {
+    if (busy) return;
+    setAsking(false);
+    setError(null);
+  };
+  const confirm = () => {
+    setBusy(true);
+    setError(null);
+    void cancelOnConsole(id)
+      .then(() => setAsking(false))
+      .catch((e: unknown) => setError(queueActionError(e) ?? t("cw_queue_console_stop_failed")))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className={className ?? "cw-focusable cw-button"}
+        data-nav-default={navDefault}
+        data-action="queue-console-stop"
+        onClick={() => setAsking(true)}
+      >
+        <CircleX aria-hidden />
+        <span>{t("cw_lib_stop")}</span>
+      </button>
+      {asking ? (
+        <ConfirmDialog
+          title={t("cw_queue_console_stop_title")}
+          body={t("cw_queue_console_stop_body")}
+          confirmLabel={t("cw_queue_console_stop_confirm")}
+          danger
+          busy={busy}
+          error={error}
+          onConfirm={confirm}
+          onCancel={close}
+        />
+      ) : null}
+    </>
+  );
+}
 
 /** Why it waits, in words. The same game twice (title_busy) is refused, never waited on: failText says it. */
 export function waitText(wait: string): string {
@@ -92,7 +156,7 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
               <RateLine id={i.job ? `q:${i.job}` : `q:${i.id}`} done={i.bytes_done} total={i.bytes_total} elapsedS={i.elapsed_s} />
             </div>
           ) : null}
-          {installTaken(i) && !i.cancel ? (
+          {installTaken(i) && !i.cancel && !q.consoleStop ? (
             <div className="cw-task-sub cw-dim" data-queue-unstoppable="">
               {t("cw_queue_install_unstoppable")}
             </div>
@@ -111,6 +175,7 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
           <span>{t(running ? "cw_home_cancel_task" : "cw_queue_remove")}</span>
         </button>
       ) : null}
+      {stopsOnConsole(q, i) ? <ConsoleStopButton id={i.id} /> : null}
     </li>
   );
 }
@@ -174,6 +239,8 @@ export function queueActionError(e: unknown): string | null {
   if (e instanceof ApiError && (e.code === "ended" || e.code === "not_pending" || e.code === "unknown_item")) return null;
   // Stop pressed just as the console's installer took the install (#1017): it goes on.
   if (e instanceof ApiError && e.code === "install_unstoppable") return t("cw_queue_install_unstoppable");
+  // The console refused to cancel a taken install (#1017): it goes on.
+  if (e instanceof ApiError && e.code === "console_cancel_failed") return t("cw_queue_console_stop_failed");
   return filesErrorText(e);
 }
 

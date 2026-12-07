@@ -12,6 +12,7 @@ static cq_item_t g_items[CQ_MAX];
 static uint32_t g_next_id = 1;
 static int64_t g_order_hi, g_order_lo; /* the last order handed out at each end */
 static int g_paused, g_dirty;
+static int g_console_stop; /* install_cancel_available: Stop cancels a taken install on the console */
 static char g_reason[CQ_ERR_MAX];
 
 static void copy_str(char *dst, size_t cap, const char *src) { snprintf(dst, cap, "%s", src ? src : ""); }
@@ -121,6 +122,23 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
 
 int cq_unstoppable(const cq_item_t *it) {
     return it->kind == CQ_INSTALL && it->state == CQ_RUNNING && it->step >= 1 && it->job[0] != '\0';
+}
+
+void cq_set_console_stop(int on) { __atomic_store_n(&g_console_stop, on ? 1 : 0, __ATOMIC_SEQ_CST); }
+int cq_console_stop(void) { return __atomic_load_n(&g_console_stop, __ATOMIC_SEQ_CST); }
+
+int cq_cancel_taken(uint32_t id) {
+    cq_item_t *it;
+    int rc = 0;
+    pthread_mutex_lock(&g_mu);
+    it = find_locked(id);
+    if (it && cq_unstoppable(it)) {
+        it->cancel = 1;
+        g_dirty = 1;
+        rc = 1;
+    }
+    pthread_mutex_unlock(&g_mu);
+    return rc;
 }
 
 int cq_cancel(uint32_t id, char job[CQ_JOB_MAX]) {
@@ -453,7 +471,7 @@ int cq_json(char *out, size_t cap, int64_t now) {
         if (put_str(out, cap, &pos, "reason", g_reason, 1) != 0) rc = -1;
     }
     if (!rc) {
-        k = snprintf(out + pos, cap - pos, ",\"items\":[");
+        k = snprintf(out + pos, cap - pos, ",\"console_stop\":%s,\"items\":[", cq_console_stop() ? "true" : "false");
         if (k < 0 || (size_t)k >= cap - pos) rc = -1;
         else pos += (size_t)k;
     }

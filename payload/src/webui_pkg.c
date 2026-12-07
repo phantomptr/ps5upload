@@ -1,6 +1,7 @@
 /* See include/webui_pkg.h. Runs on the web workers (256 KiB stacks) and, for the install, on an
  * AVA1 operation worker (512 KiB): every buffer of any size is on the heap. No Sony API is called
- * here: the installer daemon makes the install call in its own process. */
+ * here: the installer daemon makes the install call in its own process. A cancel on the console
+ * (#1017) goes through install_cancel_ps5.c, which makes its own calls under sony_api_lock. */
 #include "webui_pkg.h"
 
 #include <arpa/inet.h>
@@ -60,6 +61,68 @@ static int g_installing;
 static pthread_mutex_t g_loader_mu = PTHREAD_MUTEX_INITIALIZER;
 
 int webui_pkg_installing(void) { return __atomic_load_n(&g_installing, __ATOMIC_SEQ_CST); }
+
+/* The install Sony has taken from this helper (#1017): what a cancel on the console looks for, and
+ * whether one ran (the job's watch then ends it as cancelled). */
+static pthread_mutex_t g_taken_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_taken;
+static char g_taken_cid[40], g_taken_kind[8];
+static int g_console_cancelled;
+
+static void taken_set(const pkg_info_t *info) {
+    pthread_mutex_lock(&g_taken_mu);
+    g_taken = 1;
+    snprintf(g_taken_cid, sizeof g_taken_cid, "%s", info->content_id);
+    snprintf(g_taken_kind, sizeof g_taken_kind, "%s", pkg_info_kind(info));
+    __atomic_store_n(&g_console_cancelled, 0, __ATOMIC_SEQ_CST);
+    pthread_mutex_unlock(&g_taken_mu);
+}
+
+static void taken_clear(void) {
+    pthread_mutex_lock(&g_taken_mu);
+    g_taken = 0;
+    g_taken_cid[0] = g_taken_kind[0] = '\0';
+    pthread_mutex_unlock(&g_taken_mu);
+}
+
+static int console_cancelled(void) { return __atomic_load_n(&g_console_cancelled, __ATOMIC_SEQ_CST); }
+
+int webui_pkg_taken(char *content_id, size_t cap, char *kind, size_t kind_cap) {
+    int t;
+    pthread_mutex_lock(&g_taken_mu);
+    t = g_taken;
+    if (t) {
+        snprintf(content_id, cap, "%s", g_taken_cid);
+        snprintf(kind, kind_cap, "%s", g_taken_kind);
+    }
+    pthread_mutex_unlock(&g_taken_mu);
+    return t;
+}
+
+int webui_pkg_console_cancel(const char *content_id, const char *kind, ic_result_t *r) {
+    char cid[40] = "", k[8] = "";
+    int ours = webui_pkg_taken(cid, sizeof cid, k, sizeof k), rc;
+    if (content_id && content_id[0] && (!ours || strcmp(content_id, cid) != 0)) {
+        /* another surface's install (the PC app's): only the console's task is cancelled */
+        ours = 0;
+        snprintf(cid, sizeof cid, "%s", content_id);
+        snprintf(k, sizeof k, "%s", kind ? kind : "");
+    } else if (!ours) {
+        r->cause = "no_install";
+        r->task = IC_INVALID_TASK;
+        r->subtype = 0;
+        r->rc = 0;
+        return -1;
+    }
+    rc = install_cancel_run(cid, k, r);
+    if (rc == 0 && ours) {
+        /* still the same install (it did not end meanwhile): its job ends as cancelled */
+        pthread_mutex_lock(&g_taken_mu);
+        if (g_taken && !strcmp(g_taken_cid, cid)) __atomic_store_n(&g_console_cancelled, 1, __ATOMIC_SEQ_CST);
+        pthread_mutex_unlock(&g_taken_mu);
+    }
+    return rc;
+}
 
 static long long now_ms(void) {
     struct timespec ts;
@@ -737,7 +800,8 @@ static int start_install(ava1_op_ctx_t *c, const char *key, const char *path, co
     return ok;
 }
 
-/* Follows the daemon's job until Sony has read every byte. 1 complete, 0 failed (message set). */
+/* Follows the daemon's job until Sony has read every byte. 1 complete, 0 failed (message set), -2
+ * cancelled on the console (#1017). */
 static int watch_delivery(ava1_op_ctx_t *c, const char *job) {
     char req[128], *reply = malloc(REPLY_MAX), phase[24];
     uint64_t served = 0, total = 0, code = 0, shown = 0;
@@ -751,6 +815,11 @@ static int watch_delivery(ava1_op_ctx_t *c, const char *job) {
     while (result < 0) {
         sleep_ms(1000);
         lock_renew();
+        if (console_cancelled()) {
+            ava1_op_message(c, "pkg_install_cancelled");
+            result = -2;
+            break;
+        }
         if (daemon_talk(req, reply, REPLY_MAX, 5) == 0 && reply_ok(reply) &&
             webui_json_str(reply, strlen(reply), "phase", phase, sizeof phase) == 1) {
             size_t rl = strlen(reply);
@@ -814,7 +883,7 @@ static void finish_verdict(ava1_op_ctx_t *c, const pkg_info_t *info) {
 
 /* Follows the serve session until Sony has read every byte of the package: exact coverage, never a
  * sum of bytes sent (re-reads would end it early: memory stream-delivery-coverage-not-sum), never
- * the daemon's "accepted". 1 complete, 0 failed (message set). */
+ * the daemon's "accepted". 1 complete, 0 failed (message set), -2 cancelled on the console (#1017). */
 static int watch_stream(ava1_op_ctx_t *c, const char *session, uint64_t total) {
     char err[48], state[16];
     uint64_t covered = 0, shown = 0;
@@ -823,6 +892,10 @@ static int watch_stream(ava1_op_ctx_t *c, const char *session, uint64_t total) {
         char *r;
         sleep_ms(1000);
         lock_renew();
+        if (console_cancelled()) {
+            ava1_op_message(c, "pkg_install_cancelled");
+            return -2;
+        }
         r = webui_smb_serve_status(session, err, sizeof err);
         if (!r) {
             /* the SMB daemon gone (or the session with it): Sony cannot read the rest */
@@ -962,13 +1035,19 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, int *l
         else ava1_op_message(c, "pkg_install_stream_unavailable: %s", g_why);
         goto stop;
     }
-    /* From here Sony owns the install: nothing stops it, and the session serves until it is done. */
+    /* From here Sony owns the install: only a cancel on the console stops it (#1017), and the
+     * session serves until it is done. */
     fprintf(stderr, "[pkg] stream install of %s from a share: job %s\n", info->title_id, job);
+    taken_set(info);
     ava1_op_message(c, "pkg_install_installing");
-    if (!watch_stream(c, session, size)) {
-        announce_ended(info, 0);
-        free(info);
-        return AVA1_ERR_IO;
+    {
+        int w = watch_stream(c, session, size);
+        if (w != 1) {
+            if (w == -2) webui_smb_serve_stop(session); /* the console no longer reads it */
+            announce_ended(info, 0);
+            free(info);
+            return w == -2 ? AVA1_ERR_CANCELLED : AVA1_ERR_IO;
+        }
     }
     finish_verdict(c, info);
     announce_ended(info, 1);
@@ -988,6 +1067,7 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     const char *cause = NULL;
     const char *install_path;
     int st, status = AVA1_ERR_IO, delivered = 0, took = 0, rc, keep_copy = 0, smb = 0, locked = 0, announced = 0;
+    int cancelled_on_console = 0;
     (void)arg;
     (void)n;
     /* Before the check: `out` reads both, and with another buffer not allocated they were read
@@ -1078,8 +1158,8 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
         ava1_op_message(c, "%s", cause);
         goto out;
     }
-    /* From here Sony owns the install: a Stop no longer stops it (it cannot be stopped, and
-     * cutting the source mid-read would leave a broken title). */
+    /* From here Sony owns the install: a Stop no longer stops it (cutting the source mid-read
+     * would leave a broken title); only a cancel on the console does (#1017, taken_set). */
     if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64)) {
         if (!pkg_needs_staging(norm) || !strcmp(g_why, "pkg_install_daemon_busy")) goto out;
         fprintf(stderr, "[pkg] %s cannot be installed from its drive (%s); copying it to internal storage first\n",
@@ -1102,8 +1182,16 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
         if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64))
             goto out;
     }
+    taken_set(&info);
     ava1_op_message(c, "pkg_install_installing");
     delivered = watch_delivery(c, job);
+    if (delivered == -2) {
+        /* cancelled on the console (#1017): nothing reads the staging copy any more */
+        delivered = 0;
+        cancelled_on_console = 1;
+        status = AVA1_ERR_CANCELLED;
+        goto out;
+    }
     if (!delivered) goto out;
     finish_verdict(c, &info);
     status = AVA1_STATUS_OK;
@@ -1113,7 +1201,9 @@ out:
      * it stays for a retry (the PC app's stale sweep of pkg_temp removes it later). A failure before
      * that (no daemon, a refusal) leaves nothing Sony is reading: remove it. A "busy" refusal started
      * nothing: the Library's copy is kept so the install can be tried again. */
-    if (staged && staged[0] && !keep_copy && (delivered || !job || !job[0])) (void)unlink(staged);
+    if (staged && staged[0] && !keep_copy && (delivered || cancelled_on_console || !job || !job[0]))
+        (void)unlink(staged);
+    taken_clear();
     if (took) __atomic_store_n(&g_installing, 0, __ATOMIC_SEQ_CST);
     if (announced) announce_ended(&info, status == AVA1_STATUS_OK);
     free(src);

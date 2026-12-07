@@ -8,7 +8,7 @@ vi.mock("../api", async (importOriginal) => {
 
 import { call } from "../api";
 import { t } from "../strings";
-import { addToQueue, cancelQueued, installTaken, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, watchQueue, type Queue, type QueueItem } from "./queue";
+import { addToQueue, cancelOnConsole, cancelQueued, installTaken, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, stopsOnConsole, watchQueue, type Queue, type QueueItem } from "./queue";
 import { itemLine, queueActionError, QueueView } from "./QueueList";
 import { ApiError } from "../api";
 import { shareQueueKey, sheetActions, smbSheetActions } from "../files/Files";
@@ -201,6 +201,30 @@ describe("an install the PS5 has taken (#1017)", () => {
 
   it("a Stop that meets the helper's refusal says the same line, not an error code", () => {
     expect(queueActionError(new ApiError(409, "install_unstoppable"))).toBe(t("cw_queue_install_unstoppable"));
+  });
+
+  it("offers Stop (cancel on the PS5) only when the helper says it can", () => {
+    expect(parseQueue({ console_stop: true, items: [] }).consoleStop).toBe(true);
+    expect(parseQueue({ items: [] }).consoleStop).toBe(false);
+    const taken = item({ id: 3, kind: "install", state: "running", step: 1, src: "/data/pkg/A.pkg", job: "a".repeat(32) });
+    expect(stopsOnConsole(queue([taken], { consoleStop: true }), taken)).toBe(true);
+    expect(stopsOnConsole(queue([taken]), taken)).toBe(false);
+    expect(stopsOnConsole(queue([taken], { consoleStop: true }), { ...taken, cancel: true })).toBe(false);
+    const copyingIn = item({ id: 5, kind: "install", state: "running", step: 0, src: "smb://nas/C.pkg", job: "smb:9" });
+    expect(stopsOnConsole(queue([copyingIn], { consoleStop: true }), copyingIn)).toBe(false);
+    const on = renderToStaticMarkup(<QueueView q={queue([taken], { consoleStop: true })} onError={vi.fn()} />);
+    expect(on).toContain('data-action="queue-console-stop"');
+    expect(on).not.toContain('data-action="queue-cancel"');
+    expect(on).not.toContain("data-queue-unstoppable");
+    const off = renderToStaticMarkup(<QueueView q={queue([taken])} onError={vi.fn()} />);
+    expect(off).not.toContain('data-action="queue-console-stop"');
+  });
+
+  it("asks the helper to cancel on the console, and says so when the PS5 refused", async () => {
+    mockCall.mockResolvedValueOnce({ console_cancelled: true });
+    await cancelOnConsole(3);
+    expect(mockCall).toHaveBeenCalledWith("/api/queue/cancel", { id: 3, console: true });
+    expect(queueActionError(new ApiError(409, "console_cancel_failed"))).toBe(t("cw_queue_console_stop_failed"));
   });
 });
 
