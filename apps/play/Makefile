@@ -87,7 +87,7 @@ unit: $(T)/test_core $(T)/test_route $(T)/test_rooms $(T)/rtc-loop $(T)/test_rtc
 	$(T)/test_rooms
 	$(T)/rtc-loop && $(T)/rtc-loop 2
 	$(T)/test_rtc
-	$(PYTHON) -I tests/seal_check.py build/host-tests/seal-vector.txt
+	$(PYTHON) -I tests/seal_check.py build/host-tests/seal-vector.txt build/host-tests/handoff-vector.txt
 	$(PYTHON) -I tools/i18n.py check
 
 e2e: $(T)/play-cli

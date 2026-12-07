@@ -721,13 +721,21 @@ def hub(ws, args, state):
         rec("hub_hosts", {"room": room, "secret_len": len(m.get("secret", ""))})
         with lock:
             hub_rooms[room] = (ws, {})
-        ws.text({"t": "hosted", "room": room})
+        # --hub-caps: a hub that takes console codes (13.1.13); without it, an older one
+        ws.text({"t": "hosted", "room": room, "caps": ["ccode"]} if args.hub_caps else {"t": "hosted", "room": room})
         try:
             while True:
                 _, data = ws.recv()
                 m = json.loads(data)
                 rec("hub_host_msgs", m)
-                if m.get("t") == "signal":
+                if m.get("t") == "ccode":
+                    if not args.hub_caps:
+                        break  # an older hub closes the link on a type it doesn't know
+                    cc, pk = m.get("cc"), m.get("pk")
+                    ok = (cc is None and pk is None) or (isinstance(cc, str) and len(cc) == 22
+                                                         and isinstance(pk, str) and len(pk) == 87)
+                    ws.text({"t": "ccode", "ok": ok})
+                elif m.get("t") == "signal":
                     g = hub_rooms[room][1].get(m.get("to"))
                     if g:
                         g.text({"t": "signal", "from": "host", "data": m["data"]})
@@ -889,6 +897,7 @@ def main():
     ap.add_argument("--key", help="the invite key the stand-in takes through a bridge (default: any)")
     ap.add_argument("--no-probe", action="store_true", help="an engine without the checks socket")
     ap.add_argument("--room-pw", help="knocks need this password (sealed to the room key)")
+    ap.add_argument("--hub-caps", action="store_true", help="the stand-in hub takes console codes (caps ccode)")
     ap.add_argument("--name-taken", help="a guest with this name is told it is taken")
     ap.add_argument("--seat-ask", choices=["ok", "full", "not_now"],
                     help="how a viewer's ask for a seat is answered (default ok; a second ask: slow_down)")

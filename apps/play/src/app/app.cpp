@@ -467,6 +467,7 @@ void App::found_code() noexcept
         const rooms::Card k = rv_.found;
         std::snprintf(code_room_, sizeof code_room_, "%s", k.room);
         std::snprintf(code_for_room_, sizeof code_for_room_, "%s", code_);
+        std::snprintf(handed_pw_room_, sizeof handed_pw_room_, "%s", k.room); // the phone's password is for it
         log("app: the code's room is on the hub (%s, %d of %d)", k.pw ? "a password" : "no password", k.in, k.max);
         choose_card(k, code_watch_);
         return;
