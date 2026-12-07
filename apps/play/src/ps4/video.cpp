@@ -25,7 +25,21 @@ constexpr std::uint32_t kSysmoduleVideodec2 = 0xcf; // ORBIS_SYSMODULE_VIDEODEC2
 
 // ---- the decoder ----------------------------------------------------------------------------
 Mem queue_mem;
+VdecComputeMemory queue_info{};
 void *compute_queue = nullptr;
+
+bool take_queue() noexcept
+{
+    if (compute_queue)
+        return true;
+    VdecComputeConfig config{};
+    config.this_size = sizeof config;
+    const int rc = sceVideodec2AllocateComputeQueue(&config, &queue_info, &compute_queue);
+    log("video: compute queue %#x", rc);
+    if (rc != 0)
+        compute_queue = nullptr;
+    return rc == 0;
+}
 
 struct Decoder
 {
@@ -85,9 +99,22 @@ int create(Decoder &d, VdecConfig &c, std::uint32_t level) noexcept
     return sceVideodec2CreateDecoder(&c, &m, &d.dec);
 }
 
+// The decoder and the compute queue go back when a stream ends (see take_queue).
+void give_back(Decoder &d) noexcept
+{
+    close_decoder(d);
+    if (compute_queue)
+    {
+        log("video: compute queue given back %#x", sceVideodec2ReleaseComputeQueue(compute_queue));
+        compute_queue = nullptr;
+    }
+}
+
 bool open_decoder(Decoder &d) noexcept
 {
     close_decoder(d);
+    if (!take_queue())
+        return false;
     VdecConfig c{};
     c.this_size = sizeof c;
     c.resource_type = 1;
@@ -209,6 +236,8 @@ void *thread_main(void *) noexcept
             errors_in_row = 0;
             if (is_active)
                 open_decoder(dec);
+            else
+                give_back(dec);
             continue;
         }
         if (!au)
@@ -275,14 +304,11 @@ bool init() noexcept
         log("video: compute memory query %#x", rc);
         return false;
     }
-    info.cpu_gpu_memory = queue_mem.addr;
-    info.cpu_gpu_memory_size = queue_mem.len;
-    VdecComputeConfig config{};
-    config.this_size = sizeof config;
-    rc = sceVideodec2AllocateComputeQueue(&config, &info, &compute_queue);
-    log("video: compute queue %#x", rc);
-    if (rc != 0)
-        return false;
+    queue_info = info;
+    queue_info.cpu_gpu_memory = queue_mem.addr;
+    queue_info.cpu_gpu_memory_size = queue_mem.len;
+    // The compute queue is taken only while a stream plays (open_session) and given back when it
+    // ends: a queue held when the PS4 closes the app made it report CE-34878-0 on every close.
     static Mem slot_mem;
     if (!mem_direct(slot_mem, kAuMax * kQueue, k16K, kMemWbOnion, kProtCpuGpuRw))
         return false;
@@ -315,6 +341,8 @@ void end() noexcept
     pthread_mutex_lock(&q_lock);
     active = false;
     q_count = 0;
+    ++generation; // the decoder thread gives the decoder and its queue back
+    pthread_cond_signal(&q_cond);
     pthread_mutex_unlock(&q_lock);
 }
 
