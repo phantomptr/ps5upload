@@ -253,7 +253,9 @@ describe("a player's card: which PS5 user they play as", () => {
     const all = [bea, cy, alex];
     expect(assignNeed(alex, assignOptions(users, all, alex))).toEqual({ kind: "no_free" });
     const out = renderToStaticMarkup(<AssignUser addr="a" guest={alex} guests={all} users={users} name="Alex" onWatch={() => {}} />);
-    expect(out).toContain("No free user: sign one in on the PS5, or let them watch.");
+    // the signed-out users are named, with how to sign one in (the PS5 blocks it during Remote Play)
+    expect(out).toMatch(/Signed out on this PS5: [^.]*User3/);
+    expect(out).toContain("stop Remote Play");
     expect(out).toContain('data-testid="pt-player-to-watch"');
   });
 
