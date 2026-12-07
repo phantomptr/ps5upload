@@ -5,7 +5,7 @@ import { RoomsBrowserCore, Sheet } from "../components/RoomsBrowserCore";
 import { usePageNotice } from "../join/PageNotice";
 import { roomFragment } from "../join/roomFragment";
 import { DEFAULT_HUB, SITE } from "../join/ps5Handoff";
-import { formatCode, joinAppLink } from "../lib/joinProtocol";
+import { formatCode } from "../lib/joinProtocol";
 import { CodeBox } from "../join/CodeBox";
 import { ownRegion } from "../lib/room/regions";
 import { APP_VERSION } from "../lib/room/version";
@@ -37,7 +37,7 @@ export function joinUrl(
 }
 
 /** "Join with a code/link" on the website: the join page's own box (join/CodeBox); a room it
- *  finds gets the same three ways in as a card. */
+ *  finds opens as a card does. */
 function CodeSheet({ source, onRoom, onClose }: { source: { base: string; viaEngine: boolean }; onRoom: (r: PickedRoom) => void; onClose: () => void }) {
   const tr = useTr();
   return (
@@ -52,20 +52,21 @@ function CodeSheet({ source, onRoom, onClose }: { source: { base: string; viaEng
 }
 
 /**
- * The website's Rooms page: the list (RoomsBrowserCore) and, for a room, the three ways in:
- * Join in this browser, Play on my PS5 (the PS5 scanned on this phone, the join page's own
- * hand-off), Open in PS5Upload.
+ * The website's Rooms page: the list (RoomsBrowserCore); a room opens on the join page, whose
+ * first screen asks how to play.
  */
 export function RoomsPage() {
   const tr = useTr();
   const notice = usePageNotice();
-  const [pick, setPick] = useState<{ card: PickedRoom; watch: boolean } | null>(null);
   const [codeOpen, setCodeOpen] = useState(false);
   const me = useMemo(() => ownRegion(), []);
   const hub = DEFAULT_HUB;
   // One object for the page's life: a new one each draw read the list again on every draw of
   // this page (opening the notice, picking a room).
   const source = useMemo(() => ({ base: `https://${hub}`, viaEngine: false }), [hub]);
+  // A room opens on the join page, which asks how to play (join/JoinChooser): the app, this
+  // browser, the friend's own PS5 / PS4, or watching.
+  const openRoom = (card: PickedRoom, watch: boolean) => location.assign(joinUrl(card, hub, location.origin, watch));
   const ps5 = typeof navigator !== "undefined" && onPs5Browser(navigator.userAgent);
   const [first, setFirst] = useState(() => {
     try {
@@ -147,7 +148,7 @@ export function RoomsPage() {
             defaultName=""
             knockForm={false}
             ensureNotice={notice.ask}
-            onJoin={(card, k) => setPick({ card, watch: k.watch })}
+            onJoin={(card, k) => openRoom(card, k.watch)}
             onCode={() => setCodeOpen(true)}
             emptyExtra={
               <a href="../#download" className="rounded-full bg-white px-2.5 py-1 text-xs text-black" data-testid="rooms-host-own">
@@ -167,38 +168,6 @@ export function RoomsPage() {
           )}
         </p>
       </div>
-      {pick && (
-        <Sheet dark onClose={() => setPick(null)}>
-          <div className="space-y-3" data-testid="rooms-ways">
-            <h2 className="text-base font-semibold">{pick.card.name}</h2>
-            <a
-              href={joinUrl(pick.card, hub, location.origin, pick.watch)}
-              className="block w-full rounded-full bg-white py-2.5 text-center text-sm font-semibold text-black"
-              data-testid="rooms-join-browser"
-              data-watch={pick.watch ? "1" : undefined}
-            >
-              {pick.watch ? tr("rooms_watch_browser", undefined, "Watch in this browser") : tr("rooms_join_browser", undefined, "Join in this browser")}
-            </a>
-            {/* Watching has no controller to hand to a PS5: that way in is for playing. */}
-            {!pick.watch && (
-              <a
-                href={`${location.origin}/join/#play=${encodeURIComponent(joinUrl(pick.card, hub, location.origin))}`}
-                className="block w-full rounded-full bg-white/15 py-2.5 text-center text-sm"
-                data-testid="rooms-join-ps5"
-              >
-                {tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}
-              </a>
-            )}
-            <a
-              href={joinAppLink(joinUrl(pick.card, hub, location.origin, pick.watch))}
-              className="block w-full rounded-full bg-white/15 py-2.5 text-center text-sm"
-              data-testid="rooms-join-app"
-            >
-              {tr("rooms_open_app", undefined, "Open in PS5Upload")}
-            </a>
-          </div>
-        </Sheet>
-      )}
       {codeOpen && (
         <CodeSheet
           source={source}
@@ -206,7 +175,7 @@ export function RoomsPage() {
           onRoom={(r) => {
             setCodeOpen(false);
             // The responsibility notice first, as for a card (design 7B).
-            void notice.ask().then((ok) => ok && setPick({ card: r, watch: false }));
+            void notice.ask().then((ok) => ok && openRoom(r, false));
           }}
         />
       )}

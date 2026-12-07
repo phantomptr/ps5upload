@@ -303,7 +303,7 @@ test("an older hub: the room says it has no public rooms, the lobby waits quietl
   const inv = (await api("/api/join/invite", { addr: consoleAddr, internet: true })) as { key: string; internet: { url: string } };
   await expect.poll(async () => (await state()).invite?.internet?.state, { timeout: 15_000 }).toBe("hosted");
   await page.goto(inv.internet.url.replace(SITE, `${siteOrigin}/join/`), { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("open-in-gate")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("join-chooser")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("open-in-browser").first().click();
   await page.getByTestId("join-name").fill("Ben");
   await page.getByTestId("join-go").click();

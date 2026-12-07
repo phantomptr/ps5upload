@@ -14,7 +14,7 @@ export const OPEN_IN_KEY = "ps5upload.openIn";
 /** This tab already carried on in the browser: a reload (a controller mid-game) doesn't ask again. */
 const TAB_KEY = "ps5upload.openIn.tab";
 
-function tabInBrowser(): boolean {
+export function tabInBrowser(): boolean {
   try {
     return sessionStorage.getItem(TAB_KEY) === "browser";
   } catch {
@@ -22,7 +22,7 @@ function tabInBrowser(): boolean {
   }
 }
 
-function markTabInBrowser(): void {
+export function markTabInBrowser(): void {
   try {
     sessionStorage.setItem(TAB_KEY, "browser");
   } catch {

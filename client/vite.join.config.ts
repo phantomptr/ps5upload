@@ -72,7 +72,10 @@ import { pageCss } from "./vite.pageCss";
 // with its English.
 // 728 (725.9 measured, 13.1.13): the picker banner (never the host's profile) and a room code typed
 // on the phone page for PS5Upload Play (join/Ps5Page); about 4 KiB with their English.
-const RAW_BUDGET = 728 * 1024;
+// 734 (730.9 measured, 13.1.13): "How do you want to play?" (join/JoinChooser) in place of the
+// "Open in the app?" question, and the console code step with the hand-off sealed to the
+// console (join/Ps5Page ConsoleStep, ps5Handoff findConsole, sealHandoff); about 5 KiB.
+const RAW_BUDGET = 734 * 1024;
 /** One language's file: the largest (Hindi) is 29 KiB. */
 const LANG_BUDGET = 40 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));

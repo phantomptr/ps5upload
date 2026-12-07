@@ -314,7 +314,7 @@ test("an old helper is pointed at the update", async ({ page }) => {
 });
 
 /** The guest page as the engine serves it. Unless `ask`, this browser already chose to stay in
- *  the browser (the "Open in the PS5Upload app?" question, OpenInAppGate). */
+ *  the browser (remembered on "How do you want to play?", JoinChooser). */
 async function serveJoinPage(page: Page, { ask = false }: { ask?: boolean } = {}) {
   const html = await readFile(new URL("../../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url), "utf8");
   await page.route("**/join", (route) => route.fulfill({ contentType: "text/html", body: html }));
@@ -327,10 +327,15 @@ async function serveJoinPage(page: Page, { ask = false }: { ask?: boolean } = {}
   if (!ask) await page.addInitScript(() => localStorage.setItem("ps5upload.openIn", "browser"));
 }
 
-test("a friend's browser asks first: the PS5Upload app, or carry on in the browser", async ({ page }) => {
+test("a friend's browser asks first: the PS5Upload app, this browser, or their own PS5 / PS4", async ({ page }) => {
   await serveJoinPage(page, { ask: true });
   await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("open-in-gate")).toContainText("Open in the PS5Upload app?");
+  await expect(page.getByTestId("join-chooser")).toContainText("How do you want to play?");
+  await expect(page.getByTestId("open-in-app")).toHaveText("Open in the PS5Upload app");
+  await expect(page.getByTestId("choose-download")).toHaveAttribute("href", "https://ps5upload.phantomptr.com/#download");
+  await expect(page.getByTestId("choose-ps5")).toHaveText("Play on my PS5 / PS4");
+  // An invite says nothing about viewers: no Watch.
+  await expect(page.getByTestId("choose-watch")).toHaveCount(0);
   await expect(page.getByTestId("join-name-step")).toHaveCount(0);
   await page.getByTestId("open-in-remember").check();
   await page.getByTestId("open-in-browser").click();
@@ -338,7 +343,7 @@ test("a friend's browser asks first: the PS5Upload app, or carry on in the brows
   // Remembered: the next link goes straight to the page.
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await expect(page.getByTestId("open-in-gate")).toHaveCount(0);
+  await expect(page.getByTestId("join-chooser")).toHaveCount(0);
 });
 
 test("a browser that carried on without remembering isn't asked again on a reload", async ({ page }) => {
@@ -348,7 +353,7 @@ test("a browser that carried on without remembering isn't asked again on a reloa
   await expect(page.getByTestId("join-name-step")).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await expect(page.getByTestId("open-in-gate")).toHaveCount(0);
+  await expect(page.getByTestId("join-chooser")).toHaveCount(0);
 });
 
 /** One second of 320x240 H.264 as the engine forwards it (kind 0 header, kind 1 frames). */
