@@ -468,7 +468,7 @@ export const HOLD_MS = 450;
 const HOLD_SLOP = 14;
 
 /** A touch screen. Never on a TV (#926): it has a remote, and a TV's WebView may still say coarse. */
-const coarsePointer = () =>
+export const coarsePointer = () =>
   typeof window !== "undefined" && !tvNavActive() && !!window.matchMedia?.("(pointer: coarse)").matches;
 
 /** Where the focus is, for Back and Esc (#926): on the game (the picture's own focus spot, or

@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 import { JoinClient, type JoinStage } from "../lib/joinClient";
 import type { JoinStatus, ViewerInfo } from "../lib/joinProtocol";
 import { gamepadsOf } from "../lib/nativePad";
+import { chordKey } from "../lib/room/padChords";
 import { deadzonesFor, profileFor } from "../lib/padProfiles";
 import {
   IDLE_PAD,
@@ -290,7 +291,9 @@ export class JoinSession {
       onReady: (left) => this.room.onReady(left),
       onVoice: (d) => this.room.onVoice?.(d),
       WebSocketImpl: opts.transport,
-      readPad: devicePad,
+      // The room's controller shortcuts (TOUCHPAD + L1 / R1 / △) are this page's, not the game's.
+      readPad: () =>
+        this.room.padThroughChords(devicePad(), chordKey(gamepadsOf(typeof navigator === "undefined" ? undefined : navigator)), performance.now()),
       onStage: (stage) => {
         this.set({ stage });
         if (stage.kind === "joined") void this.readPath();

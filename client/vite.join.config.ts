@@ -66,7 +66,11 @@ import { pageCss } from "./vite.pageCss";
 // 13.1.10 (room safety): the English fallbacks the page's lookups carried, the same words as its
 // English table, are dropped from the built code (vite.pagePlugins.ts dropFallbacks), about 8 KiB;
 // the budget stays where it was.
-const RAW_BUDGET = 706 * 1024;
+// 724 (721.9 measured, 13.1.12): voice and chat the same on every device: the controller
+// shortcuts (TOUCHPAD + L1 / R1 / △, lib/room/padChords.ts), ` and Enter, the chat bar, the
+// phone's big mic and chat sheet, Mic on/off or push to talk, the first-time tip; about 17 KiB
+// with its English.
+const RAW_BUDGET = 724 * 1024;
 /** One language's file: the largest (Hindi) is 29 KiB. */
 const LANG_BUDGET = 40 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));
