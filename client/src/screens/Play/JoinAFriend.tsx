@@ -5,7 +5,7 @@ import { Link2, Radar, ScanLine, Users } from "lucide-react";
 import { Button, Input } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { formatCode, linkFromSocket, normalizeCode, parseJoinLink, type JoinLink } from "../../lib/joinProtocol";
-import { JoinView } from "../../join/JoinView";
+import { JoinView, coarsePointer } from "../../join/JoinView";
 import { lastName, rememberName } from "../../join/guestName";
 import { useTr } from "../../state/lang";
 import { useJoinPresence } from "../../state/joinPresence";
@@ -345,6 +345,7 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
                 ownTier={null}
                 ensureNotice={(what) => notice.ask(what)}
                 onRules={notice.show}
+                touch={coarsePointer()}
               />
               {/* Inside the picture's box: full screen, the box covers the app (z-[200]), and a
                   notice drawn outside it was hidden behind the game, so a quick message or a

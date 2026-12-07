@@ -21,6 +21,8 @@ import {
   type StreamStats,
   type PasscodeAsk,
 } from "../lib/remotePlayStream";
+import { hostRoom } from "../lib/room/hostRoom";
+import { chordKey } from "../lib/room/padChords";
 import { backgroundPadsAvailable, dedupeAppPads, gamepadsOf, padsLive } from "../lib/nativePad";
 import { deadzonesFor, padKind, profileFor } from "../lib/padProfiles";
 import { describePads, padActive, padFromMessage, type PadInput } from "../lib/padFrom";
@@ -441,7 +443,8 @@ function readPad(): PadState {
   if (padActive(rpInput.touchPad) || rpInput.touch) padInputs.add("touch");
   if (pt?.click || pt?.touch) padInputs.add("touchpad");
   if (out !== merged) padInputs.add("controls");
-  return out;
+  // The host's room shortcuts (TOUCHPAD + L1 / R1 / △) while their Play Room's view is up.
+  return hostRoom.padThroughChords(out, chordKey(rpGamepads()), now);
 }
 
 /** The inputs that fed the pad since the stream started (lib/padFrom.ts). */

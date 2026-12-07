@@ -255,6 +255,7 @@ export function RoomSetupFlow({
             onPick={(n) => setDraft({ size: n })}
             testId="room-setup-size"
           />
+          <p className="text-xs text-[var(--color-muted)]">{tr("room_local_mp_note", undefined, "Players need a game with local multiplayer; others can watch.")}</p>
           <RoomReadyChecklist host={host} ready={ready} streaming={streaming} />
         </div>
       )}
