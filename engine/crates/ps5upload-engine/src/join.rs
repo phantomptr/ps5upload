@@ -886,6 +886,9 @@ pub(crate) enum By {
     Picked,
     /// The engine gave them a Quick Play guest an earlier player left signed in.
     Leftover,
+    /// The engine gave them a free local user (signed in, no PlayStation account, not the host's,
+    /// on no pad) when their picking turn came: no picker at all (13.1.13).
+    Auto,
 }
 
 /// What a player plays as: the user and its name, whether it was in front then, and who gave it.
@@ -974,6 +977,36 @@ pub(crate) fn host_user(console: &str) -> Option<(u32, String)> {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .and_then(|m| m.get(&host_key(console)).cloned())
+}
+
+/// Tests: the local users (no PlayStation account) of each console, as the helper would say.
+#[cfg(test)]
+pub(crate) static TEST_LOCAL_USERS: Mutex<Option<HashMap<String, Vec<u32>>>> = Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_test_local_users(console: &str, users: Option<Vec<u32>>) {
+    let mut g = TEST_LOCAL_USERS.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    match users {
+        Some(v) => m.insert(host_key(console), v),
+        None => m.remove(&host_key(console)),
+    };
+}
+
+/// The users on `console` with no PlayStation account (local users), as the running stream's
+/// watch last read the registry ([`crate::rp_user_watch::local_users`]); None when not known,
+/// and then nobody is taken for local.
+pub(crate) fn local_users(console: &str) -> Option<Vec<u32>> {
+    #[cfg(test)]
+    {
+        return TEST_LOCAL_USERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|m| m.get(&host_key(console)).cloned());
+    }
+    #[allow(unreachable_code)]
+    crate::rp_user_watch::local_users(console)
 }
 
 pub(crate) fn set_host_user(console: &str, v: Option<(u32, String)>) {
@@ -2078,9 +2111,6 @@ pub(crate) enum Effect {
     /// A guest's role in the room's chat and voice changed (crate::join_comms::set_role): `(id,
     /// viewer, may talk, player)`.
     Role(u64, bool, bool, Option<u8>),
-    /// Start the host's stream again with no page attached: a friend took the host's user and
-    /// nobody's page started it again ([`crate::rp_stream_api::restart_for_friends`]).
-    RestartHost,
     /// Make this guest's pad again (after a close already sent): seated in this user, or with
     /// nobody on it so the TV's picker shows ([`quickplay::remake_pad`]).
     Remake(u64, Option<SeatProfile>),
@@ -2129,8 +2159,9 @@ pub(crate) struct Party {
     front_at: Option<Instant>,
     /// The Play Room's run-time state (lock, blocks, mutes, listing; crate::join_room).
     pub(crate) room: crate::join_room::RoomRun,
-    /// The engine's own restarts of the host's stream since the host last played.
-    restarts: u8,
+    /// Why and when the host's stream ended while the room was open (13.1.13): the host's
+    /// "Restart with the same settings" card; cleared when the host plays again.
+    pub(crate) ended: Option<StreamEnd>,
     /// Quick Play's picking turns (13.1.12): one player picks on the TV at a time, the rest wait
     /// with a quiet pad ([`quickplay`]); and when a player last picked the host's own user.
     pub(crate) picks: quickplay::Turns,
@@ -2169,7 +2200,7 @@ impl Party {
             host_gone: None,
             host_name,
             invite: None,
-            room_code: None,
+            room_code: take_end_code(console, Instant::now()),
             pending: Vec::new(),
             guests: Vec::new(),
             settings,
@@ -2180,7 +2211,7 @@ impl Party {
             front_user: None,
             front_at: None,
             room: crate::join_room::RoomRun::new(Instant::now()),
-            restarts: 0,
+            ended: None,
             picks: quickplay::Turns::default(),
             owner_seat_kept: false,
             claims: Vec::new(),
@@ -2910,6 +2941,10 @@ impl Party {
         if g.cross_guard && !g.cross_open {
             strip |= vpad::button::CROSS;
         }
+        // The guarded picker: the cursor may be on the host's profile (13.1.13).
+        if g.qp.cursor.cross_blocked && self.picker_up(g, now) {
+            strip |= vpad::button::CROSS;
+        }
         Some((g.player, strip, &g.pad_token))
     }
 
@@ -2949,6 +2984,12 @@ impl Party {
                 g.qp.saw_pick_input(buttons, new_ps, my_turn, auto, now)
                     .map(|line| format!("join: Player {player} on {console} {line}"))
             });
+        // The guarded picker: ✕ never reaches the PS5 while the cursor may be on the host's
+        // profile (13.1.13, [`quickplay::Cursor`]).
+        let qp_line = match (qp_line, self.saw_picker(id, buttons, now)) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        };
         let rest = self.saw_input_rest(id, buttons, now);
         // A ✕ that reached the picker on their turn: a pad still in the host's user a moment
         // later is a pick of the host's profile ([`Party::check_host_picks`]).
@@ -2959,9 +3000,13 @@ impl Party {
         {
             let through = new_cross
                 && !(g.cross_guard && !g.cross_open)
+                && !g.qp.cursor.cross_blocked
                 && g.trace.reaches_tv()
                 && !g.qp.quiet();
             g.qp.saw_cross(buttons, through, picking, now);
+            if through {
+                g.qp.cursor.went_through();
+            }
         }
         match (qp_line, rest) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
@@ -3027,6 +3072,11 @@ impl Party {
         let first_ps = buttons & vpad::button::PS != 0 && !g.ps_pressed;
         if first_ps {
             g.ps_pressed = true;
+        }
+        if new_press && g.qp.cursor.cross_blocked {
+            // Held back by the guarded picker (logged there): nothing was picked.
+            g.trace.x_held += 1;
+            return None;
         }
         if new_press && g.cross_open && !g.trace.reaches_tv() {
             // No state of theirs reached the TV (#1079): this ✕ picked nothing, and PS has to
@@ -3189,7 +3239,8 @@ impl Party {
                 // its guests' pictures ended with the old one, so they come back to the new).
                 self.session = s;
                 self.host_gone = None;
-                self.restarts = 0;
+                self.ended = None;
+                forget_end(&self.console);
                 // Who ended the last session is settled: blamed again, they would hear it for
                 // the host's next ordinary Stop too.
                 for g in self.guests.iter_mut() {
@@ -3216,6 +3267,21 @@ impl Party {
                 // likely ended it (picked the host's user on the TV) hears that first, in a
                 // status with `took_host` (a page from before it reads only the bye).
                 self.host_gone = Some(now);
+                self.ended = Some(self.why_ended(now));
+                if let Some(e) = &self.ended {
+                    fx.push(Effect::Log(format!(
+                        "join: the host's stream on {} ended while the room was open ({}); not started again by itself: the host may restart it with the same settings",
+                        self.console,
+                        if e.host_pick {
+                            format!(
+                                "most likely a player picked the host's profile on the PS5{}",
+                                e.player.map(|n| format!(": Player {n}")).unwrap_or_default()
+                            )
+                        } else {
+                            "no player's pick seen".to_string()
+                        }
+                    )));
+                }
                 let told: Vec<(u64, serde_json::Value)> = self
                     .guests
                     .iter()
@@ -3249,6 +3315,14 @@ impl Party {
             (None, Some(t)) => {
                 let gone = now.duration_since(t);
                 if gone >= HOST_RESTART_WINDOW {
+                    // Kept: the host's card still offers the restart, and the room opened again
+                    // on this console has the same code.
+                    remember_end(
+                        &self.console,
+                        self.ended.clone(),
+                        self.room_code.clone(),
+                        now,
+                    );
                     fx.extend(self.close(now));
                     fx.push(Effect::Log(format!(
                         "join: Play Together on {} closed (the host did not play again)",
@@ -3272,15 +3346,8 @@ impl Party {
                         }));
                     }
                 }
-                // A friend took the host's user and no page started the stream again (the host's
-                // phone asleep, the desktop closed, the TV app hosting): the engine starts it
-                // itself with the stored keys, once the console has let the old one go.
-                if let Some(at) = HOST_AUTO_RESTART.get(usize::from(self.restarts)) {
-                    if gone >= *at && self.guests.iter().any(|g| g.active() && g.took_host) {
-                        self.restarts += 1;
-                        fx.push(Effect::RestartHost);
-                    }
-                }
+                // Never started again by the engine itself (13.1.13): the host is shown why it
+                // ended and "Restart with the same settings" ([`restart_host`]).
             }
         }
         if self.invite.as_ref().is_some_and(|i| i.until <= now) {
@@ -3573,6 +3640,13 @@ impl Party {
             "queue_pos": self.pick_json(g, Instant::now())["queue_pos"],
             "host_pick": self.pick_json(g, Instant::now())["pick"] == "host_pick",
             "free_guest": self.picks.free_guest_for(self, g),
+            // The guarded picker (13.1.13): their PS5 picker may be up (`picker`: a slim note
+            // at the top, nothing drawn over it), the cursor may be on the host's profile and a
+            // ✕ was just held back (`pick_guard`), and a user given them with no picker
+            // (`auto_given`, with `plays_as`).
+            "picker": self.pick_json(g, Instant::now())["picker"],
+            "pick_guard": self.pick_json(g, Instant::now())["pick_guard"],
+            "auto_given": self.pick_json(g, Instant::now())["auto_given"],
             "queue": g.stats.queue.load(Ordering::Relaxed),
             "skipped": g.stats.skipped.load(Ordering::Relaxed),
             // The session's picture may not show on their app ("hevc", "main10").
@@ -3885,7 +3959,6 @@ fn apply(console: &str, fx: Vec<Effect>) {
             Effect::Log(s) => crate::log_at!(Info, "together", "{s}"),
             Effect::SeatPad(id, state) => crate::rp_stream_api::push_guest_pad(console, id, state),
             Effect::Seat(guest) => crate::rp_stream_api::guest_seat(console, guest),
-            Effect::RestartHost => restart_host(console, Instant::now()),
             Effect::Remake(id, seat) => {
                 if let Ok(h) = tokio::runtime::Handle::try_current() {
                     h.spawn(quickplay::remake_pad(console.to_string(), id, seat));
@@ -3936,17 +4009,146 @@ fn apply(console: &str, fx: Vec<Effect>) {
     }
 }
 
-/// How long after the host's stream ended (a friend took the host's user) the engine starts it
-/// again itself, each try: the console holds its Remote Play slot for 12-30 s after a session.
-const HOST_AUTO_RESTART: [Duration; 2] = [Duration::from_secs(15), Duration::from_secs(35)];
-/// Engine-side restarts of one console's stream at most, per [`RESTARTS_WINDOW`].
-const RESTARTS_MAX: usize = 3;
+/// Why the host's stream ended while a room was open (13.1.13): the host's card says it and
+/// offers "Restart with the same settings" (`stream_end` in GET /api/join).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StreamEnd {
+    pub(crate) at: Instant,
+    /// A player's pad most likely took the host's profile just before (the PS5 stops Remote Play
+    /// when that happens): blamed at the end, or a pick of it seen on a pad lately.
+    pub(crate) host_pick: bool,
+    pub(crate) player: Option<u8>,
+    pub(crate) name: Option<String>,
+}
+
+/// A pick of the host's profile seen on a pad this long before the end counts as its reason.
+const END_PICK_RECENT: Duration = Duration::from_secs(15);
+/// A room closed because its host's stream did not come back is remembered this long: its card
+/// and its code (the room opened again on that console gets it back).
+pub(crate) const END_KEPT: Duration = Duration::from_secs(30 * 60);
+
+/// The last stream end of each console whose room closed waiting for its host (by
+/// [`host_key`]): the end (None: not known), the room's code, when the room closed.
+type LastEnd = (Option<StreamEnd>, Option<String>, Instant);
+static LAST_END: Mutex<Option<HashMap<String, LastEnd>>> = Mutex::new(None);
+
+fn remember_end(console: &str, end: Option<StreamEnd>, code: Option<String>, now: Instant) {
+    LAST_END
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(host_key(console), (end, code, now));
+}
+
+/// The host played again, or closed the room: nothing to offer any more.
+pub(crate) fn forget_end(console: &str) {
+    if let Some(m) = LAST_END.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        m.remove(&host_key(console));
+    }
+}
+
+/// The remembered end of `console`'s closed room, while [`END_KEPT`] lasts.
+fn last_end(console: &str, now: Instant) -> Option<LastEnd> {
+    let mut g = LAST_END.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.as_mut()?;
+    let k = host_key(console);
+    if m.get(&k)
+        .is_some_and(|(_, _, at)| now.saturating_duration_since(*at) >= END_KEPT)
+    {
+        m.remove(&k);
+    }
+    m.get(&k).cloned()
+}
+
+/// The code of `console`'s room that closed waiting for its host (fresh): a room opened there
+/// again gets it back, so players rejoin with the code they have. Taken once.
+fn take_end_code(console: &str, now: Instant) -> Option<String> {
+    let (end, code, at) = last_end(console, now)?;
+    let code = code?;
+    LAST_END
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(host_key(console), (end, None, at));
+    Some(code)
+}
+
+/// `stream_end` for the host's views: why, which player, how long ago, the room's code, whether
+/// the room is still open (it waits [`HOST_RESTART_WINDOW`] for the host).
+fn end_json(e: &StreamEnd, code: Option<&str>, room_open: bool, now: Instant) -> serde_json::Value {
+    serde_json::json!({
+        "reason": if e.host_pick { "host_pick" } else { "ended" },
+        "player": e.player,
+        "name": e.name,
+        "s": now.saturating_duration_since(e.at).as_secs(),
+        "code": code,
+        "room_open": room_open,
+    })
+}
+
+/// `stream_end` of `console` (GET /api/join): the open room's while its host is away, else the
+/// closed one's while it is kept and no stream runs there. Null otherwise.
+pub(crate) fn stream_end_json(console: &str, now: Instant) -> serde_json::Value {
+    let open = with_party(&host_key(console), |p| {
+        p.host_gone.and(p.ended.clone()).map(|e| {
+            let code = p.room_code.clone();
+            end_json(&e, code.as_deref(), true, now)
+        })
+    });
+    match open {
+        Some(v) => v.unwrap_or(serde_json::Value::Null),
+        None => {
+            if session_of(console).is_some() {
+                return serde_json::Value::Null;
+            }
+            match last_end(console, now) {
+                Some((Some(e), code, _)) => end_json(&e, code.as_deref(), false, now),
+                _ => serde_json::Value::Null,
+            }
+        }
+    }
+}
+
+impl Party {
+    /// Why the host's stream ended now: a player blamed for taking the host's user
+    /// ([`Party::blame_pick`]), or a pick of it seen on a pad under [`END_PICK_RECENT`] ago.
+    fn why_ended(&self, now: Instant) -> StreamEnd {
+        let blamed = self.guests.iter().find(|g| g.active() && g.took_host);
+        let seen = self
+            .picks
+            .host_fix_at
+            .is_some_and(|t| now.saturating_duration_since(t) < END_PICK_RECENT);
+        let who = blamed.or_else(|| {
+            seen.then(|| {
+                self.guests
+                    .iter()
+                    .filter(|g| g.active() && g.qp.last_wrong.is_some_and(|(_, h)| h))
+                    .max_by_key(|g| g.qp.last_wrong.map(|(t, _)| t))
+            })
+            .flatten()
+        });
+        StreamEnd {
+            at: now,
+            host_pick: blamed.is_some() || seen,
+            player: who.map(|g| g.player),
+            name: who.map(|g| g.name.clone()),
+        }
+    }
+}
+
+/// Restarts of one console's stream the host may ask for ("Restart with the same settings"), at
+/// most, per [`RESTARTS_WINDOW`].
+const RESTARTS_MAX: usize = 6;
 const RESTARTS_WINDOW: Duration = Duration::from_secs(10 * 60);
 static RESTARTS: Mutex<Option<HashMap<String, VecDeque<Instant>>>> = Mutex::new(None);
 
-/// [`Effect::RestartHost`]: starts the host's stream on `console` again (no page attached), at
-/// most [`RESTARTS_MAX`] times in [`RESTARTS_WINDOW`] for a console. Logged either way.
-fn restart_host(console: &str, now: Instant) {
+/// The host's "Restart with the same settings" (13.1.13; the engine never restarts a stream by
+/// itself any more): starts the stream on `console` again as the last session there was (size,
+/// rate, codec, paired user: [`crate::rp_stream_api::restart_for_friends`]), at most
+/// [`RESTARTS_MAX`] times in [`RESTARTS_WINDOW`]. The room stays (or reopens with its code, see
+/// [`StreamEnd`]). The new session's id, or why not (`too_many`, `running`, `no_start`,
+/// `no_keys`). Logged either way.
+pub(crate) fn restart_host(console: &str, now: Instant) -> Result<u64, &'static str> {
     let allowed = {
         let mut g = RESTARTS.lock().unwrap_or_else(|e| e.into_inner());
         let q = g
@@ -3969,23 +4171,25 @@ fn restart_host(console: &str, now: Instant) {
         crate::log_at!(
             Info,
             "together",
-            "join: a friend took the host's user on {console}; not starting the stream again ({RESTARTS_MAX} restarts in {} min already)",
+            "join: the host asked to restart the stream on {console}; not again ({RESTARTS_MAX} restarts in {} min already)",
             RESTARTS_WINDOW.as_secs() / 60
         );
-        return;
+        return Err("too_many");
     }
-    match crate::rp_stream_api::restart_for_friends(console) {
+    let r = crate::rp_stream_api::restart_for_friends(console);
+    match r {
         Ok(s) => crate::log_at!(
             Info,
             "together",
-            "join: a friend took the host's user on {console}; started the host's stream again (session {s}, no page attached)"
+            "join: the host asked to restart the stream on {console} with the same settings: started (session {s})"
         ),
         Err(why) => crate::log_at!(
             Info,
             "together",
-            "join: a friend took the host's user on {console}; the stream could not start again ({why})"
+            "join: the host asked to restart the stream on {console}; it could not start ({why})"
         ),
     }
+    r
 }
 
 /// The PS5 ended the host's session on `console` with "Server shutting down" (the user it plays as
@@ -6930,6 +7134,14 @@ fn forward_pad(key: &str, console: &str, id: u64, gen: u64, mut st: PadState) {
     let mut auto = false;
     let mask = with_party(key, |p| {
         if p.is_current(id, gen) {
+            // The guarded picker: the stick goes as d-pad steps, so the PS5 sees exactly the
+            // moves the engine counts (quickplay::Cursor).
+            let up = p.guests.iter().any(|g| g.id == id && p.picker_up(g, now));
+            if up {
+                if let Some(g) = p.guest_mut(id) {
+                    g.qp.cursor.stick_to_dpad(&mut st);
+                }
+            }
             said = p.saw_input(id, stick_as_dpad(&st), now);
             auto = p
                 .guest_mut(id)
@@ -7563,7 +7775,22 @@ pub(crate) fn share_json(
     }
 }
 
+/// GET /api/join's answer, with `stream_end` (13.1.13): why the host's stream ended while the
+/// room was open, for the host's "Restart with the same settings" card; null otherwise.
 fn state_json(console: &str) -> serde_json::Value {
+    let mut v = state_json_base(console);
+    v["stream_end"] = stream_end_json(console, Instant::now());
+    v
+}
+
+/// PS5Upload Play's view of the room (its `room` intent), with `stream_end` as GET /api/join.
+pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
+    let mut v = app_view_base(console, secrets);
+    v["stream_end"] = stream_end_json(console, Instant::now());
+    v
+}
+
+fn state_json_base(console: &str) -> serde_json::Value {
     let key = host_key(console);
     let now = Instant::now();
     let snap = with_party(&key, |p| {
@@ -7666,7 +7893,7 @@ pub(crate) async fn invite_for_friend(addr: &str) -> Option<serde_json::Value> {
 /// Play Together on `console` as PS5Upload Play shows it (play_app.rs): open, the invite, who
 /// asks, who is in (with their app), the settings and their revision. `secrets` false leaves
 /// out what lets someone in (the code and the link), for the engine's event feed.
-pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
+fn app_view_base(console: &str, secrets: bool) -> serde_json::Value {
     let now = Instant::now();
     let s = settings();
     let settings = serde_json::json!({
@@ -8100,6 +8327,8 @@ pub(crate) fn close_party(addr: &str) -> bool {
     let now = Instant::now();
     let fx = with_parties(|m| m.remove(&key).map(|mut p| p.close(now)));
     let was = fx.is_some();
+    // Closed by the host: no restart card, and the next room gets a new code.
+    forget_end(addr);
     crate::join_comms::room_closed(addr);
     apply(addr, fx.unwrap_or_default());
     crate::join_net::lobby::changed();
@@ -8696,6 +8925,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
             post(quickplay::take_back_all_route),
         )
         .route("/api/join/retry_pick", post(quickplay::retry_pick))
+        .route("/api/join/restart", post(quickplay::restart_route))
         .route("/api/join/host_user", post(host_user_set))
         .route("/api/join/seat", post(seat))
         .route("/api/join/viewer", post(viewer_set))
@@ -10773,7 +11003,7 @@ mod tests {
         on_tv(&mut p, id);
         let ps = vpad::button::PS;
         let cross = vpad::button::CROSS;
-        let right = vpad::button::RIGHT;
+        let right = /* Add User: off the host's profile */ vpad::button::LEFT;
         let x_held = PICKING;
         // Picking: PS answers "Who's using"; Create is off, and ✕ waits for a move.
         assert_eq!(p.strip_mask(id), Some((2, x_held)));
@@ -10880,7 +11110,7 @@ mod tests {
         assert_eq!(p.guest_status(id).unwrap()["status"]["move_first"], true);
         // a move pressed with the ✕ in the same state does not let that ✕ through
         assert!(p
-            .saw_input(id, cross | vpad::button::DOWN, t)
+            .saw_input(id, cross | vpad::button::LEFT, t)
             .unwrap()
             .contains("held back"));
         assert!(held(&p));
@@ -11041,7 +11271,11 @@ mod tests {
         );
         // a move after the PS: the next ✕ picks
         p.saw_input(id, 0, t);
-        p.saw_input(id, vpad::button::DOWN, t);
+        p.saw_input(id, vpad::button::LEFT, t);
+        p.saw_input(id, 0, t);
+        // (the right before the PS may have moved the cursor: one more left to be sure it is
+        // off the host's profile, 13.1.13's guarded picker)
+        p.saw_input(id, vpad::button::LEFT, t);
         p.saw_input(id, 0, t);
         assert!(p.saw_input(id, cross, t).unwrap().contains("picked"));
         assert!(!held(&p));
@@ -11122,7 +11356,7 @@ mod tests {
             .saw_input(id, vpad::button::PS, t)
             .unwrap()
             .contains("pressed PS"));
-        p.saw_input(id, vpad::button::RIGHT, t);
+        p.saw_input(id, vpad::button::LEFT, t);
         assert!(p
             .saw_input(id, vpad::button::CROSS, t)
             .unwrap()
@@ -11214,17 +11448,15 @@ mod tests {
         assert_eq!(told(&fx), vec!["bye:host_stopped"]);
     }
 
-    /// A friend took the host's user and nobody's page started the stream again: the engine starts
-    /// it itself twice at most (15 s, 35 s), then no more; an ordinary Stop never does.
+    /// A friend took the host's user (13.1.13): the engine never starts the stream again by itself;
+    /// it keeps why it ended for the host's card, the room waits, then closes keeping its code.
     #[test]
-    fn the_engine_starts_the_hosts_stream_again_after_a_friend_took_the_hosts_user() {
-        let restarts = |fx: &[Effect]| {
-            fx.iter()
-                .filter(|e| matches!(e, Effect::RestartHost))
-                .count()
-        };
-        let mut p = party();
+    fn the_engine_never_restarts_the_stream_and_keeps_why_it_ended() {
+        let console = "10.0.0.93";
+        forget_end(console);
+        let mut p = Party::new(console, 1, "Desk".into(), Settings::default());
         let t = Instant::now();
+        let code = p.invite(false, t).unwrap().code;
         let id = admit(&mut p, "A", t);
         let (tx, _rx) = conn();
         p.attach(id, 1, tx);
@@ -11232,39 +11464,76 @@ mod tests {
             .unwrap()
             .pad_made(&OpenResult::Ok, Some(None));
         assert_eq!(p.blame_pick(t), Some(2));
-        let (fx, _) = p.tick(t, None);
-        assert_eq!(
-            restarts(&fx),
-            0,
-            "not at once: the console holds its slot a while"
-        );
-        let (fx, _) = p.tick(t + Duration::from_secs(10), None);
-        assert_eq!(restarts(&fx), 0);
-        let (fx, _) = p.tick(t + HOST_AUTO_RESTART[0], None);
-        assert_eq!(restarts(&fx), 1);
-        let (fx, _) = p.tick(t + HOST_AUTO_RESTART[0] + Duration::from_secs(1), None);
-        assert_eq!(restarts(&fx), 0, "once per try");
-        let (fx, _) = p.tick(t + HOST_AUTO_RESTART[1], None);
-        assert_eq!(restarts(&fx), 1, "a second try");
-        let (fx, _) = p.tick(t + Duration::from_secs(50), None);
-        assert_eq!(restarts(&fx), 0, "two tries at most");
-        // The host plays again: the tries start over; an ordinary Stop (nobody took the user)
-        // never starts it.
-        let _ = p.tick(t + Duration::from_secs(51), Some(p.session + 1));
-        assert_eq!(p.restarts, 0);
-        let (fx, _) = p.tick(t + Duration::from_secs(52), None);
-        let (fx2, _) = p.tick(t + Duration::from_secs(52) + HOST_AUTO_RESTART[0], None);
-        assert_eq!(restarts(&fx) + restarts(&fx2), 0);
+        let (fx, keep) = p.tick(t, None);
+        assert!(keep);
+        assert!(fx
+            .iter()
+            .any(|e| matches!(e, Effect::Log(l) if l.contains("not started again by itself"))));
+        let e = p.ended.clone().expect("the end is kept");
+        assert!(e.host_pick);
+        assert_eq!(e.player, Some(2));
+        assert_eq!(e.name.as_deref(), Some("A"));
+        let v = end_json(&e, p.room_code.as_deref(), true, t + Duration::from_secs(5));
+        assert_eq!(v["reason"], "host_pick");
+        assert_eq!(v["room_open"], true);
+        assert_eq!(v["s"], 5);
+        assert_eq!(v["code"], code.as_str());
+        // Nothing starts it while the room waits.
+        crate::rp_stream_api::TEST_RESTARTS.lock().unwrap().clear();
+        for s in [10, 15, 35, 50] {
+            let _ = p.tick(t + Duration::from_secs(s), None);
+        }
+        assert!(!crate::rp_stream_api::TEST_RESTARTS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|h| h.as_str() == console));
+        // The room closes waiting for the host: its end and code are kept.
+        let (_, keep) = p.tick(t + HOST_RESTART_WINDOW, None);
+        assert!(!keep);
+        let v = stream_end_json(console, t + HOST_RESTART_WINDOW);
+        assert_eq!(v["reason"], "host_pick");
+        assert_eq!(v["room_open"], false);
+        assert_eq!(v["code"], code.as_str());
+        // The room opened again there has the same code; a host's Close room forgets the end.
+        let q = Party::new(console, 2, "Desk".into(), Settings::default());
+        assert_eq!(q.invite_code().as_deref(), Some(code.as_str()));
+        let q2 = Party::new(console, 3, "Desk".into(), Settings::default());
+        assert_eq!(q2.invite_code(), None, "the code is given back once");
+        assert_eq!(stream_end_json(console, t)["reason"], "host_pick");
+        close_party(console);
+        assert!(stream_end_json(console, t).is_null());
     }
 
-    /// The engine-side restart is capped per console and goes to rp_stream_api (recorded in tests).
+    /// An ordinary end (nobody picked the host's profile) says so, and the host playing again
+    /// clears it.
+    #[test]
+    fn an_ordinary_end_is_kept_as_ended_and_cleared_when_the_host_plays() {
+        let console = "10.0.0.94";
+        forget_end(console);
+        let mut p = Party::new(console, 1, "Desk".into(), Settings::default());
+        let t = Instant::now();
+        let _ = p.tick(t, None);
+        let e = p.ended.clone().unwrap();
+        assert!(!e.host_pick);
+        assert_eq!(e.player, None);
+        assert_eq!(end_json(&e, None, true, t)["reason"], "ended");
+        let _ = p.tick(t + Duration::from_secs(3), Some(2));
+        assert!(p.ended.is_none());
+        // A pick of the host's profile seen on a pad lately is the reason too.
+        p.picks.host_fix_at = Some(t + Duration::from_secs(4));
+        let _ = p.tick(t + Duration::from_secs(10), None);
+        assert!(p.ended.clone().unwrap().host_pick);
+    }
+
+    /// The host's restart is capped per console and goes to rp_stream_api (recorded in tests).
     #[test]
     fn restarts_are_capped_per_console() {
         let console = "10.0.0.91";
         crate::rp_stream_api::TEST_RESTARTS.lock().unwrap().clear();
         let t = Instant::now();
-        for i in 0..5 {
-            restart_host(console, t + Duration::from_secs(i));
+        for i in 0..(RESTARTS_MAX as u64 + 2) {
+            let _ = restart_host(console, t + Duration::from_secs(i));
         }
         let n = crate::rp_stream_api::TEST_RESTARTS
             .lock()
@@ -11273,7 +11542,8 @@ mod tests {
             .filter(|h| h.as_str() == console)
             .count();
         assert_eq!(n, RESTARTS_MAX);
-        restart_host(console, t + RESTARTS_WINDOW + Duration::from_secs(10));
+        assert_eq!(restart_host(console, t), Err("too_many"));
+        let _ = restart_host(console, t + RESTARTS_WINDOW + Duration::from_secs(10));
         let n = crate::rp_stream_api::TEST_RESTARTS
             .lock()
             .unwrap()
@@ -11507,7 +11777,7 @@ mod tests {
         p.attach(id, 2, tx);
         on_tv(&mut p, id);
         // picked a moment ago: blamed, even past the asked window
-        p.saw_input(id, vpad::button::RIGHT, now);
+        p.saw_input(id, vpad::button::LEFT, now);
         assert!(p
             .saw_input(id, vpad::button::CROSS, now)
             .unwrap()
@@ -11565,7 +11835,7 @@ mod tests {
         let s = p.guest_status(id).unwrap();
         assert_eq!(s["status"]["host_user"], "Pat");
         assert_eq!(s["status"]["move_first"], true);
-        p.saw_input(id, vpad::button::RIGHT, t);
+        p.saw_input(id, vpad::button::LEFT, t);
         p.saw_input(id, vpad::button::CROSS, t);
         p.saw_input(id, 0, t + PICK_SETTLE);
         let s = p.guest_status(id).unwrap();
