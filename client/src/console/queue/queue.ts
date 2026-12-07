@@ -50,6 +50,10 @@ export interface Queue {
   paused: boolean;
   /** Why it paused: "" (the user), "interrupted_install" (the helper restarted mid-install). */
   reason: string;
+  /** The helper can cancel an install the console has taken (#1017): Stop is offered for one,
+   *  after a confirm (the console deletes what it installed so far). False on a console where it
+   *  cannot, and from an older helper. */
+  consoleStop?: boolean;
   /** In run order: finished, then the running one, then the pending ones. */
   items: QueueItem[];
 }
@@ -90,18 +94,21 @@ export function parseQueue(raw: unknown): Queue {
       cancel: o.cancel === true,
     });
   }
-  return { paused: r.paused === true, reason: str(r.reason), items };
+  return { paused: r.paused === true, reason: str(r.reason), consoleStop: r.console_stop === true, items };
 }
 
 export const unfinished = (i: QueueItem) => i.state === "pending" || i.state === "running";
 
 /**
  * An install the console's installer has taken (#1017): it installs (step 1, or 2 straight from a
- * share) with a job of its own, and nothing stops a console's install, so Stop is not offered (the
- * helper refuses it: cq_unstoppable, "install_unstoppable"). While its package is copied in it can
- * be stopped, as Files' installs can until Sony has the package (files/pkg.ts installStoppable).
+ * share) with a job of its own, so a plain Stop does nothing (the helper refuses it: cq_unstoppable,
+ * "install_unstoppable"). While its package is copied in it can be stopped, as Files' installs can
+ * until Sony has the package (files/pkg.ts installStoppable).
  */
 export const installTaken = (i: QueueItem) => i.kind === "install" && i.state === "running" && i.step >= 1 && i.job !== "";
+
+/** A taken install that Stop can cancel on the console (the helper says it can: consoleStop). */
+export const stopsOnConsole = (q: Queue, i: QueueItem) => q.consoleStop === true && installTaken(i) && !i.cancel;
 
 /** Where a pending item stands in line (1: next), or 0. */
 export function linePosition(q: Queue, id: number): number {
@@ -137,6 +144,13 @@ export async function addToQueue(item: { kind: QueueKind; src: string; dest?: st
 
 export async function cancelQueued(id: number): Promise<void> {
   await call("/api/queue/cancel", { id });
+  queueChanged();
+}
+
+/** Stop for an install the console has taken, after the user confirmed (#1017): the console
+ *  cancels it and deletes what it installed so far. "console_cancel_failed" when it did not. */
+export async function cancelOnConsole(id: number): Promise<void> {
+  await call("/api/queue/cancel", { id, console: true });
   queueChanged();
 }
 

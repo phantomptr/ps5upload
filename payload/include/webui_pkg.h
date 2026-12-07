@@ -29,6 +29,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "install_cancel.h"
+
 #define WEBUI_PKG_STAGE_DIR "/user/data/ps5upload/pkg_temp"
 #define WEBUI_LOADER_PORT 9021
 #define WEBUI_INSTALLER_PORT 9115
@@ -58,6 +60,18 @@ int webui_pkg_installer_ensure_json(char *out, size_t cap);
 
 /* 1 while a package install runs. */
 int webui_pkg_installing(void);
+
+/* Cancel on the console an install Sony's installer has taken (#1017; install_cancel.h): the
+ * console's download task for `content_id` (a package of `kind`: game, app, patch, dlc) is stopped
+ * and unregistered, and the PS5 deletes what it installed so far. With `content_id` NULL or "", or
+ * the same as this helper's own running install, that install is the one cancelled, and its job
+ * ends as cancelled. 0 done; -1 refused with r->cause ("no_install" when no content id was given
+ * and none of ours runs). Off (r->cause "unsupported") unless install_cancel_available. */
+int webui_pkg_console_cancel(const char *content_id, const char *kind, ic_result_t *r);
+
+/* "game"/"app"/"patch"/"dlc" of the install Sony has taken from this helper, and its content id
+ * (cap 40), when one runs: 1, else 0. */
+int webui_pkg_taken(char *content_id, size_t cap, char *kind, size_t kind_cap);
 
 /* Sends the payload at `path` to the loader. 200 with *sent, or an HTTP status with *cause
  * ("payload_not_elf", "payload_too_large", "payload_is_helper", "pkg_install_busy",

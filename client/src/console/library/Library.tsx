@@ -12,9 +12,9 @@ import { onNavAction } from "../nav";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
-import { addToQueue, cancelQueued, fetchQueue, installTaken, itemFor, unfinished, useQueue, type Queue } from "../queue/queue";
+import { addToQueue, cancelQueued, fetchQueue, installTaken, itemFor, stopsOnConsole, unfinished, useQueue, type Queue } from "../queue/queue";
 import { useTitlesReload } from "../sync/titles";
-import { itemLine } from "../queue/QueueList";
+import { ConsoleStopButton, itemLine } from "../queue/QueueList";
 import { Modal } from "../ui/Modal";
 import { useJobs } from "../home/useJobs";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
@@ -295,7 +295,7 @@ function PartRow({
             ) : null}
           </span>
         ) : null}
-        {item && installTaken(item) && !item.cancel ? (
+        {item && installTaken(item) && !item.cancel && p.queue.consoleStop !== true ? (
           <span className="cw-libpart-meta cw-dim" data-queue-unstoppable="">
             {t("cw_queue_install_unstoppable")}
           </span>
@@ -307,6 +307,9 @@ function PartRow({
             <Square aria-hidden />
             <span>{t(item.state === "running" ? "cw_lib_stop" : "cw_queue_remove")}</span>
           </button>
+        ) : null}
+        {queued && item && stopsOnConsole(p.queue, item) ? (
+          <ConsoleStopButton id={item.id} className="cw-focusable cw-button is-danger" navDefault={def()} />
         ) : null}
         {e.kind === "pkg" && !queued ? (
           <button

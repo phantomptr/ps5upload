@@ -218,6 +218,7 @@ methods! {
     (EVENTS, 210, "EVENTS"),
     (LIBRARY, 211, "LIBRARY"),
     (INSTALLER_ENSURE, 212, "INSTALLER_ENSURE"),
+    (INSTALL_CANCEL, 213, "INSTALL_CANCEL"),
 }
 
 /// A management call the payload refused.

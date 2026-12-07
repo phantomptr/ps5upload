@@ -287,6 +287,7 @@ clients let you allow tools one by one, so keep these on "ask".
 | `files_unmount`, `files_eject` | Pull a drive out from under a running game |
 | `upload_file`, `upload_dir`, `upload_archive`, `queue_add` | Overwrite what's at the destination |
 | `install_pkg_rename` | Change the name inside a package file on this computer |
+| `install_cancel_on_console` | Cancel an install the PS5 already took, and delete what it installed so far |
 | `convert_ampr_emu_to_console` | Write the AMPR emulator onto the console |
 | `saves_restore` | Replace save data with a backup |
 | `games_unregister` | Remove a title from the console, and with `delete_source` the game folder or disk image it plays from |

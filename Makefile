@@ -1417,6 +1417,12 @@ test-payload: payload
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-console-queue-selftest
 	@echo "✓ the console's queue runs in order, one at a time; cancel, move to top, failures go on, a restart pauses after an install"
+	@echo "Running install cancel on the console self-test (host build, Sony calls stubbed, #1017)..."
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-install-cancel-selftest \
+		$(PAYLOAD_DIR)/tests/install_cancel_selftest.c $(PAYLOAD_DIR)/src/install_cancel.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-install-cancel-selftest 2>/dev/null
+	@echo "✓ a cancel finds the task by content id and kind, stops it, unregisters it and checks it is gone; any refusal stops there"
 	@echo "Running helper log levels self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-plog-selftest \

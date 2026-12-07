@@ -93,6 +93,7 @@ mod image_build;
 mod image_edit_in_place;
 mod inspect;
 mod install;
+mod install_cancel_api;
 mod join;
 mod join_chat;
 mod join_comms;
@@ -14290,6 +14291,10 @@ fn build_app_and_mcp(
             get(console_cleanup_api::apply_status),
         )
         .route("/api/ps5/cleanup/cancel", post(console_cleanup_api::cancel))
+        .route(
+            "/api/ps5/install/cancel",
+            get(install_cancel_api::probe).post(install_cancel_api::cancel),
+        )
         .route("/api/ps5/console-tasks", get(console_tasks_api::list))
         .route("/api/ps5/console-sync", get(console_sync_api::snapshot))
         .route("/api/ps5/leases", get(console_sync_api::list))

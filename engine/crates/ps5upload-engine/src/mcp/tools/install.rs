@@ -167,6 +167,31 @@ pub(super) fn tools() -> Vec<ToolDef> {
             ),
         },
         ToolDef {
+            name: "install_cancel_on_console",
+            title: "Cancel an install on the console",
+            description: "Once the console has taken an install, install_stop no longer stops it \
+                          there. This asks the console to cancel its own download of the package, \
+                          as its Downloads list does: it stops, and the PS5 deletes what it \
+                          installed so far. Confirm with the user first. Refused, with nothing \
+                          changed, when the console's helper cannot (GET /api/ps5/install/cancel \
+                          says whether it can) or the console has no download for that content id. \
+                          Not tested on a PS5 yet.",
+            kind: Kind::Destructive { idempotent: true },
+            schema: object(
+                json!({
+                    "console": console_required(),
+                    "content_id": text("The package's content id."),
+                    "kind": text("The package's kind: game, app, patch or dlc."),
+                }),
+                &["console", "content_id", "kind"],
+            ),
+            run: route!(
+                method: "POST",
+                path: "/api/ps5/install/cancel",
+                done: "The console's answer.",
+            ),
+        },
+        ToolDef {
             name: "install_preflight",
             title: "Check before an install",
             description: "How a package stands against a console before installing it: `state` \
