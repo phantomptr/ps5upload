@@ -8694,6 +8694,10 @@
           "size": {
             "minimum": 0,
             "type": "integer"
+          },
+          "title": {
+            "description": "Best-effort PARAM title from the same header read (an add-on's own name, such as\n\"Season Pass\"); empty when the header could not be read.",
+            "type": "string"
           }
         },
         "required": [
@@ -8701,7 +8705,8 @@
           "path",
           "size",
           "fingerprint",
-          "content_id"
+          "content_id",
+          "title"
         ],
         "type": "object"
       },
