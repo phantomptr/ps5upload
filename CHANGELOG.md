@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A viewer's phone no longer says "Waiting for the picture…" over a working picture.** On a phone or browser that watches over the internet, the line stayed in the middle of the screen although the game showed fine. Not tested on every browser yet.
+- **With no free user, a player's card names the signed-out users and says how to sign one in.** The PS5 doesn't allow switching users during Remote Play, so the card says to stop it first, or to let them watch.
 - **The PS5 app's package now says PS5 in its name.** The release file is `PS5Upload-Play-PS5-FAKE99261-<version>.pkg`, like the PS4 one, so stores and people can tell the two apart.
 
 ## 13.1.11

@@ -462,7 +462,11 @@ export class JoinSession {
 
   /** A picture has been drawn in this session (a viewer may wait a few seconds for the first). */
   get pictured(): boolean {
-    return (this.player?.stats.frames ?? 0) > 0;
+    const p = this.player;
+    if (!p) return false;
+    // a video track's frames are counted only when its stats are read (the player's reports):
+    // whether its picture shows is asked of the video itself
+    return p.stats.frames > 0 || (p instanceof TrackPlayer && p.showing);
   }
 
   private dropInput(): void {

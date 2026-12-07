@@ -85,6 +85,12 @@ export class TrackPlayer {
     return this.wrap;
   }
 
+  /** The track's picture is on screen: decoded and sized (frame counts come only with a stats
+   *  read, which a viewer's page doesn't make). */
+  get showing(): boolean {
+    return !!this.media && this.video.readyState >= 2 && this.video.videoWidth > 0;
+  }
+
   /** What the picture did: the track's numbers while it plays, else the channel player's. */
   get stats(): { frames: number; snapshot(): Record<string, number | string> | null } {
     return this.trackStats ?? this.inner.stats;
