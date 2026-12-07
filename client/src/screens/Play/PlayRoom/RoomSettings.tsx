@@ -174,11 +174,16 @@ export function RoomSettings({
             onPick={(n) => set({ size: n })}
             testId="room-settings-size"
           />
-          {addr && <RoomReadyLive host={addr} size={room.size} />}
+          {addr && <RoomReadyLive host={addr} />}
           <PlayedWithToggle checked={room.approval.friends} onChange={(on) => set({ approval: { ...room.approval, friends: on } })} />
           {room.viewersMax != null && (
             <>
-              <ViewersChoice value={room.viewersMax} onPick={(n) => set({ viewers: n })} testId="room-settings-viewers" />
+              <ViewersChoice
+                value={room.viewersMax}
+                onPick={(n) => set({ viewers: n })}
+                testId="room-settings-viewers"
+                streamKbps={state.guests.find((g) => g.link?.streamKbps)?.link?.streamKbps ?? null}
+              />
               <ViewersTrustNote when={viewersNeedNote(room.viewersMax, shown)} />
             </>
           )}

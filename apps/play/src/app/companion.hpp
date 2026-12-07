@@ -3,6 +3,7 @@
 // (Play Together, asks, guests, switches, Remote Play) and sends what the person chooses.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "../core/chat.hpp"
 #include "../core/quiet.hpp"
 #include "../core/worker.hpp"
 #include "../net/net.hpp"
@@ -90,7 +91,25 @@ struct CompanionDoc
         char user_name[48] = {};
         bool wait_profile = false, seating = false, user_gone = false, stream_seat = false;
         std::uint32_t last_user = 0;
+        // Quick Play (13.1.12): players choose who they are on the PS5's own picker. `pick`:
+        // picking, queued (`queue_pos`, 1 = next), playing (`picked_user`: id and name; no name =
+        // a Quick Play guest, `picked_quick`), user, waiting_user, host_pick, taken_user,
+        // timed_out, stopped, taken_back, stream_seat; "" from an older PS5Upload. `leftover`: the
+        // user was left free by an earlier player. `host_picks`: times they picked the host's.
+        char pick[16] = {};
+        int queue_pos = 0;
+        std::uint32_t picked_id = 0;
+        char picked_name[48] = {};
+        bool picked_quick = false;
+        bool leftover = false;
+        int host_picks = 0;
     } guests[4];
+    // The host's own controller may have lost its user (`together.host_fix`): `host_fix` set, and
+    // the user to pick again (`host_fix_user`, "" not known). `users_full`: the PS5 has as many
+    // users signed in as it takes, so no new guest can be made.
+    bool host_fix = false;
+    char host_fix_user[48] = {};
+    bool users_full = false;
     // The PS5's users for giving a player one (`together.ps5_users`, 13.1.11): `assign_known`:
     // this PS5Upload takes the `assign` intent; `n_users` -1 until it read them. `host_user`: the
     // host's own (never a player's), 0 when not known.
@@ -127,7 +146,7 @@ struct CompanionDoc
         // or says "not now". Seconds since the ask, -1 none.
         bool asks_seat = false;
         int asks_seat_s = -1;
-    } viewers[4];
+    } viewers[16]; // up to 16 watch (13.1.12; 4 before)
     int n_viewers = 0;
     int viewers_max = -1;
     // Play Rooms (docs/ROOMS.md): the room block (GET /api/join `room`)
@@ -142,6 +161,7 @@ struct CompanionDoc
         bool locked = false;
         char chat[8] = {};       // off / quick / on
         char voice[8] = {};      // off / ptt / open
+        bool chat_log = false;   // the room's chat comes with the doc (the TV's Chat reads it)
         bool start_muted = false;
         char listed[12] = {};    // off / listing / listed / refused / old_hub
         char listed_why[16] = {};
@@ -278,6 +298,15 @@ class Companion
     bool seat(int player, int to) noexcept;                          // move to `to`; 1 give Player 1; 0 take it back
     bool ready_check() noexcept;                                     // "Ready?" for everyone in
     bool chat_quick(int id, int notice = 0) noexcept;
+    bool chat_text(const char *text, int notice = 0) noexcept;      // a typed line, as the host
+    // The room's chat as the host's engine keeps it (the doc's room.chat_log): chat_rev() bumps
+    // on every change; chat_copy() takes the lines (new ones unread, those already there read).
+    std::uint32_t chat_rev() const noexcept
+    {
+        return chat_rev_.load();
+    }
+    void chat_copy(chat::Log &out) noexcept;
+    void chat_read() noexcept;
     bool keep_awake(const char *mode) noexcept;
     bool app_state(bool foreground) noexcept;
     // Viewers (13.0.8; the words are intents:: below). Each is sent only to a PS5Upload that
@@ -295,6 +324,12 @@ class Companion
     // the PS5's users read again (the doc's `users` follow).
     bool assign(long long guest, std::uint32_t user) noexcept;
     bool read_users() noexcept;
+    // Quick Play (13.1.12): take a player's controller back (they stay and can watch), give it
+    // back, every player's at once, or a new turn on the PS5's picker after theirs ran out.
+    bool take_back(long long guest) noexcept;
+    bool give_back(long long guest) noexcept;
+    bool take_back_all() noexcept;
+    bool retry_pick(long long guest) noexcept;
     // Host a room from the couch (13.0.10): `body` from host_start::intent. Sent only to a
     // PS5Upload that takes it (the doc's `can_host`); the view's `hosting` follows it.
     bool host_start(const char *body, std::size_t len) noexcept;
@@ -347,9 +382,33 @@ class Companion
     char version_[24] = {};               // the owner's (app_state)
     std::atomic<std::uint32_t> req_{1};
     std::atomic<unsigned> quiet_ms_{kQuietMs};
+    // the room's chat (under lock_; lines_ is the thread's parse buffer)
+    chat::Log chat_;
+    long long chat_last_id_ = -1;
+    bool chat_primed_ = false;
+    std::atomic<std::uint32_t> chat_rev_{0};
+
+  public:
+    // The doc's room.chat_log as read (oldest first).
+    struct ChatLines
+    {
+        bool present = false;
+        int n = 0;
+        chat::Incoming line[chat::Log::kLines];
+        bool host[chat::Log::kLines] = {};
+    };
+    // Merges a doc's chat lines into a log (for the thread and tests): lines newer than
+    // `*last_id` are news (unread, shown for a few seconds); the first read is history. Returns
+    // true when the log changed.
+    static bool merge_chat(const ChatLines &in, chat::Log &log, long long *last_id, bool *primed,
+                           std::uint64_t now_us) noexcept;
+
+  private:
+    ChatLines lines_;
 };
 
-bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) noexcept;
+bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc,
+                         Companion::ChatLines *chat = nullptr) noexcept;
 
 // The viewer intents as PS5Upload takes them (play_app.rs; a viewer is named by `id`, having no
 // player number). Each writes the intent's body (what goes between the message's braces, before
@@ -365,5 +424,7 @@ std::size_t kick_id(char *out, std::size_t cap, long long viewer, const char *bl
 std::size_t mute_id(char *out, std::size_t cap, long long viewer, bool voice, bool chat) noexcept;
 std::size_t seat_ask_no(char *out, std::size_t cap, long long viewer) noexcept; // "viewer":{"id":9,"seat_ask":false}
 std::size_t assign(char *out, std::size_t cap, long long guest, std::uint32_t user) noexcept; // "assign":{"id":7,"user":4096}
+// "take_back" / "give_back" / "retry_pick": {"id":7}
+std::size_t by_id(char *out, std::size_t cap, const char *kind, long long guest) noexcept;
 } // namespace intents
 } // namespace play

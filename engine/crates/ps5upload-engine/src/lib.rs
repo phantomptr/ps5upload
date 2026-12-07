@@ -14954,6 +14954,13 @@ fn build_app_and_mcp(
         .route("/api/join/room", post(join::room))
         .route("/api/join/unblock", post(join::unblock))
         .route("/api/join/assign", post(join::assign))
+        .route("/api/join/take_back", post(join::quickplay::take_back))
+        .route("/api/join/give_back", post(join::quickplay::give_back))
+        .route(
+            "/api/join/take_back_all",
+            post(join::quickplay::take_back_all_route),
+        )
+        .route("/api/join/retry_pick", post(join::quickplay::retry_pick))
         .route("/api/join/host_user", post(join::host_user_set))
         .route("/api/join/seat", post(join::seat))
         // Play Rooms viewers: pause or resume one, let one talk (join_room_api.rs).

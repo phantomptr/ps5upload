@@ -176,7 +176,11 @@ std::size_t Settings::write(char *out, std::size_t cap) const noexcept
     add("public_ok=%d\n", public_ok ? 1 : 0);
     if (viewers_note)
         add("viewers_note=1\n");
-    add("talk_open=%d\n", talk_open ? 1 : 0);
+    if (pad_help_seen)
+        add("pad_help_seen=1\n");
+    if (ps_card_done)
+        add("ps_card_done=1\n");
+    add("voice_ptt=%d\n", voice_ptt ? 1 : 0);
     add("duck=%d\n", duck);
     add("show_chat=%d\n", show_chat ? 1 : 0);
     add("hide_rude=%d\n", hide_rude);
@@ -249,8 +253,12 @@ void Settings::parse(const char *text, std::size_t len) noexcept
             public_ok = std::atoi(v) != 0;
         else if (!std::strcmp(k, "viewers_note"))
             viewers_note = std::atoi(v) != 0;
-        else if (!std::strcmp(k, "talk_open"))
-            talk_open = std::atoi(v) != 0;
+        else if (!std::strcmp(k, "pad_help_seen"))
+            pad_help_seen = std::atoi(v) != 0;
+        else if (!std::strcmp(k, "ps_card_done"))
+            ps_card_done = std::atoi(v) != 0;
+        else if (!std::strcmp(k, "voice_ptt"))
+            voice_ptt = std::atoi(v) != 0;
         else if (!std::strcmp(k, "duck"))
         {
             const int x = std::atoi(v);

@@ -611,9 +611,33 @@ pub(crate) fn list_saves(host: &str) -> Result<Vec<SaveEntry>, String> {
     let mut saves: Vec<SaveEntry> =
         serde_json::from_value(v.get("saves").cloned().unwrap_or(Value::Array(vec![])))
             .map_err(|e| format!("saves list: {e}"))?;
+    ps4_save_times(&mut saves, &|path| folder_entries(host, path));
     saves.extend(crate::emulator_saves::list(host));
     saves.extend(crate::ps2_saves::list(host));
     Ok(saves)
+}
+
+/// Gives each PS4 save the time of its newest file. The console lists a save with its folder's
+/// time, and when a PS4 game saves, the PS5 writes the image (`sdimg_<name>`) in place: the
+/// folder's time stays, and only the key (`<name>.bin`) may get a new one. Judged by the folder,
+/// a played PS4 save looked unchanged and was never backed up again. The newest of the folder
+/// and its files (image and key alike) counts, for "changed" and for "settled". The size is the
+/// folder's total, image included, as listed. PS5 saves keep their times; a PS4 folder that can't
+/// be listed keeps the listed one.
+pub(crate) fn ps4_save_times(
+    saves: &mut [SaveEntry],
+    list: &dyn Fn(&str) -> Result<Vec<Value>, String>,
+) {
+    for e in saves.iter_mut().filter(|e| e.kind == "ps4") {
+        let Ok(files) = list(&e.path) else { continue };
+        let newest = files
+            .iter()
+            .filter(|f| f.get("kind").and_then(Value::as_str) != Some("dir"))
+            .filter_map(|f| f.get("mtime").and_then(Value::as_i64))
+            .max()
+            .unwrap_or(0);
+        e.mtime = e.mtime.max(newest);
+    }
 }
 
 // ── backup ──────────────────────────────────────────────────────────────
@@ -4280,6 +4304,56 @@ mod tests {
         ));
     }
     use ps5upload_core::save_archive::auto_backup_stem;
+
+    /// A PS4 save, listed with its folder's time, where the game wrote `image` and `key` at the
+    /// times given.
+    fn ps4_listed(folder: i64, image: i64, key: i64) -> SaveEntry {
+        let mut saves = vec![
+            SaveEntry {
+                title_id: "CUSA01234".into(),
+                kind: "ps4".into(),
+                ..save("/p4", folder)
+            },
+            save("/p5", folder),
+        ];
+        ps4_save_times(&mut saves, &|_| {
+            Ok(vec![
+                json!({"name": "sdimg_SAVEDATA00", "kind": "file", "size": 1, "mtime": image}),
+                json!({"name": "SAVEDATA00.bin", "kind": "file", "size": 1, "mtime": key}),
+                json!({"name": "sce_sys", "kind": "dir", "size": 0, "mtime": folder + 9_999}),
+                json!({"name": "no_time", "kind": "file", "size": 1}),
+            ])
+        });
+        assert_eq!(saves[1].mtime, folder, "a PS5 save keeps its time");
+        saves.remove(0)
+    }
+
+    /// Discord report (Portal Knights): the PS5 writes a PS4 save's image in place, so the
+    /// folder's time stayed and the save was never backed up again.
+    #[test]
+    fn a_ps4_save_changes_when_its_image_or_key_is_written() {
+        let now = 1_800_000_000;
+        let base = 1_700_000_000;
+        let backed_up = ps4_listed(base, base, base);
+        let mut done = Done::new();
+        done.insert(done_key("h", "/p4"), Seen::of(&backed_up));
+        let due = |e: &SaveEntry| {
+            needing_backup("h", std::slice::from_ref(e), &done, now, &BTreeSet::new()).len()
+        };
+        assert_eq!(due(&ps4_listed(base, base, base)), 0, "neither written");
+        assert_eq!(due(&ps4_listed(base, base + 500, base)), 1, "image newer");
+        assert_eq!(due(&ps4_listed(base, base, base + 500)), 1, "key newer");
+        // Settled by the newest: an image written a minute ago is still settling, though the
+        // folder and the key are old.
+        let fresh = ps4_listed(base, now - 60, base);
+        assert_eq!(fresh.mtime, now - 60);
+        assert_eq!(due(&fresh), 0);
+        assert_eq!(due(&ps4_listed(base, now - SETTLE_SECS, base)), 1);
+        // A folder that can't be listed keeps the time the console gave.
+        let mut one = vec![backed_up.clone()];
+        ps4_save_times(&mut one, &|_| Err("gone".into()));
+        assert_eq!(one[0].mtime, base);
+    }
 
     fn save(path: &str, mtime: i64) -> SaveEntry {
         SaveEntry {

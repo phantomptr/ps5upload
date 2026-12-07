@@ -13,7 +13,7 @@
 #   scripts/play-app-ci.sh pkg <out-dir>           after `build`: make -C apps/play pkg (needs cargo),
 #                                                  read the package back (title id, version, files),
 #                                                  copy it to <out-dir> as
-#                                                  PS5Upload-Play-FAKE99261-<VERSION>.pkg
+#                                                  PS5Upload-Play-PS5-FAKE99261-<VERSION>.pkg
 #   scripts/play-app-ci.sh ps4 <out-dir>           after `build` (its assets): PS5Upload Play PS4 with
 #                                                  the OpenOrbis toolchain (pinned, sha256 checked,
 #                                                  kept in apps/play/.deps), our package writer, as
@@ -87,12 +87,12 @@ case "${1:-}" in
     out="$2"
     version="$(tr -d '[:space:]' < VERSION)"
     make -C apps/play pkg
-    pkg="apps/play/dist/PS5Upload-Play-FAKE99261-${version}.pkg"
+    pkg="apps/play/dist/PS5Upload-Play-PS5-FAKE99261-${version}.pkg"
     node scripts/check-play-version.mjs --pkg "$pkg"
     (cd engine && cargo run -q --locked -p ps5upload-fpkg --bin app-pkg -- \
       check "../$pkg" --title-id FAKE99261 --version "$version")
     mkdir -p "$out"
-    cp -v "$pkg" "$out/PS5Upload-Play-FAKE99261-${version}.pkg"
+    cp -v "$pkg" "$out/PS5Upload-Play-PS5-FAKE99261-${version}.pkg"
     ;;
   *)
     echo "usage: $0 present | images <file> | save <before> <tar> | build <out-dir> | pkg <out-dir>" >&2

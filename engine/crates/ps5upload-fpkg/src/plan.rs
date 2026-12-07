@@ -476,6 +476,16 @@ pub fn build_tree(input: &[SourceFile], empty_dirs: &[String], spread: bool) -> 
         let keystone = afid_order.remove(pos);
         afid_order.insert(0, keystone);
     }
+    // PlayGo's chunk placeholders go after the game's own files, in chunk order, so chunk 0 is
+    // one stretch of the image and every other chunk its placeholder alone (see
+    // `playgo::placeholders`).
+    let (game, mut held): (Vec<usize>, Vec<usize>) = afid_order
+        .iter()
+        .partition(|&&fi| !crate::playgo::is_placeholder(&files[fi].path));
+    if !held.is_empty() {
+        held.sort_by_key(|&fi| crate::playgo::placeholder_index(&files[fi].path));
+        afid_order = game.into_iter().chain(held).collect();
+    }
     for (afid, &fi) in afid_order.iter().enumerate() {
         files[fi].afid = afid as u32;
     }
@@ -890,6 +900,39 @@ mod tests {
             assert_eq!(packed.files[fi].logical_offset, at);
             at += packed.files[fi].size;
         }
+    }
+
+    /// PlayGo's placeholders come after the game's files, in chunk order, each on its own
+    /// 64 KiB units of the image.
+    #[test]
+    fn placeholders_come_last() {
+        let mut names: Vec<String> = crate::playgo::placeholders(40, &["ja-JP", "en-US"]);
+        names.reverse();
+        names.push("a/b.bin".into());
+        names.push("z.bin".into());
+        let owned: Vec<(&str, u64)> = names
+            .iter()
+            .map(|p| (p.as_str(), crate::playgo::PLACEHOLDER_LEN))
+            .collect();
+        let plan = build_with(&src(&owned), true).unwrap();
+        let order: Vec<&str> = plan
+            .afid_order
+            .iter()
+            .map(|&fi| plan.files[fi].path.as_str())
+            .filter(|p| !p.starts_with("sce_sys/"))
+            .collect();
+        let mut game = order[..2].to_vec();
+        game.sort();
+        assert_eq!(game, ["a/b.bin", "z.bin"]);
+        let held: Vec<u16> = order[2..]
+            .iter()
+            .map(|p| crate::playgo::placeholder_index(p).unwrap())
+            .collect();
+        assert_eq!(held, (1..40).collect::<Vec<u16>>());
+        assert!(plan
+            .files
+            .iter()
+            .all(|f| f.on_disk_offset.is_multiple_of(crate::BLOCK)));
     }
 
     /// Executables carry the module flag (0x50) and everything else the blob flag (0x30), as on

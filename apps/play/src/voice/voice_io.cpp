@@ -238,9 +238,8 @@ void *capture_main(void *) noexcept
             have = 0;
             const std::uint8_t level = voice::level_of(frame, fsize);
             const bool loud = gate.feed(level, net::now_us());
-            // push-to-talk sends while held; open mic only while the gate is open
-            const bool open_mode = a.mode == voice::Mode::open && !std::strcmp(a.room, "open");
-            const bool go = voice::may_send(a) && (open_mode ? loud : true);
+            // the talk key held sends every frame; a mic left on sends speech only (never silence)
+            const bool go = voice::may_send(a) && voice::send_frame(a, loud);
             sending = go;
             if (!go)
                 continue;

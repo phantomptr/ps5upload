@@ -35,7 +35,11 @@ struct Settings
     bool rooms_intro = false;  // "Rooms are open games you can ask to join..." was seen
     bool public_ok = false;    // the first-time "Make public" confirm was said yes to
     bool viewers_note = false; // "A viewer sees everything on your PS5's screen…" was shown (once)
-    bool talk_open = false;  // open mic instead of push-to-talk (only where the room allows it)
+    // Controller help (13.1.12): "Your controller here" was shown on a first join, and the big
+    // "To press PS on your friend's PS5" card was done (the chord pressed or "Got it") once.
+    bool pad_help_seen = false;
+    bool ps_card_done = false;
+    bool voice_ptt = false;  // voice: push to talk (TOUCHPAD + R1); false: "Mic on/off" (speech only)
     int duck = 1;            // the game's sound while others talk: 0 off, 1 a little, 2 more
     bool show_chat = true;   // chat lines over the game
     int hide_rude = -1;      // -1: on in Public rooms only, 0 off, 1 on

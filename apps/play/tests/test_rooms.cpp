@@ -9,6 +9,7 @@
 #include "../src/app/assign_list.hpp"
 #include "../src/app/host_menu.hpp"
 #include "../src/app/host_start.hpp"
+#include "../src/app/pick.hpp"
 #include "../src/app/rooms_net.hpp"
 #include "../src/app/route_pick.hpp"
 #include "../src/app/stay.hpp"
@@ -552,6 +553,37 @@ void test_status_preview_push()
     CompanionDoc none;
     const char *nd = R"({"doc":{"paired":true,"together":{"open":true,"room":{"name":"Couch","ready":null}}}})";
     CHECK(parse_companion_doc(nd, std::strlen(nd), none) && none.room.known && none.room.ready_left_s == -1);
+    CHECK(!none.room.chat_log); // an older PS5Upload: no Chat row on the TV
+
+    // The room's chat on the host's TV (13.1.12): the doc's room.chat_log, merged as it changes
+    CompanionDoc cd;
+    static Companion::ChatLines cl;
+    const char *cdoc = R"({"doc":{"paired":true,"together":{"open":true,"room":{"name":"Couch","chat_log":[)"
+                       R"({"id":1,"sid":2,"from":"Mia","host":false,"t":3,"quick":2},)"
+                       R"({"id":2,"sid":0,"from":"Ann","host":true,"t":4,"text":"hi all"}]}}}})";
+    CHECK(parse_companion_doc(cdoc, std::strlen(cdoc), cd, &cl) && cd.room.chat_log && cl.present && cl.n == 2);
+    CHECK(cl.line[0].quick == 2 && !std::strcmp(cl.line[0].from, "Mia") && !cl.host[0]);
+    CHECK(!std::strcmp(cl.line[1].text, "hi all") && cl.host[1]);
+    chat::Log lg;
+    long long last = -1;
+    bool primed = false;
+    std::uint64_t now = 100000000;
+    CHECK(Companion::merge_chat(cl, lg, &last, &primed, now) && lg.size() == 2 && last == 2);
+    CHECK(lg.unread() == 0); // already there when the TV looked: history, no toasts
+    const chat::Line *recent[3];
+    CHECK(lg.recent(recent, 3, now) == 0 && lg.at(1).mine);
+    CHECK(!Companion::merge_chat(cl, lg, &last, &primed, now + 1000)); // the same doc again: nothing new
+    const char *cdoc2 = R"({"doc":{"paired":true,"together":{"open":true,"room":{"chat_log":[)"
+                        R"({"id":2,"sid":0,"from":"Ann","host":true,"text":"hi all"},)"
+                        R"({"id":3,"sid":2,"from":"Mia","host":false,"text":"gg"}]}}}})";
+    CHECK(parse_companion_doc(cdoc2, std::strlen(cdoc2), cd, &cl) && cl.n == 2);
+    CHECK(Companion::merge_chat(cl, lg, &last, &primed, now + 2000) && lg.size() == 3 && lg.unread() == 1);
+    CHECK(lg.recent(recent, 3, now + 3000) == 1 && !std::strcmp(recent[0]->text, "gg"));
+    // a new room: ids start again
+    const char *cdoc3 = R"({"doc":{"paired":true,"together":{"open":true,"room":{"chat_log":[)"
+                        R"({"id":1,"sid":1,"from":"Lee","quick":1}]}}}})";
+    CHECK(parse_companion_doc(cdoc3, std::strlen(cdoc3), cd, &cl) && cl.n == 1);
+    CHECK(Companion::merge_chat(cl, lg, &last, &primed, now + 4000) && lg.size() == 1 && last == 1);
 }
 
 void test_names()
@@ -688,10 +720,6 @@ void test_voice()
     a.room = "ptt";
     a.silent = 0;
     CHECK(!std::strcmp(voice::why_not(a), "hold") && !voice::may_send(a));
-    // Create kept from the game: it is the talk button; where the guest may use Create it stays
-    // the game's and the mic itself is the toggle (never a game button)
-    CHECK(!voice::talk_held(true, true, false) && voice::talk_held(true, true, true));
-    CHECK(voice::talk_held(true, false, false) && !voice::talk_held(false, false, true));
     a.talk_held = true;
     CHECK(voice::may_send(a));
     a.in_front = false;
@@ -713,6 +741,22 @@ void test_voice()
     CHECK(!voice::may_send(a));
     a.room = "open";
     CHECK(voice::may_send(a));
+    // "Mic on/off" (PS4 and PS5 alike): a mic left on sends speech only, never silence; the talk
+    // key held sends every frame
+    CHECK(!voice::send_frame(a, false) && voice::send_frame(a, true));
+    a.talk_held = true;
+    CHECK(voice::send_frame(a, false));
+    a.talk_held = false;
+    {
+        // a quiet room through the gate: nothing goes; a word does
+        voice::Gate q;
+        std::uint64_t t = 1;
+        int sent = 0;
+        for (int i = 0; i < 100; ++i, t += 20000)
+            sent += voice::send_frame(a, q.feed(30, t)) ? 1 : 0;
+        CHECK(sent == 0);
+        CHECK(voice::send_frame(a, q.feed(200, t)));
+    }
     a.paused = true;
     CHECK(!std::strcmp(voice::why_not(a), "paused"));
 
@@ -2893,8 +2937,163 @@ void test_assign_user()
     CHECK(parse_companion_doc(unread, std::strlen(unread), od) && od.assign_known && od.n_users == -1);
 }
 
+// Quick Play (13.1.12): players choose who they are on the PS5's own picker; the host's row says
+// where each is in one line, the player's menu takes the controller back or gives it again (and a
+// PS5 user only as an option), the intents name the player by id, the guest's own screen says
+// what to do, and the big "To press PS" card shows until it was done once.
+void test_quick_play()
+{
+    using pick::Pick;
+    const char *doc = R"({"doc":{"paired":true,"together":{"open":true,"viewers_max":2,"viewers":[],
+      "host_fix":{"user":"Sam"},"users_full":true,
+      "guests":[
+        {"id":5,"player":2,"name":"Alex","pick":"picking","stream_seat":false,"can_watch":true},
+        {"id":6,"player":3,"name":"Bea","pick":"playing","picked_user":{"id":9000,"name":null}},
+        {"id":7,"player":4,"name":"Kai","pick":"queued","queue_pos":2},
+        {"id":8,"player":5,"name":"Lu","pick":"stopped","host_picks":3}],
+      "ps5_users":{"users":[{"id":4096,"name":"Me","signed_in":true},{"id":8192,"name":"Cy","signed_in":true}],
+        "host":{"id":4096,"name":"Me"}}}}})";
+    static CompanionDoc d;
+    d = CompanionDoc{};
+    CHECK(parse_companion_doc(doc, std::strlen(doc), d) && d.n_guests == 4);
+    CHECK(d.host_fix && !std::strcmp(d.host_fix_user, "Sam") && d.users_full);
+    CHECK(!std::strcmp(d.guests[0].pick, "picking"));
+    CHECK(d.guests[1].picked_id == 9000 && d.guests[1].picked_quick && !d.guests[1].picked_name[0]);
+    CHECK(d.guests[2].queue_pos == 2 && d.guests[3].host_picks == 3);
+    // an older PS5Upload: no pick, no host_fix
+    const char *old = R"({"doc":{"paired":true,"together":{"open":true,"host_fix":null,"guests":[{"id":5,"player":2,"name":"Alex"}]}}})";
+    static CompanionDoc od;
+    od = CompanionDoc{};
+    CHECK(parse_companion_doc(old, std::strlen(old), od) && !od.host_fix && !od.guests[0].pick[0] && !od.users_full);
+    CHECK(pick::parse(od.guests[0].pick) == Pick::none && pick::parse(nullptr) == Pick::none);
+
+    // the host's lines, in plain words
+    char b[300];
+    pick::host_line(Pick::picking, "Alex", "", false, false, 0, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Alex is choosing who they are on the PS5…"));
+    pick::host_line(Pick::queued, "Kai", "", false, false, 1, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Kai is waiting their turn"));
+    pick::host_line(Pick::queued, "Kai", "", false, false, 2, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Kai is waiting their turn (number 2 in line)"));
+    pick::host_line(Pick::playing, "Bea", "", true, false, 0, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Bea plays as a Quick Play guest"));
+    pick::host_line(Pick::playing, "Bea", "Cy", false, false, 0, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Bea plays as Cy."));
+    pick::host_line(Pick::user, "Bea", "Guest 2", false, true, 0, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Bea plays as Guest 2 (left free by an earlier player)"));
+    pick::host_line(Pick::host_pick, "Alex", "", false, false, 0, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Alex picked your profile. PS5Upload put their controller back; they're choosing again."));
+    pick::host_line(Pick::stopped, "Lu", "", false, false, 0, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Lu picked your profile 3 times. Their controller is off until you give it back."));
+    pick::host_line(Pick::taken_back, "Lu", "", false, false, 0, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "You took Lu's controller back. They can still watch."));
+    pick::host_line(Pick::timed_out, "Lu", "", false, false, 0, false, b, sizeof b);
+    CHECK(!std::strcmp(b, "Lu hasn't picked yet"));
+    pick::host_line(Pick::stream_seat, "Lu", "", false, false, 0, false, b, sizeof b);
+    CHECK(!b[0]);
+    pick::host_line(Pick::none, "Alex", "", false, false, 0, true, b, sizeof b);
+    CHECK(!std::strcmp(b, "Alex waits for a PS5 user. Give one from their menu."));
+
+    // the player's menu: the controller first, a PS5 user only as an option, no "Choose a user"
+    host_menu::Item it[16];
+    auto has = [&](int n, host_menu::Item::Act a) {
+        for (int i = 0; i < n; ++i)
+            if (it[i].act == a)
+                return true;
+        return false;
+    };
+    int n = host_menu::player_items(d, d.guests[0], it, 16);
+    CHECK(it[0].act == host_menu::Item::pad_take && has(n, host_menu::Item::give_user) && !has(n, host_menu::Item::pad_give));
+    n = host_menu::player_items(d, d.guests[3], it, 16);
+    CHECK(it[0].act == host_menu::Item::pad_give && !has(n, host_menu::Item::pad_take) && !has(n, host_menu::Item::give_user));
+    std::snprintf(d.guests[3].pick, sizeof d.guests[3].pick, "timed_out");
+    n = host_menu::player_items(d, d.guests[3], it, 16);
+    CHECK(it[0].act == host_menu::Item::retry && it[1].act == host_menu::Item::pad_take);
+    // every row fits (retry, take back, a user, mutes, seats, watch, remove)
+    CHECK(n <= 16);
+    // an older PS5Upload: no controller rows, no user to give
+    n = host_menu::player_items(od, od.guests[0], it, 16);
+    CHECK(!has(n, host_menu::Item::pad_take) && !has(n, host_menu::Item::pad_give) && !has(n, host_menu::Item::give_user));
+    // the optional list says what is there whether or not they wait for one
+    CHECK(assign::offer(d, d.guests[0]) == assign::Need::choose);
+    CHECK(assign::need(d, d.guests[0]) == assign::Need::none); // nothing asked of the host
+    d.users[1].signed_in = false;
+    CHECK(assign::offer(d, d.guests[0]) == assign::Need::no_free);
+    CHECK(assign::offer(od, od.guests[0]) == assign::Need::none);
+
+    // the intents, by id
+    CHECK(intents::by_id(b, sizeof b, "take_back", 5) && !std::strcmp(b, "\"take_back\":{\"id\":5}"));
+    CHECK(intents::by_id(b, sizeof b, "give_back", 8) && !std::strcmp(b, "\"give_back\":{\"id\":8}"));
+    CHECK(intents::by_id(b, sizeof b, "retry_pick", 7) && !std::strcmp(b, "\"retry_pick\":{\"id\":7}"));
+    CHECK(!intents::by_id(b, 8, "take_back", 5));
+
+    // the guest's own status and words
+    const char *st = R"({"status":{"player":2,"pick":"queued","queue_pos":3,"host_pick":1,"free_guest":"Guest 2"}})";
+    proto::GuestEvent e;
+    CHECK(proto::parse_guest(st, std::strlen(st), e) && !std::strcmp(e.pick, "queued") && e.queue_pos == 3 && e.host_pick == 1 &&
+          !std::strcmp(e.free_guest, "Guest 2"));
+    const char *st2 = R"({"status":{"player":2,"pick":null,"host_pick":true}})";
+    CHECK(proto::parse_guest(st2, std::strlen(st2), e) && !e.pick[0] && e.queue_pos == 0 && e.host_pick == 1 && !e.free_guest[0]);
+    CHECK(!std::strcmp(pick::guest_line(Pick::picking, 0, "", b, sizeof b),
+                       "Hold OPTIONS + TOUCHPAD to press PS, then choose Quick Play."));
+    CHECK(!std::strcmp(pick::guest_line(Pick::picking, 0, "Guest 2", b, sizeof b),
+                       "Choose Guest 2 on the PS5 (a free guest), or Quick Play."));
+    CHECK(!std::strcmp(pick::guest_line(Pick::queued, 1, "", b, sizeof b), "You're next: getting you ready to play…"));
+    CHECK(!std::strcmp(pick::guest_line(Pick::queued, 3, "", b, sizeof b), "You're number 3 in line."));
+    CHECK(!std::strcmp(pick::guest_line(Pick::host_pick, 0, "", b, sizeof b), "That's the host's profile. Choose Quick Play."));
+    CHECK(!std::strcmp(pick::guest_line(Pick::taken_user, 0, "", b, sizeof b), "That user is taken. Choose Quick Play."));
+    CHECK(pick::guest_line(Pick::playing, 0, "", b, sizeof b) == nullptr && pick::guest_line(Pick::none, 0, "", b, sizeof b) == nullptr);
+    // the big card: seated, the picker theirs, never done on this PS5; else the reminder line
+    CHECK(pick::ps_card(Pick::picking, true, false, false).big && !pick::ps_card(Pick::picking, true, false, false).line);
+    CHECK(pick::ps_card(Pick::host_pick, true, true, false).line && !pick::ps_card(Pick::host_pick, true, true, false).big);
+    CHECK(!pick::ps_card(Pick::picking, false, false, false).big && !pick::ps_card(Pick::picking, false, false, false).line);
+    CHECK(!pick::ps_card(Pick::playing, true, false, false).big && !pick::ps_card(Pick::queued, true, false, false).line);
+    // the chord the card names is the one the pad thread knows: OPTIONS + TOUCHPAD held 1 s
+    Chords ch;
+    const std::uint32_t base = proto::pad::kOptions | proto::pad::kTouchpad;
+    CHECK(!ch.update(base, 1).ps_sent && ch.update(base, 1 + Chords::kHoldUs).ps_sent);
+
+    // both remembered on this PS5
+    Settings s;
+    s.pad_help_seen = true;
+    s.ps_card_done = true;
+    char text[8192];
+    const std::size_t len = s.write(text, sizeof text);
+    Settings back;
+    back.parse(text, len);
+    CHECK(back.pad_help_seen && back.ps_card_done && !Settings{}.pad_help_seen && !Settings{}.ps_card_done);
+}
+
+// Up to 16 viewers (13.1.12; 4 before): the cards, the host's doc and the room push take them all,
+// a viewer past the 16th is never kept, and a max past 16 is nothing (as any count that isn't).
+void test_viewers_16()
+{
+    rooms::Card f[1];
+    std::snprintf(f[0].room, sizeof f[0].room, "%s", "lobbyA");
+    const char *st = R"({"every_s":60,"rooms":{"lobbyA":{"slots":[4,4],"viewers":[12,16],"proto":2}}})";
+    CHECK(rooms::parse_status(st, std::strlen(st), f, 1, nullptr) == 1);
+    CHECK(rooms::takes_viewers(f[0]) && f[0].v_in == 12 && f[0].v_max == 16 && rooms::watch_free(f[0]));
+    const char *st17 = R"({"every_s":60,"rooms":{"lobbyA":{"slots":[4,4],"viewers":[1,17],"proto":2}}})";
+    CHECK(rooms::parse_status(st17, std::strlen(st17), f, 1, nullptr) == 1 && f[0].v_max == 0);
+    // the host's doc: 17 said, 16 kept; each found again by id
+    char doc[6000];
+    int o = std::snprintf(doc, sizeof doc, R"({"doc":{"paired":true,"together":{"open":true,"viewers_max":16,"guests":[],"viewers":[)");
+    for (int i = 0; i < 17; ++i)
+        o += std::snprintf(doc + o, sizeof doc - static_cast<std::size_t>(o), R"(%s{"id":%d,"name":"V%d","state":"watching"})",
+                           i ? "," : "", 100 + i, i);
+    std::snprintf(doc + o, sizeof doc - static_cast<std::size_t>(o), "]}}}");
+    static CompanionDoc d;
+    d = CompanionDoc{};
+    CHECK(parse_companion_doc(doc, std::strlen(doc), d) && d.viewers_max == 16 && d.n_viewers == 16);
+    CHECK(stay::viewer_of(d, 115) && !std::strcmp(stay::viewer_of(d, 115)->name, "V15") && !stay::viewer_of(d, 116));
+    // "Host a room" keeps a 16
+    CHECK(host_start::from_doc(d).viewers == 16);
+}
+
 int main()
 {
+    test_viewers_16();
+    test_quick_play();
     test_assign_user();
     test_host_start();
     test_findable_hint();

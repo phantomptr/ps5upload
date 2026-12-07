@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backStep, endText, focusWhere, pathLabel, pickWarning, roleNote, showsGuide, waitProfileText } from "./JoinView";
+import { backStep, endText, focusWhere, isPicking, pathLabel, pickText, pickWarning, roleNote, showsGuide, waitProfileText } from "./JoinView";
 
 describe("guest's Back and Esc, for a TV's remote (#926)", () => {
   const base = { checking: false, guide: false, where: "game" as const, full: false };
@@ -99,15 +99,39 @@ describe("guest page: never the host's own PS5 user (2026-11-26)", () => {
 
 describe("guest page: room safety (13.1.10)", () => {
   it("waits calmly for the host to pick a profile, and says nothing about picking on the TV", () => {
-    expect(waitProfileText(tr, { waitProfile: true })).toBe(
-      "The host is choosing which PS5 user you'll play as.",
-    );
+    expect(waitProfileText(tr, { waitProfile: true })).toBe("The host is setting up your controller…");
     expect(waitProfileText(tr, { waitProfile: false })).toBeNull();
     expect(waitProfileText(tr, null)).toBeNull();
     expect(waitProfileText(tr, { waitProfile: true }, true)).toBeNull();
     expect(
       pickWarning(tr, { state: "picking_user", moveFirst: true, hostUser: "Pat", tookHost: false, waitProfile: true }, "Ann"),
     ).toBeNull();
+  });
+
+  it("Quick Play rooms: what to do on the picker, and the waits", () => {
+    const st = (pick: string | null, more: Record<string, unknown> = {}) =>
+      ({ state: "picking_user", waitProfile: false, pick, hostPick: false, queuePos: null, ...more }) as never;
+    expect(isPicking(st("picking"))).toBe(true);
+    expect(isPicking(st("host_pick"))).toBe(true);
+    expect(isPicking(st("queued"))).toBe(false);
+    expect(isPicking(st(null))).toBe(true);
+    expect(isPicking(st(null, { waitProfile: true }))).toBe(false);
+    expect(pickText(tr, st("picking"), false)).toBe("Press PS and choose Quick Play.");
+    expect(pickText(tr, st("picking"), true)).toBe("Tap the PS button at the bottom of the screen, then choose Quick Play.");
+    expect(pickText(tr, st("host_pick"), false)).toBe("That's the host's profile. Choose Quick Play.");
+    expect(pickText(tr, st("picking", { hostPick: true }), true)).toBe("That's the host's profile. Choose Quick Play.");
+    expect(pickText(tr, st("taken_user"), false)).toBe("That user is taken. Choose Quick Play.");
+    expect(waitProfileText(tr, st("queued", { queuePos: 1 }))).toBe("You're next: getting you ready to play…");
+    expect(waitProfileText(tr, st("queued", { queuePos: 3 }))).toBe("You're number 3 in line.");
+    expect(waitProfileText(tr, st("waiting_user"))).toBe("The host is setting up your controller…");
+    expect(waitProfileText(tr, st("stopped"))).toContain("You can still watch, and the host can give it back.");
+    expect(waitProfileText(tr, st("taken_back"))).toBe("The host took your controller back. You can still watch, and they can give it back.");
+    expect(waitProfileText(tr, st("timed_out"))).toBe("Your turn to pick ran out. The host can give you another turn.");
+    expect(waitProfileText(tr, st("picking"))).toBeNull();
+    expect(waitProfileText(tr, st("playing"))).toBeNull();
+    // Waiting in line: no warning about the host's user (nothing to pick yet).
+    expect(pickWarning(tr, { state: "picking_user", moveFirst: true, hostUser: "Pat", tookHost: false, pick: "queued" }, "Ann")).toBeNull();
+    expect(pickWarning(tr, { state: "picking_user", moveFirst: true, hostUser: "Pat", tookHost: false, pick: "picking" }, "Ann")).toContain("Don't pick Pat");
   });
 
   it("says too many people from this network are in the room", () => {

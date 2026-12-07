@@ -73,7 +73,7 @@ fn app_folder_builds_and_reads_back() {
     let out = tmp
         .path()
         .join("out")
-        .join("PS5Upload-Play-FAKE99261-13.0.17.pkg");
+        .join("PS5Upload-Play-PS5-FAKE99261-13.0.17.pkg");
 
     let (report, info) = app_pkg::build(&folder, &out, Some("13.0.17")).unwrap();
     assert_eq!(report.path, out);
@@ -87,7 +87,7 @@ fn app_folder_builds_and_reads_back() {
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
-    assert_eq!(names, vec!["PS5Upload-Play-FAKE99261-13.0.17.pkg"]);
+    assert_eq!(names, vec!["PS5Upload-Play-PS5-FAKE99261-13.0.17.pkg"]);
 
     // The repo's pkg reader on its own: every file of the folder, byte for byte.
     let mut pkg = pkg_source::open(&out, DEFAULT_PASSCODE).unwrap();

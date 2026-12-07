@@ -97,6 +97,9 @@ fn gate_g2_a_built_package_verifies_and_round_trips() {
         metadata_codec: MetaCodec::Zlib,
         // The flat layout, which this gate reads back directly.
         kraken: false,
+        // One chunk: this gate re-plans the source as it is, without the PlayGo placeholders a
+        // game build adds.
+        playgo_chunks: ps5upload_fpkg::playgo::DEFAULT_CHUNKS,
         ..BuildRequest::new(source_dir.path(), output_dir.path())
     };
     let mut phases = Vec::new();
@@ -774,6 +777,8 @@ fn a_kraken_package_decodes_back_to_its_source() {
     let mut request = BuildRequest::new(source_dir.path(), out.path());
     assert!(request.kraken, "the block layout is the default");
     request.time = Some((1_700_000_000, 0));
+    // One chunk (the source is re-planned below as it is).
+    request.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
     let report = build::build(&request, &mut |_| {}).unwrap();
     assert!(report.verify.ok(), "{}", report.verify);
 
@@ -1253,6 +1258,9 @@ fn a_build_reports_its_layout_index() {
     }
     let mut request = BuildRequest::new(source_dir.path(), out.path());
     request.time = Some((1_700_000_000, 0));
+    // One chunk: the PlayGo placeholders' 64 KiB-aligned blocks add anchors the prediction
+    // below does not count.
+    request.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
     let report = build::build(&request, &mut |_| {}).unwrap();
     let naps = outer_file(&report.path, "naps_pkg_layout.dat");
     assert_eq!(report.layout_index, naps.len() as u64);

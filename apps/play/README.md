@@ -5,10 +5,11 @@ A native PS5 app (title `FAKE99261`) with two roles:
 - **On a friend's PS5 (guest):** join a Play Room (a room on the network, Play again, a friend's
   room, the public Rooms list, an invite pushed to this PS5, the phone's "Play on my PS5", or its
   6-character code) and play it full screen with your own controller: picture (hardware HEVC/H.264
-  decode, HDR tone-mapped), sound (Opus), rumble and light bar, room chat and push-to-talk voice
-  with the DualSense mic, and several controllers as several players. Hold OPTIONS + TOUCHPAD for
-  the host's PS button; hold L1 + R1 + OPTIONS + TOUCHPAD to leave; OPTIONS + TOUCHPAD then △
-  opens the Room menu.
+  decode, HDR tone-mapped), sound (Opus), rumble and light bar, room chat and voice with the
+  controller's mic, and several controllers as several players. Every shortcut is TOUCHPAD + one
+  button: + △ chat, + L1 mic on/off, hold + R1 push to talk, + □ the Room menu; hold OPTIONS +
+  TOUCHPAD for the host's PS button; hold L1 + R1 + OPTIONS + TOUCHPAD to leave. TOUCHPAD alone
+  still reaches the game, about 100 ms late. The app opens on these controls each time.
 - **On the host's PS5 (companion):** pairs with PS5Upload by itself when the helper runs (a
   one-time grant), else with the TV's code typed into PS5Upload (Play › Play Room, the PS5Upload
   Play card); then see the room, let friends in or say no, share the invite
@@ -46,7 +47,7 @@ computer.
 ```sh
 make -C apps/play            # dist/FAKE99261/ (Docker on macOS or Linux)
 make -C apps/play release    # also dist/PS5Upload-Play-FAKE99261-<version>.zip (+ .sha256)
-make -C apps/play pkg        # dist/PS5Upload-Play-FAKE99261-<VERSION>.pkg from dist/FAKE99261/ (needs cargo)
+make -C apps/play pkg        # dist/PS5Upload-Play-PS5-FAKE99261-<VERSION>.pkg from dist/FAKE99261/ (needs cargo)
 make -C apps/play test       # host unit tests and the network code against a stand-in engine
 make -C apps/play shots      # every screen as a .bmp in build/host-tests/shots (after a build)
 ```

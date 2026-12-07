@@ -64,13 +64,19 @@
 //!   `rev` was behind), `{"keep_awake": {"mode": "off" | "transfers" | "always"}}`, `{"app":
 //!   {"open", "foreground", "v"}}` (the app's own state, in the status for PS5Upload), `{"ping":
 //!   t}` (answered `{"pong": t}`).
-//! * **Giving a player a PS5 user** (picking on the TV is off; 13.1.11): `{"assign": {"player" |
+//! * **Giving a player a PS5 user** (optional since Quick Play, 13.1.12): `{"assign": {"player" |
 //!   "id", "user"}}` (as `POST /api/join/assign`, the same checks and refusals, answered with
 //!   `player` and `seated`), and `{"users": {}}` (the PS5's users read again now). The status
 //!   carries what the list needs: `together.ps5_users` (`{"users": [{"id", "name", "signed_in",
 //!   "foreground"}], "host": {"id", "name", "chosen"}}`, null before the users were read) and, on
 //!   each player, `user` (`{id, name}` given), `wait_profile`, `wait_why`, `user_gone`,
 //!   `last_user` and `stream_seat`. An older app ignores them.
+//! * **Quick Play** (13.1.12: players pick on the PS5's own picker, one at a time): `{"take_back":
+//!   {"player" | "id"}}`, `{"give_back": {…}}`, `{"retry_pick": {…}}` (answered with `player`) and
+//!   `{"take_back_all": {}}` (answered with `n`). Each player in the status carries `pick`
+//!   (picking, queued, playing, user, waiting_user, host_pick, taken_user, timed_out, stopped,
+//!   taken_back, stream_seat), `queue_pos`, `host_picks`, `picked_user` and `leftover`;
+//!   `together.host_fix` and `together.users_full` say what the host may need to do.
 //!
 //! **Host routes** (this computer, or a peer `PS5UPLOAD_ALLOW_IP` admits, as the rest of the host
 //! API): `POST /api/play/app/pair {code}` (the code on the TV: 400 `code` when it is not one, 400
@@ -1843,6 +1849,19 @@ pub(crate) async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, S
                 .map_err(str::to_string)?;
             Ok(json!({"player": player, "seated": seated}))
         }
+        // Quick Play (13.1.12), as `POST /api/join/take_back`, `give_back`, `retry_pick` and
+        // `take_back_all`: `player` or `id`; refused `no_guest`, `not_player`, `not_waiting`.
+        "take_back" | "give_back" | "retry_pick" => {
+            let who = crate::join::room_api::Sel::from_json(b).ok_or("player")?;
+            let r = match kind {
+                "take_back" => crate::join::quickplay::take_back_sel(console, who),
+                "give_back" => crate::join::quickplay::give_back_sel(console, who),
+                _ => crate::join::quickplay::retry_pick_sel(console, who),
+            };
+            r.map(|player| json!({"player": player}))
+                .map_err(str::to_string)
+        }
+        "take_back_all" => Ok(json!({"n": crate::join::quickplay::take_back_all(console)})),
         // The PS5's users read again now (for that list): the answer and the status's
         // `together.ps5_users` say them.
         "users" => crate::join::read_users(console)

@@ -63,8 +63,8 @@ describe("who plays as which PS5 user: the host's panel", () => {
     expect(w).toMatch(/data-testid="pt-player-status">Waiting</);
     expect(w).not.toContain("Picking a user on the TV");
     expect(w).not.toContain("pt-player-let-pick");
-    // Once: picking on the TV is off for now.
-    expect(w).toContain('data-testid="pt-tv-pick-off"');
+    // No notice about picking on the TV any more (players pick Quick Play).
+    expect(w).not.toContain('data-testid="pt-tv-pick-off"');
   });
 
   it("the Allow prompt over the picture names an older engine's profile, not when the stream's controller is next", () => {

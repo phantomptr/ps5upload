@@ -37,7 +37,7 @@ use crate::throttle::{Bucket, Class, Throttle, Verdict};
 use crate::{Field, Shared};
 
 /// What a lobby host is told the hub can do (`hosted.caps`).
-pub const HUB_CAPS: [&str; 6] = ["ads", "cid", "knock", "preview", "status", "sum"];
+pub const HUB_CAPS: [&str; 7] = ["ads", "cid", "knock", "preview", "status", "sum", "v16"];
 
 /// What the proof of work hashes before the nonce and the answer.
 const POW_DOMAIN: &[u8] = b"ps5upload-hub ad\0";
@@ -525,8 +525,9 @@ pub struct Art {
     pub id: String,
 }
 
-/// The most viewers a card may say a room takes (engines allow 4 today).
-pub const VIEWERS_MAX: u8 = 8;
+/// The most viewers a card may say a room takes (engines allow 16 from 13.1.12; `v16` in
+/// [`HUB_CAPS`] tells them this hub takes it).
+pub const VIEWERS_MAX: u8 = 16;
 
 /// The longest blur code a card may carry (base64url characters).
 pub const ART_MAX_LEN: usize = 48;
@@ -3583,7 +3584,7 @@ mod tests {
             ("slots", json!([1, 9]), "bad"),
             ("slots", json!([1]), "bad"),
             ("viewers", json!([3, 2]), "bad"),
-            ("viewers", json!([0, 9]), "bad"),
+            ("viewers", json!([0, 17]), "bad"),
             ("viewers", json!([1]), "bad"),
             ("viewers", json!([0, 2, 1]), "bad"),
             ("viewers", json!([-1, 2]), "bad"),

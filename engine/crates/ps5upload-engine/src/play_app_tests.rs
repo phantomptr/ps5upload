@@ -1327,6 +1327,20 @@ async fn hosting_from_the_couch_starts_the_stream_and_opens_the_room_with_its_se
         (&2.into(), &2.into(), &true.into()),
         "{v}"
     );
+    // The host's TV reads the room's chat (its Chat screen); the event feed never carries it.
+    crate::join_comms::host_says(
+        console,
+        None,
+        Some("hello from the TV".into()),
+        Some(crate::join_comms::NOTICE_VERSION),
+    )
+    .expect("the host's line");
+    let v = crate::join::app_view(console, true);
+    assert_eq!(v["room"]["chat_log"][0]["text"], "hello from the TV", "{v}");
+    assert_eq!(v["room"]["chat_log"][0]["host"], true, "{v}");
+    assert!(crate::join::app_view(console, false)["room"]
+        .get("chat_log")
+        .is_none());
     for _ in 0..50 {
         if with_hub(|h| h.hosting.is_empty()) {
             break;

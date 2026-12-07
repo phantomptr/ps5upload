@@ -1,7 +1,7 @@
 import { Check, Copy, Lock, LockOpen, MicOff, Timer, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { Button } from "../../../components";
+import { Button, OverflowMenu } from "../../../components";
 import { PingBars } from "../../../components/PingBars";
 import { useConfirm } from "../../../components/ConfirmDialog";
 import { minutesSince, peopleIn, type RoomInfo } from "../../../lib/room/room";
@@ -9,6 +9,7 @@ import { useTr } from "../../../state/lang";
 import { writeClipboard } from "../../../lib/clipboard";
 import { DEFAULT_PAGE_BASE, friendsIn, type JoinHostState } from "../playTogetherState";
 import { Chip, notListedText, visibilityText } from "./roomControls";
+import { controllerButton } from "./PlayerPick";
 import { RulesLink } from "./RoomNotice";
 import type { RoomActions } from "./useRoomActions";
 
@@ -134,6 +135,17 @@ export function RoomHeader({
     });
     if (ok) onClose();
   };
+  // Players whose controller the host can take back now (Quick Play rooms).
+  const takeable = state.guests.filter((g) => controllerButton(g) === "take").length;
+  const takeAll = async () => {
+    const ok = await confirm({
+      title: tr("room_take_back_all_q", undefined, "Take back all controllers?"),
+      message: tr("room_take_back_all_body", undefined, "Players stay in the room and can still watch. You can give each one back on their card."),
+      confirmLabel: tr("room_take_back_all_go", undefined, "Take back all"),
+      destructive: true,
+    });
+    if (ok) void actions.takeBackAll();
+  };
   return (
     <div className="space-y-1.5" data-testid="room-header">
       <div className="flex flex-wrap items-center gap-2">
@@ -207,6 +219,19 @@ export function RoomHeader({
             {tr("room_close", undefined, "Close room")}
           </Button>
           <RulesLink onShow={onRules} />
+          {takeable > 0 && (
+            <OverflowMenu
+              ariaLabel={tr("room_menu", undefined, "More room actions")}
+              items={[
+                {
+                  label: tr("room_take_back_all", undefined, "Take back all controllers"),
+                  destructive: true,
+                  onSelect: () => void takeAll(),
+                  testId: "room-take-back-all",
+                },
+              ]}
+            />
+          )}
       </div>
       {dialog}
     </div>

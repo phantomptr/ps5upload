@@ -198,6 +198,21 @@ const PICK_BLAME_PICKED: Duration = Duration::from_secs(10);
 /// After a guest's pick on the TV, ✕ still needs a move first this long: the menus after it
 /// (Add User, the one-time guest's Quick Play) may offer the host's user again.
 const PICK_SETTLE: Duration = Duration::from_secs(20);
+/// Only one player picks on the TV at a time per console (Quick Play, 13.1.12): the others wait
+/// their turn with a quiet pad. A turn with no pick ends after this (the player then "hasn't
+/// picked yet" until the host gives them another try).
+const PICK_TURN_MAX: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 45 });
+/// A pick of a user another controller uses (the host's, or another player's) is undone at once;
+/// this many in [`WRONG_PICK_WINDOW`] and their controller stays off until the host gives it back.
+const WRONG_PICKS_MAX: usize = 3;
+const WRONG_PICK_WINDOW: Duration = Duration::from_secs(600);
+/// A wrong pick shows on the player's card and page this long (or until they pick again).
+const WRONG_PICK_SHOWN: Duration = Duration::from_secs(60);
+/// After a pick of the host's own user, the host is told how to get it back this long.
+const HOST_FIX_SHOWN: Duration = Duration::from_secs(180);
+/// The PS5 has at most this many users signed in at once: with that many and no free guest, a
+/// player can't get one (Quick Play adds a user).
+const USERS_SIGNED_IN_MAX: usize = 4;
 /// States the PS5 refused in a row (none taken since) before a guest and the host are told their
 /// presses aren't reaching the TV (#1079: a PS5 on 4.03 refused every state of every guest pad).
 const PAD_REFUSED_RUN: u64 = 3;
@@ -207,7 +222,7 @@ const DPAD: u32 = vpad::button::UP | vpad::button::DOWN | vpad::button::LEFT | v
 const STICK_NAV: u8 = 80;
 /// How often, while a guest picks a user on the TV, the console's user in front (the host's) is
 /// looked up again, for the guest's "don't pick <name>" hint.
-const FRONT_USER_EVERY: Duration = Duration::from_secs(30);
+const FRONT_USER_EVERY: Duration = Duration::from_secs(10);
 /// Guest → engine binary kind: one pad state.
 pub(crate) const KIND_PAD: u8 = 0x01;
 /// The optional motion block's tag inside a pad frame.
@@ -838,13 +853,13 @@ fn save_invites(s: &Settings) {
     }
 }
 
-/// The PS5 user a player plays as: given by the host to that one player (`POST
-/// /api/join/assign`), never chosen on the TV (picking on the TV is off for everyone: the TV
-/// offers the host's own user first, and picking it ends the host's stream). The helper seats the
-/// player's pad in it as it is made (`vpad.open` with `bind_user`), so the console never asks
-/// "Who's using this controller?". It belongs to the player, not to a player number: it follows
-/// them when they move, comes back with them within the return window, and is free again once
-/// they leave or move to watching.
+/// The PS5 user a player plays as when they have one: given by the host (`POST
+/// /api/join/assign`, optional since Quick Play in 13.1.12), picked by the player on the TV, or a
+/// Quick Play guest an earlier player left free. The helper seats the player's pad in it as it is
+/// made (`vpad.open` with `bind_user`), so the console does not ask "Who's using this
+/// controller?" again. It belongs to the player, not to a player number: it follows them when
+/// they move, comes back with them within the return window, and is free again once they leave
+/// or move to watching.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SeatProfile {
     /// Their player number now, 2-4.
@@ -860,12 +875,26 @@ pub(crate) struct SeatProfile {
     pub owner: bool,
 }
 
-/// What the host gave one player: the user and its name, and whether it was in front then.
+/// Who gave a player their user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum By {
+    /// The host ("Give a PS5 user instead", `POST /api/join/assign`).
+    #[default]
+    Host,
+    /// The player picked it on the TV (a Quick Play guest, or a free profile): kept so a pad made
+    /// again (Give controller back, a rejoin, a helper restart) is seated in it with no picker.
+    Picked,
+    /// The engine gave them a Quick Play guest an earlier player left signed in.
+    Leftover,
+}
+
+/// What a player plays as: the user and its name, whether it was in front then, and who gave it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Assigned {
     pub user: u32,
     pub name: String,
     pub owner: bool,
+    pub by: By,
 }
 
 impl Assigned {
@@ -906,6 +935,7 @@ fn test_auto_user(console: &str, player: u8) -> Option<Assigned> {
         user: 0x100 + u32::from(player),
         name: format!("User{player}"),
         owner: false,
+        by: By::Host,
     })
 }
 
@@ -1580,10 +1610,10 @@ pub(crate) struct Guest {
     /// A socket of theirs has been attached at least once (a knock's guest that never connected
     /// has not: [`release_unconnected`]).
     ever_attached: bool,
-    /// A player with no pad yet: every player plays only in a PS5 user the host gave them
-    /// (`POST /api/join/assign`; picking on the TV is off for everyone), so until then no pad is
-    /// made and they wait (`wait_profile`); the pad is made, seated, once the host gives one
-    /// ([`seat_waiting`]).
+    /// A player with no pad yet because the host gave them a user that is not seated yet (`POST
+    /// /api/join/assign`; the helper's companion may be starting): they wait (`wait_profile`); the
+    /// pad is made, seated, once it can be ([`seat_waiting`]). Without a given user a player gets
+    /// a pad with nobody on it and picks on the TV (Quick Play, 13.1.12).
     awaits_seat: bool,
     /// The user they play as is signed out on the PS5 now (seen by `GET /api/join/profiles`):
     /// their input stops until it is signed in again, and their page says to wait.
@@ -1591,6 +1621,8 @@ pub(crate) struct Guest {
     /// The PS5 user the host gave them (`POST /api/join/assign`): theirs while they stay (also
     /// away within the return window), free again once they leave or move to watching.
     assigned: Option<Assigned>,
+    /// Quick Play (13.1.12): their place in the picking turns, wrong picks, take back.
+    qp: quickplay::QuickPick,
     left: Option<(Instant, &'static str)>,
     /// The guest picked a user on the TV (✕ after PS on "Who's using this controller?"), their
     /// pad was seated in a profile, or the host said they are in.
@@ -1836,6 +1868,7 @@ impl Guest {
                 self.playing = true;
                 // Nothing to pick: ✕ is theirs from the first state.
                 self.cross_guard = false;
+                self.qp.made(Instant::now());
             }
             // The pad they had: signed in (or not yet) as it was.
             link::OpenResult::Kept => {}
@@ -1848,6 +1881,13 @@ impl Guest {
                 self.playing = false;
                 self.ps_pressed = false;
                 self.asked_at = Some(Instant::now());
+                // Nobody on it: their place in the picking turns (kept through an undo).
+                self.qp.made(Instant::now());
+                self.qp.queued_at.get_or_insert(Instant::now());
+                if self.assigned.as_ref().is_some_and(|a| a.by != By::Host) {
+                    // A user they had (picked, or a free guest) could not be given again.
+                    self.assigned = None;
+                }
                 // A new pad: the console offers the user in front again, ✕ waits for a move.
                 self.cross_guard = true;
                 self.settle_until = None;
@@ -2041,6 +2081,11 @@ pub(crate) enum Effect {
     /// Start the host's stream again with no page attached: a friend took the host's user and
     /// nobody's page started it again ([`crate::rp_stream_api::restart_for_friends`]).
     RestartHost,
+    /// Make this guest's pad again (after a close already sent): seated in this user, or with
+    /// nobody on it so the TV's picker shows ([`quickplay::remake_pad`]).
+    Remake(u64, Option<SeatProfile>),
+    /// Drive the TV's picker for this guest (`PS5UPLOAD_QUICKPLAY_AUTO`, [`quickplay::run_script`]).
+    AutoPick(u64),
     /// Someone who played left: remembered in Recent players (join_history.rs).
     Played {
         name: String,
@@ -2086,6 +2131,9 @@ pub(crate) struct Party {
     pub(crate) room: crate::join_room::RoomRun,
     /// The engine's own restarts of the host's stream since the host last played.
     restarts: u8,
+    /// Quick Play's picking turns (13.1.12): one player picks on the TV at a time, the rest wait
+    /// with a quiet pad ([`quickplay`]); and when a player last picked the host's own user.
+    pub(crate) picks: quickplay::Turns,
     /// "It's me": the stream's controller is still free for the host's own device (no host page
     /// drives it), as the watch last saw it.
     owner_seat_kept: bool,
@@ -2133,6 +2181,7 @@ impl Party {
             front_at: None,
             room: crate::join_room::RoomRun::new(Instant::now()),
             restarts: 0,
+            picks: quickplay::Turns::default(),
             owner_seat_kept: false,
             claims: Vec::new(),
             viewers: ViewerGuard::default(),
@@ -2542,6 +2591,7 @@ impl Party {
             awaits_seat: false,
             user_gone: false,
             assigned: None,
+            qp: quickplay::QuickPick::default(),
             left: None,
             playing: false,
             ps_pressed: false,
@@ -2836,13 +2886,24 @@ impl Party {
             // No pad until the host gives them a user; their user signed out: nothing goes.
             return None;
         }
-        // While picking a user, PS answers "Who's using this controller?"; Create never helps.
-        // People from the public Rooms list always have PS & Create blocked once playing.
+        if g.qp.quiet() {
+            // Taken back, stopped after wrong picks, their turn ran out, or the engine drives
+            // the picker for them: nothing of theirs goes.
+            return None;
+        }
+        let now = Instant::now();
+        if g.needs_pick(now) && self.picks.holder(self, now) != Some(g.id) {
+            // Waiting their turn to pick: their pad stays quiet.
+            return None;
+        }
+        // While picking a user only what chooses goes (the d-pad, the left stick, ✕, ○) and PS
+        // once to bring the picker up (again after ○). Once they picked, People from the public
+        // Rooms list (and everyone when the host blocks them) have PS & Create taken.
         let block = self.settings.block_system_buttons || g.meta.stranger();
         let mut strip = match (block, g.playing) {
-            (false, _) => 0,
+            (_, false) => quickplay::PICK_STRIP | if g.qp.ps_pass { 0 } else { vpad::button::PS },
+            (false, true) => 0,
             (true, true) => vpad::button::SYSTEM,
-            (true, false) => vpad::button::CREATE,
         };
         // A ✕ with no move before it while the TV may be asking who they are: held back, so the
         // user the console offers first (the host's own) is never picked by a plain ✕.
@@ -2866,6 +2927,49 @@ impl Party {
     /// The helper does not say when the console signs a user in on the pad; this is the press
     /// that does it.
     fn saw_input(&mut self, id: u64, buttons: u32, now: Instant) -> Option<String> {
+        // Quick Play's picking rules first (PS once per picker, the turn, the engine's own
+        // picking), then the rest; a line from either is logged.
+        // Only a player waiting their turn to pick has PS held back for that.
+        let picking = self.picks.holder(self, now) == Some(id);
+        let my_turn = picking || !self.guests.iter().any(|g| g.id == id && g.needs_pick(now));
+        let new_cross = self
+            .guests
+            .iter()
+            .any(|g| g.id == id && buttons & vpad::button::CROSS != 0 && !g.cross_down);
+        let auto = quickplay::script_on(&self.console);
+        let console = self.console.clone();
+        let qp_line = self
+            .guests
+            .iter_mut()
+            .find(|g| g.id == id && g.active() && !g.viewer())
+            .filter(|g| !g.playing && g.player != STREAM_SEAT && !g.qp.quiet())
+            .and_then(|g| {
+                let new_ps = buttons & vpad::button::PS != 0 && !g.ps_down;
+                let player = g.player;
+                g.qp.saw_pick_input(buttons, new_ps, my_turn, auto, now)
+                    .map(|line| format!("join: Player {player} on {console} {line}"))
+            });
+        let rest = self.saw_input_rest(id, buttons, now);
+        // A ✕ that reached the picker on their turn: a pad still in the host's user a moment
+        // later is a pick of the host's profile ([`Party::check_host_picks`]).
+        if let Some(g) = self
+            .guests
+            .iter_mut()
+            .find(|g| g.id == id && g.active() && !g.viewer())
+        {
+            let through = new_cross
+                && !(g.cross_guard && !g.cross_open)
+                && g.trace.reaches_tv()
+                && !g.qp.quiet();
+            g.qp.saw_cross(buttons, through, picking, now);
+        }
+        match (qp_line, rest) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn saw_input_rest(&mut self, id: u64, buttons: u32, now: Instant) -> Option<String> {
         let block = self.settings.block_system_buttons;
         let g = self
             .guests
@@ -2989,7 +3093,22 @@ impl Party {
             })
             .max_by_key(|g| (g.picked_at, g.asked_at))?;
         g.took_host = true;
-        Some(g.player)
+        let player = g.player;
+        let id = g.id;
+        // A wrong pick (the host's own user), unless the pad's reading undid it already.
+        if !g.qp.wrong_lately(now, true) {
+            let n = g.qp.count_wrong(now, true);
+            crate::log_at!(
+                Info,
+                "together",
+                "join: Player {player} on {} took the host's user (Remote Play ended): wrong pick {n} of {WRONG_PICKS_MAX} in 10 min; their pad goes and is made again when the stream is back{}",
+                self.console,
+                if g.qp.stopped { ", but not again: too many, their controller stays off until the host gives it back" } else { "" }
+            );
+        }
+        self.picks.host_fix_at = Some(now);
+        self.picks.keep_turn(id);
+        Some(player)
     }
 
     /// The stream's controller goes back to the host's side, at once: the guest on it stops
@@ -3167,6 +3286,10 @@ impl Party {
         if self.invite.as_ref().is_some_and(|i| i.until <= now) {
             self.invite = None;
         }
+        // Quick Play: one player picks at a time; a turn that ran out passes on.
+        if self.host_gone.is_none() {
+            fx.extend(self.tick_turns(now));
+        }
         // The picture back on, a phone playing, or the host turned the seat off: it is theirs.
         // The host's own device on it ("It's me") keeps it until a host page drives it again.
         let owner_keeps =
@@ -3307,6 +3430,10 @@ impl Party {
             // The user they played as last time here (a friend, or the same device), for the
             // host's list to start from: never given without the host's confirm.
             v["last_user"] = last_user(&self.console, g);
+            // Quick Play (13.1.12): `pick` (picking, queued, playing, user, waiting_user,
+            // host_pick, taken_user, timed_out, stopped, taken_back, stream_seat), `queue_pos`,
+            // `host_picks`, `picked_user` {id, name|null: a Quick Play guest}, `leftover`.
+            quickplay::merge(&mut v, self.pick_json(g, now));
             v
         };
         // Players only: a host view from before viewers lists everyone here as "Player N".
@@ -3354,6 +3481,11 @@ impl Party {
             "invite": invite,
             "players_in": self.guests_in(),
             "guests": guests,
+            // Quick Play: `host_fix` ({user} after a player took the host's own user: at the PS5
+            // or in Remote Play, press PS and pick it), `users_full` (4 users signed in, no free
+            // guest for a player).
+            "host_fix": self.room_pick_json(now)["host_fix"],
+            "users_full": self.room_pick_json(now)["users_full"],
             "viewers": viewers,
             "viewers_in": self.viewers_in(),
             "viewers_max": self.viewers_max(),
@@ -3434,6 +3566,13 @@ impl Party {
             "host_user": if g.cross_guard { self.front_user.as_deref() } else { None },
             // The host's stream ended while they picked a user: most likely they picked the host's.
             "took_host": g.took_host,
+            // Quick Play (13.1.12): what they do now (`pick`), their place in line
+            // (`queue_pos`, 1 = next), a pick of the host's user just undone (`host_pick`), a
+            // Quick Play guest left free by an earlier player to choose (`free_guest`).
+            "pick": self.pick_json(g, Instant::now())["pick"],
+            "queue_pos": self.pick_json(g, Instant::now())["queue_pos"],
+            "host_pick": self.pick_json(g, Instant::now())["pick"] == "host_pick",
+            "free_guest": self.picks.free_guest_for(self, g),
             "queue": g.stats.queue.load(Ordering::Relaxed),
             "skipped": g.stats.skipped.load(Ordering::Relaxed),
             // The session's picture may not show on their app ("hevc", "main10").
@@ -3747,6 +3886,16 @@ fn apply(console: &str, fx: Vec<Effect>) {
             Effect::SeatPad(id, state) => crate::rp_stream_api::push_guest_pad(console, id, state),
             Effect::Seat(guest) => crate::rp_stream_api::guest_seat(console, guest),
             Effect::RestartHost => restart_host(console, Instant::now()),
+            Effect::Remake(id, seat) => {
+                if let Ok(h) = tokio::runtime::Handle::try_current() {
+                    h.spawn(quickplay::remake_pad(console.to_string(), id, seat));
+                }
+            }
+            Effect::AutoPick(id) => {
+                if let Ok(h) = tokio::runtime::Handle::try_current() {
+                    h.spawn(quickplay::run_script(console.to_string(), id));
+                }
+            }
             Effect::Role(id, viewer, talk, player) => {
                 crate::join_comms::set_role(console, id, viewer, talk, player)
             }
@@ -3916,30 +4065,8 @@ async fn move_off_seat(console: String, id: u64) -> bool {
             SeatStep::NoPad => break,
             SeatStep::Try(n, t) => (n, t),
         };
-        let Some(seat) = assigned_seat(&key, id, player) else {
-            // No user given to them yet: no pad (the TV never asks who they are); they wait on
-            // Player `player` for the host to give one.
-            let ok = with_party(&key, |p| {
-                p.guest_mut(id)
-                    .filter(|g| g.active() && g.seat_move == SeatMove::Running)
-                    .map(|g| {
-                        g.awaits_seat = true;
-                        g.slot_open = false;
-                        g.seat_move = SeatMove::No;
-                    })
-            })
-            .flatten()
-            .is_some();
-            if ok {
-                crate::log_at!(
-                    Info,
-                    "together",
-                    "join: the guest who had the stream's controller on {console} is Player {player} now, waiting for the host to give them a user"
-                );
-            }
-            return ok;
-        };
-        let seat = Some(seat);
+        // Their user if they have one, else nobody on the pad: they pick on the TV in turn.
+        let seat = assigned_seat(&key, id, player);
         let r = open_slot(&console, player, &token, seat.as_ref()).await;
         if r == link::OpenResult::Busy {
             tried.push(player);
@@ -4090,10 +4217,16 @@ fn on_link_event(console: &str, ev: link::Event) {
                 ))],
             }
         }
+        link::Event::Seen {
+            slot,
+            user,
+            made_for,
+            seen_ms,
+        } => p.seen_on_pad(slot, user, made_for, seen_ms, now),
         link::Event::Owner { slot, user } => {
             // The console says someone picked a user on this pad: they are playing (PS & Create
             // go to the block rule, ✕ needs no move first). Seen only for a user other than the
-            // one the pad was made for; the host-user pick keeps its own rule (blame_pick).
+            // one the pad was made for; a pick of a user in use was undone first (Seen).
             match p.guests.iter_mut().find(|g| g.active() && g.player == slot) {
                 Some(g) if !g.playing => {
                     g.playing = true;
@@ -4248,7 +4381,16 @@ fn keep_front_user(key: &str, console: &str, now: Instant) {
             .find(|u| u.foreground)
             .map(|u| u.name.clone())
             .filter(|n| !n.is_empty());
-        with_party(&k, |p| p.front_user = front);
+        let front_id = users.iter().find(|u| u.foreground).map(|u| u.id);
+        // Quick Play: the signed-in users tell a Quick Play guest from a profile, and a free one
+        // left by an earlier player; the one in front is the host's when the host chose none.
+        users_seen(&c, &users);
+        with_party(&k, |p| {
+            p.front_user = front;
+            if front_id.is_some() {
+                p.picks.front_id = front_id;
+            }
+        });
     });
 }
 
@@ -5551,12 +5693,13 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
     .flatten() else {
         return Some(Admit::Refused("expired"));
     };
-    // Every player plays only in the user the host gave them (picking on the TV is off): their
-    // pad is seated in it, or they have none and wait.
+    // Quick Play (13.1.12): their pad is seated in the user they have (the host's choice, or the
+    // one they picked), else it has nobody on it and they pick on the TV in turn. Taken back, or
+    // stopped after wrong picks: no pad (one they had goes) until the host gives it back.
     let want = assigned_seat(&key, id, player);
-    let assigned_only = player != STREAM_SEAT;
-    if assigned_only && want.is_none() && (!open || kept) {
-        // Nothing they may be seated in: no pad (one they had goes), and they wait for the host.
+    let assigned_only = player != STREAM_SEAT && quickplay::host_given(&key, id);
+    let no_pad = player != STREAM_SEAT && quickplay::no_pad(&key, id);
+    if no_pad && (!open || kept) {
         if kept {
             link::send(
                 &console,
@@ -5569,7 +5712,6 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
         with_party(&key, |p| {
             if let Some(g) = p.guest_mut(id).filter(|g| g.active()) {
                 g.slot_open = false;
-                g.awaits_seat = true;
             }
         });
         return Some(Admit::Resume(console, id));
@@ -6568,31 +6710,15 @@ async fn seat_guest(key: &str, console: &str, name: &str, meta: Meta, me: bool) 
             );
             return Admit::New(console, gid);
         }
-        // Every player plays only in a user the host gives them, never picks on the TV (it
-        // offers the host's own user first): with none given, no pad yet (they wait); one the
-        // helper could not seat them in goes again.
-        let seat = assigned_seat(key, gid, player);
-        if seat.is_none() {
-            let ok = with_party(key, |p| {
-                p.guest_mut(gid).filter(|g| g.active()).map(|g| {
-                    g.awaits_seat = true;
-                    g.joined_at = now;
-                })
-            })
-            .flatten()
-            .is_some();
-            if !ok {
-                return Admit::Refused("closed");
-            }
-            crate::log_at!(
-                Info,
-                "together",
-                "join: guest {gid} is Player {player} on {console}, waiting for the host to give them a user"
-            );
-            return Admit::New(console, gid);
-        }
+        // Quick Play (13.1.12): a player with a user (the host's choice, the one they had within
+        // the return window) is seated in it; else a Quick Play guest an earlier player left
+        // free; else their pad has nobody on it and they pick on the TV, in turn. Only a user
+        // the host gave them waits when it can't be seated.
+        let seat = assigned_seat(key, gid, player)
+            .or_else(|| quickplay::give_leftover(key, &console, gid, player));
+        let host_given = quickplay::host_given(key, gid);
         let mut r = open_slot(&console, player, &pad_token, seat.as_ref()).await;
-        if r.is_ok() && !matches!(r, link::OpenResult::Seated(_)) {
+        if host_given && r.is_ok() && !matches!(r, link::OpenResult::Seated(_)) {
             // Not seated (the console would ask them): the pad goes, and they wait.
             link::send(
                 &console,
@@ -6801,9 +6927,13 @@ fn stick_as_dpad(st: &PadState) -> u32 {
 fn forward_pad(key: &str, console: &str, id: u64, gen: u64, mut st: PadState) {
     let now = Instant::now();
     let mut said = None;
+    let mut auto = false;
     let mask = with_party(key, |p| {
         if p.is_current(id, gen) {
             said = p.saw_input(id, stick_as_dpad(&st), now);
+            auto = p
+                .guest_mut(id)
+                .is_some_and(|g| std::mem::take(&mut g.qp.script_due));
         }
         let m = p
             .is_current(id, gen)
@@ -6818,7 +6948,12 @@ fn forward_pad(key: &str, console: &str, id: u64, gen: u64, mut st: PadState) {
         m
     });
     if let Some(line) = said {
-        crate::log_at!(Info, "together", "{line}");
+        for l in line.lines() {
+            crate::log_at!(Info, "together", "{l}");
+        }
+    }
+    if auto {
+        apply(console, vec![Effect::AutoPick(id)]);
     }
     if let Some((slot, strip, token)) = mask.flatten() {
         st.buttons &= !strip;
@@ -7286,6 +7421,8 @@ async fn play<S: GuestSocket>(
     apply(&console, fx);
 }
 
+#[path = "join_quickplay.rs"]
+pub(crate) mod quickplay;
 #[path = "join_room_api.rs"]
 pub(crate) mod room_api;
 pub use room_api::{
@@ -7574,7 +7711,7 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
             })
             .collect();
         let row = |g: &Guest| {
-            serde_json::json!({
+            let mut v = serde_json::json!({
                 "id": g.id,
                 "role": g.role(),
                 "player": g.player,
@@ -7611,7 +7748,11 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                 "user_gone": g.user_gone,
                 "last_user": last_user(&p.console, g),
                 "stream_seat": g.on_seat(),
-            })
+            });
+            // Quick Play: what they do now in one word (`pick`), their place in the picking
+            // turns, wrong picks, the user they picked (as GET /api/join).
+            quickplay::merge(&mut v, p.pick_json(g, now));
+            v
         };
         let guests: Vec<_> = p
             .guests
@@ -7697,10 +7838,18 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
         // again), null before they were read.
         "ps5_users": users_view(&c),
     });
+    // Quick Play: the host's own controller may have lost its user (`host_fix`), and the PS5
+    // has 4 users signed in with no free guest (`users_full`), as GET /api/join.
+    if let Some(extra) = with_party(&host_key(&c), |p| p.room_pick_json(now)) {
+        quickplay::merge(&mut v, extra);
+    }
     crate::join_comms::extend_state(&c, &mut v);
-    if let Some(r) = v.get_mut("room").and_then(|r| r.as_object_mut()) {
-        // The chat log stays with the host's own views.
-        r.remove("chat_log");
+    if !secrets {
+        if let Some(r) = v.get_mut("room").and_then(|r| r.as_object_mut()) {
+            // The chat log stays with the host's own views: the paired app on the host's TV
+            // (13.1.12: its Chat reads it), never the event feed.
+            r.remove("chat_log");
+        }
     }
     v
 }
@@ -8540,6 +8689,13 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route("/api/join/room", post(room))
         .route("/api/join/unblock", post(unblock))
         .route("/api/join/assign", post(assign))
+        .route("/api/join/take_back", post(quickplay::take_back))
+        .route("/api/join/give_back", post(quickplay::give_back))
+        .route(
+            "/api/join/take_back_all",
+            post(quickplay::take_back_all_route),
+        )
+        .route("/api/join/retry_pick", post(quickplay::retry_pick))
         .route("/api/join/host_user", post(host_user_set))
         .route("/api/join/seat", post(seat))
         .route("/api/join/viewer", post(viewer_set))
@@ -8828,6 +8984,13 @@ pub(crate) mod link {
         Neutral { slot: u8, token: String },
         /// Remove the pad (its guest left, or an open its guest stopped waiting for).
         Close { slot: u8, token: String },
+        /// The user a pad is seated in from now on (a player picked one on the TV): a pad made
+        /// again (the helper restarted) is seated in it, with no picker. Nothing is made now.
+        Want {
+            slot: u8,
+            token: String,
+            bind: Option<Bind>,
+        },
     }
 
     /// What the link tells join.rs.
@@ -8844,6 +9007,15 @@ pub(crate) mod link {
         /// The helper read who sits in Player `slot`'s pad (13.0 helpers, `vpad.hb`): a user other
         /// than the one it was made for (a pick), once per change.
         Owner { slot: u8, user: Option<u32> },
+        /// The helper's reading of who sits in Player `slot`'s pad changed (`vpad.hb` `user`, 0:
+        /// nobody yet): every change, with the user the pad was made for and how old the
+        /// helper's reading was (ms). Play Rooms undo a pick of a user in use from it.
+        Seen {
+            slot: u8,
+            user: u32,
+            made_for: Option<u32>,
+            seen_ms: Option<i64>,
+        },
         /// What the console did with Player `slot`'s states so far: put on the pad (`taken`) or
         /// refused (`refused`, `err` the last refusal's errno when the helper said it). Told on
         /// the first state taken, on every refusal at most every [`IO_TELL_EVERY`], and that
@@ -8983,6 +9155,8 @@ pub(crate) mod link {
         out_last: Option<Output>,
         /// The last owner reading the helper gave (`vpad.hb` `has_user`), to tell a change.
         owner_seen: Option<bool>,
+        /// The last user the helper read on the pad (`vpad.hb` `user`), to tell a change.
+        user_seen: Option<u32>,
         out_due: Instant,
         out_fast_until: Instant,
         /// States the console took and refused (the last refusal's errno), and when they were
@@ -9015,6 +9189,7 @@ pub(crate) mod link {
                 last_input: now,
                 out_last: None,
                 owner_seen: None,
+                user_seen: None,
                 out_due: now,
                 out_fast_until: now,
                 taken: 0,
@@ -9157,6 +9332,12 @@ pub(crate) mod link {
                         self.remove(slot);
                     }
                 }
+                Cmd::Want { slot, token, bind } => {
+                    if let Some(s) = self.slots.get_mut(&slot).filter(|s| s.token == token) {
+                        s.want = bind;
+                        s.try_bind = bind.is_some();
+                    }
+                }
             }
         }
 
@@ -9239,8 +9420,10 @@ pub(crate) mod link {
                         // every open (and resume) starts the helper's seq for the slot again
                         s.seq = 0;
                         if reopened {
-                            // a new pad starts neutral
+                            // a new pad starts neutral, with nobody read on it yet
                             s.io.sent = PadState::NEUTRAL;
+                            s.user_seen = None;
+                            s.owner_seen = None;
                         }
                         if reopened || (had && o.resumed == Some(true)) {
                             // It gets the latest at once: a new pad starts neutral, and a
@@ -9411,6 +9594,17 @@ pub(crate) mod link {
                             }
                             // Who sits in the pad (a 13.0 helper): a pick of another user than
                             // the one it was made for is told once.
+                            // Every change of the user read on it (Play Rooms' undo of a pick of
+                            // a user in use), before the pick itself is told.
+                            if let Some(u) = a.user.filter(|u| Some(*u) != s.user_seen) {
+                                s.user_seen = Some(u);
+                                (self.events)(Event::Seen {
+                                    slot,
+                                    user: u,
+                                    made_for: a.made_for,
+                                    seen_ms: a.seen_ms,
+                                });
+                            }
                             if a.has_user.is_some() && a.has_user != s.owner_seen {
                                 s.owner_seen = a.has_user;
                                 if a.has_user == Some(true) {
@@ -10563,6 +10757,10 @@ mod tests {
         assert!(p.guests.is_empty());
     }
 
+    /// What a player picking a user on the TV has taken before PS brought the picker up: all
+    /// but the d-pad, ✕ (held back until a move) and ○.
+    const PICKING: u32 = quickplay::PICK_STRIP | vpad::button::PS | vpad::button::CROSS;
+
     #[test]
     fn ps_works_once_to_pick_a_user_then_ps_and_create_are_off() {
         let mut p = party();
@@ -10576,14 +10774,18 @@ mod tests {
         let ps = vpad::button::PS;
         let cross = vpad::button::CROSS;
         let right = vpad::button::RIGHT;
-        let x_held = vpad::button::CREATE | vpad::button::CROSS;
+        let x_held = PICKING;
         // Picking: PS answers "Who's using"; Create is off, and ✕ waits for a move.
         assert_eq!(p.strip_mask(id), Some((2, x_held)));
         // Time alone never ends the picking (#720: a guest who closed the picker was locked out)
         p.tick(t + Duration::from_secs(600), Some(1));
         let t = t + Duration::from_secs(600);
         assert!(p.saw_input(id, ps, t).unwrap().contains("pressed PS"));
-        assert_eq!(p.strip_mask(id), Some((2, x_held)), "PS passes");
+        assert_eq!(
+            p.strip_mask(id),
+            Some((2, x_held & !vpad::button::PS)),
+            "PS passes"
+        );
         assert_eq!(p.saw_input(id, 0, t), None);
         assert_eq!(p.saw_input(id, right, t), None);
         assert_eq!(p.saw_input(id, 0, t), None);
@@ -10914,7 +11116,7 @@ mod tests {
         p.guest_mut(id)
             .unwrap()
             .pad_made(&OpenResult::Kept, Some(None));
-        let x_held = vpad::button::CREATE | vpad::button::CROSS;
+        let x_held = PICKING;
         assert_eq!(p.strip_mask(id), Some((2, x_held)));
         assert!(p
             .saw_input(id, vpad::button::PS, t)
@@ -10955,10 +11157,7 @@ mod tests {
             .saw_input(id, ps | cross, t)
             .unwrap()
             .contains("held back"));
-        assert_eq!(
-            p.strip_mask(id),
-            Some((2, vpad::button::CREATE | vpad::button::CROSS))
-        );
+        assert_eq!(p.strip_mask(id), Some((2, PICKING & !vpad::button::PS)));
         assert_eq!(p.saw_input(id, ps | vpad::button::LEFT, t), None);
         assert!(
             p.saw_input(id, ps | cross, t).unwrap().contains("picked"),
@@ -12888,10 +13087,7 @@ mod tests {
         // a reopen not seated again: the TV asks, PS goes through while they pick (✕ waits
         // for a move)
         p.reopened(2, &OpenResult::Unseated(unseated::FAILED));
-        assert_eq!(
-            p.strip_mask(id),
-            Some((2, vpad::button::CREATE | vpad::button::CROSS))
-        );
+        assert_eq!(p.strip_mask(id), Some((2, PICKING)));
         let s = p.guest_status(id).unwrap();
         assert_eq!(s["status"]["seat_note"], "failed");
         assert!(s["status"]["plays_as"].is_null());
@@ -12900,10 +13096,7 @@ mod tests {
         assert_eq!(p.strip_mask(id), Some((2, vpad::button::SYSTEM)));
         // no choice at all: as before
         p.reopened(2, &OpenResult::Ok);
-        assert_eq!(
-            p.strip_mask(id),
-            Some((2, vpad::button::CREATE | vpad::button::CROSS))
-        );
+        assert_eq!(p.strip_mask(id), Some((2, PICKING)));
         assert!(p.guest_status(id).unwrap()["status"]["seat_note"].is_null());
     }
 
@@ -12917,6 +13110,7 @@ mod tests {
             user: 0x2000,
             name: "User1".into(),
             owner: false,
+            by: By::Host,
         });
         // Bea can't have Ann's; Ann's own doesn't count against her
         assert_eq!(p.taken_users(b), vec![0x2000]);
@@ -14073,7 +14267,7 @@ mod tests {
         assert_eq!(got, (3, true, SeatMove::No, true));
         assert!(f.log().contains(&"open3".to_string()), "{:?}", f.log());
 
-        // No user given: no pad tried, they wait on a free number.
+        // No user given (Quick Play, 13.1.12): a pad with nobody on it, they pick on the TV.
         let (c, _rc) = with_party(&key, |p| {
             let (c, rc) = seated(p, t);
             p.give_back_seat("test");
@@ -14084,11 +14278,11 @@ mod tests {
         assert!(move_off_seat(console.into(), c).await);
         let got = with_party(&key, |p| {
             let g = p.guest_mut(c).unwrap();
-            (g.awaits_seat, g.slot_open)
+            (g.awaits_seat, g.slot_open, g.plays_as.is_some())
         })
         .unwrap();
-        assert_eq!(got, (true, false));
-        assert_eq!(f.log().len(), opens, "{:?}", f.log());
+        assert_eq!(got, (false, true, false));
+        assert!(f.log().len() > opens, "{:?}", f.log());
         with_party(&key, |p| p.leave(c, "left", t));
 
         // No pad free (two guests at most, 2 busy, 3 is theirs): let go, and told why.
@@ -14168,8 +14362,8 @@ mod tests {
             .remove(&key);
     }
 
-    /// Every player plays only in a user the host gives them (picking on the TV is off): with none
-    /// given they have no pad and wait; the host's own user and one another player has are
+    /// Quick Play (13.1.12): a player picks on the TV by default; giving them a user stays
+    /// optional (also while they pick): the host's own user and one another player has are
     /// refused; the given one is theirs on a resume, and free once they are gone.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn every_player_waits_for_the_user_the_host_gives_them() {
@@ -14206,12 +14400,17 @@ mod tests {
         allow_next(console, true).await;
         let j = next(&mut sam).await;
         assert_eq!((&j["stage"], &j["player"]), (&"joined".into(), &2.into()));
-        assert!(f.binds.lock().unwrap().is_empty(), "no pad yet");
+        // Quick Play (13.1.12): a pad with nobody on it at once, the TV's picker is theirs.
+        assert!(
+            f.binds.lock().unwrap().iter().all(Option::is_none),
+            "no user asked for"
+        );
         let s = host_state(console).await;
         let g = s["guests"][0].clone();
         assert_eq!(
-            (&g["wait_profile"], &g["wait_why"]),
-            (&true.into(), &"none".into())
+            (&g["wait_profile"], &g["pick"]),
+            (&false.into(), &"picking".into()),
+            "{g}"
         );
         let sam_id = g["id"].as_u64().unwrap();
 
@@ -14230,15 +14429,20 @@ mod tests {
             room_api::assign_sel(console, sel(sam_id), 0x2000).await,
             Ok((2, true))
         );
-        assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+        assert_eq!(
+            f.binds
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|b| b.is_some())
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![bind(0x2000, false)]
+        );
         let s = host_state(console).await;
         assert_eq!(s["guests"][0]["plays_as"]["name"], "user8192");
         assert_eq!(s["guest_profiles"][0]["user"], 0x2000);
-        // Seated already: changing it means moving them to watching first.
-        assert_eq!(
-            room_api::assign_sel(console, sel(sam_id), 0x3000).await,
-            Err("not_waiting")
-        );
+        assert_eq!(s["guests"][0]["pick"], "user");
 
         // Ann: User1 is Sam's.
         let mut ann = guest(
@@ -14353,12 +14557,13 @@ mod tests {
         allow_next(console, true).await;
         assert_eq!(next(&mut sam).await["player"], 2);
 
-        // The app's status: Sam waits for a user, none given; the users are read when asked.
+        // The app's status: Sam picks on the TV (Quick Play), none given; the users are read
+        // when asked.
         let v = app_view(console, true);
         let g = &v["guests"][0];
         assert_eq!(
-            (&g["wait_profile"], &g["wait_why"], &g["user"]),
-            (&true.into(), &"none".into(), &serde_json::Value::Null),
+            (&g["wait_profile"], &g["pick"], &g["user"]),
+            (&false.into(), &"picking".into(), &serde_json::Value::Null),
             "{v}"
         );
         let act = |k: &'static str, b: serde_json::Value| async move {
@@ -14419,16 +14624,24 @@ mod tests {
             act("assign", serde_json::json!({"id": sam_id, "user": 0x2000})).await,
             Ok(serde_json::json!({"player": 2, "seated": true}))
         );
-        assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+        assert_eq!(
+            f.binds
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|b| b.is_some())
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![bind(0x2000, false)]
+        );
         let g = app_view(console, true)["guests"][0].clone();
         assert_eq!(
             g["user"],
             serde_json::json!({"id": 0x2000, "name": "user8192"})
         );
-        assert_eq!(g["wait_profile"], false);
         assert_eq!(
-            act("assign", serde_json::json!({"player": 2, "user": 0x3000})).await,
-            Err("not_waiting".to_string())
+            (&g["wait_profile"], &g["pick"]),
+            (&false.into(), &"user".into())
         );
 
         // Bea signs out on the PS5: the next read says so on Sam's row.

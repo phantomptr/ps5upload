@@ -127,7 +127,7 @@ async fn lobby(t: &T, n: u32, xff: &str) -> (Ws, String, String) {
     assert_eq!(m["lobby"], true);
     assert_eq!(
         m["caps"],
-        json!(["ads", "cid", "knock", "preview", "status", "sum"])
+        json!(["ads", "cid", "knock", "preview", "status", "sum", "v16"])
     );
     let nonce = m["ad_pow"]["n"].as_str().unwrap().to_string();
     assert_eq!(m["ad_pow"]["bits"], 8);

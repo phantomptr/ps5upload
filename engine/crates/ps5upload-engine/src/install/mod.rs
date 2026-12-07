@@ -4031,7 +4031,7 @@ mod tests {
     #[test]
     fn a_link_in_stream_mode_goes_through_this_engine() {
         let mut req: InstallRequest = serde_json::from_str(
-            r#"{"addr":"192.168.86.99","source":{"url":"https://example.invalid/releases/download/v13.0.21/PS5Upload-Play-FAKE99261-13.0.21.pkg"},"mode":"stream","display_name":"PS5Upload Play 13.0.21"}"#,
+            r#"{"addr":"192.168.86.99","source":{"url":"https://example.invalid/releases/download/v13.0.21/PS5Upload-Play-PS5-FAKE99261-13.0.21.pkg"},"mode":"stream","display_name":"PS5Upload Play 13.0.21"}"#,
         )
         .expect("parse");
         assert!(!req.options.proxy_link);

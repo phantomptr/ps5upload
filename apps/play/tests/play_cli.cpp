@@ -451,6 +451,10 @@ int companion(int argc, char **argv)
     // Choose a user (13.1.11): the users read, then the host's own (refused), then the list's own
     const bool assign_first = has(argc, argv, "--assign-first");
     int assign_step = 0;
+    // Quick Play (13.1.12): each player's pick said; then take back the chooser's controller, give
+    // the stopped one's back, a new turn for one that ran out, and every controller back at once
+    const bool quick_play = has(argc, argv, "--quick-play");
+    int qp_step = 0;
     char host_stage[48] = {};
     bool sent_ready = false;
     bool sent_room = false;
@@ -565,6 +569,30 @@ int companion(int argc, char **argv)
                 c.its_me(d.asks[0].id);
             if (ready && !sent_ready && d.n_guests > 0)
                 sent_ready = c.ready_check();
+            for (int i = 0; quick_play && i < d.n_guests; ++i)
+                std::printf("pick player=%d id=%lld pick=%s queue=%d quick=%d user=%s host_picks=%d\n", d.guests[i].player,
+                            d.guests[i].id, d.guests[i].pick[0] ? d.guests[i].pick : "-", d.guests[i].queue_pos,
+                            d.guests[i].picked_quick, d.guests[i].picked_name[0] ? d.guests[i].picked_name : "-",
+                            d.guests[i].host_picks);
+            if (quick_play && d.host_fix)
+                std::printf("host_fix user=%s\n", d.host_fix_user[0] ? d.host_fix_user : "-");
+            static std::uint32_t qp_rev = 0;
+            if (quick_play && d.n_guests && qp_step < 4 && d.rev != qp_rev)
+            {
+                qp_rev = d.rev;
+                // one intent per status: the answer and the new picks come back before the next
+                const long long take = d.guests[0].id;
+                long long other = 0;
+                for (int i = 0; i < d.n_guests; ++i)
+                    if (!std::strcmp(d.guests[i].pick, "stopped") || !std::strcmp(d.guests[i].pick, "timed_out"))
+                        other = d.guests[i].id;
+                const bool sent = qp_step == 0   ? c.take_back(take)
+                                  : qp_step == 1 ? c.give_back(other)
+                                  : qp_step == 2 ? c.retry_pick(other)
+                                                 : c.take_back_all();
+                if (sent)
+                    ++qp_step;
+            }
             for (int i = 0; assign_first && i < d.n_guests; ++i)
             {
                 const auto &g = d.guests[i];

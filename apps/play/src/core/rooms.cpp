@@ -77,15 +77,15 @@ int cmp_ci(const char *a, const char *b) noexcept
     return *a ? 1 : *b ? -1 : 0;
 }
 
-// `viewers: [in, max]` (13.0.8): two whole numbers, max 1-8, in within it; anything else (none
-// sent, an older engine or hub) is nobody may watch.
+// `viewers: [in, max]` (13.0.8): two whole numbers, max 1-16 (13.1.12), in within it; anything
+// else (none sent, an older engine or hub) is nobody may watch.
 void read_viewers(const json::Doc &d, int v, int &in, int &max) noexcept
 {
     in = max = 0;
     if (d.type(v) != json::Type::array || d.count(v) != 2)
         return;
     const int i = num_or(d, d.item(v, 0), -1), m = num_or(d, d.item(v, 1), -1);
-    if (m < 1 || m > 8 || i < 0)
+    if (m < 1 || m > 16 || i < 0)
         return;
     in = i > m ? m : i;
     max = m;
@@ -828,7 +828,7 @@ bool parse_room_push(const char *text, std::size_t len, RoomState &st) noexcept
         if (const int vs = d.get(r, "viewers"); d.type(vs) == json::Type::array)
         {
             st.n_viewers = 0;
-            for (std::uint32_t i = 0; i < d.count(vs) && st.n_viewers < 4; ++i)
+            for (std::uint32_t i = 0; i < d.count(vs) && st.n_viewers < 16; ++i)
             {
                 const int x = d.item(vs, i);
                 if (d.type(x) != json::Type::object)

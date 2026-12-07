@@ -85,7 +85,7 @@ export interface RoomInfo {
   /** Let people check their connection before asking (internet-direct preview, off by default). */
   checkBefore: boolean;
   ready: ReadyCheck | null;
-  /** How many may watch (0–4, 0: nobody); null: an engine from before viewers (13.0.8), where
+  /** How many may watch (0–16, 0: nobody); null: an engine from before viewers (13.0.8), where
    *  nobody can watch whatever it says. */
   viewersMax: number | null;
   lang: string | null;
@@ -199,7 +199,7 @@ function readLink(v: unknown): RoomInfo["hostLink"] {
 }
 
 /** The most viewers a room takes (engine join_room.rs; a new room starts with 2). */
-export const VIEWERS_MOST = 4;
+export const VIEWERS_MOST = 16;
 
 /** The engine's `viewers_max`; null when it says none (an engine from before viewers: its older
  *  `watchers` let nobody in, so it is not read). */
@@ -421,7 +421,7 @@ export interface SavedRoom {
   chat: ChatMode | null;
   voice: VoiceMode | null;
   startMuted: boolean | null;
-  /** How many may watch the next room (0–4); null: an engine from before viewers. */
+  /** How many may watch the next room (0–16); null: an engine from before viewers. */
   viewersMax: number | null;
   lang: string | null;
   /** A region, null (hidden), or undefined (the engine picks from the time zone). */

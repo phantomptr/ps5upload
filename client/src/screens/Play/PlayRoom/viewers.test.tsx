@@ -74,7 +74,8 @@ describe("viewers: the host's state", () => {
     expect(s.roomSaved?.viewersMax).toBeNull();
     expect(s.guests[0].canWatch).toBe(false);
     expect(html(<ViewersGroup state={s} actions={actions} />)).toBe("");
-    expect(readRoom({ viewers_max: 9 }).viewersMax).toBe(4);
+    expect(readRoom({ viewers_max: 9 }).viewersMax).toBe(9);
+    expect(readRoom({ viewers_max: 40 }).viewersMax).toBe(16);
     expect(readSavedRoom({ viewers_max: 0 })?.viewersMax).toBe(0);
   });
 
@@ -291,9 +292,17 @@ describe("viewers: what the host is offered", () => {
     expect(html(<ViewersGroup state={off} actions={actions} />)).toContain("Viewers (2 of 0)");
   });
 
-  it("the setting: Off and 1 to 4, with what a viewer costs", () => {
-    const out = html(<ViewersChoice value={2} onPick={() => {}} testId="room-viewers" />);
-    for (const n of [0, 1, 2, 3, 4]) expect(out).toContain(`data-testid="room-viewers-${n}"`);
+  it("the setting: Off and 1 to 16, with what a viewer costs", () => {
+    const out = html(<ViewersChoice value={2} onPick={() => {}} testId="room-viewers" streamKbps={10000} />);
+    for (const n of [0, 1, 2, 3, 4, 8, 16]) expect(out).toContain(`data-testid="room-viewers-${n}"`);
+    expect(out).not.toContain('data-testid="room-viewers-17"');
+    expect(out).toContain("Each viewer uses about 10 Mbps of your upload (20 Mbps for 2).");
+    expect(out).not.toContain("room-viewers-golive");
+    // Above a few: Go live for a bigger audience. Auto counts its top rate (15 Mbps).
+    const many = html(<ViewersChoice value={6} onPick={() => {}} testId="room-viewers" />);
+    expect(many).toContain("Each viewer uses about 15 Mbps of your upload (90 Mbps for 6).");
+    expect(many).toContain("For a bigger audience, use Go live.");
+    expect(html(<ViewersChoice value={0} onPick={() => {}} testId="room-viewers" />)).not.toContain("room-viewers-upload");
     expect(out).toMatch(/aria-checked="true"[^>]*data-testid="room-viewers-2"/);
     expect(out).toContain("another copy of the picture");
     // Create a Play Room: there with an engine that knows viewers, not with one before.

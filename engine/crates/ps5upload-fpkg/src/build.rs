@@ -49,7 +49,10 @@ pub struct BuildRequest {
     /// console compares against its own firmware at install time. `PS5UPLOAD_FPKG_FW` (a BCD hex
     /// word) overrides the source's value; absent, the source's own value is carried through.
     pub firmware: Option<String>,
-    /// PlayGo chunks (1 through 255). `PS5UPLOAD_FPKG_CHUNKS` overrides the default.
+    /// The fewest PlayGo chunks (1 through 255), or [`crate::playgo::AUTO_CHUNKS`] (the default)
+    /// for a game's [`crate::playgo::GAME_MIN_CHUNKS`]; the game's own chunk table and Unreal
+    /// pak chunks can raise it (see [`crate::playgo::chunks_for_request`]).
+    /// `PS5UPLOAD_FPKG_CHUNKS` names the default (`1` keeps the single-chunk shape).
     pub playgo_chunks: u16,
     /// Lay the inner image out as Sony's packages are, block by block, Kraken-compressed (see
     /// [`crate::kraken_image`]). On by default: retail games have played from it on a FW 5.10
@@ -178,7 +181,7 @@ fn chunks_from_env() -> u16 {
     std::env::var("PS5UPLOAD_FPKG_CHUNKS")
         .ok()
         .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(crate::playgo::DEFAULT_CHUNKS)
+        .unwrap_or(crate::playgo::AUTO_CHUNKS)
 }
 
 fn firmware_from_env() -> Option<String> {
@@ -644,16 +647,37 @@ fn build_mode(
         request.language.as_deref(),
         &game_languages,
     ));
-    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`).
-    let playgo_chunks = crate::playgo::chunks_for_game(
+    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`), and
+    // a game declares at least `playgo::GAME_MIN_CHUNKS` (#1122).
+    let playgo_chunks = crate::playgo::chunks_for_request(
         request.playgo_chunks,
         &own_chunks,
         files.iter().map(|f| f.path.as_str()),
     );
-    if playgo_chunks != request.playgo_chunks {
+    // A 1 MiB placeholder of zeros per chunk past 0 (see `playgo::placeholders`): the console
+    // treats a chunk with no data as not installed. Their bytes are generated, never read from
+    // the source; a source's own files of those names (an earlier build's) give way to them.
+    let mut placeholder_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if playgo_chunks > 1 {
+        let (declared, _) =
+            cnt_write::declared_languages(request.language.as_deref(), &game_languages);
+        let before = files.len();
+        files.retain(|f| !crate::playgo::is_placeholder(&f.path));
+        if files.len() != before {
+            progress(&format!(
+                "replacing {} PlayGo placeholder file(s) of an earlier build",
+                before - files.len()
+            ));
+        }
+        for path in crate::playgo::placeholders(playgo_chunks, &declared) {
+            files.push(SourceFile {
+                path: path.clone(),
+                size: crate::playgo::PLACEHOLDER_LEN,
+            });
+            placeholder_paths.insert(path);
+        }
         progress(&format!(
-            "PlayGo: {playgo_chunks} chunks, as many as the game's own chunk table or Unreal \
-             pak chunks need"
+            "PlayGo: {playgo_chunks} chunks, each past the first holding a 1 MiB placeholder"
         ));
     }
     // What the container now carries, the image leaves out (see `CONTAINER_ONLY`).
@@ -810,6 +834,10 @@ fn build_mode(
                     let at = (offset as usize).min(param_json.len());
                     return Ok(param_json[at..(at + len).min(param_json.len())].to_vec());
                 }
+                if placeholder_paths.contains(path) {
+                    let left = crate::playgo::PLACEHOLDER_LEN.saturating_sub(offset);
+                    return Ok(vec![0u8; (len as u64).min(left) as usize]);
+                }
                 if let Some(bytes) = generated.get(path) {
                     let at = (offset as usize).min(bytes.len());
                     return Ok(bytes[at..(at + len).min(bytes.len())].to_vec());
@@ -886,6 +914,7 @@ fn build_mode(
                     Some(0) => Ok(Vec::new()),
                     Some(_) if path == "sce_sys/param.json" => Ok(param_json.clone()),
                     Some(_) if generated.contains_key(path) => Ok(generated[path].clone()),
+                    Some(&size) if placeholder_paths.contains(path) => Ok(vec![0u8; size as usize]),
                     Some(&size) => match repairs.get(path) {
                         Some((repair, original)) => {
                             let mut read = |o: u64, l: usize| tree.read_range(path, o, l);

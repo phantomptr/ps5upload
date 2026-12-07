@@ -8,6 +8,7 @@ import { useTr } from "../../../state/lang";
 import { useRosterStore } from "../../../state/roster";
 import { joinApi, type ProfilesState } from "../playTogetherState";
 import { streamUserOf } from "../streamUser";
+import { AdvancedFold } from "./roomControls";
 import { consoleUsers, readyChecks, type ConsoleUserFacts, type ReadyChecks, type StreamUserFacts } from "./roomSetup";
 
 type Tr = ReturnType<typeof useTr>;
@@ -126,24 +127,7 @@ export function AddUserSteps({ you }: { you: string }) {
         trNodes(tr, "room_add_4", {}, w, "Select {add} and follow the PS5's steps. A user without a PlayStation account is fine."),
         trNodes(tr, "room_add_5", { you }, w, `When it's made, switch back to yourself: {ps} › {pic} › {switch} › ${you}.`),
       ]}
-      after={tr("room_add_after", undefined, "Repeat for each user you need. This line turns green by itself.")}
-    />
-  );
-}
-
-/** How to sign the extra users in again after a PS5 restart. */
-export function SignInSteps({ you }: { you: string }) {
-  const tr = useTr();
-  const w = ps5Words(tr);
-  return (
-    <Steps
-      testId="room-setup-signin-howto"
-      items={[
-        trNodes(tr, "room_add_1", {}, w, "Press the {ps}."),
-        trNodes(tr, "room_signin_2", {}, w, "Select {pic} › {switch} › the signed-out user."),
-        trNodes(tr, "room_signin_3", { you }, w, `Switch back to ${you} the same way.`),
-      ]}
-      after={tr("room_signin_after", undefined, "Repeat for each signed-out user. This line turns green by itself.")}
+      after={tr("room_add_after_each", undefined, "Repeat for each friend. On their card, Give a PS5 user gives it to them.")}
     />
   );
 }
@@ -192,37 +176,21 @@ export function frontText(tr: Tr, f: ReadyChecks["front"]): string {
   }
 }
 
-/** The words of the signed-in line. */
-export function signedText(tr: Tr, c: ReadyChecks): string {
-  if (c.signedOk) return tr("room_need_signed_ok", { have: c.signedIn, need: c.need }, `Signed in: ${c.signedIn} of ${c.need}.`);
-  if (c.signedOut.length === 1)
-    return tr("room_need_signed_one", { name: c.signedOut[0] }, `${c.signedOut[0]} is signed out. Sign it in at the PS5:`);
-  if (c.signedOut.length > 1) {
-    const names = c.signedOut.join(", ");
-    return tr("room_need_signed_many", { names }, `Signed out: ${names}. Sign them in at the PS5:`);
-  }
-  return tr("room_need_signed_add", { have: c.signedIn, need: c.need }, `Signed in: ${c.signedIn} of ${c.need}. Add users first (above).`);
-}
-
 /**
- * "What you need" for a room of `size`: you + size-1 more users on the PS5, all signed in, you in
- * front, Remote Play set up. Each line ticks by itself (read every 3 s); one not done says what is
- * wrong and the one thing to do, with the steps at the PS5. Then "You are Player 1": the host
- * chooses and confirms their own user (preselected: the Remote Play account's), which is never
- * given to a player. Who plays as which user is chosen on each player's card as they join.
+ * "What you need": Remote Play set up, you in front. Each line ticks by itself (read every 3 s);
+ * one not done says what is wrong and the one thing to do. Players need nothing set up: they pick
+ * Quick Play on the PS5. One optional tip (Advanced): a user per friend keeps their saves. Then
+ * "You are Player 1": the host confirms their own user (preselected: the Remote Play account's),
+ * so PS5Upload knows it when a player picks it. Nothing here blocks opening.
  *
- * `streaming`: Remote Play runs on this PS5 (the room is open), so no user can be added or signed
- * in now and the host's user can't change; a signed-out user is said in one line.
+ * `streaming`: Remote Play runs on this PS5 (the room is open): only the host's user is shown.
  */
 export function RoomReadyChecklist({
   host,
-  size,
   ready,
   streaming = false,
 }: {
   host: string;
-  /** The room's size, 2-4. */
-  size: number;
   ready: Readiness;
   streaming?: boolean;
 }) {
@@ -238,13 +206,11 @@ export function RoomReadyChecklist({
   }
   if (!join) return <p className="text-xs text-[var(--color-muted)]">…</p>;
   const users = consoleUsers(join, info, ready.stream);
-  const c = readyChecks(size, users, !!ready.paired);
+  const c = readyChecks(users, !!ready.paired);
   const me = users.find((u) => u.host) ?? null;
   const you = me?.name || tr("room_setup_you", undefined, "You");
 
   if (streaming) {
-    // The room is open: only what can go wrong now, in one line.
-    const out = !c.signedOk;
     return (
       <div className="space-y-2" data-testid="room-setup-checklist">
         {join.hostUser ? (
@@ -255,15 +221,6 @@ export function RoomReadyChecklist({
           // Not chosen before opening: chosen once now (it can't change after).
           <HostUserPick host={host} users={users} me={me} confirmedId={null} reload={ready.reload} />
         )}
-        <p className={`text-xs ${out ? "text-[var(--color-warn)]" : "text-[var(--color-muted)]"}`} data-testid="room-setup-streaming">
-          {out
-            ? tr(
-                "room_setup_live_signed_out",
-                undefined,
-                "Some players' users are signed out, as after a PS5 restart. Stop Remote Play, sign them in at the PS5 (PS button › Switch user), switch back to yourself, then start again.",
-              )
-            : tr("room_setup_streaming_note", undefined, "To add or sign in users, stop Remote Play first. The PS5 doesn't allow it during Remote Play.")}
-        </p>
       </div>
     );
   }
@@ -286,9 +243,9 @@ export function RoomReadyChecklist({
         </div>
         <p className="text-xs text-[var(--color-muted)]">
           {tr(
-            "room_need_intro",
-            { size, n: c.need },
-            `For a ${size}-player room: you + ${c.need} more users on the PS5, all signed in. Viewers need nothing.`,
+            "room_need_intro_quick",
+            undefined,
+            "Friends pick Quick Play on your PS5 when they join. You don't need to make users for them.",
           )}
         </p>
         <ul className="space-y-2.5">
@@ -307,25 +264,11 @@ export function RoomReadyChecklist({
               </Button>
             </div>
           </NeedLine>
-          <NeedLine
-            ok={c.usersOk}
-            testId="room-setup-check-users"
-            text={
-              c.usersOk
-                ? tr("room_need_users_ok", { have: c.users, need: c.need }, `More users on the PS5: ${c.users} of ${c.need}.`)
-                : tr("room_need_users_todo", { n: c.need - c.users }, `Users still to add: ${c.need - c.users}. Add them at the PS5, once:`)
-            }
-          >
-            <AddUserSteps you={you} />
-          </NeedLine>
-          <NeedLine ok={c.signedOk} testId="room-setup-check-signed" text={signedText(tr, c)}>
-            {c.signedOut.length > 0 && <SignInSteps you={you} />}
-          </NeedLine>
           <NeedLine ok={c.front.kind === "ok"} testId="room-setup-check-front" text={frontText(tr, c.front)}>
             {c.front.kind === "switch" && <SwitchBackSteps you={c.front.name} />}
           </NeedLine>
         </ul>
-        {(!c.usersOk || !c.signedOk || c.front.kind !== "ok") && (
+        {c.front.kind !== "ok" && (
           <p className="text-xs text-[var(--color-muted)]" data-testid="room-setup-why">
             {tr(
               "room_need_why",
@@ -334,6 +277,12 @@ export function RoomReadyChecklist({
             )}
           </p>
         )}
+        <p className="text-xs text-[var(--color-muted)]" data-testid="room-setup-users-tip">
+          {tr("room_users_tip", undefined, "Optional: make a user per friend if you want their saves kept.")}
+        </p>
+        <AdvancedFold testId="room-setup-users-howto">
+          <AddUserSteps you={you} />
+        </AdvancedFold>
       </section>
       <HostUserPick host={host} users={users} me={me} confirmedId={join.hostUser?.id ?? null} reload={ready.reload} />
     </div>
@@ -423,13 +372,13 @@ function HostUserPick({
 
 /** The same checklist in Room settings while the room is open (Remote Play runs: nothing can be
  *  added or signed in now). Reads the PS5 only while it shows. */
-export function RoomReadyLive({ host, size }: { host: string; size: number }) {
+export function RoomReadyLive({ host }: { host: string }) {
   const tr = useTr();
   const ready = useRoomReadiness(host, true);
   return (
     <div className="space-y-2" data-testid="room-settings-ready">
       <p className="text-sm font-medium">{tr("room_setup_stage_ready", undefined, "Get your PS5 ready")}</p>
-      <RoomReadyChecklist host={host} size={size} ready={ready} streaming />
+      <RoomReadyChecklist host={host} ready={ready} streaming />
     </div>
   );
 }

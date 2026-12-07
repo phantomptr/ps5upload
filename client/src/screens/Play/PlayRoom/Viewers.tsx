@@ -7,6 +7,7 @@ import { clock } from "../../../lib/clockText";
 import { VIEWERS_MOST } from "../../../lib/room/room";
 import { markViewersNoteSeen, viewersNoteSeen } from "../../../lib/room/viewersNote";
 import { useTr } from "../../../state/lang";
+import { AUTO_MAX_KBPS, useRemotePlayStore } from "../../../state/remotePlay";
 import { pushNotification } from "../../../state/notifications";
 import { asksSeatNow, freeSeats, friendsIn, viewersIn, type JoinHostState, type JoinViewer } from "../playTogetherState";
 import { ChoiceRow } from "./roomControls";
@@ -14,9 +15,34 @@ import type { RoomActions } from "./useRoomActions";
 
 type Tr = ReturnType<typeof useTr>;
 
-/** "Viewers: Off 1 2 3 4" with what a viewer is and what each one costs. */
-export function ViewersChoice({ value, onPick, testId }: { value: number; onPick: (n: number) => void; testId: string }) {
+/** Up to this many viewers the picture copies usually fit a home connection; above it, a tip
+ *  points to Go live (no measure of this computer's internet upload is kept). */
+export const VIEWERS_EASY = 4;
+
+/** About how much of the host's upload each viewer takes (Mbit/s, one decimal), from the stream's
+ *  rate (kbit/s; 0: Auto, which goes up to AUTO_MAX_KBPS). */
+export function viewerMbps(kbps: number): number {
+  return Math.round((kbps > 0 ? kbps : AUTO_MAX_KBPS) / 100) / 10;
+}
+
+/** "Viewers: Off 1 … 16" with what a viewer is and what they cost: about N Mbps of upload each,
+ *  the total for the number chosen, and above a few, Go live for a bigger audience. `streamKbps`:
+ *  the stream's rate when the engine says it; else this device's Remote Play rate. */
+export function ViewersChoice({
+  value,
+  onPick,
+  testId,
+  streamKbps = null,
+}: {
+  value: number;
+  onPick: (n: number) => void;
+  testId: string;
+  streamKbps?: number | null;
+}) {
   const tr = useTr();
+  const prefKbps = useRemotePlayStore((st) => st.prefs.bitrateKbps);
+  const each = viewerMbps(streamKbps ?? prefKbps);
+  const total = Math.round(each * value * 10) / 10;
   return (
     <div className="space-y-1">
       <ChoiceRow
@@ -36,6 +62,20 @@ export function ViewersChoice({ value, onPick, testId }: { value: number; onPick
           "Viewers watch without a controller. Each one is another copy of the picture sent from this computer, so fewer keeps your game smooth.",
         )}
       </p>
+      {value > 0 && (
+        <p className="text-xs text-[var(--color-muted)]" data-testid={`${testId}-upload`}>
+          {tr(
+            "room_viewers_upload",
+            { mbps: each, total, count: value },
+            `Each viewer uses about ${each} Mbps of your upload (${total} Mbps for ${value}).`,
+          )}
+        </p>
+      )}
+      {value > VIEWERS_EASY && (
+        <p className="text-xs text-[var(--color-warn)]" data-testid={`${testId}-golive`}>
+          {tr("room_viewers_golive", undefined, "For a bigger audience, use Go live.")}
+        </p>
+      )}
     </div>
   );
 }

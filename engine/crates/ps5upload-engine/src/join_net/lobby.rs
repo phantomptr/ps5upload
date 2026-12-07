@@ -303,7 +303,13 @@ struct Card {
     game: Option<(Option<jr::Game>, Instant)>,
     /// The hub lists locked summaries (`sum` in its `hosted` caps): a Private room sends one.
     sum_ok: bool,
+    /// The hub takes cards with up to 16 viewers (`v16` in its caps, 13.1.12); an older one
+    /// refuses a card over 8, so the card says at most 8 there.
+    v16: bool,
 }
+
+/// The most viewers a card says to a hub without `v16`.
+const OLD_HUB_VIEWERS: u8 = 8;
 
 /// A Private room's summary (`"sum": "only"`): the host's panel says Private either way.
 fn is_summary(ad: Option<&Value>) -> bool {
@@ -410,6 +416,9 @@ async fn session(
                         card.sum_ok = v["caps"]
                             .as_array()
                             .is_some_and(|c| c.iter().any(|x| x == "sum"));
+                        card.v16 = v["caps"]
+                            .as_array()
+                            .is_some_and(|c| c.iter().any(|x| x == "v16"));
                         crate::log_at!(Info, "together", "room: lobby open on the hub");
                         crate::hub_status::note_live(url, crate::api_types::HubState::Online, None);
                         if publish(&mut ws, &mut card, true).await.is_err() {
@@ -640,7 +649,15 @@ fn card_now(card: &mut Card) -> Result<CardNow, Listed> {
     // code, whatever its visibility. The code made when the room opened (join.rs `room_code`),
     // kept while the room is open (a lapsed invite link does not change it), or a New link's.
     let pk = jr::with_secrets(|x| x.key.public()).unwrap_or_default();
-    let viewers = (r.viewers_in, s.room.viewers.min(jr::VIEWERS_MAX));
+    let cap = if card.v16 {
+        jr::VIEWERS_MAX
+    } else {
+        OLD_HUB_VIEWERS
+    };
+    let viewers = (
+        r.viewers_in.min(cap),
+        s.room.viewers.min(jr::VIEWERS_MAX).min(cap),
+    );
     // The stream's codec ("h264" | "hevc"), so PS5Upload Play on a PS4 can mark rooms it can't show.
     let codec = crate::join::codec_word(&r.console);
     if private {
@@ -678,7 +695,7 @@ fn card_now(card: &mut Card) -> Result<CardNow, Listed> {
         jr::has_password(),
         r.locked,
         &pk,
-        r.viewers_in,
+        viewers.0,
     )
     .map(|mut ad| {
         jr::with_code(&mut ad, r.code.as_deref(), &pk, jr::has_password(), viewers);

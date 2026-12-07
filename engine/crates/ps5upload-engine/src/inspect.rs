@@ -939,11 +939,11 @@ pub(crate) mod test_fixtures {
         std::fs::write(game.join("sce_sys/icon0.png"), [9u8; 500]).unwrap();
         let out = dir.join("patch-out");
         std::fs::create_dir_all(&out).unwrap();
-        let built = ps5upload_fpkg::build::build(
-            &ps5upload_fpkg::build::BuildRequest::new(&game, &out),
-            &mut |_| {},
-        )
-        .unwrap();
+        // One PlayGo chunk: a small test package, without the 99 MiB of chunk placeholders a
+        // game build adds by default.
+        let mut request = ps5upload_fpkg::build::BuildRequest::new(&game, &out);
+        request.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
+        let built = ps5upload_fpkg::build::build(&request, &mut |_| {}).unwrap();
         let pkg = std::fs::read(&built.path).unwrap();
 
         // The package as a patch that carries every block: a 64 KiB header, the FIH block, the

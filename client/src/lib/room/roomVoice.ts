@@ -7,6 +7,7 @@
 // the page tells the person to open the secure invite link. Capture uses a ScriptProcessor (it
 // works in every web view and in the single-file guest page, which can't load a worklet file).
 
+import { voiceHow, setVoiceHow, type VoiceHow } from "./voicePrefs";
 import { JitterBuffer, VOICE_FRAME_SAMPLES, VOICE_RATE, VoiceGate, VoiceMeter, dbfs, levelByte, personGain, readVoiceBundle, talking, voiceEncoderConfig, voiceUpFrame, type TalkState } from "./voice";
 
 export type VoiceMicState = "off" | "starting" | "live" | "denied" | "insecure" | "unsupported" | "error";
@@ -60,7 +61,19 @@ export class RoomVoice {
    *  changed was stopped meanwhile, and must not go live. */
   private run = 0;
   readonly meter = new VoiceMeter();
-  talk: TalkState = { mic: false, how: "ptt", held: false, room: "open", hostMuted: false, paused: false };
+  talk: TalkState = { mic: false, how: voiceHow(), held: false, room: "open", hostMuted: false, paused: false };
+
+  /** Push to talk now: this device chose it, or the room allows nothing else. */
+  get ptt(): boolean {
+    return this.talk.room === "ptt" || this.talk.how === "ptt";
+  }
+
+  /** This device's choice ("Mic on/off" or "Push to talk"), kept for next time. */
+  setHow(how: VoiceHow): void {
+    setVoiceHow(how);
+    this.hold(false);
+    this.setTalk({ how });
+  }
 
   constructor(
     private readonly wire: VoiceWire,

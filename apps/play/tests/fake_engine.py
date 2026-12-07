@@ -542,6 +542,16 @@ def app(ws, args, state):
             {"id": 4, "player": 3, "name": "Bea", "state": "playing", "wait_profile": False,
              "user": {"id": 8192, "name": "User2"}})
         full["doc"]["together"]["ps5_users"] = None
+    if args.quick_play:
+        # Quick Play (13.1.12): Alex chooses on the PS5's picker; Bea picked the host's profile 3
+        # times (controller off); Kai waits their turn; the host's own controller lost its user.
+        t = full["doc"]["together"]
+        t["guests"][0].update({"pick": "picking", "queue_pos": 0, "picked_user": None, "host_picks": 0})
+        t["guests"].append({"id": 4, "player": 3, "name": "Bea", "state": "playing", "pick": "stopped",
+                            "host_picks": 3})
+        t["guests"].append({"id": 5, "player": 4, "name": "Kai", "state": "playing", "pick": "queued",
+                            "queue_pos": 1})
+        t["host_fix"] = {"user": "play-cli"}
     if h.get("token") and not good:
         ws.text({"auth": "invalid"})
     ws.text(full if good else {"doc": {"engine": True, "version": "13.0.0", "paired": False}})
@@ -604,6 +614,26 @@ def app(ws, args, state):
             g = next(g for g in full["doc"]["together"]["guests"] if g["id"] == a.get("id"))
             g.update({"wait_profile": False, "wait_why": None, "user": {"id": u["id"], "name": u["name"]}})
             ws.text({"done": kind, "req": req, "ok": True, "player": g["player"], "seated": True})
+            ws.text(full)
+            continue
+        if args.quick_play and kind in ("take_back", "give_back", "retry_pick", "take_back_all"):
+            gs = full["doc"]["together"]["guests"]
+            if kind == "take_back_all":
+                for g in gs:
+                    g["pick"] = "taken_back"
+            else:
+                g = next((g for g in gs if g["id"] == m[kind].get("id")), None)
+                if not g:
+                    ws.text({"done": kind, "req": req, "ok": False, "error": "no_guest"})
+                    continue
+                if kind == "take_back":
+                    g["pick"] = "taken_back"
+                elif kind == "give_back":
+                    # back on the picker: one at a time, so they wait their turn after Kai
+                    g.update({"pick": "timed_out", "host_picks": 0})
+                else:
+                    g.update({"pick": "playing", "picked_user": {"id": 9000, "name": None}})
+            ws.text({"done": kind, "req": req, "ok": True})
             ws.text(full)
             continue
         ws.text({"done": kind, "req": req, "ok": True})
@@ -865,6 +895,8 @@ def main():
     ap.add_argument("--host", action="store_true",
                     help="the app channel takes the host intent: idle, room closed, two paired PS5 users")
     ap.add_argument("--host-refuse", help="the host intent is refused with this word")
+    ap.add_argument("--quick-play", action="store_true",
+                    help="the app channel has players choosing on the PS5's picker (take_back, give_back...)")
     ap.add_argument("--assign", action="store_true",
                     help="the app channel has a player waiting for a PS5 user (users, assign intents)")
     ap.add_argument("--rooms-429", type=int, default=0, help="the first N GET /rooms answer 429 Retry-After 1")

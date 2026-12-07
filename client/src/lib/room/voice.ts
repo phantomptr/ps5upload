@@ -200,14 +200,24 @@ export function talking(s: TalkState, releasedAgoMs: number | null = null): bool
   return s.held || (releasedAgoMs != null && releasedAgoMs < 300);
 }
 
-/** The voice gate (VAD) with a 300 ms hangover: frames over the threshold open it. */
+/** The voice gate (voice detection) with a 300 ms hangover: only speech goes, never silence or a
+ *  steady hum. A frame opens it when it is over the threshold and clearly (12 dB) over the room's
+ *  own noise, which it follows: down at once, up slowly (10 dB a second), so a fan or the game's
+ *  sound from the speakers stops opening it within seconds while a voice over it still does. */
 export class VoiceGate {
   private openUntil = 0;
+  private floor = -70;
   constructor(private readonly thresholdDb = -48) {}
   /** True while frames should be sent. */
   feed(db: number, now: number): boolean {
-    if (db > this.thresholdDb) this.openUntil = now + 300;
+    const d = Number.isFinite(db) ? db : -120;
+    if (d > this.thresholdDb && d > this.floor + 12) this.openUntil = now + 300;
+    this.floor = Math.max(-80, d < this.floor ? this.floor + (d - this.floor) * 0.5 : this.floor + Math.min(d - this.floor, 0.2));
     return now < this.openUntil;
+  }
+  /** The noise it hears under speech now (dBFS). */
+  get noiseDb(): number {
+    return this.floor;
   }
 }
 

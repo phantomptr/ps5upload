@@ -1,7 +1,7 @@
 /* PS5Upload Play (FAKE99261) on this console: where it is installed, its versions, and the install /
  * update the Minion page runs (webui_api.c /api/play-app).
  *
- * Installed from its package (the release's PS5Upload-Play-FAKE99261-<version>.pkg, installed like any
+ * Installed from its package (the release's PS5Upload-Play-PS5-FAKE99261-<version>.pkg, installed like any
  * game: /user/app/FAKE99261/app.pkg on a drive), the title is the package's: no folder copy is ever
  * laid over it (pkg_installed), and its update is the newer package.
  *

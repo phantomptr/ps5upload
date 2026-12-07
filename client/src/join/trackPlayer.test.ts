@@ -128,6 +128,23 @@ describe("the track player", () => {
     expect(t.video.srcObject).toBeNull();
   });
 
+  it("says its picture shows once the video has one, with no stats read (a viewer's page)", () => {
+    const { p } = inner();
+    const t = new TrackPlayer(p as unknown as WatchPlayer | MsePlayer);
+    expect(t.showing).toBe(false);
+    t.setTrack(media());
+    const v = t.video as unknown as { readyState: number; videoWidth: number };
+    v.readyState = 0;
+    v.videoWidth = 0;
+    expect(t.showing).toBe(false);
+    v.readyState = 4;
+    v.videoWidth = 1280;
+    expect(t.stats.frames).toBe(0);
+    expect(t.showing).toBe(true);
+    t.setTrack(null);
+    expect(t.showing).toBe(false);
+  });
+
   it("keeps the sound on the channel's player", () => {
     const { p } = inner();
     const t = new TrackPlayer(p as unknown as WatchPlayer | MsePlayer);

@@ -371,6 +371,9 @@ pub struct Ack {
     pub user: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_for: Option<u32>,
+    /// `vpad.hb`: how old the helper's reading of `user` is, in ms (-1: none yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub err: Option<String>,
     /// With `err` `vpad_failed`: the errno the console answered.

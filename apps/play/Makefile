@@ -1,7 +1,7 @@
 # PS5Upload Play - native PS5 app.
 #   make -C apps/play           build dist/FAKE99261/ (Docker on macOS/Linux)
 #   make -C apps/play release   also dist/PS5Upload-Play-FAKE99261-<version>.zip
-#   make -C apps/play pkg       dist/PS5Upload-Play-FAKE99261-<version>.pkg from dist/FAKE99261/ (after a
+#   make -C apps/play pkg       dist/PS5Upload-Play-PS5-FAKE99261-<version>.pkg from dist/FAKE99261/ (after a
 #                               build): a PS5 package for consoles that install fake packages; needs cargo
 #   make -C apps/play test      host unit tests + the app's network code against a stand-in
 #                               engine (host compiler, cargo and python3, no Docker)
@@ -29,7 +29,7 @@ NET := src/net/net.cpp src/net/hub.cpp src/net/tls.cpp src/net/seal.cpp src/net/
        src/net/rtc.cpp src/app/guest.cpp src/app/guest_route.cpp src/app/guest_rtc.cpp src/app/route_pick.cpp src/app/companion.cpp src/app/helper.cpp \
        src/app/log.cpp src/app/waiting_room.cpp src/app/rooms_net.cpp
 UI := src/app/app.cpp src/app/easy.cpp src/app/route_ui.cpp src/app/rooms_ui.cpp src/app/room_host.cpp \
-      src/app/room_overlay.cpp src/app/seats_app.cpp src/ui/canvas.cpp src/ui/strings.cpp src/ui/i18n.cpp
+      src/app/room_overlay.cpp src/app/chat_panel.cpp src/app/seats_app.cpp src/ui/canvas.cpp src/ui/strings.cpp src/ui/i18n.cpp
 # TLS for the hub (docs/EASY_JOIN.md): BearSSL and the ISRG roots the helper's tailnet uses.
 BEARSSL := ../../third_party/bearssl
 TLS_INC := -I$(BEARSSL)/inc -I../../tailnet/src
@@ -70,7 +70,7 @@ release:
 # bin app-pkg): blocks stored, not compressed, the folder's own content id and title id, and its
 # param.json must say VERSION. The builder reads the package back and checks it before it is kept.
 PLAY_VERSION = $(shell tr -d '[:space:]' < ../../VERSION)
-PLAY_PKG = dist/PS5Upload-Play-FAKE99261-$(PLAY_VERSION).pkg
+PLAY_PKG = dist/PS5Upload-Play-PS5-FAKE99261-$(PLAY_VERSION).pkg
 pkg:
 	@test -f dist/FAKE99261/eboot.bin || { echo "pkg: no dist/FAKE99261/eboot.bin; build the app first (make -C apps/play)" >&2; exit 1; }
 	rm -f $(PLAY_PKG) $(PLAY_PKG).partial
@@ -126,9 +126,10 @@ $(T)/test_rtc: tests/test_rtc.cpp src/net/rtc.cpp src/net/rtc.hpp src/net/net.cp
 	    src/net/net.cpp src/net/hub.cpp src/net/tls.cpp $(CORE) $(HOST_LIBS)
 
 # Play Rooms (docs/ROOMS.md): lists, chat, voice, seats, the sealed knock (BearSSL).
-$(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB) $(RTC_LIB) $(wildcard src/*/*.hpp)
+$(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) src/ui/strings.cpp src/ui/i18n.cpp $(BR_LIB) $(RTC_LIB) $(wildcard src/*/*.hpp)
 	@mkdir -p $(T)
-	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) $(HOST_LIBS)
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) \
+	    src/ui/strings.cpp src/ui/i18n.cpp $(HOST_LIBS)
 
 # The PS4 port (docs/PS4_SPIKE.md): the picture conversion, and the controller's mapping (shared
 # with the PS5) from a DualShock 4 sample to the engine's pad frame. Plain C++, tested here.

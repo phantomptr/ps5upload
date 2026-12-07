@@ -6,6 +6,7 @@
 import { classify, type Tier } from "../../join/routeTier";
 import { tierFromLetter, type NetTier } from "./netWhy";
 import { nearRegion, readRegion, regionEstMs, type Region } from "./regions";
+import { VIEWERS_MOST } from "./room";
 
 /** This build's room protocol (design 10.5): 1 = 12.6 Play Together, 2 = rooms. */
 export const ROOM_PROTO = 2;
@@ -163,7 +164,7 @@ export function privateQueryString(page: number): string {
  *  engine lists `"viewers"` (13.0 engines list `"watch"` and admit nobody: not that). */
 export function readViewers(v: unknown, caps: readonly string[]): [number, number] {
   if (!Array.isArray(v) || !caps.includes("viewers")) return [0, 0];
-  const max = Math.max(0, Math.min(8, Math.floor(num(v[1]) ?? 0)));
+  const max = Math.max(0, Math.min(VIEWERS_MOST, Math.floor(num(v[1]) ?? 0)));
   return [Math.max(0, Math.min(max, Math.floor(num(v[0]) ?? 0))), max];
 }
 

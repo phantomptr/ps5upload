@@ -1,6 +1,7 @@
-// PS5Upload Play - which PS5 user a player plays as, chosen by the host on the TV (room_host.cpp's
-// "Choose a user"). Picking on the TV is off (13.1.11): every player waits, with no controller,
-// until the host gives them one of the PS5's users. The same rules as PS5Upload's player card
+// PS5Upload Play - which PS5 user a player plays as, given by the host on the TV (room_host.cpp's
+// "Give a PS5 user instead"). Since Quick Play (13.1.12) players choose on the PS5's own picker
+// and this is optional; a PS5Upload from 13.1.11 still has every player wait, with no
+// controller, until the host gives one (`need`). The same rules as PS5Upload's player card
 // (client/src/screens/Play/PlayRoom/roomSetup.ts assignOptions / assignNeed / preselect), from the
 // status PS5Upload sends (`together.ps5_users`, each player's `user`). Pure logic.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -9,6 +10,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 namespace play::assign
 {
@@ -86,6 +88,25 @@ inline Need need(const CompanionDoc &d, const CompanionDoc::Guest &g) noexcept
     if (g.seating)
         return Need::seating;
     // not read yet: the list asks for them (nothing is said to be missing meanwhile)
+    if (d.n_users < 0)
+        return Need::choose;
+    if (!d.host_user)
+        return Need::host_unknown;
+    Option o[16];
+    return any_free(o, options(d, g, o, 16)) ? Need::choose : Need::no_free;
+}
+
+// The optional list ("Give a PS5 user instead", 13.1.12): what the screen says for `g` whether or
+// not they wait for one. `none`: nothing can be given (an older PS5Upload, the stream's own
+// controller).
+inline Need offer(const CompanionDoc &d, const CompanionDoc::Guest &g) noexcept
+{
+    if (!d.assign_known || g.stream_seat || g.player == 1)
+        return Need::none;
+    if (g.user_gone)
+        return Need::signed_out;
+    if (g.seating || !std::strcmp(g.pick, "waiting_user"))
+        return Need::seating;
     if (d.n_users < 0)
         return Need::choose;
     if (!d.host_user)
