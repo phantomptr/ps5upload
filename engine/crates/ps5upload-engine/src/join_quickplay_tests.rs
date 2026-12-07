@@ -638,6 +638,32 @@ fn auto_seat_gives_a_free_local_user_and_never_the_hosts_or_an_account() {
     set_host_user(console, None);
 }
 
+/// A guest the engine never saw picked (it restarted since, or another device made it) is still
+/// a free guest: signed in and none of the PS5's saved accounts. A saved account is not; the log
+/// says why each user is or isn't free.
+#[test]
+fn a_guest_not_saved_on_the_ps5_is_free_after_a_restart() {
+    let console = "10.88.0.9";
+    let p = room(console);
+    with_seen(console, |s| {
+        s.signed_in = vec![
+            user(HOST, "Host", true),
+            user(0x7100, "Guest 2", false),
+            user(0x7200, "Mom", false),
+        ];
+        s.stored = vec![(HOST, "Host".into()), (0x7200, "Mom".into())];
+    });
+    assert_eq!(p.free_leftover(0).map(|(u, _)| u), Some(0x7100));
+    let why = p.free_users_why(0);
+    assert!(why.contains("0x00007100 free guest"), "{why}");
+    assert!(why.contains("0x00007200 a saved account"), "{why}");
+    // The saved accounts not read: only a guest picked here counts.
+    with_seen(console, |s| s.stored.clear());
+    assert_eq!(p.free_leftover(0), None);
+    with_seen(console, |s| *s = Default::default());
+    set_host_user(console, None);
+}
+
 /// Nothing is given when the engine can't tell local users (an older helper) or who the host is.
 #[test]
 fn auto_seat_needs_to_know_the_local_users_and_the_host() {

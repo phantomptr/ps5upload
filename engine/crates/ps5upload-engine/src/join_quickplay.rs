@@ -481,6 +481,13 @@ fn is_guest_user(console: &str, user: u32) -> bool {
         .is_some_and(|s| s.contains(&user))
 }
 
+/// A Quick Play guest: one a player picked here (remembered until the engine restarts), or a
+/// user signed in that is none of the PS5's saved accounts (a guest the PS5 made, whoever made
+/// it; the saved list read, else not known).
+fn is_temporary(console: &str, user: u32, stored: &[u32]) -> bool {
+    is_guest_user(console, user) || (!stored.is_empty() && !stored.contains(&user))
+}
+
 pub(crate) fn note_guest_user(console: &str, user: u32) {
     GUEST_USERS
         .lock()
@@ -610,7 +617,12 @@ impl Party {
     /// A Quick Play guest left signed in by an earlier player and on no pad now (never the
     /// host's, never the one in front): `(id, name)`.
     pub(crate) fn free_leftover(&self, except: u64) -> Option<(u32, String)> {
-        let signed = with_seen(&self.console, |s| s.signed_in.clone());
+        let (signed, stored) = with_seen(&self.console, |s| {
+            (
+                s.signed_in.clone(),
+                s.stored.iter().map(|(u, _)| *u).collect::<Vec<u32>>(),
+            )
+        });
         let used = self.users_in_use(except);
         let host = self.host_id();
         signed
@@ -619,10 +631,46 @@ impl Party {
                 !u.foreground
                     && Some(u.id) != host
                     && !used.contains(&u.id)
-                    && is_guest_user(&self.console, u.id)
+                    && is_temporary(&self.console, u.id, &stored)
             })
             .map(|u| (u.id, clean_name(Some(&u.name))))
             .next()
+    }
+
+    /// Every user signed in, and why each is or isn't free for guest `except` (the log, when a
+    /// player gets the picker instead of a user).
+    pub(crate) fn free_users_why(&self, except: u64) -> String {
+        let (signed, stored) = with_seen(&self.console, |s| {
+            (
+                s.signed_in.clone(),
+                s.stored.iter().map(|(u, _)| *u).collect::<Vec<u32>>(),
+            )
+        });
+        let used = self.users_in_use(except);
+        let host = self.host_id();
+        if signed.is_empty() {
+            return "no signed-in users read yet".into();
+        }
+        signed
+            .iter()
+            .map(|u| {
+                let why = if Some(u.id) == host {
+                    "the host's"
+                } else if u.foreground {
+                    "in front"
+                } else if used.contains(&u.id) {
+                    "in use by a player"
+                } else if is_temporary(&self.console, u.id, &stored) {
+                    "free guest"
+                } else if stored.is_empty() {
+                    "saved accounts not read"
+                } else {
+                    "a saved account"
+                };
+                format!("{:#010x} {why}", u.id)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// A free user for guest `except`, seated with no picker (13.1.13: auto-seat first): a Quick
@@ -1061,7 +1109,15 @@ pub(crate) fn merge(v: &mut serde_json::Value, extra: serde_json::Value) {
 /// as the seat to make the pad in. None: there is none.
 pub(crate) fn give_leftover(key: &str, console: &str, id: u64, player: u8) -> Option<SeatProfile> {
     let (seat, by) = with_party(key, |p| {
-        let (user, name, by) = p.free_user(id)?;
+        let Some((user, name, by)) = p.free_user(id) else {
+            crate::log_at!(
+                Info,
+                "together",
+                "join: Player {player} on {console} picks on the TV: no free user ({})",
+                p.free_users_why(id)
+            );
+            return None;
+        };
         let g = p.guest_mut(id)?;
         let a = Assigned {
             user,
