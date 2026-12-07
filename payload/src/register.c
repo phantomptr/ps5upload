@@ -108,6 +108,11 @@ typedef int (*app_uninstall_fn_t)(const char *, int *, int *);
  * and puts the game back on its base version, like Settings > Storage does. Same installer
  * subsystem as AppUnInstall (PKG Manager's leftovers.c and Itemzflow call it this way). */
 typedef int (*app_uninstall_pat_fn_t)(const char *);
+/* sceAppInstUtilAppUnInstallAddcont(title_id, addcont_name): removes one installed add-on
+ * (/user/addcont/<title_id>/<label>), like Settings > Storage > the game > Add-ons > Delete. In
+ * the PS5's libSceAppInstUtil export list (FW 3.20 dumps); the signature is the PS4 one (flatz's
+ * ps4_stub_lib_maker_v2 appinst_util.h). Tested on a PS5 Slim, firmware 12.60. */
+typedef int (*app_uninstall_addcont_fn_t)(const char *, const char *);
 typedef int (*app_inst_util_initialize_fn_t)(void);
 /* PS5 layout: second param is `char *argv`, third is a caller-
  * owned LncAppParam block (first 4 bytes = struct size). */
@@ -136,6 +141,7 @@ typedef struct {
     app_install_all_fn_t          app_install_all;  /* FW 13.x fallback; may be NULL */
     app_uninstall_fn_t            app_uninstall;   /* may be NULL */
     app_uninstall_pat_fn_t        app_uninstall_pat; /* may be NULL (console clean-up) */
+    app_uninstall_addcont_fn_t    app_uninstall_addcont; /* may be NULL (addon.uninstall) */
     app_inst_util_initialize_fn_t app_inst_util_initialize;  /* may be NULL */
     /* Lnc + SystemService -- launch (triple-strategy) */
     launch_app_fn_t          launch_app;
@@ -291,6 +297,14 @@ static void register_module_init_impl(void) {
         };
         g_reg.app_uninstall_pat = (app_uninstall_pat_fn_t)
             reg_dlsym_first(uninstall_pat_names, "app-uninstall-pat");
+    }
+    {
+        static const char *const uninstall_addcont_names[] = {
+            "sceAppInstUtilAppUnInstallAddcont",
+            NULL,
+        };
+        g_reg.app_uninstall_addcont = (app_uninstall_addcont_fn_t)
+            reg_dlsym_first(uninstall_addcont_names, "app-uninstall-addcont");
     }
     g_reg.app_inst_util_initialize = (app_inst_util_initialize_fn_t)
         reg_dlsym_default("sceAppInstUtilInitialize");
@@ -1909,6 +1923,113 @@ int uninstall_patch(const char *title_id, uint32_t *rc_out) {
     usleep(SONY_API_POST_SLEEP_US);
     pthread_mutex_unlock(&sony_api_lock);
     fprintf(stderr, "[register] sceAppInstUtilAppUnInstallPat(%s) rc=0x%08X\n", title_id, (unsigned)rc);
+    if (rc_out) *rc_out = (uint32_t)rc;
+    return rc == 0 ? 0 : -3;
+}
+
+int uninstall_addcont_available(void) {
+    register_module_init();
+    return g_reg.app_uninstall_addcont != NULL;
+}
+
+/* One add-on removal, shared by the caller and the worker that makes the Sony call. Whoever lets
+ * go of it last frees it: the caller stops waiting after UNINSTALL_ADDCONT_WAIT_SEC, and a call
+ * that never returns must not leave the caller's mgmt thread stuck with it. */
+#define UNINSTALL_ADDCONT_WAIT_SEC 20
+typedef struct {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int refs;
+    int done;
+    int rc;
+    char title_id[16];
+    char label[40];
+} addcont_call_t;
+
+static void addcont_call_release(addcont_call_t *c) {
+    pthread_mutex_lock(&c->mu);
+    int last = --c->refs == 0;
+    pthread_mutex_unlock(&c->mu);
+    if (last) {
+        pthread_cond_destroy(&c->cv);
+        pthread_mutex_destroy(&c->mu);
+        free(c);
+    }
+}
+
+/* The same window as uninstall_patch: sony_api_lock, then kernel_rw_lock around a ShellCore authid
+ * swap (the installer's gate), the call, the verified restore and the post-call grace. */
+static void *addcont_call_worker(void *arg) {
+    addcont_call_t *c = arg;
+    pid_t mypid = getpid();
+    pthread_mutex_lock(&sony_api_lock);
+    if (g_reg.app_inst_util_initialize) (void)g_reg.app_inst_util_initialize();
+    pthread_mutex_lock(&kernel_rw_lock);
+    uint64_t saved = kernel_get_ucred_authid(mypid);
+    if (saved != 0) (void)kernel_set_ucred_authid(mypid, PS5_SHELLCORE_AUTHID);
+    fprintf(stderr, "[register] -> sceAppInstUtilAppUnInstallAddcont(%s, %s)\n", c->title_id, c->label);
+    int rc = g_reg.app_uninstall_addcont(c->title_id, c->label);
+    if (saved != 0) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            (void)kernel_set_ucred_authid(mypid, saved);
+            if (kernel_get_ucred_authid(mypid) == saved) break;
+        }
+    }
+    pthread_mutex_unlock(&kernel_rw_lock);
+    usleep(SONY_API_POST_SLEEP_US);
+    pthread_mutex_unlock(&sony_api_lock);
+    fprintf(stderr, "[register] sceAppInstUtilAppUnInstallAddcont(%s, %s) rc=0x%08X\n", c->title_id,
+            c->label, (unsigned)rc);
+    pthread_mutex_lock(&c->mu);
+    c->rc = rc;
+    c->done = 1;
+    pthread_cond_signal(&c->cv);
+    pthread_mutex_unlock(&c->mu);
+    addcont_call_release(c);
+    return NULL;
+}
+
+/* Removes one installed add-on of `title_id` (`label`: the folder under /user/addcont/<title_id>,
+ * the end of its content id) through Sony, on a worker thread: the call can hang, so the caller
+ * waits at most UNINSTALL_ADDCONT_WAIT_SEC (-4; the worker finishes, and lets go of the locks, on
+ * its own). rc 0 means accepted; the caller watches the folder go. */
+int uninstall_addcont(const char *title_id, const char *label, uint32_t *rc_out) {
+    register_module_init();
+    if (rc_out) *rc_out = 0;
+    if (!title_id || !is_safe_component(title_id) || !label || !is_safe_component(label)) return -1;
+    if (strlen(title_id) >= sizeof(((addcont_call_t *)0)->title_id) ||
+        strlen(label) >= sizeof(((addcont_call_t *)0)->label))
+        return -1;
+    if (!g_reg.app_uninstall_addcont) return -2;
+    addcont_call_t *c = calloc(1, sizeof *c);
+    if (!c) return -3;
+    pthread_mutex_init(&c->mu, NULL);
+    pthread_cond_init(&c->cv, NULL);
+    c->refs = 2;
+    snprintf(c->title_id, sizeof c->title_id, "%s", title_id);
+    snprintf(c->label, sizeof c->label, "%s", label);
+    pthread_t th;
+    if (pthread_create(&th, NULL, addcont_call_worker, c) != 0) {
+        c->refs = 1;
+        addcont_call_release(c);
+        return -3;
+    }
+    pthread_detach(th);
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += UNINSTALL_ADDCONT_WAIT_SEC;
+    pthread_mutex_lock(&c->mu);
+    while (!c->done) {
+        if (pthread_cond_timedwait(&c->cv, &c->mu, &until) != 0 && !c->done) break;
+    }
+    int done = c->done, rc = c->rc;
+    pthread_mutex_unlock(&c->mu);
+    addcont_call_release(c);
+    if (!done) {
+        fprintf(stderr, "[register] sceAppInstUtilAppUnInstallAddcont(%s, %s): no answer in %d s\n",
+                title_id, label, UNINSTALL_ADDCONT_WAIT_SEC);
+        return -4;
+    }
     if (rc_out) *rc_out = (uint32_t)rc;
     return rc == 0 ? 0 : -3;
 }

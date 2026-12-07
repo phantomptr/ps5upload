@@ -130,6 +130,14 @@ int register_appdb_has_title(const char *title_id);
 int uninstall_patch_available(void);
 int uninstall_patch(const char *title_id, uint32_t *rc_out);
 
+/* addon.uninstall: whether this firmware exports sceAppInstUtilAppUnInstallAddcont, and the call
+ * for one add-on (`label`: its folder under /user/addcont/<title_id>). Same window and returns as
+ * uninstall_patch: 0 accepted (asynchronous), -1 bad title id or label, -2 not exported, -3 Sony
+ * refused (*rc_out), and -4 when Sony did not answer within 20 s (the call goes on, on its own
+ * thread). */
+int uninstall_addcont_available(void);
+int uninstall_addcont(const char *title_id, const char *label, uint32_t *rc_out);
+
 /* Re-establish only the nullfs bind /system_ex/app/<title_id> -> src_path
  * (step 4 of register_title_from_path, with its /system_ex rw remount and
  * eboot.bin checks) for a title that is still registered with Sony but whose

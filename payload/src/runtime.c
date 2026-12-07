@@ -438,6 +438,9 @@
 /* cancel on the console an install its installer has taken, #1017 (install_cancel_ps5.c) */
 #define MGMT_FRAME_INSTALL_CANCEL 398u
 #define MGMT_FRAME_INSTALL_CANCEL_ACK 399u
+/* remove one installed add-on through Sony (register.c uninstall_addcont) */
+#define MGMT_FRAME_ADDON_UNINSTALL 400u
+#define MGMT_FRAME_ADDON_UNINSTALL_ACK 401u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -9557,6 +9560,77 @@ static int sync_install_cancel(const char *hex, const char *body, size_t n, char
 static int handle_install_cancel(runtime_state_t *state, const char *body, uint64_t body_len) {
     (void)state;
     return sync_reply(MGMT_FRAME_INSTALL_CANCEL_ACK, 512, sync_install_cancel, body, body_len);
+}
+
+/* Where an installed add-on's folder is: internal storage, then each extended drive. 1 when found
+ * (`path` filled), 0 when it is on none of them. */
+static int addon_folder(const char *title_id, const char *label, char *path, size_t cap) {
+    static const char *const roots[] = {"", "/mnt/ext0", "/mnt/ext1", NULL};
+    struct stat st;
+    for (int i = 0; roots[i]; i++) {
+        int k = snprintf(path, cap, "%s/user/addcont/%s/%s", roots[i], title_id, label);
+        if (k < 0 || (size_t)k >= cap) continue;
+        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return 1;
+    }
+    path[0] = '\0';
+    return 0;
+}
+
+/* addon.uninstall. {"op":"probe"}: {"ok":true,"available":bool}, a lookup only (no Sony call).
+ * {"op":"uninstall","title_id","label"}: Sony removes that add-on, and the reply waits (up to 15 s)
+ * for its folder to go: {"ok":true,"path"} or {"ok":false,"error":<cause>,"rc"}, cause one of
+ * bad_request, not_installed, unsupported, refused, timeout (Sony did not answer in 20 s),
+ * still_there. */
+static int sync_addon_uninstall(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    char op[16] = "", tid[16] = "", label[40] = "", path[160];
+    uint32_t rc = 0;
+    int k;
+    (void)hex;
+    (void)webui_json_str(body, n, "op", op, sizeof op);
+    if (!op[0] || !strcmp(op, "probe")) {
+        k = snprintf(out, cap, "{\"ok\":true,\"available\":%s}", uninstall_addcont_available() ? "true" : "false");
+        return k < 0 || (size_t)k >= cap ? -1 : k;
+    }
+    if (strcmp(op, "uninstall") != 0 || webui_json_str(body, n, "title_id", tid, sizeof tid) != 1 ||
+        webui_json_str(body, n, "label", label, sizeof label) != 1) {
+        k = snprintf(out, cap, "{\"ok\":false,\"error\":\"bad_request\"}");
+        return k < 0 || (size_t)k >= cap ? -1 : k;
+    }
+    if (!addon_folder(tid, label, path, sizeof path)) {
+        k = snprintf(out, cap, "{\"ok\":false,\"error\":\"not_installed\"}");
+        return k < 0 || (size_t)k >= cap ? -1 : k;
+    }
+    int r = uninstall_addcont(tid, label, &rc);
+    const char *cause = r == -1   ? "bad_request"
+                        : r == -2 ? "unsupported"
+                        : r == -3 ? "refused"
+                        : r == -4 ? "timeout"
+                                  : NULL;
+    if (!cause) {
+        /* Sony's removal is asynchronous: watch the folder go. */
+        struct stat st;
+        int gone = 0;
+        for (int i = 0; i < 60 && !gone; i++) {
+            if (stat(path, &st) != 0) gone = 1;
+            else usleep(250 * 1000);
+        }
+        if (!gone) cause = "still_there";
+    }
+    if (cause) {
+        k = snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\",\"rc\":\"0x%08X\"}", cause, (unsigned)rc);
+        return k < 0 || (size_t)k >= cap ? -1 : k;
+    }
+    k = snprintf(out, cap, "{\"ok\":true,\"path\":\"");
+    if (k < 0 || (size_t)k >= cap) return -1;
+    k += (int)webui_json_escape(out + k, cap - (size_t)k, path, strlen(path));
+    if ((size_t)k + 3 > cap) return -1;
+    memcpy(out + k, "\"}", 3);
+    return k + 2;
+}
+
+static int handle_addon_uninstall(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_ADDON_UNINSTALL_ACK, 512, sync_addon_uninstall, body, body_len);
 }
 
 static int handle_lease(runtime_state_t *state, const char *body, uint64_t body_len) {
