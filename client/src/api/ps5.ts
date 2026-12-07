@@ -4403,6 +4403,8 @@ export interface InstalledPkgArtifact {
   size: number;
   fingerprint: string;
   contentId: string;
+  /** The package header's own name (an add-on's name); empty when it could not be read. */
+  title?: string;
 }
 
 /** Read the actual installed package files for one title — app.pkg,
@@ -4421,6 +4423,7 @@ export async function pkgInstalledInventory(
       size?: number;
       fingerprint?: string;
       content_id?: string;
+      title?: string;
     }>;
   }>("pkg_installed_inventory", { addr, titleId });
   return (res?.artifacts ?? [])
@@ -4436,6 +4439,7 @@ export async function pkgInstalledInventory(
       size: a.size ?? 0,
       fingerprint: a.fingerprint ?? "",
       contentId: a.content_id ?? "",
+      title: a.title ?? "",
     }));
 }
 

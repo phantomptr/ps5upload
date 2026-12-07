@@ -1437,6 +1437,9 @@ pub struct InstalledPkgArtifact {
     /// Best-effort header ContentID. Useful for legacy staged rows whose
     /// fingerprint was not cached.
     pub content_id: String,
+    /// Best-effort PARAM title from the same header read (an add-on's own name, such as
+    /// "Season Pass"); empty when the header could not be read.
+    pub title: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -1477,10 +1480,10 @@ fn artifact_for_file(addr: &str, kind: &str, path: String, size: u64) -> Install
         ps5upload_core::fs_ops::fs_read(addr, &path, off, len).ok()
     })
     .unwrap_or_default();
-    let content_id = metadata_from_reader(|off, len| {
+    let (content_id, title) = metadata_from_reader(|off, len| {
         ps5upload_core::fs_ops::fs_read(addr, &path, off, len).ok()
     })
-    .map(|m| m.content_id)
+    .map(|m| (m.content_id, m.title))
     .unwrap_or_default();
     InstalledPkgArtifact {
         kind: kind.to_string(),
@@ -1488,6 +1491,7 @@ fn artifact_for_file(addr: &str, kind: &str, path: String, size: u64) -> Install
         size,
         fingerprint,
         content_id,
+        title,
     }
 }
 
@@ -6681,6 +6685,7 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
             size,
             fingerprint: fp.into(),
             content_id: cid.into(),
+            title: String::new(),
         }
     }
 
