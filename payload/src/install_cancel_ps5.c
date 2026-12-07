@@ -88,7 +88,15 @@ static void resolve(void) {
     else fprintf(stderr, "[install-cancel] off: %s\n", g_why);
 }
 
+/* Off until verified on a PS5 (#1017): the Sony download calls have never run on FW 13.60, and a
+ * wrong call can power a console off. Turned on for a test by creating this file on the console. */
+#define INSTALL_CANCEL_SWITCH "/data/ps5upload/install_cancel.on"
+
 int install_cancel_available(char *why, size_t cap) {
+    if (access(INSTALL_CANCEL_SWITCH, F_OK) != 0) {
+        if (why && cap) snprintf(why, cap, "not switched on (test feature: create %s)", INSTALL_CANCEL_SWITCH);
+        return 0;
+    }
     (void)pthread_once(&g_once, resolve);
     if (why && cap) snprintf(why, cap, "%s", g_ok ? "" : g_why);
     return g_ok;
