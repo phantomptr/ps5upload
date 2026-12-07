@@ -90,6 +90,9 @@ fn request(src: &Path, out: &Path) -> BuildRequest {
     r.metadata_codec = MetaCodec::Stored;
     r.image_mode = ImageMode::PlaintextNoAuth;
     r.firmware = None;
+    // One chunk: these read the folder back file for file. The PlayGo placeholders a game
+    // build adds have their own test.
+    r.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
     r
 }
 
@@ -165,6 +168,154 @@ fn round_trip(name: &str, adjust: impl FnOnce(&mut BuildRequest)) -> String {
     let mut tree = source::open(&pkg).unwrap();
     assert_matches_source(tree.as_mut(), src.path());
     tree.describe()
+}
+
+/// The `playgo-chunk.dat` a package carries in its container.
+fn packaged_chunk_table(pkg: &Path) -> Vec<u8> {
+    use ps5upload_fpkg::{cnt, fih, PkgFile};
+    let mut file = PkgFile::open(pkg).unwrap();
+    let head = file.read_at(0, fih::HEADER_LEN).unwrap();
+    let container = cnt::read(&mut file, fih::parse(&head).unwrap().cnt_offset).unwrap();
+    let entry = container.entry(cnt::ids::PLAYGO_CHUNK).unwrap();
+    container.payload(entry).to_vec()
+}
+
+/// A game with no PlayGo chunk table of its own (Uncharted, #1122) gets 100 chunks: a 1 MiB
+/// placeholder of zeros per chunk past 0, stored raw on 64 KiB units of its own after the
+/// game's data, which chunk 0 owns. The package reads back as its folder plus the placeholders,
+/// and costs 99 MiB more than the one-chunk package. A dump's own table asking for 120 gets 120.
+#[test]
+fn a_game_without_a_chunk_table_gets_a_hundred_chunks_with_placeholders() {
+    use ps5upload_fpkg::cnt_write::SCENARIO_LANGUAGES;
+    use ps5upload_fpkg::playgo::{self, AUTO_CHUNKS, PLACEHOLDER_LEN};
+    let src = TempDir::new("hundred-src");
+    write_game(src.path(), 700 * 1024);
+    let one_out = TempDir::new("hundred-one");
+    let one = build(&request(src.path(), one_out.path()));
+    let out = TempDir::new("hundred-out");
+    let mut req = request(src.path(), out.path());
+    req.playgo_chunks = AUTO_CHUNKS;
+    let pkg = build(&req);
+
+    // The chunk table: 100 chunks; the game and the tail in chunk 0, each placeholder alone in
+    // its own chunk, whole 64 KiB units, back to back; a language per chunk for the game's 31.
+    let d = packaged_chunk_table(&pkg);
+    let u16_at = |at: usize| u16::from_le_bytes(d[at..at + 2].try_into().unwrap());
+    let u32_at = |at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap()) as usize;
+    let u64_at = |at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+    assert_eq!(playgo::source_chunk_count(&d), Some(100));
+    assert_eq!(u16_at(0x20), 101, "an mchunk per chunk and the tail");
+    let mchunk = |i: usize| {
+        (
+            u64_at(u32_at(0xD8) + i * 16),
+            u64_at(u32_at(0xD8) + i * 16 + 8),
+        )
+    };
+    let (_, game_len) = mchunk(0);
+    assert!(game_len > 0 && game_len.is_multiple_of(ps5upload_fpkg::BLOCK));
+    for k in 1..100 {
+        let (at, len) = mchunk(k);
+        assert_eq!(
+            len, PLACEHOLDER_LEN,
+            "chunk {k} holds its placeholder, stored raw"
+        );
+        assert_eq!(at, game_len + (k as u64 - 1) * PLACEHOLDER_LEN, "chunk {k}");
+    }
+    let attrs = u32_at(0xC0);
+    assert_eq!(u64_at(attrs + 0x20 + 0x10), 1 << 63, "chunk 1 is ja-JP's");
+    assert_eq!(
+        u64_at(attrs + 31 * 0x20 + 0x10),
+        1 << 33,
+        "chunk 31 is uk-UA's"
+    );
+    assert_eq!(u64_at(attrs + 32 * 0x20 + 0x10), 0xFFFF_FFFE_0000_0000);
+    assert_eq!(playgo::language_mask(&d), Some(0xFFFF_FFFE_0000_0000));
+    assert_eq!(u16_at(u32_at(0xE0) + 0x14), 100, "every chunk initial");
+
+    // Read back: the folder, plus 99 placeholders of zeros.
+    let mut tree = source::open(&pkg).unwrap();
+    let names = playgo::placeholders(100, &SCENARIO_LANGUAGES);
+    let mut held: Vec<String> = tree
+        .files()
+        .iter()
+        .filter(|f| playgo::is_placeholder(&f.path))
+        .inspect(|f| assert_eq!(f.size, PLACEHOLDER_LEN, "{}", f.path))
+        .map(|f| f.path.clone())
+        .collect();
+    held.sort();
+    let mut want = names.clone();
+    want.sort();
+    assert_eq!(held, want);
+    for path in &names {
+        let data = tree.read(path).unwrap();
+        assert!(data.len() as u64 == PLACEHOLDER_LEN && data.iter().all(|b| *b == 0));
+    }
+    let (game, _) = source::scan_tree(src.path()).unwrap();
+    for f in &game {
+        if f.path == "sce_sys/param.json" {
+            continue;
+        }
+        let data = tree.read(&f.path).unwrap();
+        assert!(
+            data == std::fs::read(src.path().join(&f.path)).unwrap(),
+            "{}",
+            f.path
+        );
+    }
+    assert_eq!(
+        tree.files().len(),
+        game.len() + 1 + names.len(),
+        "the game, the keystone and the placeholders"
+    );
+
+    // The size: 99 MiB of placeholders, and at most a unit of padding before the first.
+    let size = |p: &Path| std::fs::metadata(p).unwrap().len();
+    let extra = size(&pkg) - size(&one);
+    assert!(
+        (99 * PLACEHOLDER_LEN..99 * PLACEHOLDER_LEN + (1 << 20)).contains(&extra),
+        "{extra} more bytes"
+    );
+
+    // A package of that package is the same game: its placeholders give way to new ones.
+    let again_out = TempDir::new("hundred-again");
+    let again = build(&BuildRequest {
+        playgo_chunks: AUTO_CHUNKS,
+        ..request(&pkg, again_out.path())
+    });
+    assert_eq!(
+        playgo::source_chunk_count(&packaged_chunk_table(&again)),
+        Some(100)
+    );
+
+    // A dump whose own table asks for 120 chunks gets 120.
+    let own = TempDir::new("hundred-own");
+    write_game(own.path(), 64 * 1024);
+    let chunks: Vec<Vec<u32>> = (0..120).map(|k| vec![k]).collect();
+    let mchunks: Vec<(u64, u64)> = (0..120).map(|k| (k * 0x10000, 0x10000)).collect();
+    std::fs::write(
+        own.path().join("sce_sys/playgo-chunk.dat"),
+        playgo::chunk_dat(CONTENT_ID, &chunks, &mchunks, true),
+    )
+    .unwrap();
+    let own_out = TempDir::new("hundred-own-out");
+    let built = build(&BuildRequest {
+        playgo_chunks: AUTO_CHUNKS,
+        ..request(own.path(), own_out.path())
+    });
+    let d = packaged_chunk_table(&built);
+    assert_eq!(playgo::source_chunk_count(&d), Some(120));
+    let mut tree = source::open(&built).unwrap();
+    let held = tree
+        .files()
+        .iter()
+        .filter(|f| playgo::is_placeholder(&f.path))
+        .count();
+    assert_eq!(held, 119);
+    assert!(tree
+        .read("playgo-chunks/119.bin")
+        .unwrap()
+        .iter()
+        .all(|b| *b == 0));
 }
 
 #[test]

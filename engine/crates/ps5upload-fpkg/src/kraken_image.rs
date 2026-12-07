@@ -260,6 +260,14 @@ fn pipeline_local<T: Send, U: Send>(
     })
 }
 
+/// Whether `t` is a block of a PlayGo chunk placeholder (see `playgo::placeholders`).
+fn is_placeholder(t: &Todo) -> bool {
+    matches!(
+        (&t.owner, &t.source),
+        (Owner::File(_), Some((path, _))) if crate::playgo::is_placeholder(path)
+    )
+}
+
 /// Compress the image described by `plan` into `spool` from byte `base` on. `read` fetches a byte range of a source
 /// file, `metadata` is the metadata region's logical bytes and `keystone` the generated one.
 #[allow(clippy::too_many_arguments)]
@@ -292,6 +300,8 @@ pub fn compress(
     let mut file_stored_at = vec![0u64; files];
     let mut open: Option<(usize, Hasher)> = None;
     let mut done = 0u64;
+    // Whether the last block stored was a PlayGo placeholder's.
+    let mut in_placeholder = false;
     pipeline_local(
         threads.max(1),
         || {
@@ -334,8 +344,10 @@ pub fn compress(
         },
         |(t, bytes)| {
             // Stored (`PS5UPLOAD_FPKG_KRAKEN_STORE=1`, see `store_only`): every half raw, the same
-            // layout with nothing for the console's decoder to decompress.
-            let halves = if store_only() || level == kraken::Level::Stored {
+            // layout with nothing for the console's decoder to decompress. PlayGo's placeholders
+            // are always stored raw, as the official layout stores them: 1 MiB on whole 64 KiB
+            // units of their own (see `playgo::placeholders`).
+            let halves = if store_only() || level == kraken::Level::Stored || is_placeholder(&t) {
                 bytes
                     .chunks(kraken::HALF)
                     .map(|h| Half::Raw(h.to_vec()))
@@ -352,6 +364,18 @@ pub fn compress(
         |(t, bytes, halves)| {
             // Everything is stored back to back, so the stored position never jumps and the only
             // anchors the descriptor needs are the ones that open each 16-record window.
+            // Except around PlayGo's placeholders: each starts on a 64 KiB unit of its own, and
+            // what follows the last one on the next, so every chunk past 0 owns whole units no
+            // other chunk shares (see `playgo::placeholder_shape`). The stored position jumps
+            // there, which the descriptor marks with an anchor.
+            let placeholder = is_placeholder(&t);
+            let opens = matches!(&t.source, Some((_, 0)));
+            if (placeholder && opens) || (in_placeholder && !placeholder) {
+                let pad = cursor.next_multiple_of(crate::BLOCK) - cursor;
+                out.write_all(&vec![0u8; pad as usize])?;
+                cursor += pad;
+            }
+            in_placeholder = placeholder;
             if let Owner::File(afid) = t.owner {
                 if open.as_ref().is_none_or(|(a, _)| *a != afid) {
                     if let Some((a, h)) = open.take() {
