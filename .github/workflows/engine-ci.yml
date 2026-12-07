@@ -1647,8 +1647,10 @@ jobs:
         run: bash scripts/ci-apt.sh clang libclang-rt-18-dev
 
       # Self-tests that compile the payload's SQLite need the pinned amalgamation (not committed).
+      # Rust tests too: ps5upload-ctest's Rust tests compile the payload's C (13.1.10's stress job
+      # failed to build it when only a Rust test there had changed).
       - name: Fetch the pinned SQLite amalgamation
-        if: steps.plan.outputs.c == 'true'
+        if: steps.plan.outputs.c == 'true' || steps.plan.outputs.rust == 'true'
         run: PS5_SDK_INSTALL_DIR="$RUNNER_TEMP/ps5-payload-sdk" bash scripts/install-ps5-sdk.sh
 
       - name: Install Rust (rust-toolchain.toml)
