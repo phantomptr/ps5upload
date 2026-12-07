@@ -57,6 +57,17 @@ export interface JoinGuest {
   /** The user they played as last time here (a friend, or the same device): offered first, never
    *  given without the host's confirm. */
   lastUser: { id: number; name: string } | null;
+  /** Where they are with their controller (engine `pick`); null from an engine before Quick Play
+   *  rooms. */
+  pick: PlayerPick;
+  /** "playing": the user they picked on the PS5's picker (`name` null: a Quick Play guest). */
+  pickedUser: { id: number | null; name: string | null } | null;
+  /** "queued": their place in line (1: next). */
+  queuePos: number | null;
+  /** "user": a Quick Play guest an earlier player left signed in, given to them. */
+  leftover: boolean;
+  /** Times they picked the host's profile in the last 10 minutes. */
+  hostPicks: number;
   /** The PS5 keeps refusing their controller (#1079): nothing they press reaches the TV. */
   padRefused: boolean;
   /** How the picture looks on their side, from their page's own report: "smooth", "stutters",
@@ -115,6 +126,43 @@ export interface JoinViewer {
 
 /** A picture a guest's app said it can't show (engine join.rs `codec_warning`). */
 export type CodecWarning = "hevc" | "main10" | null;
+
+/** Where a player is with their controller (engine `pick`): choosing on the PS5's picker, waiting
+ *  their turn to, playing as who they picked, in a user the host gave, waiting for that user, back
+ *  to the picker after picking the host's profile or a user in use, stopped (the host's profile 3
+ *  times), taken back by the host, timed out (no pick in 45 s), or on the host's own controller. */
+export type PlayerPick =
+  | "picking"
+  | "queued"
+  | "playing"
+  | "user"
+  | "waiting_user"
+  | "host_pick"
+  | "taken_user"
+  | "stopped"
+  | "taken_back"
+  | "timed_out"
+  | "stream_seat"
+  | null;
+
+const PICKS: ReadonlySet<string> = new Set([
+  "picking",
+  "queued",
+  "playing",
+  "user",
+  "waiting_user",
+  "host_pick",
+  "taken_user",
+  "stopped",
+  "taken_back",
+  "timed_out",
+  "stream_seat",
+]);
+
+/** The engine's `pick`; anything else is null. */
+export function readPick(v: unknown): PlayerPick {
+  return typeof v === "string" && PICKS.has(v) ? (v as PlayerPick) : null;
+}
 
 /** Why a player waits for a user (engine `wait_why`). */
 export type WaitWhy = "none" | "owner" | "not_seated" | null;
@@ -308,6 +356,11 @@ export interface JoinHostState {
   room: RoomInfo;
   /** What the next room opens with (kept by the engine); null from an engine before 13.0.2. */
   roomSaved: SavedRoom | null;
+  /** The host's own controller may have lost its user (engine `host_fix`): the user to pick again
+   *  (null: not known); null when all is well. */
+  hostFix: { user: string | null } | null;
+  /** 4 users are signed in on the PS5 and no guest is free (engine `users_full`). */
+  usersFull: boolean;
 }
 
 export const EMPTY_JOIN: JoinHostState = {
@@ -326,6 +379,8 @@ export const EMPTY_JOIN: JoinHostState = {
   ws: null,
   room: DEFAULT_ROOM,
   roomSaved: null,
+  hostFix: null,
+  usersFull: false,
 };
 
 const STATES: ReadonlySet<string> = new Set(["asking", "picking_user", "playing", "reconnecting", "left"]);
@@ -514,6 +569,11 @@ export function readJoinState(v: unknown): JoinHostState {
       waitWhy: g.wait_profile === true ? readWaitWhy(g.wait_why) : null,
       userGone: g.user_gone === true,
       lastUser: readUserRef(g.last_user),
+      pick: readPick(g.pick),
+      pickedUser: readPickedUser(g.picked_user),
+      queuePos: num(g.queue_pos),
+      leftover: g.leftover === true,
+      hostPicks: num(g.host_picks) ?? 0,
       padRefused: g.pad_refused === true,
       quality: readQuality(g.quality),
       carries: readCarries(g.link),
@@ -576,7 +636,16 @@ export function readJoinState(v: unknown): JoinHostState {
     ws: typeof o.ws === "string" && /^wss?:\/\//.test(o.ws) ? o.ws : invite ? socketOf(invite.url) : null,
     room: readRoom(o.room),
     roomSaved: readSavedRoom(o.room_saved),
+    hostFix: o.host_fix && typeof o.host_fix === "object" ? { user: str((o.host_fix as Record<string, unknown>).user) } : null,
+    usersFull: o.users_full === true,
   };
+}
+
+/** `picked_user`: {id, name|null} (name null: a Quick Play guest). */
+export function readPickedUser(v: unknown): { id: number | null; name: string | null } | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  return { id: num(o.id), name: str(o.name) };
 }
 
 /** The engine's `viewers` rows, oldest first as it sends them. */
@@ -1059,6 +1128,15 @@ export const joinApi = {
   /** Gives one player a PS5 user (POST /api/join/assign); a refusal says why (`signed_out`,
    *  `host_user`, `host_unknown`, `in_use`, `not_waiting`, `no_guest`). */
   assign: (addr: string, id: number, user: number) => changeOrWhy("/api/join/assign", addr, { id, user }),
+  /** Takes one player's controller back (POST /api/join/take_back): they stay and can watch. */
+  takeBack: (addr: string, id: number) => changeOrWhy("/api/join/take_back", addr, { id }),
+  /** Gives it back (POST /api/join/give_back): the PS5's picker shows again, or they are seated in
+   *  their user. */
+  giveBack: (addr: string, id: number) => changeOrWhy("/api/join/give_back", addr, { id }),
+  /** Every player's controller back (POST /api/join/take_back_all). */
+  takeBackAll: (addr: string) => changeOrWhy("/api/join/take_back_all", addr, {}),
+  /** Another turn on the PS5's picker for a player whose turn ran out (POST /api/join/retry_pick). */
+  retryPick: (addr: string, id: number) => changeOrWhy("/api/join/retry_pick", addr, { id }),
   /** The host's own user (Player 1), before the room opens (POST /api/join/host_user); 409
    *  `open` while a room is open. */
   hostUser: async (addr: string, user: number): Promise<{ error: string | null }> => {

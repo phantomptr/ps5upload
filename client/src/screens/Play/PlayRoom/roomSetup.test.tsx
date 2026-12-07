@@ -17,7 +17,6 @@ import {
   codecFor,
   consoleUsers,
   draftFacts,
-  extraPlayers,
   findHost,
   preselect,
   readyChecks,
@@ -94,32 +93,22 @@ describe("who the host is", () => {
   });
 });
 
-describe("the checks for 2, 3 and 4 players", () => {
+describe("the checks: Remote Play and you in front, no users for players", () => {
   // PhantomPtr in front, User3 signed in, User1 and User2 signed out (after a restart).
   const users = consoleUsers(join([[ME, "PhantomPtr", true], [U3, "User3"]]), info, RP);
 
-  it("N-1 more users, signed in, you in front", () => {
-    expect(extraPlayers(2)).toEqual([2]);
-    expect(extraPlayers(9)).toEqual([2, 3, 4]);
-    expect(readyChecks(2, users, true)).toMatchObject({
-      need: 1,
-      users: 3,
-      usersOk: true,
-      signedIn: 1,
-      signedOk: true,
-      front: { kind: "ok", name: "PhantomPtr" },
-      left: 0,
-    });
-    expect(readyChecks(3, users, true)).toMatchObject({ need: 2, signedIn: 1, signedOk: false, signedOut: ["User1", "User2"], left: 1 });
-    expect(readyChecks(4, users, false)).toMatchObject({ remotePlay: false, need: 3, usersOk: true, signedOk: false, left: 2 });
-    // Only the host on the PS5: no more users at all.
+  it("ready with no extra users signed in, or none at all", () => {
+    expect(readyChecks(users, true)).toEqual({ remotePlay: true, front: { kind: "ok", name: "PhantomPtr" }, left: 0 });
+    expect(readyChecks(users, false)).toMatchObject({ remotePlay: false, left: 1 });
+    // Only the host on the PS5: still ready (players pick Quick Play).
     const alone = consoleUsers(join([[ME, "PhantomPtr", true]]), { ...info, users: [info.users[0]] }, RP);
-    expect(readyChecks(4, alone, true)).toMatchObject({ need: 3, users: 0, usersOk: false, signedIn: 0, signedOk: false, left: 2 });
+    expect(readyChecks(alone, true).left).toBe(0);
+    expect(setupNotes({ unread: false, streaming: false, checks: readyChecks(alone, true) })).toEqual([]);
   });
 
   it("someone else in front: switch back before opening", () => {
     const away = consoleUsers(join([[ME, "PhantomPtr"], [U1, "User1", true]]), info, RP);
-    const c = readyChecks(2, away, true);
+    const c = readyChecks(away, true);
     expect(c.front).toEqual({ kind: "switch", name: "PhantomPtr", other: "User1" });
     const notes = setupNotes({ unread: false, streaming: false, checks: c });
     expect(notes).toContainEqual({ kind: "front", name: "PhantomPtr" });
@@ -144,62 +133,45 @@ describe("Get your PS5 ready: each line says what to do next", () => {
     stream: RP,
     paired: true,
   });
-  const html = (r: Readiness, size = 3, streaming = false) =>
+  const html = (r: Readiness, streaming = false) =>
     renderToStaticMarkup(
       <MemoryRouter>
-        <RoomReadyChecklist host="10.0.0.2" size={size} ready={r} streaming={streaming} />
+        <RoomReadyChecklist host="10.0.0.2" ready={r} streaming={streaming} />
       </MemoryRouter>,
     );
   beforeEach(() => installWindowStub());
 
-  it("everything ready", () => {
-    const out = html(ready(join([[ME, "PhantomPtr", true], [U1, "User1"], [U2, "User2"]], ME)), 3);
-    expect(out).toContain("For a 3-player room: you + 2 more users on the PS5, all signed in. Viewers need nothing.");
+  it("everything ready: two lines and the optional tip, nothing about users for players", () => {
+    const out = html(ready(join([[ME, "PhantomPtr", true]], ME), { ...info, users: [info.users[0]] }));
+    expect(out).toContain("Friends pick Quick Play on your PS5 when they join. You don&#x27;t need to make users for them.");
     expect(out).toMatch(/data-testid="room-setup-left">Ready</);
-    for (const id of ["rp", "users", "signed", "front"]) expect(out).toMatch(new RegExp(`data-testid="room-setup-check-${id}" data-ok="yes"`));
+    for (const id of ["rp", "front"]) expect(out).toMatch(new RegExp(`data-testid="room-setup-check-${id}" data-ok="yes"`));
+    expect(out).not.toContain("room-setup-check-users");
+    expect(out).not.toContain("room-setup-check-signed");
     expect(out).toContain("You (PhantomPtr) are in front on the PS5.");
     expect(out).toContain("You play as PhantomPtr (Player 1).");
-    expect(out).not.toContain("room-setup-howto");
-  });
-
-  it("missing users: how many, and the steps to add them", () => {
-    const out = html(ready(join([[ME, "PhantomPtr", true]], ME), { ...info, users: [info.users[0]] }), 4);
-    expect(out).toMatch(/data-testid="room-setup-check-users" data-ok="no"/);
-    expect(out).toContain("Users still to add: 3. Add them at the PS5, once:");
-    expect(out).toContain('data-testid="room-setup-howto"');
-    expect(out).toContain("At the PS5, with its controller:");
-    expect(out).toContain("Select <strong");
-    expect(out).toContain("Repeat for each user you need. This line turns green by itself.");
-    expect(out).toContain("The PS5 doesn&#x27;t allow switching users while Remote Play is on, so do this before you open the room.");
-    expect(out).toMatch(/data-testid="room-setup-left">2 things left</);
-  });
-
-  it("signed-out users: named, with the steps to sign them in", () => {
-    const two = html(ready(join([[ME, "PhantomPtr", true], [U3, "User3"]], ME)), 3);
-    expect(two).toContain("Signed out: User1, User2. Sign them in at the PS5:");
-    expect(two).toContain('data-testid="room-setup-signin-howto"');
-    const one = html(ready(join([[ME, "PhantomPtr", true], [U3, "User3"], [U2, "User2"]], ME)), 4);
-    expect(one).toContain("User1 is signed out. Sign it in at the PS5:");
-    expect(one).toMatch(/data-testid="room-setup-left">1 thing left</);
+    expect(out).toContain("Optional: make a user per friend if you want their saves kept.");
+    // The steps stay folded under Advanced.
+    expect(out).toContain('data-testid="room-setup-users-howto-toggle"');
+    expect(out).not.toContain('data-testid="room-setup-howto"');
   });
 
   it("someone else in front: who, and how to switch back", () => {
-    const out = html(ready(join([[ME, "PhantomPtr"], [U1, "User1", true]], ME)), 2);
+    const out = html(ready(join([[ME, "PhantomPtr"], [U1, "User1", true]], ME)));
     expect(out).toContain("User1 is in front on the PS5. Switch back to PhantomPtr:");
     expect(out).toContain('data-testid="room-setup-switch-howto"');
   });
 
   it("not chosen yet: the host picks their own user, preselected from Remote Play", () => {
-    const out = html(ready(join([[ME, "PhantomPtr"], [U1, "User1", true]])), 2);
+    const out = html(ready(join([[ME, "PhantomPtr"], [U1, "User1", true]])));
     expect(out).toContain("You are Player 1. Which PS5 user are you?");
     expect(out).toMatch(/<option value="4096" selected="">PhantomPtr<\/option>/);
   });
 
-  it("while the room is open: one line when users are signed out", () => {
-    const live = html(ready(join([[ME, "PhantomPtr", true]], ME)), 2, true);
-    expect(live).toContain("Some players&#x27; users are signed out, as after a PS5 restart.");
-    const fine = html(ready(join([[ME, "PhantomPtr", true], [U1, "User1"]], ME)), 2, true);
-    expect(fine).toContain("To add or sign in users, stop Remote Play first.");
+  it("while the room is open: only who you play as", () => {
+    const live = html(ready(join([[ME, "PhantomPtr", true]], ME)), true);
+    expect(live).toContain("You play as PhantomPtr (Player 1).");
+    expect(live).not.toContain("signed out");
   });
 
   it("couldn't read the users: said", () => {
@@ -207,7 +179,7 @@ describe("Get your PS5 ready: each line says what to do next", () => {
   });
 });
 
-describe("a player's card: which PS5 user they play as", () => {
+describe("a player's card: giving a PS5 user (optional)", () => {
   beforeEach(() => installWindowStub());
   const guestsOf = (rows: Array<Record<string, unknown>>): JoinGuest[] => readJoinState({ open: true, guests: rows }).guests;
   const users = consoleUsers(join([[ME, "PhantomPtr", true], [U1, "User1"], [U2, "User2"]], ME), info, RP);
@@ -224,8 +196,8 @@ describe("a player's card: which PS5 user they play as", () => {
       { id: U3, name: "User3", why: { kind: "signed_out" } },
     ]);
     expect(o.some((x) => x.id === ME)).toBe(false);
-    expect(assignNeed(alex, o)).toEqual({ kind: "choose" });
-    const out = renderToStaticMarkup(<AssignUser addr="a" guest={alex} guests={[bea, alex]} users={users} name="Alex" onWatch={null} />);
+    expect(assignNeed(alex)).toEqual({ kind: "choose" });
+    const out = renderToStaticMarkup(<AssignUser addr="a" guest={alex} guests={[bea, alex]} users={users} name="Alex" onDone={null} />);
     expect(out).toContain("Alex joined. Choose which PS5 user Alex plays as:");
     expect(out).toMatch(/<option value="12288" disabled="">User2 · playing: Bea<\/option>/);
     expect(out).toMatch(/<option value="20480" disabled="">User3 · sign it in on the PS5<\/option>/);
@@ -236,7 +208,7 @@ describe("a player's card: which PS5 user they play as", () => {
     const [kim] = guestsOf([{ id: 3, name: "Kim", player: 2, state: "picking_user", wait_profile: true, last_user: { id: U1, name: "User1" } }]);
     const o = assignOptions(users, [kim], kim);
     expect(preselect(o, kim)).toBe(U1);
-    const out = renderToStaticMarkup(<AssignUser addr="a" guest={kim} guests={[kim]} users={users} name="Kim" onWatch={null} />);
+    const out = renderToStaticMarkup(<AssignUser addr="a" guest={kim} guests={[kim]} users={users} name="Kim" onDone={() => {}} />);
     expect(out).toMatch(/<option value="8192" selected="">User1<\/option>/);
     expect(out).toContain('data-testid="pt-player-assign-ok"');
     // Taken by someone else now: nothing preselected.
@@ -244,28 +216,25 @@ describe("a player's card: which PS5 user they play as", () => {
     expect(preselect(assignOptions(users, [kim, bea], kim), kim)).toBeNull();
   });
 
-  it("no free user: sign one in or move them to watching", () => {
+  it("opened by the host: the list with Cancel, even with no free user", () => {
     const [bea, cy, alex] = guestsOf([
       { id: 1, name: "Bea", player: 2, state: "playing", plays_as: { id: U1, name: "User1" } },
       { id: 4, name: "Cy", player: 3, state: "playing", plays_as: { id: U2, name: "User2" } },
-      { id: 2, name: "Alex", player: 4, state: "picking_user", wait_profile: true },
+      { id: 2, name: "Alex", player: 4, state: "playing", pick: "playing", picked_user: { id: 9, name: null } },
     ]);
-    const all = [bea, cy, alex];
-    expect(assignNeed(alex, assignOptions(users, all, alex))).toEqual({ kind: "no_free" });
-    const out = renderToStaticMarkup(<AssignUser addr="a" guest={alex} guests={all} users={users} name="Alex" onWatch={() => {}} />);
-    // the signed-out users are named, with how to sign one in (the PS5 blocks it during Remote Play)
-    expect(out).toMatch(/Signed out on this PS5: [^.]*User3/);
-    expect(out).toContain("stop Remote Play");
-    expect(out).toContain('data-testid="pt-player-to-watch"');
+    const out = renderToStaticMarkup(<AssignUser addr="a" guest={alex} guests={[bea, cy, alex]} users={users} name="Alex" onDone={() => {}} />);
+    expect(out).toContain('data-testid="pt-player-assign-cancel"');
+    expect(out).not.toContain("No free user");
+    expect(out).not.toContain("Alex joined.");
   });
 
   it("their user signed out mid-game: said in yellow; seated: who they play as", () => {
     const [bea] = guestsOf([{ id: 1, name: "Bea", player: 2, state: "playing", plays_as: { id: U1, name: "User1" }, user_gone: true }]);
-    expect(assignNeed(bea, assignOptions(users, [bea], bea))).toEqual({ kind: "signed_out", name: "User1" });
-    const out = renderToStaticMarkup(<AssignUser addr="a" guest={bea} guests={[bea]} users={users} name="Bea" onWatch={null} />);
+    expect(assignNeed(bea)).toEqual({ kind: "signed_out", name: "User1" });
+    const out = renderToStaticMarkup(<AssignUser addr="a" guest={bea} guests={[bea]} users={users} name="Bea" onDone={null} />);
     expect(out).toContain("User1 signed out on the PS5. Sign it in again there, or choose another user. Bea waits until then.");
     const [ok] = guestsOf([{ id: 1, name: "Bea", player: 2, state: "playing", plays_as: { id: U1, name: "User1" } }]);
-    expect(renderToStaticMarkup(<AssignUser addr="a" guest={ok} guests={[ok]} users={users} name="Bea" onWatch={null} />)).toContain("Bea plays as User1.");
+    expect(renderToStaticMarkup(<AssignUser addr="a" guest={ok} guests={[ok]} users={users} name="Bea" onDone={null} />)).toBe("");
   });
 });
 

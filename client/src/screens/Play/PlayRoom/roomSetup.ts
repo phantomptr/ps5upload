@@ -3,12 +3,10 @@
 // tested on its own.
 //
 // Facts it rests on: a PS5 seats 4 players at most, the host is Player 1, so a room has up to 3
-// more players (2-4). Nobody picks a user on the TV (it offers the host's own first, and picking
-// it ends the host's stream): the host gives each player one of the PS5's users as they join
-// (POST /api/join/assign). So N players need N-1 more users on the PS5, made once and kept, all
-// signed in. The PS5 refuses Switch user / Add user while Remote Play is connected, so users are
-// made and signed in at the PS5 with its controller before the stream starts; after a PS5 restart
-// they are signed out again.
+// more players (2-4). Each player picks Quick Play on the PS5's own picker; the engine puts the
+// controller back when someone picks the host's profile, and the host can take a controller back.
+// Giving a player one of the PS5's users (POST /api/join/assign) is optional: for a host who wants
+// a friend's saves kept with one user. Nothing about users is needed before opening.
 //
 // The host ("you", Player 1) is the user the host chose and confirmed (POST /api/join/host_user,
 // before the room opens); before that, the user the Remote Play pairing plays as (its account id,
@@ -103,36 +101,19 @@ export function consoleUsers(join: ProfilesState | null, info: ProfileInfo | nul
   return out.map((u) => (u.id === h.id ? { ...u, host: true } : u));
 }
 
-/** The extra players of a room of `size` (2-4): 2 up to `size`. */
-export function extraPlayers(size: number): number[] {
-  const n = Math.max(2, Math.min(4, Math.round(size)));
-  return Array.from({ length: n - 1 }, (_, i) => i + 2);
-}
-
-/** The checks of "Get your PS5 ready" for a room of `size` players:
+/** The checks of "Get your PS5 ready":
  *  - remotePlay: this computer is paired with the PS5;
- *  - users: extra users on the PS5 (any but the host's), of `need` = size - 1;
- *  - signedIn: those signed in now (shown up to `need`); `signedOut`: the names of extra users
- *    on the PS5 that are signed out (the ones to sign in);
  *  - front: the host's user is in front ("ok"), someone else is or nobody ("switch", `other` the
- *    one in front), or the host's user is not known ("unknown"). */
+ *    one in front), or the host's user is not known ("unknown").
+ *  Players need no users of their own (they pick Quick Play). */
 export interface ReadyChecks {
   remotePlay: boolean;
-  need: number;
-  users: number;
-  usersOk: boolean;
-  signedIn: number;
-  signedOk: boolean;
-  signedOut: string[];
   front: { kind: "ok"; name: string } | { kind: "switch"; name: string; other: string | null } | { kind: "unknown" };
-  /** How many of the four lines are not done yet (0: ready). */
+  /** How many of the two lines are not done yet (0: ready). */
   left: number;
 }
 
-export function readyChecks(size: number, users: ConsoleUserFacts[], remotePlay: boolean): ReadyChecks {
-  const need = extraPlayers(size).length;
-  const extra = users.filter((u) => !u.host);
-  const signed = extra.filter((u) => u.signedIn).length;
+export function readyChecks(users: ConsoleUserFacts[], remotePlay: boolean): ReadyChecks {
   const host = users.find((u) => u.host);
   const fg = users.find((u) => u.foreground);
   const front: ReadyChecks["front"] = !host
@@ -140,18 +121,10 @@ export function readyChecks(size: number, users: ConsoleUserFacts[], remotePlay:
     : host.foreground
       ? { kind: "ok", name: host.name }
       : { kind: "switch", name: host.name, other: fg?.name || null };
-  const usersOk = extra.length >= need;
-  const signedOk = signed >= need;
   return {
     remotePlay,
-    need,
-    users: extra.length,
-    usersOk,
-    signedIn: Math.min(signed, need),
-    signedOk,
-    signedOut: extra.filter((u) => !u.signedIn && u.name).map((u) => u.name),
     front,
-    left: [remotePlay, usersOk, signedOk, front.kind === "ok"].filter((ok) => !ok).length,
+    left: [remotePlay, front.kind === "ok"].filter((ok) => !ok).length,
   };
 }
 
@@ -196,20 +169,18 @@ export type AssignNeed =
   | { kind: "none" }
   /** Choose one of the free users. */
   | { kind: "choose" }
-  /** No free signed-in user: sign one in on the PS5, or let them watch. */
-  | { kind: "no_free" }
   /** Their user signed out on the PS5: sign it in again (their input is stopped). */
   | { kind: "signed_out"; name: string }
   /** Given, being seated (the helper may still be starting). */
   | { kind: "seating" };
 
-/** `options` null: the PS5's users are not read yet (nothing is said to be missing then). */
-export function assignNeed(guest: JoinGuest, options: AssignOption[] | null): AssignNeed {
+/** For an engine before Quick Play rooms, where a player waits for the host's user. */
+export function assignNeed(guest: JoinGuest): AssignNeed {
   if (guest.status === "left" || guest.streamSeat) return { kind: "none" };
   if (guest.userGone) return { kind: "signed_out", name: guest.playsAs ?? "" };
   if (!guest.waitProfile) return { kind: "none" };
   if (guest.waitWhy === "not_seated") return { kind: "seating" };
-  return !options || options.some((o) => o.why == null) ? { kind: "choose" } : { kind: "no_free" };
+  return { kind: "choose" };
 }
 
 /** The stages of the flow. "stop" only while Remote Play runs on this PS5 and the host has not
@@ -267,8 +238,6 @@ export type SetupNote =
   | { kind: "unread" }
   | { kind: "streaming" }
   | { kind: "rp" }
-  | { kind: "users"; missing: number }
-  | { kind: "signed"; names: string[]; missing: number }
   /** Someone other than the host is in front (or nobody): switch back before opening. */
   | { kind: "front"; name: string };
 
@@ -289,8 +258,6 @@ export function setupNotes(s: {
   const c = s.checks;
   if (!c) return out;
   if (!c.remotePlay) out.push({ kind: "rp" });
-  if (!c.usersOk) out.push({ kind: "users", missing: c.need - c.users });
-  if (!c.signedOk) out.push({ kind: "signed", names: c.signedOut, missing: c.need - c.signedIn });
   // While streaming the stream already runs as the host: whoever is in front doesn't matter now.
   if (!s.streaming && c.front.kind === "switch") out.push({ kind: "front", name: c.front.name });
   return out;
