@@ -492,6 +492,7 @@ static const char *ps5_holds(const cnt_t *c) {
  * package: refused rather than handled). */
 static int cnt_region(cnt_t *c, int i, uint64_t at, uint32_t len) {
     int k;
+    if (len > MAX_TABLE) return -1; /* the largest region a rename loads; callers check it first too */
     for (k = 0; k < R_COUNT; k++)
         if (c->r[k].b && at < c->r[k].at + c->r[k].len && c->r[k].at < at + len) return -1;
     c->r[i].b = malloc(len ? len : 1);
@@ -1068,6 +1069,12 @@ static uint8_t *edit_param(const uint8_t *b, size_t n, const pdoc_t *d, const ed
     size_t ns = 0, oldl = 0, newl = 0, at = 0, k = 0, cn = 0, dn = 0, i;
     int j;
     pdoc_t *back = NULL;
+    if (n > MAX_PARAM) { /* the caller loads at most this much; checked here too */
+        free(steps);
+        free(lits);
+        say(err, cap, "param.json is larger than %u bytes", MAX_PARAM);
+        return NULL;
+    }
     if (!steps || !lits) goto oom;
     for (j = 0; j < ne; j++) {
         const span_t *sp = &d->nm[ed[j].i].span;
@@ -2239,7 +2246,8 @@ int pkg_name_plan(int fd, const pkg_name_change_t *chg, pkg_name_plan_t *plan, c
         for (i = 0; i < R_COUNT; i++) {
             reg_t *r = &L.cnt.r[i];
             if (!r->b) continue;
-            saved[i] = malloc(r->len ? r->len : 1);
+            /* cnt_region never loads more than MAX_TABLE; checked here too */
+            saved[i] = r->len <= MAX_TABLE ? malloc(r->len ? r->len : 1) : NULL;
             if (!saved[i]) {
                 free(np);
                 say(err, cap, "out of memory");
