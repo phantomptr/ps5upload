@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.11
 
 - **Create a room step by step, with your PS5 checked live.** **Create room** now walks you through it: stop Remote Play first if it's running, set up the room, get your PS5 ready, choose who can join, then check and open. **Get your PS5 ready** says what a room needs (for 4 players: you plus 3 more users on the PS5, all signed in; viewers need nothing), ticks each line as soon as it's done, and gives the exact steps at the PS5 for anything left: add users once, sign them in again after a restart, switch back to yourself. You choose which PS5 user is you. **Who will join?** picks the picture format: any device including PS4 (H.264), or PS5s, computers and phones (HEVC). Opening is never blocked. Not tested on a PS5 yet.
 - **You choose which PS5 user each player plays as.** When someone joins, their card says "Alex joined. Choose which PS5 user Alex plays as:"; until you choose, they can watch but not play. Each user plays for one player at a time, your own user is never offered, and someone who played with you before gets their last user suggested for you to confirm. Choosing a profile on the TV is turned off for now; we'll bring it back when there's a safer way to do it. **Guests play as** in Settings is gone. Hosting from the TV with PS5Upload Play works the same way: a waiting player's row in **My room** says **Choose a user**. Needs the updated PS5Upload Play on the players' PS5s and PS4s. Not tested on a PS5 yet.
