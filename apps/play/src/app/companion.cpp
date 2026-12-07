@@ -147,7 +147,28 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
         const int lu = d.get(g, "last_user");
         if (d.type(lu) == json::Type::object)
             x.last_user = static_cast<std::uint32_t>(d.integer(d.get(lu, "id")));
+        // Quick Play (13.1.12): where they are in choosing who they are on the PS5's picker
+        jstr(d, d.get(g, "pick"), x.pick, sizeof x.pick);
+        const int qp = d.get(g, "queue_pos");
+        x.queue_pos = d.type(qp) == json::Type::number ? static_cast<int>(d.integer(qp)) : 0;
+        const int pu = d.get(g, "picked_user");
+        if (d.type(pu) == json::Type::object)
+        {
+            x.picked_id = static_cast<std::uint32_t>(d.integer(d.get(pu, "id")));
+            jname(d, d.get(pu, "name"), x.picked_name, sizeof x.picked_name);
+            x.picked_quick = !x.picked_name[0];
+        }
+        x.leftover = d.boolean(d.get(g, "leftover"));
+        const int hp = d.get(g, "host_picks");
+        x.host_picks = d.type(hp) == json::Type::number ? static_cast<int>(d.integer(hp)) : 0;
     }
+    const int hf = d.get(tog, "host_fix");
+    if (d.type(hf) == json::Type::object)
+    {
+        doc.host_fix = true;
+        jname(d, d.get(hf, "user"), doc.host_fix_user, sizeof doc.host_fix_user);
+    }
+    doc.users_full = d.boolean(d.get(tog, "users_full"));
     // The PS5's users (13.1.11): the key is there (null before they were read) where PS5Upload
     // takes the assign intent.
     const int pu = d.get(tog, "ps5_users");
@@ -177,7 +198,7 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
     if (d.type(vmax) == json::Type::number)
         doc.viewers_max = static_cast<int>(d.integer(vmax));
     const int vs = d.get(tog, "viewers");
-    for (std::uint32_t i = 0; d.type(vs) == json::Type::array && i < d.count(vs) && doc.n_viewers < 4; ++i)
+    for (std::uint32_t i = 0; d.type(vs) == json::Type::array && i < d.count(vs) && doc.n_viewers < 16; ++i)
     {
         const int g = d.item(vs, i);
         if (d.type(g) != json::Type::object)
@@ -828,6 +849,11 @@ std::size_t assign(char *out, std::size_t cap, long long guest, std::uint32_t us
     return fit(std::snprintf(out, cap, "\"assign\":{\"id\":%lld,\"user\":%u}", guest, static_cast<unsigned>(user)), cap);
 }
 
+std::size_t by_id(char *out, std::size_t cap, const char *kind, long long guest) noexcept
+{
+    return fit(std::snprintf(out, cap, "\"%s\":{\"id\":%lld}", kind, guest), cap);
+}
+
 std::size_t mute_id(char *out, std::size_t cap, long long viewer, bool voice, bool chat) noexcept
 {
     return fit(std::snprintf(out, cap, "\"mute\":{\"id\":%lld,\"voice\":%s,\"chat\":%s}", viewer, voice ? "true" : "false",
@@ -910,6 +936,29 @@ bool Companion::read_users() noexcept
     const bool known = view_.doc.assign_known;
     pthread_mutex_unlock(&lock_);
     return known && intent("\"users\":{}");
+}
+
+bool Companion::take_back(long long guest) noexcept
+{
+    char b[64];
+    return intents::by_id(b, sizeof b, "take_back", guest) && intent(b);
+}
+
+bool Companion::give_back(long long guest) noexcept
+{
+    char b[64];
+    return intents::by_id(b, sizeof b, "give_back", guest) && intent(b);
+}
+
+bool Companion::retry_pick(long long guest) noexcept
+{
+    char b[64];
+    return intents::by_id(b, sizeof b, "retry_pick", guest) && intent(b);
+}
+
+bool Companion::take_back_all() noexcept
+{
+    return intent("\"take_back_all\":{}");
 }
 
 bool Companion::ready_check() noexcept

@@ -263,6 +263,14 @@ bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
         ev.move_first = d.boolean(d.get(v, "move_first"));
         ev.took_host = d.boolean(d.get(v, "took_host"));
         ev.wait_profile = d.boolean(d.get(v, "wait_profile"));
+        copy(ev.pick, sizeof ev.pick, d, d.get(v, "pick"));
+        const int qp = d.get(v, "queue_pos");
+        ev.queue_pos = d.type(qp) == json::Type::number ? static_cast<int>(d.integer(qp)) : 0;
+        const int hp = d.get(v, "host_pick");
+        ev.host_pick = d.type(hp) == json::Type::number ? static_cast<int>(d.integer(hp))
+                       : d.boolean(hp)                   ? 1
+                                                         : 0;
+        copy_shown(ev.free_guest, sizeof ev.free_guest, d, d.get(v, "free_guest"));
         copy(ev.role_word, sizeof ev.role_word, d, d.get(v, "role"));
         read_viewer(d, d.get(v, "viewer"), ev);
         return true;

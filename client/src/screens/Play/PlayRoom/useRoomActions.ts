@@ -3,7 +3,7 @@ import { useCallback } from "react";
 import { roomApi, type RoomBody, type RoomRefusal } from "../../../lib/room/room";
 import { pushNotification } from "../../../state/notifications";
 import { useTr } from "../../../state/lang";
-import { joinApi, type JoinHostState } from "../playTogetherState";
+import { joinApi, type JoinHostState, type JoinReply } from "../playTogetherState";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -81,7 +81,25 @@ export function useRoomActions(addr: string, onState: (s: JoinHostState) => void
     },
     [addr, onState, people, tr],
   );
+  // The controller calls answer the whole state (or why not).
+  const told = useCallback(
+    (r: JoinReply): boolean => {
+      if (r.state) {
+        onState(r.state);
+        return true;
+      }
+      const why = r.error === "not_player" ? "no_player" : r.error;
+      pushNotification("warning", refusalText(tr, why as RoomRefusal, people));
+      return false;
+    },
+    [onState, people, tr],
+  );
   return {
+    /** One player's controller back (they stay and can watch), or given back to them. */
+    takeBack: (id: number) => joinApi.takeBack(addr, id).then(told),
+    giveBack: (id: number) => joinApi.giveBack(addr, id).then(told),
+    takeBackAll: () => joinApi.takeBackAll(addr).then(told),
+    retryPick: (id: number) => joinApi.retryPick(addr, id).then(told),
     update: (body: RoomBody) => roomApi.update(addr, body).then(after),
     lock: (lock: boolean) => roomApi.lock(addr, lock).then(after),
     kick: (player: number, block: "room" | "always" | null) => roomApi.kick(addr, player, block).then(after),

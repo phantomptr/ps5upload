@@ -126,9 +126,10 @@ $(T)/test_rtc: tests/test_rtc.cpp src/net/rtc.cpp src/net/rtc.hpp src/net/net.cp
 	    src/net/net.cpp src/net/hub.cpp src/net/tls.cpp $(CORE) $(HOST_LIBS)
 
 # Play Rooms (docs/ROOMS.md): lists, chat, voice, seats, the sealed knock (BearSSL).
-$(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) $(BR_LIB) $(RTC_LIB) $(wildcard src/*/*.hpp)
+$(T)/test_rooms: tests/test_rooms.cpp $(CORE) $(NET) src/ui/strings.cpp src/ui/i18n.cpp $(BR_LIB) $(RTC_LIB) $(wildcard src/*/*.hpp)
 	@mkdir -p $(T)
-	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) $(HOST_LIBS)
+	$(HOST_CXX) $(HOST_FLAGS) $(SAN) $(TLS_INC) -DPLAY_TEST_LOOPBACK -pthread -o $@ tests/test_rooms.cpp $(CORE) $(NET) \
+	    src/ui/strings.cpp src/ui/i18n.cpp $(HOST_LIBS)
 
 # The PS4 port (docs/PS4_SPIKE.md): the picture conversion, and the controller's mapping (shared
 # with the PS5) from a DualShock 4 sample to the engine's pad frame. Plain C++, tested here.

@@ -356,9 +356,10 @@ anywhere else, and plays your PS5 as Player 2, 3 or 4 while you play as Player 1
 3. **Let in.** Their name pops up over your picture: press **Let in** (or **Say no**). People you've
    played with get in without asking, unless you turn that off (see "Who can find my Play Room, and
    who gets in?").
-4. **Choose who they play as.** Their card says "Alex joined. Choose which PS5 user Alex plays as:".
-   Pick one of the extra users you made on the PS5 (see "How do I get my PS5 ready to host a Play
-   Room?"), and they can play.
+4. **They choose Quick Play.** On the PS5's own "Who's using this controller?" picker, each player
+   chooses **Quick Play**, one at a time. On a phone or browser they press the PS button (on a
+   phone the on-screen one); in PS5Upload Play they hold **OPTIONS + TOUCHPAD** to press PS. See
+   "Which PS5 user does a player play as?".
 
 They play with a controller connected to their device, the keyboard, or the on-screen controls on
 a phone, and hear the game. **Block PS & Create for friends** is on by default, so a stray press
@@ -465,31 +466,36 @@ for them. Over the internet a watcher only watches and can't be handed the contr
 We don't support forwarding the engine's port on your router: its pages use plain `http`.
 
 **Q: How do I get my PS5 ready to host a Play Room?**
-A PS5 takes 4 players at most, and you are Player 1. Each other player needs their own user on the
-PS5, signed in. So for a 4-player room you need 3 more users; for 2 players, 1 more. Viewers need
-nothing. **Create room** checks all of this live under **Get your PS5 ready** and says what's left.
+Set up Remote Play in PS5Upload, and be in front: the PS5 should show your own user, the one your
+Remote Play is set up with, when you open the room. That's all; players choose **Quick Play** on
+the PS5 when they join, so you don't need a user per friend. A PS5 takes 4 players at most, and you
+are Player 1. **Create room** checks this live under **Get your PS5 ready**.
 
-Do this at the PS5 with its controller, before you open the room. The PS5 doesn't allow switching
-users while Remote Play is on.
-
-- **Add users (once):** press the **PS button**, select your profile picture (top right), select
-  **Switch user**, then **Add user** and follow the PS5's steps. A user without a PlayStation
-  account is fine. Then switch back to yourself the same way. Repeat for each user you need. Users
-  you add stay on the PS5.
-- **After a PS5 restart:** the extra users are signed out. Sign each one in once: **PS button** ›
-  profile picture › **Switch user** › that user, then switch back to yourself.
-- **Make sure you're in front:** the PS5 should show your own user, the one your Remote Play is set
-  up with, when you open the room.
+Tip: if you want a friend's saves kept, make them their own user on the PS5 once (**PS button** ›
+your profile picture › **Switch user** › **Add user**, then switch back to yourself) and give it to
+them in the room (see the next answer). Do this before you open the room: the PS5 doesn't allow
+switching users while Remote Play is on, and extra users are signed out after a PS5 restart.
 
 **Q: Which PS5 user does a player play as?**
-The one you give them (13.1.11). When someone joins, their card on your screen asks which PS5 user
-they play as; until you choose, they can watch but their controller does nothing. Each user plays
-for one player at a time, and your own user is never offered. Someone who played with you before
-gets their last user suggested, and you confirm it. If no user is free, their card says so and
-offers **Move to viewers**.
+**Quick Play.** When a player joins, the PS5 asks "Who's using this controller?" and they choose
+**Quick Play**. On the join page they press the PS button (on a phone, the on-screen PS button);
+in PS5Upload Play they hold **OPTIONS + TOUCHPAD** to press PS. Only one player picks at a time;
+the others wait a few seconds for their turn.
 
-Choosing a profile on the TV is turned off for now. The host gives each player one of the PS5's
-users. We'll bring it back when there's a safer way to do it.
+Your own profile is protected. If a player picks it, PS5Upload puts their controller back at once
+so the picker shows again and tells them to choose Quick Play. After 3 such picks in 10 minutes
+their controller stays off until you give it back. If Remote Play stops because of such a pick,
+the room stays open and the stream starts again by itself.
+
+On a player's card, **Take back controller** leaves them in the room to watch, and **Give
+controller back** returns it; **Take back all controllers** is in the room menu. Want a friend's
+saves to stay with one user? **Give a PS5 user instead** on their card lets you choose one of the
+PS5's users for them.
+
+A Quick Play guest has no PlayStation account, so online-only game modes don't work for them. For
+those, give that player a user with an account with **Give a PS5 user instead**. A Quick Play guest
+left signed in by an earlier player is given to the next player by itself. The PS5 allows 4 users
+signed in at once.
 
 **Q: A friend's controller has its buttons mixed up.**
 On the invite page, **Check your controller** lights up what they press (12.0.0), and a
@@ -3539,8 +3545,9 @@ can't turn that rule off. What works:
 1. Stream as a **second PS5 user** (**Play › Stream as another user…**, see the answer above), and
    when your controller at the PS5 asks who is using it, pick **your main user**, not the one
    Play streams as.
-2. In a Play Room, give each player one of the PS5's extra users (see "Which PS5 user does a player
-   play as?"), so a player's controller never takes the stream's user.
+2. In a Play Room, players choose **Quick Play** (see "Which PS5 user does a player play as?"), so a
+   player's controller never takes the stream's user. If one picks your profile, PS5Upload puts
+   their controller back, and if the stream stops it starts again by itself.
 
 If the stream still ends, Play says whether the stream's own user was picked on the PS5.
 

@@ -79,6 +79,11 @@ struct GuestView
     bool wait_profile = false;
     char plays_as[48] = {};
     char host_user[48] = {};
+    // Quick Play (13.1.12, proto::GuestEvent): choosing who they are on the PS5's picker
+    char pick[16] = {};
+    int queue_pos = 0;
+    int host_pick = 0;
+    char free_guest[48] = {};
     char codec_warning[12] = {};
     std::uint64_t phase_since_us = 0;
     std::uint64_t pictures = 0, sounds = 0, pads_sent = 0;

@@ -25,7 +25,7 @@ inline int seat_of(const CompanionDoc &d, long long guest_id) noexcept
 // left, or the host gave them a seat: then they are among the guests).
 inline const CompanionDoc::Viewer *viewer_of(const CompanionDoc &d, long long id) noexcept
 {
-    for (int k = 0; k < d.n_viewers && k < 4; ++k)
+    for (int k = 0; k < d.n_viewers && k < 16; ++k)
         if (d.viewers[k].id == id)
             return &d.viewers[k];
     return nullptr;

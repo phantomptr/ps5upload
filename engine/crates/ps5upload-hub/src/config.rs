@@ -280,7 +280,8 @@ impl Default for RoomsConfig {
             ad_renew: Duration::from_secs(150),
             ad_max_bytes: 1024,
             ad_updates: Rule::new(6.0, 0.1),
-            max_lobby_guests: 16,
+            // 3 players and up to 16 viewers (13.1.12), with room for a few still knocking.
+            max_lobby_guests: 24,
             list_cache: Duration::from_secs(5),
             list_cache_cutback: Duration::from_secs(30),
             list_cache_entries: 512,
@@ -322,7 +323,8 @@ impl Default for Config {
                 .collect(),
             trusted_proxies: Vec::new(),
             client_ip_header: "x-forwarded-for".to_string(),
-            max_guests_per_room: 8,
+            // An invite room: 3 players and up to 16 viewers (13.1.12), and a reconnect or two.
+            max_guests_per_room: 24,
             // A household with a couple of devices each; a /48 is often one home or office.
             max_guests_per_client: 3,
             max_guests_per_v6_site: 6,

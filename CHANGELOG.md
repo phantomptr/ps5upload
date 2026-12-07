@@ -7,7 +7,13 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **A viewer's phone no longer says "Waiting for the picture…" over a working picture.** On a phone or browser that watches over the internet, the line stayed in the middle of the screen although the game showed fine. Not tested on every browser yet.
-- **With no free user, a player's card names the signed-out users and says how to sign one in.** The PS5 doesn't allow switching users during Remote Play, so the card says to stop it first, or to let them watch.
+- **Players choose Quick Play on the PS5, so you no longer need a user per friend.** When a player joins, they choose **Quick Play** on the PS5's own "Who's using this controller?" picker: on the join page they press the PS button (on a phone, the on-screen one); in PS5Upload Play they hold **OPTIONS + TOUCHPAD** to press PS. Only one player picks at a time; the others wait a few seconds for their turn. Creating a room now needs only Remote Play set up and you in front of the PS5. Not tested on a PS5 yet.
+- **Your own profile is protected in a room.** If a player picks your profile on the picker, PS5Upload puts their controller back at once so the picker shows again, and tells them to choose Quick Play. The same goes for a user another player is already using. After 3 such picks in 10 minutes their controller stays off until you give it back. If Remote Play stops because of such a pick, the room stays open and the stream starts again by itself. Not tested on a PS5 yet.
+- **Players keep their user.** A player who comes back, or gets their controller back, plays as the same user again without the picker. A Quick Play guest left signed in by an earlier player goes to the next player by itself. If the PS5 already has 4 users signed in, the room says so. Not tested on a PS5 yet.
+- **A room takes up to 16 viewers** (was 4). The Viewers setting says about how much of your upload each viewer uses; for a bigger audience, use Go live.
+- **Take back controller and Give controller back.** On a player's card, **Take back controller** leaves them in the room to watch, and **Give controller back** returns it. **Take back all controllers** is in the room menu. Not tested on a PS5 yet.
+- **Giving a player a PS5 user is now optional.** Want a friend's saves to stay with one user? **Give a PS5 user instead** on their card still lets you choose one of the PS5's users for them. Not tested on a PS5 yet.
+- **PS5Upload Play shows its controller shortcuts clearly.** When the PS5 asks who you are, a card says to hold **OPTIONS + TOUCHPAD** to press PS and then choose Quick Play. The first time you join, a card lists the shortcuts, and the Room menu shows them at the top and under **Controller help**. Not tested on a PS5 yet.
 - **The PS5 app's package now says PS5 in its name.** The release file is `PS5Upload-Play-PS5-FAKE99261-<version>.pkg`, like the PS4 one, so stores and people can tell the two apart.
 
 ## 13.1.11

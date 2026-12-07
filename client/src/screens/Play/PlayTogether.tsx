@@ -53,9 +53,9 @@ import { RoomSettings, viaText } from "./PlayRoom/RoomSettings";
 import { refusalText, useRoomActions, type RoomActions } from "./PlayRoom/useRoomActions";
 import { pushNotification } from "../../state/notifications";
 import { ViewersGroup, ViewersTrustNote } from "./PlayRoom/Viewers";
-import { AssignUser, TvPickOffNotice } from "./PlayRoom/AssignUser";
+import { PlayerPick } from "./PlayRoom/PlayerPick";
 import { useRoomReadiness } from "./PlayRoom/RoomReadyChecklist";
-import { assignNeed, assignOptions, consoleUsers, type ConsoleUserFacts } from "./PlayRoom/roomSetup";
+import { consoleUsers, type ConsoleUserFacts } from "./PlayRoom/roomSetup";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -157,8 +157,10 @@ export function guestStatusText(tr: Tr, g: JoinGuest): string {
     case "asking":
       return tr("pt_status_asking", undefined, "Asking");
     case "picking_user":
-      // A guest from Rooms or a code with no controller yet: they wait for the host's choice.
-      if (g.waitProfile) return tr("pt_status_waiting", undefined, "Waiting");
+      // No controller yet: waiting their turn, or for the user the host gave; or the host took it.
+      if (g.pick === "stopped" || g.pick === "taken_back") return tr("pt_status_no_controller", undefined, "No controller");
+      if (g.waitProfile || g.pick === "queued" || g.pick === "waiting_user" || g.pick === "timed_out")
+        return tr("pt_status_waiting", undefined, "Waiting");
       return tr("pt_status_picking", undefined, "Picking a user on the TV");
     case "reconnecting": {
       const time = clock(g.reconnectingLeftS ?? 0);
@@ -389,14 +391,7 @@ function PlayerCard({
             </p>
           )}
           {guest.status !== "left" && !onSeat && (
-            <AssignUser
-              addr={addr}
-              guest={guest}
-              guests={guests}
-              users={users}
-              name={friendName(tr, guest.name)}
-              onWatch={guest.canWatch && menu.viewerPlace ? () => void actions.toViewer(guest.id) : null}
-            />
+            <PlayerPick addr={addr} guest={guest} guests={guests} users={users} name={friendName(tr, guest.name)} actions={actions} />
           )}
           {guest.seatNote && guest.status !== "left" && (
             <p className="text-xs text-[var(--color-warn)]" data-testid="pt-player-seat-note" data-note={guest.seatNote}>
@@ -642,7 +637,6 @@ export function PlayTogetherPanel({
   // read also tells the engine when a player's user signed out).
   const roomReady = useRoomReadiness(addr, state.open && helperOk);
   const roomUsers = roomReady.join ? consoleUsers(roomReady.join, roomReady.info, roomReady.stream) : null;
-  const needsAssign = state.guests.some((g) => assignNeed(g, roomUsers ? assignOptions(roomUsers, state.guests, g) : null).kind !== "none");
   // An invite lasts 30 minutes: when it lapses while the panel is open, make the next one
   // (otherwise the panel showed "…" with no link and no way to get one).
   const lapsed = state.open && !state.invite && helperOk && !failed;
@@ -1028,11 +1022,7 @@ export function PlayTogetherPanel({
           <Step n={3} title={tr("pt_step_tv", undefined, "On the TV")}>
             <TvHint />
             <p className="text-xs text-[var(--color-muted)]">
-              {tr(
-                "pt_step_tv_body",
-                undefined,
-                "Nothing to do on the TV. Each player plays as the PS5 user you give them on their card below.",
-              )}
+              {tr("pt_step_tv_quick", undefined, "Each player presses PS and chooses Quick Play. You don't need to do anything.")}
             </p>
             <p className="text-xs text-[var(--color-muted)]">
               {tr(
@@ -1075,7 +1065,26 @@ export function PlayTogetherPanel({
         </ul>
       )}
 
-      {helperOk && !failed && needsAssign && <TvPickOffNotice />}
+      {helperOk && !failed && state.hostFix && (
+        <p className="text-sm text-[var(--color-warn)]" role="status" data-testid="room-host-fix">
+          {state.hostFix.user
+            ? tr(
+                "room_host_fix",
+                { name: state.hostFix.user },
+                `Your controller may have lost its user. At the PS5 or in Remote Play, press PS and pick ${state.hostFix.user}.`,
+              )
+            : tr("room_host_fix_unnamed", undefined, "Your controller may have lost its user. At the PS5 or in Remote Play, press PS and pick your own user.")}
+        </p>
+      )}
+      {helperOk && !failed && state.usersFull && (
+        <p className="text-xs text-[var(--color-warn)]" role="status" data-testid="room-users-full">
+          {tr(
+            "room_users_full",
+            undefined,
+            "The PS5 has 4 users signed in. A player can't get a guest until one signs out (PS button › your profile › Log out on that guest), or make them a viewer.",
+          )}
+        </p>
+      )}
 
       {helperOk && !failed && <ViewersGroup state={state} actions={actions} />}
 

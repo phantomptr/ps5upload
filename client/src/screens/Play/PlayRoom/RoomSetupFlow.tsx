@@ -77,12 +77,6 @@ export function noteText(tr: Tr, n: SetupNote): string {
       );
     case "rp":
       return tr("room_note_rp", undefined, "Remote Play isn't set up for this PS5 yet.");
-    case "users":
-      return tr("room_note_users", { n: n.missing }, `Users still to add on the PS5: ${n.missing}. Back to Get your PS5 ready for the steps.`);
-    case "signed":
-      return n.names.length
-        ? tr("room_note_signed", { names: n.names.join(", ") }, `Signed out: ${n.names.join(", ")}. Sign them in at the PS5 before you open.`)
-        : tr("room_note_signed_none", { n: n.missing }, `Users still to sign in: ${n.missing}.`);
     case "front":
       return tr("room_note_front", { name: n.name }, `Switch back to ${n.name} on the PS5 before you open.`);
   }
@@ -171,7 +165,7 @@ export function RoomSetupFlow({
   };
 
   // Nothing said about the PS5's users before they are read.
-  const checks = ready.join ? readyChecks(facts.size, consoleUsers(ready.join, ready.info, ready.stream), !!ready.paired) : undefined;
+  const checks = ready.join ? readyChecks(consoleUsers(ready.join, ready.info, ready.stream), !!ready.paired) : undefined;
   const notes = setupNotes({ unread: ready.read && !ready.join, streaming, checks });
   const next = stages[i + 1];
   const back = i > 0 ? stages[i - 1] : null;
@@ -252,11 +246,7 @@ export function RoomSetupFlow({
       {at === "ready" && host && (
         <div className="space-y-3">
           <p className="text-sm text-[var(--color-muted)]">
-            {tr(
-              "room_setup_ready_intro",
-              undefined,
-              "You are Player 1. Each other player plays as their own user on your PS5: you give them one when they join. Make the users once and keep them.",
-            )}
+            {tr("room_setup_ready_quick", undefined, "You are Player 1. Check these before you open the room.")}
           </p>
           <ChoiceRow
             label={tr("room_size", undefined, "Size")}
@@ -265,7 +255,7 @@ export function RoomSetupFlow({
             onPick={(n) => setDraft({ size: n })}
             testId="room-setup-size"
           />
-          <RoomReadyChecklist host={host} size={facts.size} ready={ready} streaming={streaming} />
+          <RoomReadyChecklist host={host} ready={ready} streaming={streaming} />
         </div>
       )}
 

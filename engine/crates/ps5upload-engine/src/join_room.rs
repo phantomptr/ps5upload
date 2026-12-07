@@ -87,7 +87,7 @@ pub(crate) const PW_ROOM_TRIES: usize = 20;
 /// Blocks kept "on this computer".
 pub(crate) const MAX_BLOCKS: usize = 256;
 /// Viewers (people who watch and hear, with no player's seat) at most.
-pub(crate) const VIEWERS_MAX: u8 = 4;
+pub(crate) const VIEWERS_MAX: u8 = 16;
 /// …and how many a room takes unless the host says otherwise.
 pub(crate) const VIEWERS_DEFAULT: u8 = 2;
 /// The 21 app languages a room may name.
@@ -2215,7 +2215,7 @@ mod tests {
             Visibility::Private
         );
         // A broken field keeps its default; the others load.
-        let bad = json!({"name": "ab", "visibility": "secret", "watchers": 9, "lang": "xx",
+        let bad = json!({"name": "ab", "visibility": "secret", "watchers": 99, "lang": "xx",
                          "region": "mars", "nearby": false});
         let r = RoomCfg::from_stored(Some(&bad));
         assert_eq!(

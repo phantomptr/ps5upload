@@ -327,7 +327,7 @@ struct RoomState
         long long id = 0;
         char name[40] = {};
         bool you = false, paused = false;
-    } viewers[4];
+    } viewers[16]; // up to 16 watch (13.1.12; 4 before)
     int n_viewers = 0;
     int viewers_max = -1;
     int you_rtt = -1, link_rtt = -1;

@@ -955,6 +955,8 @@ async fn a_pad_the_ps5_refuses_never_picks_and_is_told() {
     assert!(line.as_str().unwrap().contains("took none of their input"), "{line}");
     let (playing, strip) = with_party(&host_key(console), |p| {
         let playing = p.guests.iter().find(|g| g.id == id).unwrap().playing;
+        // PS (pressed now) still brings the picker up: it was not spent on a pick.
+        p.saw_input(id, vpad::button::PS, t);
         (playing, p.strip_mask(id).unwrap().1)
     })
     .unwrap();
@@ -1579,12 +1581,11 @@ async fn a_private_room_is_found_by_its_code_and_the_code_is_checked() {
     fresh_settings();
 }
 
-/// Nobody picks a user on the TV ("Who's using this controller?" offers the host's own user, and
-/// picking it ends the host's stream): someone from Rooms and an invited friend alike get no pad
-/// and wait (`wait_profile`), nothing they press goes anywhere, until the host gives them a user
-/// (`POST /api/join/assign`); then the pad is made seated in it.
+/// Quick Play (13.1.12): someone from Rooms and an invited friend alike get a pad with nobody on
+/// it at once and pick on the TV (only what chooses goes through); giving them a user (`POST
+/// /api/join/assign`) stays possible and makes the pad again, seated in it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn every_player_plays_only_in_a_user_the_host_gave() {
+async fn everyone_picks_quick_play_and_a_user_can_still_be_given() {
     let _turn = PARTY_TESTS.lock().await;
     fresh_settings();
     let console = "10.77.0.51";
@@ -1618,22 +1619,24 @@ async fn every_player_plays_only_in_a_user_the_host_gave() {
         .unwrap()
     };
     let (waits, open, plays, id) = state();
-    assert!(waits && !open && plays.is_none());
-    assert!(
-        !f.log().contains(&"open2".to_string()),
-        "no pad: {:?}",
-        f.log()
-    );
-    assert!(f.binds.lock().unwrap().is_empty(), "the host's own profile is never asked for");
+    assert!(!waits && open && plays.is_none());
+    assert!(f.log().contains(&"open2".to_string()), "a pad: {:?}", f.log());
+    assert!(f.binds.lock().unwrap().iter().all(Option::is_none), "the host's own profile is never asked for");
     let st = with_party(&host_key(console), |p| p.guest_status(id)).flatten().unwrap();
-    assert_eq!(st["status"]["wait_profile"], true, "{st}");
-    let snap = with_party(&host_key(console), |p| p.snapshot(Instant::now(), serde_json::Value::Null)).unwrap();
-    assert_eq!(snap["guests"][0]["wait_profile"], true, "the host sees them wait: {snap}");
     assert_eq!(
-        with_party(&host_key(console), |p| p.strip_mask(id)).flatten(),
-        None,
-        "nothing they press goes anywhere"
+        (&st["status"]["wait_profile"], &st["status"]["pick"]),
+        (&false.into(), &"picking".into()),
+        "{st}"
     );
+    let snap = with_party(&host_key(console), |p| p.snapshot(Instant::now(), serde_json::Value::Null)).unwrap();
+    assert_eq!(snap["guests"][0]["pick"], "picking", "the host sees them pick: {snap}");
+    let strip = with_party(&host_key(console), |p| p.strip_mask(id)).flatten().unwrap().1;
+    for b in [vpad::button::OPTIONS, vpad::button::TRIANGLE, vpad::button::L1, vpad::button::PS] {
+        assert_ne!(strip & b, 0, "only what chooses goes through ({b:#x})");
+    }
+    for b in [vpad::button::UP, vpad::button::CIRCLE] {
+        assert_eq!(strip & b, 0, "what chooses goes through ({b:#x})");
+    }
     // The host gives Jo a user: the pad is made, seated in it.
     assert_eq!(
         room_api::assign_sel(console, room_api::Sel::Id(id), 0x2000).await,
@@ -1642,9 +1645,9 @@ async fn every_player_plays_only_in_a_user_the_host_gave() {
     let (waits, open, plays, _) = state();
     assert!(!waits && open, "seated");
     assert_eq!(plays.map(|p| p.0), Some(0x2000));
-    assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+    assert_eq!(f.binds.lock().unwrap().iter().filter(|b| b.is_some()).cloned().collect::<Vec<_>>(), vec![bind(0x2000, false)]);
 
-    // An invited friend waits the same way: no pad the TV asks about.
+    // An invited friend picks the same way: a pad the TV asks about.
     let key = s["invite"]["key"].as_str().unwrap().to_string();
     let mut mia = guest(
         &url,
@@ -1656,12 +1659,12 @@ async fn every_player_plays_only_in_a_user_the_host_gave() {
     let j = next(&mut mia).await;
     assert_eq!(j["stage"], "joined", "{j}");
     let p3 = j["player"].as_u64().unwrap();
-    assert!(!f.log().contains(&format!("open{p3}")), "{:?}", f.log());
+    assert!(f.log().contains(&format!("open{p3}")), "{:?}", f.log());
     let mia_waits = with_party(&host_key(console), |p| {
-        p.guests.iter().find(|g| g.name == "Mia").map(|g| g.awaits_seat)
+        p.guests.iter().find(|g| g.name == "Mia").map(|g| (g.awaits_seat, g.slot_open))
     })
     .flatten();
-    assert_eq!(mia_waits, Some(true));
+    assert_eq!(mia_waits, Some((false, true)));
 
     drop((jo, mia));
     test_close_party(console);
@@ -1701,9 +1704,11 @@ async fn a_waiting_stranger_is_seated_when_the_companion_runs() {
         .flatten()
         .unwrap()
     };
-    assert_eq!(waits(), (true, false));
+    // Quick Play: a pad at once, Jo picks on the TV.
+    assert_eq!(waits(), (false, true));
     let key = host_key(console);
-    // The host gives Jo User1 while the companion is starting: nothing is tried yet.
+    // The host gives Jo User1 anyway while the companion is starting: the pad goes, nothing
+    // is tried yet.
     with_party(&key, |p| p.companion = Some("starting".into()));
     let id = with_party(&key, |p| p.guests.iter().find(|g| g.name == "Jo").map(|g| g.id))
         .flatten()
@@ -1724,7 +1729,7 @@ async fn a_waiting_stranger_is_seated_when_the_companion_runs() {
     // It runs: Jo is seated in Guest 1.
     companion_seen(&key, console, "running".into()).await;
     assert_eq!(waits(), (false, true), "seated once the companion runs");
-    assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+    assert_eq!(f.binds.lock().unwrap().iter().filter(|b| b.is_some()).cloned().collect::<Vec<_>>(), vec![bind(0x2000, false)]);
 
     drop(jo);
     test_close_party(console);

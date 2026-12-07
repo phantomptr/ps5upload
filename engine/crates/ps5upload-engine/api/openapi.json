@@ -16175,7 +16175,7 @@
         "type": "object"
       },
       "SeatProfile": {
-        "description": "The PS5 user a player plays as: given by the host to that one player (`POST\n/api/join/assign`), never chosen on the TV (picking on the TV is off for everyone: the TV\noffers the host's own user first, and picking it ends the host's stream). The helper seats the\nplayer's pad in it as it is made (`vpad.open` with `bind_user`), so the console never asks\n\"Who's using this controller?\". It belongs to the player, not to a player number: it follows\nthem when they move, comes back with them within the return window, and is free again once\nthey leave or move to watching.",
+        "description": "The PS5 user a player plays as when they have one: given by the host (`POST\n/api/join/assign`, optional since Quick Play in 13.1.12), picked by the player on the TV, or a\nQuick Play guest an earlier player left free. The helper seats the player's pad in it as it is\nmade (`vpad.open` with `bind_user`), so the console does not ask \"Who's using this\ncontroller?\" again. It belongs to the player, not to a player number: it follows them when\nthey move, comes back with them within the return window, and is free again once they leave\nor move to watching.",
         "properties": {
           "name": {
             "description": "The user's name as the console showed it when the host gave it.",
@@ -19726,6 +19726,35 @@
         ],
         "type": "string"
       },
+      "WhoBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "id": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "player": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "addr"
+        ],
+        "type": "object"
+      },
       "WrappedGameHint": {
         "description": "A game found one level down inside an otherwise-empty wrapper folder.",
         "properties": {
@@ -20627,6 +20656,21 @@
           },
           "room": {
             "description": "`POST /api/join/open` only: \"Create a Play Room\"'s choices (other routes ignore it)."
+          }
+        },
+        "required": [
+          "addr"
+        ],
+        "type": "object"
+      },
+      "engine.join.quickplay.AddrBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
           }
         },
         "required": [
@@ -28785,7 +28829,7 @@
     },
     "/api/join/assign": {
       "post": {
-        "description": "`POST /api/join/assign {addr, player | id, user}` → `{ok, player, seated}`: the host gives\nthis one player a PS5 user. Picking on the TV is off for everyone (it offers the host's own\nuser first, and picking it ends the host's stream), so a player has no controller until then.\nTheir pad is made now, seated in it (or, while the helper's companion starts, as soon as it\nruns: `seated` false). The user is theirs while they stay, also away within the return window;\nfree again once they leave or move to watching. 400 `player`, 404 `no_guest`, 409\n`not_waiting` (a viewer, or seated already: move them to watching first to change it),\n`signed_out`, `host_user`, `host_unknown`, `in_use`; 502 `unreachable`.",
+        "description": "`POST /api/join/assign {addr, player | id, user}` → `{ok, player, seated}`: the host gives\nthis one player a PS5 user (\"Give a PS5 user instead\", optional: players pick Quick Play on\nthe TV by default since 13.1.12), so their saves stay with one user. Also while they pick or\nplay: their pad is made again, seated in it (or, while the helper's companion starts, as soon\nas it runs: `seated` false). The user is theirs while they stay, also away within the return\nwindow; free again once they leave or move to watching. 400 `player`, 404 `no_guest`, 409\n`not_waiting` (a viewer, or on the stream's own controller), `signed_out`, `host_user`,\n`host_unknown`, `in_use`; 502 `unreachable`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -28839,7 +28883,6 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "`{ok, player, seated}`: the host gives this one player a PS5 user",
         "tags": [
           "play-together"
         ],
@@ -29307,6 +29350,79 @@
             "in": "body",
             "name": "addr",
             "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/give_back": {
+      "post": {
+        "description": "`POST /api/join/give_back {addr, player | id}` → `{ok, player}`: their controller comes back,\nseated in the user they had (still signed in and free), else they pick on the TV in turn.\nWrong picks are forgotten. 404 `no_guest`, 409 `not_player`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhoBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "player": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{ok, player}`: their controller comes back, seated in the user they had (still signed in and free), else they pick on the TV in turn",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
           },
           "response_schema": "literal"
         }
@@ -30290,6 +30406,79 @@
         }
       }
     },
+    "/api/join/retry_pick": {
+      "post": {
+        "description": "`POST /api/join/retry_pick {addr, player | id}` → `{ok, player}`: a player who did not pick\nwithin their turn gets another (end of the line). 409 `not_waiting` when their turn did not\nrun out, `not_player`; 404 `no_guest`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhoBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "player": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{ok, player}`: a player who did not pick within their turn gets another (end of the line)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/join/room": {
       "post": {
         "description": "`POST /api/join/room`.",
@@ -30969,6 +31158,140 @@
           "access": "lan-open",
           "response_schema": "websocket",
           "websocket": true
+        }
+      }
+    },
+    "/api/join/take_back": {
+      "post": {
+        "description": "`POST /api/join/take_back {addr, player | id}` → `{ok, player}`: the host takes that player's\ncontroller back at once (their pad goes; they stay in the room and can watch). 404\n`no_guest`, 409 `not_player` (a viewer, or the stream's own controller).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhoBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "player": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{ok, player}`: the host takes that player's controller back at once (their pad goes; they stay in the room and can watch)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/take_back_all": {
+      "post": {
+        "description": "`POST /api/join/take_back_all {addr}` → `{ok, n}`: every player's controller, at once.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.join.quickplay.AddrBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "n": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{ok, n}`: every player's controller, at once",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
         }
       }
     },

@@ -277,8 +277,8 @@ void App::input_overlay(std::uint32_t p) noexcept
     const rooms::RoomState &rs = v.room;
     Other people[8];
     const int np = others(rs, people, 8);
-    const int n = r_people + np + 2; // + Rules, Leave
-    const int r_rules = r_people + np, r_leave = r_rules + 1;
+    const int n = r_people + np + 3; // + Controller help, Rules, Leave
+    const int r_help = r_people + np, r_rules = r_help + 1, r_leave = r_rules + 1;
     // "Ask for a seat" while watching (where the host's engine takes the ask): a row above the
     // quick messages, as "I'm ready" is for a player
     const role::SeatRowState seat = seat_state(v);
@@ -452,7 +452,14 @@ void App::input_overlay(std::uint32_t p) noexcept
         }
         break;
     default:
-        if (ov_sel_ == r_rules && cross)
+        if (ov_sel_ == r_help && cross)
+        {
+            // "Your controller here" again (closes with ✕ or ○)
+            ov_open_ = false;
+            pad_help_open_ = true;
+            platform::blip(platform::Blip::choose);
+        }
+        else if (ov_sel_ == r_rules && cross)
         {
             ov_open_ = false;
             pending_ = Pending::none;
@@ -473,7 +480,7 @@ void App::input_overlay(std::uint32_t p) noexcept
             log("app: leave from the Room menu");
             leave_game();
         }
-        else if (!lost && ov_sel_ >= r_people && ov_sel_ < r_rules)
+        else if (!lost && ov_sel_ >= r_people && ov_sel_ < r_help)
         {
             // a person: ←/→ volume (10 % steps, 0-200), □ mute (for you only), △ tell the host
             const int id = people[ov_sel_ - r_people].id;
@@ -646,6 +653,9 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
         }
         yy += 54;
     }
+    // the held chords, always at the top for a player (Controller help has them with the buttons)
+    if (!v.role.viewer())
+        yy += l.text_wrap(Font::small, x + 40, yy - 8, w - 80, tr(S::ov_chords), col::accent, 2) + 8;
     // who is in the room: players and, where the room takes them, who watches
     if (rs.viewers_max > 0 || rs.n_viewers > 0)
     {
@@ -655,7 +665,7 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
         yy += 34;
         if (rs.n_viewers)
         {
-            char names[200] = {}, line[260];
+            char names[720] = {}, line[800]; // up to 16 names (cut at the panel's width)
             for (int i = 0; i < rs.n_viewers; ++i)
             {
                 const std::size_t o = std::strlen(names);
@@ -721,7 +731,7 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
     // the rows
     Other people[8];
     const int np = others(rs, people, 8);
-    const int rows_n = r_people + np + 2;
+    const int rows_n = r_people + np + 3;
     // the rows scroll so the one chosen is always on screen (Leave room is last)
     const int fit = (y + h - 90 - yy) / 47;
     int first = r_type;
@@ -756,6 +766,8 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
             }
         }
         else if (r == r_people + np)
+            title = tr(S::ov_pad_help);
+        else if (r == r_people + np + 1)
             title = tr(S::ov_rules);
         else
             title = tr(net::now_us() < ov_leave_until_ ? S::ov_leave_again : S::ov_leave);

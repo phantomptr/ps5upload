@@ -417,6 +417,8 @@ describe("rooms list", () => {
     const c = readCard({ ...base, caps: ["rooms", "viewers"], viewers: [1, 2] })!;
     expect(c).toMatchObject({ inRoom: 4, size: 4, viewersIn: 1, viewersMax: 2 });
     expect(readViewers([9, 2], ["viewers"])).toEqual([2, 2]);
+    expect(readViewers([12, 16], ["viewers"])).toEqual([12, 16]);
+    expect(readViewers([1, 99], ["viewers"])).toEqual([1, 16]);
     expect(readViewers("x", ["viewers"])).toEqual([0, 0]);
     // Players full, one viewer's place free: watching is what the card offers.
     expect(watchAction(c, "full")).toBe("watch");

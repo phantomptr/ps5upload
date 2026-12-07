@@ -18,7 +18,7 @@
 //!   guest's id from `guests` or `viewers`) is how a viewer is named: they have no player number.
 //! * `POST /api/join/unblock {addr?, tag}` → `{ok}`.
 //! * `POST /api/join/assign {addr, player | id, user}` → `{ok, player, seated}`: the host gives
-//!   one player a PS5 user (picking on the TV is off for everyone). Only a signed-in user, never
+//!   one player a PS5 user (optional: players pick Quick Play on the TV by default, 13.1.12). Only a signed-in user, never
 //!   the host's own, never one another player has. 400 `player`/`user`, 404 `no_guest`, 409
 //!   `not_waiting` (a viewer, or seated already), `signed_out`, `host_user`, `host_unknown`,
 //!   `in_use`; 502 `unreachable`.
@@ -709,7 +709,7 @@ impl Sel {
     }
 
     /// The guest it names, still in. A player number never names a viewer (theirs is 0).
-    fn pick<'a>(&self, p: &'a Party) -> Option<&'a Guest> {
+    pub(crate) fn pick<'a>(&self, p: &'a Party) -> Option<&'a Guest> {
         p.guests.iter().find(|g| {
             g.active()
                 && match *self {
@@ -813,13 +813,13 @@ async fn signed_in(console: &str) -> Result<Vec<vpad::ConsoleUser>, &'static str
 }
 
 /// `POST /api/join/assign {addr, player | id, user}` → `{ok, player, seated}`: the host gives
-/// this one player a PS5 user. Picking on the TV is off for everyone (it offers the host's own
-/// user first, and picking it ends the host's stream), so a player has no controller until then.
-/// Their pad is made now, seated in it (or, while the helper's companion starts, as soon as it
-/// runs: `seated` false). The user is theirs while they stay, also away within the return window;
-/// free again once they leave or move to watching. 400 `player`, 404 `no_guest`, 409
-/// `not_waiting` (a viewer, or seated already: move them to watching first to change it),
-/// `signed_out`, `host_user`, `host_unknown`, `in_use`; 502 `unreachable`.
+/// this one player a PS5 user ("Give a PS5 user instead", optional: players pick Quick Play on
+/// the TV by default since 13.1.12), so their saves stay with one user. Also while they pick or
+/// play: their pad is made again, seated in it (or, while the helper's companion starts, as soon
+/// as it runs: `seated` false). The user is theirs while they stay, also away within the return
+/// window; free again once they leave or move to watching. 400 `player`, 404 `no_guest`, 409
+/// `not_waiting` (a viewer, or on the stream's own controller), `signed_out`, `host_user`,
+/// `host_unknown`, `in_use`; 502 `unreachable`.
 pub async fn assign(
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
@@ -859,7 +859,7 @@ pub(crate) async fn assign_sel(
         if !g.active() || g.viewer() || !(vpad::FIRST_SLOT..=vpad::LAST_SLOT).contains(&g.player) {
             return Some(Err("not_waiting"));
         }
-        if g.slot_open && !g.user_gone {
+        if g.on_seat() {
             return Some(Err("not_waiting"));
         }
         let (name, front) = match assign_check(&users, host, &taken, user) {
@@ -870,7 +870,12 @@ pub(crate) async fn assign_sel(
             user,
             name: name.clone(),
             owner: front,
+            by: By::Host,
         });
+        // Quick Play (13.1.12): giving a user is optional, also while they pick or play (their
+        // pad is made again in it) or after a take back (the host's choice gives it back).
+        g.qp.fresh();
+        g.qp.had = None;
         g.awaits_seat = !g.slot_open;
         Some(Ok((
             g.id,
@@ -1196,6 +1201,7 @@ pub(crate) fn to_viewer(addr: &str, who: Sel) -> Result<u8, &'static str> {
         g.seat_note = None;
         // Viewers need no user: the one they had is free for another player.
         g.assigned = None;
+        g.qp = quickplay::QuickPick::default();
         g.awaits_seat = false;
         g.user_gone = false;
         g.meta.me = false;
@@ -1417,41 +1423,11 @@ pub(crate) async fn to_seat(addr: &str, id: u64, want: Option<u8>) -> Result<u8,
             Ok(ToSeat::Full) => return back("full"),
             Err(why) => return back(why),
         };
-        // A viewer has no user (it was freed as they moved to watching): they become Player
-        // `player` with no pad, and wait for the host to give them one (the TV never asks).
-        let seat = assigned_seat(&key, id, player);
-        if seat.is_none() {
-            let fx = with_party(&key, |p| {
-                let g = p
-                    .guest_mut(id)
-                    .filter(|g| g.active() && g.seat_move == SeatMove::Seating)?;
-                g.seat_move = SeatMove::No;
-                g.slot_open = false;
-                g.awaits_seat = true;
-                g.playing = false;
-                g.pause = None;
-                g.may_talk = false;
-                g.watch_since = None;
-                g.joined_at = Instant::now();
-                g.stats.watch.paused.store(false, Ordering::Relaxed);
-                g.stats.watch.on.store(false, Ordering::Relaxed);
-                let note = serde_json::json!({"role": {"role": "player", "player": player, "was": 0}});
-                let mut fx = vec![Effect::Log(format!(
-                    "join: the host gave viewer {id} on {console} a seat: Player {player}, waiting for a user"
-                ))];
-                if let Some(c) = &g.conn {
-                    fx.push(Effect::Say(c.tx.clone(), Out::Text(note)));
-                }
-                Some(fx)
-            })
-            .flatten();
-            let Some(fx) = fx else {
-                return back("no_guest");
-            };
-            apply(&console, fx);
-            crate::join_comms::set_role(&console, id, false, false, Some(player));
-            return Ok(player);
-        }
+        // A viewer has no user (it was freed as they moved to watching): a free Quick Play guest
+        // if there is one, else their pad has nobody on it and they pick on the TV in turn, as a
+        // new player does.
+        let seat = assigned_seat(&key, id, player)
+            .or_else(|| quickplay::give_leftover(&key, &console, id, player));
         let r = open_slot(&console, player, &token, seat.as_ref()).await;
         if r == link::OpenResult::Busy && want.is_none() {
             tried.push(player);
@@ -1666,25 +1642,9 @@ pub(crate) async fn move_seat(
                     token: token.clone(),
                 },
             );
-            // Their own user moves with them. None yet: no pad on either number (the TV never
-            // asks who they are), only their number changes.
+            // Their own user moves with them; with none, the pad on the new number has nobody on
+            // it and they pick on the TV in turn.
             let seat = assigned_seat(&key, id, to);
-            if seat.is_none() {
-                let fx = with_party(&key, |p| {
-                    let g = p.guest_mut(id).filter(|g| g.active())?;
-                    g.player = to;
-                    g.slot_open = false;
-                    g.awaits_seat = true;
-                    let note = serde_json::json!({"seat": {"player": to, "was": from}});
-                    g.conn
-                        .as_ref()
-                        .map(|c| vec![Effect::Say(c.tx.clone(), Out::Text(note))])
-                })
-                .flatten()
-                .unwrap_or_default();
-                apply(&console, fx);
-                return Ok(to);
-            }
             let r = open_slot(&console, to, &token, seat.as_ref()).await;
             let ok = r.is_ok();
             // Removed or left while the pad was being made: nobody to move, so the new pad goes

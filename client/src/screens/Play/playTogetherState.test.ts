@@ -95,7 +95,7 @@ describe("Play Together host state", () => {
     const s = readJoinState({ guests: [null, { id: 1 }], asks: "x", invite: { code: 1 } });
     expect(s.invite).toBeNull();
     expect(s.guests).toEqual([
-      { id: 1, name: "", player: 0, status: "playing", reconnectingLeftS: null, rttMs: null, connected: true, behind: false, streamSeat: false, passed: false, via: "lan", path: null, netPath: null, ipv6: false, playsAs: null, seatNote: null, waitProfile: false, waitWhy: null, userGone: false, lastUser: null, playsAsId: null, padRefused: false, quality: null, carries: null, link: null, onPs5: false, onPs4: false, codecWarning: null, tier: null, room: { source: null, tag: null, muted: { voice: false, chat: false }, fromRooms: false, friend: null, speaking: false, ready: false, joinedAt: null, client: null }, canWatch: false },
+      { id: 1, name: "", player: 0, status: "playing", reconnectingLeftS: null, rttMs: null, connected: true, behind: false, streamSeat: false, passed: false, via: "lan", path: null, netPath: null, ipv6: false, playsAs: null, seatNote: null, waitProfile: false, waitWhy: null, userGone: false, lastUser: null, playsAsId: null, pick: null, pickedUser: null, queuePos: null, leftover: false, hostPicks: 0, padRefused: false, quality: null, carries: null, link: null, onPs5: false, onPs4: false, codecWarning: null, tier: null, room: { source: null, tag: null, muted: { voice: false, chat: false }, fromRooms: false, friend: null, speaking: false, ready: false, joinedAt: null, client: null }, canWatch: false },
     ]);
     expect(s.settings.blockSystemButtons).toBe(false);
     // The PS5 keeps refusing a guest's controller (#1079).

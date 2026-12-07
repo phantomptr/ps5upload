@@ -121,6 +121,35 @@ export function netFailure(e: { code?: number; reason?: string } | null | undefi
   return NET_WHYS.includes(w) ? w : null;
 }
 
+/** Where a guest is with their controller (engine `pick`). */
+export type GuestPick =
+  | "picking"
+  | "queued"
+  | "playing"
+  | "user"
+  | "waiting_user"
+  | "host_pick"
+  | "taken_user"
+  | "stopped"
+  | "taken_back"
+  | "timed_out"
+  | "stream_seat"
+  | null;
+
+const GUEST_PICKS: ReadonlySet<string> = new Set([
+  "picking",
+  "queued",
+  "playing",
+  "user",
+  "waiting_user",
+  "host_pick",
+  "taken_user",
+  "stopped",
+  "taken_back",
+  "timed_out",
+  "stream_seat",
+]);
+
 /** What a guest is doing on the host's console, as the host's engine sees it. */
 export type GuestState = "asking" | "picking_user" | "playing" | "reconnecting" | "left";
 
@@ -149,6 +178,15 @@ export interface JoinStatus {
   tookHost: boolean;
   /** The PS5 keeps refusing their controller (#1079): nothing they press reaches the TV. */
   padRefused: boolean;
+  /** Where they are with their controller (the engine's `pick`, the host card's words); null from
+   *  an engine before Quick Play rooms. */
+  pick: GuestPick;
+  /** Their turn to pick, when they wait in line (1: next). */
+  queuePos: number | null;
+  /** They just picked the host's profile: their controller was put back. */
+  hostPick: boolean;
+  /** A free Quick Play guest on the PS5 they may choose (its name), while they pick. */
+  freeGuest: string | null;
   /** Viewers (13.0.8): what this guest is now, when the engine says (null: an older engine). */
   role: "player" | "viewer" | null;
   viewer: ViewerInfo | null;
@@ -552,6 +590,10 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
         hostUser: typeof s.host_user === "string" && s.host_user ? s.host_user : null,
         tookHost: s.took_host === true,
         padRefused: s.pad_refused === true,
+        pick: typeof s.pick === "string" && GUEST_PICKS.has(s.pick) ? (s.pick as GuestPick) : null,
+        queuePos: typeof s.queue_pos === "number" ? s.queue_pos : null,
+        hostPick: s.host_pick === true,
+        freeGuest: typeof s.free_guest === "string" && s.free_guest ? s.free_guest : null,
         role: s.role === "viewer" || s.role === "player" ? s.role : null,
         viewer: s.role === "viewer" ? readViewer(s.viewer) : null,
       },
