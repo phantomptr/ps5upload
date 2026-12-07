@@ -13,6 +13,7 @@ import { AdvancedFold, ChoiceRow, chatChoices, LanguageSelect, PlayedWithToggle,
 import type { RoomActions } from "./useRoomActions";
 import { viewersNeedNote } from "../../../lib/room/viewersNote";
 import { ViewersChoice, ViewersTrustNote } from "./Viewers";
+import { RoomReadyLive } from "./RoomReadyChecklist";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -45,8 +46,11 @@ export function RoomSettings({
   actions,
   askNotice,
   advanced = null,
+  addr = null,
 }: {
   state: JoinHostState;
+  /** The console: its profiles for each player (the checklist of "Create a Play Room"). */
+  addr?: string | null;
   actions: RoomActions;
   askNotice: () => Promise<boolean>;
   /** More switches for Advanced that are the engine's join settings, not the room's (Player 1
@@ -170,6 +174,7 @@ export function RoomSettings({
             onPick={(n) => set({ size: n })}
             testId="room-settings-size"
           />
+          {addr && <RoomReadyLive host={addr} size={room.size} />}
           <PlayedWithToggle checked={room.approval.friends} onChange={(on) => set({ approval: { ...room.approval, friends: on } })} />
           {room.viewersMax != null && (
             <>

@@ -9,7 +9,7 @@ namespace play::ui
 #define PLAY_STRINGS(X)                                                                                         \
     X(app_name, "PS5Upload Play")                                                                               \
     X(tagline, "Play together with friends, from the couch.")                                                   \
-    X(home_join, "Join a friend's game")                                                                        \
+    X(home_join, "Join a room")                                                                                 \
     X(home_join_sub, "Rooms, games on this network, invites and room codes")                                         \
     X(home_open_one, "1 public room open now")                                                                  \
     X(home_open_many, "%d public rooms open now")                                                               \
@@ -25,7 +25,7 @@ namespace play::ui
     X(home_invite, "%s invites you to play")                                                                    \
     X(home_invite_sub, "Join now. Your friend lets you in.")                                                    \
     X(phone_title, "Invite on your phone?")                                                                     \
-    X(phone_text, "Scan this with your phone, then tap Play on my PS5.")                                        \
+    X(phone_text, "Scan this with your phone, then tap Play on my PS5 / PS4.")                                  \
     X(phone_wait, "Getting the phone code…")                                                                    \
     X(phone_offline, "The phone code needs the internet, and this PS5 can't reach it right now.")               \
     X(phone_again, "The phone code is off. Press △ to show it again.")                                          \
@@ -140,7 +140,20 @@ namespace play::ui
     X(play_codec_hevc, "Your friend's stream uses a picture format this PS5 can't show. They can pick H.264 in PS5Upload › Play.") \
     X(play_codec_main10, "Your friend streams in HDR, which this app can't show yet. They can turn HDR off in PS5Upload › Play.") \
     X(play_took_host, "Your friend's stream ended: the user picked on the TV may have been theirs.")           \
-    X(play_wait_profile, "Waiting for the host to pick a profile for you. You'll be able to play as soon as they do.") \
+    X(play_wait_profile, "The host is choosing which PS5 user you'll play as.") \
+    X(as_hint, "Choose a user") \
+    X(as_choose, "%s joined. Choose which PS5 user %s plays as:") \
+    X(as_plays_as, "%s plays as %s.") \
+    X(as_in_use, "%s · playing: %s") \
+    X(as_signed_out, "%s · sign it in on the PS5") \
+    X(as_gone, "%s signed out on the PS5. Sign it in again there, or choose another user. %s waits until then.") \
+    X(as_no_free, "No free user: sign one in on the PS5, or let them watch.") \
+    X(as_watch, "Move to viewers") \
+    X(as_seating, "Giving %s the user. This takes a few seconds.") \
+    X(as_err_signed_out, "That user isn't signed in on the PS5. Sign it in there first.") \
+    X(as_err_in_use, "Another player has that user. Choose another one.") \
+    X(as_err_host, "That's your own user. Choose another one.") \
+    X(as_err_host_unknown, "Choose your own PS5 user first: PS5Upload › Room settings › Get your PS5 ready.") \
     X(host_connecting, "Connecting to PS5Upload…")                                                              \
     X(host_from, "Hosted from %s")                                                                              \
     X(host_pair_title, "Pair this PS5 with PS5Upload")                                                          \
@@ -267,7 +280,7 @@ namespace play::ui
     X(card_join, "Join") \
     X(card_full, "Full") \
     X(card_update, "Update to join") \
-    X(card_no_ps5, "Not open to PS5 guests") \
+    X(card_no_ps5, "Not open to PS5 players") \
     X(card_about_ms, "about %d ms") \
     X(card_measured, "%d ms measured") \
     X(card_last, "last time %d ms") \
@@ -286,6 +299,7 @@ namespace play::ui
     X(net_open, "Open") \
     X(net_moderate, "Moderate") \
     X(net_strict, "Strict") \
+    X(card_needs_h264, "Host must switch to H.264") \
     X(region_na_west, "North America West") \
     X(region_na_east, "North America East") \
     X(region_central_am, "Central America & Caribbean") \
@@ -314,7 +328,7 @@ namespace play::ui
     X(rooms_intro, "Rooms are open games you can ask to join. The host decides who plays.") \
     X(rooms_is_full, "The room is full.") \
     X(rooms_update, "Needs PS5Upload %s or newer. Update PS5Upload Play in PS5Upload or ProsperoStore.") \
-    X(rooms_no_ps5, "This host doesn't take guests on a PS5 yet.") \
+    X(rooms_no_ps5, "This host doesn't take players on a PS5 yet.") \
     X(app_newer, "A newer PS5Upload Play is available (%s).") \
     X(hint_details, "Details") \
     X(hint_filter, "Filter") \

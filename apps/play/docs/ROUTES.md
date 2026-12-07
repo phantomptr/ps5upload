@@ -524,7 +524,7 @@ sufficient). Then:
 
 1. **Away from home, on a phone hotspot.** Host: a PC at home, PS5Upload open, a Play Room with
    Public visibility. Guest: the PS5 joined to a phone's hotspot (mobile data), PS5Upload Play
-   open. On the PS5: Join a friend's game › Public rooms › the room › ✕.
+   open. On the PS5: Join a room › Public rooms › the room › ✕.
    - The card's badge says **Works from here** and the chip **Internet: Works from here**.
    - The host is asked; after **Let in**, the PS5 shows the game within a few seconds.
    - Log: `route: the internet from this PS5: open via internet in N ms, round trip R ms` (note N

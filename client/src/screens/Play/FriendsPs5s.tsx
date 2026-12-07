@@ -8,7 +8,7 @@ import { useTr } from "../../state/lang";
 import { canSend, friendsApi, outcomeText, type FriendPs5 } from "./friendsPs5";
 
 /**
- * "Friends' PS5s" (apps/play/docs/EASY_JOIN.md, way 5): friends who joined from PS5Upload Play
+ * "Friends' consoles" (apps/play/docs/EASY_JOIN.md, way 5): friends who joined from PS5Upload Play
  * before. "Send invite" puts this console's invite on their TV while Play Together is open; Forget
  * drops their pass (no more Play again, no more invites). Shown only when there are any.
  */
@@ -45,11 +45,11 @@ export function FriendsPs5s({ addr, open }: { addr: string; open: boolean }) {
   const forget = async (f: FriendPs5) => {
     const name = nameOf(f);
     const ok = await confirm({
-      title: tr("pt_friends_forget_title", { name }, `Forget ${name}'s PS5?`),
+      title: tr("pt_friends_forget_title", { name }, `Forget ${name}'s console?`),
       message: tr(
         "pt_friends_forget_body",
         undefined,
-        "Their PS5 can't play again with you or get your invites anymore. They can still join with an invite link.",
+        "Their console can't play again with you or get your invites anymore. They can still join with an invite link.",
       ),
       confirmLabel: tr("rp_users_remove", undefined, "Forget"),
       destructive: true,
@@ -63,7 +63,7 @@ export function FriendsPs5s({ addr, open }: { addr: string; open: boolean }) {
     <section className="space-y-2 rounded-lg bg-[var(--color-surface)] p-3" data-testid="pt-friends">
       <h4 className="flex items-center gap-2 text-sm font-semibold">
         <Tv size={14} className="shrink-0" />
-        {tr("pt_friends_title", undefined, "Friends' PS5s")}
+        {tr("pt_friends_title", undefined, "Friends' consoles")}
       </h4>
       <ul className="space-y-2">
         {friends.map((f) => (

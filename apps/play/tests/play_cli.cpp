@@ -3,6 +3,8 @@
 //   play-cli join ADDR PORT [CODE] [--seconds N] [--dump FILE] [--leave-after N]
 //   play-cli companion ADDR PORT [TOKEN] [--pair] [--seconds N] [--invite] [--allow-first]
 //                     [--host-room]   (Host a room: Remote Play and the room in one go)
+//                     [--assign-first] (the first player waiting for a PS5 user gets one: first the
+//                                       user they are refused, then the list's preselected one)
 //   play-cli room HUB_URL SECRET_FILE [--seconds N] [--invites N]
 //   play-cli handoff HUB_URL SECRET_FILE [--own PORT] [--hub URL] [--seconds N]   (an invite from the phone, played)
 //   play-cli again ADDR PORT PASS [--link ROOM,FP,KEY] [--own PORT] [--hub URL] [--no-direct] [--seconds N]
@@ -17,6 +19,7 @@
 // The same guest and companion code as the console's; pictures and sound are counted (and the
 // pictures optionally written out as an Annex-B file to check with ffmpeg).
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/app/assign_list.hpp"
 #include "../src/app/companion.hpp"
 #include "../src/app/guest.hpp"
 #include "../src/app/helper.hpp"
@@ -445,6 +448,9 @@ int companion(int argc, char **argv)
     // "Host a room" (13.0.10): friends, 2 playing, 1 watching, a password, as the second user
     const bool host_room = has(argc, argv, "--host-room");
     bool sent_host = false;
+    // Choose a user (13.1.11): the users read, then the host's own (refused), then the list's own
+    const bool assign_first = has(argc, argv, "--assign-first");
+    int assign_step = 0;
     char host_stage[48] = {};
     bool sent_ready = false;
     bool sent_room = false;
@@ -559,6 +565,33 @@ int companion(int argc, char **argv)
                 c.its_me(d.asks[0].id);
             if (ready && !sent_ready && d.n_guests > 0)
                 sent_ready = c.ready_check();
+            for (int i = 0; assign_first && i < d.n_guests; ++i)
+            {
+                const auto &g = d.guests[i];
+                const assign::Need need = assign::need(d, g);
+                if (need != assign::Need::none)
+                    std::printf("assign_need player=%d need=%d users=%d\n", g.player, static_cast<int>(need), d.n_users);
+                else if (g.user)
+                    std::printf("assign_plays_as player=%d user=%s\n", g.player, g.user_name);
+                if (need != assign::Need::choose)
+                    continue;
+                if (assign_step == 0)
+                    assign_step = c.read_users() ? 1 : 0;
+                else if (assign_step == 1 && d.n_users >= 0)
+                {
+                    assign::Option o[16];
+                    const int n = assign::options(d, g, o, 16);
+                    const int at = assign::preselect(o, n, g);
+                    for (int k = 0; k < n; ++k)
+                        std::printf("assign_option %s why=%d%s\n", o[k].name, static_cast<int>(o[k].why), k == at ? " first" : "");
+                    // the host's own user is not in the list; asked anyway, PS5Upload refuses it
+                    c.assign(g.id, d.host_user);
+                    if (at >= 0)
+                        c.assign(g.id, o[at].id);
+                    assign_step = 2;
+                }
+                break;
+            }
         }
         if (v.phase == CompanionView::failed)
             break;

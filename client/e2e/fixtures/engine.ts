@@ -1,5 +1,5 @@
 // What most specs start from: a console the app already knows, and an engine that answers JSON.
-import type { Page, Request } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 /** The made-up paired console (its key built here so it reads as no secret). */
 export const LIVING_ROOM = {
@@ -35,4 +35,15 @@ export async function routeEngine(
       await route.fulfill({ contentType: "application/json", body: JSON.stringify(body === undefined ? {} : body) });
     },
   );
+}
+
+/** Create a Play Room is in stages, forward by Next only: Next until Check and open, where Open
+ *  room is. */
+export async function toRoomCheck(page: Page): Promise<void> {
+  const setup = page.getByTestId("room-setup");
+  await expect(setup).toBeVisible({ timeout: 30_000 });
+  for (let n = 0; n < 5 && (await setup.getAttribute("data-stage")) !== "check"; n++) {
+    await setup.getByTestId("room-setup-next").click();
+  }
+  await expect(setup).toHaveAttribute("data-stage", "check");
 }

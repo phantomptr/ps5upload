@@ -14,11 +14,11 @@ function resultText(tr: Tr, r: HandoffResult): string {
     case "expired":
       return tr("join_ps5_expired", undefined, "That code on your TV has expired. Show it again in PS5Upload Play and scan it.");
     case "refused":
-      return tr("join_ps5_refused", undefined, "Your PS5 couldn't take that invite.");
+      return tr("join_ps5_refused", undefined, "Your console couldn't take that invite.");
     case "hint":
-      return tr("join_ps5_scan", undefined, "Open PS5Upload Play on your PS5 and scan the code on its screen with this phone.");
+      return tr("join_ps5_scan", undefined, "Open PS5Upload Play on your PS5 or PS4 and scan the code on its screen with this phone.");
     default:
-      return tr("join_ps5_unreachable", undefined, "Couldn't reach your PS5. Try again.");
+      return tr("join_ps5_unreachable", undefined, "Couldn't reach your console. Try again.");
   }
 }
 
@@ -52,13 +52,13 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 py-6 text-white" data-testid="ps5-page" data-join-ui="">
       <div className="w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-neutral-900 p-6">
-        <h1 className="text-lg font-semibold">{tr("join_ps5_play", undefined, "Play on my PS5")}</h1>
+        <h1 className="text-lg font-semibold">{tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}</h1>
         {!target ? (
           <p className="text-sm text-white/60">{resultText(tr, "hint")}</p>
         ) : invite ? (
           <>
             <button type="button" disabled={busy} className={BUTTON} onClick={() => send(target, invite)} data-testid="ps5-send">
-              {tr("join_ps5_play_game", { host }, `Play ${host}'s game on your PS5`)}
+              {tr("join_ps5_play_game", { host }, `Play ${host}'s game on your console`)}
             </button>
             {/* Watching instead (no seat, no controller): only for a room that takes viewers. */}
             {canWatchOnPs5(invite.link) && (
@@ -69,7 +69,7 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
                 onClick={() => send(target, invite, "viewer")}
                 data-testid="ps5-watch"
               >
-                {tr("join_ps5_watch_game", { host }, `Watch ${host}'s game on your PS5`)}
+                {tr("join_ps5_watch_game", { host }, `Watch ${host}'s game on your console`)}
               </button>
             )}
           </>
@@ -88,7 +88,7 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
                 the page's size budget). */}
             <label className="block space-y-1.5">
               <span className="block text-sm text-white/60">
-                {tr("join_ps5_open_link", undefined, "Open your friend's invite link on this phone, then tap Play on my PS5 there.")}
+                {tr("join_ps5_open_link", undefined, "Open your friend's invite link on this phone, then tap Play on my PS5 / PS4 there.")}
               </span>
               <input
                 value={text}
@@ -99,7 +99,7 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
               />
             </label>
             <button type="submit" disabled={busy || !handoffLink(text)} className={BUTTON} data-testid="ps5-paste-send">
-              {tr("join_ps5_play", undefined, "Play on my PS5")}
+              {tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}
             </button>
           </form>
         )}
@@ -113,7 +113,7 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
   );
 }
 
-/** "Play on my PS5" beside Join on an invite page: to the PS5 scanned on this phone, or how to
+/** "Play on my PS5 / PS4" beside Join on an invite page: to the PS5 scanned on this phone, or how to
  *  scan it. A page on the home network (the host's own) goes to the website with the link: the
  *  scanned PS5 is in the website's storage, and only its origin may use the hub. */
 export function PlayOnPs5() {
@@ -138,7 +138,7 @@ export function PlayOnPs5() {
           else setNote(resultText(tr, "hint"));
         }}
       >
-        {tr("join_ps5_play", undefined, "Play on my PS5")}
+        {tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}
       </button>
       {note && (
         <p className="text-center text-sm text-white/60" data-testid="ps5-note">

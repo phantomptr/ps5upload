@@ -43,6 +43,7 @@
 #include "lwip/tcp.h"
 #include "lwip/timeouts.h"
 
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -78,7 +79,9 @@ typedef struct {
 	uint32_t rip;
 	uint16_t rport, port;
 	uint8_t extra;          /* to an extra port: never pushes out a served port's flow */
-	int64_t last;
+	int32_t path;           /* how its first datagram came (tn_dp_rx_path), for the log */
+	int64_t last, started;
+	uint64_t bytes_in, bytes_out; /* payload bytes from the peer / to it, for the log */
 } udp_flow;
 
 typedef struct tcp_conn {
@@ -90,8 +93,12 @@ typedef struct tcp_conn {
 	uint8_t extra;         /* to an extra port (tn_set_extra_ports) */
 	uint8_t ftp;           /* the FTP helper's control connection */
 	uint8_t data;          /* an FTP passive data connection (let in by the helper) */
-	uint16_t port;         /* our tailnet port */
+	uint8_t map;           /* our own dial (tn_fwd_map): port/rip are the peer's */
+	uint8_t first_eof;     /* who finished sending first: 1 the peer, 2 the local side */
+	uint16_t port;         /* our tailnet port (map: the peer's) */
 	uint32_t rip;          /* the peer */
+	int32_t path;          /* how the SYN came (tn_dp_rx_path), for the log */
+	uint64_t bytes_in, bytes_out; /* from the peer to the local socket / back, for the log */
 	int64_t started;
 	int64_t last;          /* extra: the last byte either way */
 	struct pbuf *rxq;      /* from the peer, not yet written to the local socket */
@@ -106,6 +113,8 @@ typedef struct {
 	uint8_t ready;          /* dialed; the SYN went into lwIP, on_accept takes the fd */
 	uint8_t extra;          /* for an extra port */
 	uint8_t lan;            /* extra: 127.0.0.1 refused, now dialing the LAN address */
+	int err;                /* the local dial's errno when it failed, -1 = timed out */
+	int32_t path;           /* how the SYN came (tn_dp_rx_path), for the log */
 	uint32_t rip;
 	uint16_t rport, port;
 	int64_t started;
@@ -149,6 +158,8 @@ struct tn_fwd {
 	uint8_t rbuf[16384];
 	char fbuf[FTP_FBUF]; /* an FTP control read, rewritten */
 	uint64_t udp_in, udp_out, tcp_accepted;
+	int64_t log_win;      /* the connection log's current second */
+	uint32_t log_n, log_skipped;
 };
 
 static tn_fwd *g_fwd;      /* lwIP callbacks have no context of their own beyond `arg` */
@@ -362,10 +373,108 @@ static int open_local(int type)
 	return fd;
 }
 
+/* ---------------- the connection log (#1055) ---------------- */
+
+/* One line per connection opened, refused or closed: the peer's tailnet address, our port, the
+ * path (direct or DERP region), bytes each way. Never payload. At most TN_CONN_LOG_PER_S lines a
+ * second; the rest are counted and the count logged once the second is over. */
+static void conn_log_flush(tn_fwd *w, int64_t now)
+{
+	if (w->log_skipped)
+		tn_logf(w->c, 0, "conn: %u more connection lines not logged (at most %d a second)", w->log_skipped,
+			TN_CONN_LOG_PER_S);
+	w->log_skipped = 0;
+	w->log_n = 0;
+	w->log_win = now;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 2, 3)))
+#endif
+static void conn_logf(tn_fwd *w, const char *fmt, ...)
+{
+	if (!w || !w->c->cfg.cb)
+		return;
+	int64_t now = tn_now_ms();
+	if (now - w->log_win >= 1000)
+		conn_log_flush(w, now);
+	if (w->log_n >= TN_CONN_LOG_PER_S) {
+		w->log_skipped++;
+		return;
+	}
+	w->log_n++;
+	char buf[224];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof buf, fmt, ap);
+	va_end(ap);
+	tn_logf(w->c, 0, "%s", buf);
+}
+
+static const char *path_str(int32_t path, char buf[24])
+{
+	if (path == 0)
+		return "direct";
+	if (path < 0)
+		return "unknown";
+	snprintf(buf, 24, "derp:%d", (int)path);
+	return buf;
+}
+
+/* "<proto> from 100.64.0.2 to port 9120" (served/extra), "tcp to 100.64.0.2 port 9120" (map). */
+static const char *conn_who(char buf[64], const char *proto, int map, uint32_t rip, uint16_t port)
+{
+	char ip[16];
+	snprintf(buf, 64, map ? "%s to %s port %u" : "%s from %s to port %u", proto, tn_ip4_str(rip, ip),
+		 (unsigned)port);
+	return buf;
+}
+
+static void conn_log_refused(tn_fwd *w, uint32_t rip, uint16_t port, int32_t path, const char *why, int err)
+{
+	char who[64], ps[24];
+	if (err)
+		conn_logf(w, "conn %s: refused (%s:%d), path %s", conn_who(who, "tcp", 0, rip, port), why, err,
+			  path_str(path, ps));
+	else
+		conn_logf(w, "conn %s: refused (%s), path %s", conn_who(who, "tcp", 0, rip, port), why,
+			  path_str(path, ps));
+}
+
+/* The end of a connection or flow: how ("closed by peer", "reset", ...) and why (NULL, or a reason
+ * with err as ":<errno>" when non-zero), how long, bytes each way. */
+static void conn_log_end(tn_fwd *w, const char *proto, int map, uint32_t rip, uint16_t port, int64_t started,
+			 uint64_t in, uint64_t out, const char *how, const char *why, int err)
+{
+	if (!w || !w->c->cfg.cb)
+		return;
+	char who[64], ps[24], r[48] = "";
+	int64_t ms = started ? tn_now_ms() - started : 0;
+	if (ms < 0)
+		ms = 0;
+	if (why && err)
+		snprintf(r, sizeof r, " (%s:%d)", why, err);
+	else if (why)
+		snprintf(r, sizeof r, " (%s)", why);
+	conn_logf(w, "conn %s: %s%s after %lld.%01lld s, in %llu B, out %llu B, path %s",
+		  conn_who(who, proto, map, rip, port), how, r, (long long)(ms / 1000), (long long)(ms % 1000 / 100),
+		  (unsigned long long)in, (unsigned long long)out, path_str(tn_dp_peer_path(w->c, rip), ps));
+}
+
+void tn_fwd_log_drop(tn_ctx *c, const tn_ip_info *ip, const char *why)
+{
+	char who[64], ps[24];
+	conn_logf(c->fwd, "conn %s: dropped (%s), path %s", conn_who(who, "tcp", 0, ip->src, ip->dport), why,
+		  path_str(tn_dp_rx_path(c), ps));
+}
+
 /* ---------------- UDP relay (serve) ---------------- */
 
-static void udp_close(udp_flow *f)
+/* how = NULL: nothing logged (a free slot, or the node closing everything says so itself). */
+static void udp_close(tn_fwd *w, udp_flow *f, const char *how, const char *why, int err)
 {
+	if (f->fd >= 0 && how)
+		conn_log_end(w, "udp", 0, f->rip, f->port, f->started, f->bytes_in, f->bytes_out, how, why, err);
 	tn_sock_close(f->fd);
 	memset(f, 0, sizeof *f);
 	f->fd = -1;
@@ -398,7 +507,7 @@ static udp_flow *udp_flow_for(tn_fwd *w, uint32_t rip, uint16_t rport, uint16_t 
 		f = free_f ? free_f : oldest_x ? oldest_x : oldest;
 	if (!f)
 		return NULL; /* full of served flows: an extra port's datagram is dropped */
-	udp_close(f);
+	udp_close(w, f, "closed", "table_full", 0);
 	int fd = open_local(SOCK_DGRAM);
 	if (fd < 0)
 		return NULL;
@@ -411,9 +520,12 @@ static udp_flow *udp_flow_for(tn_fwd *w, uint32_t rip, uint16_t rport, uint16_t 
 	f->rport = rport;
 	f->port = port;
 	f->extra = (uint8_t)extra;
-	f->last = now;
+	f->last = f->started = now;
+	f->path = tn_dp_rx_path(w->c);
 	if (extra)
 		w->c->extra_total++;
+	char who[64], ps[24];
+	conn_logf(w, "conn %s: opened, path %s", conn_who(who, "udp", 0, rip, port), path_str(f->path, ps));
 	return f;
 }
 
@@ -424,10 +536,13 @@ static void udp_from_peer(tn_fwd *w, const tn_ip_info *ip, uint16_t lport, int e
 		return;
 	f->last = now;
 	if (tn_sock_send(f->fd, ip->payload, ip->plen) < 0 && !again() && tn_sock_errno() != TN_ERR_REFUSED) {
+		/* errno 163 (rest) and friends: the next datagram makes a new one */
+		int e = tn_sock_raw_errno();
 		local_failed(w);
-		udp_close(f); /* errno 163 (rest) and friends: the next datagram makes a new one */
+		udp_close(w, f, "reset", "local_send_failed", e);
 	} else {
 		w->udp_in++;
+		f->bytes_in += ip->plen;
 	}
 }
 
@@ -445,12 +560,14 @@ static void udp_from_local(tn_fwd *w, udp_flow *f, int64_t now)
 		ssize_t n = tn_sock_recv(f->fd, w->buf + 28, sizeof w->buf - 28);
 		if (n < 0) {
 			if (!again() && tn_sock_errno() != TN_ERR_REFUSED && tn_sock_errno() != TN_ERR_RESET) {
+				int e = tn_sock_raw_errno();
 				local_failed(w);
-				udp_close(f);
+				udp_close(w, f, "reset", "local_recv_failed", e);
 			}
 			return;
 		}
 		f->last = now;
+		f->bytes_out += (uint64_t)n;
 		udp_out(w, f->port, f->rip, f->rport, (size_t)n);
 	}
 }
@@ -466,8 +583,19 @@ static void conn_free(tcp_conn *k)
 	k->fd = -1;
 }
 
-static void conn_abort(tcp_conn *k)
+static void conn_log_tcp_end(const tcp_conn *k, const char *how, const char *why, int err)
 {
+	if (k->used && !k->connecting)
+		conn_log_end(g_fwd, "tcp", k->map, k->rip, k->port, k->started, k->bytes_in, k->bytes_out, how, why,
+			     err);
+	else if (k->used && k->map)
+		conn_log_end(g_fwd, "tcp", 1, k->rip, k->port, k->started, 0, 0, "dial failed", why, err);
+}
+
+/* Reset both ways; why (and err, an errno when non-zero) goes to the connection log. */
+static void conn_abort(tcp_conn *k, const char *why, int err)
+{
+	conn_log_tcp_end(k, "reset", why, err);
 	if (k->pcb) {
 		tcp_arg(k->pcb, NULL);
 		tcp_recv(k->pcb, NULL);
@@ -483,6 +611,7 @@ static void conn_abort(tcp_conn *k)
 static int conn_close(tcp_conn *k)
 {
 	int aborted = 0;
+	conn_log_tcp_end(k, k->first_eof == 2 ? "closed by local side" : "closed by peer", NULL, 0);
 	if (k->pcb) {
 		tcp_arg(k->pcb, NULL);
 		tcp_recv(k->pcb, NULL);
@@ -519,13 +648,15 @@ static void flush_rx(tcp_conn *k)
 		if (n < 0) {
 			if (again())
 				return;
+			int e = tn_sock_raw_errno();
 			if (g_fwd)
 				local_failed(g_fwd);
-			conn_abort(k);
+			conn_abort(k, "local_send_failed", e);
 			return;
 		}
 		if (k->pcb && n > 0)
 			tcp_recved(k->pcb, (u16_t)n);
+		k->bytes_in += (uint64_t)n;
 		if (n > 0 && k->extra)
 			k->last = tn_now_ms();
 		k->rxq_off += (size_t)n;
@@ -555,6 +686,8 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 	}
 	if (!p) {
 		k->remote_eof = 1;
+		if (!k->first_eof)
+			k->first_eof = 1;
 	} else if (k->rxq) {
 		pbuf_cat(k->rxq, p);
 	} else {
@@ -571,10 +704,15 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 
 static void on_err(void *arg, err_t err)
 {
-	(void)err;
 	tcp_conn *k = arg;
 	if (!k)
 		return;
+	conn_log_tcp_end(k, "reset",
+			 err == ERR_RST	   ? "peer_reset"
+			 : err == ERR_CLSD ? "peer_closed"
+			 : err == ERR_ABRT ? "aborted"
+					   : "tcp_error",
+			 err == ERR_RST || err == ERR_CLSD || err == ERR_ABRT ? 0 : (int)err);
 	k->pcb = NULL; /* lwIP freed it */
 	conn_free(k);
 }
@@ -597,6 +735,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	/* The local connection was dialed when the SYN arrived (syn_from_peer), for a served port
 	 * or an extra one. */
 	int fd = -1, extra = 0;
+	int32_t path = -1;
 	uint32_t rip = ntohl(ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip)));
 	for (int i = 0; i < SYN_WAITS && fd < 0 && k; i++) {
 		syn_wait *s = &w->syn[i];
@@ -604,6 +743,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 		    (s->extra || rule_for(w->c, TN_IPPROTO_TCP, pcb->local_port))) {
 			fd = s->fd;
 			extra = s->extra;
+			path = s->path;
 			s->fd = -1;
 		}
 	}
@@ -616,6 +756,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	k->started = k->last = tn_now_ms();
 	k->port = pcb->local_port;
 	k->rip = rip;
+	k->path = path;
 	if (extra) {
 		k->extra = 1;
 		/* Keepalives, so a peer that went away (a phone off the network) frees its connection
@@ -633,6 +774,9 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 	}
 	conn_attach(k, pcb);
 	w->tcp_accepted++;
+	char who[64], ps[24];
+	conn_logf(w, "conn %s: accepted%s, path %s", conn_who(who, "tcp", 0, rip, k->port),
+		  !extra ? "" : k->data ? " (extra port, FTP data)" : " (extra port)", path_str(path, ps));
 	return ERR_OK;
 }
 
@@ -695,24 +839,29 @@ static void tcp_from_local(tn_fwd *w, tcp_conn *k)
 				data = w->fbuf;
 			}
 			if (m && tcp_write(k->pcb, data, (u16_t)m, TCP_WRITE_FLAG_COPY) != ERR_OK) {
-				conn_abort(k);
+				conn_abort(k, "tunnel_write_failed", 0);
 				return;
 			}
+			k->bytes_out += m;
 			continue;
 		}
 		if (n == 0) {
 			k->local_eof = 1;
+			if (!k->first_eof)
+				k->first_eof = 2;
 			if (k->ncarry && tcp_write(k->pcb, k->carry, k->ncarry, TCP_WRITE_FLAG_COPY) != ERR_OK) {
-				conn_abort(k);
+				conn_abort(k, "tunnel_write_failed", 0);
 				return;
 			}
+			k->bytes_out += k->ncarry;
 			k->ncarry = 0;
 			break;
 		}
 		if (again())
 			break;
+		int e = tn_sock_raw_errno();
 		local_failed(w);
-		conn_abort(k);
+		conn_abort(k, "local_recv_failed", e);
 		return;
 	}
 	if (!k->used || k->connecting)
@@ -780,8 +929,9 @@ static void send_rst(tn_fwd *w, uint32_t rip, uint16_t rport, uint16_t port, uin
 	tn_dp_output(w->c, pkt, sizeof pkt);
 }
 
-static void syn_refuse(tn_fwd *w, const syn_wait *s)
+static void syn_refuse(tn_fwd *w, const syn_wait *s, const char *why, int err)
 {
+	conn_log_refused(w, s->rip, s->port, s->path, why, err);
 	const uint8_t *t = s->syn + (s->syn[0] & 15) * 4;
 	send_rst(w, s->rip, s->rport, s->port, tn_be32(t + 4));
 	if (s->extra)
@@ -877,8 +1027,10 @@ static int dial_lan(tn_fwd *w, syn_wait *s)
 	if (s->fd < 0)
 		return 0;
 	int rc = tn_sock_connect(s->fd, ips[0], s->port);
-	if (rc < 0)
+	if (rc < 0) {
+		s->err = tn_sock_raw_errno();
 		local_failed(w);
+	}
 	if (rc == 0)
 		syn_dialed(w, s, 1);
 	else if (rc < 0)
@@ -888,14 +1040,25 @@ static int dial_lan(tn_fwd *w, syn_wait *s)
 
 static void syn_dialed(tn_fwd *w, syn_wait *s, int ok)
 {
-	if (ok && !proxy_line(w, s))
+	const char *why = "local_connect_failed";
+	if (ok && !proxy_line(w, s)) {
 		ok = 0;
+		why = "proxy_line_failed";
+		s->err = 0;
+	}
 	if (!ok && s->extra && !s->lan && dial_lan(w, s))
 		return;
-	if (ok && s->extra && !extra_listen(w, s->port))
+	if (ok && s->extra && !extra_listen(w, s->port)) {
 		ok = 0;
+		why = "no_listener_room";
+		s->err = 0;
+	}
 	if (!ok) {
-		syn_refuse(w, s);
+		if (s->err < 0) {
+			why = "local_connect_timeout";
+			s->err = 0;
+		}
+		syn_refuse(w, s, why, s->err);
 		syn_drop(s);
 		return;
 	}
@@ -926,17 +1089,28 @@ static int syn_from_peer(tn_fwd *w, const uint8_t *pkt, const tn_ip_info *ip, ui
 		pending += x->fd >= 0 && x->extra;
 		mine += x->fd >= 0 && x->extra && x->rip == ip->src;
 	}
-	if (!s || ip->len > sizeof s->syn || (extra && (pending >= EXTRA_SYN_WAITS || mine >= EXTRA_SYN_PER_PEER)))
-		return 1; /* too many connections opening at once: the peer retransmits */
+	if (!s || ip->len > sizeof s->syn || (extra && (pending >= EXTRA_SYN_WAITS || mine >= EXTRA_SYN_PER_PEER))) {
+		/* too many connections opening at once: the peer retransmits */
+		char who[64], ps[24];
+		conn_logf(w, "conn %s: held back (busy, peer retries), path %s",
+			  conn_who(who, "tcp", 0, ip->src, ip->dport), path_str(tn_dp_rx_path(w->c), ps));
+		return 1;
+	}
 	if (extra && (int)extra_tcp_active(w) + pending >= extra_max_conns(w->c)) {
 		/* as many open as allowed: refused at once */
 		send_rst(w, ip->src, ip->sport, ip->dport, tn_be32(pkt + ip->hlen + 4));
 		w->c->extra_refused++;
+		conn_log_refused(w, ip->src, ip->dport, tn_dp_rx_path(w->c), "too_many_connections", 0);
 		return 1;
 	}
 	int fd = open_local(SOCK_STREAM);
-	if (fd < 0)
+	if (fd < 0) {
+		char who[64], ps[24];
+		conn_logf(w, "conn %s: held back (local_socket_failed:%d), path %s",
+			  conn_who(who, "tcp", 0, ip->src, ip->dport), tn_sock_raw_errno(),
+			  path_str(tn_dp_rx_path(w->c), ps));
 		return 1;
+	}
 	memset(s, 0, sizeof *s);
 	s->fd = fd;
 	s->extra = (uint8_t)extra;
@@ -944,11 +1118,14 @@ static int syn_from_peer(tn_fwd *w, const uint8_t *pkt, const tn_ip_info *ip, ui
 	s->rport = ip->sport;
 	s->port = ip->dport;
 	s->started = now;
+	s->path = tn_dp_rx_path(w->c);
 	s->len = (uint16_t)ip->len;
 	memcpy(s->syn, pkt, ip->len);
 	int rc = tn_sock_connect(fd, LOOPBACK, lport);
-	if (rc < 0)
+	if (rc < 0) {
+		s->err = tn_sock_raw_errno();
 		local_failed(w);
+	}
 	if (rc == 0)
 		syn_dialed(w, s, 1);
 	else if (rc < 0)
@@ -965,10 +1142,14 @@ static err_t on_dialed(void *arg, struct tcp_pcb *pcb, err_t err)
 	if (!k)
 		return ERR_ABRT;
 	if (err != ERR_OK) {
-		conn_abort(k);
+		conn_abort(k, "tcp_error", (int)err);
 		return ERR_ABRT;
 	}
 	k->connecting = 0;
+	k->started = tn_now_ms();
+	char who[64], ps[24];
+	conn_logf(g_fwd, "conn %s: connected, path %s", conn_who(who, "tcp", 1, k->rip, k->port),
+		  path_str(g_fwd ? tn_dp_peer_path(g_fwd->c, k->rip) : -1, ps));
 	return ERR_OK;
 }
 
@@ -990,6 +1171,9 @@ static void map_accept(tn_fwd *w, dial_map *m)
 		k->used = 1;
 		k->fd = fd;
 		k->connecting = 1;
+		k->map = 1;
+		k->rip = m->rip;
+		k->port = m->rport;
 		k->started = tn_now_ms();
 		conn_attach(k, pcb);
 		ip4_addr_t a;
@@ -997,7 +1181,7 @@ static void map_accept(tn_fwd *w, dial_map *m)
 		ip_addr_t dst;
 		ip_addr_copy_from_ip4(dst, a);
 		if (tcp_connect(pcb, &dst, m->rport, on_dialed) != ERR_OK)
-			conn_abort(k);
+			conn_abort(k, "tcp_connect_failed", 0);
 	}
 }
 
@@ -1096,10 +1280,10 @@ static void reset_all(tn_fwd *w)
 {
 	for (int i = 0; i < UDP_FLOWS; i++)
 		if (w->udp[i].fd >= 0)
-			udp_close(&w->udp[i]);
+			udp_close(w, &w->udp[i], "closed", "node_reset", 0);
 	for (int i = 0; i < TCP_CONNS; i++)
 		if (w->tcp[i].used)
-			conn_abort(&w->tcp[i]);
+			conn_abort(&w->tcp[i], "node_reset", 0);
 	for (int i = 0; i < SYN_WAITS; i++)
 		if (w->syn[i].fd >= 0)
 			syn_drop(&w->syn[i]);
@@ -1200,6 +1384,7 @@ void tn_fwd_refuse_syn(tn_ctx *c, const uint8_t *pkt, const tn_ip_info *ip)
 		return;
 	send_rst(c->fwd, ip->src, ip->sport, ip->dport, tn_be32(pkt + ip->hlen + 4));
 	c->extra_refused++;
+	conn_log_refused(c->fwd, ip->src, ip->dport, tn_dp_rx_path(c), "port_not_on", 0);
 }
 
 void tn_fwd_extra_changed(tn_ctx *c)
@@ -1216,17 +1401,17 @@ void tn_fwd_extra_changed(tn_ctx *c)
 		/* a passive data connection stays while the FTP helper is on */
 		int keep = extra_port_on(c, k->port) || (k->data && c->extra_on && c->extra.ftp_port);
 		if (!keep)
-			conn_abort(k);
+			conn_abort(k, "port_turned_off", 0);
 		else if (!k->data)
 			k->ftp = c->extra.ftp_port && k->port == c->extra.ftp_port;
 	}
 	for (int i = 0; i < UDP_FLOWS; i++)
 		if (w->udp[i].fd >= 0 && w->udp[i].extra && !extra_udp_port_on(c, w->udp[i].port))
-			udp_close(&w->udp[i]);
+			udp_close(w, &w->udp[i], "closed", "port_turned_off", 0);
 	for (int i = 0; i < SYN_WAITS; i++) {
 		syn_wait *s = &w->syn[i];
 		if (s->fd >= 0 && s->extra && !tn_fwd_extra_wants(c, s->rip, s->port, tn_now_ms())) {
-			syn_refuse(w, s);
+			syn_refuse(w, s, "port_turned_off", 0);
 			syn_drop(s);
 		}
 	}
@@ -1299,8 +1484,10 @@ void tn_fwd_io(tn_ctx *c, int fd, short revents, int64_t now)
 		syn_wait *s = &w->syn[i];
 		if (s->fd != fd || s->ready)
 			continue;
-		if (revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL))
-			syn_dialed(w, s, !(revents & POLLNVAL) && tn_sock_error(fd) == 0);
+		if (revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL)) {
+			s->err = revents & POLLNVAL ? 0 : tn_sock_error(fd);
+			syn_dialed(w, s, !(revents & POLLNVAL) && s->err == 0);
+		}
 		return;
 	}
 	for (int i = 0; i < TCP_CONNS; i++) {
@@ -1308,7 +1495,7 @@ void tn_fwd_io(tn_ctx *c, int fd, short revents, int64_t now)
 		if (!k->used || k->fd != fd)
 			continue;
 		if (tn_fwd_local_broken(revents, k->rxq != NULL)) {
-			conn_abort(k);
+			conn_abort(k, "local_socket_broken", 0);
 			return;
 		}
 		if (revents & POLLOUT)
@@ -1341,22 +1528,29 @@ void tn_fwd_tick(tn_ctx *c, int64_t now)
 	if (!w)
 		return;
 	sys_check_timeouts();
+	if (w->log_skipped && tn_now_ms() - w->log_win >= 1000)
+		conn_log_flush(w, tn_now_ms());
 	for (int i = 0; i < UDP_FLOWS; i++)
 		if (w->udp[i].fd >= 0 && now - w->udp[i].last > UDP_IDLE_MS)
-			udp_close(&w->udp[i]);
+			udp_close(w, &w->udp[i], "closed", "idle", 0);
 	for (int i = 0; i < SYN_WAITS; i++) {
 		syn_wait *s = &w->syn[i];
-		if (s->fd >= 0 && !s->ready && now - s->started > LOCAL_CONNECT_MS)
+		if (s->fd >= 0 && !s->ready && now - s->started > LOCAL_CONNECT_MS) {
+			s->err = -1;
 			syn_dialed(w, s, 0);
-		else if (s->fd >= 0 && s->ready && now - s->started > 2 * LOCAL_CONNECT_MS)
+		} else if (s->fd >= 0 && s->ready && now - s->started > 2 * LOCAL_CONNECT_MS) {
+			char who[64], ps[24];
+			conn_logf(w, "conn %s: no handshake (the peer never answered our SYN-ACK), path %s",
+				  conn_who(who, "tcp", 0, s->rip, s->port), path_str(s->path, ps));
 			syn_drop(s); /* the handshake never completed in lwIP */
+		}
 	}
 	for (int i = 0; i < TCP_CONNS; i++) {
 		tcp_conn *k = &w->tcp[i];
 		if (k->used && k->connecting && now - k->started > DIAL_MS)
-			conn_abort(k); /* the peer never answered: the app sees its socket close */
+			conn_abort(k, "dial_timeout", 0); /* the peer never answered: the app sees its socket close */
 		else if (k->used && k->extra && now - conn_last(w, k) > extra_idle_ms(c))
-			conn_abort(k); /* an extra port's connection idle too long: reset both ways */
+			conn_abort(k, "idle", 0); /* an extra port's connection idle too long: reset both ways */
 		else if (k->used && !k->connecting && k->pcb)
 			tcp_from_local(w, k); /* lwIP may have freed send buffer since */
 	}

@@ -127,6 +127,10 @@ void read_card(const json::Doc &d, int r, Card &c) noexcept
     char net[4] = {};
     copy(net, sizeof net, d, d.get(r, "net"));
     c.net = (!std::strcmp(net, "o") || !std::strcmp(net, "m") || !std::strcmp(net, "s")) ? net[0] : 0;
+    char codec[8] = {};
+    copy(codec, sizeof codec, d, d.get(r, "codec"));
+    if (!std::strcmp(codec, "h264") || !std::strcmp(codec, "hevc"))
+        std::snprintf(c.codec, sizeof c.codec, "%s", codec);
 }
 
 // The hub's listing id of a locked card: 16 base64url characters (never a room id, which is 22).

@@ -10,7 +10,7 @@ departs from the designs (the Play Rooms design, 2026-11-28, and the integration
 
 - **Home** (role-aware): the best next step first — back to a game this PS5 was in (kept 5 minutes,
   `resume.txt`), a friend's room open (the hub's `/rooms/status`, at its `every_s` pace), a pushed
-  invite, a game nearby, Play again — then Join a friend's game, Host from this PS5, Settings,
+  invite, a game nearby, Play again — then Join a room, Host from this PS5, Settings,
   Thanks & Support, Close. Footer: the PS5Upload this PS5 knows and the version.
 - **Join** (the Join list, laid out as the website's Rooms page): two tabs beside the title,
   Public and Private (L2/R2; the one last on show is kept in the settings, `rooms_tab=private`;
@@ -175,7 +175,16 @@ room's card.
    "started", "user"}`, then `{"hosting": {"req", "stage": "passcode" | "room" | "open" |
    "failed", "error"?}}` (`error`: the start's end code such as `asleep`, `rp_off`, `in_use`, or
    `timeout`, `old_helper`, `unreachable`). The doc's `remote_play` has `users: [{name, chosen}]`
-   and `host: true`.
+   and `host: true`. **Giving a player a PS5 user** (13.1.11; picking on the TV is off): a
+   waiting player's row in My room offers "Choose a user" (✕), a list with the desktop's rules
+   (`assign_list.hpp`: never the host's own user, in use shown with who has it, signed out
+   greyed, last time's user first, nothing given before ✕; no free user: "Move to viewers" when
+   they may watch). `{"users": {}}` has the PS5's users read again; `{"assign": {"id", "user"}}`
+   gives one, with `POST /api/join/assign`'s checks and refusals (`signed_out`, `in_use`,
+   `host_user`, `host_unknown`, `not_waiting`). The doc's `together.ps5_users` (`{users: [{id,
+   name, signed_in, foreground}], host: {id, name, chosen}}`, null before read; absent from an
+   older PS5Upload, which is sent neither intent) and each player's `user`, `wait_profile`,
+   `wait_why`, `user_gone`, `last_user`, `stream_seat`.
 5. **Many controllers**: a seat's hello has `"media": false` and `"group": "<first player's
    token>"`; `{"release": 1}` frees the first player's place while the others play on.
 6. **Discovery** answers `you: {known, streaming, paired, name}`; `joined` names the host's
@@ -194,7 +203,7 @@ room's card.
   taken, chat before/after the notice, history, ids, voice up/down, groups, the hub list with a
   429, friends' rooms, Details with a measured round trip, room controls from the TV, helper
   grants and intent, Host a room (one `host` intent with the other paired user, its progress, a
-  refusal).
+  refusal), Choose a user (the users read, the list, `assign` by id, a refusal).
 - `make -C apps/play shots`: every new screen (`rooms`, `rooms-card`, `rooms-locked`,
   `rooms-empty`, `rooms-reopened`, `rooms-details`, `rooms-filter`, `rooms-filter-close`,
   `ps5-public-sorted`, `ps5-tab-switch`, `ps5-private`, `ps5-private-empty`, `ps5-private-totals`,

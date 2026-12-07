@@ -81,7 +81,29 @@ struct CompanionDoc
         // The host may move them to watching (`can_watch`: their app knows viewers, they are not
         // one of a PS5's controllers). A PS5Upload that does not say: true, as before.
         bool can_watch = true;
+        // The PS5 user the host gave them (13.1.11; picking on the TV is off): its id (0 none)
+        // and name; they wait for one (`wait_profile`), given but not seated yet (`seating`:
+        // `wait_why` "not_seated"), theirs signed out on the PS5 (`user_gone`), the one they had
+        // last time here (`last_user`, 0 none: offered first, never given without the host), on
+        // the stream's own controller (`stream_seat`: the host's user, nothing to give).
+        std::uint32_t user = 0;
+        char user_name[48] = {};
+        bool wait_profile = false, seating = false, user_gone = false, stream_seat = false;
+        std::uint32_t last_user = 0;
     } guests[4];
+    // The PS5's users for giving a player one (`together.ps5_users`, 13.1.11): `assign_known`:
+    // this PS5Upload takes the `assign` intent; `n_users` -1 until it read them. `host_user`: the
+    // host's own (never a player's), 0 when not known.
+    bool assign_known = false;
+    struct Ps5User
+    {
+        std::uint32_t id = 0;
+        char name[48] = {};
+        bool signed_in = false;
+        bool foreground = false;
+    } users[16];
+    int n_users = -1;
+    std::uint32_t host_user = 0;
     // Viewers (13.0.8): who watches, apart from the players (never in `guests`). A viewer has no
     // player number: everything done to one names them by `id`. `viewers_max`: how many may
     // watch (0 nobody); -1: this PS5Upload says nothing about viewers (older than 13.0.8), and
@@ -268,6 +290,11 @@ class Companion
     bool kick_viewer(long long viewer, const char *block) noexcept; // block: "room", "always" or null
     bool mute_viewer(long long viewer, bool voice, bool chat) noexcept;
     bool seat_ask_no(long long viewer) noexcept; // "not now" to their ask for a seat
+    // Giving a player a PS5 user (13.1.11), sent only to a PS5Upload that takes it (the doc's
+    // `assign_known`): `assign` gives player `guest` (by id) the user `user`; `read_users` has
+    // the PS5's users read again (the doc's `users` follow).
+    bool assign(long long guest, std::uint32_t user) noexcept;
+    bool read_users() noexcept;
     // Host a room from the couch (13.0.10): `body` from host_start::intent. Sent only to a
     // PS5Upload that takes it (the doc's `can_host`); the view's `hosting` follows it.
     bool host_start(const char *body, std::size_t len) noexcept;
@@ -337,5 +364,6 @@ std::size_t viewer_talk(char *out, std::size_t cap, long long viewer, bool talk)
 std::size_t kick_id(char *out, std::size_t cap, long long viewer, const char *block) noexcept;
 std::size_t mute_id(char *out, std::size_t cap, long long viewer, bool voice, bool chat) noexcept;
 std::size_t seat_ask_no(char *out, std::size_t cap, long long viewer) noexcept; // "viewer":{"id":9,"seat_ask":false}
+std::size_t assign(char *out, std::size_t cap, long long guest, std::uint32_t user) noexcept; // "assign":{"id":7,"user":4096}
 } // namespace intents
 } // namespace play

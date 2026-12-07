@@ -55,6 +55,7 @@ class App
         menu,     // the host's player menu / blocked list
         terms,    // terms and privacy (from the notice's △)
         host_start, // "Host a room": the room's settings, then Remote Play and the room in one go
+        assign,     // "Choose a user": the host gives a waiting player one of the PS5's users
     };
 
     App(const char *version, ui::Image bg, ui::Image logo) noexcept;
@@ -144,6 +145,14 @@ class App
         menu_blocked_ = false;
         menu_viewer_ = false;
         menu_act_ = -1;
+        sel_ = 0;
+    }
+    // For screenshots: "Choose a user" for this player on the host's TV.
+    void fake_assign(long long guest) noexcept
+    {
+        assign_guest_ = guest;
+        assign_user_ = 0;
+        assign_picked_ = false;
         sel_ = 0;
     }
     // For screenshots: a viewer's menu on the host's TV.
@@ -382,6 +391,15 @@ class App
     void draw_host_start(ui::Canvas &c) noexcept;
     void send_host_start() noexcept;
     void host_start_frame(const CompanionView &v) noexcept; // a start's end: back to My room
+    // "Choose a user" (assign_list.hpp): opened from a waiting player's row with ✕.
+    void open_assign(long long guest) noexcept;
+    void input_assign(std::uint32_t p) noexcept;
+    void draw_assign(ui::Canvas &c) noexcept;
+    void assign_frame(const CompanionView &v) noexcept; // the users read again while it shows
+    long long assign_guest_ = 0;      // the player it is for (by id)
+    std::uint32_t assign_user_ = 0;   // the row under the cursor, by user id (0: Move to viewers)
+    bool assign_picked_ = false;      // the cursor was placed (preselected) on this visit
+    std::uint64_t assign_read_us_ = 0; // when the users were last asked for
     // The PS5 users signed in here (this app's and the other controllers'): who plays on the couch.
     int couch_users(const char **out, int cap) noexcept;
     host_start::Plan hs_;
@@ -691,6 +709,16 @@ class App
         char key[132] = {};
     };
     static constexpr int kEasyRows = 2; // at most, above the home screen's own rows
+    // The home screen's own rows under the easy ones. The PS4 build has no Host: PS5Upload streams
+    // from a PS5 only, so a PS4 can join rooms but has none of its own to run.
+    enum class HomeRow : int { join, host, settings, thanks, exit };
+#ifdef PLAY_PS4
+    static constexpr HomeRow kHomeRows[] = {HomeRow::join, HomeRow::settings, HomeRow::thanks, HomeRow::exit};
+#else
+    static constexpr HomeRow kHomeRows[] = {HomeRow::join, HomeRow::host, HomeRow::settings, HomeRow::thanks,
+                                            HomeRow::exit};
+#endif
+    static constexpr int kHomeN = static_cast<int>(sizeof kHomeRows / sizeof kHomeRows[0]);
     void easy_init() noexcept;
     void easy_frame(std::uint64_t now) noexcept;
     int easy_rows(EasyRow *out, int cap) noexcept;

@@ -1188,6 +1188,11 @@ void App::draw_card(Canvas &c, int x, int y, int w, int h, bool sel, const rooms
             std::snprintf(net, sizeof net, tr(S::net_host), tr(word));
             piece(net, k.net == 'o' ? col::good : k.net == 'm' ? col::warn : col::bad);
         }
+#ifdef PLAY_PS4
+        // a PS4 shows H.264 only: the host switches with one click once you ask (the room stays open)
+        if (!std::strcmp(k.codec, "hevc"))
+            piece(tr(S::card_needs_h264), col::warn);
+#endif
     }
     if (sel)
     {
@@ -1737,7 +1742,7 @@ void App::input_filter(std::uint32_t p) noexcept
 }
 
 // Back on a list from a screen opened from it: the cursor goes to the row it was on, never to row
-// 0 by default. Home: "Host from this PS5" after Host, not "Join a friend's game"; when its row
+// 0 by default. Home: "Host from this PS5" after Host, not "Join a room"; when its row
 // went (a game nearby that closed): the first of home's own rows, never a game. The Join list: as
 // from Filter.
 void App::settle_back(const stay::Kept &was) noexcept
@@ -1746,7 +1751,7 @@ void App::settle_back(const stay::Kept &was) noexcept
     {
         EasyRow easy[kEasyRows];
         const int ne = easy_rows(easy, kEasyRows);
-        const int n = ne + 5;
+        const int n = ne + kHomeN;
         const auto key_of = [&](int i, char *out, std::size_t cap) { home_key(easy, ne, i, out, cap); };
         bool found = false;
         // nothing kept (no press there yet): the top row, as before

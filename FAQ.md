@@ -356,9 +356,9 @@ anywhere else, and plays your PS5 as Player 2, 3 or 4 while you play as Player 1
 3. **Let in.** Their name pops up over your picture: press **Let in** (or **Say no**). People you've
    played with get in without asking, unless you turn that off (see "Who can find my Play Room, and
    who gets in?").
-4. **On the TV**, your friend presses **PS** on their controller and picks **Quick Play** (or
-   their own user) under "Who's using this controller?", unless you chose a profile for them (see
-   "Which PS5 profile does a friend play as?").
+4. **Choose who they play as.** Their card says "Alex joined. Choose which PS5 user Alex plays as:".
+   Pick one of the extra users you made on the PS5 (see "How do I get my PS5 ready to host a Play
+   Room?"), and they can play.
 
 They play with a controller connected to their device, the keyboard, or the on-screen controls on
 a phone, and hear the game. **Block PS & Create for friends** is on by default, so a stray press
@@ -464,14 +464,32 @@ A phone controller and a watch link work from somewhere else too (12.0.0): choos
 for them. Over the internet a watcher only watches and can't be handed the controller.
 We don't support forwarding the engine's port on your router: its pages use plain `http`.
 
-**Q: Which PS5 profile does a friend play as?**
-The one you choose (12.0.0). In **Settings › This PS5 › Play Room › Guests play as**, pick a
-profile for Player 2, 3 and 4, or **Let the TV ask** (the TV then asks the friend who they are, as
-before). Make profiles such as Guest 1 on the PS5 and sign them in there first: only profiles
-signed in on the PS5 are listed. Your own profile asks you to confirm, since a friend playing as it
-uses your saves and trophies. When a friend asks to join, the request says which profile they'll
-play as. If the profile can't be used when they join (signed out, or an older helper), the TV asks
-them instead.
+**Q: How do I get my PS5 ready to host a Play Room?**
+A PS5 takes 4 players at most, and you are Player 1. Each other player needs their own user on the
+PS5, signed in. So for a 4-player room you need 3 more users; for 2 players, 1 more. Viewers need
+nothing. **Create room** checks all of this live under **Get your PS5 ready** and says what's left.
+
+Do this at the PS5 with its controller, before you open the room. The PS5 doesn't allow switching
+users while Remote Play is on.
+
+- **Add users (once):** press the **PS button**, select your profile picture (top right), select
+  **Switch user**, then **Add user** and follow the PS5's steps. A user without a PlayStation
+  account is fine. Then switch back to yourself the same way. Repeat for each user you need. Users
+  you add stay on the PS5.
+- **After a PS5 restart:** the extra users are signed out. Sign each one in once: **PS button** ›
+  profile picture › **Switch user** › that user, then switch back to yourself.
+- **Make sure you're in front:** the PS5 should show your own user, the one your Remote Play is set
+  up with, when you open the room.
+
+**Q: Which PS5 user does a player play as?**
+The one you give them (13.1.11). When someone joins, their card on your screen asks which PS5 user
+they play as; until you choose, they can watch but their controller does nothing. Each user plays
+for one player at a time, and your own user is never offered. Someone who played with you before
+gets their last user suggested, and you confirm it. If no user is free, their card says so and
+offers **Move to viewers**.
+
+Choosing a profile on the TV is turned off for now. The host gives each player one of the PS5's
+users. We'll bring it back when there's a safer way to do it.
 
 **Q: A friend's controller has its buttons mixed up.**
 On the invite page, **Check your controller** lights up what they press (12.0.0), and a
@@ -3521,9 +3539,8 @@ can't turn that rule off. What works:
 1. Stream as a **second PS5 user** (**Play › Stream as another user…**, see the answer above), and
    when your controller at the PS5 asks who is using it, pick **your main user**, not the one
    Play streams as.
-2. In a Play Room, choose who friends play as in **Settings › This PS5 › Play Room › Guests play
-   as** (a profile such as Guest 1, signed in on the PS5), so a friend's controller never asks
-   for the stream's user.
+2. In a Play Room, give each player one of the PS5's extra users (see "Which PS5 user does a player
+   play as?"), so a player's controller never takes the stream's user.
 
 If the stream still ends, Play says whether the stream's own user was picked on the PS5.
 
@@ -4179,7 +4196,7 @@ In **Rooms** (13.0.0), in three places with the same rooms:
 - **The website's Rooms page** (`https://ps5upload.phantomptr.com/rooms/`): pick a room, then
   **Join in this browser**, **Open in PS5Upload**, or **Play on my PS5** (see "What's the easiest
   way for a friend to join?").
-- **PS5Upload Play** on a PS5: **Join a friend's game** (see "How do I join a game on my TV with
+- **PS5Upload Play** on a PS5: **Join a room** (see "How do I join a game on my TV with
   PS5Upload Play?").
 
 Each card shows the game, the players and the room's size, a lock when it needs a password, and your
@@ -4399,7 +4416,7 @@ Settings › App › Play Room; off, type the computer's address in PS5Upload Pl
 **Q: How do I join a game on my TV with PS5Upload Play?**
 Open it: the home screen puts the best next step first, one press each: **Back to …'s game**, **…'s
 room is open**, **… invites you to play**, **Join …'s game** (on this network) or **Play again
-with …**. Otherwise **Join a friend's game** lists **Your friends' rooms**, **Shared with you**,
+with …**. Otherwise **Join a room** lists **Your friends' rooms**, **Shared with you**,
 **Nearby** and **Public rooms**, then **Enter a room code** and **Type an address**. L1 / R1 change the
 sort, △ opens the filters, □ opens a room's details. Then type a name (and a password, on the
 keyboard, if the room has one), wait while the host lets you in, and play.

@@ -35,8 +35,8 @@ export function afterRefusedSave<T>(cur: T, shown: T, before: T): T {
  * Settings › App › Play Together: where invites work. Anywhere: one link (through the signalling
  * hub, the friend's browser connecting straight to this computer over WebRTC, staying on the Wi-Fi
  * when the friend is on it); Only on my Wi-Fi: the home network's link. The engine keeps one set of
- * these for every console, so any console's address reads and writes it. Which PS5 profile each
- * guest plays as is one console's (Settings › This PS5, PlayTogetherGuestProfiles).
+ * these for every console, so any console's address reads and writes it. Which PS5 user each
+ * player plays as is given on their card in the room as they join.
  */
 export function PlayTogetherSettings() {
   const tr = useTr();
@@ -356,7 +356,7 @@ export function PlayTogetherSettings() {
           />
           {net.pageBase !== null && (
             <Input
-              label={tr("pt_set_page_base", undefined, "Guest page address")}
+              label={tr("pt_set_page_base", undefined, "Join page address")}
               labelHint={sourceText(sources?.pageBase)}
               value={pageBase}
               onChange={(e) => {
@@ -391,7 +391,7 @@ export function PlayTogetherSettings() {
               {tr(
                 "pt_set_page_base_needs_hub",
                 undefined,
-                "The default hub only accepts its own guest pages and the PS5Upload app, so friends who open your link in a browser can't join. Set the hub address to your own hub too.",
+                "The default hub only accepts its own join pages and the PS5Upload app, so friends who open your link in a browser can't join. Set the hub address to your own hub too.",
               )}
             </p>
           )}

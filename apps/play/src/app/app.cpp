@@ -668,6 +668,7 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     case Screen::confirm: input_confirm(p); break;
     case Screen::menu: input_menu(p); break;
     case Screen::host_start: input_host_start(p); break;
+    case Screen::assign: input_assign(p); break;
     }
 }
 
@@ -676,7 +677,7 @@ void App::input_home(std::uint32_t p) noexcept
     // Games nearby, an invite and Play again first (easy.cpp), then the home screen's own rows.
     EasyRow easy[kEasyRows];
     const int ne = easy_rows(easy, kEasyRows);
-    const int n = ne + 5;
+    const int n = ne + kHomeN;
     // The cursor stays on its row: a game that shows up or goes above it (every look for
     // computers may add or drop one) must not put ✕ on another row.
     const auto key_of = [&](int i, char *out, std::size_t cap) { home_key(easy, ne, i, out, cap); };
@@ -712,18 +713,18 @@ void App::input_home(std::uint32_t p) noexcept
     if (p & pad::kCross)
     {
         platform::blip(platform::Blip::choose);
-        switch (sel_ - ne)
+        switch (kHomeRows[clampi(sel_ - ne, 0, kHomeN - 1)])
         {
-        case 0: for_host_ = false, open_rooms(); break;
-        case 1:
+        case HomeRow::join: for_host_ = false, open_rooms(); break;
+        case HomeRow::host:
             for_host_ = true;
             hs_auto_ = true; // "Host a room" opens by itself when the room is closed
             if (!host_auto())
                 go(Screen::pick);
             break;
-        case 2: go(Screen::settings); break;
-        case 3: go(Screen::thanks); break;
-        default:
+        case HomeRow::settings: go(Screen::settings); break;
+        case HomeRow::thanks: go(Screen::thanks); break;
+        case HomeRow::exit:
             take_tokens();
             save();
             platform::exit_app();
@@ -1433,7 +1434,7 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     else
         rv_ = fake_.rooms;
     // Keep the console awake while playing or hosting (every 10 s).
-    const bool hosting_screen = screen_ == Screen::host || screen_ == Screen::host_start;
+    const bool hosting_screen = screen_ == Screen::host || screen_ == Screen::host_start || screen_ == Screen::assign;
     if ((streaming_ || hosting_screen) && now - last_tick_ >= 10000000)
     {
         last_tick_ = now;
@@ -1456,7 +1457,10 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     else if (screen_ == Screen::home)
         hs_auto_ = false;
     if (!fake_.on)
+    {
         host_start_frame(hv);
+        assign_frame(hv);
+    }
     // Animated or live screens redraw a few times a second; the rest only when something changed.
     const bool live_screen = screen_ == Screen::joining || screen_ == Screen::playing || hosting_screen ||
                              screen_ == Screen::pick || screen_ == Screen::rooms || screen_ == Screen::keyboard;
@@ -1503,6 +1507,7 @@ void App::draw(std::uint32_t *ui_px, std::uint32_t *layer, std::uint64_t now, bo
     case Screen::confirm: draw_confirm(c); break;
     case Screen::menu: draw_menu(c); break;
     case Screen::host_start: draw_host_start(c); break;
+    case Screen::assign: draw_assign(c); break;
     case Screen::playing:
     {
         const GuestView v = guest_view();
@@ -1586,8 +1591,8 @@ void App::draw_home(Canvas &c) noexcept
     {
         const auto key_of = [&](int i, char *out, std::size_t cap) { home_key(easy, ne, i, out, cap); };
         bool lost = false;
-        sel_ = stay::keep_row(kept_, static_cast<int>(Screen::home), sel_, ne + 5, key_of, &lost);
-        stay::mark_row(kept_, static_cast<int>(Screen::home), sel_, ne + 5, key_of);
+        sel_ = stay::keep_row(kept_, static_cast<int>(Screen::home), sel_, ne + kHomeN, key_of, &lost);
+        stay::mark_row(kept_, static_cast<int>(Screen::home), sel_, ne + kHomeN, key_of);
         if (lost)
             kept_lost_us_ = net::now_us();
     }
@@ -1595,14 +1600,19 @@ void App::draw_home(Canvas &c) noexcept
     const int top = ne ? 290 : 310, step = ne ? 98 : 116, h = ne ? 88 : 100;
     for (int i = 0; i < ne; ++i)
         draw_easy_row(c, kLeft, top + i * step, 1060, h, sel_ == i, easy[i]);
+    // indexed by HomeRow
     const S titles[] = {S::home_join, S::home_host, S::home_settings, S::home_thanks, S::home_exit};
     const S subs[] = {S::home_join_sub, S::home_host_sub, S::home_settings_sub, S::home_thanks_sub, S::app_name};
-    // Under "Join a friend's game": how many public rooms are open now, when there are some.
+    // Under "Join a room": how many public rooms are open now, when there are some.
     char open[120];
     rooms::open_line(open, sizeof open, rv_.open_now, tr(S::home_open_one), tr(S::home_open_many));
-    for (int i = 0; i < 5; ++i)
-        draw_row(c, kLeft, top + (ne + i) * step, 1060, h, sel_ == ne + i, tr(titles[i]),
-                 i == 0 && open[0] ? open : i < 4 ? tr(subs[i]) : nullptr);
+    for (int i = 0; i < kHomeN; ++i)
+    {
+        const HomeRow row = kHomeRows[i];
+        const int k = static_cast<int>(row);
+        draw_row(c, kLeft, top + (ne + i) * step, 1060, h, sel_ == ne + i, tr(titles[k]),
+                 row == HomeRow::join && open[0] ? open : row != HomeRow::exit ? tr(subs[k]) : nullptr);
+    }
     // the footer: which PS5Upload this PS5 knows, the helper, the version
     {
         char foot[200];

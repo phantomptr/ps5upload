@@ -641,10 +641,13 @@ fn card_now(card: &mut Card) -> Result<CardNow, Listed> {
     // kept while the room is open (a lapsed invite link does not change it), or a New link's.
     let pk = jr::with_secrets(|x| x.key.public()).unwrap_or_default();
     let viewers = (r.viewers_in, s.room.viewers.min(jr::VIEWERS_MAX));
+    // The stream's codec ("h264" | "hevc"), so PS5Upload Play on a PS4 can mark rooms it can't show.
+    let codec = crate::join::codec_word(&r.console);
     if private {
         return jr::summary_ad(&s.room, game.as_ref(), r.guests_in, r.size)
             .map(|mut ad| {
                 jr::with_code(&mut ad, r.code.as_deref(), &pk, jr::has_password(), viewers);
+                jr::with_codec(&mut ad, codec);
                 (ad, None, r.open_s)
             })
             .ok_or(Listed::Off);
@@ -679,6 +682,7 @@ fn card_now(card: &mut Card) -> Result<CardNow, Listed> {
     )
     .map(|mut ad| {
         jr::with_code(&mut ad, r.code.as_deref(), &pk, jr::has_password(), viewers);
+        jr::with_codec(&mut ad, codec);
         (ad, art, r.open_s)
     })
     .ok_or(Listed::Off)

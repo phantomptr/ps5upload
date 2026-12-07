@@ -425,7 +425,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
  "game": {"title": "It Takes Two", "id": "PPSA01234"},
  "proto": 2, "ver": "13.0.0", "caps": ["web", "ps5app", "preview", "chat", "voice"],
  "slots": [1, 4], "viewers": [0, 2], "pw": true, "lang": "en", "region": "eu-west",
- "pk": "<base64url>", "art": "<blur code>", "net": "o"}
+ "pk": "<base64url>", "art": "<blur code>", "net": "o", "codec": "hevc"}
 ```
 
 | Field | Rule |
@@ -447,6 +447,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 | `pk` | the room key (P-256 public key, base64url, 40–100 characters), for sealing knock secrets |
 | `art` | optional (13.0.8): the game's cover as a blur code, 1–48 base64url characters. Not one of those, or no `game`: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
 | `net` | optional (13.0.8): how reachable the host's network is, one letter: `o` open (a port is open to the internet), `m` moderate (hole punching works with most guests), `s` strict (only a guest with an open side gets in). Anything else: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
+| `codec` | optional (13.1.11): the stream's video codec, `"h264"` or `"hevc"` (HDR is `hevc`), whatever the host's preview switches. PS5Upload Play on a PS4 shows H.264 only and marks the other rooms. Absent: not said (an older engine, or no stream yet). Anything else: the field is dropped and the card is taken as if it had none (never `ad_refused`). On a Private room's summary it is kept only with a `ck`, for `/rooms/find` |
 | `sum` | optional (13.0.19): `true` on a Friends card (`listed: false`): the room also shows in the list as a locked summary (below). `"only"`: a Private room's summary, the whole card (below). Absent or `false`: no summary. Anything else: `ad_refused` `bad`. Ignored on a Public card (it shows in full) |
 | `up_s` | optional (13.0.19): how long the room has been open, in seconds, 0 to 604800 (a week). Sent with a create; an update without it keeps the start the hub worked out. Anything else: `ad_refused` `bad` |
 | `ck` | optional (13.1.10): the fingerprint of the room's invite code, exactly 22 base64url characters (below, "Room codes"). On every kind of card (Public, Friends, a Private room's summary). Anything else: the field is dropped and the card is taken as if it had none (never `ad_refused`) |
@@ -611,7 +612,7 @@ No cookies.
               "game": {"title": "It Takes Two", "id": "PPSA01234"}, "proto": 2, "ver": "13.0.0",
               "caps": ["web", "viewers"], "slots": [1, 4], "viewers": [0, 2], "pw": true,
               "lang": "en", "region": "eu-west", "est_ms": 30, "age_s": 120, "art": "<art id>",
-              "net": "o"}],
+              "net": "o", "codec": "hevc"}],
    "next": 8}
   ```
 
@@ -630,7 +631,8 @@ No cookies.
     key) only for a room that takes viewers (max above 0); none means nobody may watch. `free`
     and the sorts still look at the players' `slots` only.
     `net` (one letter, 10 bytes with its key) only
-    when the card said one.
+    when the card said one. `codec` (13.1.11, `"h264"` or `"hevc"`) only when the card said one;
+    never on a locked summary's row.
   - Cached for 5 s per query shape and viewer region (30 s in cut-back mode), shared by everyone.
   - Not listed: Friends cards, locked rooms, cards below `min_proto`, blocked tags.
   - `locked=1` (13.0.19): the list also carries the locked summaries of Private and Friends rooms
@@ -650,8 +652,9 @@ No cookies.
   - Switched off: `{"off":true,"proto":{…},"rooms":[],"next":null}` (200).
 - `GET /rooms/status?r=<id>,<id>…` (at most 16 ids; more are ignored): only the ids with a card
   (listed or not), never addresses:
-  `{"every_s":60,"rooms":{"<id>":{"listed":false,"locked":false,"slots":[1,4],"viewers":[0,2],"pw":true,"proto":2,"game":{…},"pk":"…"}}}`
-  (`viewers` only for a room that takes any, as in the list). A Friends room that shows a locked
+  `{"every_s":60,"rooms":{"<id>":{"listed":false,"locked":false,"slots":[1,4],"viewers":[0,2],"pw":true,"proto":2,"game":{…},"pk":"…","codec":"h264"}}}`
+  (`viewers` only for a room that takes any, as in the list; `codec`, 13.1.11, only when the card
+  said one). A Friends room that shows a locked
   summary also carries its `"lid"` (13.0.19), so a friend's app shows the room in full and leaves
   its summary out of the list. A Private room's summary is never answered here, and a listing id
   is not a room id (nothing for it).

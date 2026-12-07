@@ -100,7 +100,7 @@ describe("guest page: never the host's own PS5 user (2026-11-26)", () => {
 describe("guest page: room safety (13.1.10)", () => {
   it("waits calmly for the host to pick a profile, and says nothing about picking on the TV", () => {
     expect(waitProfileText(tr, { waitProfile: true })).toBe(
-      "Waiting for the host to pick a profile for you. You'll be able to play as soon as they do.",
+      "The host is choosing which PS5 user you'll play as.",
     );
     expect(waitProfileText(tr, { waitProfile: false })).toBeNull();
     expect(waitProfileText(tr, null)).toBeNull();

@@ -76,8 +76,12 @@ describe("Start and invite", () => {
     expect(out).toContain('data-testid="room-vis-public"');
     expect(out).toContain('data-testid="room-password"');
     expect(out).toMatch(/data-testid="pt-start-console">.*Living room/);
-    expect(out).toMatch(/<button[^>]*data-testid="pt-start-invite"[^>]*>[\s\S]*Start and invite<\/span><\/button>/);
-    expect(out).not.toMatch(/<button[^>]* disabled=""[^>]*data-testid="pt-start-invite"/);
+    // The room comes first; Open room is the last stage's.
+    expect(out).toContain('data-testid="room-setup-next"');
+    expect(out).not.toContain("pt-start-invite");
+    const last = view({ startAt: "check" });
+    expect(last).toMatch(/<button[^>]*data-testid="pt-start-invite"[^>]*>[\s\S]*Start and invite<\/span><\/button>/);
+    expect(last).not.toMatch(/<button[^>]* disabled=""[^>]*data-testid="pt-start-invite"/);
     // One link that works anywhere: its hint and the support line, no Local or Internet choice.
     expect(out).toContain('data-testid="pt-start-net-internet-hint"');
     expect(out).toContain('data-testid="pt-start-net-internet-support"');
@@ -87,7 +91,7 @@ describe("Start and invite", () => {
 
   it("a console not set up: the button is greyed out", () => {
     installWindowStub();
-    expect(view({ canStart: false, consoleName: null })).toMatch(/<button[^>]* disabled=""[^>]*data-testid="pt-start-invite"/);
+    expect(view({ canStart: false, consoleName: null, startAt: "check" })).toMatch(/<button[^>]* disabled=""[^>]*data-testid="pt-start-invite"/);
   });
 
   it("an old saved Internet choice changes nothing", () => {

@@ -68,6 +68,8 @@ struct Card
     // How reachable the host's network is, as its own engine's check found it (the list's `net`,
     // 13.0.8): 'o' open, 'm' moderate, 's' strict; 0 not said.
     char net = 0;
+    // The stream's picture format while it runs (`codec`, 13.1.11): "h264" / "hevc"; "" not said.
+    char codec[6] = {};
     // A friend's room that also shows in the list as a locked card (GET /rooms/status `lid`): that
     // locked card is hidden here, where the friend's room is shown in full.
     char lid[20] = {};
@@ -180,7 +182,7 @@ void private_counts(const List &l, int *rooms, int *players) noexcept;
 // else its many form (one %d). Returns the length written (0: did not fit).
 std::size_t private_count_line(char *out, std::size_t cap, int rooms, int players, const char *games_one,
                                const char *games, const char *players_one, const char *players_many) noexcept;
-// Home's "N public rooms open now" under "Join a friend's game": the rooms of the Join list's first
+// Home's "N public rooms open now" under "Join a room": the rooms of the Join list's first
 // page (its default query: list_query(best, Filter{}, 0)) that this app can join. 0 for a list the
 // hub has switched off.
 int open_count(const List &l) noexcept;

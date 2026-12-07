@@ -13,7 +13,7 @@ namespace play
 {
 namespace
 {
-constexpr std::size_t kTokens = 1800; // four players, four viewers, four asks, the room
+constexpr std::size_t kTokens = 2400; // four players, four viewers, four asks, the room, 16 users
 
 void copy(char *dst, std::size_t cap, const char *src) noexcept
 {
@@ -133,6 +133,43 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
         x.group = d.integer(d.get(g, "group"));
         // whether they may be moved to watching; a PS5Upload that does not say: as before (true)
         x.can_watch = d.boolean(d.get(g, "can_watch"), true);
+        // the PS5 user the host gave them (13.1.11)
+        const int u = d.get(g, "user");
+        if (d.type(u) == json::Type::object)
+        {
+            x.user = static_cast<std::uint32_t>(d.integer(d.get(u, "id")));
+            jname(d, d.get(u, "name"), x.user_name, sizeof x.user_name);
+        }
+        x.wait_profile = d.boolean(d.get(g, "wait_profile"));
+        x.seating = x.wait_profile && d.str_is(d.get(g, "wait_why"), "not_seated");
+        x.user_gone = d.boolean(d.get(g, "user_gone"));
+        x.stream_seat = d.boolean(d.get(g, "stream_seat"));
+        const int lu = d.get(g, "last_user");
+        if (d.type(lu) == json::Type::object)
+            x.last_user = static_cast<std::uint32_t>(d.integer(d.get(lu, "id")));
+    }
+    // The PS5's users (13.1.11): the key is there (null before they were read) where PS5Upload
+    // takes the assign intent.
+    const int pu = d.get(tog, "ps5_users");
+    doc.assign_known = pu >= 0;
+    if (d.type(pu) == json::Type::object)
+    {
+        doc.n_users = 0;
+        const int ul = d.get(pu, "users");
+        for (std::uint32_t i = 0; d.type(ul) == json::Type::array && i < d.count(ul) && doc.n_users < 16; ++i)
+        {
+            const int u = d.item(ul, i);
+            auto &x = doc.users[doc.n_users];
+            x.id = static_cast<std::uint32_t>(d.integer(d.get(u, "id")));
+            jname(d, d.get(u, "name"), x.name, sizeof x.name);
+            x.signed_in = d.boolean(d.get(u, "signed_in"));
+            x.foreground = d.boolean(d.get(u, "foreground"));
+            if (x.id)
+                ++doc.n_users;
+        }
+        const int hu = d.get(pu, "host");
+        if (d.type(hu) == json::Type::object)
+            doc.host_user = static_cast<std::uint32_t>(d.integer(d.get(hu, "id")));
     }
     // Viewers (13.0.8): their own list, and how many may watch. Neither key: a PS5Upload from
     // before viewers.
@@ -786,6 +823,11 @@ std::size_t seat_ask_no(char *out, std::size_t cap, long long viewer) noexcept
     return fit(std::snprintf(out, cap, "\"viewer\":{\"id\":%lld,\"seat_ask\":false}", viewer), cap);
 }
 
+std::size_t assign(char *out, std::size_t cap, long long guest, std::uint32_t user) noexcept
+{
+    return fit(std::snprintf(out, cap, "\"assign\":{\"id\":%lld,\"user\":%u}", guest, static_cast<unsigned>(user)), cap);
+}
+
 std::size_t mute_id(char *out, std::size_t cap, long long viewer, bool voice, bool chat) noexcept
 {
     return fit(std::snprintf(out, cap, "\"mute\":{\"id\":%lld,\"voice\":%s,\"chat\":%s}", viewer, voice ? "true" : "false",
@@ -849,6 +891,25 @@ bool Companion::seat_ask_no(long long viewer) noexcept
 {
     char b[96];
     return viewer_intent(b, intents::seat_ask_no(b, sizeof b, viewer));
+}
+
+// Sent only where PS5Upload takes them (the doc's `ps5_users`): an older one is sent nothing.
+bool Companion::assign(long long guest, std::uint32_t user) noexcept
+{
+    pthread_mutex_lock(&lock_);
+    const bool known = view_.doc.assign_known;
+    pthread_mutex_unlock(&lock_);
+    char b[96];
+    const std::size_t n = intents::assign(b, sizeof b, guest, user);
+    return known && n && user && intent(b);
+}
+
+bool Companion::read_users() noexcept
+{
+    pthread_mutex_lock(&lock_);
+    const bool known = view_.doc.assign_known;
+    pthread_mutex_unlock(&lock_);
+    return known && intent("\"users\":{}");
 }
 
 bool Companion::ready_check() noexcept

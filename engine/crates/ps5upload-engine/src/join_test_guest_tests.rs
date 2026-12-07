@@ -48,6 +48,7 @@ mod test_guest {
         let _live_turn = LIVE_TEST_LOCK.lock().await;
         fresh(1);
         let console = "10.77.0.231";
+        crate::join::set_test_auto_users("10.77.0.231", true);
         let f = Arc::new(FakeHelper::default());
         set_helper(console, f.clone());
         let ws = serve().await;
@@ -100,6 +101,15 @@ mod test_guest {
         assert_eq!(code, StatusCode::OK, "{v}");
         let r = until_report(viewer, "the seat", |r| r["role"] == "player").await;
         assert_eq!(r["player"], 2, "{r}");
+        // The host gives them a user: only then is their pad made.
+        *f.signed_in.lock().unwrap() = vec![0x1000, 0x102];
+        *f.foreground.lock().unwrap() = 0x1000;
+        assert_eq!(
+            crate::join::room_api::assign_sel(console, crate::join::room_api::Sel::Id(id), 0x102)
+                .await
+                .map(|v| v.0),
+            Ok(2)
+        );
 
         // Now a player: its presses reach the console's pad.
         let (ci, h) = local();

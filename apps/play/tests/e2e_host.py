@@ -163,6 +163,21 @@ check({"mute": {"player": 2, "voice": True, "chat": False}} in it and {"kick": {
       and {"unblock": {"tag": "9C11"}} in it, "mute, remove + block, unblock")
 check({"decide": {"ask": 7, "allow": "group"}} in it and {"chat": {"quick": 5, "notice": 1}} in it, "let a PS5's group in; a quick message")
 
+# 8c2. Choose a user (13.1.11): picking on the TV is off, so a waiting player gets a PS5 user from
+# My room. The users are read first, the list leaves the host's own out and starts on a free one.
+p, port, rep = engine("assign", "--lifetime", "10", "--assign")
+out = run("companion", "127.0.0.1", str(port), "apptok", "--assign-first", "--seconds", "3")
+r = finish(p, rep)
+it = [{k: v for k, v in i.items() if k != "req"} for i in r["intents"]]
+check({"users": {}} in it, "the PS5's users are asked for")
+check("assign_option Cy why=0 first" in out and "assign_option User2 why=1" in out
+      and "assign_option Dee why=2" in out and "assign_option Me" not in out,
+      "the list: Cy free first, User2 in use, Dee signed out, never the host's own")
+assigns = [i["assign"] for i in it if "assign" in i]
+check(assigns == [{"id": 3, "user": 4096}, {"id": 3, "user": 12288}], "assign names the player by id and the user")
+check("intent_error host_user" in out, "the host's own user is refused")
+check("assign_plays_as player=2 user=Cy" in out, "the status then says who plays as which")
+
 # 8d. Host a room from the couch (13.0.10): the wizard's one intent starts Remote Play and opens the
 # room; the user on the couch is not the one Remote Play signs in.
 p, port, rep = engine("host-room", "--lifetime", "10", "--host")
@@ -171,7 +186,7 @@ r = finish(p, rep)
 it = [{k: v for k, v in i.items() if k != "req"} for i in r["intents"]]
 hosts = [i["host"] for i in it if "host" in i]
 check("host_users n=2 clash=1 other=Bea" in out, "the couch's user would be Remote Play's: another paired user offered")
-check(hosts == [{"set": {"visibility": "friends", "size": 3, "viewers": 1, "password": "hunter22"}, "user": "Bea"}],
+check(hosts == [{"set": {"visibility": "private", "size": 3, "viewers": 1, "password": "hunter22"}, "user": "Bea"}],
       "one host intent: who can join, players, viewers, password, the other user")
 check("hosting starting -" in out and "hosting room -" in out and "hosting open -" in out,
       "the TV follows it: starting, opening the room, open")

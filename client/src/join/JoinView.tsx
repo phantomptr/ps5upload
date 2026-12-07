@@ -52,7 +52,7 @@ export function waitProfileText(tr: Tr, s: Pick<JoinStatus, "waitProfile"> | nul
   return tr(
     "join_wait_profile",
     undefined,
-    "Waiting for the host to pick a profile for you. You'll be able to play as soon as they do.",
+    "The host is choosing which PS5 user you'll play as.",
   );
 }
 

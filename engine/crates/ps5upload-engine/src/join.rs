@@ -838,54 +838,90 @@ fn save_invites(s: &Settings) {
     }
 }
 
-/// "Guests play as": the console profile a guest on Player `player` gets, chosen by the host for
-/// one console (user ids are that console's). The helper seats the guest's pad in it as it is made
-/// (`vpad.open` with `bind_user`), so the console never asks "Who's using this controller?" and the
-/// guest cannot pick another profile. No entry for a player: the console asks (as before).
+/// The PS5 user a player plays as: given by the host to that one player (`POST
+/// /api/join/assign`), never chosen on the TV (picking on the TV is off for everyone: the TV
+/// offers the host's own user first, and picking it ends the host's stream). The helper seats the
+/// player's pad in it as it is made (`vpad.open` with `bind_user`), so the console never asks
+/// "Who's using this controller?". It belongs to the player, not to a player number: it follows
+/// them when they move, comes back with them within the return window, and is free again once
+/// they leave or move to watching.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SeatProfile {
-    /// 2-4.
+    /// Their player number now, 2-4.
     pub player: u8,
     /// The console's user id (`user.list`).
     pub user: u32,
-    /// The profile's name as the console showed it when the host chose it.
+    /// The user's name as the console showed it when the host gave it.
     #[serde(default)]
     pub name: String,
-    /// The host confirmed this profile although it is their own (the one in front): the guest can
-    /// use its saves and trophies. Without it the helper refuses that profile.
+    /// The user was in front when it was given (and is not the host's: the host's own is never
+    /// given). The helper seats the one in front only with this flag.
     #[serde(default)]
     pub owner: bool,
 }
 
-/// Each console's choices, by [`host_key`]. Kept apart from [`Settings`] (one set for every
-/// console, and in bug reports): these name the host's profiles.
-static SEAT_PROFILES: Mutex<Option<HashMap<String, Vec<SeatProfile>>>> = Mutex::new(None);
+/// What the host gave one player: the user and its name, and whether it was in front then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Assigned {
+    pub user: u32,
+    pub name: String,
+    pub owner: bool,
+}
 
-/// The host's choices for `console`.
-pub(crate) fn seat_profiles(console: &str) -> Vec<SeatProfile> {
-    SEAT_PROFILES
+impl Assigned {
+    fn seat(&self, player: u8) -> SeatProfile {
+        SeatProfile {
+            player,
+            user: self.user,
+            name: self.name.clone(),
+            owner: self.owner,
+        }
+    }
+}
+
+/// Tests about something else than who plays as whom: every new player on these consoles is
+/// given a user at once (0x100 + their number), as if the host had.
+#[cfg(test)]
+static TEST_AUTO_USERS: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_test_auto_users(console: &str, on: bool) {
+    let mut g = TEST_AUTO_USERS.lock().unwrap_or_else(|e| e.into_inner());
+    let s = g.get_or_insert_with(Default::default);
+    if on {
+        s.insert(host_key(console));
+    } else {
+        s.remove(&host_key(console));
+    }
+}
+
+#[cfg(test)]
+fn test_auto_user(console: &str, player: u8) -> Option<Assigned> {
+    let on = TEST_AUTO_USERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .and_then(|m| m.get(&host_key(console)).cloned())
-        .unwrap_or_default()
+        .is_some_and(|s| s.contains(&host_key(console)));
+    on.then(|| Assigned {
+        user: 0x100 + u32::from(player),
+        name: format!("User{player}"),
+        owner: false,
+    })
 }
 
-/// The profile chosen for `player` on `console`.
-fn seat_profile(console: &str, player: u8) -> Option<SeatProfile> {
-    seat_profiles(console)
-        .into_iter()
-        .find(|p| p.player == player)
+/// The user given to guest `id` on `key`'s party, as the seat for `player` (their number now).
+fn assigned_seat(key: &str, id: u64, player: u8) -> Option<SeatProfile> {
+    with_party(key, |p| {
+        p.guests
+            .iter()
+            .find(|g| g.id == id)
+            .and_then(|g| g.assigned.as_ref())
+            .map(|a| a.seat(player))
+    })
+    .flatten()
 }
 
-/// The [`vpad::Bind`] a new pad for `player` asks for: only a profile the host chose, and the
-/// owner flag only as the host confirmed it.
-#[cfg(test)]
-fn seat_bind(console: &str, player: u8) -> Option<vpad::Bind> {
-    seat_profile(console, player).as_ref().map(seat_bind_of)
-}
-
-/// Another profile (or none, or one where there was none): the pad must be seated again.
+/// Another user (or none, or one where there was none): the pad must be seated again.
 fn seat_changed(had: Option<&SeatProfile>, want: Option<&SeatProfile>) -> bool {
     had.map(seat_bind_of) != want.map(seat_bind_of)
 }
@@ -897,68 +933,227 @@ fn seat_bind_of(p: &SeatProfile) -> vpad::Bind {
     }
 }
 
-fn set_seat_profiles(console: &str, v: Vec<SeatProfile>) {
-    let mut g = SEAT_PROFILES.lock().unwrap_or_else(|e| e.into_inner());
+/// The host's own user on each console (by [`host_key`]): Player 1, the user the stream plays
+/// as, chosen and confirmed by the host before the room opens (`POST /api/join/host_user`). Never
+/// given to a player. Unknown: the user in front is taken for the host's, as before.
+static HOST_USER: Mutex<Option<HashMap<String, (u32, String)>>> = Mutex::new(None);
+
+pub(crate) fn host_user(console: &str) -> Option<(u32, String)> {
+    HOST_USER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&host_key(console)).cloned())
+}
+
+pub(crate) fn set_host_user(console: &str, v: Option<(u32, String)>) {
+    let mut g = HOST_USER.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_with(HashMap::new);
-    if v.is_empty() {
-        m.remove(&host_key(console));
-    } else {
-        m.insert(host_key(console), v);
-    }
+    match v {
+        Some(v) => m.insert(host_key(console), v),
+        None => m.remove(&host_key(console)),
+    };
 }
 
-/// The choices as the host's request gives them: Player 2-4 each at most once, a profile at most
-/// once, a real user id (not 0, not the console's "nobody"), names trimmed. The error names what is
-/// wrong.
-/// The host's own profile (the one in front) is chosen only with `owner`, their confirmation. When
-/// the console does not say who is in front (it did not answer, or named nobody), any profile newly
-/// chosen without that confirmation may be the host's own: refused as `owner_unknown`, which the app
-/// asks about the same way. A choice kept as it was (`before`) keeps the confirmation it had.
-fn owner_check(
-    v: &[SeatProfile],
-    users: Option<&[vpad::ConsoleUser]>,
-    before: &[SeatProfile],
-) -> Result<(), &'static str> {
-    let front = users.and_then(|u| u.iter().find(|u| u.foreground).map(|u| u.id));
-    match front {
-        Some(front) => {
-            if v.iter().any(|p| !p.owner && p.user == front) {
-                return Err("owner_confirm");
-            }
-        }
-        None => {
-            let kept = |p: &SeatProfile| {
-                before
-                    .iter()
-                    .any(|b| b.player == p.player && b.user == p.user)
+/// The user each player played as last time on a console (by [`host_key`], then the friend pass
+/// id or the device tag): offered first in the host's list when they come back. This engine's
+/// run only; never given without the host's confirm.
+type LastUsers = HashMap<String, HashMap<String, (u32, String)>>;
+static LAST_USER: Mutex<Option<LastUsers>> = Mutex::new(None);
+
+fn who_key(g: &Guest) -> Option<String> {
+    g.meta
+        .friend
+        .as_ref()
+        .map(|f| format!("f:{f}"))
+        .or_else(|| g.meta.tag.as_ref().map(|t| format!("t:{t}")))
+}
+
+fn remember_user(console: &str, g: &Guest) {
+    let (Some(who), Some(a)) = (who_key(g), g.assigned.as_ref()) else {
+        return;
+    };
+    let mut m = LAST_USER.lock().unwrap_or_else(|e| e.into_inner());
+    m.get_or_insert_with(HashMap::new)
+        .entry(host_key(console))
+        .or_default()
+        .insert(who, (a.user, a.name.clone()));
+}
+
+/// `{id, name}` of the user `g` played as last time here, or null.
+fn last_user(console: &str, g: &Guest) -> serde_json::Value {
+    let Some(who) = who_key(g) else {
+        return serde_json::Value::Null;
+    };
+    LAST_USER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&host_key(console)))
+        .and_then(|m| m.get(&who))
+        .map(|(id, name)| serde_json::json!({"id": id, "name": name}))
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// The PS5's users as last read here (by [`host_key`]): the signed-in ones (read by `GET
+/// /api/join/profiles`, every assign, and PS5Upload Play's `users` intent), and every user on it
+/// (read at most once per [`STORED_USERS_EVERY`]: the ones to sign in first). PS5Upload Play's
+/// list for giving a player a user is made from it ([`users_view`]).
+#[derive(Default)]
+struct SeenUsers {
+    signed_in: Vec<vpad::ConsoleUser>,
+    stored: Vec<(u32, String)>,
+    stored_at: Option<Instant>,
+}
+static SEEN_USERS: Mutex<Option<HashMap<String, SeenUsers>>> = Mutex::new(None);
+const STORED_USERS_EVERY: Duration = Duration::from_secs(60);
+
+fn with_seen<R>(console: &str, f: impl FnOnce(&mut SeenUsers) -> R) -> R {
+    let mut g = SEEN_USERS.lock().unwrap_or_else(|e| e.into_inner());
+    f(g.get_or_insert_with(HashMap::new)
+        .entry(host_key(console))
+        .or_default())
+}
+
+/// The users signed in on `console` were read now: kept for the views, and a player whose user
+/// signed out on the PS5 (after a restart, most often) has their input stopped and their page
+/// waits, until it is signed in again.
+pub(crate) fn users_seen(console: &str, users: &[vpad::ConsoleUser]) {
+    with_seen(console, |s| s.signed_in = users.to_vec());
+    let fx = with_party(&host_key(console), |p| {
+        let mut fx = Vec::new();
+        for g in p.guests.iter_mut().filter(|g| g.active()) {
+            let Some(a) = g.assigned.as_ref() else {
+                continue;
             };
-            if v.iter().any(|p| !p.owner && !kept(p)) {
-                return Err("owner_unknown");
+            let gone = g.slot_open && !users.iter().any(|u| u.id == a.user);
+            if gone != g.user_gone {
+                g.user_gone = gone;
+                fx.push(Effect::Log(format!(
+                    "join: Player {}'s user on {} is {}",
+                    g.player,
+                    p.console,
+                    if gone {
+                        "signed out: their input stops"
+                    } else {
+                        "signed in again"
+                    }
+                )));
             }
         }
-    }
-    Ok(())
+        fx
+    })
+    .unwrap_or_default();
+    apply(console, fx);
 }
 
-fn clean_seat_profiles(v: Vec<SeatProfile>) -> Result<Vec<SeatProfile>, &'static str> {
-    let mut out: Vec<SeatProfile> = Vec::new();
-    for p in v {
-        if !(vpad::FIRST_SLOT..=vpad::LAST_SLOT).contains(&p.player) {
-            return Err("player");
+/// The users on `console` for giving a player one (PS5Upload Play's `together.ps5_users`), or
+/// null before they were read: `users` (`{id, name, signed_in, foreground}`: the signed-in ones,
+/// then the others on the PS5) and `host` (`{id, name, chosen}`: the host's own user, never a
+/// player's: the one the host chose, else the one in front, as [`assign_check`] takes it; null
+/// when neither is known).
+pub(crate) fn users_view(console: &str) -> serde_json::Value {
+    let Some((signed_in, stored)) = SEEN_USERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&host_key(console)))
+        .map(|s| (s.signed_in.clone(), s.stored.clone()))
+    else {
+        return serde_json::Value::Null;
+    };
+    let host = host_user(console)
+        .map(|(id, name)| (id, name, true))
+        .or_else(|| {
+            signed_in
+                .iter()
+                .find(|u| u.foreground)
+                .map(|u| (u.id, clean_name(Some(&u.name)), false))
+        });
+    let mut users: Vec<serde_json::Value> = signed_in
+        .iter()
+        .map(|u| {
+            serde_json::json!({
+                "id": u.id,
+                "name": clean_name(Some(&u.name)),
+                "signed_in": true,
+                "foreground": u.foreground,
+            })
+        })
+        .collect();
+    for (id, name) in &stored {
+        if !signed_in.iter().any(|u| u.id == *id) {
+            users.push(serde_json::json!({
+                "id": id,
+                "name": clean_name(Some(name)),
+                "signed_in": false,
+                "foreground": false,
+            }));
         }
-        if p.user == 0 || p.user == u32::MAX {
-            return Err("user");
-        }
-        if out.iter().any(|o| o.player == p.player || o.user == p.user) {
-            return Err("duplicate");
-        }
-        out.push(SeatProfile {
-            name: clean_name(Some(&p.name)),
-            ..p
+    }
+    serde_json::json!({
+        "users": users,
+        "host": host.map(|(id, name, chosen)| serde_json::json!({"id": id, "name": name, "chosen": chosen})),
+    })
+}
+
+/// Reads the users on `console` now (PS5Upload Play's `users` intent): the signed-in ones, and
+/// every one on it when [`STORED_USERS_EVERY`] passed (an older helper that can't say is left at
+/// what it said last). The answer is [`users_view`]; 502-like `unreachable` when the console
+/// doesn't answer.
+pub(crate) async fn read_users(console: &str) -> Result<serde_json::Value, &'static str> {
+    let due = with_seen(console, |s| {
+        s.stored_at
+            .is_none_or(|t| t.elapsed() >= STORED_USERS_EVERY)
+    });
+    let c = console.to_string();
+    let r = tokio::task::spawn_blocking(move || {
+        let port = link::port_for(&c);
+        let users = port.users(&c)?;
+        let stored = due.then(|| port.stored_users(&c).ok());
+        anyhow::Ok((users, stored))
+    })
+    .await;
+    let Ok(Ok((users, stored))) = r else {
+        return Err("unreachable");
+    };
+    users_seen(console, &users);
+    if let Some(stored) = stored {
+        with_seen(console, |s| {
+            s.stored_at = Some(Instant::now());
+            if let Some(v) = stored {
+                s.stored = v;
+            }
         });
     }
-    out.sort_by_key(|p| p.player);
-    Ok(out)
+    Ok(users_view(console))
+}
+
+/// Why user `user` can't be given to guest `id` now, or Ok with its name and whether it is in
+/// front. `users`: the users signed in on the PS5 (only those can be given).
+/// - `signed_out`: not signed in on the PS5;
+/// - `host_user`: the host's own (the one the host chose, or, not chosen, the one in front);
+/// - `in_use`: another player (here or within their return window) has it.
+pub(crate) fn assign_check(
+    users: &[vpad::ConsoleUser],
+    host: Option<u32>,
+    taken: &[u32],
+    user: u32,
+) -> Result<(String, bool), &'static str> {
+    let Some(u) = users.iter().find(|u| u.id == user) else {
+        return Err("signed_out");
+    };
+    let host = host.or_else(|| users.iter().find(|u| u.foreground).map(|u| u.id));
+    match host {
+        Some(h) if h == user => return Err("host_user"),
+        // Nobody known to be the host's: any one could be.
+        None => return Err("host_unknown"),
+        _ => {}
+    }
+    if taken.contains(&user) {
+        return Err("in_use");
+    }
+    Ok((clean_name(Some(&u.name)), u.foreground))
 }
 
 /// What goes to a guest's socket.
@@ -1085,9 +1280,10 @@ impl PageReport {
                 Some("webcodecs") => Some("webcodecs"),
                 Some("mse") => Some("mse"),
                 Some("track") => Some("track"),
-                // A native app's own decoder (the PS5's).
+                // A native app's own decoder (the PS5's, the PS4's).
                 Some("native") => Some("native"),
                 Some("ps5") => Some("ps5"),
+                Some("ps4") => Some("ps4"),
                 _ => None,
             },
             jitter_ms: n("jitter_ms").map(|x| (x.min(60_000.0) * 10.0).round() / 10.0),
@@ -1113,6 +1309,7 @@ impl PageReport {
                 Some("mse") => Some("mse"),
                 Some("native") => Some("native"),
                 Some("ps5") => Some("ps5"),
+                Some("ps4") => Some("ps4"),
                 _ => None,
             },
             snd_decoded: n("snd_decoded").map(|x| x as u64),
@@ -1383,10 +1580,17 @@ pub(crate) struct Guest {
     /// A socket of theirs has been attached at least once (a knock's guest that never connected
     /// has not: [`release_unconnected`]).
     ever_attached: bool,
-    /// A stranger with no pad yet (13.1.10, M2): they play only in a profile the host chose
-    /// ("Guests play as"), so with none chosen for their player no pad is made and they wait
-    /// (`wait_profile`); the pad is made, seated, once the host chooses one ([`seat_waiting`]).
+    /// A player with no pad yet: every player plays only in a PS5 user the host gave them
+    /// (`POST /api/join/assign`; picking on the TV is off for everyone), so until then no pad is
+    /// made and they wait (`wait_profile`); the pad is made, seated, once the host gives one
+    /// ([`seat_waiting`]).
     awaits_seat: bool,
+    /// The user they play as is signed out on the PS5 now (seen by `GET /api/join/profiles`):
+    /// their input stops until it is signed in again, and their page says to wait.
+    user_gone: bool,
+    /// The PS5 user the host gave them (`POST /api/join/assign`): theirs while they stay (also
+    /// away within the return window), free again once they leave or move to watching.
+    assigned: Option<Assigned>,
     left: Option<(Instant, &'static str)>,
     /// The guest picked a user on the TV (✕ after PS on "Who's using this controller?"), their
     /// pad was seated in a profile, or the host said they are in.
@@ -2244,6 +2448,27 @@ impl Party {
         self.free_player(tried)
     }
 
+    /// The users given to the players here now, by their numbers now.
+    fn seats(&self) -> Vec<SeatProfile> {
+        let mut v: Vec<SeatProfile> = self
+            .guests
+            .iter()
+            .filter(|g| g.active() && (vpad::FIRST_SLOT..=vpad::LAST_SLOT).contains(&g.player))
+            .filter_map(|g| g.assigned.as_ref().map(|a| a.seat(g.player)))
+            .collect();
+        v.sort_by_key(|s| s.player);
+        v
+    }
+
+    /// The users other players have (here, or away within their return window), but `id`'s.
+    fn taken_users(&self, id: u64) -> Vec<u32> {
+        self.guests
+            .iter()
+            .filter(|g| g.active() && g.id != id)
+            .filter_map(|g| g.assigned.as_ref().map(|a| a.user))
+            .collect()
+    }
+
     fn guest_mut(&mut self, id: u64) -> Option<&mut Guest> {
         self.guests.iter_mut().find(|g| g.id == id)
     }
@@ -2315,6 +2540,8 @@ impl Party {
             away_since: Some(now),
             ever_attached: false,
             awaits_seat: false,
+            user_gone: false,
+            assigned: None,
             left: None,
             playing: false,
             ps_pressed: false,
@@ -2448,6 +2675,7 @@ impl Party {
         let mut fx = Vec::new();
         self.room.ready_gone(id, now);
         let game = self.room.game.as_ref().map(|x| x.title.clone());
+        let console = self.console.clone();
         let Some(g) = self.guest_mut(id) else {
             return fx;
         };
@@ -2456,6 +2684,10 @@ impl Party {
         }
         g.left = Some((now, why));
         g.away_since = None;
+        // Their user is free again (and offered first when they come back).
+        remember_user(&console, g);
+        g.assigned = None;
+        g.user_gone = false;
         if let Some(c) = g.conn.take() {
             let bye = match why {
                 // Play Rooms pages say "<host> removed you from the room."
@@ -2600,8 +2832,9 @@ impl Party {
         if g.seat_move != SeatMove::No {
             return None; // between the stream's controller and their pad: nowhere to go yet
         }
-        if g.awaits_seat {
-            return None; // no pad until the host chooses a profile for them
+        if g.awaits_seat || g.user_gone {
+            // No pad until the host gives them a user; their user signed out: nothing goes.
+            return None;
         }
         // While picking a user, PS answers "Who's using this controller?"; Create never helps.
         // People from the public Rooms list always have PS & Create blocked once playing.
@@ -3039,7 +3272,7 @@ impl Party {
                 "client_kind": g.client.kind,
                 "client_app": g.client.app,
                 "client_v": g.client.v,
-                "codec_warning": g.codec_warning,
+                "codec_warning": codec_warning_now(g, live_codec(&self.console)),
                 // Play Rooms: how they came, their device tag, the host's mutes, a stranger
                 // from the public list, their rooms protocol.
                 "came": g.meta.via().word(),
@@ -3064,8 +3297,16 @@ impl Party {
             v["passed"] = (g.on_seat() && g.passed_from.is_some()).into();
             // The PS5 keeps refusing their controller: nothing they press reaches the TV.
             v["pad_refused"] = g.trace.input_refused().into();
-            // A stranger with no pad waits for the host to choose "Guests play as" (13.1.10).
+            // A player with no pad waits for the host to give them a user (`POST
+            // /api/join/assign`), and why (`wait_why`): "none" (no user given yet), "not_seated"
+            // (given, not seated yet: the helper's companion may still be starting).
             v["wait_profile"] = g.awaits_seat.into();
+            v["wait_why"] = g.awaits_seat.then(|| wait_why(g)).into();
+            // The user they play as is signed out on the PS5 now: their input is stopped.
+            v["user_gone"] = g.user_gone.into();
+            // The user they played as last time here (a friend, or the same device), for the
+            // host's list to start from: never given without the host's confirm.
+            v["last_user"] = last_user(&self.console, g);
             v
         };
         // Players only: a host view from before viewers lists everyone here as "Player N".
@@ -3151,8 +3392,10 @@ impl Party {
             "room": room_api::room_view(self, now),
             "settings": settings_view(&self.settings),
             "max_guests": MAX_GUESTS,
-            // "Guests play as" on this console, and the helper's companion that binds them.
-            "guest_profiles": seat_profiles(&self.console),
+            // The users the host gave the players (each player's own, by their number now), and
+            // the helper's companion that seats them.
+            "guest_profiles": self.seats(),
+            "host_user": host_user(&self.console).map(|(id, name)| serde_json::json!({"id": id, "name": name})),
             "companion": self.companion,
             // Internet guests' connections, those not in yet (connecting, failed) too.
             "internet": self.internet.as_ref().map(|r| serde_json::json!({
@@ -3181,7 +3424,10 @@ impl Party {
             "seat_note": g.seat_note,
             // A stranger waits for the host to choose a profile for them (13.1.10): no pad yet,
             // nothing to pick on the TV.
-            "wait_profile": g.awaits_seat,
+            // Waits for the host to give them a user, or their user signed out: the page says
+            // the host is choosing (older pages read the same flag).
+            "wait_profile": g.awaits_seat || g.user_gone,
+            "user_gone": g.user_gone,
             // While they pick a user on the TV, ✕ waits for a move first (`move_first`), and the
             // name of the host's own user there (picking it ends the host's stream), or null.
             "move_first": g.cross_guard,
@@ -3191,7 +3437,7 @@ impl Party {
             "queue": g.stats.queue.load(Ordering::Relaxed),
             "skipped": g.stats.skipped.load(Ordering::Relaxed),
             // The session's picture may not show on their app ("hevc", "main10").
-            "codec_warning": g.codec_warning,
+            "codec_warning": codec_warning_now(g, live_codec(&self.console)),
             // "player" or "viewer"; for a viewer `player` is 0 and `viewer` says whether they are
             // paused (`why`: "players" to keep the game smooth, "host") and may talk.
             "role": g.role(),
@@ -3260,8 +3506,8 @@ impl Party {
             "guests": guests,
             "settings": self.settings,
             "reach_web_host": self.reach.web_base.is_some(),
-            // How many players have a profile chosen (never which), and the companion's state.
-            "seat_profiles": seat_profiles(&self.console).len(),
+            // How many players have a user given (never which), and the companion's state.
+            "seat_profiles": self.seats().len(),
             "companion": self.companion,
             // The Play Room: states and counts, never its name, game, invites or blocked people.
             "room": {
@@ -3670,7 +3916,30 @@ async fn move_off_seat(console: String, id: u64) -> bool {
             SeatStep::NoPad => break,
             SeatStep::Try(n, t) => (n, t),
         };
-        let seat = seat_profile(&console, player);
+        let Some(seat) = assigned_seat(&key, id, player) else {
+            // No user given to them yet: no pad (the TV never asks who they are); they wait on
+            // Player `player` for the host to give one.
+            let ok = with_party(&key, |p| {
+                p.guest_mut(id)
+                    .filter(|g| g.active() && g.seat_move == SeatMove::Running)
+                    .map(|g| {
+                        g.awaits_seat = true;
+                        g.slot_open = false;
+                        g.seat_move = SeatMove::No;
+                    })
+            })
+            .flatten()
+            .is_some();
+            if ok {
+                crate::log_at!(
+                    Info,
+                    "together",
+                    "join: the guest who had the stream's controller on {console} is Player {player} now, waiting for the host to give them a user"
+                );
+            }
+            return ok;
+        };
+        let seat = Some(seat);
         let r = open_slot(&console, player, &token, seat.as_ref()).await;
         if r == link::OpenResult::Busy {
             tried.push(player);
@@ -3992,9 +4261,7 @@ const COMPANION_EVERY: Duration = Duration::from_secs(20);
 /// after the companion's cold start (~0.7 s, too late: the console asks within milliseconds).
 /// Started when Play Together opens (or a profile is chosen), then every [`COMPANION_EVERY`].
 fn keep_companion(key: &str, console: &str, now: Instant) {
-    if seat_profiles(console).is_empty() {
-        return;
-    }
+    // Every player plays in a user the host gives them: the companion is kept up from the start.
     let due = with_party(key, |p| {
         let due = p
             .companion_at
@@ -4018,20 +4285,31 @@ fn keep_companion(key: &str, console: &str, now: Instant) {
             Ok(Ok(_)) => "old_helper".to_string(),
             _ => "unreachable".to_string(),
         };
-        let changed = with_party(&k, |p| {
-            let changed = p.companion.as_deref() != Some(state.as_str());
-            p.companion = Some(state.clone());
-            changed
-        })
-        .unwrap_or(false);
-        if changed {
-            crate::log_at!(
-                Info,
-                "together",
-                "join: the helper's pad-binding companion on {c}: {state}"
-            );
-        }
+        companion_seen(&k, &c, state).await;
     });
+}
+
+/// The helper's companion on `console` is `state` now. Strangers waiting for a profile are seated
+/// when it comes up ("running"): a profile chosen while it was still starting could not be given
+/// then (the bind needs it), and nothing else asks again.
+async fn companion_seen(key: &str, console: &str, state: String) {
+    let changed = with_party(key, |p| {
+        let changed = p.companion.as_deref() != Some(state.as_str());
+        p.companion = Some(state.clone());
+        changed
+    })
+    .unwrap_or(false);
+    if !changed {
+        return;
+    }
+    crate::log_at!(
+        Info,
+        "together",
+        "join: the helper's pad-binding companion on {console}: {state}"
+    );
+    if state == "running" {
+        seat_waiting(console).await;
+    }
 }
 
 // ── Guest socket ─────────────────────────────────────────────────────────────────────────────────
@@ -4340,7 +4618,8 @@ impl GuestSocket for WebSocket {
     }
 }
 
-/// What a guest's app says about itself in its hello (`client`): `kind` ("ps5", …), `app`
+/// What a guest's app says about itself in its hello (`client`): `kind` ("ps5", "ps4" from
+/// PS5Upload Play's PS4 build, which shows H.264 only and says `caps.hevc` false, …), `app`
 /// ("play"), `v` (its version) and what it can do (`caps`). Everything optional and checked:
 /// short words only, unknown keys ignored, anything else as if not said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -4401,6 +4680,30 @@ impl ClientInfo {
 /// The session's codec on `console` ("h264", "h265", "h265_hdr"), or None.
 fn live_codec(console: &str) -> Option<&'static str> {
     crate::rp_stream_api::live_video(console).map(|(c, _)| c)
+}
+
+/// The stream's codec on `console` as a room's card and preview say it: "h264" or "hevc" (HDR
+/// too); None without a session. PS5Upload Play on a PS4 decodes H.264 only.
+pub(crate) fn codec_word(console: &str) -> Option<&'static str> {
+    live_codec(console).map(|c| if c == "h264" { "h264" } else { "hevc" })
+}
+
+/// A guest's codec warning now: from the session's codec while there is one (the host may have
+/// switched it to H.264 since they came), else the one they were told when they came.
+fn codec_warning_now(g: &Guest, codec: Option<&'static str>) -> Option<&'static str> {
+    match codec {
+        Some(_) => g.client.codec_warning(codec),
+        None => g.codec_warning,
+    }
+}
+
+/// Why a stranger waits for a profile on `console`'s `player` (the host guest view's `wait_why`).
+fn wait_why(g: &Guest) -> &'static str {
+    if g.assigned.is_some() {
+        "not_seated"
+    } else {
+        "none"
+    }
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -5229,7 +5532,7 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
-    let Some((player, token, open, kept, had, stranger)) = with_party(&key, |p| {
+    let Some((player, token, open, kept, had)) = with_party(&key, |p| {
         p.guests
             .iter()
             .find(|g| g.id == id && g.active())
@@ -5242,22 +5545,17 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
                     g.slot_open || g.seat_move != SeatMove::No || g.viewer(),
                     g.slot_open && g.seat_move == SeatMove::No,
                     g.seat.clone(),
-                    g.meta.stranger(),
                 )
             })
     })
     .flatten() else {
         return Some(Admit::Refused("expired"));
     };
-    // The host may have chosen another profile for their player while they were away: their pad
-    // is seated in the choice now (the link makes it again in that profile), not the old one.
-    // A stranger only in a profile the host chose, never the host's own (13.1.10, M2).
-    let want = if stranger {
-        stranger_seat(&console, player)
-    } else {
-        seat_profile(&console, player)
-    };
-    if stranger && want.is_none() && player != STREAM_SEAT && (!open || kept) {
+    // Every player plays only in the user the host gave them (picking on the TV is off): their
+    // pad is seated in it, or they have none and wait.
+    let want = assigned_seat(&key, id, player);
+    let assigned_only = player != STREAM_SEAT;
+    if assigned_only && want.is_none() && (!open || kept) {
         // Nothing they may be seated in: no pad (one they had goes), and they wait for the host.
         if kept {
             link::send(
@@ -5299,7 +5597,7 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
             }
         );
         match open_slot(&console, player, &token, want.as_ref()).await {
-            r if r.is_ok() && stranger && !matches!(r, link::OpenResult::Seated(_)) => {
+            r if r.is_ok() && assigned_only && !matches!(r, link::OpenResult::Seated(_)) => {
                 // Not seated (the console would ask them): the pad goes, and they wait.
                 link::send(
                     &console,
@@ -5349,18 +5647,24 @@ async fn resume<S: GuestSocket>(socket: &mut S, token: &str) -> Option<Admit> {
     Some(Admit::Resume(console, id))
 }
 
-/// The profile a stranger may be seated in for `player` (13.1.10, M2): only one the host chose,
-/// never the host's own. A stranger never picks on the TV ("Who's using this controller?" offers
-/// the host's own user, and picking it ends the host's stream).
-fn stranger_seat(console: &str, player: u8) -> Option<SeatProfile> {
-    seat_profile(console, player).filter(|s| !s.owner)
-}
-
-/// Strangers waiting for a profile on `console` get their pads now that the host chose some
-/// (13.1.10, M2): each seated in the choice for their player, or still waiting.
+/// Players waiting for a user on `console` get their pads now that the host gave some: each
+/// seated in their own, or still waiting.
+///
+/// While the helper's companion is known to be anything but running (starting, most often: it
+/// comes up some seconds after the first choice) nothing is tried: a pad made now could not be
+/// seated and would only go again. [`companion_seen`] calls this again once it runs.
 pub(crate) async fn seat_waiting(console: &str) {
     let key = host_key(console);
     let waiting: Vec<(u64, u8, String)> = with_party(&key, |p| {
+        if p.companion.as_deref().is_some_and(|c| c != "running") {
+            crate::log_at!(
+                Info,
+                "together",
+                "join: guests waiting for a profile on {console} are seated once the helper's companion runs ({})",
+                p.companion.as_deref().unwrap_or("-")
+            );
+            return Vec::new();
+        }
         p.guests
             .iter()
             .filter(|g| g.active() && g.awaits_seat)
@@ -5369,7 +5673,7 @@ pub(crate) async fn seat_waiting(console: &str) {
     })
     .unwrap_or_default();
     for (id, player, token) in waiting {
-        let Some(seat) = stranger_seat(console, player) else {
+        let Some(seat) = assigned_seat(&key, id, player) else {
             continue;
         };
         let r = open_slot(console, player, &token, Some(&seat)).await;
@@ -5407,7 +5711,7 @@ pub(crate) async fn seat_waiting(console: &str) {
         crate::log_at!(
             Info,
             "together",
-            "join: Player {player} on {console} plays as the profile the host chose"
+            "join: Player {player} on {console} plays as the user the host gave them"
         );
     }
 }
@@ -6194,6 +6498,13 @@ async fn seat_guest(key: &str, console: &str, name: &str, meta: Meta, me: bool) 
                 .filter(|g| g.active() && returning_from(g, device.as_ref()))
                 .map(|g| g.id)
                 .collect();
+            // Back within the return window: the user the host gave them stays theirs.
+            let kept_user = old.iter().find_map(|o| {
+                p.guests
+                    .iter()
+                    .find(|g| g.id == *o)
+                    .and_then(|g| g.assigned.clone())
+            });
             for o in old {
                 old_fx.extend(p.leave(o, "left", now));
             }
@@ -6213,6 +6524,13 @@ async fn seat_guest(key: &str, console: &str, name: &str, meta: Meta, me: bool) 
             let pad_token = g.pad_token.clone();
             if let Some(g) = p.guest_mut(gid) {
                 g.meta = meta.clone();
+                if player != STREAM_SEAT {
+                    g.assigned = kept_user;
+                    #[cfg(test)]
+                    if g.assigned.is_none() {
+                        g.assigned = test_auto_user(&console, player);
+                    }
+                }
             }
             Some((gid, player, pad_token))
         })
@@ -6250,15 +6568,11 @@ async fn seat_guest(key: &str, console: &str, name: &str, meta: Meta, me: bool) 
             );
             return Admit::New(console, gid);
         }
-        // A stranger plays only in a profile the host chose, never the host's own, and never
-        // picks on the TV (13.1.10, M2): with none chosen, no pad yet (they wait); one the helper
-        // could not seat them in goes again.
-        let seat = if stranger {
-            stranger_seat(&console, player)
-        } else {
-            seat_profile(&console, player)
-        };
-        if stranger && seat.is_none() {
+        // Every player plays only in a user the host gives them, never picks on the TV (it
+        // offers the host's own user first): with none given, no pad yet (they wait); one the
+        // helper could not seat them in goes again.
+        let seat = assigned_seat(key, gid, player);
+        if seat.is_none() {
             let ok = with_party(key, |p| {
                 p.guest_mut(gid).filter(|g| g.active()).map(|g| {
                     g.awaits_seat = true;
@@ -6273,12 +6587,12 @@ async fn seat_guest(key: &str, console: &str, name: &str, meta: Meta, me: bool) 
             crate::log_at!(
                 Info,
                 "together",
-                "join: guest {gid} is Player {player} on {console}, waiting for the host to choose a profile for them"
+                "join: guest {gid} is Player {player} on {console}, waiting for the host to give them a user"
             );
             return Admit::New(console, gid);
         }
         let mut r = open_slot(&console, player, &pad_token, seat.as_ref()).await;
-        if stranger && r.is_ok() && !matches!(r, link::OpenResult::Seated(_)) {
+        if r.is_ok() && !matches!(r, link::OpenResult::Seated(_)) {
             // Not seated (the console would ask them): the pad goes, and they wait.
             link::send(
                 &console,
@@ -6300,7 +6614,7 @@ async fn seat_guest(key: &str, console: &str, name: &str, meta: Meta, me: bool) 
                 crate::log_at!(
                     Info,
                     "together",
-                    "join: guest {gid} on {console} could not be seated in the profile the host chose: waiting"
+                    "join: guest {gid} on {console} could not be seated in the user the host gave them: waiting"
                 );
                 return Admit::New(console, gid);
             }
@@ -6975,8 +7289,8 @@ async fn play<S: GuestSocket>(
 #[path = "join_room_api.rs"]
 pub(crate) mod room_api;
 pub use room_api::{
-    close, kick, preview, ready, room, rooms_art_proxy, rooms_find_proxy, rooms_preview_proxy,
-    rooms_proxy, rooms_status_proxy, seat, unblock, viewer_set,
+    assign, close, host_user_set, kick, preview, ready, room, rooms_art_proxy, rooms_find_proxy,
+    rooms_preview_proxy, rooms_proxy, rooms_status_proxy, seat, unblock, viewer_set,
 };
 #[cfg(test)]
 use room_api::{CloseBody, KickBody};
@@ -7134,17 +7448,9 @@ fn state_json(console: &str) -> serde_json::Value {
             let seat_next =
                 v["settings"]["stream_seat"] == true && crate::rp_stream_api::stream_seat_free(&c);
             v["seat_next"] = seat_next.into();
-            // Otherwise they get the next free pad, and the profile the host chose for it (if
-            // any): the Allow prompt names it.
-            v["next_profile"] = if seat_next {
-                serde_json::Value::Null
-            } else {
-                with_party(&key, |p| p.free_player(&[]))
-                    .flatten()
-                    .and_then(|n| seat_profile(&c, n))
-                    .map(|p| serde_json::json!({"player": p.player, "id": p.user, "name": p.name}))
-                    .unwrap_or(serde_json::Value::Null)
-            };
+            // Otherwise they get the next free pad, with no user until the host gives them one
+            // (nothing is set ahead per player number any more).
+            v["next_profile"] = serde_json::Value::Null;
             // the LAN socket guests connect to (nearby apps get it from the mesh presence): an
             // address when there is one, which an app's relay can use as it is
             let prefix = crate::host_guard::base_path();
@@ -7174,7 +7480,8 @@ fn state_json(console: &str) -> serde_json::Value {
             // What the next room opens with (kept): "Create a Play Room" shows it.
             "room_saved": room_api::saved_view(&settings()),
             "max_guests": MAX_GUESTS,
-            "guest_profiles": seat_profiles(console),
+            "guest_profiles": [],
+            "host_user": host_user(console).map(|(id, name)| serde_json::json!({"id": id, "name": name})),
         }),
     }
 }
@@ -7283,7 +7590,7 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                 "tier_from": g.route_tier(now).2,
                 "client_kind": g.client.kind,
                 "client_app": g.client.app,
-                "codec_warning": g.codec_warning,
+                "codec_warning": codec_warning_now(g, codec),
                 "came": g.meta.via().word(),
                 "tag": g.meta.tag,
                 "from_rooms": g.meta.stranger(),
@@ -7293,6 +7600,17 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
                 "own": g.meta.own,
                 // The host may move this player to watching (as GET /api/join's `can_watch`).
                 "can_watch": p.may_watch(g),
+                // The PS5 user the host gave them (`{id, name}`, seated or not yet), and, as GET
+                // /api/join has them: waiting for one (`wait_profile`, `wait_why`), theirs
+                // signed out on the PS5 (`user_gone`), the one they had last time here
+                // (`last_user`), on the stream's own controller (`stream_seat`). My room's
+                // "Choose a user" list is made from these and `ps5_users`.
+                "user": g.assigned.as_ref().map(|a| serde_json::json!({"id": a.user, "name": a.name})),
+                "wait_profile": g.awaits_seat,
+                "wait_why": g.awaits_seat.then(|| wait_why(g)),
+                "user_gone": g.user_gone,
+                "last_user": last_user(&p.console, g),
+                "stream_seat": g.on_seat(),
             })
         };
         let guests: Vec<_> = p
@@ -7375,6 +7693,9 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
         "max_guests": MAX_GUESTS,
         "room": room,
         "session": {"user": front},
+        // The PS5's users for giving a player one (as last read: the `users` intent reads them
+        // again), null before they were read.
+        "ps5_users": users_view(&c),
     });
     crate::join_comms::extend_state(&c, &mut v);
     if let Some(r) = v.get_mut("room").and_then(|r| r.as_object_mut()) {
@@ -7897,11 +8218,16 @@ pub async fn profiles(
         Ok(Err(e)) => return bad(StatusCode::BAD_GATEWAY, &format!("unreachable: {e:#}")),
         Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
-    let companion = with_party(&host_key(&q.addr), |p| p.companion.clone()).flatten();
+    // A player's user signed out on the PS5 (after a restart, most often): their input stops and
+    // their page says to wait, until it is signed in again (read here, as the host's page asks).
+    users_seen(&q.addr, &users);
+    let (companion, seats) = with_party(&host_key(&q.addr), |p| (p.companion.clone(), p.seats()))
+        .unwrap_or((None, Vec::new()));
     Json(serde_json::json!({
         "users": users,
-        "seats": seat_profiles(&q.addr),
+        "seats": seats,
         "companion": companion,
+        "host_user": host_user(&q.addr).map(|(id, name)| serde_json::json!({"id": id, "name": name})),
     }))
     .into_response()
 }
@@ -8131,45 +8457,20 @@ pub(crate) async fn app_settings(
 
 /// [`set_settings`] once the request is checked.
 async fn apply_settings(mut b: SettingsBody) -> Response {
-    let mut seats = None;
-    if let Some(v) = b.guest_profiles.take() {
-        let Some(addr) = b.addr.clone().filter(|a| !a.trim().is_empty()) else {
-            return bad(StatusCode::BAD_REQUEST, "addr");
-        };
-        let v = match clean_seat_profiles(v) {
-            Ok(v) => v,
-            Err(why) => return bad(StatusCode::BAD_REQUEST, why),
-        };
-        // The host's own profile only with their confirmation. The helper checks again as each pad
-        // is made (the one in front may change).
-        let c = addr.clone();
-        let users = tokio::task::spawn_blocking(move || link::port_for(&c).users(&c))
-            .await
-            .ok()
-            .and_then(Result::ok);
-        if let Err(why) = owner_check(&v, users.as_deref(), &seat_profiles(&addr)) {
-            return bad(StatusCode::CONFLICT, why);
-        }
-        seats = Some((addr, v));
+    // "Guests play as" (a user per player number, set ahead) is gone: the host gives each player
+    // a user as they join (`POST /api/join/assign`). An older app's list is read and left aside.
+    if b.guest_profiles.take().is_some() {
+        crate::log_at!(
+            Info,
+            "together",
+            "join: an app sent \"Guests play as\" choices: not used any more (the host gives each player a user as they join)"
+        );
     }
     let d = crate::self_host::defaults();
     let (s, was_anywhere) = match update_settings(&SETTINGS, &b, d) {
         Ok(v) => v,
         Err(why) => return bad(StatusCode::BAD_REQUEST, why),
     };
-    // Everything checked: the profiles take effect with the rest (each pad made from now on).
-    if let Some((addr, v)) = &seats {
-        set_seat_profiles(addr, v.clone());
-        // Strangers waiting for a profile get their pads, seated in the new choices.
-        let a = addr.clone();
-        tokio::spawn(async move { seat_waiting(&a).await });
-        crate::log_at!(
-            Info,
-            "together",
-            "join: guests on {addr} play as {} chosen profile(s)",
-            v.len()
-        );
-    }
     let rev = SETTINGS_REV.fetch_add(1, Ordering::Relaxed) + 1;
     if ((b.internet_invites.is_some() || b.invites.is_some()) && s.internet_invites != was_anywhere)
         || b.port.is_some()
@@ -8211,7 +8512,8 @@ async fn apply_settings(mut b: SettingsBody) -> Response {
     }
     let mut out = serde_json::json!({ "settings": settings_view(&s), "rev": rev });
     if let Some(addr) = b.addr.as_deref().filter(|a| !a.trim().is_empty()) {
-        out["guest_profiles"] = serde_json::json!(seat_profiles(addr));
+        out["guest_profiles"] =
+            serde_json::json!(with_party(&host_key(addr), |p| p.seats()).unwrap_or_default());
     }
     Json(out).into_response()
 }
@@ -8237,6 +8539,8 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route("/api/join/kick", post(kick))
         .route("/api/join/room", post(room))
         .route("/api/join/unblock", post(unblock))
+        .route("/api/join/assign", post(assign))
+        .route("/api/join/host_user", post(host_user_set))
         .route("/api/join/seat", post(seat))
         .route("/api/join/viewer", post(viewer_set))
         .route("/api/join/ready", post(room_api::ready))
@@ -8330,6 +8634,10 @@ pub(crate) mod link {
         fn users(&self, _host: &str) -> Result<Vec<ConsoleUser>> {
             Ok(Vec::new())
         }
+        /// Every user on the console, signed in or not (`{id, name}`; PROFILE_INFO's `users`).
+        fn stored_users(&self, _host: &str) -> Result<Vec<(u32, String)>> {
+            Ok(Vec::new())
+        }
         /// A notification on the console's screen (the helper's `toast.send`).
         fn toast(&self, _host: &str, _title: &str, _body: &str) -> Result<()> {
             Ok(())
@@ -8353,6 +8661,13 @@ pub(crate) mod link {
         }
         fn users(&self, host: &str) -> Result<Vec<ConsoleUser>> {
             vpad::users(host)
+        }
+        fn stored_users(&self, host: &str) -> Result<Vec<(u32, String)>> {
+            Ok(ps5upload_core::profile::profile_info(host)?
+                .users
+                .into_iter()
+                .map(|u| (u.uid, u.username))
+                .collect())
         }
         fn states(&self, host: &str, items: &[StateItem]) -> Result<Option<Ack>> {
             vpad::states(host, items)
@@ -9709,6 +10024,37 @@ mod tests {
         // Not said: no warning (a browser page says nothing and decides itself).
         assert_eq!(c(None, None).codec_warning(Some("h265_hdr")), None);
         assert_eq!(c(Some(false), Some(false)).codec_warning(None), None);
+    }
+
+    /// PS5Upload Play's PS4 build says `kind: "ps4"` and no HEVC: it is warned for an HEVC
+    /// stream, and the warning follows the stream (gone once the host switched to H.264, kept as
+    /// it was while no stream runs).
+    #[test]
+    fn a_ps4_guest_is_warned_for_hevc_and_the_warning_follows_the_stream() {
+        let c = ClientInfo::from_hello(Some(&serde_json::json!({
+            "kind": "ps4", "app": "play", "v": "13.1.11", "caps": {"hevc": false}
+        })));
+        assert_eq!(c.kind.as_deref(), Some("ps4"));
+        assert_eq!(c.codec_warning(Some("h265")), Some("hevc"));
+        assert_eq!(c.codec_warning(Some("h264")), None);
+        let now = Instant::now();
+        let mut p = Party::new("10.77.0.60", 1, "Host".into(), Settings::default());
+        let id = p.admit("Kai", 2, now).unwrap().id;
+        let g = p.guest_mut(id).unwrap();
+        g.client = c;
+        g.codec_warning = Some("hevc");
+        let g = p.guests.iter().find(|g| g.id == id).unwrap();
+        assert_eq!(codec_warning_now(g, Some("h265")), Some("hevc"));
+        assert_eq!(
+            codec_warning_now(g, Some("h264")),
+            None,
+            "switched to H.264"
+        );
+        assert_eq!(
+            codec_warning_now(g, None),
+            Some("hevc"),
+            "no stream: as told"
+        );
     }
 
     #[test]
@@ -11600,6 +11946,8 @@ mod tests {
         /// seated opens answer "starting" first, whether the console refuses the bind
         signed_in: Mutex<Vec<u32>>,
         foreground: Mutex<u32>,
+        /// every user on the console (PROFILE_INFO), signed in or not
+        stored: Mutex<Vec<(u32, String)>>,
         bind_starting: std::sync::atomic::AtomicUsize,
         bind_fails: AtomicBool,
         /// every open's seat request, in order
@@ -11654,9 +12002,12 @@ mod tests {
                     self.bind_starting.store(starting - 1, Ordering::Relaxed);
                     return refuse(bind_err::STARTING);
                 }
-                if !self.signed_in.lock().unwrap().contains(&b.user) {
+                // (No list: every user counts as signed in.)
+                let signed = self.signed_in.lock().unwrap();
+                if !signed.is_empty() && !signed.contains(&b.user) {
                     return refuse(bind_err::SIGNED_OUT);
                 }
+                drop(signed);
                 if b.user == *self.foreground.lock().unwrap() && !b.owner {
                     return refuse(bind_err::OWNER);
                 }
@@ -11711,6 +12062,10 @@ mod tests {
                     foreground: id == fg,
                 })
                 .collect())
+        }
+        fn stored_users(&self, _h: &str) -> anyhow::Result<Vec<(u32, String)>> {
+            self.up()?;
+            Ok(self.stored.lock().unwrap().clone())
         }
         fn companion(&self, _h: &str) -> anyhow::Result<Option<vpad::Companion>> {
             self.up()?;
@@ -12337,59 +12692,57 @@ mod tests {
     }
 
     #[test]
-    fn the_owner_check_asks_when_the_console_does_not_say_who_is_in_front() {
-        let seat = |player: u8, user: u32, owner: bool| SeatProfile {
-            player,
-            user,
-            name: String::new(),
-            owner,
-        };
+    fn a_user_is_given_only_signed_in_never_the_hosts_never_twice() {
         let users = |front: Option<u32>| {
-            [0x1000u32, 0x2000]
+            [(0x1000u32, "Me"), (0x2000, "User1"), (0x3000, "User2")]
                 .iter()
-                .map(|&id| vpad::ConsoleUser {
+                .map(|&(id, name)| vpad::ConsoleUser {
                     id,
-                    name: String::new(),
+                    name: name.into(),
                     foreground: Some(id) == front,
                 })
                 .collect::<Vec<_>>()
         };
-        let known = users(Some(0x1000));
-        // the one in front needs the host's yes; another profile does not
+        let front_me = users(Some(0x1000));
+        // the host chose their own user: never given, in front or not
         assert_eq!(
-            owner_check(&[seat(2, 0x1000, false)], Some(&known), &[]),
-            Err("owner_confirm")
+            assign_check(&front_me, Some(0x1000), &[], 0x1000),
+            Err("host_user")
+        );
+        let front_user1 = users(Some(0x2000));
+        assert_eq!(
+            assign_check(&front_user1, Some(0x1000), &[], 0x1000),
+            Err("host_user")
+        );
+        // another user in front (the host's known): given, with the flag the helper needs
+        assert_eq!(
+            assign_check(&front_user1, Some(0x1000), &[], 0x2000),
+            Ok(("User1".to_string(), true))
         );
         assert_eq!(
-            owner_check(&[seat(2, 0x1000, true)], Some(&known), &[]),
-            Ok(())
+            assign_check(&front_me, Some(0x1000), &[], 0x3000),
+            Ok(("User2".to_string(), false))
+        );
+        // not chosen: the one in front is taken for the host's
+        assert_eq!(assign_check(&front_me, None, &[], 0x1000), Err("host_user"));
+        assert_eq!(
+            assign_check(&front_me, None, &[], 0x2000),
+            Ok(("User1".to_string(), false))
+        );
+        // nobody in front and none chosen: any could be the host's
+        assert_eq!(
+            assign_check(&users(None), None, &[], 0x2000),
+            Err("host_unknown")
+        );
+        // signed out, or another player has it
+        assert_eq!(
+            assign_check(&front_me, Some(0x1000), &[], 0x4000),
+            Err("signed_out")
         );
         assert_eq!(
-            owner_check(&[seat(2, 0x2000, false)], Some(&known), &[]),
-            Ok(())
+            assign_check(&front_me, Some(0x1000), &[0x2000], 0x2000),
+            Err("in_use")
         );
-        // the console did not answer, or named nobody in front: any new choice may be the
-        // host's own, so it needs the same yes
-        for users in [None, Some(users(None))] {
-            assert_eq!(
-                owner_check(&[seat(2, 0x2000, false)], users.as_deref(), &[]),
-                Err("owner_unknown")
-            );
-            assert_eq!(
-                owner_check(&[seat(2, 0x2000, true)], users.as_deref(), &[]),
-                Ok(())
-            );
-            // a choice kept as it was keeps the answer it had
-            assert_eq!(
-                owner_check(
-                    &[seat(2, 0x2000, false), seat(3, 0x1000, true)],
-                    users.as_deref(),
-                    &[seat(2, 0x2000, false)]
-                ),
-                Ok(())
-            );
-            assert_eq!(owner_check(&[], users.as_deref(), &[]), Ok(()));
-        }
     }
 
     #[test]
@@ -12555,35 +12908,37 @@ mod tests {
     }
 
     #[test]
-    fn the_hosts_choices_are_one_profile_per_player() {
-        let sp = |player, user| SeatProfile {
-            player,
-            user,
-            name: " Guest\u{7}1 ".into(),
+    fn a_given_user_belongs_to_the_player_and_is_free_once_they_leave() {
+        let t = Instant::now();
+        let mut p = Party::new("10.77.0.31", 1, "Desk".into(), Settings::default());
+        let a = p.admit("Ann", 2, t).unwrap().id;
+        let b = p.admit("Bea", 3, t).unwrap().id;
+        p.guest_mut(a).unwrap().assigned = Some(Assigned {
+            user: 0x2000,
+            name: "User1".into(),
             owner: false,
-        };
-        assert_eq!(clean_seat_profiles(vec![sp(1, 5)]), Err("player"));
-        assert_eq!(clean_seat_profiles(vec![sp(5, 5)]), Err("player"));
-        assert_eq!(clean_seat_profiles(vec![sp(2, 0)]), Err("user"));
-        assert_eq!(clean_seat_profiles(vec![sp(2, u32::MAX)]), Err("user"));
+        });
+        // Bea can't have Ann's; Ann's own doesn't count against her
+        assert_eq!(p.taken_users(b), vec![0x2000]);
+        assert!(p.taken_users(a).is_empty());
         assert_eq!(
-            clean_seat_profiles(vec![sp(2, 5), sp(2, 6)]),
-            Err("duplicate")
+            p.seats(),
+            vec![SeatProfile {
+                player: 2,
+                user: 0x2000,
+                name: "User1".into(),
+                owner: false
+            }]
         );
-        assert_eq!(
-            clean_seat_profiles(vec![sp(2, 5), sp(3, 5)]),
-            Err("duplicate")
-        );
-        let v = clean_seat_profiles(vec![sp(4, 7), sp(2, 0x9000_0001)]).unwrap();
-        assert_eq!((v[0].player, v[1].player), (2, 4));
-        assert_eq!(v[0].name, "Guest1");
-        // only the host's choice is ever asked for, as they set it
-        let console = "10.77.0.31";
-        set_seat_profiles(console, v);
-        assert_eq!(seat_bind(console, 2), bind(0x9000_0001, false));
-        assert_eq!(seat_bind(console, 3), None);
-        set_seat_profiles(console, Vec::new());
-        assert_eq!(seat_bind(console, 2), None);
+        // it follows her number
+        p.guest_mut(a).unwrap().player = 4;
+        assert_eq!(p.seats()[0].player, 4);
+        // gone: free again, nothing left over for whoever takes her number next
+        p.leave(a, "left", t);
+        assert!(p.seats().is_empty());
+        assert!(p.taken_users(b).is_empty());
+        let c = p.admit("Cy", 4, t).unwrap().id;
+        assert!(p.guest_mut(c).unwrap().assigned.is_none());
     }
 
     #[test]
@@ -13114,6 +13469,7 @@ mod tests {
             ..Settings::default()
         });
         let console = "10.77.0.1";
+        crate::join::set_test_auto_users("10.77.0.1", true);
         let f = Arc::new(FakeHelper::default());
         set_helper(console, f.clone());
         let url = serve().await;
@@ -13189,8 +13545,8 @@ mod tests {
         let token = j["token"].as_str().unwrap().to_string();
         assert!(f.log().contains(&"open2".to_string()));
 
-        // While picking a user, PS reaches the console (the app's bits become the helper's; the
-        // frame's triggers 50/60 press L2/R2 too).
+        // Seated in the user the host gave them (nobody picks on the TV): with blocking on, PS
+        // and Create are taken from the first frame (the frame's triggers 50/60 press L2/R2 too).
         use vpad::{app_button as app, button as pad};
         let trig = pad::L2 | pad::R2;
         sam.send(TMsg::Binary(
@@ -13198,50 +13554,14 @@ mod tests {
         ))
         .await
         .unwrap();
-        until("PS sent", || {
+        until("PS stripped from the start", || {
             f.states()
                 .iter()
-                .any(|s| s.slot == 2 && s.state.buttons == pad::PS | pad::RIGHT | trig)
-        })
-        .await;
-        // ✕ after that PS picks a user on "Who's using this controller?": from then on PS and
-        // Create are taken without the host saying so (#720: PS kept working for a minute).
-        sam.send(TMsg::Binary(frame(2, app::CROSS, &[], None).into()))
-            .await
-            .unwrap();
-        until("✕ sent", || {
-            f.states()
-                .iter()
-                .any(|s| s.slot == 2 && s.state.buttons == pad::CROSS | trig)
+                .any(|s| s.slot == 2 && s.state.buttons == pad::RIGHT | trig)
         })
         .await;
         sam.send(TMsg::Binary(
-            frame(3, app::PS | app::SHARE | app::SQUARE, &[], None).into(),
-        ))
-        .await
-        .unwrap();
-        until("PS stripped once picked", || {
-            f.states()
-                .iter()
-                .any(|s| s.slot == 2 && s.state.buttons == pad::SQUARE | trig)
-        })
-        .await;
-        // The host's "They're in" keeps them in.
-        let (ci, h) = local();
-        body(
-            playing(
-                ci,
-                h,
-                Json(PlayerBody {
-                    addr: console.into(),
-                    player: 2,
-                }),
-            )
-            .await,
-        )
-        .await;
-        sam.send(TMsg::Binary(
-            frame(4, app::PS | app::SHARE | app::CROSS, &[], None).into(),
+            frame(2, app::PS | app::SHARE | app::CROSS, &[], None).into(),
         ))
         .await
         .unwrap();
@@ -13251,6 +13571,7 @@ mod tests {
                 .any(|s| s.slot == 2 && s.state.buttons == pad::CROSS | trig)
         })
         .await;
+
         assert!(!f
             .states()
             .iter()
@@ -13439,6 +13760,7 @@ mod tests {
     async fn a_native_guest_is_shown_on_a_ps5_and_its_pad_and_clock_are_taken_as_they_are() {
         let _turn = PARTY_TESTS.lock().await;
         let console = "10.77.0.80";
+        crate::join::set_test_auto_users("10.77.0.80", true);
         let f = Arc::new(FakeHelper::default());
         set_helper(console, f.clone());
         set_live(console, 1);
@@ -13527,6 +13849,7 @@ mod tests {
     async fn a_flooding_guest_does_not_hold_up_another_or_the_heartbeats() {
         let _turn = PARTY_TESTS.lock().await;
         let console = "10.77.0.11";
+        crate::join::set_test_auto_users("10.77.0.11", true);
         let f = Arc::new(FakeHelper::default());
         set_helper(console, f.clone());
         set_live(console, 1);
@@ -13727,6 +14050,7 @@ mod tests {
     async fn a_guest_off_the_stream_seat_gets_a_pad_or_is_let_go() {
         let _turn = PARTY_TESTS.lock().await;
         let console = "10.77.0.31";
+        crate::join::set_test_auto_users("10.77.0.31", true);
         let key = host_key(console);
         let f = Arc::new(FakeHelper::default());
         f.busy.lock().unwrap().push(2);
@@ -13734,6 +14058,8 @@ mod tests {
         let t = Instant::now();
         let mut p = Party::new(console, 1, "Desk".into(), seat_settings());
         let (a, _ra) = seated(&mut p, t);
+        // The host gave them a user: their pad is seated in it (the TV never asks).
+        p.guest_mut(a).unwrap().assigned = test_auto_user(console, 2);
         assert_eq!(moves(&p.give_back_seat("test")), vec![a]);
         with_parties(|m| m.insert(key.clone(), p));
 
@@ -13741,21 +14067,35 @@ mod tests {
         assert!(move_off_seat(console.into(), a).await);
         let got = with_party(&key, |p| {
             let g = p.guest_mut(a).unwrap();
-            (g.player, g.slot_open, g.seat_move, g.state())
+            (g.player, g.slot_open, g.seat_move, g.plays_as.is_some())
         })
         .unwrap();
-        assert_eq!(got, (3, true, SeatMove::No, "picking_user"));
-        assert_eq!(
-            with_party(&key, |p| p.strip_mask(a)).unwrap(),
-            Some((3, vpad::button::CREATE | vpad::button::CROSS)),
-            "PS answers 'Who's using this controller?', ✕ waits for a move"
-        );
+        assert_eq!(got, (3, true, SeatMove::No, true));
         assert!(f.log().contains(&"open3".to_string()), "{:?}", f.log());
+
+        // No user given: no pad tried, they wait on a free number.
+        let (c, _rc) = with_party(&key, |p| {
+            let (c, rc) = seated(p, t);
+            p.give_back_seat("test");
+            (c, rc)
+        })
+        .unwrap();
+        let opens = f.log().len();
+        assert!(move_off_seat(console.into(), c).await);
+        let got = with_party(&key, |p| {
+            let g = p.guest_mut(c).unwrap();
+            (g.awaits_seat, g.slot_open)
+        })
+        .unwrap();
+        assert_eq!(got, (true, false));
+        assert_eq!(f.log().len(), opens, "{:?}", f.log());
+        with_party(&key, |p| p.leave(c, "left", t));
 
         // No pad free (two guests at most, 2 busy, 3 is theirs): let go, and told why.
         let (b, mut rb) = with_party(&key, |p| {
             p.settings.max_players = 2;
             let (b, rb) = seated(p, t);
+            p.guest_mut(b).unwrap().assigned = test_auto_user(console, 2);
             p.give_back_seat("test");
             (b, rb)
         })
@@ -13777,6 +14117,7 @@ mod tests {
     async fn a_guest_resuming_to_a_stream_seat_the_host_needs_gets_a_pad() {
         let _turn = PARTY_TESTS.lock().await;
         let console = "10.77.0.32";
+        crate::join::set_test_auto_users("10.77.0.32", true);
         let key = host_key(console);
         let f = Arc::new(FakeHelper::default());
         set_helper(console, f.clone());
@@ -13794,6 +14135,7 @@ mod tests {
             let id = p.admit("a", STREAM_SEAT, t).unwrap().id;
             let g = p.guest_mut(id).unwrap();
             g.playing = true;
+            g.assigned = test_auto_user(console, 2);
             (id, g.token.clone())
         };
         let (a, token) = away(&mut p);
@@ -13807,8 +14149,8 @@ mod tests {
             "a pad of their own, not the host's controller"
         );
         assert!(f.log().contains(&"open2".to_string()));
-        let st = with_party(&key, |p| p.guest_mut(a).unwrap().state()).unwrap();
-        assert_eq!(st, "picking_user", "they pick a user on the TV now");
+        let seated_in = with_party(&key, |p| p.guest_mut(a).unwrap().plays_as.clone()).unwrap();
+        assert!(seated_in.is_some(), "in the user the host gave them");
 
         // With no pad free, the resume is refused with the reason.
         f.busy.lock().unwrap().extend([3, 4]);
@@ -13826,87 +14168,18 @@ mod tests {
             .remove(&key);
     }
 
-    /// "Guests play as" end to end: the host's own profile needs their confirmation, a guest on a
-    /// player with a chosen profile is seated in it with PS and Create taken from the first frame
-    /// (no 60 s picking window, no "They're in"), the companion is kept up while Play Together is
-    /// open, and a profile that cannot be used leaves the guest to the TV's question, said to the
-    /// host and to them.
+    /// Every player plays only in a user the host gives them (picking on the TV is off): with none
+    /// given they have no pad and wait; the host's own user and one another player has are
+    /// refused; the given one is theirs on a resume, and free once they are gone.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_guest_plays_as_the_profile_the_host_chose() {
+    async fn every_player_waits_for_the_user_the_host_gives_them() {
         let _turn = PARTY_TESTS.lock().await;
-        *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settings {
-            block_system_buttons: true,
-            ..Settings::default()
-        });
         let console = "10.77.0.41";
-        let f = seat_helper(&[0x2000, 0x1000], 0x1000);
+        let f = seat_helper(&[0x2000, 0x3000, 0x1000], 0x1000);
         set_helper(console, f.clone());
+        set_host_user(console, None);
         let url = serve().await;
         set_live(console, 1);
-        async fn choose(console: &str, v: serde_json::Value) -> Response {
-            let (ci, h) = local();
-            set_settings(
-                ci,
-                h,
-                Json(SettingsBody {
-                    addr: Some(console.into()),
-                    guest_profiles: Some(serde_json::from_value(v).unwrap()),
-                    block_system_buttons: None,
-                    max_players: None,
-                    stream_seat: None,
-                    internet_invites: None,
-                    invites: None,
-                    hub_url: None,
-                    page_base: None,
-                    stun: None,
-                    reset: None,
-                    upnp: None,
-                    port: None,
-                    video_track: None,
-                    play_discovery: None,
-                }),
-            )
-            .await
-        }
-        // The host's own profile (in front) without their confirmation: refused.
-        let r = choose(
-            console,
-            serde_json::json!([{"player": 2, "user": 0x1000, "name": "Me"}]),
-        )
-        .await;
-        assert_eq!(r.status(), StatusCode::CONFLICT);
-        assert_eq!(body(r).await["error"], "owner_confirm");
-        assert!(seat_profiles(console).is_empty());
-        // Player 2 as "Guest 1", Player 3 as a profile that is not signed in.
-        let r = body(
-            choose(
-                console,
-                serde_json::json!([
-                    {"player": 2, "user": 0x2000, "name": "Guest 1"},
-                    {"player": 3, "user": 0x3000, "name": "Away"},
-                ]),
-            )
-            .await,
-        )
-        .await;
-        assert_eq!(r["guest_profiles"][0]["name"], "Guest 1");
-        // The settings page lists the signed-in profiles, the one in front marked.
-        let (ci, h) = local();
-        let p = body(
-            profiles(
-                ci,
-                h,
-                Query(AddrQuery {
-                    addr: console.into(),
-                }),
-            )
-            .await,
-        )
-        .await;
-        assert_eq!(p["users"].as_array().unwrap().len(), 2);
-        assert_eq!(p["users"][1]["foreground"], true);
-        assert_eq!(p["seats"][1]["player"], 3);
-
         let (ci, h) = local();
         let s = body(
             open(
@@ -13921,17 +14194,9 @@ mod tests {
         )
         .await;
         let key = s["invite"]["key"].as_str().unwrap().to_string();
-        assert_eq!(
-            s["next_profile"]["name"], "Guest 1",
-            "the Allow prompt names it"
-        );
-        // The companion is kept up while Play Together is open with a profile chosen.
-        until("the companion asked", || {
-            f.log().contains(&"companion".to_string())
-        })
-        .await;
+        assert!(s["next_profile"].is_null(), "nothing set ahead per player");
 
-        // Sam is Player 2, seated in Guest 1: PS is taken from the very first frame.
+        // Sam is let in: Player 2, no pad, waiting.
         let mut sam = guest(
             &url,
             serde_json::json!({"hello": {"invite": key, "name": "Sam"}}),
@@ -13941,29 +14206,41 @@ mod tests {
         allow_next(console, true).await;
         let j = next(&mut sam).await;
         assert_eq!((&j["stage"], &j["player"]), (&"joined".into(), &2.into()));
-        assert_eq!(f.binds.lock().unwrap()[0], bind(0x2000, false));
-        use vpad::{app_button as app, button as pad};
-        sam.send(TMsg::Binary(
-            frame(1, app::PS | app::CROSS, &[], None).into(),
-        ))
-        .await
-        .unwrap();
-        until("PS stripped at once", || {
-            f.states()
-                .iter()
-                .any(|s| s.slot == 2 && s.state.buttons & pad::CROSS != 0)
-        })
-        .await;
-        assert!(!f.states().iter().any(|s| s.state.buttons & pad::PS != 0));
+        assert!(f.binds.lock().unwrap().is_empty(), "no pad yet");
         let s = host_state(console).await;
-        let g = &s["guests"][0];
+        let g = s["guests"][0].clone();
         assert_eq!(
-            (&g["state"], &g["plays_as"]["name"]),
-            (&"playing".into(), &"Guest 1".into())
+            (&g["wait_profile"], &g["wait_why"]),
+            (&true.into(), &"none".into())
+        );
+        let sam_id = g["id"].as_u64().unwrap();
+
+        // The host's own user (the one in front, none chosen) is never given.
+        let sel = |id| room_api::Sel::Id(id);
+        assert_eq!(
+            room_api::assign_sel(console, sel(sam_id), 0x1000).await,
+            Err("host_user")
+        );
+        assert_eq!(
+            room_api::assign_sel(console, sel(sam_id), 0x7000).await,
+            Err("signed_out")
+        );
+        // User1: seated in it at once.
+        assert_eq!(
+            room_api::assign_sel(console, sel(sam_id), 0x2000).await,
+            Ok((2, true))
+        );
+        assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+        let s = host_state(console).await;
+        assert_eq!(s["guests"][0]["plays_as"]["name"], "user8192");
+        assert_eq!(s["guest_profiles"][0]["user"], 0x2000);
+        // Seated already: changing it means moving them to watching first.
+        assert_eq!(
+            room_api::assign_sel(console, sel(sam_id), 0x3000).await,
+            Err("not_waiting")
         );
 
-        // Ann is Player 3, whose profile is not signed in: her pad is made without it (never as
-        // the foreground user), the TV asks her, and both sides are told.
+        // Ann: User1 is Sam's.
         let mut ann = guest(
             &url,
             serde_json::json!({"hello": {"invite": key, "name": "Ann"}}),
@@ -13972,40 +14249,53 @@ mod tests {
         assert_eq!(next(&mut ann).await["stage"], "asking");
         allow_next(console, true).await;
         assert_eq!(next(&mut ann).await["player"], 3);
-        let binds = f.binds.lock().unwrap().clone();
-        assert_eq!(&binds[1..], &[bind(0x3000, false), None]);
-        let s = host_state(console).await;
-        let g = s["guests"]
+        let ann_id = host_state(console).await["guests"]
             .as_array()
             .unwrap()
             .iter()
             .find(|g| g["player"] == 3)
-            .unwrap()
-            .clone();
-        assert_eq!(
-            (&g["state"], &g["seat_note"]),
-            (&"picking_user".into(), &"signed_out".into())
-        );
-        assert!(g["plays_as"].is_null());
-        let st = with_party(&host_key(console), |p| {
-            p.guest_status(g["id"].as_u64().unwrap())
-        })
-        .flatten()
-        .unwrap();
-        assert_eq!(st["status"]["seat_note"], "signed_out");
-        assert_eq!(
-            st["status"]["block_system"], false,
-            "PS answers the TV's question"
-        );
-        ann.send(TMsg::Binary(frame(1, app::PS, &[], None).into()))
-            .await
+            .unwrap()["id"]
+            .as_u64()
             .unwrap();
-        until("PS reaches the TV", || {
-            f.states()
-                .iter()
-                .any(|s| s.slot == 3 && s.state.buttons & pad::PS != 0)
+        assert_eq!(
+            room_api::assign_sel(console, sel(ann_id), 0x2000).await,
+            Err("in_use")
+        );
+        assert_eq!(
+            room_api::assign_sel(console, sel(ann_id), 0x3000).await,
+            Ok((3, true))
+        );
+
+        // The host's own user: chosen once while open, then it can't change.
+        assert!(room_api::host_user_sel(console, 0x1000).await.is_ok());
+        assert_eq!(room_api::host_user_sel(console, 0x2000).await, Err("open"));
+        set_host_user(console, None);
+
+        // Sam drops and comes back with his token: the same user, the pad he had.
+        let token = j["token"].as_str().unwrap().to_string();
+        drop(sam);
+        until("Sam away", || {
+            with_party(&host_key(console), |p| {
+                p.guests.iter().any(|g| g.id == sam_id && g.conn.is_none())
+            })
+            .unwrap_or(false)
         })
         .await;
+        let mut sam = guest(&url, serde_json::json!({"hello": {"resume": token}})).await;
+        assert_eq!(next(&mut sam).await["player"], 2);
+        assert_eq!(
+            host_state(console).await["guests"][0]["plays_as"]["name"],
+            "user8192"
+        );
+
+        // Sam leaves for good: User1 is free for Ann's next one, and remembered for Sam.
+        let fx = with_party(&host_key(console), |p| {
+            p.leave(sam_id, "left", Instant::now())
+        })
+        .unwrap_or_default();
+        apply(console, fx);
+        let taken = with_party(&host_key(console), |p| p.taken_users(ann_id)).unwrap();
+        assert!(taken.is_empty(), "{taken:?}");
 
         drop((sam, ann));
         let (ci, h) = local();
@@ -14019,31 +14309,27 @@ mod tests {
             }),
         )
         .await;
-        set_seat_profiles(console, Vec::new());
-        *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
         set_live(console, 0);
     }
 
-    /// A guest who drops and comes back with their token after the host chose another profile for
-    /// their player: their pad is seated in the new one (made again), and its name is the one
-    /// shown, never blank. With the same choice, the pad they had is kept as it was.
+    /// PS5Upload Play's host gives a waiting player a user from the TV: the status carries the
+    /// list's facts (the PS5's users, the host's own, who waits, who has which), the `users`
+    /// intent reads them again, and `assign` takes and refuses exactly as `POST /api/join/assign`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_resume_takes_the_profile_the_host_chose_meanwhile() {
+    async fn the_tv_app_gives_a_player_a_user_as_the_host_page_does() {
         let _turn = PARTY_TESTS.lock().await;
-        let console = "10.77.0.42";
+        let console = "10.77.0.43";
         let f = seat_helper(&[0x2000, 0x3000, 0x1000], 0x1000);
+        *f.stored.lock().unwrap() = vec![
+            (0x1000, "Host".into()),
+            (0x2000, "Bea".into()),
+            (0x3000, "Cy".into()),
+            (0x4000, "Dee".into()),
+        ];
         set_helper(console, f.clone());
+        set_host_user(console, None);
         let url = serve().await;
         set_live(console, 1);
-        set_seat_profiles(
-            console,
-            vec![SeatProfile {
-                player: 2,
-                user: 0x2000,
-                name: "Guest 1".into(),
-                owner: false,
-            }],
-        );
         let (ci, h) = local();
         let s = body(
             open(
@@ -14065,55 +14351,90 @@ mod tests {
         .await;
         assert_eq!(next(&mut sam).await["stage"], "asking");
         allow_next(console, true).await;
-        let j = next(&mut sam).await;
-        assert_eq!(j["player"], 2);
-        let token = j["token"].as_str().unwrap().to_string();
-        let plays_as = || async {
-            let s = host_state(console).await;
-            s["guests"][0]["plays_as"]["name"].clone()
-        };
-        assert_eq!(plays_as().await, "Guest 1");
-
-        // Same choice: back on the pad they had, nothing made again.
-        drop(sam);
-        until("Sam away", || {
-            with_party(&host_key(console), |p| {
-                p.guests.iter().any(|g| g.conn.is_none())
-            })
-            .unwrap_or(false)
-        })
-        .await;
-        let mut sam = guest(&url, serde_json::json!({"hello": {"resume": token}})).await;
         assert_eq!(next(&mut sam).await["player"], 2);
-        assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
 
-        // The host chooses Guest 2 for Player 2 while Sam is away.
-        drop(sam);
-        until("Sam away again", || {
-            with_party(&host_key(console), |p| {
-                p.guests.iter().any(|g| g.conn.is_none())
-            })
-            .unwrap_or(false)
-        })
-        .await;
-        set_seat_profiles(
-            console,
-            vec![SeatProfile {
-                player: 2,
-                user: 0x3000,
-                name: "Guest 2".into(),
-                owner: false,
-            }],
-        );
-        let mut sam = guest(&url, serde_json::json!({"hello": {"resume": token}})).await;
-        assert_eq!(next(&mut sam).await["player"], 2);
+        // The app's status: Sam waits for a user, none given; the users are read when asked.
+        let v = app_view(console, true);
+        let g = &v["guests"][0];
         assert_eq!(
-            f.binds.lock().unwrap().last().cloned(),
-            Some(bind(0x3000, false)),
-            "seated in the new choice"
+            (&g["wait_profile"], &g["wait_why"], &g["user"]),
+            (&true.into(), &"none".into(), &serde_json::Value::Null),
+            "{v}"
         );
-        assert!(f.log().contains(&"close2".to_string()), "{:?}", f.log());
-        assert_eq!(plays_as().await, "Guest 2");
+        let act = |k: &'static str, b: serde_json::Value| async move {
+            crate::play_app::act(k, &b, console).await
+        };
+        let r = act("users", serde_json::json!({})).await.unwrap();
+        let u = &r["ps5_users"];
+        assert_eq!(
+            u["host"],
+            serde_json::json!({"id": 0x1000, "name": "user4096", "chosen": false})
+        );
+        let ids: Vec<(u64, bool)> = u["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| (x["id"].as_u64().unwrap(), x["signed_in"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                (0x2000, true),
+                (0x3000, true),
+                (0x1000, true),
+                (0x4000, false)
+            ],
+            "signed in first, then the others on the PS5"
+        );
+        assert_eq!(
+            app_view(console, true)["ps5_users"],
+            *u,
+            "the status says the same"
+        );
+
+        // Refused as the host page's call is: the host's own, one signed out, nothing named.
+        let sam_id = v["guests"][0]["id"].as_u64().unwrap();
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 2, "user": 0x1000})).await,
+            Err("host_user".to_string())
+        );
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 2, "user": 0x4000})).await,
+            Err("signed_out".to_string())
+        );
+        assert_eq!(
+            act("assign", serde_json::json!({"user": 0x2000})).await,
+            Err("player".to_string())
+        );
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 2})).await,
+            Err("user".to_string())
+        );
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 4, "user": 0x2000})).await,
+            Err("no_guest".to_string())
+        );
+        // Given by id: seated at once, and the status says who has which.
+        assert_eq!(
+            act("assign", serde_json::json!({"id": sam_id, "user": 0x2000})).await,
+            Ok(serde_json::json!({"player": 2, "seated": true}))
+        );
+        assert_eq!(f.binds.lock().unwrap().clone(), vec![bind(0x2000, false)]);
+        let g = app_view(console, true)["guests"][0].clone();
+        assert_eq!(
+            g["user"],
+            serde_json::json!({"id": 0x2000, "name": "user8192"})
+        );
+        assert_eq!(g["wait_profile"], false);
+        assert_eq!(
+            act("assign", serde_json::json!({"player": 2, "user": 0x3000})).await,
+            Err("not_waiting".to_string())
+        );
+
+        // Bea signs out on the PS5: the next read says so on Sam's row.
+        f.signed_in.lock().unwrap().retain(|&u| u != 0x2000);
+        act("users", serde_json::json!({})).await.unwrap();
+        assert_eq!(app_view(console, true)["guests"][0]["user_gone"], true);
 
         drop(sam);
         let (ci, h) = local();
@@ -14127,8 +14448,44 @@ mod tests {
             }),
         )
         .await;
-        set_seat_profiles(console, Vec::new());
         set_live(console, 0);
+    }
+
+    /// The host's own user is chosen before the room opens, only among the signed-in ones.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_host_chooses_their_own_user_before_opening() {
+        let _turn = PARTY_TESTS.lock().await;
+        let console = "10.77.0.42";
+        let f = seat_helper(&[0x2000, 0x1000], 0x2000);
+        set_helper(console, f.clone());
+        assert_eq!(
+            room_api::host_user_sel(console, 0x9000).await,
+            Err("signed_out")
+        );
+        assert_eq!(
+            room_api::host_user_sel(console, 0x1000).await,
+            Ok((0x1000, host_user(console).unwrap().1))
+        );
+        // Someone else in front (0x2000) is a player's user now; the host's own never is.
+        let users = vec![
+            vpad::ConsoleUser {
+                id: 0x1000,
+                name: "Me".into(),
+                foreground: false,
+            },
+            vpad::ConsoleUser {
+                id: 0x2000,
+                name: "User1".into(),
+                foreground: true,
+            },
+        ];
+        let host = host_user(console).map(|(id, _)| id);
+        assert_eq!(assign_check(&users, host, &[], 0x1000), Err("host_user"));
+        assert_eq!(
+            assign_check(&users, host, &[], 0x2000),
+            Ok(("User1".into(), true))
+        );
+        set_host_user(console, None);
     }
 
     // Play Rooms chat and voice over guest sockets (join_comms.rs).

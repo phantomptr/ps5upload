@@ -154,7 +154,11 @@ std::size_t hello_ex(char *out, std::size_t cap, const char *code, const char *r
         w.raw("\"role\":\"viewer\",");
     if (x.rooms)
         w.raw("\"proto\":2,\"caps\":[").raw(kRoomFeatures).raw("],");
+#ifdef PLAY_PS4
+    w.raw("\"client\":{\"kind\":\"ps4\",\"app\":\"play\",\"v\":").str(caps.version);
+#else
     w.raw("\"client\":{\"kind\":\"ps5\",\"app\":\"play\",\"v\":").str(caps.version);
+#endif
     w.raw(",\"caps\":{\"hevc\":").boolean(caps.hevc);
     w.raw(",\"main10\":").boolean(caps.main10);
     w.raw(",\"raw_pad\":").boolean(caps.raw_pad);

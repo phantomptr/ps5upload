@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import { routeEngine } from "./fixtures/engine";
+import { routeEngine, toRoomCheck } from "./fixtures/engine";
 
 // Play Together (#641): friends play the host's PS5 as Player 2–4. The host opens it from the
 // stream bar (QR, Allow, Remove); a friend's browser opens /join (the engine's join_page.html,
@@ -232,6 +232,7 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
   await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
   await expect(page.getByTestId("pt-start")).toContainText("Play your PS5 games with friends");
   await expect(page.getByTestId("rp-start")).toHaveCount(0);
+  await toRoomCheck(page);
   await page.getByTestId("pt-start-invite").click();
 
   // Start and invite: the stream, then Play Together opened with its invite.
@@ -276,6 +277,7 @@ test("Play together with no console set up says so, and Start and invite waits",
   await routeEngine(page, (path) => (path === "/api/version" ? { version: "10.8.0", caps: {} } : path === "/api/ps5/rp/session" ? { host: null } : {}));
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await toRoomCheck(page);
   await expect(page.getByTestId("pt-start-invite")).toBeDisabled();
   await expect(page.getByTestId("play-open-setup")).toBeVisible();
 });

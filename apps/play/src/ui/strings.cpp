@@ -29,7 +29,7 @@ bool names_this_console(S id) noexcept
     switch (id)
     {
     case S::home_host:
-    case S::phone_text:
+    // not phone_text: it names the phone page's "Play on my PS5" button, which stays as it is
     case S::phone_offline:
     case S::inv_unreachable:
     case S::pick_title_host:
