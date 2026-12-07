@@ -55,7 +55,7 @@
   "st_connecting": "Conectando con %s…",
   "st_asking": "Esperando a que tu amigo te deje entrar…",
   "st_asking_sub": "Ve tu solicitud en PS5Upload y en su tele.",
-  "st_waiting": "Tu amigo está volviendo a iniciar su partida…",
+  "st_waiting": "La transmisión del anfitrión se detuvo. Esperando al anfitrión…",
   "st_reconnecting": "Se perdió la conexión. Volviendo a entrar…",
   "way_lan": "Red de casa",
   "way_tailscale": "Tailscale",
@@ -248,8 +248,8 @@
   "home_again_sub": "Se le pide a tu amigo que te deje entrar",
   "home_invite": "%s te invita a jugar",
   "home_invite_sub": "Únete ahora. Tu amigo te deja entrar.",
-  "phone_title": "¿Invitación en tu teléfono?",
-  "phone_text": "Escanea esto con tu teléfono y toca «Jugar en mi PS5 / PS4».",
+  "phone_title": "¿Te llegó una invitación al teléfono?",
+  "phone_text": "Escanea esto para enviarla a esta consola, o escribe ahí un código de sala.",
   "phone_wait": "Obteniendo el código del teléfono…",
   "phone_offline": "El código del teléfono necesita internet, y esta PS5 no llega ahora mismo.",
   "phone_again": "El código del teléfono está apagado. Pulsa △ para mostrarlo de nuevo.",
@@ -726,5 +726,10 @@
   "cs_quick_play": "Cuando la PS5 pregunte «¿Quién usa este mando?», elige Juego rápido.",
   "mic_on_note": "Micro activado: tu voz sale cuando hablas",
   "mic_on_ptt": "Micro activado: mantén TOUCHPAD + R1 para hablar",
-  "hs_players_sub": "Los jugadores necesitan un juego con multijugador local; los demás pueden mirar."
+  "hs_players_sub": "Los jugadores necesitan un juego con multijugador local; los demás pueden mirar.",
+  "pg_never": "Nunca elijas el perfil de %s: termina la partida para todos. Elige Añadir usuario › Jugar rápidamente.",
+  "pg_never_plain": "Nunca elijas el perfil del anfitrión: termina la partida para todos. Elige Añadir usuario › Jugar rápidamente.",
+  "pg_blocked": "Ese es el perfil de %s: elegirlo termina la partida para todos. Ve a Añadir usuario › Jugar rápidamente, u otro usuario, y pulsa ✕.",
+  "pg_blocked_plain": "Ese es el perfil del anfitrión: elegirlo termina la partida para todos. Ve a Añadir usuario › Jugar rápidamente, u otro usuario, y pulsa ✕.",
+  "cs_never_host": "Nunca elijas el perfil del anfitrión en la PS5: termina la partida para todos."
 }

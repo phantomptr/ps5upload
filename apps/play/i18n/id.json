@@ -55,7 +55,7 @@
   "st_connecting": "Menyambung ke %s…",
   "st_asking": "Menunggu teman Anda mengizinkan masuk…",
   "st_asking_sub": "Dia melihat permintaan Anda di PS5Upload dan di TV-nya.",
-  "st_waiting": "Teman Anda sedang memulai ulang game-nya…",
+  "st_waiting": "Stream host berhenti. Menunggu host…",
   "st_reconnecting": "Koneksi terputus. Menyambung kembali…",
   "way_lan": "Jaringan rumah",
   "way_tailscale": "Tailscale",
@@ -248,8 +248,8 @@
   "home_again_sub": "Teman Anda akan diminta mengizinkan Anda masuk",
   "home_invite": "%s mengajak Anda bermain",
   "home_invite_sub": "Gabung sekarang. Teman Anda yang mengizinkan masuk.",
-  "phone_title": "Undangan ada di ponsel Anda?",
-  "phone_text": "Pindai ini dengan ponsel Anda, lalu ketuk \"Main di PS5 / PS4 saya\".",
+  "phone_title": "Dapat undangan di ponsel Anda?",
+  "phone_text": "Pindai ini untuk mengirimnya ke konsol ini, atau ketik kode room di sana.",
   "phone_wait": "Menyiapkan kode ponsel…",
   "phone_offline": "Kode ponsel butuh internet, dan PS5 ini sedang tidak bisa menjangkaunya.",
   "phone_again": "Kode ponsel mati. Tekan △ untuk menampilkannya lagi.",
@@ -726,5 +726,10 @@
   "cs_quick_play": "Saat PS5 bertanya “Siapa yang memakai kontroler ini?”, pilih Main Cepat.",
   "mic_on_note": "Mik nyala: suaramu terkirim saat kamu bicara",
   "mic_on_ptt": "Mik nyala: tahan TOUCHPAD + R1 untuk bicara",
-  "hs_players_sub": "Pemain butuh game dengan multipemain lokal; yang lain bisa menonton."
+  "hs_players_sub": "Pemain butuh game dengan multipemain lokal; yang lain bisa menonton.",
+  "pg_never": "Jangan pernah pilih profil %s: game akan berakhir untuk semua orang. Pilih Tambah Pengguna › Main dengan cepat.",
+  "pg_never_plain": "Jangan pernah pilih profil host: game akan berakhir untuk semua orang. Pilih Tambah Pengguna › Main dengan cepat.",
+  "pg_blocked": "Itu profil %s: memilihnya mengakhiri game untuk semua orang. Pindah ke Tambah Pengguna › Main dengan cepat, atau pengguna lain, lalu tekan ✕.",
+  "pg_blocked_plain": "Itu profil host: memilihnya mengakhiri game untuk semua orang. Pindah ke Tambah Pengguna › Main dengan cepat, atau pengguna lain, lalu tekan ✕.",
+  "cs_never_host": "Jangan pernah pilih profil host di PS5: game akan berakhir untuk semua orang."
 }

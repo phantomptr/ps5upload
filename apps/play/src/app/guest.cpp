@@ -786,6 +786,12 @@ void Guest::handle_text(const char *t, std::size_t n) noexcept
         view_.queue_pos = e.queue_pos;
         view_.host_pick = e.host_pick;
         copy(view_.free_guest, sizeof view_.free_guest, e.free_guest);
+        view_.picker = e.picker;
+        view_.guard_on_host = e.guard_on_host;
+        view_.guard_blocked = e.guard_blocked;
+        view_.auto_given = e.auto_given;
+        copy(view_.guard_host, sizeof view_.guard_host, e.guard_host);
+        ++view_.statuses;
         pthread_mutex_unlock(&lock_);
         break;
     case proto::GuestEvent::rumble_light:

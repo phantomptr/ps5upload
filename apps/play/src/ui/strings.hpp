@@ -24,8 +24,8 @@ namespace play::ui
     X(home_again_sub, "Your friend gets asked to let you in")                                                   \
     X(home_invite, "%s invites you to play")                                                                    \
     X(home_invite_sub, "Join now. Your friend lets you in.")                                                    \
-    X(phone_title, "Invite on your phone?")                                                                     \
-    X(phone_text, "Scan this with your phone, then tap Play on my PS5 / PS4.")                                  \
+    X(phone_title, "Got an invite on your phone?")                                                                  \
+    X(phone_text, "Scan this to send it to this console, or type a room code there.")                                  \
     X(phone_wait, "Getting the phone code…")                                                                    \
     X(phone_offline, "The phone code needs the internet, and this PS5 can't reach it right now.")               \
     X(phone_again, "The phone code is off. Press △ to show it again.")                                          \
@@ -78,7 +78,7 @@ namespace play::ui
     X(st_connecting, "Connecting to %s…")                                                                       \
     X(st_asking, "Waiting for your friend to let you in…")                                                      \
     X(st_asking_sub, "They see your request in PS5Upload and on their TV.")                                     \
-    X(st_waiting, "Your friend is starting their game again…")                                                  \
+    X(st_waiting, "The host's stream stopped. Waiting for the host…")                                                  \
     X(st_reconnecting, "Connection lost. Getting back in…")                                                     \
     X(way_lan, "Home network")                                                                                  \
     X(way_tailscale, "Tailscale")                                                                               \
@@ -183,6 +183,10 @@ namespace play::ui
     X(gp_timed_out, "Your turn to pick ran out. The host can give you another turn.") \
     X(gp_stopped, "Your controller is off for now. You can still watch; the host can give it back.") \
     X(gp_taken_back, "The host took your controller back. You can still watch; they can give it back.") \
+    X(pg_never, "Never pick %s's profile: it ends the game for everyone. Choose Add User › Play quickly.") \
+    X(pg_never_plain, "Never pick the host's profile: it ends the game for everyone. Choose Add User › Play quickly.") \
+    X(pg_blocked, "That's %s's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.") \
+    X(pg_blocked_plain, "That's the host's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.") \
     X(card_ps, "To press PS on your friend's PS5: hold OPTIONS + TOUCHPAD.") \
     X(card_ps_then, "Then choose Quick Play.") \
     X(card_got_it, "Got it") \
@@ -194,6 +198,7 @@ namespace play::ui
     X(cs_ps, "Your friend's PS button (1 s)") \
     X(cs_leave, "Leave the game (1 s)") \
     X(cs_quick_play, "When the PS5 asks “Who's using this controller?”, choose Quick Play.") \
+    X(cs_never_host, "Never pick the host's profile on the PS5: it ends the game for everyone.") \
     X(ov_chords, "TOUCHPAD + △ chat · + L1 mic · hold + R1 talk · + □ this menu") \
     X(host_connecting, "Connecting to PS5Upload…")                                                              \
     X(host_from, "Hosted from %s")                                                                              \

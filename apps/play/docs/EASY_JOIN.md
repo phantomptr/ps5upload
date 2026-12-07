@@ -136,6 +136,20 @@ Room whose link says it takes viewers (`watch=1` or `watch=2`); the app joins su
 viewer, and for an invite link asks to watch and leaves at once if the host's PS5Upload is from
 before viewers (it would seat a player).
 
+A room code typed on the phone page (13.1.13):
+
+```json
+{"code": {"code": "K7M2QX", "password": "<optional>", "t": "<nonce, phone only>"}}
+```
+
+`code`: 6 characters of the room-code alphabet, any case, a dash or spaces allowed; `password`
+missing or empty when the phone has none (at most 64 characters). The app answers `true` without
+probing anything and joins exactly as its own **Enter a room code** does (the hub finds the room,
+then the notice, the password and the knock); a password from the phone is tried once for that
+room, and none or a wrong one brings up the keyboard as usual. The nonce rules are the invite's: a
+code that isn't from this TV's own QR code waits on the home screen for the person to choose it.
+An older app can't read it and answers `why: "link"`; the phone then asks for an update.
+
 Answer (app → that guest): `{"invite_ok": true}` or `{"invite_ok": false, "why": "link" | "busy" | "route"}`.
 `route`: none of the link's routes answers from this PS5, and (for an internet link or a Play Room)
 this home has no PS5Upload to play it through. An internet link or a Play Room this PS5 can only

@@ -483,6 +483,7 @@ void App::found_code() noexcept
         note_until_ = net::now_us() + 6000000;
         [[fallthrough]];
     case rooms::Find::failed:
+        std::memset(handed_pw_, 0, sizeof handed_pw_); // the phone's password was for a room
         log("app: the code's room is not on the hub; the computers on this network");
         go(Screen::pick);
         return;
@@ -915,6 +916,7 @@ void App::input_code(std::uint32_t p) noexcept
     if (p & pad::kCircle)
     {
         finding_ = 0; // its answer, when it comes, is for nobody
+        std::memset(handed_pw_, 0, sizeof handed_pw_);
         return back();
     }
     if (finding_)
@@ -947,6 +949,7 @@ void App::input_code(std::uint32_t p) noexcept
         if (full)
         {
             platform::blip(platform::Blip::choose);
+            std::memset(handed_pw_, 0, sizeof handed_pw_); // typed here: the phone's is not for it
             if (code_hub_)
                 start_find(); // the hub first: the room from any network
             else
@@ -1330,9 +1333,11 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         {
             go(Screen::playing);
             joined_at_ = now;
-            // the first join ever on this PS5: what the controller does here
-            if (!settings_.pad_help_seen && !gv.role.viewer())
-                pad_help_open_ = true;
+            // the first join ever on this PS5: what the controller does here (once the PS5's
+            // picker is not up: below)
+            pad_help_due_ = !settings_.pad_help_seen && !gv.role.viewer();
+            auto_given_seen_ = false;
+            auto_given_at_ = 0;
         }
         const bool live = gv.phase == GuestView::joined || gv.phase == GuestView::reconnecting;
         if (live && !streaming_)
@@ -1351,6 +1356,33 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
                 screen_ = Screen::joining; // the result, in plain words
                 dirty_ = true;
             }
+        }
+    }
+    // The PS5's "Who's using this controller?" may be up for this player (13.1.13): the Controls
+    // sheet never covers it. Open over it, it gives way (owed again when not yet seen); owed, it
+    // opens once the picker is done.
+    {
+        const bool seated = !gv.role.viewer();
+        if (pad_help_open_ && !pick::middle_free(seated, gv.picker))
+        {
+            pad_help_open_ = false;
+            pad_help_due_ = !settings_.pad_help_seen;
+            dirty_ = true;
+        }
+        if (pad_help_due_ && screen_ == Screen::playing && gv.phase == GuestView::joined && !ov_open_ && !cp_.open &&
+            pick::sheet_may_open(seated, gv.picker, gv.statuses, now - joined_at_))
+        {
+            pad_help_due_ = false;
+            pad_help_open_ = true;
+            dirty_ = true;
+        }
+        if (!streaming_)
+            pad_help_due_ = false;
+        if (gv.auto_given && gv.plays_as[0] && !auto_given_seen_)
+        {
+            auto_given_seen_ = true;
+            auto_given_at_ = now;
+            dirty_ = true;
         }
     }
     if (streaming_)
@@ -2194,7 +2226,9 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     const platform::Chords ch = fake_.on ? platform::Chords{fake_.ps, fake_.leave, false, false, false, false}
                                          : platform::chords_peek();
     // A card in the middle of the picture: the whole layer is drawn on (as for the Room menu).
-    const bool card = !ov_open_ && !cp_.open && (pad_help_open_ || ps_card_now(v));
+    // Never while the PS5's picker may be up there (13.1.13).
+    const bool middle_free = pick::middle_free(!v.role.viewer(), v.picker);
+    const bool card = !ov_open_ && !cp_.open && middle_free && (pad_help_open_ || ps_card_now(v));
     if (ov_open_ || card || cp_.open)
         std::memset(l.pixels(), 0, sizeof(std::uint32_t) * ui::kW * ui::kH);
     else
@@ -2217,8 +2251,14 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     const char *pick_words = pk == pick::Pick::picking && !v.free_guest[0]
                                  ? nullptr
                                  : pick::guest_line(pk, v.queue_pos, v.free_guest, pick_buf, sizeof pick_buf);
+    // The PS5's picker may be up (13.1.13): never the host's profile, said before anything else.
+    const pick::Warn warn = pick::picker_warn(!v.role.viewer(), v.picker, v.guard_blocked);
+    char warn_buf[320];
+    const char *warn_words = pick::warn_line(warn, v.guard_host[0] ? v.guard_host : v.host_user, warn_buf, sizeof warn_buf);
     if (v.phase == GuestView::reconnecting)
         banner = tr(S::st_reconnecting), tone = col::accent_dim;
+    else if (warn_words)
+        banner = warn_words, tone = warn == pick::Warn::blocked ? col::bad : col::accent_dim;
     else if (ov_note_until_ && now < ov_note_until_ && note_[0] && !ov_open_ && !cp_.open)
         banner = note_; // the mic switched, a line refused: said over the game for a moment
     else if (role_words[0])
@@ -2241,6 +2281,12 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     }
     else if (v.took_host)
         banner = tr(S::play_took_host);
+    else if (auto_given_at_ && now - auto_given_at_ < 8000000 && v.plays_as[0] && !v.role.viewer())
+    {
+        // the engine gave this player a free user by itself: no picker, just who they are
+        std::snprintf(buf, sizeof buf, tr(S::play_plays_as), v.plays_as);
+        banner = buf, tone = col::accent_dim;
+    }
     else if (joined_at_ && now - joined_at_ < 6000000)
     {
         if (v.role.viewer())
@@ -2253,15 +2299,24 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     }
     if (banner)
     {
-        int w = ui::Canvas::text_width(Font::body, banner) + 64;
+        const int tw = ui::Canvas::text_width(Font::body, banner);
+        int w = tw + 64;
         if (w > ui::kW - 80)
             w = ui::kW - 80; // a long sentence in some languages: cut at the screen, never past it
         const int x = (ui::kW - w) / 2;
+        // The picker's words are never cut: on two lines (small letters when even two are not
+        // enough), still inside the top band, above the PS5's picker row.
+        const bool wrap = warn_words && banner == warn_words && tw > w - 64;
+        const Font wf = wrap && tw > 2 * (w - 64) * 9 / 10 ? Font::small : Font::body;
+        const int h = wrap ? 2 * ui::font_height(wf) + 6 + 24 : 64;
         // the layer holds straight alpha: draw the panel's pixels with alpha, then the text on it
-        for (int y = 28; y < 28 + 64; ++y)
+        for (int y = 28; y < 28 + h; ++y)
             for (int xx = x; xx < x + w; ++xx)
                 l.pixels()[y * ui::kW + xx] = (tone & 0xffffffu) | (220u << 24);
-        l.text(Font::body, x + 32, 28 + (64 - ui::font_height(Font::body)) / 2, banner, col::text, w - 64);
+        if (wrap)
+            l.text_wrap(wf, x + 32, 28 + 12, w - 64, banner, col::text);
+        else
+            l.text(Font::body, x + 32, 28 + (64 - ui::font_height(Font::body)) / 2, banner, col::text, w - 64);
         *top = kTopBand;
     }
     // Top right: the way to the host and how good it is (docs/ROUTES.md).
@@ -2271,7 +2326,7 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     // PS5's picker is theirs (after the big card was done once): how to press PS, with the buttons.
     const bool hold = ch.ps > 0 || ch.leave > 0;
     const bool hints = settings_.hints && joined_at_ && now - joined_at_ < 10000000;
-    const pick::Card pc = pick::ps_card(pk, !v.role.viewer(), settings_.ps_card_done, false);
+    const pick::Card pc = pick::ps_card_clear(pick::ps_card(pk, !v.role.viewer(), settings_.ps_card_done, false), middle_free);
     if (pc.line && !hold && !ov_open_)
     {
         const int y0 = ui::kH - 150, h = 96;
@@ -2347,11 +2402,15 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
 }
 
 // The big "To press PS on your friend's PS5" card is up: seated, the PS5's picker is theirs, and
-// it was never done on this PS5.
+// it was never done on this PS5; not while the picker may be up in the middle (13.1.13).
 bool App::ps_card_now(const GuestView &v) const noexcept
 {
-    return streaming_ || fake_.on ? pick::ps_card(pick::parse(v.pick), !v.role.viewer(), settings_.ps_card_done, false).big
-                                  : false;
+    const bool seated = !v.role.viewer();
+    return streaming_ || fake_.on
+               ? pick::ps_card_clear(pick::ps_card(pick::parse(v.pick), seated, settings_.ps_card_done, false),
+                                     pick::middle_free(seated, v.picker))
+                     .big
+               : false;
 }
 
 // The cards in the middle of the picture (Controller help, 13.1.12): "Your controller here" with
@@ -2383,7 +2442,7 @@ void App::draw_pad_cards(Canvas &l, const GuestView &v) noexcept
     if (pad_help_open_)
     {
         // The controls (the same cheat sheet the app opens with): TOUCHPAD + one button each
-        const int y = 150, h = 790, cw = 1600, cx = (ui::kW - cw) / 2;
+        const int y = 110, h = 860, cw = 1600, cx = (ui::kW - cw) / 2;
         panel(cx, y, cw, h);
         l.text(Font::title, cx + 48, y + 30, tr(S::help_title), col::text, cw - 96);
         draw_controls(l, cx + 48, y + 120, cw - 96);

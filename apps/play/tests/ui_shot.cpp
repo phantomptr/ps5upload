@@ -326,6 +326,18 @@ int main(int argc, char **argv)
         q.guest.pick[0] = 0;
         q.pad_help = true;
         shot("playing-pad-help", App::Screen::playing, q);
+        // 13.1.13: the PS5's picker may be up: the sheet and the big card give way, the top says
+        // never the host's profile; a ✕ held back there; no name known
+        App::Fake g = f;
+        std::snprintf(g.guest.pick, sizeof g.guest.pick, "picking");
+        g.guest.picker = true;
+        g.pad_help = true;
+        std::snprintf(g.guest.host_user, sizeof g.guest.host_user, "Yun");
+        shot("playing-picker-guard", App::Screen::playing, g);
+        g.guest.guard_blocked = g.guest.guard_on_host = true;
+        shot("playing-picker-blocked", App::Screen::playing, g);
+        g.guest.host_user[0] = 0;
+        shot("playing-picker-blocked-plain", App::Screen::playing, g);
     }
     f.host.phase = CompanionView::pairing;
     std::snprintf(f.host.pair_display, sizeof f.host.pair_display, "PQR-STU");

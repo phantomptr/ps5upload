@@ -3048,6 +3048,34 @@ void test_quick_play()
     CHECK(pick::ps_card(Pick::host_pick, true, true, false).line && !pick::ps_card(Pick::host_pick, true, true, false).big);
     CHECK(!pick::ps_card(Pick::picking, false, false, false).big && !pick::ps_card(Pick::picking, false, false, false).line);
     CHECK(!pick::ps_card(Pick::playing, true, false, false).big && !pick::ps_card(Pick::queued, true, false, false).line);
+
+    // 13.1.13: the PS5's picker may be up. The top banner: never the host's profile (named when
+    // known), or the ✕ held back there; nothing for a viewer or with no picker.
+    using pick::Warn;
+    CHECK(pick::picker_warn(true, true, false) == Warn::never_host && pick::picker_warn(true, true, true) == Warn::blocked);
+    CHECK(pick::picker_warn(true, false, true) == Warn::none && pick::picker_warn(false, true, true) == Warn::none);
+    CHECK(!std::strcmp(pick::warn_line(Warn::never_host, "Yun", b, sizeof b),
+                       "Never pick Yun's profile: it ends the game for everyone. Choose Add User › Play quickly."));
+    CHECK(!std::strcmp(pick::warn_line(Warn::never_host, "", b, sizeof b),
+                       "Never pick the host's profile: it ends the game for everyone. Choose Add User › Play quickly."));
+    CHECK(!std::strcmp(pick::warn_line(Warn::blocked, "Yun", b, sizeof b),
+                       "That's Yun's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or "
+                       "another user, then press ✕."));
+    CHECK(!std::strcmp(pick::warn_line(Warn::blocked, nullptr, b, sizeof b),
+                       "That's the host's profile: picking it ends the game for everyone. Move to Add User › Play "
+                       "quickly, or another user, then press ✕."));
+    CHECK(pick::warn_line(Warn::none, "Yun", b, sizeof b) == nullptr);
+    // the middle stays clear while it may be up: no Controls sheet, no big card (its line instead)
+    CHECK(!pick::middle_free(true, true) && pick::middle_free(true, false) && pick::middle_free(false, true));
+    const pick::Card big = pick::ps_card(Pick::picking, true, false, false);
+    CHECK(!pick::ps_card_clear(big, false).big && pick::ps_card_clear(big, false).line);
+    CHECK(pick::ps_card_clear(big, true).big && !pick::ps_card_clear(big, true).line);
+    CHECK(!pick::ps_card_clear(pick::ps_card(Pick::playing, true, false, false), false).line);
+    // the sheet owed at a join: after the first status (or 3 s from an older PS5Upload), never
+    // while the picker may be up
+    CHECK(!pick::sheet_may_open(true, false, 0, 0) && pick::sheet_may_open(true, false, 1, 0));
+    CHECK(pick::sheet_may_open(true, false, 0, pick::kSheetWaitUs));
+    CHECK(!pick::sheet_may_open(true, true, 5, 60000000) && pick::sheet_may_open(false, true, 1, 0));
     // the chord the card names is the one the pad thread knows: OPTIONS + TOUCHPAD held 1 s
     Chords ch;
     const std::uint32_t base = proto::pad::kOptions | proto::pad::kTouchpad;

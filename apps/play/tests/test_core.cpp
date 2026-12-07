@@ -277,6 +277,16 @@ void test_guest_messages()
     CHECK(proto::parse_guest(wp, std::strlen(wp), e) && e.type == proto::GuestEvent::status && e.wait_profile);
     const char *wn = R"({"status":{"player":2,"wait_profile":"yes"}})";
     CHECK(proto::parse_guest(wn, std::strlen(wn), e) && !e.wait_profile);
+    // 13.1.13: the PS5's picker may be up; the guard on the host's profile; a user given by itself
+    CHECK(!e.picker && !e.guard_on_host && !e.guard_blocked && !e.auto_given && !e.guard_host[0]);
+    const char *pk = R"({"status":{"player":2,"pick":"picking","picker":true,"pick_guard":{"on_host":true,"blocked":true,"host":"Yun"},"auto_given":false}})";
+    CHECK(proto::parse_guest(pk, std::strlen(pk), e) && e.picker && e.guard_on_host && e.guard_blocked &&
+          !std::strcmp(e.guard_host, "Yun") && !e.auto_given);
+    const char *pn = R"({"status":{"player":2,"picker":true,"pick_guard":{"on_host":true,"blocked":false,"host":null}}})";
+    CHECK(proto::parse_guest(pn, std::strlen(pn), e) && e.picker && e.guard_on_host && !e.guard_blocked && !e.guard_host[0]);
+    const char *ag = R"({"status":{"player":3,"picker":false,"pick_guard":null,"auto_given":true,"plays_as":"Guest 2"}})";
+    CHECK(proto::parse_guest(ag, std::strlen(ag), e) && !e.picker && !e.guard_on_host && e.auto_given &&
+          !std::strcmp(e.plays_as, "Guest 2"));
     const char *ru = R"({"rumble":[255,10]})";
     CHECK(proto::parse_guest(ru, std::strlen(ru), e) && e.has_rumble && e.rumble_lr[0] == 255 && e.rumble_lr[1] == 10);
     const char *li = R"({"light":[1,2,300]})";
@@ -722,6 +732,29 @@ void test_handoff()
     std::memset(big, ' ', sizeof big);
     std::memcpy(big, ok, std::strlen(ok));
     CHECK(!invite::parse_handoff(big, sizeof big, inv));
+
+    // 13.1.13: a room code from the phone (the code as people type it; a password or none)
+    const char *code = R"({"code":{"code":"k7m-2qx","password":"sesame","t":"nonce123"}})";
+    CHECK(invite::parse_handoff(code, std::strlen(code), inv) && !std::strcmp(inv.code, "K7M2QX") &&
+          !std::strcmp(inv.password, "sesame") && !std::strcmp(inv.nonce, "nonce123") && !inv.key[0] && !inv.lobby[0] &&
+          inv.n_routes == 0);
+    const char *code2 = R"({"code":{"code":"K7M2QX","password":""}})";
+    CHECK(invite::parse_handoff(code2, std::strlen(code2), inv) && !std::strcmp(inv.code, "K7M2QX") && !inv.password[0] &&
+          !inv.nonce[0]);
+    const char *code3 = R"({"code":{"code":"K7M2QX"}})";
+    CHECK(invite::parse_handoff(code3, std::strlen(code3), inv) && !inv.password[0]);
+    const char *bad_codes[] = {
+        R"({"code":{"code":"K7M2Q"}})",      // too short
+        R"({"code":{"code":"K7M2QXZ"}})",    // too long
+        R"({"code":{"code":"K7M2Q0"}})",     // 0 is not in the alphabet
+        R"({"code":{"password":"x"}})",      // no code
+        R"({"code":"K7M2QX"})",              // not an object
+        R"({"code":{"code":"K7M2QX","password":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}})",
+    };
+    for (const char *b : bad_codes)
+        CHECK(!invite::parse_handoff(b, std::strlen(b), inv) && !inv.code[0]);
+    // an invite stays an invite (no code)
+    CHECK(invite::parse_handoff(ok, std::strlen(ok), inv) && !inv.code[0] && !inv.password[0]);
 }
 
 void test_waiting_room_ids()

@@ -304,7 +304,7 @@ p, port, rep = engine("room", "--lifetime", "60")
 secret = os.path.join(work, "room.txt")
 if os.path.exists(secret):
     os.remove(secret)
-room_cli = subprocess.Popen([cli, "room", f"ws://127.0.0.1:{port}/ws", secret, "--seconds", "40", "--invites", "2"],
+room_cli = subprocess.Popen([cli, "room", f"ws://127.0.0.1:{port}/ws", secret, "--seconds", "40", "--invites", "4"],
                             stdout=subprocess.PIPE, text=True)
 qr = None
 for line in room_cli.stdout:
@@ -322,6 +322,13 @@ a1 = phone(port, frag.get("ps5"), {"invite": {"link": link, "t": frag.get("t")}}
 a2 = phone(port, frag.get("ps5"), {"invite": {"link": "http://127.0.0.1:1/nope", "t": frag.get("t")}})
 a3 = phone(port, frag.get("ps5"), {"invite": {"link": link, "name": "Host PC"}})
 a4 = phone(port, "A" * 21 + "h", {"invite": {"link": link}})
+# 13.1.13: a room code typed on the phone page (with a password, and one with none from elsewhere);
+# a code that isn't one is refused as a link that isn't one is. The room keeps 2 hand-offs at a
+# time (the newest), so the first two are taken before these come.
+time.sleep(1)
+a5 = phone(port, frag.get("ps5"), {"code": {"code": "k7m-2qx", "password": "sesame", "t": frag.get("t")}})
+a6 = phone(port, frag.get("ps5"), {"code": {"code": "K7M2QX"}})
+a7 = phone(port, frag.get("ps5"), {"code": {"code": "K7M2Q0", "t": frag.get("t")}})
 rest = room_cli.communicate(timeout=60)[0]
 r = finish(p, rep)
 check(a1.get("data") == {"invite_ok": True}, "the app takes a phone's invite")
@@ -331,10 +338,15 @@ check(f"invite key=abcdefgh123 name=Desk routes=1 route=127.0.0.1:{port} path=/a
       "the invite, its route probed, from the TV's phone")
 check("name=Host PC" in rest and "from_tv=0" in rest and a3.get("data") == {"invite_ok": True},
       "a host's push (no nonce) is marked to ask first")
+check(a5.get("data") == {"invite_ok": True} and "from_tv=1 internet=0 viewer=0 watch_ok=0 code=K7M2QX pw=1" in rest,
+      "a room code from the phone in front of this TV is taken, with its password")
+check(a6.get("data") == {"invite_ok": True} and "from_tv=0 internet=0 viewer=0 watch_ok=0 code=K7M2QX pw=0" in rest,
+      "a room code from elsewhere is marked to ask first")
+check(a7.get("data") == {"invite_ok": False, "why": "link"}, "a code that isn't one is refused")
 check(r["hub_hosts"] and r["hub_hosts"][0]["secret_len"] == 43, "hosted with a 43-character secret")
 check(any(m.get("t") == "leave" for m in r["hub_host_msgs"]), "the room is left when the app is done with it")
 sent = [m for m in r["hub_host_msgs"] if m.get("t") == "signal"]
-check(len(sent) == 4 - 1 and all(set(m["data"]) <= {"invite_ok", "why"} for m in sent),
+check(len(sent) == 7 - 1 and all(set(m["data"]) <= {"invite_ok", "why"} for m in sent),
       "the app only ever answers (small messages)")
 # 11. Ways (docs/ROUTES.md). The stand-in's other ways in (--proxy) add a round trip, or stop
 # passing anything (a black hole) from some second on.

@@ -51,6 +51,12 @@ struct Invite
     // The phone asked this PS5 to watch, not to play (the hand-off's `"role": "viewer"`, 13.0.10; no
     // role = a player, as before).
     bool viewer = false;
+    // A room code handed over from the phone (13.1.13): the phone page's "type a room code" sends
+    // {"code": {"code", "password"?, "t"}} to this console's waiting room. The code as the app's
+    // own code keyboard holds it (6 characters, no dash), and the room's password when the phone
+    // had one ("" none: the keyboard asks if the room wants one). `code` empty for every invite.
+    char code[8] = {};
+    char password[68] = {};
 };
 
 // A Play Together link: `http://<engine>:<port>[/prefix]/join[/]#i=<key>[&n=<name>]`, or the one
@@ -61,7 +67,9 @@ struct Invite
 bool add_link(const char *link, Invite &inv) noexcept;
 
 // The hand-off's data (a hub signal from a guest of the app's room):
-// {"invite": {"link", "links"?: [...], "name"?, "t"?, "role"?: "viewer"}}. False when it is not one, or has no key.
+// {"invite": {"link", "links"?: [...], "name"?, "t"?, "role"?: "viewer"}}, or a room code
+// {"code": {"code": "K7M-2QX", "password"?: "…", "t"?}} (inv.code set, nothing else but the nonce
+// and the password). False when it is neither, has no key, or the code is not one.
 bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept;
 
 // Private (10/8, 172.16/12, 192.168/16) or Tailscale (100.64/10) IPv4: where the app goes directly.

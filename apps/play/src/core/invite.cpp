@@ -402,6 +402,35 @@ bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept
     json::Doc d(toks, 48);
     if (!d.parse(text, len) || d.type(0) != json::Type::object)
         return false;
+    char t[40];
+    const int c = d.get(0, "code");
+    if (c >= 0)
+    {
+        // A room code from the phone: joined as the app's own "Enter a room code" does.
+        char raw[24];
+        if (d.type(c) != json::Type::object || !d.str(d.get(c, "code"), raw, sizeof raw) ||
+            !proto::normalize_code(raw, inv.code))
+        {
+            inv.code[0] = 0;
+            return false;
+        }
+        // longer than any password the keyboard takes (64): not one
+        char pw[260];
+        if (d.str(d.get(c, "password"), pw, sizeof pw))
+        {
+            if (std::strlen(pw) > 64)
+            {
+                std::memset(pw, 0, sizeof pw);
+                inv = Invite{};
+                return false;
+            }
+            std::snprintf(inv.password, sizeof inv.password, "%s", pw);
+            std::memset(pw, 0, sizeof pw);
+        }
+        if (d.str(d.get(c, "t"), t, sizeof t) && key_ok(t, std::strlen(t)))
+            std::snprintf(inv.nonce, sizeof inv.nonce, "%s", t);
+        return true;
+    }
     const int o = d.get(0, "invite");
     if (o < 0 || d.type(o) != json::Type::object)
         return false;
@@ -421,7 +450,6 @@ bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept
     {
         put_name(inv.name, sizeof inv.name, name);
     }
-    char t[40];
     if (d.str(d.get(o, "t"), t, sizeof t) && key_ok(t, std::strlen(t)))
         std::snprintf(inv.nonce, sizeof inv.nonce, "%s", t);
     // "Watch on my PS5": the phone asks this PS5 to watch. Anything else (or nothing) is a player.

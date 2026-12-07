@@ -55,7 +55,7 @@
   "st_connecting": "Connessione a %s…",
   "st_asking": "Aspetto che il tuo amico ti faccia entrare…",
   "st_asking_sub": "Vede la tua richiesta in PS5Upload e sulla sua TV.",
-  "st_waiting": "Il tuo amico sta riavviando la partita…",
+  "st_waiting": "Lo stream dell'host si è fermato. In attesa dell'host…",
   "st_reconnecting": "Connessione persa. Rientro in corso…",
   "way_lan": "Rete di casa",
   "way_tailscale": "Tailscale",
@@ -248,8 +248,8 @@
   "home_again_sub": "Al tuo amico viene chiesto di farti entrare",
   "home_invite": "%s ti invita a giocare",
   "home_invite_sub": "Entra ora. Il tuo amico ti fa entrare.",
-  "phone_title": "Invito sul telefono?",
-  "phone_text": "Inquadra questo con il telefono, poi tocca «Gioca sulla mia PS5 / PS4».",
+  "phone_title": "Hai ricevuto un invito sul telefono?",
+  "phone_text": "Scansiona questo per inviarlo a questa console, oppure scrivi lì un codice stanza.",
   "phone_wait": "Preparo il codice per il telefono…",
   "phone_offline": "Il codice per il telefono ha bisogno di internet, e questa PS5 ora non lo raggiunge.",
   "phone_again": "Il codice per il telefono è spento. Premi △ per mostrarlo di nuovo.",
@@ -726,5 +726,10 @@
   "cs_quick_play": "Quando la PS5 chiede «Chi sta usando questo controller?», scegli Gioco rapido.",
   "mic_on_note": "Microfono attivo: la tua voce parte quando parli",
   "mic_on_ptt": "Microfono attivo: tieni premuto TOUCHPAD + R1 per parlare",
-  "hs_players_sub": "I giocatori hanno bisogno di un gioco con multigiocatore locale; gli altri possono guardare."
+  "hs_players_sub": "I giocatori hanno bisogno di un gioco con multigiocatore locale; gli altri possono guardare.",
+  "pg_never": "Non scegliere mai il profilo di %s: termina la partita per tutti. Scegli Aggiungi utente › Gioca subito.",
+  "pg_never_plain": "Non scegliere mai il profilo dell'host: termina la partita per tutti. Scegli Aggiungi utente › Gioca subito.",
+  "pg_blocked": "Questo è il profilo di %s: sceglierlo termina la partita per tutti. Spostati su Aggiungi utente › Gioca subito, o su un altro utente, poi premi ✕.",
+  "pg_blocked_plain": "Questo è il profilo dell'host: sceglierlo termina la partita per tutti. Spostati su Aggiungi utente › Gioca subito, o su un altro utente, poi premi ✕.",
+  "cs_never_host": "Non scegliere mai il profilo dell'host sulla PS5: termina la partita per tutti."
 }

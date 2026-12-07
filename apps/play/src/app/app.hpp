@@ -538,6 +538,9 @@ class App
     std::uint32_t finding_ = 0;
     char code_room_[24] = {};     // the room the code found ...
     char code_for_room_[8] = {};  // ... and the code: join_card seals it into the knock
+    // A room code handed over from the phone with its password (join_invite): used once, by
+    // choose_card for the room the code found; cleared when the person types a code themselves.
+    char handed_pw_[68] = {};
     void start_find() noexcept;
     // "The game is full", with the room's size when known (audit D9).
     void seat_full_text(char *out, std::size_t cap) noexcept;
@@ -596,6 +599,12 @@ class App
     // Controller help (13.1.12): "Your controller here" open (the first join ever on this PS5, or
     // the Room menu's Controller help), and the big "To press PS" card shown for this pick.
     bool pad_help_open_ = false;
+    // The sheet is owed (the first join ever, or it gave way to the PS5's picker): it opens when
+    // pick::sheet_may_open says (13.1.13), never over the picker.
+    bool pad_help_due_ = false;
+    // The engine gave this player a free user by itself (`auto_given`): "Playing as …" for a while.
+    bool auto_given_seen_ = false;
+    std::uint64_t auto_given_at_ = 0;
     bool ps_card_big_ = false;
     bool ps_card_now(const GuestView &v) const noexcept;
     void draw_pad_cards(ui::Canvas &l, const GuestView &v) noexcept;

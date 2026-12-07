@@ -820,6 +820,21 @@ void App::choose_card(const rooms::Card &k, bool watch) noexcept
                          Pending::join_card))
             return;
     }
+    // The phone handed over this room's code with its password: tried once without the keyboard
+    // (a wrong one is refused and ✕ types it again, as for any card).
+    if (handed_pw_[0] && code_room_[0] && !std::strcmp(k.room, code_room_))
+    {
+        char pw[sizeof handed_pw_];
+        std::memcpy(pw, handed_pw_, sizeof pw);
+        std::memset(handed_pw_, 0, sizeof handed_pw_);
+        if (k.pw)
+        {
+            join_card(k, pw, watch);
+            std::memset(pw, 0, sizeof pw);
+            return;
+        }
+        std::memset(pw, 0, sizeof pw);
+    }
     if (k.pw && k.group != rooms::Group::shared)
     {
         pending_card_ = k;

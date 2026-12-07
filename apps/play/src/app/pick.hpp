@@ -181,4 +181,71 @@ inline Card ps_card(Pick p, bool seated, bool done_before, bool dismissed_now) n
     c.line = !c.big;
     return c;
 }
+
+// ---- the PS5's "Who's using this controller?" (13.1.13) ---------------------------------------
+// Its row is [Add User] [the host's profile] [User1]…, with the cursor on the host's profile, and
+// picking that ends the game for everyone. While the engine says this player's picker may be up
+// (`picker`), the app keeps the middle of the screen clear (no Controls sheet, no big card) and
+// says at the top what to pick; when a ✕ there was held back (`pick_guard.blocked`), that.
+enum class Warn : unsigned char
+{
+    none,
+    never_host, // the picker may be up: never the host's profile
+    blocked,    // a ✕ on the host's profile was held back
+};
+
+inline Warn picker_warn(bool seated, bool picker, bool blocked) noexcept
+{
+    if (!seated || !picker)
+        return Warn::none;
+    return blocked ? Warn::blocked : Warn::never_host;
+}
+
+// The top banner's words for `w` (null for none). `host`: the host's PS5 user ("" or null: "the
+// host"), from `pick_guard.host`, else `host_user`.
+inline const char *warn_line(Warn w, const char *host, char *out, std::size_t cap) noexcept
+{
+    using ui::S;
+    using ui::tr;
+    const bool named = host && host[0];
+    switch (w)
+    {
+    case Warn::never_host:
+        if (!named)
+            return tr(S::pg_never_plain);
+        std::snprintf(out, cap, tr(S::pg_never), host);
+        return out;
+    case Warn::blocked:
+        if (!named)
+            return tr(S::pg_blocked_plain);
+        std::snprintf(out, cap, tr(S::pg_blocked), host);
+        return out;
+    case Warn::none: break;
+    }
+    return nullptr;
+}
+
+// Nothing of the app's may cover the middle of the picture: the picker may be up there.
+inline bool middle_free(bool seated, bool picker) noexcept
+{
+    return !(seated && picker);
+}
+
+// The Controls sheet due at a join comes up once the engine has said where the picker is (its
+// first status; an older PS5Upload that never says: after kSheetWaitUs), and never while the
+// picker may be up: it waits until that is done.
+constexpr unsigned long long kSheetWaitUs = 3000000;
+inline bool sheet_may_open(bool seated, bool picker, unsigned statuses, unsigned long long since_join_us) noexcept
+{
+    return middle_free(seated, picker) && (statuses > 0 || since_join_us >= kSheetWaitUs);
+}
+
+// The big "To press PS" card gives way to its one-line reminder at the bottom while the picker may
+// be up (the card sits in the middle of the picture).
+inline Card ps_card_clear(Card c, bool middle_is_free) noexcept
+{
+    if (c.big && !middle_is_free)
+        c.big = false, c.line = true;
+    return c;
+}
 } // namespace play::pick
