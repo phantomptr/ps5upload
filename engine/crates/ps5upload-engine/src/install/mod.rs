@@ -2534,6 +2534,20 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         "install",
         "{tag}: the installer daemon answered after {deliver_ms} ms on route {route:?} (plain path {via_plain_path}): {reply:?}"
     );
+    // How long the PS5 prepared a streamed package and where that time went (#1098), at info so
+    // a bug report always has it.
+    if let (Ok(ic::InstallReply::Accepted { .. }), Some(sid)) = (&reply, &session_id) {
+        crate::log_at!(
+            Info,
+            "install",
+            "{tag}: {}",
+            serve_log::prepare_line(
+                deliver_started,
+                std::time::Instant::now(),
+                state.serve_log.pace(sid),
+            )
+        );
+    }
     let (accepted, code, hint) = match &reply {
         Ok(ic::InstallReply::Accepted { .. }) => (true, 0u32, None),
         Ok(ic::InstallReply::Busy { job: j }) => (
