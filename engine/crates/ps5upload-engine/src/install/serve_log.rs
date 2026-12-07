@@ -23,6 +23,34 @@ const MAX_SESSIONS: usize = 32;
 /// A read error on this computer is written to the log at most this often per session (the PS5
 /// asks again at once, and a failing disk would fill the log).
 pub const READ_ERROR_LOG_EVERY: Duration = Duration::from_secs(30);
+/// A wait for the PS5 to take a chunk this long or longer is counted as a pause (#1098: the
+/// reporter's PS5 paused ~5.1 s at a time while it prepared, over and over).
+pub const PAUSE: Duration = Duration::from_secs(1);
+
+/// How a session's bytes went out since its first request (#1098): what the PS5 read, how long
+/// this computer took to read it, and how long it waited for the PS5 to take it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pace {
+    pub bytes: u64,
+    pub requests: u64,
+    pub read: Duration,
+    pub wait: Duration,
+    pub pauses: u64,
+    pub longest_wait: Duration,
+}
+
+impl Pace {
+    /// One chunk of `n` bytes went out: reading it took `read`, handing it to the PS5 `waited`.
+    pub fn add(&mut self, n: u64, read: Duration, waited: Duration) {
+        self.bytes += n;
+        self.read += read;
+        self.wait += waited;
+        if waited >= PAUSE {
+            self.pauses += 1;
+        }
+        self.longest_wait = self.longest_wait.max(waited);
+    }
+}
 
 /// How a range response ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +89,9 @@ struct SessionLog {
     refused: u64,
     read_error_logged: Option<Instant>,
     touched: Instant,
+    /// When the first range of the session was asked for.
+    first_at: Option<Instant>,
+    pace: Pace,
 }
 
 impl SessionLog {
@@ -75,6 +106,8 @@ impl SessionLog {
             refused: 0,
             read_error_logged: None,
             touched: now,
+            first_at: None,
+            pace: Pace::default(),
         }
     }
 
@@ -128,6 +161,8 @@ impl ServeLogs {
             l.next_seq += 1;
             l.requests += 1;
             l.in_flight += 1;
+            l.first_at.get_or_insert(now);
+            l.pace.requests += 1;
             l.push(Entry {
                 seq,
                 at: now,
@@ -169,6 +204,18 @@ impl ServeLogs {
             log_it
         })
         .unwrap_or(false)
+    }
+
+    /// A chunk of `n` bytes of a response for `sid` went out (see [`Pace::add`]).
+    pub fn chunk(&self, sid: &str, n: u64, read: Duration, waited: Duration, now: Instant) {
+        self.with(sid, now, false, |l| l.pace.add(n, read, waited));
+    }
+
+    /// When the session's first range was asked for, and how its bytes went out since.
+    pub fn pace(&self, sid: &str) -> Option<(Instant, Pace)> {
+        let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let l = map.get(sid)?;
+        Some((l.first_at?, l.pace))
     }
 
     /// A request for a known session answered `status` without a body: how many the session has
@@ -261,6 +308,41 @@ impl ServeLogs {
             ranges
         )
     }
+}
+
+/// The prepare-phase line (#1098): from handing the URL to the PS5 to its installer accepting
+/// the package. `handed_over` is when the install was asked for, `answered` when the PS5 said
+/// yes, `first` when it asked for its first byte (`None`: it read nothing). Tells a PS5 that
+/// takes its bytes slowly (waiting for the console) from this computer reading them slowly.
+pub fn prepare_line(
+    handed_over: Instant,
+    answered: Instant,
+    first: Option<(Instant, Pace)>,
+) -> String {
+    let ms = |d: Duration| d.as_millis();
+    let total = answered.saturating_duration_since(handed_over);
+    let Some((first_at, p)) = first else {
+        return format!(
+            "prepare: the PS5 accepted the package {} ms after it was handed over, without reading any of it from this computer",
+            ms(total)
+        );
+    };
+    let preparing = answered.saturating_duration_since(first_at);
+    let secs = preparing.as_secs_f64().max(0.001);
+    format!(
+        "prepare: the PS5 asked for its first byte {} ms after the hand-over and accepted the package {} ms after that ({} ms in all); it read {} bytes in {} requests meanwhile ({:.1} MB/s): reading them here took {} ms, waiting for the PS5 to take them {} ms ({} pauses of {} s or more, longest {} ms)",
+        ms(first_at.saturating_duration_since(handed_over)),
+        ms(preparing),
+        ms(total),
+        p.bytes,
+        p.requests,
+        p.bytes as f64 / secs / 1_000_000.0,
+        ms(p.read),
+        ms(p.wait),
+        p.pauses,
+        PAUSE.as_secs(),
+        ms(p.longest_wait),
+    )
 }
 
 /// How long a stream install may move nothing, after the PS5 has read more than the package's
@@ -437,6 +519,61 @@ mod tests {
         // A read error after the window is written again.
         let f = logs.begin("s", 200, 299, at(31_000));
         assert!(logs.finish("s", f, 0, Outcome::ReadError("x".into()), at(31_000)));
+    }
+
+    #[test]
+    fn the_pace_counts_bytes_reading_waiting_and_pauses_from_the_first_request() {
+        let logs = ServeLogs::default();
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(logs.pace("s"), None);
+        // A chunk for a session never asked for is not kept.
+        logs.chunk("s", 9, ms(1), ms(1), t0);
+        assert_eq!(logs.pace("s"), None);
+        let a = logs.begin("s", 0, 99, t0 + ms(500));
+        logs.chunk("s", 60, ms(2), ms(10), t0 + ms(510));
+        logs.chunk("s", 40, ms(1), ms(5_120), t0 + ms(5_700));
+        logs.finish("s", a, 100, Outcome::Done, t0 + ms(5_700));
+        logs.begin("s", 100, 199, t0 + ms(6_000));
+        logs.chunk("s", 100, ms(3), PAUSE, t0 + ms(7_000));
+        let (first, p) = logs.pace("s").unwrap();
+        assert_eq!(first, t0 + ms(500));
+        assert_eq!(
+            p,
+            Pace {
+                bytes: 200,
+                requests: 2,
+                read: ms(6),
+                wait: ms(6_130),
+                pauses: 2,
+                longest_wait: ms(5_120),
+            }
+        );
+    }
+
+    #[test]
+    fn the_prepare_line_says_when_the_ps5_started_and_where_the_time_went() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut p = Pace {
+            requests: 13,
+            ..Pace::default()
+        };
+        p.add(88_000_000, ms(24), ms(682_000));
+        let line = prepare_line(t0, t0 + ms(742_500), Some((t0 + ms(500), p)));
+        assert!(
+            line.starts_with("prepare: the PS5 asked for its first byte 500 ms after the hand-over and accepted the package 742000 ms after that (742500 ms in all); it read 88000000 bytes in 13 requests"),
+            "{line}"
+        );
+        assert!(
+            line.ends_with("reading them here took 24 ms, waiting for the PS5 to take them 682000 ms (1 pauses of 1 s or more, longest 682000 ms)"),
+            "{line}"
+        );
+        let none = prepare_line(t0, t0 + ms(30), None);
+        assert!(
+            none.contains("accepted the package 30 ms after it was handed over, without reading"),
+            "{none}"
+        );
     }
 
     #[test]
