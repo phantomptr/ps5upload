@@ -553,6 +553,37 @@ void test_status_preview_push()
     CompanionDoc none;
     const char *nd = R"({"doc":{"paired":true,"together":{"open":true,"room":{"name":"Couch","ready":null}}}})";
     CHECK(parse_companion_doc(nd, std::strlen(nd), none) && none.room.known && none.room.ready_left_s == -1);
+    CHECK(!none.room.chat_log); // an older PS5Upload: no Chat row on the TV
+
+    // The room's chat on the host's TV (13.1.12): the doc's room.chat_log, merged as it changes
+    CompanionDoc cd;
+    static Companion::ChatLines cl;
+    const char *cdoc = R"({"doc":{"paired":true,"together":{"open":true,"room":{"name":"Couch","chat_log":[)"
+                       R"({"id":1,"sid":2,"from":"Mia","host":false,"t":3,"quick":2},)"
+                       R"({"id":2,"sid":0,"from":"Ann","host":true,"t":4,"text":"hi all"}]}}}})";
+    CHECK(parse_companion_doc(cdoc, std::strlen(cdoc), cd, &cl) && cd.room.chat_log && cl.present && cl.n == 2);
+    CHECK(cl.line[0].quick == 2 && !std::strcmp(cl.line[0].from, "Mia") && !cl.host[0]);
+    CHECK(!std::strcmp(cl.line[1].text, "hi all") && cl.host[1]);
+    chat::Log lg;
+    long long last = -1;
+    bool primed = false;
+    std::uint64_t now = 100000000;
+    CHECK(Companion::merge_chat(cl, lg, &last, &primed, now) && lg.size() == 2 && last == 2);
+    CHECK(lg.unread() == 0); // already there when the TV looked: history, no toasts
+    const chat::Line *recent[3];
+    CHECK(lg.recent(recent, 3, now) == 0 && lg.at(1).mine);
+    CHECK(!Companion::merge_chat(cl, lg, &last, &primed, now + 1000)); // the same doc again: nothing new
+    const char *cdoc2 = R"({"doc":{"paired":true,"together":{"open":true,"room":{"chat_log":[)"
+                        R"({"id":2,"sid":0,"from":"Ann","host":true,"text":"hi all"},)"
+                        R"({"id":3,"sid":2,"from":"Mia","host":false,"text":"gg"}]}}}})";
+    CHECK(parse_companion_doc(cdoc2, std::strlen(cdoc2), cd, &cl) && cl.n == 2);
+    CHECK(Companion::merge_chat(cl, lg, &last, &primed, now + 2000) && lg.size() == 3 && lg.unread() == 1);
+    CHECK(lg.recent(recent, 3, now + 3000) == 1 && !std::strcmp(recent[0]->text, "gg"));
+    // a new room: ids start again
+    const char *cdoc3 = R"({"doc":{"paired":true,"together":{"open":true,"room":{"chat_log":[)"
+                        R"({"id":1,"sid":1,"from":"Lee","quick":1}]}}}})";
+    CHECK(parse_companion_doc(cdoc3, std::strlen(cdoc3), cd, &cl) && cl.n == 1);
+    CHECK(Companion::merge_chat(cl, lg, &last, &primed, now + 4000) && lg.size() == 1 && last == 1);
 }
 
 void test_names()
@@ -689,10 +720,6 @@ void test_voice()
     a.room = "ptt";
     a.silent = 0;
     CHECK(!std::strcmp(voice::why_not(a), "hold") && !voice::may_send(a));
-    // Create kept from the game: it is the talk button; where the guest may use Create it stays
-    // the game's and the mic itself is the toggle (never a game button)
-    CHECK(!voice::talk_held(true, true, false) && voice::talk_held(true, true, true));
-    CHECK(voice::talk_held(true, false, false) && !voice::talk_held(false, false, true));
     a.talk_held = true;
     CHECK(voice::may_send(a));
     a.in_front = false;
@@ -714,6 +741,22 @@ void test_voice()
     CHECK(!voice::may_send(a));
     a.room = "open";
     CHECK(voice::may_send(a));
+    // "Mic on/off" (PS4 and PS5 alike): a mic left on sends speech only, never silence; the talk
+    // key held sends every frame
+    CHECK(!voice::send_frame(a, false) && voice::send_frame(a, true));
+    a.talk_held = true;
+    CHECK(voice::send_frame(a, false));
+    a.talk_held = false;
+    {
+        // a quiet room through the gate: nothing goes; a word does
+        voice::Gate q;
+        std::uint64_t t = 1;
+        int sent = 0;
+        for (int i = 0; i < 100; ++i, t += 20000)
+            sent += voice::send_frame(a, q.feed(30, t)) ? 1 : 0;
+        CHECK(sent == 0);
+        CHECK(voice::send_frame(a, q.feed(200, t)));
+    }
     a.paused = true;
     CHECK(!std::strcmp(voice::why_not(a), "paused"));
 

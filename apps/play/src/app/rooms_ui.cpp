@@ -491,7 +491,11 @@ void App::run_pending() noexcept
         guest_->send_mic("on");
         break;
     case Pending::chat:
-        open_keyboard(Kb::chat, tr(S::kb_title_chat), "", chat::kTextMax, false);
+        // in a game: chat over the picture (TOUCHPAD + △ asked for it)
+        if (streaming_ && screen_ == Screen::playing)
+            chat_open(false);
+        else
+            open_keyboard(Kb::chat, tr(S::kb_title_chat), "", chat::kTextMax, false);
         break;
     case Pending::host_start:
         if (screen_ == Screen::host_start)
@@ -2125,19 +2129,29 @@ void App::draw_welcome(Canvas &c) noexcept
 
 void App::input_help(std::uint32_t p) noexcept
 {
+    // As the app opens: only ✕ "Got it" goes on (read, not skipped past by any button)
+    if (help_landing_)
+    {
+        if (p & pad::kCross)
+        {
+            platform::blip(platform::Blip::choose);
+            landing_done();
+        }
+        return;
+    }
     if (p & (pad::kCircle | pad::kTriangle | pad::kCross))
         back();
 }
 
 void App::draw_help(Canvas &c) noexcept
 {
+    // The controls in a game (TOUCHPAD + one button, with the buttons drawn), then the menus'
     draw_frame(c, tr(S::help_title));
-    const S lines[] = {S::help_move, S::help_tabs, S::help_ps, S::help_leave, S::help_room, S::help_talk};
-    int y = 230;
-    for (const S s : lines)
-        y += c.text_wrap(Font::body, kLeft, y, 1500, tr(s), col::text) + 28;
-    const int g[] = {G_CIRCLE};
-    const S l[] = {S::hint_back};
+    int y = 200;
+    y += draw_controls(c, kLeft, y, 1640) + 20;
+    c.text_wrap(Font::small, kLeft, y, 1640, tr(S::help_move), col::muted, 2);
+    const int g[] = {help_landing_ ? G_CROSS : G_CIRCLE};
+    const S l[] = {help_landing_ ? S::card_got_it : S::hint_back};
     draw_hints(c, g, l, 1);
 }
 } // namespace play

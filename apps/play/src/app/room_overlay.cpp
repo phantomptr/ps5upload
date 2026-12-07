@@ -1,6 +1,6 @@
 // PS5Upload Play - the room while playing (docs/ROOMS.md, the Play Rooms design's 7.3, 7A):
 // chat lines over the picture (the last 3, fading after 6 s), the unread count, who is talking,
-// the mic's state, and the Room menu (hold OPTIONS + TOUCHPAD, then △): your ping and the host's
+// the mic's state, and the Room menu (TOUCHPAD + □, or OPTIONS + TOUCHPAD then △): your ping and the host's
 // PS5 link, quick messages, a typed line, the mic and how you talk, the game's sound while others
 // talk, each person's volume and mute, the rules, and leaving. While the menu is open the
 // controller is the menu's; the game gets "nothing pressed".
@@ -102,17 +102,17 @@ const char *mic_line(const char *why) noexcept
 void App::voice_tick(const GuestView &v) noexcept
 {
     const rooms::RoomState &rs = v.room;
-    // Create is push-to-talk while the guest's PS & Create are kept from the game (always for
-    // people from Rooms): it never reaches the game then (7A.3).
+    // Hold TOUCHPAD + R1 to talk (both consoles). Create talks too while the guest's PS & Create
+    // are kept from the game (always for people from Rooms): it never reaches the game then (7A.3).
     const bool create_talks = platform::kTalkButton && v.block_system;
-    const bool ptt_create = mic_on_ && create_talks;
-    platform::ptt_on_create(ptt_create);
+    platform::ptt_on_create(mic_on_ && create_talks);
     voice::Allow a;
     a.mic_on = mic_on_;
-    // Open mic only with a headset (no echo cancelling on the console), else push-to-talk.
+    // "Mic on/off" (the default): speech only goes, through the gate - never silence. No headset
+    // needed (the console has no echo cancelling; the gate keeps the room quiet between words).
     const platform::MicState ms = fake_.on ? platform::MicState{} : platform::mic_state();
-    a.mode = settings_.talk_open && ms.headset ? voice::Mode::open : voice::Mode::ptt;
-    a.talk_held = voice::talk_held(mic_on_, create_talks, talk_held_);
+    a.mode = settings_.voice_ptt ? voice::Mode::ptt : voice::Mode::open;
+    a.talk_held = mic_on_ && talk_held_;
     a.room = rs.voice;
     a.host_muted = rs.muted_voice;
     a.paused = rs.paused[0] != 0;
@@ -124,6 +124,36 @@ void App::voice_tick(const GuestView &v) noexcept
     if (const char *edge = ptt_.update(a.talk_held && mic_on_))
         guest_->send_mic(edge);
     platform::voice_duck(settings_.duck);
+}
+
+void App::say_over_game(const char *words, std::uint64_t us) noexcept
+{
+    std::snprintf(note_, sizeof note_, "%s", words);
+    note_until_ = net::now_us() + us;
+    ov_note_until_ = note_until_;
+    dirty_ = true;
+}
+
+bool App::mic_switch(bool on, bool say) noexcept
+{
+    const GuestView v = guest_view();
+    if (on == mic_on_)
+        return false;
+    if (on && v.role.viewer() && !v.role.talk)
+    {
+        // watching: no mic unless the host lets this viewer talk
+        say_over_game(tr(S::vw_mic_no), 4000000);
+        platform::blip(platform::Blip::bad);
+        return false;
+    }
+    if (on && !need_notice(static_cast<int>(notice::Need::voice), Pending::mic))
+        return false;
+    mic_on_ = on;
+    guest_->send_mic(on ? "on" : "off");
+    platform::blip(platform::Blip::choose);
+    if (say)
+        say_over_game(tr(on ? (settings_.voice_ptt ? S::mic_on_ptt : S::mic_on_note) : S::mic_off), 2500000);
+    return true;
 }
 
 bool App::ov_sync(const rooms::RoomState &rs, bool keep) noexcept
@@ -391,46 +421,18 @@ void App::input_overlay(std::uint32_t p) noexcept
             }
             if (!need_notice(static_cast<int>(notice::Need::chat), Pending::chat))
                 break;
-            ov_open_ = false;
-            open_keyboard(Kb::chat, tr(S::kb_title_chat), "", chat::kTextMax, false);
+            chat_open(false); // the chat over the game, as TOUCHPAD + △ opens it
         }
         break;
     case r_mic:
         if (cross || left || right)
-        {
-            if (v.role.viewer() && !v.role.talk)
-            {
-                // watching: no mic unless the host lets this viewer talk
-                std::snprintf(note_, sizeof note_, "%s", tr(S::vw_mic_no));
-                note_until_ = net::now_us() + 4000000;
-                ov_note_until_ = note_until_;
-                platform::blip(platform::Blip::bad);
-                break;
-            }
-            if (!mic_on_)
-            {
-                if (!need_notice(static_cast<int>(notice::Need::voice), Pending::mic))
-                    break;
-                mic_on_ = true;
-                guest_->send_mic("on");
-            }
-            else
-            {
-                mic_on_ = false;
-                guest_->send_mic("off");
-            }
-            platform::blip(platform::Blip::choose);
-        }
+            mic_switch(!mic_on_, false);
         break;
     case r_talk:
         if (cross || left || right)
         {
-            settings_.talk_open = !settings_.talk_open;
-            if (settings_.talk_open && !platform::mic_state().headset)
-            {
-                std::snprintf(note_, sizeof note_, "%s", tr(S::mic_headset));
-                note_until_ = net::now_us() + 4000000;
-            }
+            // "Mic on/off" (speech only) or "Push to talk" (hold TOUCHPAD + R1)
+            settings_.voice_ptt = !settings_.voice_ptt;
             save();
             platform::blip(platform::Blip::choose);
         }
@@ -514,7 +516,7 @@ void App::input_overlay(std::uint32_t p) noexcept
 int App::draw_chat_lines(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
 {
     // Bottom-left: the newest lines (at most 3), each fading after 6 s; nothing while hidden.
-    if (!settings_.show_chat || ov_open_)
+    if (!settings_.show_chat || ov_open_ || cp_.open)
         return 0;
     const chat::Line *lines[3];
     const chat::Log &log_ = fake_.on ? fake_.chat : ov_chat_;
@@ -587,7 +589,7 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
             used = 100;
         }
         char line[160] = {};
-        if (v.chat_unread && !ov_open_)
+        if (v.chat_unread && !ov_open_ && !cp_.open)
             std::snprintf(line, sizeof line, tr(S::chat_new), v.chat_unread);
         if (seat_toast_until_ && net::now_us() < seat_toast_until_)
         {
@@ -599,8 +601,8 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
             const platform::MicState ms = fake_.on ? platform::MicState{} : platform::mic_state();
             voice::Allow a;
             a.mic_on = true;
-            a.mode = settings_.talk_open && ms.headset ? voice::Mode::open : voice::Mode::ptt;
-            a.talk_held = voice::talk_held(true, platform::kTalkButton && v.block_system, ptt_.held());
+            a.mode = settings_.voice_ptt ? voice::Mode::ptt : voice::Mode::open;
+            a.talk_held = ptt_.held();
             a.room = rs.voice;
             a.host_muted = rs.muted_voice;
             a.paused = rs.paused[0] != 0;
@@ -747,8 +749,7 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
         else if (r == r_mic)
             title = tr(S::ov_mic), value = tr(mic_on_ ? S::on : S::off);
         else if (r == r_talk)
-            title = tr(S::ov_how_talk),
-            value = tr(settings_.talk_open ? S::talk_open : platform::kTalkButton && v.block_system ? S::talk_ptt : S::talk_latched);
+            title = tr(S::ov_how_talk), value = tr(settings_.voice_ptt ? S::talk_ptt : S::talk_open);
         else if (r == r_duck)
             title = tr(S::ov_duck), value = tr(settings_.duck == 0 ? S::duck_off : settings_.duck == 1 ? S::duck_little : S::duck_more);
         else if (r == r_show_chat)
@@ -766,7 +767,7 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
             }
         }
         else if (r == r_people + np)
-            title = tr(S::ov_pad_help);
+            title = tr(S::help_title);
         else if (r == r_people + np + 1)
             title = tr(S::ov_rules);
         else

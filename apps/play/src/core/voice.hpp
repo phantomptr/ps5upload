@@ -64,14 +64,15 @@ class Gate
 // silent state (0 = a live mic), and the app in front.
 enum class Mode : std::uint8_t
 {
-    ptt,  // hold Create (or the overlay's Talk)
-    open, // open mic (only where the room allows it and with a headset)
+    ptt,  // "Push to talk": hold TOUCHPAD + R1 (or Create where it is kept from the game)
+    open, // "Mic on/off": with the mic on, speech goes out (the gate: never silence); only where
+          // the room allows open mic, else the talk key is still needed
 };
 struct Allow
 {
     bool mic_on = false;
-    Mode mode = Mode::ptt;
-    bool talk_held = false;   // Create held (push-to-talk)
+    Mode mode = Mode::open;
+    bool talk_held = false;   // the talk key held (TOUCHPAD + R1, or Create)
     const char *room = "";    // "off" / "ptt" / "open" ("" = no voice there)
     bool host_muted = false;
     int silent = 1;           // sceAudioInGetSilentState (0 = live), <0 not open
@@ -81,12 +82,11 @@ struct Allow
     int frame_ms = 20;        // 20 or 40
 };
 bool may_send(const Allow &a) noexcept;
-// Push-to-talk held: Create while it is kept from the game for this guest (then it is the talk
-// button); where the host lets guests use Create it stays the game's, and the Room menu's mic
-// itself is the talk toggle (on = talking). The design's 7A.3.
-inline bool talk_held(bool mic_on, bool create_blocked, bool create_down) noexcept
+// One 20 ms frame (may_send() true): while the talk key is held every frame goes (push to talk);
+// otherwise only speech (`loud`: the Gate open). A mic left on never sends silence or noise.
+inline bool send_frame(const Allow &a, bool loud) noexcept
 {
-    return mic_on && (create_blocked ? create_down : true);
+    return a.talk_held || loud;
 }
 // Why not (for the overlay): "off", "room_off", "muted", "no_mic", "mic_muted", "behind",
 // "paused", "hold" (push-to-talk not held), "" = sending.

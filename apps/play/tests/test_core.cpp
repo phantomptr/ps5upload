@@ -406,11 +406,134 @@ void test_chords()
     // leave: all four for 1 s, no PS on the way
     const std::uint32_t all = Chords::kLeave;
     o = c.update(all, 2000000);
-    CHECK(o.leave_progress == 0 && o.buttons == (all & ~base));
+    CHECK(o.leave_progress == 0 && o.buttons == 0); // L1 and R1 are the chord's too
     o = c.update(all, 3100000);
     CHECK(o.leave && !o.ps_sent && !(o.buttons & proto::pad::kPs));
     o = c.update(all, 3200000);
     CHECK(!o.leave);
+}
+
+// Every shortcut is TOUCHPAD + one button; TOUCHPAD alone reaches the game 100 ms late.
+void test_touchpad_chords()
+{
+    namespace pb = proto::pad;
+    const std::uint64_t w = Chords::kWindowUs;
+    {
+        // TOUCHPAD alone: kept back for the wait, then the game's while held
+        Chords c;
+        auto o = c.update(pb::kTouchpad, 1000);
+        CHECK(o.buttons == 0 && c.waiting());
+        o = c.update(pb::kTouchpad, 1000 + w / 2);
+        CHECK(o.buttons == 0);
+        o = c.update(pb::kTouchpad, 1000 + w);
+        CHECK(o.buttons == pb::kTouchpad && !c.waiting());
+        // L1 after the wait is the game's (no shortcut)
+        o = c.update(pb::kTouchpad | pb::kL1, 2000 + w);
+        CHECK(o.buttons == (pb::kTouchpad | pb::kL1));
+        o = c.update(0, 3000 + w);
+        CHECK(!o.mic_toggle && o.buttons == 0);
+    }
+    {
+        // a short tap reaches the game late, as a short press
+        Chords c;
+        auto o = c.update(pb::kTouchpad, 1000);
+        CHECK(o.buttons == 0);
+        o = c.update(0, 30000);
+        CHECK(o.buttons == pb::kTouchpad);
+        o = c.update(0, 30000 + Chords::kTapUs / 2);
+        CHECK(o.buttons == pb::kTouchpad);
+        o = c.update(0, 30000 + Chords::kTapUs);
+        CHECK(o.buttons == 0);
+    }
+    {
+        // TOUCHPAD + △: chat, once; neither button reaches the game, not even after
+        Chords c;
+        auto o = c.update(pb::kTouchpad | pb::kCross, 1000);
+        CHECK(o.buttons == pb::kCross);
+        o = c.update(pb::kTouchpad | pb::kTriangle | pb::kCross, 1000 + w / 2);
+        CHECK(o.chat && o.buttons == pb::kCross && !o.room_menu);
+        o = c.update(pb::kTouchpad | pb::kTriangle, 1000 + 3 * w);
+        CHECK(!o.chat && o.buttons == 0);
+        o = c.update(pb::kTriangle, 1000 + 4 * w); // TOUCHPAD up first: △ still kept back
+        CHECK(o.buttons == 0);
+        o = c.update(0, 1000 + 5 * w);
+        CHECK(o.buttons == 0);
+        o = c.update(pb::kTriangle, 1000 + 6 * w); // a plain △ is the game's again
+        CHECK(o.buttons == pb::kTriangle && !o.chat);
+    }
+    {
+        // △ a moment before TOUCHPAD counts too (pressed together)
+        Chords c;
+        auto o = c.update(pb::kTriangle, 1000);
+        o = c.update(pb::kTriangle | pb::kTouchpad, 1000 + w / 2);
+        CHECK(o.chat && o.buttons == 0);
+        // but a △ held long before is the game's, and TOUCHPAD waits as usual
+        Chords d;
+        o = d.update(pb::kTriangle, 1000);
+        o = d.update(pb::kTriangle | pb::kTouchpad, 1000 + 3 * w);
+        CHECK(!o.chat && o.buttons == pb::kTriangle);
+    }
+    {
+        // TOUCHPAD + □: the Room menu
+        Chords c;
+        c.update(pb::kTouchpad, 1000);
+        auto o = c.update(pb::kTouchpad | pb::kSquare, 1000 + w / 4);
+        CHECK(o.room_menu && o.buttons == 0 && !o.chat);
+    }
+    {
+        // TOUCHPAD + L1: the mic switch, when L1 is let go
+        Chords c;
+        c.update(pb::kTouchpad, 1000);
+        auto o = c.update(pb::kTouchpad | pb::kL1, 1000 + w / 2);
+        CHECK(!o.mic_toggle && o.buttons == 0);
+        o = c.update(pb::kTouchpad, 1000 + w);
+        CHECK(o.mic_toggle && o.buttons == 0);
+        o = c.update(0, 1000 + 2 * w);
+        CHECK(!o.mic_toggle && o.buttons == 0);
+    }
+    {
+        // hold TOUCHPAD + R1: talking while R1 is held; R1 never reaches the game
+        Chords c;
+        c.update(pb::kTouchpad, 1000);
+        auto o = c.update(pb::kTouchpad | pb::kR1, 1000 + w / 2);
+        CHECK(o.talk && o.buttons == 0);
+        o = c.update(pb::kR1, 1000 + 10 * w); // TOUCHPAD up: still talking
+        CHECK(o.talk && o.buttons == 0);
+        o = c.update(0, 1000 + 11 * w);
+        CHECK(!o.talk);
+    }
+    {
+        // on the way to the leave chord (TOUCHPAD, L1, R1, OPTIONS): no mic switch, no talking
+        Chords c;
+        c.update(pb::kTouchpad, 1000);
+        c.update(pb::kTouchpad | pb::kL1, 2000);
+        c.update(pb::kTouchpad | pb::kL1 | pb::kR1, 3000);
+        auto o = c.update(Chords::kLeave, 4000);
+        CHECK(!o.talk && o.buttons == 0);
+        o = c.update(Chords::kLeave, 4000 + Chords::kHoldUs);
+        CHECK(o.leave && !o.ps_sent);
+        o = c.update(0, 5000 + Chords::kHoldUs);
+        CHECK(!o.mic_toggle && !o.talk);
+    }
+    {
+        // TOUCHPAD going to the game, then OPTIONS: the PS chord (as always)
+        Chords c;
+        c.update(pb::kTouchpad, 1000);
+        auto o = c.update(pb::kTouchpad, 1000 + 2 * w);
+        CHECK(o.buttons == pb::kTouchpad);
+        o = c.update(Chords::kBase, 1000 + 3 * w);
+        CHECK(o.buttons == 0);
+        o = c.update(Chords::kBase, 1000 + 3 * w + Chords::kHoldUs);
+        CHECK(o.ps_sent && o.buttons == pb::kPs);
+    }
+    {
+        // a menu closed with ✕: the ✕ still held is never the game's
+        Swallow s;
+        CHECK(s.update(pb::kCross, true) == 0);
+        CHECK(s.update(pb::kCross | pb::kR2, false) == pb::kR2);
+        CHECK(s.update(0, false) == 0);
+        CHECK(s.update(pb::kCross, false) == pb::kCross);
+    }
 }
 
 void test_settings()
@@ -428,6 +551,16 @@ void test_settings()
     Settings t;
     t.parse(text, std::strlen(text));
     CHECK(!t.music && t.music_volume == 40);
+    CHECK(!t.voice_ptt); // voice: "Mic on/off" (speech only) unless push to talk was chosen
+    {
+        Settings v;
+        v.voice_ptt = true;
+        char vt[2048];
+        v.write(vt, sizeof vt);
+        Settings w;
+        w.parse(vt, std::strlen(vt));
+        CHECK(w.voice_ptt);
+    }
     const Host *list[8];
     CHECK(t.recent(list, 8) == 2);
     CHECK(!std::strcmp(list[0]->addr, "10.0.0.9") && list[0]->port == 9000 && !std::strcmp(list[0]->name, "Laptop"));
@@ -907,6 +1040,7 @@ int main()
     test_keyframes();
     test_jitter();
     test_chords();
+    test_touchpad_chords();
     test_settings();
     test_i18n();
     test_hdr();
