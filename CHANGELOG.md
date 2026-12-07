@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.13
 
 - **PS5Upload Play closes without an error.** Closing PS5Upload Play PS4 from the PS4's menu showed CE-34878-0 every time; the PS5 and PS4 apps now end cleanly when the console closes them, and **Close PS5Upload Play** no longer leaves a frozen screen if the console is slow to close it. Not tested on a PS5 yet.
 - **Host a room from the TV and talk.** In PS5Upload Play, **My room** now has **My mic**, **How I talk** and each person's volume and mute, so the host hears the room and talks to it from the TV. TOUCHPAD + L1 turns the mic on or off and holding TOUCHPAD + R1 talks, as in a game. It works while PS5Upload Play is open: a game started on that PS5 closes the app. If the host's mic is on in PS5Upload on the computer too, the one turned on last is heard. Not tested on a PS5 yet.
