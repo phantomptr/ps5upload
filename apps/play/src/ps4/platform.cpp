@@ -20,6 +20,7 @@
 #include "sys4.hpp"
 
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
@@ -298,6 +299,18 @@ namespace
         sceKernelUsleep(16000);
     }
 }
+// The PS4 closing the app (PS button > Close Application) runs the exit handlers: say so in the log,
+// then end without running destructors, which other threads may still be using.
+void closed_by_system() noexcept
+{
+    log("app: closed by the system");
+    _exit(0);
+}
+void on_term(int) noexcept
+{
+    log("app: SIGTERM");
+    _exit(0);
+}
 } // namespace
 
 int main()
@@ -351,7 +364,12 @@ int main()
     std::uint8_t *music = load_asset("/app0/assets/music.pcm", &music_len);
     ps4::sound::init(music, music_len);
     net::init();
-    static App app(PLAY_VERSION, bg, logo);
+    // Never destroyed: closing the app from the PS4's menu runs the exit handlers while the video,
+    // sound, network and room threads still run, and a `static App`'s destructor then tore their
+    // state down under them (CE-34878-0 on every close). The app ends at once instead.
+    App &app = *new App(PLAY_VERSION, bg, logo);
+    std::atexit(closed_by_system);
+    signal(SIGTERM, on_term);
     app.load_settings();
     app.frame(net::now_us(), ui_px, layer);
     log("splash: hide %#x", sceSystemServiceHideSplashScreen());
