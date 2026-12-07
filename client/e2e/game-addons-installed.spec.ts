@@ -37,7 +37,7 @@ const usb = (label: string) => ({
   platform: "ps5",
 });
 
-async function fakeEngine(page: Page, artifacts: unknown[]) {
+async function fakeEngine(page: Page, artifacts: unknown[], dlcMissing: unknown[] = []) {
   await seedConsole(page);
   await routeEngine(page, (path, req) => {
     if (path === "/api/ps5/status")
@@ -64,8 +64,10 @@ async function fakeEngine(page: Page, artifacts: unknown[]) {
         platform: "PS5",
         cover: null,
         copies: [copy("SEASONPASS000001", "Season Pass"), copy("SKINPACK00000003", "Skin Pack")],
-        consoles: [{ host: "192.168.1.100", read_at: Math.floor(Date.now() / 1000), installed: true, version: "01.000", dlc_missing: [] }],
+        consoles: [{ host: "192.168.1.100", read_at: Math.floor(Date.now() / 1000), installed: true, version: "01.000", dlc_missing: dlcMissing }],
       };
+    if (path === "/api/ps5/appinfo")
+      return { ok: true, title_id: ID, rows: [{ key: "CONTENT_ID", val: cid("ASTRO00000000000") }, { key: "CONTENT_VERSION", val: "01.000.000" }] };
     if (path === "/api/ps5/readiness") return { ready: true, detail: "" };
     return undefined;
   });
@@ -100,4 +102,32 @@ test("the Add-ons tab says so when the PS5 has no add-ons for the game", async (
     timeout: 30_000,
   });
   await expect(page.getByTestId("game-missing-addon")).toHaveCount(2);
+});
+
+test("Overview marks a package copy the PS5 already has, and keeps Install on the one it lacks", async ({ page }) => {
+  const skin = copy("SKINPACK00000003", "Skin Pack");
+  await fakeEngine(page, [dlc("SEASONPASS000001", "Season Pass")], [
+    { path: skin.absolute_path, name: skin.name, version: "01.000", content_id: cid("SKINPACK00000003"), title: "Skin Pack", size_bytes: skin.size_bytes, category: "ac" },
+  ]);
+  await page.goto(`/games/${ID}`, { waitUntil: "domcontentloaded" });
+  const rows = page.getByTestId("game-copy");
+  await expect(rows).toHaveCount(2, { timeout: 30_000 });
+  const season = rows.filter({ hasText: "Season Pass" });
+  await expect(season).toContainText("Installed");
+  await expect(season.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
+  const skinRow = rows.filter({ hasText: "Skin Pack" });
+  await expect(skinRow).not.toContainText("Installed");
+  await expect(skinRow.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+});
+
+test("Install from USB marks the packages the PS5 already has", async ({ page }) => {
+  await fakeEngine(page, [dlc("SEASONPASS000001", "Season Pass")]);
+  await page.goto("/send", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "On the PS5 or USB" }).click({ timeout: 30_000 });
+  const season = page.locator("li").filter({ hasText: `${cid("SEASONPASS000001")}.pkg` });
+  const skin = page.locator("li").filter({ hasText: `${cid("SKINPACK00000003")}.pkg` });
+  await expect(season).toContainText("Installed", { timeout: 30_000 });
+  await expect(season.getByRole("button", { name: "Reinstall" })).toBeVisible();
+  await expect(skin.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+  await expect(skin).not.toContainText("Installed");
 });

@@ -19,6 +19,8 @@ import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { useConnectionStore } from "../../state/connection";
 import { refreshCopyChecks, startCopyChecks } from "../../state/copyChecks";
 import { useEffect, useState } from "react";
+import { hostOf } from "../../lib/addr";
+import { titleFromConsoleEntry } from "../../lib/pkgInstallState";
 
 /** Every copy of the game on this computer's drives and saved servers. */
 export function DrivesCard({
@@ -42,6 +44,13 @@ export function DrivesCard({
   const canTrash =
     settings?.trash_available !== false || !!settings?.allow_permanent_delete;
   const copies = view?.copies ?? [];
+  // What the connected console has of this game, for each package copy's Installed / Older line.
+  const onConsole = connectedHost
+    ? titleFromConsoleEntry(
+        view?.consoles.find((c) => c.host === hostOf(connectedHost)),
+        copies.filter((l) => l.pkg?.kind === "dlc").map((l) => ({ content_id: l.pkg?.content_id })),
+      )
+    : null;
   // A package row's button depends on whether Kraken Mount runs there: read it once.
   useSmpState(connectedHost && copies.some((l) => l.type === "pkg") ? connectedHost : "");
   const trash = (paths: string[]) =>
@@ -199,6 +208,7 @@ export function DrivesCard({
                 key={`${l.root}|${l.path}`}
                 loc={l}
                 host={connectedHost}
+                onConsole={onConsole}
                 game={{
                   title: view?.title ?? "",
                   titleId: view?.title_id ?? "",

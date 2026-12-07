@@ -26,6 +26,7 @@ import { destinationVolumeFor } from "../../state/upload";
 import { hostOf } from "../../lib/addr";
 import { gamePath } from "../../lib/gamePage";
 import { installOffers } from "./collectionInstall";
+import { pkgInstallState, type TitleOnConsole } from "../../lib/pkgInstallState";
 import { ActivityLine } from "./ActivityLine";
 import { isConvertible } from "../../lib/collectionConvert";
 import { startCopyChecks, useCopyCheck } from "../../state/copyChecks";
@@ -48,12 +49,16 @@ function categoryOf(kind: string | undefined): string {
 export function CopyRow({
   loc,
   host,
+  onConsole,
   game,
   onTrash,
   onSend,
 }: {
   loc: CollectionLocation;
   host: string;
+  /** What the connected console has of this game (null when it was not read): marks a package
+   *  copy Installed / Older than installed, and its Install becomes Reinstall in the menu. */
+  onConsole?: TitleOnConsole | null;
   /** The game this copy belongs to, for the install queue's label and link. */
   game: { title: string; titleId: string };
   onTrash?: (paths: string[]) => void;
@@ -91,6 +96,12 @@ export function CopyRow({
   const canReveal = isTauriEnv() && engineIsOnThisDevice() && !onServer;
   const usable = loc.type === "pkg" && p?.complete !== false && !p?.error;
   const path = loc.absolute_path || loc.path;
+  const state =
+    loc.type === "pkg" && usable
+      ? pkgInstallState({ kind: p?.kind ?? "", version: p?.version, contentId: p?.content_id }, onConsole)
+      : "unknown";
+  // On the console already (or an older update than its own): installing it again is a menu item.
+  const already = state === "installed" || state === "older";
 
   const install = () => {
     installOffers(hostOf(host), [
@@ -141,7 +152,9 @@ export function CopyRow({
     return d ? (d.subpath ? `${d.volume}/${d.subpath}` : d.volume) : null;
   })();
   const sendLabel = tr("collection.send_go", undefined, "Send to PS5");
-  const installLabel = tr("game_install", undefined, "Install");
+  const installLabel = already
+    ? tr("pkglib.reinstall", undefined, "Reinstall")
+    : tr("game_install", undefined, "Install");
   // The one thing most people want from this copy: send a folder or image, install a package
   // (or, while Kraken Mount runs, send the package to the folder it mounts it from).
   const primary =
@@ -165,11 +178,11 @@ export function CopyRow({
                   )
               : undefined,
         }
-      : actions.primary === "install"
+      : actions.primary === "install" && !already
         ? { icon: <Download size={12} />, label: installLabel, run: install, title: undefined }
         : null;
   const more: OverflowMenuItem[] = [
-    ...(actions.menuInstall
+    ...(actions.menuInstall || (actions.primary === "install" && already)
       ? [{ icon: <Download size={12} />, label: installLabel, onSelect: install }]
       : []),
     ...(actions.menuSendFile
@@ -283,6 +296,16 @@ export function CopyRow({
           </span>
         )}
         {p?.region && <span className="text-[var(--color-muted)]">{p.region}</span>}
+        {state === "installed" && (
+          <Badge tone="good" size="sm">
+            {tr("game_hub_installed", undefined, "Installed")}
+          </Badge>
+        )}
+        {state === "older" && (
+          <Badge tone="neutral" size="sm">
+            {tr("game_pkgs_older", undefined, "Older than installed")}
+          </Badge>
+        )}
         {p?.complete === false && (
           <Badge tone="warn" size="sm">
             {tr("collection.incomplete", undefined, "Incomplete")}
