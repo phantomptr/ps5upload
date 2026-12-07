@@ -83,10 +83,20 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
 int cq_cancel(uint32_t id, char job[CQ_JOB_MAX]);
 
 /* 1 when running item `it` is an install Sony's installer has taken (#1017): the console installs
- * it (step 1, or CQ_STEP_STREAM from a share) with a job of its own, and there is no way to stop a
- * console's install task, so Stop is refused ("install_unstoppable") and the page hides it. While
- * its package is still copied in (step 0), or between steps (no job yet), it can be stopped. */
+ * it (step 1, or CQ_STEP_STREAM from a share) with a job of its own, so a plain Stop is refused
+ * ("install_unstoppable"). While its package is still copied in (step 0), or between steps (no job
+ * yet), it can be stopped. A taken install is stopped only by a cancel on the console
+ * (install_cancel.h), when this helper can make one (cq_console_stop) and the user confirmed it. */
 int cq_unstoppable(const cq_item_t *it);
+
+/* Whether a taken install can be cancelled on the console (install_cancel_available); the queue's
+ * JSON says it ("console_stop") so the page offers Stop for one. Off until set. */
+void cq_set_console_stop(int on);
+int cq_console_stop(void);
+
+/* After the console cancelled taken install `id` (install_cancel.h): it is marked stopping, and
+ * ends as cancelled when its job does. 1 marked, 0 not a taken install. */
+int cq_cancel_taken(uint32_t id);
 
 /* Put pending item `id` first. 1 moved, 0 not pending. */
 int cq_top(uint32_t id);

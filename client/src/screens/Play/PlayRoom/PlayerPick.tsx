@@ -11,7 +11,15 @@ type Tr = ReturnType<typeof useTr>;
 
 /** One plain line about a player's controller (engine `pick`); null when there is nothing to say
  *  (an older engine, the host's own controller). */
-export function pickLine(tr: Tr, g: Pick<JoinGuest, "pick" | "pickedUser" | "playsAs" | "queuePos" | "leftover">, name: string): string | null {
+export function pickLine(
+  tr: Tr,
+  g: Pick<JoinGuest, "pick" | "pickedUser" | "playsAs" | "queuePos" | "leftover" | "autoGiven">,
+  name: string,
+): string | null {
+  // The engine gave them a free PS5 user by itself: no picker on their side.
+  const given = g.autoGiven ? (g.playsAs ?? g.pickedUser?.name ?? null) : null;
+  if (given && (g.pick === "user" || g.pick === "playing" || !g.pick))
+    return tr("room_auto_given", { name, user: given }, `${name} plays as ${given} (given automatically).`);
   switch (g.pick) {
     case "picking":
       return tr("room_pick_choosing", { name }, `${name} is choosing who they are on the PS5…`);
@@ -104,7 +112,7 @@ export function PlayerPick({
           {line}
         </p>
       )}
-      {!guest.pick && guest.playsAs && !oldWait && (
+      {!guest.pick && guest.playsAs && !oldWait && !guest.autoGiven && (
         <p className="truncate text-xs text-[var(--color-muted)]" data-testid="pt-player-plays-as">
           {tr("room_assign_plays_as", { name, user: guest.playsAs }, `${name} plays as ${guest.playsAs}.`)}
         </p>

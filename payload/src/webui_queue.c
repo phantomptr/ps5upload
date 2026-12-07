@@ -1,5 +1,6 @@
 /* See include/webui_queue.h. The state is console_queue.c's; this file starts and watches jobs.
- * No Sony API is called here: the routes it goes through do their own locking. */
+ * No Sony API is called here: the routes it goes through do their own locking, and a cancel on the
+ * console (#1017) goes through webui_pkg_console_cancel (install_cancel_ps5.c). */
 #include "webui_queue.h"
 
 #include <pthread.h>
@@ -477,6 +478,10 @@ static int id_of(const char *b, size_t n, uint32_t *id) {
     return 0;
 }
 
+/* Whether Stop can cancel a taken install on the console: looked up once (dlopen + dlsym, no
+ * Sony call), the first time the page reads the queue. */
+static void probe_console_stop(void) { cq_set_console_stop(install_cancel_available(NULL, 0)); }
+
 void webui_queue_get(const char *b, size_t n, uint8_t *out, int fd) {
     char *json = malloc(FILE_MAX);
     int k;
@@ -484,6 +489,7 @@ void webui_queue_get(const char *b, size_t n, uint8_t *out, int fd) {
     (void)n;
     (void)out;
     webui_queue_start();
+    probe_console_stop();
     if (!json) {
         send_err(fd, 500, "out_of_memory");
         return;
@@ -537,15 +543,41 @@ done:
     free(key);
 }
 
+/* Stop for an install Sony has taken, confirmed on the page (`"console":true`, #1017): the console
+ * cancels its download task and deletes what it installed so far; the item ends as cancelled with
+ * its job. Refused, with nothing changed, when this console cannot (console_stop off) or Sony
+ * refused a step (the cause and Sony's code are in the answer and the helper's log). */
+static void cancel_on_console(uint32_t id, int fd) {
+    ic_result_t r;
+    char buf[160];
+    if (!cq_console_stop()) {
+        send_err(fd, 409, "install_unstoppable");
+        return;
+    }
+    if (webui_pkg_console_cancel(NULL, NULL, &r) != 0) {
+        fprintf(stderr, "queue: item %lu: the console did not cancel its install (%s, 0x%08X)\n", (unsigned long)id,
+                r.cause, (unsigned)r.rc);
+        snprintf(buf, sizeof buf, "{\"error\":\"console_cancel_failed\",\"cause\":\"%s\",\"rc\":\"0x%08X\"}", r.cause,
+                 (unsigned)r.rc);
+        webui_send_json(fd, 409, buf);
+        return;
+    }
+    fprintf(stderr, "queue: item %lu: cancelled on the console (task %d)\n", (unsigned long)id, (int)r.task);
+    (void)cq_cancel_taken(id);
+    webui_send_json(fd, 200, "{\"console_cancelled\":true}");
+    save();
+}
+
 void webui_queue_cancel(const char *b, size_t n, uint8_t *out, int fd) {
     cq_item_t *was;
     uint32_t id;
-    int rc, staged;
+    int rc, staged, console = 0;
     (void)out;
     if (id_of(b, n, &id) != 0) {
         send_err(fd, 400, "bad_id");
         return;
     }
+    (void)webui_json_bool(b, n, "console", &console);
     /* An install from a share that waits for the console (another install runs) has its package
      * staged already: removed with it. It was left behind: a whole package on the internal
      * drive until the helper's next start found it a day old. */
@@ -556,6 +588,7 @@ void webui_queue_cancel(const char *b, size_t n, uint8_t *out, int fd) {
     if (rc == 1 && staged) drop_stage(was);
     free(was);
     if (rc == 0) send_err(fd, 404, "unknown_item");
+    else if (rc == -2 && console) cancel_on_console(id, fd);
     else if (rc == -2) send_err(fd, 409, "install_unstoppable");
     else if (rc < 0) send_err(fd, 409, "ended");
     else {
@@ -602,4 +635,7 @@ void webui_queue_pause(const char *b, size_t n, uint8_t *out, int fd) {
     save();
 }
 
-int webui_queue_json(char *out, size_t cap) { return cq_json(out, cap, (int64_t)time(NULL)); }
+int webui_queue_json(char *out, size_t cap) {
+    probe_console_stop();
+    return cq_json(out, cap, (int64_t)time(NULL));
+}

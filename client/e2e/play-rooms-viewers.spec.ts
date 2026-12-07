@@ -90,14 +90,8 @@ test("the Rooms list: both counts, Ask to watch, a full room still watchable, an
   await expect(watch).toBeFocused();
   await page.keyboard.press("Enter");
   await page.getByTestId("room-notice-accept").click();
-  const ways = page.getByTestId("rooms-ways");
-  await expect(ways).toBeVisible();
-  const browser = ways.getByTestId("rooms-join-browser");
-  await expect(browser).toHaveText("Watch in this browser");
-  await expect(browser).toHaveAttribute("href", /watch=2/);
-  // Watching has no controller to hand to a PS5.
-  await expect(ways.getByTestId("rooms-join-ps5")).toHaveCount(0);
-  await expect(ways.getByTestId("rooms-join-app")).toHaveAttribute("href", /watch%3D2|watch=2/);
+  // The join page with watching picked; it asks how (join/JoinChooser).
+  await expect(page).toHaveURL(/\/join\/#.*watch=2/);
 });
 
 /** A standard-mapping controller the test presses: window.__pad.buttons[i] = 1. */

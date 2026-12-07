@@ -435,6 +435,9 @@
 #define MGMT_FRAME_LIBRARY_ACK 395u
 #define MGMT_FRAME_INSTALLER_ENSURE 396u
 #define MGMT_FRAME_INSTALLER_ENSURE_ACK 397u
+/* cancel on the console an install its installer has taken, #1017 (install_cancel_ps5.c) */
+#define MGMT_FRAME_INSTALL_CANCEL 398u
+#define MGMT_FRAME_INSTALL_CANCEL_ACK 399u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -9521,6 +9524,39 @@ static int sync_installer(const char *hex, const char *body, size_t n, char *out
     (void)body;
     (void)n;
     return webui_pkg_installer_ensure_json(out, cap);
+}
+
+/* install.cancel (#1017, install_cancel.h). {"op":"probe"}: {"ok":true,"available":bool,"why"}, a
+ * lookup only (dlopen + dlsym, no Sony call). {"op":"cancel","content_id","kind"}: the console's
+ * download task for that package is stopped and unregistered (the PS5 deletes what it installed so
+ * far): {"ok":true,"task"} or {"ok":false,"error":<cause>,"rc"}. NOT TESTED ON A PS5 YET. */
+static int sync_install_cancel(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    char op[16] = "", cid[48] = "", kind[16] = "", why[160];
+    ic_result_t r;
+    int k;
+    (void)hex;
+    (void)webui_json_str(body, n, "op", op, sizeof op);
+    if (!op[0] || !strcmp(op, "probe")) {
+        int ok = install_cancel_available(why, sizeof why);
+        k = snprintf(out, cap, "{\"ok\":true,\"available\":%s,\"why\":\"", ok ? "true" : "false");
+        if (k < 0 || (size_t)k >= cap) return -1;
+        k += (int)webui_json_escape(out + k, cap - (size_t)k, why, strlen(why));
+        if ((size_t)k + 3 > cap) return -1;
+        memcpy(out + k, "\"}", 3);
+        return k + 2;
+    }
+    if (strcmp(op, "cancel") != 0 || webui_json_str(body, n, "content_id", cid, sizeof cid) != 1 ||
+        webui_json_str(body, n, "kind", kind, sizeof kind) != 1) {
+        k = snprintf(out, cap, "{\"ok\":false,\"error\":\"bad_request\"}");
+        return k < 0 || (size_t)k >= cap ? -1 : k;
+    }
+    (void)webui_pkg_console_cancel(cid, kind, &r);
+    return ic_result_json(&r, out, cap);
+}
+
+static int handle_install_cancel(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_INSTALL_CANCEL_ACK, 512, sync_install_cancel, body, body_len);
 }
 
 static int handle_lease(runtime_state_t *state, const char *body, uint64_t body_len) {

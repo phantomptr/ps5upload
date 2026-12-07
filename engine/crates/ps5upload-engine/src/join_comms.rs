@@ -218,6 +218,30 @@ struct Person {
     /// A viewer (join.rs): listens and chats; talks only when the host allows it (`talk`).
     viewer: bool,
     talk: bool,
+    /// The host only: the one socket whose voice goes (the last to turn the mic on: the host page
+    /// or the TV app), and which kind it is. None: any of the host's sockets (the mic was turned on
+    /// through `POST /api/join/voice`, or is off).
+    mic_gen: Option<u64>,
+    mic_from: Option<Device>,
+}
+
+/// Which of the host's devices a socket is: the host page (`/api/ps5/rp/ws`) or PS5Upload Play on
+/// the TV (`/api/play/app`, play_app.rs). Guests are `Guest`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Device {
+    Guest,
+    Page,
+    Tv,
+}
+
+impl Device {
+    fn word(self) -> &'static str {
+        match self {
+            Device::Guest => "guest",
+            Device::Page => "page",
+            Device::Tv => "tv",
+        }
+    }
 }
 
 impl Person {
@@ -251,6 +275,8 @@ impl Person {
             links: Vec::new(),
             viewer: false,
             talk: false,
+            mic_gen: None,
+            mic_from: None,
         }
     }
 
@@ -345,11 +371,20 @@ impl Room {
     fn unlink(&mut self, pid: u64, gen: u64) {
         let gone = self.people.get_mut(&pid).and_then(|p| {
             p.links.retain(|(g, _)| *g != gen);
+            if p.mic_gen == Some(gen) {
+                // The host's device that had the mic left: the mic is off until one turns it on.
+                p.mic_on = false;
+                p.ptt_down = false;
+                p.mic_gen = None;
+                p.mic_from = None;
+            }
             if p.here() {
                 return None;
             }
             p.mic_on = false;
             p.ptt_down = false;
+            p.mic_gen = None;
+            p.mic_from = None;
             p.last_frame = None;
             p.last_try = None;
             p.slots = [None; join_voice::MAX_SPEAKERS];
@@ -419,7 +454,7 @@ impl Room {
 
     fn voice_json(&self, p: &Person, now: Instant) -> serde_json::Value {
         let level = p.adapt.level();
-        serde_json::json!({"voice": {
+        let mut v = serde_json::json!({"voice": {
             "mode": self.modes.voice.word(),
             "you": p.sid,
             "mic": if p.mic_on { "on" } else { "off" },
@@ -430,7 +465,12 @@ impl Room {
             "frame_ms": level.frame_ms(),
             "speaking": self.speaking,
             "people": self.people_json(),
-        }})
+        }});
+        if p.host {
+            // Which of the host's devices has the mic (one at a time): "page", "tv" or null.
+            v["voice"]["mic_from"] = p.mic_from.map(Device::word).into();
+        }
+        v
     }
 
     fn muted_json(p: &Person) -> serde_json::Value {
@@ -519,11 +559,32 @@ impl Room {
     }
 
     /// A speaker's frame: checked, then to each listener who hears them (at most 3 speakers each).
+    #[cfg(test)]
     fn voice_in(&mut self, pid: u64, up: join_voice::Up<'_>, now: Instant) -> Result<(), Refusal> {
+        self.voice_in_from(pid, up, now, None)
+    }
+
+    /// As [`Self::voice_in`], from socket `gen` (None: not said). The host's voice goes from one
+    /// device at a time: frames from another of the host's sockets than the one that turned the
+    /// mic on last are dropped without a word (its voice state says `mic_from`).
+    fn voice_in_from(
+        &mut self,
+        pid: u64,
+        up: join_voice::Up<'_>,
+        now: Instant,
+        gen: Option<u64>,
+    ) -> Result<(), Refusal> {
         let sec = self.sec(now);
         let Some(p) = self.people.get(&pid) else {
             return Ok(());
         };
+        if let (Some(owner), Some(g)) = (p.mic_gen, gen) {
+            if owner != g {
+                let p = self.people.get_mut(&pid).expect("looked up above");
+                p.drops.refused += 1;
+                return Ok(());
+            }
+        }
         if let Err(r) = self.voice_gate(p, now) {
             let p = self.people.get_mut(&pid).expect("looked up above");
             if r == Refusal::Poor {
@@ -664,15 +725,38 @@ impl Room {
     }
 
     fn mic(&mut self, pid: u64, word: &str, now: Instant) -> Result<(), Refusal> {
+        self.mic_from(pid, word, now, None)
+    }
+
+    /// The mic switch or talk key from socket `from` (its gen and device; None: not a socket, as
+    /// `POST /api/join/voice`). For the host, whose page and TV app may both be connected, the
+    /// last device to turn the mic on has it: the other's "off" and talk key are ignored while it
+    /// does, and its frames dropped (one host voice at a time).
+    fn mic_from(
+        &mut self,
+        pid: u64,
+        word: &str,
+        now: Instant,
+        from: Option<(u64, Device)>,
+    ) -> Result<(), Refusal> {
         let modes = self.modes;
         let Some(p) = self.people.get_mut(&pid) else {
             return Ok(());
         };
-        let (on, ptt) = (p.mic_on, p.ptt_down);
+        let (on, ptt, had_from) = (p.mic_on, p.ptt_down, p.mic_from);
+        if p.host && word != "on" {
+            if let (Some(owner), Some((g, _))) = (p.mic_gen, from) {
+                if owner != g && p.mic_on {
+                    return Ok(());
+                }
+            }
+        }
         match word {
             "off" => {
                 p.mic_on = false;
                 p.ptt_down = false;
+                p.mic_gen = None;
+                p.mic_from = None;
             }
             "on" | "ptt_down" => {
                 if word == "ptt_down" && !p.mic_on {
@@ -694,6 +778,14 @@ impl Room {
                 if word == "ptt_down" {
                     p.ptt_down = true;
                 }
+                if p.host && word == "on" {
+                    p.mic_gen = from.map(|(g, _)| g);
+                    p.mic_from = from.map(|(_, d)| d);
+                    if had_from != p.mic_from {
+                        // The other device's talk key is not this one's.
+                        p.ptt_down = false;
+                    }
+                }
             }
             "ptt_up" => {
                 if p.ptt_down {
@@ -705,7 +797,7 @@ impl Room {
         }
         let (on_now, ptt_now) = (p.mic_on, p.ptt_down);
         // The mic switch changes what the others see; the key only this person's own state.
-        if on_now != on {
+        if on_now != on || p.mic_from != had_from {
             self.voice_to_all(now);
         } else if ptt_now != ptt {
             let p = &self.people[&pid];
@@ -805,12 +897,31 @@ pub(crate) struct Link {
     gen: u64,
     shared: Arc<LinkShared>,
     host: bool,
+    device: Device,
 }
 
 /// Puts a person's socket on the room's talk: a guest (`pid` = their guest id) or a host page
 /// ([`HOST_PID`], `host`). The person keeps their mutes, notice and speaker id across reconnects
 /// for the room's life. They are told the room's settings and their voice state at once.
 pub(crate) fn attach(console: &str, pid: u64, name: &str, player: Option<u8>, host: bool) -> Link {
+    let device = if host { Device::Page } else { Device::Guest };
+    attach_as(console, pid, name, player, device)
+}
+
+/// The host's PS5Upload Play on the TV (play_app.rs): talks and hears as the host, as a host page
+/// does. One host voice at a time: the last of the host's devices to turn the mic on has it.
+pub(crate) fn attach_tv(console: &str) -> Link {
+    attach_as(
+        console,
+        HOST_PID,
+        &crate::mesh_api::device_name(),
+        None,
+        Device::Tv,
+    )
+}
+
+fn attach_as(console: &str, pid: u64, name: &str, player: Option<u8>, device: Device) -> Link {
+    let host = device != Device::Guest;
     static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let gen = GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let shared = Arc::new(LinkShared {
@@ -865,6 +976,7 @@ pub(crate) fn attach(console: &str, pid: u64, name: &str, player: Option<u8>, ho
         gen,
         shared,
         host,
+        device,
     }
 }
 
@@ -971,7 +1083,7 @@ impl Link {
         if let Some(up) = join_voice::parse_up(b) {
             let now = Instant::now();
             with_room(&self.console, |r| {
-                if let Err(why) = r.voice_in(self.pid, up, now) {
+                if let Err(why) = r.voice_in_from(self.pid, up, now, Some(self.gen)) {
                     if let Some(p) = r.people.get_mut(&self.pid) {
                         p.refuse("voice", why, now);
                     }
@@ -1003,7 +1115,7 @@ impl Link {
 
     fn mic(&self, word: &str, now: Instant) {
         with_room(&self.console, |r| {
-            if let Err(why) = r.mic(self.pid, word, now) {
+            if let Err(why) = r.mic_from(self.pid, word, now, Some((self.gen, self.device))) {
                 if let Some(p) = r.people.get_mut(&self.pid) {
                     p.refuse("mic", why, now);
                 }
@@ -1190,6 +1302,21 @@ pub(crate) fn set_modes(console: &str, f: impl FnOnce(&mut Modes)) -> Modes {
 #[allow(dead_code)]
 pub(crate) fn modes(console: &str) -> Modes {
     with_room(console, |r| r.modes).unwrap_or(Modes::defaults(false))
+}
+
+/// Tests: a person's speaker id in the room on `console`.
+#[cfg(test)]
+pub(crate) fn sid_of(console: &str, pid: u64) -> Option<u8> {
+    with_room(console, |r| r.people.get(&pid).map(|p| p.sid)).flatten()
+}
+
+/// Tests: the host's mic is on in the room on `console`.
+#[cfg(test)]
+pub(crate) fn host_mic_on(console: &str) -> bool {
+    with_room(console, |r| {
+        r.people.get(&HOST_PID).is_some_and(|p| p.mic_on)
+    })
+    .unwrap_or(false)
 }
 
 /// A guest's role changed or is told again (join.rs): a viewer listens and chats, and talks

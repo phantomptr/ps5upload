@@ -1032,6 +1032,72 @@ void test_seal()
     CHECK(seal::b64url_decode("AQID", dec, sizeof dec) == 3 && dec[2] == 3);
     CHECK(seal::b64url_decode("A*", dec, sizeof dec) == -1);
 }
+
+// The sealed hand-off (13.1.13): the phone seals to the console key with the room id as the salt.
+void test_seal_handoff()
+{
+    std::uint8_t sk[32];
+    char pk[90];
+    CHECK(seal::keygen(sk, pk, sizeof pk) && std::strlen(pk) == 87);
+    std::uint8_t sk2[32];
+    char pk2[90];
+    CHECK(seal::keygen(sk2, pk2, sizeof pk2) && std::strcmp(pk, pk2)); // a new key each launch
+    char again[90];
+    CHECK(seal::public_key(sk, again, sizeof again) && !std::strcmp(again, pk));
+    const char *room = "QmC7v41CxdU7YX73vWnXjh";
+    const char *plain = R"({"invite":{"link":"http://192.168.1.20:19113/join#i=abcdefgh123"},"cc":"7KM29P"})";
+    static char blob[3000], out[seal::kHandoffMax + 1];
+    const std::size_t n = seal::seal_handoff(pk, room, plain, blob, sizeof blob);
+    CHECK(n > 100 && std::strlen(blob) == n);
+    CHECK(seal::open_handoff(blob, room, sk, out, sizeof out) && !std::strcmp(out, plain));
+    // the hand-off it carries
+    invite::Invite inv;
+    CHECK(invite::parse_handoff(out, std::strlen(out), inv) && !std::strcmp(inv.cc, "7KM29P") && inv.key[0]);
+    // another room (salt), another console's key, a changed byte: it doesn't open
+    CHECK(!seal::open_handoff(blob, "QmC7v41CxdU7YX73vWnXjj", sk, out, sizeof out));
+    CHECK(!seal::open_handoff(blob, room, sk2, out, sizeof out));
+    char bent[3000];
+    std::memcpy(bent, blob, n + 1);
+    bent[n / 2] = bent[n / 2] == 'A' ? 'B' : 'A';
+    CHECK(!seal::open_handoff(bent, room, sk, out, sizeof out));
+    CHECK(!seal::open_handoff("AQ", room, sk, out, sizeof out) && !seal::open_handoff("", room, sk, out, sizeof out));
+    CHECK(!seal::open_handoff(blob, room, sk, out, 10)); // too small a buffer
+    // not the knock's seal: the knock's open (another info) doesn't open it
+    CHECK(!seal::open(blob, "QmC7v41CxdU7YX73vWnXjh", sk, out, sizeof out));
+    // the longest plaintext still seals and opens; one more byte doesn't seal
+    static char longest[seal::kHandoffMax + 2];
+    std::memset(longest, 'x', seal::kHandoffMax + 1);
+    longest[seal::kHandoffMax + 1] = 0;
+    CHECK(!seal::seal_handoff(pk, room, longest, blob, sizeof blob));
+    longest[seal::kHandoffMax] = 0;
+    CHECK(seal::seal_handoff(pk, room, longest, blob, sizeof blob) &&
+          seal::open_handoff(blob, room, sk, out, sizeof out) && std::strlen(out) == seal::kHandoffMax);
+    CHECK(!seal::seal_handoff(pk, room, plain, blob, 100)); // too small an out
+    CHECK(!seal::seal_handoff("AAAA", room, plain, blob, sizeof blob));
+
+    // Fixed inputs, a fixed blob: the vector tests/seal_check.py opens with standard libraries.
+    std::uint8_t csk[32], eph[32], nonce[12];
+    for (int i = 0; i < 32; ++i)
+        csk[i] = static_cast<std::uint8_t>(0x40 + i), eph[i] = static_cast<std::uint8_t>(i + 1);
+    for (int i = 0; i < 12; ++i)
+        nonce[i] = static_cast<std::uint8_t>(0xa0 + i);
+    char cpk[90];
+    CHECK(seal::public_key(csk, cpk, sizeof cpk));
+    const char *vp = R"({"code":{"code":"K7M2QX","password":"sesame"},"cc":"7KM29P"})";
+    static char v1[1024], v2[1024];
+    CHECK(seal::seal_handoff(cpk, room, vp, v1, sizeof v1, eph, nonce));
+    CHECK(seal::seal_handoff(cpk, room, vp, v2, sizeof v2, eph, nonce) && !std::strcmp(v1, v2));
+    CHECK(seal::open_handoff(v1, room, csk, out, sizeof out) && !std::strcmp(out, vp));
+    std::FILE *f = std::fopen("build/host-tests/handoff-vector.txt", "w");
+    if (f)
+    {
+        char sk64[64];
+        invite::b64url(csk, 32, sk64, sizeof sk64);
+        std::fprintf(f, "%s\n%s\n%s\n%s\n", sk64, room, v1, cpk);
+        std::fclose(f);
+    }
+    std::memset(out, 0, sizeof out);
+}
 } // namespace
 
 // A line's text and its sender's name can't carry the canvas's private-use references (the app's
@@ -2806,6 +2872,11 @@ void test_host_start()
     const char *old = R"({"doc":{"paired":true,"remote_play":{"paired":true}}})";
     CompanionDoc o;
     CHECK(parse_companion_doc(old, std::strlen(old), o) && !o.can_host && o.n_rp_users == 0);
+    // the host's voice on the TV (13.1.13): only where PS5Upload says it takes it
+    CHECK(!d.host_voice && !o.host_voice);
+    const char *hv = R"({"doc":{"paired":true,"remote_play":{"paired":true,"host":true,"host_voice":true}}})";
+    CompanionDoc h;
+    CHECK(parse_companion_doc(hv, std::strlen(hv), h) && h.host_voice);
 
     // the room as it was is the first guess
     host_start::Plan p = host_start::from_doc(d);
@@ -3048,6 +3119,34 @@ void test_quick_play()
     CHECK(pick::ps_card(Pick::host_pick, true, true, false).line && !pick::ps_card(Pick::host_pick, true, true, false).big);
     CHECK(!pick::ps_card(Pick::picking, false, false, false).big && !pick::ps_card(Pick::picking, false, false, false).line);
     CHECK(!pick::ps_card(Pick::playing, true, false, false).big && !pick::ps_card(Pick::queued, true, false, false).line);
+
+    // 13.1.13: the PS5's picker may be up. The top banner: never the host's profile (named when
+    // known), or the ✕ held back there; nothing for a viewer or with no picker.
+    using pick::Warn;
+    CHECK(pick::picker_warn(true, true, false) == Warn::never_host && pick::picker_warn(true, true, true) == Warn::blocked);
+    CHECK(pick::picker_warn(true, false, true) == Warn::none && pick::picker_warn(false, true, true) == Warn::none);
+    CHECK(!std::strcmp(pick::warn_line(Warn::never_host, "Yun", b, sizeof b),
+                       "Never pick Yun's profile: it ends the game for everyone. Choose Add User › Play quickly."));
+    CHECK(!std::strcmp(pick::warn_line(Warn::never_host, "", b, sizeof b),
+                       "Never pick the host's profile: it ends the game for everyone. Choose Add User › Play quickly."));
+    CHECK(!std::strcmp(pick::warn_line(Warn::blocked, "Yun", b, sizeof b),
+                       "That's Yun's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or "
+                       "another user, then press ✕."));
+    CHECK(!std::strcmp(pick::warn_line(Warn::blocked, nullptr, b, sizeof b),
+                       "That's the host's profile: picking it ends the game for everyone. Move to Add User › Play "
+                       "quickly, or another user, then press ✕."));
+    CHECK(pick::warn_line(Warn::none, "Yun", b, sizeof b) == nullptr);
+    // the middle stays clear while it may be up: no Controls sheet, no big card (its line instead)
+    CHECK(!pick::middle_free(true, true) && pick::middle_free(true, false) && pick::middle_free(false, true));
+    const pick::Card big = pick::ps_card(Pick::picking, true, false, false);
+    CHECK(!pick::ps_card_clear(big, false).big && pick::ps_card_clear(big, false).line);
+    CHECK(pick::ps_card_clear(big, true).big && !pick::ps_card_clear(big, true).line);
+    CHECK(!pick::ps_card_clear(pick::ps_card(Pick::playing, true, false, false), false).line);
+    // the sheet owed at a join: after the first status (or 3 s from an older PS5Upload), never
+    // while the picker may be up
+    CHECK(!pick::sheet_may_open(true, false, 0, 0) && pick::sheet_may_open(true, false, 1, 0));
+    CHECK(pick::sheet_may_open(true, false, 0, pick::kSheetWaitUs));
+    CHECK(!pick::sheet_may_open(true, true, 5, 60000000) && pick::sheet_may_open(false, true, 1, 0));
     // the chord the card names is the one the pad thread knows: OPTIONS + TOUCHPAD held 1 s
     Chords ch;
     const std::uint32_t base = proto::pad::kOptions | proto::pad::kTouchpad;
@@ -3135,6 +3234,7 @@ int main()
     test_keyboard();
     test_seats();
     test_seal();
+    test_seal_handoff();
     test_viewers_parse();
     test_viewers_guest_messages();
     test_viewers_role();

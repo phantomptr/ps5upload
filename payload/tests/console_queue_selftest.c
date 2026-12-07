@@ -156,7 +156,36 @@ static void test_install_unstoppable(void) {
         cq_set_job((uint32_t)d, "smb:9", 1);
         CHECK(cq_get((uint32_t)d, &it) == 1 && !cq_unstoppable(&it));
         CHECK(cq_cancel((uint32_t)d, job) == 2);
+        /* a copy is not a taken install: never marked by a console cancel */
+        CHECK(cq_cancel_taken((uint32_t)d) == 0);
     }
+}
+
+/* #1017: a taken install is stopped by a cancel on the console, only when the helper can make one
+ * (console_stop, in the queue's JSON) and after it succeeded (cq_cancel_taken). */
+static void test_console_stop(void) {
+    long a, b;
+    cq_item_t it;
+    cq_reset();
+    cq_set_console_stop(0);
+    CHECK(cq_json(json, sizeof json, 1) > 0 && strstr(json, "\"console_stop\":false") != NULL);
+    cq_set_console_stop(1);
+    CHECK(cq_json(json, sizeof json, 1) > 0 && strstr(json, "\"console_stop\":true") != NULL);
+    a = cq_add(CQ_INSTALL, "/data/pkg/A.pkg", NULL, "A", "", 0, 1);
+    b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "", 0, 2);
+    /* pending, or running between steps: not a taken install */
+    CHECK(cq_cancel_taken((uint32_t)b) == 0);
+    CHECK((long)next_id() == a);
+    CHECK(cq_cancel_taken((uint32_t)a) == 0);
+    CHECK(cq_get((uint32_t)a, &it) == 1 && !it.cancel);
+    cq_set_job((uint32_t)a, "00000000000000000000000000000001", 1);
+    CHECK(cq_cancel_taken((uint32_t)a) == 1);
+    CHECK(cq_get((uint32_t)a, &it) == 1 && it.cancel && it.state == CQ_RUNNING);
+    /* it ends with its job, as cancelled */
+    cq_finish((uint32_t)a, CQ_CANCELLED, "pkg_install_cancelled", 5);
+    CHECK(cq_get((uint32_t)a, &it) == 1 && it.state == CQ_CANCELLED);
+    CHECK(cq_cancel_taken((uint32_t)a) == 0);
+    cq_set_console_stop(0);
 }
 
 static void test_pause(void) {
@@ -380,6 +409,7 @@ int main(void) {
     test_cancel_and_top();
     test_waits_for_the_console();
     test_install_unstoppable();
+    test_console_stop();
     test_pause();
     test_restart();
     test_full();

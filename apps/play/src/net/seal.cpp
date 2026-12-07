@@ -32,13 +32,14 @@ int b64v(char c) noexcept
     return -1;
 }
 
-void derive(const std::uint8_t shared_x[32], const std::uint8_t *salt, std::size_t salt_len, std::uint8_t key[16]) noexcept
+void derive(const std::uint8_t shared_x[32], const std::uint8_t *salt, std::size_t salt_len, std::uint8_t key[16],
+            const char *info = kInfo) noexcept
 {
     br_hkdf_context h;
     br_hkdf_init(&h, &br_sha256_vtable, salt, salt_len);
     br_hkdf_inject(&h, shared_x, 32);
     br_hkdf_flip(&h);
-    br_hkdf_produce(&h, kInfo, sizeof kInfo - 1, key, 16);
+    br_hkdf_produce(&h, info, std::strlen(info), key, 16);
 }
 
 // AES-128-GCM in place; encrypt or decrypt (then checks the tag).
@@ -184,5 +185,121 @@ bool open(const char *blob, const char *challenge, const std::uint8_t room_sk[32
     std::memcpy(plain, data, ct);
     plain[ct] = 0;
     return true;
+}
+
+// ---- the console key and the sealed hand-off (docs/EASY_JOIN.md, 13.1.13) ---------------------
+namespace
+{
+constexpr char kHandoffInfo[] = "ps5upload play handoff v1";
+constexpr std::size_t kHandoffBox = 1 + kPoint + kNonce + kHandoffMax + kTag;
+
+bool fresh_key(std::uint8_t sk[32]) noexcept
+{
+    std::uint8_t seed[48];
+    if (!net::secure_random(seed, sizeof seed))
+        return false;
+    br_hmac_drbg_context rng;
+    br_hmac_drbg_init(&rng, &br_sha256_vtable, seed, sizeof seed);
+    std::uint8_t kbuf[BR_EC_KBUF_PRIV_MAX_SIZE];
+    br_ec_private_key k;
+    const bool ok = br_ec_keygen(&rng.vtable, &br_ec_p256_m31, &k, kbuf, BR_EC_secp256r1) == 32;
+    if (ok)
+        std::memcpy(sk, kbuf, 32);
+    std::memset(kbuf, 0, sizeof kbuf);
+    std::memset(seed, 0, sizeof seed);
+    std::memset(&rng, 0, sizeof rng);
+    return ok;
+}
+} // namespace
+
+bool public_key(const std::uint8_t sk[32], char *pk, std::size_t cap) noexcept
+{
+    br_ec_private_key k{BR_EC_secp256r1, const_cast<std::uint8_t *>(sk), 32};
+    std::uint8_t p[BR_EC_KBUF_PUB_MAX_SIZE];
+    if (br_ec_compute_pub(&br_ec_p256_m31, nullptr, p, &k) != kPoint)
+        return false;
+    return invite::b64url(p, kPoint, pk, cap) == 87;
+}
+
+bool keygen(std::uint8_t sk[32], char *pk, std::size_t cap) noexcept
+{
+    if (!fresh_key(sk) || !public_key(sk, pk, cap))
+    {
+        std::memset(sk, 0, 32);
+        return false;
+    }
+    return true;
+}
+
+std::size_t seal_handoff(const char *console_pk, const char *room_id, const char *plain, char *out, std::size_t cap,
+                         const std::uint8_t *eph_sk, const std::uint8_t *nonce_in) noexcept
+{
+    std::uint8_t pk[80];
+    const std::size_t pl = plain ? std::strlen(plain) : 0;
+    const std::size_t sl = room_id ? std::strlen(room_id) : 0;
+    if (b64url_decode(console_pk, pk, sizeof pk) != static_cast<long>(kPoint) || !pl || pl > kHandoffMax || !sl)
+        return 0;
+    std::uint8_t sk[32], nonce[kNonce];
+    if (eph_sk)
+        std::memcpy(sk, eph_sk, 32);
+    else if (!fresh_key(sk))
+        return 0;
+    if (nonce_in)
+        std::memcpy(nonce, nonce_in, kNonce);
+    else if (!net::secure_random(nonce, kNonce))
+        return 0;
+    std::uint8_t box[kHandoffBox];
+    std::size_t n = 0, w = 0;
+    br_ec_private_key k{BR_EC_secp256r1, sk, 32};
+    std::uint8_t shared[32], key[16];
+    box[n++] = 0x01;
+    if (br_ec_compute_pub(&br_ec_p256_m31, nullptr, box + n, &k) == kPoint && ecdh(pk, sk, 32, shared))
+    {
+        n += kPoint;
+        // the salt: the room id's characters as text (not decoded)
+        derive(shared, reinterpret_cast<const std::uint8_t *>(room_id), sl, key, kHandoffInfo);
+        std::memcpy(box + n, nonce, kNonce);
+        n += kNonce;
+        std::memcpy(box + n, plain, pl);
+        gcm(key, nonce, box + n, pl, box + n + pl, true);
+        n += pl + kTag;
+        w = invite::b64url(box, n, out, cap);
+        if (w + 1 > cap || w != (n * 4 + 2) / 3)
+            w = 0;
+    }
+    std::memset(sk, 0, sizeof sk);
+    std::memset(shared, 0, sizeof shared);
+    std::memset(key, 0, sizeof key);
+    std::memset(box, 0, sizeof box);
+    return w;
+}
+
+bool open_handoff(const char *blob, const char *room_id, const std::uint8_t console_sk[32], char *plain,
+                  std::size_t cap) noexcept
+{
+    std::uint8_t box[kHandoffBox];
+    const long n = blob ? b64url_decode(blob, box, sizeof box) : -1;
+    const std::size_t sl = room_id ? std::strlen(room_id) : 0;
+    bool ok = false;
+    if (n >= static_cast<long>(1 + kPoint + kNonce + kTag) && sl && box[0] == 0x01)
+    {
+        std::uint8_t shared[32], key[16];
+        const std::size_t ct = static_cast<std::size_t>(n) - 1 - kPoint - kNonce - kTag;
+        std::uint8_t *data = box + 1 + kPoint + kNonce;
+        if (ct + 1 <= cap && ecdh(box + 1, console_sk, 32, shared))
+        {
+            derive(shared, reinterpret_cast<const std::uint8_t *>(room_id), sl, key, kHandoffInfo);
+            ok = gcm(key, box + 1 + kPoint, data, ct, data + ct, false);
+            if (ok)
+            {
+                std::memcpy(plain, data, ct);
+                plain[ct] = 0;
+            }
+        }
+        std::memset(shared, 0, sizeof shared);
+        std::memset(key, 0, sizeof key);
+    }
+    std::memset(box, 0, sizeof box);
+    return ok;
 }
 } // namespace play::seal

@@ -63,6 +63,7 @@ const ALLOWED_PATTERNS = [
   /^\/[\w./-]+$/, //   absolute paths
   /^0x[0-9a-f]+$/i, //   hex example values (account ids, offsets)
   /^(rtmps?|srt|https?):\/\//i, //   URL examples in a placeholder
+  /^[A-Z0-9]{3}-[A-Z0-9]{3}$/, //   room / console code samples (K7P-2Q9), the same in every language
 ];
 
 // JSX attributes whose string value is rendered to the user.

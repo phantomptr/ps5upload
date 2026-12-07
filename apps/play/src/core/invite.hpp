@@ -51,6 +51,18 @@ struct Invite
     // The phone asked this PS5 to watch, not to play (the hand-off's `"role": "viewer"`, 13.0.10; no
     // role = a player, as before).
     bool viewer = false;
+    // A room code handed over from the phone (13.1.13): the phone page's "type a room code" sends
+    // {"code": {"code", "password"?, "t"}} to this console's waiting room. The code as the app's
+    // own code keyboard holds it (6 characters, no dash), and the room's password when the phone
+    // had one ("" none: the keyboard asks if the room wants one). `code` empty for every invite.
+    // A Play Room handed over with its password typed on the phone (`invite.password`, 13.1.13) sets
+    // `password` too: the app knocks with it once instead of asking on the TV's keyboard.
+    char code[8] = {};
+    char password[68] = {};
+    // The console code the phone typed (the hand-off's top-level "cc", 13.1.13; the waiting room
+    // takes it only from a sealed hand-off): 6 characters, no dash; "-" when it said something that
+    // is not a code (never the console's). Empty when it said none.
+    char cc[8] = {};
 };
 
 // A Play Together link: `http://<engine>:<port>[/prefix]/join[/]#i=<key>[&n=<name>]`, or the one
@@ -61,7 +73,10 @@ struct Invite
 bool add_link(const char *link, Invite &inv) noexcept;
 
 // The hand-off's data (a hub signal from a guest of the app's room):
-// {"invite": {"link", "links"?: [...], "name"?, "t"?, "role"?: "viewer"}}. False when it is not one, or has no key.
+// {"invite": {"link", "links"?: [...], "name"?, "t"?, "role"?: "viewer", "password"?}}, or a room
+// code {"code": {"code": "K7M-2QX", "password"?: "…", "t"?}} (inv.code set, nothing else but the
+// nonce and the password); either may carry a top-level "cc" (the console code: inv.cc). False
+// when it is neither, has no key, the code is not one, or a password is longer than 64 characters.
 bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept;
 
 // Private (10/8, 172.16/12, 192.168/16) or Tailscale (100.64/10) IPv4: where the app goes directly.
@@ -76,11 +91,33 @@ void room_for_secret(const char *secret, char out[23]) noexcept;
 // people type it (lower case, spaces and dashes: proto::normalize_code); false when it is not a
 // code. The code itself never goes to the hub, only this.
 bool code_key(const char *code, char out[23]) noexcept;
+// The console code's fingerprint for the hub (docs/EASY_JOIN.md, 13.1.13): as code_key, with the
+// domain "ps5upload-console-code/1:". False when it is not a code.
+bool console_code_key(const char *code, char out[23]) noexcept;
+// The console code on the home screen (13.1.13): 6 characters of the room-code alphabet, made from
+// random bytes without modulo bias (a byte of 248 or more is passed over). Made new each time the
+// waiting room opens, every kRotateUs while it stays open, and after each hand-off it let through.
+struct ConsoleCode
+{
+    static constexpr std::uint64_t kRotateUs = 30ull * 60 * 1000000;
+    char code[8] = {}; // raw (no dash); empty: none yet
+    std::uint64_t made_us = 0;
+    // From these random bytes; false (and no code) when they ran out first.
+    bool make(const std::uint8_t *rnd, std::size_t n, std::uint64_t now_us) noexcept;
+    bool due(std::uint64_t now_us) const noexcept
+    {
+        return !code[0] || now_us - made_us >= kRotateUs;
+    }
+    // A hand-off's "cc" against this code, in constant time (false when either is empty).
+    bool matches(const char *cc) const noexcept;
+    void clear() noexcept;
+};
 // base64url without padding of n bytes into out (terminated); returns its length.
 std::size_t b64url(const std::uint8_t *in, std::size_t n, char *out, std::size_t cap) noexcept;
-// The QR code's link: `<page>#ps5=<room>&t=<nonce>&hub=<hub host>`.
+// The QR code's link: `<page>#ps5=<room>&t=<nonce>&hub=<hub host>[&k=<console key>]` (k: the
+// console's public key for a sealed hand-off; null or "" leaves it out).
 std::size_t qr_link(char *out, std::size_t cap, const char *page, const char *room, const char *nonce,
-                    const char *hub_host) noexcept;
+                    const char *hub_host, const char *pk = nullptr) noexcept;
 // "wss://hub.example/ws" -> "hub.example" (with a port when it has one); false when unreadable.
 bool hub_host(const char *url, char *out, std::size_t cap) noexcept;
 } // namespace play::invite

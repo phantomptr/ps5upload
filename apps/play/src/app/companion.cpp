@@ -4,6 +4,7 @@
 
 #include "../core/chat.hpp"
 #include "../core/json.hpp"
+#include "../core/voice.hpp"
 #include "log.hpp"
 
 #include <cstdio>
@@ -335,6 +336,7 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc, C
     doc.rp_paired = d.boolean(d.path(root, kRp, 2));
     const int rp = d.get(root, "remote_play");
     doc.can_host = d.boolean(d.get(rp, "host"));
+    doc.host_voice = d.boolean(d.get(rp, "host_voice"));
     const int us = d.get(rp, "users");
     for (std::uint32_t i = 0; i < d.count(us) && doc.n_rp_users < 4; ++i)
     {
@@ -483,6 +485,8 @@ void Companion::run() noexcept
         ws_.send_text(hello);
         send_app_state(true, cur_.version);
         open_gen_.store(my_gen_); // the owner's intents go out from here on
+        if (voice_want_.load())
+            send_voice_link(); // the room's voice again (the mic starts off: the engine's word)
         std::uint64_t last_ping = net::now_us();
         Quiet quiet;
         quiet.start(ws_.bytes_in(), last_ping);
@@ -493,6 +497,8 @@ void Companion::run() noexcept
                 break;
             if (got == net::WsClient::Got::message && ws_.op() == ws::kText)
                 handle(reinterpret_cast<const char *>(ws_.data()), ws_.size());
+            else if (got == net::WsClient::Got::message && ws_.op() == ws::kBinary)
+                voice_bundle(ws_.data(), ws_.size());
             const std::uint64_t now = net::now_us();
             if (quiet.gone(ws_.bytes_in(), now, quiet_ms_.load() * 1000ull))
             {
@@ -511,6 +517,13 @@ void Companion::run() noexcept
             }
         }
         open_gen_.store(0); // no intent of a newer session goes down this socket
+        if (lock_mine())
+        {
+            // The socket went: the room's voice state with it (the mic is off on the engine's side).
+            talk_ = Talk{};
+            talk_rev_.fetch_add(1);
+        }
+        pthread_mutex_unlock(&lock_);
         if (!live())
         {
             // Stopped (or replaced): PS5Upload hears that the app left from this thread, on its
@@ -554,6 +567,26 @@ void Companion::handle(const char *t, std::size_t n) noexcept
                 view_.phase = CompanionView::paired;
             else if (view_.phase != CompanionView::pairing)
                 view_.phase = CompanionView::unpaired;
+        }
+        pthread_mutex_unlock(&lock_);
+        return;
+    }
+    // The room's voice, for the host's TV (voice_link): its state, refusals and mutes.
+    if (n > 8 && (std::strncmp(t, "{\"voice\"", 8) == 0 || std::strncmp(t, "{\"comms", 7) == 0 ||
+                  std::strncmp(t, "{\"muted\"", 8) == 0))
+    {
+        if (lock_mine())
+        {
+            if (rooms::parse_room_push(t, n, talk_.st))
+            {
+                // which of the host's devices has the mic (one host voice at a time)
+                json::Token vt[200];
+                json::Doc vd(vt, 200);
+                const int vv = vd.parse(t, n) ? vd.get(0, "voice") : -1;
+                if (vv >= 0 && vd.get(vv, "people") >= 0)
+                    jstr(vd, vd.get(vv, "mic_from"), talk_.mic_from, sizeof talk_.mic_from);
+                talk_rev_.fetch_add(1);
+            }
         }
         pthread_mutex_unlock(&lock_);
         return;
@@ -1096,6 +1129,89 @@ bool Companion::keep_awake(const char *mode) noexcept
     char b[80];
     std::snprintf(b, sizeof b, "\"keep_awake\":{\"mode\":\"%s\"}", mode);
     return intent(b);
+}
+
+// ---- the host's room voice on the TV ----
+bool Companion::voice_link(bool on, int notice) noexcept
+{
+    pthread_mutex_lock(&lock_);
+    const bool known = view_.doc.host_voice;
+    pthread_mutex_unlock(&lock_);
+    if (on && !known)
+        return false;
+    const bool was = voice_want_.exchange(on);
+    voice_notice_.store(notice);
+    if (!on)
+    {
+        pthread_mutex_lock(&lock_);
+        talk_ = Talk{};
+        pthread_mutex_unlock(&lock_);
+        talk_rev_.fetch_add(1);
+        return was ? intent("\"voice_link\":{\"on\":false}") : true;
+    }
+    if (!work_.wanted() || open_gen_.load() != gen_.load() || !ws_.is_open())
+        return false; // sent when the socket comes up
+    return send_voice_link();
+}
+
+bool Companion::send_voice_link() noexcept
+{
+    char b[80];
+    const int notice = voice_notice_.load();
+    if (notice > 0)
+        std::snprintf(b, sizeof b, "\"voice_link\":{\"on\":true,\"notice\":%d}", notice);
+    else
+        std::snprintf(b, sizeof b, "\"voice_link\":{\"on\":true}");
+    return ws_.is_open() && send_intent(b);
+}
+
+bool Companion::room_mic(const char *word) noexcept
+{
+    if (!voice_want_.load() || !work_.wanted() || open_gen_.load() != gen_.load() || !ws_.is_open())
+        return false;
+    char m[48];
+    std::snprintf(m, sizeof m, "{\"room_mic\":\"%s\"}", word);
+    return ws_.send_text(m);
+}
+
+bool Companion::send_voice(std::uint16_t seq, std::uint8_t level, const std::uint8_t *opus, std::size_t len) noexcept
+{
+    if (!voice_want_.load() || !work_.wanted() || open_gen_.load() != gen_.load() || !ws_.is_open())
+        return false;
+    std::uint8_t f[4 + voice::kMaxOpus];
+    const std::size_t n = voice::up_frame(f, sizeof f, seq, level, opus, len);
+    if (!n || !ws_.send(ws::kBinary, f, n))
+        return false;
+    pthread_mutex_lock(&lock_);
+    ++talk_.frames_out;
+    pthread_mutex_unlock(&lock_);
+    return true;
+}
+
+void Companion::voice_bundle(const std::uint8_t *d, std::size_t n) noexcept
+{
+    if (!n || d[0] != voice::kDown || !voice_want_.load())
+        return;
+    voice::Item it[voice::kMaxSpeakers + 1];
+    const int k = voice::parse_down(d, n, it, voice::kMaxSpeakers + 1);
+    const VoiceFn fn = voice_fn_.load();
+    for (int i = 0; i < k; ++i)
+        if (fn)
+            fn(it[i].speaker, it[i].seq, it[i].opus, it[i].len);
+    if (k > 0)
+    {
+        pthread_mutex_lock(&lock_);
+        talk_.frames_in += static_cast<unsigned>(k);
+        pthread_mutex_unlock(&lock_);
+    }
+}
+
+Companion::Talk Companion::talk() noexcept
+{
+    pthread_mutex_lock(&lock_);
+    Talk t = talk_;
+    pthread_mutex_unlock(&lock_);
+    return t;
 }
 
 bool Companion::app_state(bool foreground) noexcept

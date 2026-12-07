@@ -4,14 +4,15 @@ import { Users } from "lucide-react";
 import { useTr } from "../state/lang";
 import { tokenKey } from "../lib/joinClient";
 import { joinAppLink } from "../lib/joinProtocol";
-import { OpenInAppGate } from "../components/OpenInAppGate";
 import { JoinView, coarsePointer } from "./JoinView";
 import { holdWhileJoined, JoinSession, restartsAfterCache } from "./session";
 import type { JoinTransport } from "./rtcTransport";
 import type { NetPath } from "./netPath";
 import { defaultName, lastName, rememberName } from "./guestName";
 import { OpenOnWifi, useHubDown } from "./OpenOnWifi";
-import { PlayOnPs5 } from "./Ps5Page";
+import { ConsoleStep } from "./Ps5Page";
+import { JoinChooser, choiceNeeded } from "./JoinChooser";
+import { SITE, playOnPs5Url, saveInvite } from "./ps5Handoff";
 import { sidewaysNow } from "../lib/pageFill";
 import { fetchStatus } from "../lib/room/hubRooms";
 import { knockPlan } from "../lib/room/knock";
@@ -108,6 +109,12 @@ export function JoinFlow({
   // card said so, or the host's own page asking its engine. `watch`: what the last ask was.
   const [canWatch, setCanWatch] = useState(!!room?.watch);
   const [watch, setWatch] = useState(room?.watch === "go");
+  // A link opened in a browser starts on "How do you want to play?" (JoinChooser); a typed code
+  // on a host's own page has no link. Not after a reload while joined.
+  const [chose, setChose] = useState(false);
+  const [step, setStep] = useState<"choose" | "ps5" | "name">(() =>
+    (invite || room) && !hasPlace(invite) && choiceNeeded() ? "choose" : "name",
+  );
   useEffect(() => {
     if (room || internet !== false) return;
     let alive = true;
@@ -274,7 +281,7 @@ export function JoinFlow({
           <div>
             <h1 className="text-lg font-semibold">{tr("join_title", undefined, "Join a friend's game")}</h1>
             <p className="text-sm text-white/60">
-              {room?.watch === "go"
+              {watch
                 ? tr("join_watch_body", { host: shownHost }, `Watch and hear ${shownHost}'s game. You don't play.`)
                 : tr("join_title_body", { host: shownHost }, `Play on ${shownHost}'s PS5 as Player 2, 3 or 4.`)}
             </p>
@@ -311,12 +318,13 @@ export function JoinFlow({
           disabled={!name.trim() || (!!room?.pw && password.length < 4)}
           className="w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black disabled:opacity-40"
           data-testid="join-go"
-          data-watch={room?.watch === "go" ? "1" : undefined}
+          data-watch={watch ? "1" : undefined}
         >
-          {room?.watch === "go" ? tr("rooms_watch_ask", undefined, "Ask to watch") : tr("join_button", undefined, "Join")}
+          {watch ? tr("rooms_watch_ask", undefined, "Ask to watch") : tr("join_button", undefined, "Join")}
         </button>
-        {/* Watching instead: no seat, no controller. Only where the host takes viewers. */}
-        {canWatch && room?.watch !== "go" && (
+        {/* Watching instead: no seat, no controller. Only where the host takes viewers and the
+            page started without the choice (it has Watch). */}
+        {canWatch && !watch && !chose && (
           <button
             type="button"
             disabled={!name.trim() || (!!room?.pw && password.length < 4)}
@@ -327,7 +335,6 @@ export function JoinFlow({
             {tr("rooms_watch_ask", undefined, "Ask to watch")}
           </button>
         )}
-        {(invite || room) && <PlayOnPs5 />}
         {/* A room is picked from the website's Rooms list: Cancel goes back to it. */}
         {room && (
           <button
@@ -356,9 +363,41 @@ export function JoinFlow({
       {notice.sheet}
     </div>
   );
-  // A link opened in a browser: offer the app first (Slack-style); a typed code has no link. The
-  // app joins an internet invite too (state/joinSession), so it is offered for every link.
-  return invite ? <OpenInAppGate appLink={joinAppLink(location.href)}>{nameStep}</OpenInAppGate> : nameStep;
+  if (step === "choose") {
+    return (
+      <JoinChooser
+        appLink={joinAppLink(location.href)}
+        canWatch={canWatch}
+        onChoose={(c) => {
+          if (c === "ps5") {
+            // The hub and the sealing need the website's own page: a page on the home network
+            // (http, another origin) hands the link over to it.
+            if (location.origin !== SITE) {
+              location.href = playOnPs5Url(location.href);
+              return;
+            }
+            saveInvite(location.href);
+            setStep("ps5");
+            return;
+          }
+          setWatch(c === "watch");
+          setChose(true);
+          setStep("name");
+        }}
+      />
+    );
+  }
+  if (step === "ps5") {
+    const inv = saveInvite(location.href);
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 py-6 text-white" data-testid="join-ps5-step" data-join-ui="">
+        <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-neutral-900 p-6">
+          {inv && <ConsoleStep invite={inv} onBack={() => setStep("choose")} />}
+        </div>
+      </div>
+    );
+  }
+  return nameStep;
 }
 
 /** Back to the Rooms list this room was picked from: the browser's own Back when the guest came

@@ -212,6 +212,26 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
 
 void App::join_invite(const invite::Invite &inv) noexcept
 {
+    if (inv.code[0])
+    {
+        // A room code typed on the phone (13.1.13): exactly as the Join list's "Enter a room
+        // code" with this code typed and Join pressed: the hub finds the room, then the notice,
+        // the password and the knock as for a card. A password from the phone is used once, for
+        // that room (choose_card); none or a wrong one, the keyboard asks as it always does.
+        for_host_ = false;
+        std::snprintf(code_, sizeof code_, "%s", inv.code);
+        code_watch_ = false;
+        code_hub_ = true;
+        finding_ = 0;
+        std::snprintf(handed_pw_, sizeof handed_pw_, "%s", inv.password);
+        handed_pw_room_[0] = 0; // the room the code finds (found_code)
+        if (screen_ != Screen::code)
+            go(Screen::code);
+        sel_ = 32; // the code screen's Join
+        log("app: a room code handed over from the phone%s", inv.password[0] ? " (with a password)" : "");
+        start_find();
+        return;
+    }
     if (inv.lobby[0])
     {
         // A Play Room handed over from the phone: joined as its card in Rooms is (the notice, the
@@ -222,7 +242,10 @@ void App::join_invite(const invite::Invite &inv) noexcept
         std::snprintf(k.host, sizeof k.host, "%s", inv.name);
         std::snprintf(k.name, sizeof k.name, "%s", inv.name);
         std::snprintf(k.tag, sizeof k.tag, "%s", inv.tag);
-        k.pw = inv.pw;
+        // The password typed on the phone (13.1.13): knocked with once, no keyboard (choose_card).
+        k.pw = inv.pw || inv.password[0];
+        std::snprintf(handed_pw_, sizeof handed_pw_, "%s", inv.password);
+        std::snprintf(handed_pw_room_, sizeof handed_pw_room_, "%s", inv.password[0] ? inv.lobby : "");
         k.proto = rooms::kProto;
         k.cap_ps5app = true; // the link came from a page that plays rooms with this app
         k.cap_knock = true;
@@ -578,6 +601,7 @@ void App::easy_frame(std::uint64_t now) noexcept
             // The phone in front of this TV: go.
             log("app: an invite from the phone");
             join_invite(inv);
+            std::memset(inv.password, 0, sizeof inv.password); // join_invite kept what it needs
             continue;
         }
         // A host's push: the person decides (a row on the home screen, for a while).
@@ -669,9 +693,21 @@ void App::draw_easy_qr(Canvas &c) noexcept
         {
             const int size = qrcodegen_getSize(qr);
             const int module = 360 / (size + 4) > 2 ? 360 / (size + 4) : 2;
-            c.text_wrap(Font::body, x, 230, w, tr(S::phone_title), col::text);
-            c.qr(qr, x, 300, module);
-            c.text_wrap(Font::small, x, 300 + (size + 4) * module + 16, w, tr(S::phone_text), col::muted);
+            // the title may take two lines in some languages: the code goes below it
+            const int th = c.text_wrap(Font::body, x, 230, w, tr(S::phone_title), col::text);
+            const int qy = 230 + th + 12 > 300 ? 230 + th + 12 : 300;
+            c.qr(qr, x, qy, module);
+            int y = qy + (size + 4) * module + 16;
+            y += c.text_wrap(Font::small, x, y, w, tr(S::phone_text), col::muted);
+            // The console code (13.1.13), once the hub has it: typed on the phone instead of the
+            // scan, in the largest letters that fit the column.
+            if (v.code_show[0])
+            {
+                y += 18;
+                y += c.text_wrap(Font::small, x, y, w, tr(S::phone_code), col::muted) + 4;
+                const Font f = Canvas::text_width(Font::huge, v.code_show) <= w ? Font::huge : Font::big;
+                c.text(f, x, y, v.code_show, col::text);
+            }
             return;
         }
     }

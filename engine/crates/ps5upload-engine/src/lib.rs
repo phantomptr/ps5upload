@@ -93,6 +93,7 @@ mod image_build;
 mod image_edit_in_place;
 mod inspect;
 mod install;
+mod install_cancel_api;
 mod join;
 mod join_chat;
 mod join_comms;
@@ -14290,6 +14291,10 @@ fn build_app_and_mcp(
             get(console_cleanup_api::apply_status),
         )
         .route("/api/ps5/cleanup/cancel", post(console_cleanup_api::cancel))
+        .route(
+            "/api/ps5/install/cancel",
+            get(install_cancel_api::probe).post(install_cancel_api::cancel),
+        )
         .route("/api/ps5/console-tasks", get(console_tasks_api::list))
         .route("/api/ps5/console-sync", get(console_sync_api::snapshot))
         .route("/api/ps5/leases", get(console_sync_api::list))
@@ -14961,6 +14966,7 @@ fn build_app_and_mcp(
             post(join::quickplay::take_back_all_route),
         )
         .route("/api/join/retry_pick", post(join::quickplay::retry_pick))
+        .route("/api/join/restart", post(join::quickplay::restart_route))
         .route("/api/join/host_user", post(join::host_user_set))
         .route("/api/join/seat", post(join::seat))
         // Play Rooms viewers: pause or resume one, let one talk (join_room_api.rs).
@@ -14977,6 +14983,9 @@ fn build_app_and_mcp(
         .route("/api/join/rooms/art", get(join::rooms_art_proxy))
         // A room by its code's fingerprint (13.1.10), through to the hub's /rooms/find.
         .route("/api/join/rooms/find", get(join::rooms_find_proxy))
+        // A PS5Upload Play console by its console code's fingerprint (13.1.13), through to the
+        // hub's /consoles/find.
+        .route("/api/join/consoles/find", get(join::consoles_find_proxy))
         .route(
             "/api/join/rooms/{id}/preview",
             get(join::rooms_preview_proxy),

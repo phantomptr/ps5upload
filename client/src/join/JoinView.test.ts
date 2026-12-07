@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { backStep, endText, focusWhere, isPicking, pathLabel, pickText, pickWarning, roleNote, showsGuide, waitProfileText } from "./JoinView";
+import { backStep, endText, focusWhere, isPicking, pathLabel, pickerBanner, pickText, pickWarning, roleNote, showsGuide, waitProfileText } from "./JoinView";
+import { readServerMessage } from "../lib/joinProtocol";
 
 describe("guest's Back and Esc, for a TV's remote (#926)", () => {
   const base = { checking: false, guide: false, where: "game" as const, full: false };
@@ -158,5 +159,27 @@ describe("guest page: watching (viewers)", () => {
     expect(roleNote(tr, { moved: null, seatAsk: { ok: false, why: "not_now", s: 25, n: 1 } })).toBe("The host said not now.");
     expect(roleNote(tr, { moved: null, seatAsk: { ok: false, why: "slow_down", s: 20, n: 1 } })).toContain("20");
     expect(roleNote(tr, { moved: { player: 2, n: 2 }, seatAsk: { ok: true, why: null, s: null, n: 1 } })).toBe("You have a seat now: Player 2");
+  });
+});
+
+describe("the picker banner (engine picker / pick_guard, 13.1.13)", () => {
+  it("reads picker, pick_guard and auto_given from the status; an older engine says nothing", () => {
+    const m = readServerMessage(JSON.stringify({ status: { player: 2, picker: true, pick_guard: { on_host: true, blocked: true, host: "Pat" }, auto_given: true } }));
+    expect(m?.kind === "status" && m.status).toMatchObject({ picker: true, pickGuard: { onHost: true, blocked: true, host: "Pat" }, autoGiven: true });
+    const old = readServerMessage(JSON.stringify({ status: { player: 2 } }));
+    expect(old?.kind === "status" && old.status).toMatchObject({ picker: null, pickGuard: null, autoGiven: false });
+  });
+
+  it("says never pick the host's profile while the picker may be up, firmer once a ✕ was held back", () => {
+    expect(pickerBanner(tr, { picker: true, pickGuard: null, host: "Ann" }, null)).toBe(
+      "Never pick Ann's profile: it ends the game for everyone. Choose Add User › Play quickly.",
+    );
+    expect(pickerBanner(tr, { picker: true, pickGuard: { onHost: true, blocked: true, host: "Pat" }, host: "Ann" }, null)).toBe(
+      "That's Pat's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.",
+    );
+    // No name anywhere: "the host".
+    expect(pickerBanner(tr, { picker: true, pickGuard: null, host: null }, null)).toContain("Never pick the host's profile");
+    expect(pickerBanner(tr, { picker: false, pickGuard: { onHost: true, blocked: true, host: "Pat" }, host: "Ann" }, "Ann")).toBeNull();
+    expect(pickerBanner(tr, null, "Ann")).toBeNull();
   });
 });

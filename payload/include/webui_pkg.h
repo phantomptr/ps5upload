@@ -29,6 +29,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "install_cancel.h"
+
 #define WEBUI_PKG_STAGE_DIR "/user/data/ps5upload/pkg_temp"
 #define WEBUI_LOADER_PORT 9021
 #define WEBUI_INSTALLER_PORT 9115
@@ -49,6 +51,21 @@ int webui_pkg_icon(const char *path, uint8_t **png, size_t *len, const char **ca
  * is 409 "pkg_install_busy_by" with its name in `who`, or "title_busy" when it installs this title. */
 int webui_pkg_install_check(const char *path, int replace, const char **cause, char *who, size_t who_cap);
 
+/* Name on the PS5 (#1140, pkg_name.h): POST /api/pkg/name {"path"} answers the names a package on
+ * the console holds and whether they can be changed (pkg_name_names_json plus "writable": the file
+ * can be written where it is). 200, or a status with *cause ("pkg_name_share": a package on a share,
+ * which is not a file here; "pkg_name_unreadable" with the reason in detail; "pkg_name_journal": an
+ * earlier cut-off rename could not be put back) and the reason in detail (may be ""). */
+#include "pkg_name.h"
+int webui_pkg_name_json(const char *path, char *out, size_t cap, const char **cause, char *detail, size_t dcap);
+
+/* POST /api/pkg/rename: changes the names in place (pkg_name_apply) unless someone reads or changes
+ * the file (an install served from it, a copy, an upload: 409 "pkg_name_busy" with the holder in
+ * detail) or it can't be written ("pkg_name_read_only", 409). A rule that refuses is 400
+ * "pkg_name_refused" with the reason in detail; on any failure the file is as it was. */
+int webui_pkg_rename(const char *path, const pkg_name_change_t *chg, char *out, size_t cap, const char **cause,
+                     char *detail, size_t dcap);
+
 /* Registers AVA1_JOB_OP_PKG_INSTALL with ava1_op.c. */
 void webui_pkg_register_ops(void);
 
@@ -58,6 +75,18 @@ int webui_pkg_installer_ensure_json(char *out, size_t cap);
 
 /* 1 while a package install runs. */
 int webui_pkg_installing(void);
+
+/* Cancel on the console an install Sony's installer has taken (#1017; install_cancel.h): the
+ * console's download task for `content_id` (a package of `kind`: game, app, patch, dlc) is stopped
+ * and unregistered, and the PS5 deletes what it installed so far. With `content_id` NULL or "", or
+ * the same as this helper's own running install, that install is the one cancelled, and its job
+ * ends as cancelled. 0 done; -1 refused with r->cause ("no_install" when no content id was given
+ * and none of ours runs). Off (r->cause "unsupported") unless install_cancel_available. */
+int webui_pkg_console_cancel(const char *content_id, const char *kind, ic_result_t *r);
+
+/* "game"/"app"/"patch"/"dlc" of the install Sony has taken from this helper, and its content id
+ * (cap 40), when one runs: 1, else 0. */
+int webui_pkg_taken(char *content_id, size_t cap, char *kind, size_t kind_cap);
 
 /* Sends the payload at `path` to the loader. 200 with *sent, or an HTTP status with *cause
  * ("payload_not_elf", "payload_too_large", "payload_is_helper", "pkg_install_busy",

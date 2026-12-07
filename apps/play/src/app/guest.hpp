@@ -84,6 +84,11 @@ struct GuestView
     int queue_pos = 0;
     int host_pick = 0;
     char free_guest[48] = {};
+    // the PS5's picker (13.1.13, proto::GuestEvent): may be up for this player; the cursor on the
+    // host's profile / a ✕ held back there; a free user given by the engine itself
+    bool picker = false, guard_on_host = false, guard_blocked = false, auto_given = false;
+    char guard_host[48] = {};
+    std::uint32_t statuses = 0; // status messages heard (the picker's word comes with the first)
     char codec_warning[12] = {};
     std::uint64_t phase_since_us = 0;
     std::uint64_t pictures = 0, sounds = 0, pads_sent = 0;

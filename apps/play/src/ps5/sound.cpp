@@ -29,6 +29,7 @@ audio::PcmRing ring;
 alignas(16) std::uint8_t opus_state[32768];
 OpusDecoder *opus = nullptr;
 bool streaming = false;
+std::atomic<bool> alone{false}; // the room's voices over the menu sounds (the host's TV)
 Stats st;
 const std::int16_t *music_pcm = nullptr;
 std::size_t music_frames = 0, music_pos = 0;
@@ -179,6 +180,9 @@ void *thread_main(void *) noexcept
                 block[i * 2 + 1] = static_cast<std::int16_t>(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
             }
         }
+        // the host's room voice on the TV: the others over the menu's sounds
+        if (!stream && alone.load())
+            voice_io::mix(block, kBlock);
         beat(Beat::sound, 1);
         const int rc = sceAudioOutOutput(port, block);
         if (rc < 0)
@@ -192,6 +196,11 @@ void *thread_main(void *) noexcept
     return nullptr;
 }
 } // namespace
+
+void voices_alone(bool on) noexcept
+{
+    alone.store(on);
+}
 
 bool init(const std::uint8_t *pcm, std::size_t bytes) noexcept
 {

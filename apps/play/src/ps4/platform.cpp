@@ -20,6 +20,7 @@
 #include "sys4.hpp"
 
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
@@ -159,6 +160,12 @@ MicState mic_state() noexcept { return voice_io::state(); }
 void voice_volume(int speaker, int percent, bool muted) noexcept { voice_io::volume(speaker, percent, muted); }
 void voice_duck(int level) noexcept { voice_io::duck(level); }
 std::uint32_t voice_speaking() noexcept { return voice_io::speaking(); }
+// Hosting is the PS5's (the PS4 app has no Host): kept for the shared code.
+void host_voice(Companion *c) noexcept { voice_io::set_host(c); }
+void voice_packet(std::uint8_t speaker, std::uint16_t seq, const std::uint8_t *opus, std::size_t len) noexcept
+{
+    voice_io::packet(speaker, seq, opus, len);
+}
 int local_pads(LocalPad *out) noexcept
 {
     padio::Extra e[padio::kExtra];
@@ -235,9 +242,14 @@ void exit_app() noexcept
     log("app: exit");
     padio::stream_to(nullptr); // the host's rumble off, the light bar back to the system
     sceKernelUsleep(50000);
-    sceSystemServiceLoadExec("exit", nullptr);
-    for (;;)
-        sceKernelUsleep(1000000);
+    const int rc = sceSystemServiceLoadExec("exit", nullptr);
+    log("app: sceSystemServiceLoadExec returned %#x", rc);
+    // The system normally ends the app within moments; if it said no or never does, end here
+    // rather than sit on a frozen screen.
+    for (int i = 0; i < 30; ++i)
+        sceKernelUsleep(100000);
+    log("app: still running 3 s after the exit request, ending");
+    _exit(0);
 }
 GuestSinks &sinks() noexcept { return sinks_instance; }
 std::uint8_t *message_buffer(int which, std::size_t *cap) noexcept
@@ -298,6 +310,18 @@ namespace
         sceKernelUsleep(16000);
     }
 }
+// The PS4 closing the app (PS button > Close Application) runs the exit handlers: say so in the log,
+// then end without running destructors, which other threads may still be using.
+void closed_by_system() noexcept
+{
+    log("app: closed by the system");
+    _exit(0);
+}
+void on_term(int) noexcept
+{
+    log("app: SIGTERM");
+    _exit(0);
+}
 } // namespace
 
 int main()
@@ -351,7 +375,12 @@ int main()
     std::uint8_t *music = load_asset("/app0/assets/music.pcm", &music_len);
     ps4::sound::init(music, music_len);
     net::init();
-    static App app(PLAY_VERSION, bg, logo);
+    // Never destroyed: closing the app from the PS4's menu runs the exit handlers while the video,
+    // sound, network and room threads still run, and a `static App`'s destructor then tore their
+    // state down under them (CE-34878-0 on every close). The app ends at once instead.
+    App &app = *new App(PLAY_VERSION, bg, logo);
+    std::atexit(closed_by_system);
+    signal(SIGTERM, on_term);
     app.load_settings();
     app.frame(net::now_us(), ui_px, layer);
     log("splash: hide %#x", sceSystemServiceHideSplashScreen());

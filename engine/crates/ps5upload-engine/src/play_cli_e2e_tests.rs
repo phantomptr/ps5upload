@@ -443,6 +443,9 @@ async fn play_cli_rooms_end_to_end() {
             p,
             &token,
             "--allow-group-first",
+            // the host's own voice from the TV (13.1.13): 20 frames, as the host
+            "--host-voice",
+            "20",
             "--seconds",
             "4",
         ],
@@ -451,6 +454,14 @@ async fn play_cli_rooms_end_to_end() {
     assert!(
         out.contains("came=group") && out.contains("group=2 own=1"),
         "the TV sees the PS5's group:\n{out}"
+    );
+    assert!(
+        out.contains("host_voice sent=20"),
+        "the TV sent its voice:\n{out}"
+    );
+    assert!(
+        out.contains("host_talk link=1 mic_from=tv"),
+        "the TV has the host's mic:\n{out}"
     );
     assert!(
         out.contains("doc_user user=user4096 owner=user4096"),
@@ -610,6 +621,12 @@ async fn play_cli_rooms_end_to_end() {
             .unwrap_or(0)
             > 0,
         "Sam's voice reached Lee:\n{out}"
+    );
+    assert!(
+        field(&out, "chat lines", "speakers")
+            .and_then(|n| u32::from_str_radix(&n, 16).ok())
+            .is_some_and(|m| m & 1 == 1),
+        "the host's voice from the TV (speaker 0) reached Lee:\n{out}"
     );
 
     // 8. "It's me": the host's own device (this computer) asks; the TV answers it, and with no

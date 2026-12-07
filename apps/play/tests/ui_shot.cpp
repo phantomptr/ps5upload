@@ -103,6 +103,8 @@ MicState mic_state() noexcept
 void voice_volume(int, int, bool) noexcept {}
 void voice_duck(int) noexcept {}
 std::uint32_t voice_speaking() noexcept { return 0; }
+void host_voice(Companion *) noexcept {}
+void voice_packet(std::uint8_t, std::uint16_t, const std::uint8_t *, std::size_t) noexcept {}
 int local_pads(LocalPad *out) noexcept
 {
     for (int i = 0; i < kLocalPads; ++i)
@@ -249,7 +251,11 @@ int main(int argc, char **argv)
         e.answers[0].info.together = 1;
         e.room.state = WaitingRoom::View::ready;
         std::snprintf(e.room.qr, sizeof e.room.qr, "%s",
-                      "https://ps5upload.phantomptr.com/join/#ps5=QmC7v41CxdU7YX73vWnXjh&t=F3wc41E7TkEaYdwc&hub=hub.phantomptr.com");
+                      "https://ps5upload.phantomptr.com/join/#ps5=QmC7v41CxdU7YX73vWnXjh&t=F3wc41E7TkEaYdwc&hub=hub.phantomptr.com"
+                      "&k=BHuX3LwYrjvLs6Kk3gJ0c0SuhLz9tV7ka6Qe1-lO5pYw3nC9mXfKk8aT2bRq4uVyZx7wE1sDgH0jL5nPq9rStUv");
+        // the console code (13.1.13)
+        std::snprintf(e.room.code, sizeof e.room.code, "%s", "7KM29P");
+        std::snprintf(e.room.code_show, sizeof e.room.code_show, "%s", "7KM-29P");
         shot("home-easy", App::Screen::home, e);
         e.room = WaitingRoom::View{};
         e.room.expired = true;
@@ -326,6 +332,18 @@ int main(int argc, char **argv)
         q.guest.pick[0] = 0;
         q.pad_help = true;
         shot("playing-pad-help", App::Screen::playing, q);
+        // 13.1.13: the PS5's picker may be up: the sheet and the big card give way, the top says
+        // never the host's profile; a ✕ held back there; no name known
+        App::Fake g = f;
+        std::snprintf(g.guest.pick, sizeof g.guest.pick, "picking");
+        g.guest.picker = true;
+        g.pad_help = true;
+        std::snprintf(g.guest.host_user, sizeof g.guest.host_user, "Yun");
+        shot("playing-picker-guard", App::Screen::playing, g);
+        g.guest.guard_blocked = g.guest.guard_on_host = true;
+        shot("playing-picker-blocked", App::Screen::playing, g);
+        g.guest.host_user[0] = 0;
+        shot("playing-picker-blocked-plain", App::Screen::playing, g);
     }
     f.host.phase = CompanionView::pairing;
     std::snprintf(f.host.pair_display, sizeof f.host.pair_display, "PQR-STU");

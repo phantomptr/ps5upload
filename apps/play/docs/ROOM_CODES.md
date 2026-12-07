@@ -50,7 +50,7 @@ cross-client audits of the same day); building for 13.1.10.
 |---|---|
 | Browser, phone | Rooms list or link; **Have a room code?** box on the Rooms page and join page |
 | Desktop app | Rooms list, link, or **Join with a room code or link** |
-| PS5 / PS4 app | Home rows (nearby, played with before), Rooms list, **Join with a room code** (code keyboard, sends after the 6th character; no computer picker), phone QR |
+| PS5 / PS4 app | Home rows (nearby, played with before), Rooms list, **Join with a room code** (code keyboard, sends after the 6th character; no computer picker), phone QR or the console code beside it (13.1.13: a separate 6-character code for *this console*, not a room; docs/EASY_JOIN.md) |
 
 PS4 until WebRTC is ported: rooms only reachable over the internet are marked on their cards and
 say so before the code is typed.

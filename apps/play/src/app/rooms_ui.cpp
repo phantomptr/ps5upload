@@ -490,6 +490,12 @@ void App::run_pending() noexcept
         mic_on_ = true;
         guest_->send_mic("on");
         break;
+    case Pending::host_mic:
+        // back on My room: the voice link comes on again with the notice, then the mic (hv_mic_)
+        hv_mic_ = true;
+        if (hv_on_)
+            host_->room_mic("on");
+        break;
     case Pending::chat:
         // in a game: chat over the picture (TOUCHPAD + △ asked for it)
         if (streaming_ && screen_ == Screen::playing)
@@ -819,6 +825,24 @@ void App::choose_card(const rooms::Card &k, bool watch) noexcept
                                                                         : notice::Need::rooms_list),
                          Pending::join_card))
             return;
+    }
+    // The phone handed over this room (its code, or its link) with its password: tried once
+    // without the keyboard (a wrong one is refused and ✕ types it again, as for any card). Used
+    // once, and only for that room.
+    if (handed_pw_[0])
+    {
+        char pw[sizeof handed_pw_];
+        std::memcpy(pw, handed_pw_, sizeof pw);
+        std::memset(handed_pw_, 0, sizeof handed_pw_);
+        const bool for_it = handed_pw_room_[0] && !std::strcmp(k.room, handed_pw_room_);
+        handed_pw_room_[0] = 0;
+        if (k.pw && for_it)
+        {
+            join_card(k, pw, watch);
+            std::memset(pw, 0, sizeof pw);
+            return;
+        }
+        std::memset(pw, 0, sizeof pw);
     }
     if (k.pw && k.group != rooms::Group::shared)
     {

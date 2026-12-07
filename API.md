@@ -595,6 +595,13 @@ starts Remote Play for that console with no page (refused as `POST /api/ps5/rp/s
 its way) and opens Play Together with an invite once the first picture comes; answered at once,
 then `{"hosting": {req, stage: "passcode" | "room" | "open" | "failed", error?}}`. The status's
 `remote_play` lists `users: [{name, chosen}]` (names only) and says `host: true`.
+The host's room voice on the TV (13.1.13; the status's `remote_play.host_voice: true`):
+`voice_link {on, notice?}` puts the socket on the room's talk as the host, as the host page's
+socket is: it then gets the room's voice bundles (binary `0x0B`) and the `voice`, `comms`,
+`muted` and `comms_refused` messages (chat lines stay in the status), and sends `{"room_mic":
+"on" | "off" | "ptt_down" | "ptt_up"}` and its frames (binary `0x0A`). One host voice at a time:
+of the host page and the TV, the last to turn the mic on is heard (the host's `voice` state says
+`mic_from: "page" | "tv" | null`); the other's frames are dropped and its "off" ignored.
 On the guest socket a knock that needs the password and didn't say it gets `{"knock":
 "challenge", "c", "pk"}` and answers `{"knock": "sealed", "blob"}`. PS5Upload Play reaches an
 internet room's lobby through this home's engine: `GET /api/join/bridge` with `{"bridge": {"v": 2,
@@ -614,7 +621,8 @@ doubling up to 30. This computer is never limited.
 
 People in a room can type, send quick messages and talk. Everything goes through the host's engine
 over each person's existing connection: a guest's `/api/join/ws` socket (or its internet data
-channel), and the host page's `/api/ps5/rp/ws` socket. Nothing goes through the hub. Nothing is
+channel), the host page's `/api/ps5/rp/ws` socket, and PS5Upload Play's `/api/play/app` when the
+host talks from the TV (`voice_link`, above). Nothing goes through the hub. Nothing is
 recorded or stored: chat lines live in memory for the room's life (the last 50), voice only for the
 60 ms a frame may wait. Bug reports carry counts only.
 

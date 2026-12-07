@@ -23,8 +23,43 @@ import { useRoomsSource } from "./PlayRoom/RoomsTab";
 import { KnockForm } from "../../components/RoomsBrowserCore";
 import { findRoom, roomCodeOf, type FindAnswer } from "../../lib/room/roomCode";
 import type { RoomsSource } from "../../lib/room/hubRooms";
+import { DEFAULT_HUB, canWatchOnPs5, handoffLink } from "../../join/ps5Handoff";
+import { ConsoleStep } from "../../join/Ps5Page";
 
 type Tr = ReturnType<typeof useTr>;
+
+/** "Play on my PS5 / PS4" in the app's invite step, as on the invite page: the code PS5Upload
+ *  Play shows on the friend's own console, typed here (join/Ps5Page ConsoleStep). The console
+ *  is found through this app's engine, the hub itself when that can't. */
+export function PlayOnPs5Here({ link, source, hub }: { link: string; source: RoomsSource | null; hub: string }) {
+  const tr = useTr();
+  const [open, setOpen] = useState(false);
+  const invite = handoffLink(link) ? { link: link.trim(), name: handoffLink(link)?.name ?? null } : null;
+  if (!invite) return null;
+  return (
+    <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+      {open ? (
+        <ConsoleStep
+          invite={invite}
+          source={source ?? { base: `https://${DEFAULT_HUB}`, viaEngine: false }}
+          hub={hubHost(hub)}
+          tone="app"
+          onBack={() => setOpen(false)}
+        />
+      ) : (
+        <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(true)} data-testid="join-invite-ps5">
+          {tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The hub's host from the address the app was set up with (`hub.example`, `wss://hub.example/ws`). */
+export function hubHost(hub: string): string {
+  const h = hub.replace(/^[a-z]+:\/\//i, "").split("/")[0];
+  return h || DEFAULT_HUB;
+}
 
 /** What a typed code leads to: a host playing nearby (today's way, no hub needed), else the room
  *  the hub finds by it (ROOM_CODES.md), else why not. `null` source: the hub isn't known yet. */
@@ -285,10 +320,23 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
             >
               {tr("join_button", undefined, "Join")}
             </Button>
+            {/* Watching instead: a room that takes viewers (its card said so). */}
+            {invite.room && canWatchOnPs5(text) && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!name.trim()}
+                onClick={() => void go({ ...invite, room: { ...invite.room!, watch: true } }, name)}
+                data-testid="join-invite-watch"
+              >
+                {tr("join_choose_watch", undefined, "Watch")}
+              </Button>
+            )}
             <Button type="button" variant="secondary" onClick={() => setInvite(null)} data-testid="join-invite-cancel">
               {tr("join_cancel", undefined, "Cancel")}
             </Button>
           </div>
+          <PlayOnPs5Here link={text} source={source} hub={hub} />
         </form>
         {dialog}
       </div>

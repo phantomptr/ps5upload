@@ -33,6 +33,8 @@
  * failure of the request.
  */
 const STATUS_ENDPOINTS = new Set([
+  // ok:false carries the console's reason (no_task, not_available), shown to the user
+  "consoleCancelInstall",
   "fwSpoofStatus",
   "profileInfo",
   "appListRunning",

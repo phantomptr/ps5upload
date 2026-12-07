@@ -1,15 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { parsePs5Fragment, type Ps5Target } from "../lib/joinProtocol";
+import { b64url, fromB64url } from "../lib/room/knock";
 import {
   canWatchOnPs5,
+  consoleCodeKey,
+  consoleCodeOf,
+  findConsole,
   freshInvite,
+  readConsoleFind,
+  sealHandoff,
+  sendByConsoleCode,
+  SITE_HUB_SOURCE,
   freshTarget,
   hubAllowed,
   INVITE_FRESH_MS,
   INVITE_KEY,
   saveInvite,
   saveTarget,
+  sendCodeToPs5,
   sendToPs5,
   TARGET_FRESH_MS,
   TARGET_KEY,
@@ -63,7 +72,10 @@ describe("what the phone remembers", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("a scanned PS5 for 10 minutes", () => {
+  it("a scanned PS5 for 30 minutes, with its key", () => {
+    expect(TARGET_FRESH_MS).toBe(30 * 60_000);
+    saveTarget({ ...TARGET, k: "B".repeat(87) }, 1_000);
+    expect(freshTarget(2_000)).toEqual({ ...TARGET, k: "B".repeat(87) });
     saveTarget(TARGET, 1_000);
     expect(JSON.parse(store.get(TARGET_KEY)!)).toEqual({ ...TARGET, at: 1_000 });
     expect(freshTarget(1_000 + TARGET_FRESH_MS - 1)).toEqual(TARGET);
@@ -192,7 +204,7 @@ describe("sending the invite to the PS5", () => {
     ws.open();
     ws.hub({ t: "joined", gid: "g" });
     expect(ws.sent[1]).toEqual({ v: 1, t: "signal", to: "host", data: { invite: { link: LAN_LINK, t: NONCE } } });
-    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "busy" } });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "route" } });
     await expect(done).resolves.toBe("refused");
   });
 
@@ -263,5 +275,230 @@ describe('"Watch on my PS5"', () => {
     expect(canWatchOnPs5(`${NET_LINK}&watch=1`)).toBe(false);
     expect(canWatchOnPs5(`${LAN_LINK}&watch=1`)).toBe(false);
     expect(canWatchOnPs5("not a link")).toBe(false);
+  });
+});
+
+describe("sending a room code to the PS5", () => {
+  beforeEach(() => {
+    FakeWs.last = null;
+    FakeWs.made = [];
+  });
+
+  it("signals the code (no dash) with the TV's nonce, the password only when typed", async () => {
+    let done = sendCodeToPs5(TARGET, " k7m-2qx ", "", { WebSocketImpl: WS });
+    let ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    expect(ws.sent[1]).toEqual({ v: 1, t: "signal", to: "host", data: { code: { code: "K7M2QX", t: NONCE } } });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: true } });
+    await expect(done).resolves.toBe("ok");
+
+    done = sendCodeToPs5(TARGET, "K7M2QX", "pa ss", { WebSocketImpl: WS });
+    ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    expect(ws.sent[1]).toEqual({ v: 1, t: "signal", to: "host", data: { code: { code: "K7M2QX", password: "pa ss", t: NONCE } } });
+    // An app from before codes can't read it: update the app.
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "link" } });
+    await expect(done).resolves.toBe("update");
+
+    done = sendCodeToPs5(TARGET, "K7M2QX", "", { WebSocketImpl: WS });
+    ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "busy" } });
+    await expect(done).resolves.toBe("not_open");
+  });
+
+  it("only to the default hub, and only a real code", async () => {
+    await expect(sendCodeToPs5({ ...TARGET, hub: "hub.example.net" }, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
+    await expect(sendCodeToPs5(TARGET, "K7M2Q", "", { WebSocketImpl: WS })).resolves.toBe("hint");
+    await expect(sendCodeToPs5(null, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
+    expect(FakeWs.made).toEqual([]);
+  });
+
+  it("an invite the app can't read is still just refused (not an update)", async () => {
+    const done = sendToPs5(TARGET, { link: LAN_LINK, name: null }, { WebSocketImpl: WS });
+    const ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "link" } });
+    await expect(done).resolves.toBe("refused");
+  });
+});
+
+// ---- the console's code and the sealed hand-off (13.1.13) ------------------------------------
+
+/** Opens a sealed hand-off as PS5Upload Play does (seal.cpp open_handoff), with the console's
+ *  private key. */
+async function openSealed(blob: string, room: string, sk: CryptoKey): Promise<unknown> {
+  const raw = fromB64url(blob)!;
+  expect(raw[0]).toBe(1);
+  const subtle = globalThis.crypto.subtle;
+  const eph = await subtle.importKey("raw", raw.slice(1, 66), { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const shared = await subtle.deriveBits({ name: "ECDH", public: eph }, sk, 256);
+  const hk = await subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  const aes = await subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new TextEncoder().encode(room), info: new TextEncoder().encode("ps5upload play handoff v1") },
+    hk,
+    { name: "AES-GCM", length: 128 },
+    false,
+    ["decrypt"],
+  );
+  const plain = await subtle.decrypt({ name: "AES-GCM", iv: raw.slice(66, 78) }, aes, raw.slice(78));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+async function consoleKey(): Promise<{ pk: string; sk: CryptoKey }> {
+  const kp = (await globalThis.crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+  return { pk: b64url(new Uint8Array(await globalThis.crypto.subtle.exportKey("raw", kp.publicKey))), sk: kp.privateKey };
+}
+
+const until = async (f: () => boolean) => {
+  for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 1));
+};
+
+describe("the console's code", () => {
+  it("reads as a room code does, and its fingerprint is PS5Upload Play's", async () => {
+    expect(consoleCodeOf("7km 29p")).toBe("7KM29P");
+    expect(consoleCodeOf("7KM-29P")).toBe("7KM29P");
+    expect(consoleCodeOf("7KM-29")).toBeNull();
+    expect(consoleCodeOf("0KM29P")).toBeNull();
+    // The same vector as apps/play's test (invite::console_code_key).
+    expect(await consoleCodeKey("7km-29p")).toBe("ao25WCUFi40DNwhIhiTpDg");
+    expect(await consoleCodeKey("nope")).toBeNull();
+  });
+
+  it("reads the hub's answer: only a room and a key, never more", () => {
+    const pk = "B".repeat(87);
+    expect(readConsoleFind(200, { room: ROOM, pk }, "hub.phantomptr.com")).toEqual({ kind: "found", target: { room: ROOM, t: "", hub: "hub.phantomptr.com", k: pk } });
+    expect(readConsoleFind(200, { room: "x", pk }, "h").kind).toBe("unreachable");
+    expect(readConsoleFind(200, { room: ROOM }, "h").kind).toBe("unreachable");
+    expect(readConsoleFind(404, { why: "no_console" }, "h").kind).toBe("none");
+    // A hub from before console codes: its own 404.
+    expect(readConsoleFind(404, null, "h").kind).toBe("unreachable");
+    expect(readConsoleFind(429, { why: "rate_limited", retry_s: 40 }, "h").kind).toBe("busy");
+  });
+
+  it("asks the hub (or the engine's proxy) by the fingerprint only", async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (u: string) => {
+      asked.push(u);
+      return new Response(JSON.stringify({ why: "no_console" }), { status: 404 });
+    }) as unknown as typeof fetch;
+    expect((await findConsole({ base: "https://hub.phantomptr.com", viaEngine: false }, "hub.phantomptr.com", "7KM29P", { fetchImpl })).kind).toBe("none");
+    expect((await findConsole({ base: "http://127.0.0.1:19113", viaEngine: true }, "hub.phantomptr.com", "7KM29P", { fetchImpl })).kind).toBe("none");
+    expect(asked).toEqual([
+      "https://hub.phantomptr.com/consoles/find?k=ao25WCUFi40DNwhIhiTpDg",
+      "http://127.0.0.1:19113/api/join/consoles/find?k=ao25WCUFi40DNwhIhiTpDg",
+    ]);
+    expect(asked.join()).not.toContain("7KM29P");
+  });
+});
+
+describe("sending by the console's code", () => {
+  beforeEach(() => {
+    FakeWs.last = null;
+    FakeWs.made = [];
+  });
+
+  it("finds the console, seals the invite with the password and the code, and says Sent", async () => {
+    const { pk, sk } = await consoleKey();
+    const find = vi.fn(async () => ({ kind: "found" as const, target: { room: ROOM, t: "", hub: "hub.phantomptr.com", k: pk } }));
+    const done = sendByConsoleCode(SITE_HUB_SOURCE, "hub.phantomptr.com", "7km-29p", { invite: { link: ROOM_LINK, name: "Alex" } }, "secret pw", {
+      WebSocketImpl: WS,
+      find,
+    });
+    await until(() => !!FakeWs.last);
+    const ws = FakeWs.last!;
+    expect(ws.url).toBe("wss://hub.phantomptr.com/ws");
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    const sent = ws.sent[1] as { data: { sealed: string } };
+    // The hub sees a blob only: no link, no password, no code.
+    expect(Object.keys(sent.data)).toEqual(["sealed"]);
+    expect(JSON.stringify(ws.sent)).not.toContain("secret pw");
+    expect(JSON.stringify(ws.sent)).not.toContain("7KM29P");
+    expect(await openSealed(sent.data.sealed, ROOM, sk)).toEqual({ invite: { link: ROOM_LINK, name: "Alex", password: "secret pw" }, cc: "7KM29P" });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: true } });
+    await expect(done).resolves.toBe("ok");
+    expect(find).toHaveBeenCalledWith(SITE_HUB_SOURCE, "hub.phantomptr.com", "7KM29P");
+  });
+
+  it("a room found by its own code goes as that code", async () => {
+    const { pk, sk } = await consoleKey();
+    const find = async () => ({ kind: "found" as const, target: { room: ROOM, t: "", hub: "hub.phantomptr.com", k: pk } });
+    const done = sendByConsoleCode(SITE_HUB_SOURCE, "hub.phantomptr.com", "7KM29P", { roomCode: "K7M2QX" }, "", { WebSocketImpl: WS, find });
+    await until(() => !!FakeWs.last);
+    const ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    expect(await openSealed((ws.sent[1] as { data: { sealed: string } }).data.sealed, ROOM, sk)).toEqual({ code: { code: "K7M2QX" }, cc: "7KM29P" });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "link" } });
+    await expect(done).resolves.toBe("update");
+  });
+
+  it("each way it can go wrong, with its next step", async () => {
+    const { pk } = await consoleKey();
+    const found = async () => ({ kind: "found" as const, target: { room: ROOM, t: "", hub: "hub.phantomptr.com", k: pk } });
+    const inv = { invite: { link: LAN_LINK, name: null } };
+    const o = { WebSocketImpl: WS };
+    expect(await sendByConsoleCode(SITE_HUB_SOURCE, "h", "bad", inv, "", { ...o, find: found })).toBe("stale");
+    expect(await sendByConsoleCode(SITE_HUB_SOURCE, "h", "7KM29P", inv, "", { ...o, find: async () => ({ kind: "none" as const }) })).toBe("stale");
+    expect(await sendByConsoleCode(SITE_HUB_SOURCE, "h", "7KM29P", inv, "", { ...o, find: async () => ({ kind: "busy" as const }) })).toBe("busy");
+    expect(await sendByConsoleCode(SITE_HUB_SOURCE, "h", "7KM29P", inv, "", { ...o, find: async () => ({ kind: "unreachable" as const }) })).toBe("unreachable");
+    const answer = async (m: unknown) => {
+      FakeWs.last = null;
+      const done = sendByConsoleCode(SITE_HUB_SOURCE, "h", "7KM29P", inv, "", { ...o, find: found });
+      await until(() => !!FakeWs.last);
+      const ws = FakeWs.last!;
+      ws.open();
+      ws.hub(m);
+      return done;
+    };
+    // The waiting room closed a moment ago: Play isn't on its home screen.
+    expect(await answer({ t: "error", why: "no_room" })).toBe("not_open");
+    const said = async (why: string) => {
+      FakeWs.last = null;
+      const done = sendByConsoleCode(SITE_HUB_SOURCE, "h", "7KM29P", inv, "", { ...o, find: found });
+      await until(() => !!FakeWs.last);
+      const ws = FakeWs.last!;
+      ws.open();
+      ws.hub({ t: "joined", gid: "g" });
+      ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why } });
+      return done;
+    };
+    expect(await said("code")).toBe("stale");
+    expect(await said("sealed")).toBe("stale");
+    expect(await said("busy")).toBe("not_open");
+    expect(await said("route")).toBe("refused");
+  });
+
+  it("the QR code's key seals the hand-off too, with the TV's nonce inside", async () => {
+    const { pk, sk } = await consoleKey();
+    const done = sendToPs5({ ...TARGET, k: pk }, { link: ROOM_LINK, name: "Alex" }, { WebSocketImpl: WS, password: "pw12" });
+    await until(() => !!FakeWs.last);
+    const ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    const blob = (ws.sent[1] as { data: { sealed: string } }).data.sealed;
+    expect(JSON.stringify(ws.sent)).not.toContain(NONCE);
+    expect(await openSealed(blob, ROOM, sk)).toEqual({ invite: { link: ROOM_LINK, name: "Alex", t: NONCE, password: "pw12" } });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: true } });
+    await expect(done).resolves.toBe("ok");
+  });
+
+  it("an older app's QR code (no key): sent as before, and never a password in the clear", async () => {
+    const done = sendToPs5(TARGET, { link: ROOM_LINK, name: "Alex" }, { WebSocketImpl: WS, password: "pw12" });
+    const ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    expect(ws.sent[1]).toEqual({ v: 1, t: "signal", to: "host", data: { invite: { link: ROOM_LINK, name: "Alex", t: NONCE } } });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: true } });
+    await expect(done).resolves.toBe("ok");
+  });
+
+  it("seals nothing without a usable key", async () => {
+    expect(await sealHandoff("short", ROOM, {})).toBeNull();
   });
 });

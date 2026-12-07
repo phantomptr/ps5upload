@@ -515,3 +515,70 @@ fn defaults_follow_the_rooms_visibility() {
         (ChatMode::On, VoiceMode::Open, false)
     );
 }
+
+#[test]
+fn the_tv_talks_and_hears_as_the_host_one_host_voice_at_a_time() {
+    let console = "10.99.0.77";
+    let page = attach(console, HOST_PID, "Host", None, true);
+    let tv = attach_tv(console);
+    let sam = attach(console, 1, "Sam", Some(2), false);
+    for l in [&page, &tv, &sam] {
+        l.on_text(r#"{"notice": 1}"#);
+    }
+    sam.on_text(r#"{"mic": "on"}"#);
+    // Sam talks: the TV hears him as the host page does.
+    sam.on_binary(&up_frame(1, 90, &[1; 30]));
+    assert_eq!(heard(&tv.shared), vec![(1, 1)]);
+    assert_eq!(heard(&page.shared), vec![(1, 1)]);
+    // The TV turns the host's mic on: its voice reaches Sam as the host's (speaker 0), and the
+    // host's state says the TV has the mic.
+    texts(&page.shared);
+    tv.on_text(r#"{"room_mic": "on"}"#);
+    let got = texts(&page.shared);
+    let v = with_key(&got, "voice");
+    let full = v.iter().rfind(|v| v.get("mic_from").is_some()).unwrap();
+    assert_eq!(full["mic_from"], "tv");
+    assert_eq!(full["mic"], "on");
+    assert!(tv.on_binary(&up_frame(7, 90, &[2; 30])));
+    assert_eq!(heard(&sam.shared), vec![(0, 7)]);
+    // Sam is told the host speaks.
+    with_room(console, |r| r.housekeep(Instant::now()));
+    let got = texts(&sam.shared);
+    assert!(with_key(&got, "voice").iter().any(|v| v["speaking"]
+        .as_array()
+        .is_some_and(|s| s.contains(&0.into()))));
+    // The page (whose mic is not the one on) sends a frame: dropped, never mixed with the TV's.
+    page.on_binary(&up_frame(1, 90, &[3; 30]));
+    assert!(heard(&sam.shared).is_empty());
+    // The page's "off" does not take the TV's mic away.
+    page.on_text(r#"{"room_mic": "off"}"#);
+    assert!(with_room(console, |r| r.people[&HOST_PID].mic_on).unwrap());
+    // The page turns the mic on: it has it now, and the TV's frames are dropped.
+    texts(&tv.shared);
+    page.on_text(r#"{"room_mic": "on"}"#);
+    tv.on_binary(&up_frame(8, 90, &[2; 30]));
+    assert!(heard(&sam.shared).is_empty());
+    page.on_binary(&up_frame(2, 90, &[3; 30]));
+    assert_eq!(heard(&sam.shared), vec![(0, 2)]);
+    let got = texts(&tv.shared);
+    let v = with_key(&got, "voice");
+    let full = v.iter().rfind(|v| v.get("mic_from").is_some()).unwrap();
+    assert_eq!(
+        full["mic_from"], "page",
+        "the TV is told the page has the mic"
+    );
+    // The TV takes it back, then leaves: the host's mic goes off with it.
+    tv.on_text(r#"{"room_mic": "on"}"#);
+    drop(tv);
+    with_room(console, |r| {
+        let h = &r.people[&HOST_PID];
+        assert!(!h.mic_on);
+        assert_eq!(h.mic_from, None);
+    });
+    // The page still hears the room.
+    sam.on_binary(&up_frame(3, 90, &[1; 30]));
+    assert_eq!(heard(&page.shared), vec![(1, 3)]);
+    drop(sam);
+    drop(page);
+    room_closed(console);
+}

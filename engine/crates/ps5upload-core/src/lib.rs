@@ -30,6 +30,7 @@ pub mod home_restart;
 pub mod host_info;
 pub mod host_names;
 pub mod hw;
+pub mod install_cancel;
 pub mod installer_client;
 pub mod kraken;
 pub mod leases;

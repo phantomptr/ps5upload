@@ -1299,6 +1299,87 @@ async fn the_lobby_lists_the_room_and_runs_a_sealed_knock() {
     fresh_settings();
 }
 
+/// The console lookup by code (13.1.13) through this engine's proxy: the hub's answers passed
+/// on as they are (`{"room","pk"}`, 404 `no_console`), 400 for anything that is not a
+/// fingerprint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_consoles_find_proxy_passes_the_hubs_answers_on() {
+    use futures_util::{SinkExt, StreamExt};
+    let _turn = PARTY_TESTS.lock().await;
+    let hub = ps5upload_hub::Hub::start(
+        ps5upload_hub::Config {
+            http_listen: "127.0.0.1:0".parse().unwrap(),
+            stun_listen: Vec::new(),
+            ..ps5upload_hub::Config::default()
+        },
+        std::sync::Arc::new(|_: &str| {}),
+    )
+    .await
+    .unwrap();
+    let hub_ws = format!("ws://{}/ws", hub.http_addr);
+    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Settings {
+        hub_url: hub_ws.clone(),
+        stun: Vec::new(),
+        upnp: false,
+        ..Settings::default()
+    });
+    // A PS5Upload Play waiting room (a plain room) that shows a console code.
+    let secret = "s".repeat(43);
+    let room = ps5upload_hub::hub::room_for_secret(&secret);
+    let (mut ws, _) = tokio_tungstenite::connect_async(hub_ws.as_str())
+        .await
+        .unwrap();
+    let send = |v: serde_json::Value| TMsg::Text(v.to_string().into());
+    ws.send(send(
+        serde_json::json!({"v": 1, "t": "host", "room": room, "secret": secret}),
+    ))
+    .await
+    .unwrap();
+    let pk = format!("B{}", "A".repeat(86));
+    let cc = ps5upload_hub::rooms::console_code_key("7KM-29P");
+    ws.send(send(
+        serde_json::json!({"v": 1, "t": "ccode", "cc": cc, "pk": pk}),
+    ))
+    .await
+    .unwrap();
+    let mut got = Vec::new();
+    while got.len() < 2 {
+        let m = tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .expect("the hub answers")
+            .unwrap()
+            .unwrap();
+        if let TMsg::Text(t) = m {
+            got.push(serde_json::from_str::<serde_json::Value>(t.as_str()).unwrap());
+        }
+    }
+    assert_eq!(
+        got[0],
+        serde_json::json!({"t": "hosted", "room": room, "caps": ["ccode"]})
+    );
+    assert_eq!(got[1], serde_json::json!({"t": "ccode", "ok": true}));
+
+    let (st, b) = crate::join::room_api::consoles_find_proxy_for_test(&cc).await;
+    assert_eq!(st, 200, "{b}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&b).unwrap(),
+        serde_json::json!({"room": room, "pk": pk})
+    );
+    let (st, b) = crate::join::room_api::consoles_find_proxy_for_test(
+        &ps5upload_hub::rooms::console_code_key("NOPE22"),
+    )
+    .await;
+    assert_eq!((st, b.as_str()), (404, "{\"why\":\"no_console\"}"));
+    assert_eq!(
+        crate::join::room_api::consoles_find_proxy_for_test("not-a-cc")
+            .await
+            .0,
+        400
+    );
+    drop(ws);
+    fresh_settings();
+}
+
 /// Join any room by its code (13.1.10, apps/play/docs/ROOM_CODES.md): a Private room's card
 /// carries its code's fingerprint, the hub finds the room by it, and a knock that seals the code
 /// gets in only with the right code, then the password and the host's answer as always. The

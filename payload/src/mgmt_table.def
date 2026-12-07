@@ -223,3 +223,5 @@ MGMT_H1(AVA1_METHOD_LEASE, MGMT_FRAME_LEASE, MGMT_FRAME_LEASE_ACK, 0, handle_lea
 MGMT_H1(AVA1_METHOD_EVENTS, MGMT_FRAME_EVENTS, MGMT_FRAME_EVENTS_ACK, 0, handle_events, mgmt_call_text)
 MGMT_H1(AVA1_METHOD_LIBRARY, MGMT_FRAME_LIBRARY, MGMT_FRAME_LIBRARY_ACK, 0, handle_library, mgmt_call_text)
 MGMT_H1(AVA1_METHOD_INSTALLER_ENSURE, MGMT_FRAME_INSTALLER_ENSURE, MGMT_FRAME_INSTALLER_ENSURE_ACK, 0, handle_installer_ensure, mgmt_call_text)
+/* ---- cancel on the console an install its installer has taken (#1017; libSceBgft under sony_api_lock, off unless its calls resolve) ---- */
+MGMT_H1(AVA1_METHOD_INSTALL_CANCEL, MGMT_FRAME_INSTALL_CANCEL, MGMT_FRAME_INSTALL_CANCEL_ACK, MGMT_SONY, handle_install_cancel, mgmt_call_text)

@@ -1159,6 +1159,14 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/pkg_info_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-info-selftest
 	@echo "✓ the console page's package preview reads PS4/PS5 headers and refuses out-of-range offsets"
+	@echo "Running the console's package rename self-test (host build, ASan + UBSan, real fake package)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-pkg-name-selftest \
+		$(PAYLOAD_DIR)/tests/pkg_name_selftest.c $(PAYLOAD_DIR)/src/pkg_info.c
+	@# One line on purpose: the stress gate replays only the lines naming the binary, so each run
+	@# unpacks its own fresh fixture (the test renames it in place) and removes it after.
+	@rm -rf $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d && gzip -dc $(PAYLOAD_DIR)/tests/fixtures/pkg_name_fixture.pkg.gz > $(SELFTEST_DIR)/pkg-name-fixture.pkg && $(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-name-selftest $(SELFTEST_DIR)/pkg-name-fixture.pkg; rc=$$?; rm -rf $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d; exit $$rc
+	@echo "✓ a fake package's name changes in place, as the engine changes it (same bytes), and a refused or cut-off rename leaves it as it was (#1140)"
 	@echo "Running webui offline copy lookup self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-offline-selftest \
@@ -1417,6 +1425,12 @@ test-payload: payload
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-console-queue-selftest
 	@echo "✓ the console's queue runs in order, one at a time; cancel, move to top, failures go on, a restart pauses after an install"
+	@echo "Running install cancel on the console self-test (host build, Sony calls stubbed, #1017)..."
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-install-cancel-selftest \
+		$(PAYLOAD_DIR)/tests/install_cancel_selftest.c $(PAYLOAD_DIR)/src/install_cancel.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-install-cancel-selftest 2>/dev/null
+	@echo "✓ a cancel finds the task by content id and kind, stops it, unregisters it and checks it is gone; any refusal stops there"
 	@echo "Running helper log levels self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-plog-selftest \

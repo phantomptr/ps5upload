@@ -304,7 +304,7 @@ p, port, rep = engine("room", "--lifetime", "60")
 secret = os.path.join(work, "room.txt")
 if os.path.exists(secret):
     os.remove(secret)
-room_cli = subprocess.Popen([cli, "room", f"ws://127.0.0.1:{port}/ws", secret, "--seconds", "40", "--invites", "2"],
+room_cli = subprocess.Popen([cli, "room", f"ws://127.0.0.1:{port}/ws", secret, "--seconds", "40", "--invites", "4"],
                             stdout=subprocess.PIPE, text=True)
 qr = None
 for line in room_cli.stdout:
@@ -322,6 +322,13 @@ a1 = phone(port, frag.get("ps5"), {"invite": {"link": link, "t": frag.get("t")}}
 a2 = phone(port, frag.get("ps5"), {"invite": {"link": "http://127.0.0.1:1/nope", "t": frag.get("t")}})
 a3 = phone(port, frag.get("ps5"), {"invite": {"link": link, "name": "Host PC"}})
 a4 = phone(port, "A" * 21 + "h", {"invite": {"link": link}})
+# 13.1.13: a room code typed on the phone page (with a password, and one with none from elsewhere);
+# a code that isn't one is refused as a link that isn't one is. The room keeps 2 hand-offs at a
+# time (the newest), so the first two are taken before these come.
+time.sleep(1)
+a5 = phone(port, frag.get("ps5"), {"code": {"code": "k7m-2qx", "password": "sesame", "t": frag.get("t")}})
+a6 = phone(port, frag.get("ps5"), {"code": {"code": "K7M2QX"}})
+a7 = phone(port, frag.get("ps5"), {"code": {"code": "K7M2Q0", "t": frag.get("t")}})
 rest = room_cli.communicate(timeout=60)[0]
 r = finish(p, rep)
 check(a1.get("data") == {"invite_ok": True}, "the app takes a phone's invite")
@@ -331,11 +338,108 @@ check(f"invite key=abcdefgh123 name=Desk routes=1 route=127.0.0.1:{port} path=/a
       "the invite, its route probed, from the TV's phone")
 check("name=Host PC" in rest and "from_tv=0" in rest and a3.get("data") == {"invite_ok": True},
       "a host's push (no nonce) is marked to ask first")
+check(a5.get("data") == {"invite_ok": True} and "from_tv=1 internet=0 viewer=0 watch_ok=0 code=K7M2QX pw=1" in rest,
+      "a room code from the phone in front of this TV is taken, with its password")
+check(a6.get("data") == {"invite_ok": True} and "from_tv=0 internet=0 viewer=0 watch_ok=0 code=K7M2QX pw=0" in rest,
+      "a room code from elsewhere is marked to ask first")
+check(a7.get("data") == {"invite_ok": False, "why": "link"}, "a code that isn't one is refused")
 check(r["hub_hosts"] and r["hub_hosts"][0]["secret_len"] == 43, "hosted with a 43-character secret")
 check(any(m.get("t") == "leave" for m in r["hub_host_msgs"]), "the room is left when the app is done with it")
 sent = [m for m in r["hub_host_msgs"] if m.get("t") == "signal"]
-check(len(sent) == 4 - 1 and all(set(m["data"]) <= {"invite_ok", "why"} for m in sent),
+check(len(sent) == 7 - 1 and all(set(m["data"]) <= {"invite_ok", "why"} for m in sent),
       "the app only ever answers (small messages)")
+check(not any(m.get("t") == "ccode" for m in r["hub_host_msgs"]), "no console code to a hub that doesn't offer it")
+check(len(frag.get("k", "")) == 87, "the QR carries the console key")
+
+
+# 10b. The console code and the sealed hand-off (13.1.13): a hub that offers console codes gets one
+# (its fingerprint and the console key); the phone that typed it seals the hand-off to the key with
+# the code inside. Taken as the phone in front of this TV, then the code is new at once; the old
+# one, a blob that doesn't open, are refused. A Play Room link with its password rides sealed too.
+def seal_handoff(pk, room, plain):
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    import base64 as b64
+    pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), b64.urlsafe_b64decode(pk + "=" * (-len(pk) % 4)))
+    eph = ec.generate_private_key(ec.SECP256R1())
+    key = HKDF(algorithm=hashes.SHA256(), length=16, salt=room.encode(), info=b"ps5upload play handoff v1"
+               ).derive(eph.exchange(ec.ECDH(), pub))
+    nonce = os.urandom(12)
+    box = (b"\x01" + eph.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+           + nonce + AESGCM(key).encrypt(nonce, json.dumps(plain).encode(), None))
+    return b64.urlsafe_b64encode(box).decode().rstrip("=")
+
+
+def console_cc(code):
+    import base64 as b64
+    import hashlib
+    return b64.urlsafe_b64encode(hashlib.sha256(b"ps5upload-console-code/1:" + code.encode()).digest()[:16]).decode().rstrip("=")
+
+
+try:
+    import cryptography  # noqa: F401
+    have_crypto = True
+except ImportError:
+    have_crypto = False
+if not have_crypto:
+    print("skip 10b: no python cryptography here")
+else:
+    p, port, rep = engine("room-cc", "--hub-caps", "--lifetime", "60")
+    secret = os.path.join(work, "room-cc.txt")
+    if os.path.exists(secret):
+        os.remove(secret)
+    room_cli = subprocess.Popen([cli, "room", f"ws://127.0.0.1:{port}/ws", secret, "--seconds", "40", "--invites", "2"],
+                                stdout=subprocess.PIPE, text=True)
+
+    seen = []  # what play-cli said while the code was looked for (its invite lines too)
+
+    def next_code(not_this=None):
+        global qr
+        for line in room_cli.stdout:
+            seen.append(line)
+            if line.startswith("state ready"):
+                qr = line.split("qr=", 1)[1].strip()
+            if line.startswith("code ") and not line.startswith("code -"):
+                c = line.split()[1]
+                if c != not_this:
+                    return c, line.split("show=", 1)[1].strip()
+        return None, None
+    qr = None
+    code1, shown1 = next_code()
+    frag = dict(kv.split("=", 1) for kv in qr.split("#", 1)[1].split("&")) if qr else {}
+    pk, room = frag.get("k", ""), frag.get("ps5", "")
+    check(len(pk) == 87 and len(room) == 22, "QR: the console key beside the room")
+    check(code1 is not None and len(code1) == 6 and shown1 == code1[:3] + "-" + code1[3:],
+          "the console code shows once the hub took it (XXX-XXX)")
+    link = f"http://127.0.0.1:{port}/join#i=abcdefgh123&n=Desk"
+    b1 = phone(port, room, {"sealed": seal_handoff(pk, room, {"invite": {"link": link}, "cc": code1.lower()})})
+    code2, _ = next_code(code1)
+    b2 = phone(port, room, {"sealed": seal_handoff(pk, room, {"invite": {"link": link}, "cc": code1})})
+    b3 = phone(port, room, {"sealed": seal_handoff(pk, "B" * 21 + "h", {"invite": {"link": link}, "cc": code2})})
+    lobby = "C" * 22
+    b4 = phone(port, room, {"sealed": seal_handoff(pk, room, {"invite": {
+        "link": f"https://ps5upload.phantomptr.com/join/#lobby={lobby}&pw=1&n=Sam", "password": "sesame"}, "cc": code2})})
+    # read on through the same text stream (communicate() with a timeout reads the pipe itself and
+    # would miss the lines this stream already buffered)
+    seen.extend(room_cli.stdout)
+    room_cli.wait(timeout=60)
+    rest = "".join(seen)
+    r = finish(p, rep)
+    cc_msgs = [m for m in r["hub_host_msgs"] if m.get("t") == "ccode"]
+    check(len(cc_msgs) >= 3 and cc_msgs[0] == {"v": 1, "t": "ccode", "cc": console_cc(code1), "pk": pk},
+          "the hub gets the code's fingerprint and the console key, never the code")
+    check(not any(code1 in json.dumps(m) or (code2 and code2 in json.dumps(m)) for m in r["hub_host_msgs"]),
+          "no console code in anything sent to the hub")
+    check(b1.get("data") == {"invite_ok": True} and "invite key=abcdefgh123 name=Desk routes=1" in rest
+          and "from_tv=1" in rest, "a sealed hand-off with the code is taken as the phone in front of this TV")
+    check(code2 is not None and code2 != code1 and cc_msgs[1].get("cc") == console_cc(code2),
+          "the code is new right after a hand-off it let through")
+    check(b2.get("data") == {"invite_ok": False, "why": "code"}, "the old code is refused")
+    check(b3.get("data") == {"invite_ok": False, "why": "sealed"}, "a blob that doesn't open is refused")
+    check(b4.get("data") == {"invite_ok": True} and f"pw=1 lobby={lobby}" in rest,
+          "a Play Room with its password, sealed with the code")
 # 11. Ways (docs/ROUTES.md). The stand-in's other ways in (--proxy) add a round trip, or stop
 # passing anything (a black hole) from some second on.
 def ways(name, *extra):

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { onNavAction, type NavAction } from "../nav";
 import { t } from "../strings";
 import { useBackLevel } from "../backHistory";
@@ -51,7 +51,10 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   roomNotice,
+  children,
 }: {
+  /** More of the question, under the body (Install's Name on the PS5). */
+  children?: ReactNode;
   /** The action ends the running game (close, stop): names the players of a Play Room here. */
   roomNotice?: boolean;
   title: string;
@@ -96,6 +99,7 @@ export function ConfirmDialog({
       >
         <h2 id="cw-dialog-title">{title}</h2>
         {body ? <p id="cw-dialog-body">{body}</p> : null}
+        {children}
         {roomNotice ? <RoomWarning /> : null}
         {error ? (
           <p className="cw-field-error" role="alert">
@@ -109,6 +113,7 @@ export function ConfirmDialog({
           <button
             type="button"
             className={`cw-focusable cw-button ${danger ? "is-danger" : "is-primary"}`}
+            aria-busy={busy || undefined}
             onClick={() => {
               if (!busy) onConfirm();
             }}

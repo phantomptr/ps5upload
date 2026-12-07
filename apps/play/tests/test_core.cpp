@@ -277,6 +277,16 @@ void test_guest_messages()
     CHECK(proto::parse_guest(wp, std::strlen(wp), e) && e.type == proto::GuestEvent::status && e.wait_profile);
     const char *wn = R"({"status":{"player":2,"wait_profile":"yes"}})";
     CHECK(proto::parse_guest(wn, std::strlen(wn), e) && !e.wait_profile);
+    // 13.1.13: the PS5's picker may be up; the guard on the host's profile; a user given by itself
+    CHECK(!e.picker && !e.guard_on_host && !e.guard_blocked && !e.auto_given && !e.guard_host[0]);
+    const char *pk = R"({"status":{"player":2,"pick":"picking","picker":true,"pick_guard":{"on_host":true,"blocked":true,"host":"Yun"},"auto_given":false}})";
+    CHECK(proto::parse_guest(pk, std::strlen(pk), e) && e.picker && e.guard_on_host && e.guard_blocked &&
+          !std::strcmp(e.guard_host, "Yun") && !e.auto_given);
+    const char *pn = R"({"status":{"player":2,"picker":true,"pick_guard":{"on_host":true,"blocked":false,"host":null}}})";
+    CHECK(proto::parse_guest(pn, std::strlen(pn), e) && e.picker && e.guard_on_host && !e.guard_blocked && !e.guard_host[0]);
+    const char *ag = R"({"status":{"player":3,"picker":false,"pick_guard":null,"auto_given":true,"plays_as":"Guest 2"}})";
+    CHECK(proto::parse_guest(ag, std::strlen(ag), e) && !e.picker && !e.guard_on_host && e.auto_given &&
+          !std::strcmp(e.plays_as, "Guest 2"));
     const char *ru = R"({"rumble":[255,10]})";
     CHECK(proto::parse_guest(ru, std::strlen(ru), e) && e.has_rumble && e.rumble_lr[0] == 255 && e.rumble_lr[1] == 10);
     const char *li = R"({"light":[1,2,300]})";
@@ -722,6 +732,102 @@ void test_handoff()
     std::memset(big, ' ', sizeof big);
     std::memcpy(big, ok, std::strlen(ok));
     CHECK(!invite::parse_handoff(big, sizeof big, inv));
+
+    // 13.1.13: a room code from the phone (the code as people type it; a password or none)
+    const char *code = R"({"code":{"code":"k7m-2qx","password":"sesame","t":"nonce123"}})";
+    CHECK(invite::parse_handoff(code, std::strlen(code), inv) && !std::strcmp(inv.code, "K7M2QX") &&
+          !std::strcmp(inv.password, "sesame") && !std::strcmp(inv.nonce, "nonce123") && !inv.key[0] && !inv.lobby[0] &&
+          inv.n_routes == 0);
+    const char *code2 = R"({"code":{"code":"K7M2QX","password":""}})";
+    CHECK(invite::parse_handoff(code2, std::strlen(code2), inv) && !std::strcmp(inv.code, "K7M2QX") && !inv.password[0] &&
+          !inv.nonce[0]);
+    const char *code3 = R"({"code":{"code":"K7M2QX"}})";
+    CHECK(invite::parse_handoff(code3, std::strlen(code3), inv) && !inv.password[0]);
+    const char *bad_codes[] = {
+        R"({"code":{"code":"K7M2Q"}})",      // too short
+        R"({"code":{"code":"K7M2QXZ"}})",    // too long
+        R"({"code":{"code":"K7M2Q0"}})",     // 0 is not in the alphabet
+        R"({"code":{"password":"x"}})",      // no code
+        R"({"code":"K7M2QX"})",              // not an object
+        R"({"code":{"code":"K7M2QX","password":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}})",
+    };
+    for (const char *b : bad_codes)
+        CHECK(!invite::parse_handoff(b, std::strlen(b), inv) && !inv.code[0]);
+    // an invite stays an invite (no code)
+    CHECK(invite::parse_handoff(ok, std::strlen(ok), inv) && !inv.code[0] && !inv.password[0] && !inv.cc[0]);
+
+    // 13.1.13: the console code ("cc", as typed) beside an invite or a room code
+    const char *cc1 = R"({"invite":{"link":"http://192.168.1.20:19113/join#i=abcdefgh123"},"cc":"7km-29p"})";
+    CHECK(invite::parse_handoff(cc1, std::strlen(cc1), inv) && !std::strcmp(inv.cc, "7KM29P") && inv.key[0]);
+    const char *cc2 = R"({"code":{"code":"K7M2QX"},"cc":"7KM29P"})";
+    CHECK(invite::parse_handoff(cc2, std::strlen(cc2), inv) && !std::strcmp(inv.cc, "7KM29P") &&
+          !std::strcmp(inv.code, "K7M2QX"));
+    // a "cc" that is not a code is kept as one that matches nothing
+    const char *cc3 = R"({"invite":{"link":"http://192.168.1.20:19113/join#i=abcdefgh123"},"cc":"7KM29"})";
+    CHECK(invite::parse_handoff(cc3, std::strlen(cc3), inv) && !std::strcmp(inv.cc, "-"));
+    const char *cc4 = R"({"invite":{"link":"http://192.168.1.20:19113/join#i=abcdefgh123"},"cc":7})";
+    CHECK(invite::parse_handoff(cc4, std::strlen(cc4), inv) && !std::strcmp(inv.cc, "-"));
+    // a Play Room link with the password typed on the phone
+    const char *lp = R"({"invite":{"link":"https://ps5upload.phantomptr.com/join/#lobby=BBBBBBBBBBBBBBBBBBBBBB&pw=1&n=Sam","password":"sesame"},"cc":"7KM29P"})";
+    CHECK(invite::parse_handoff(lp, std::strlen(lp), inv) && !std::strcmp(inv.lobby, "BBBBBBBBBBBBBBBBBBBBBB") && inv.pw &&
+          !std::strcmp(inv.password, "sesame") && !std::strcmp(inv.cc, "7KM29P"));
+    // an old phone: no password
+    const char *lp2 = R"({"invite":{"link":"https://ps5upload.phantomptr.com/join/#lobby=BBBBBBBBBBBBBBBBBBBBBB&pw=1"}})";
+    CHECK(invite::parse_handoff(lp2, std::strlen(lp2), inv) && inv.pw && !inv.password[0]);
+    // a password longer than 64: the whole hand-off is refused, nothing kept
+    const char *lp3 = R"({"invite":{"link":"https://ps5upload.phantomptr.com/join/#lobby=BBBBBBBBBBBBBBBBBBBBBB&pw=1","password":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}})";
+    CHECK(!invite::parse_handoff(lp3, std::strlen(lp3), inv) && !inv.password[0] && !inv.lobby[0]);
+    // 64 is still one
+    const char *lp4 = R"({"invite":{"link":"https://ps5upload.phantomptr.com/join/#lobby=BBBBBBBBBBBBBBBBBBBBBB&pw=1","password":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}})";
+    CHECK(invite::parse_handoff(lp4, std::strlen(lp4), inv) && std::strlen(inv.password) == 64);
+}
+
+// The console code (13.1.13): its fingerprint for the hub, made without bias, checked in constant
+// time, rotated every 30 minutes.
+void test_console_code()
+{
+    char ck[23];
+    // Python: base64.urlsafe_b64encode(hashlib.sha256(b"ps5upload-console-code/1:7KM29P").digest()[:16])
+    CHECK(invite::console_code_key("7KM29P", ck) && !std::strcmp(ck, "ao25WCUFi40DNwhIhiTpDg"));
+    CHECK(invite::console_code_key("7km-29p", ck) && !std::strcmp(ck, "ao25WCUFi40DNwhIhiTpDg"));
+    CHECK(invite::console_code_key("K7M2QX", ck) && !std::strcmp(ck, "RHdYNcgawjseUGQ7HpQjqA"));
+    CHECK(invite::console_code_key("ABCDEF", ck) && !std::strcmp(ck, "fVeeybySXtpyrs_aJrIxYA"));
+    // not the room code's fingerprint (another domain)
+    char rk[23];
+    CHECK(invite::code_key("K7M2QX", rk) && std::strcmp(ck, rk));
+    CHECK(!invite::console_code_key("7KM29", ck) && !ck[0]);
+    CHECK(!invite::console_code_key("7KM290", ck));
+
+    invite::ConsoleCode c;
+    CHECK(c.due(0) && !c.matches("7KM29P"));
+    // bytes of 248 and more are passed over; the rest are taken mod 31
+    const std::uint8_t r[] = {0, 248, 255, 30, 31, 61, 247, 100, 1};
+    CHECK(c.make(r, sizeof r, 1000));
+    // 0 -> A, 30 -> 9, 31 -> A, 61 -> 9 (61 % 31 = 30), 247 -> 247 % 31 = 30 -> 9, 100 % 31 = 7 -> H
+    CHECK(!std::strcmp(c.code, "A9A99H") && c.made_us == 1000);
+    char k[8];
+    CHECK(proto::normalize_code(c.code, k)); // always a code
+    CHECK(c.matches("A9A99H") && !c.matches("A9A99J") && !c.matches("A9A99") && !c.matches("A9A99HH") && !c.matches("-") &&
+          !c.matches(""));
+    CHECK(!c.due(1000 + invite::ConsoleCode::kRotateUs - 1) && c.due(1000 + invite::ConsoleCode::kRotateUs));
+    CHECK(invite::ConsoleCode::kRotateUs == 30ull * 60 * 1000000);
+    // too few usable bytes: no code
+    const std::uint8_t few[] = {1, 2, 250, 251, 3, 4, 252};
+    CHECK(!c.make(few, sizeof few, 5) && !c.code[0] && c.due(5));
+    // every character of the alphabet can come, each from the same number of byte values (8)
+    int hits[31] = {};
+    for (int b = 0; b < 256; ++b)
+    {
+        std::uint8_t six[6] = {static_cast<std::uint8_t>(b), 0, 0, 0, 0, 0};
+        if (c.make(six, 6, 0))
+            ++hits[std::strchr(proto::kCodeAlphabet, c.code[0]) - proto::kCodeAlphabet];
+    }
+    bool even = true;
+    for (int h : hits)
+        even = even && h == 8;
+    CHECK(even);
+    c.clear();
+    CHECK(!c.code[0] && !c.matches(""));
 }
 
 void test_waiting_room_ids()
@@ -736,6 +842,20 @@ void test_waiting_room_ids()
     char qr[200];
     CHECK(invite::qr_link(qr, sizeof qr, "https://p/join/", room, "nn", "hub.example") > 0);
     CHECK(!std::strcmp(qr, "https://p/join/#ps5=QmC7v41CxdU7YX73vWnXjh&t=nn&hub=hub.example"));
+    // with the console key (13.1.13); "" or null leaves it out
+    CHECK(invite::qr_link(qr, sizeof qr, "https://p/join/", room, "nn", "hub.example", "PK-_9") > 0);
+    CHECK(!std::strcmp(qr, "https://p/join/#ps5=QmC7v41CxdU7YX73vWnXjh&t=nn&hub=hub.example&k=PK-_9"));
+    CHECK(invite::qr_link(qr, sizeof qr, "https://p/join/", room, "nn", "hub.example", "") > 0 && !std::strstr(qr, "&k="));
+    // the real sizes fit the view's buffer and a QR code the home screen draws (version <= 20)
+    char real[260]; // WaitingRoom::View::qr
+    char pk[88];
+    std::memset(pk, 'A', 87);
+    pk[87] = 0;
+    const std::size_t n = invite::qr_link(real, sizeof real, "https://ps5upload.phantomptr.com/join/", room,
+                                          "F3wc41E7TkEaYdwc", "hub.phantomptr.com", pk);
+    CHECK(n > 190 && n < 213); // byte mode, ECC M: version 10 holds 213
+    // too small a buffer: nothing
+    CHECK(invite::qr_link(qr, 40, "https://p/join/", room, "nn", "hub.example", "PK") == 0);
     char host[64];
     CHECK(invite::hub_host("wss://hub.phantomptr.com/ws", host, sizeof host) && !std::strcmp(host, "hub.phantomptr.com"));
     CHECK(invite::hub_host("ws://127.0.0.1:8787/ws", host, sizeof host) && !std::strcmp(host, "127.0.0.1:8787"));
@@ -1028,6 +1148,7 @@ int main()
     test_room_codes();
     test_invite_links();
     test_handoff();
+    test_console_code();
     test_waiting_room_ids();
     test_friends_and_hello();
     test_sha1_base64();

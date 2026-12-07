@@ -402,12 +402,59 @@ bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept
     json::Doc d(toks, 48);
     if (!d.parse(text, len) || d.type(0) != json::Type::object)
         return false;
+    char t[40];
+    // The console code the phone typed (sealed hand-offs only, the waiting room checks it): a "cc"
+    // that is not a code is kept as "-", which matches no console's.
+    const int cci = d.get(0, "cc");
+    if (cci >= 0)
+    {
+        char raw[24];
+        if (!d.str(cci, raw, sizeof raw) || !proto::normalize_code(raw, inv.cc))
+            std::snprintf(inv.cc, sizeof inv.cc, "%s", "-");
+    }
+    // A room's password typed on the phone: longer than any the keyboard takes (64) is not one.
+    auto take_password = [&](int obj) -> bool {
+        char pw[260];
+        if (!d.str(d.get(obj, "password"), pw, sizeof pw))
+            return true;
+        const bool ok = std::strlen(pw) <= 64;
+        if (ok)
+            std::snprintf(inv.password, sizeof inv.password, "%s", pw);
+        std::memset(pw, 0, sizeof pw);
+        return ok;
+    };
+    const int c = d.get(0, "code");
+    if (c >= 0)
+    {
+        // A room code from the phone: joined as the app's own "Enter a room code" does.
+        char raw[24];
+        if (d.type(c) != json::Type::object || !d.str(d.get(c, "code"), raw, sizeof raw) ||
+            !proto::normalize_code(raw, inv.code))
+        {
+            inv = Invite{};
+            return false;
+        }
+        if (!take_password(c))
+        {
+            inv = Invite{};
+            return false;
+        }
+        if (d.str(d.get(c, "t"), t, sizeof t) && key_ok(t, std::strlen(t)))
+            std::snprintf(inv.nonce, sizeof inv.nonce, "%s", t);
+        return true;
+    }
     const int o = d.get(0, "invite");
     if (o < 0 || d.type(o) != json::Type::object)
+    {
+        inv = Invite{};
         return false;
+    }
     char link[600];
     if (!d.str(d.get(o, "link"), link, sizeof link) || !add_link(link, inv))
+    {
+        inv = Invite{};
         return false;
+    }
     const int arr = d.get(o, "links");
     if (!inv.lobby[0] && arr >= 0 && d.type(arr) == json::Type::array)
         for (std::uint32_t i = 0; i < d.count(arr) && i < 4; ++i)
@@ -421,12 +468,17 @@ bool parse_handoff(const char *text, std::size_t len, Invite &inv) noexcept
     {
         put_name(inv.name, sizeof inv.name, name);
     }
-    char t[40];
     if (d.str(d.get(o, "t"), t, sizeof t) && key_ok(t, std::strlen(t)))
         std::snprintf(inv.nonce, sizeof inv.nonce, "%s", t);
     // "Watch on my PS5": the phone asks this PS5 to watch. Anything else (or nothing) is a player.
     char role[12];
     inv.viewer = d.str(d.get(o, "role"), role, sizeof role) && !std::strcmp(role, "viewer");
+    // A Play Room's password typed on the phone (13.1.13; normally in a sealed hand-off).
+    if (!take_password(o))
+    {
+        inv = Invite{};
+        return false;
+    }
     return true;
 }
 
@@ -463,25 +515,83 @@ void room_for_secret(const char *secret, char out[23]) noexcept
     out[22] = 0;
 }
 
-bool code_key(const char *code, char out[23]) noexcept
+namespace
+{
+// base64url(SHA-256(domain + CODE)[..16]): a room code's or a console code's fingerprint.
+bool keyed_code(const char *domain, const char *code, char out[23]) noexcept
 {
     out[0] = 0;
     char c[proto::kCodeLen + 1];
     if (!code || !proto::normalize_code(code, c))
         return false;
-    static const char domain[] = "ps5upload-room-code/1:";
     Sha256 s;
-    s.update(domain, sizeof domain - 1); // without its zero byte
+    s.update(domain, std::strlen(domain)); // without its zero byte
     s.update(c, std::strlen(c));
     std::uint8_t h[32];
     s.finish(h);
     return b64url(h, 16, out, 23) == 22;
 }
+} // namespace
+
+bool code_key(const char *code, char out[23]) noexcept
+{
+    return keyed_code("ps5upload-room-code/1:", code, out);
+}
+
+bool console_code_key(const char *code, char out[23]) noexcept
+{
+    return keyed_code("ps5upload-console-code/1:", code, out);
+}
+
+bool ConsoleCode::make(const std::uint8_t *rnd, std::size_t n, std::uint64_t now_us) noexcept
+{
+    constexpr std::size_t kAlpha = sizeof proto::kCodeAlphabet - 1; // 31
+    constexpr unsigned kLimit = 256 / kAlpha * kAlpha;              // 248: no modulo bias below it
+    char c[sizeof code] = {};
+    int got = 0;
+    for (std::size_t i = 0; i < n && got < proto::kCodeLen; ++i)
+        if (rnd[i] < kLimit)
+            c[got++] = proto::kCodeAlphabet[rnd[i] % kAlpha];
+    if (got < proto::kCodeLen)
+    {
+        std::memset(c, 0, sizeof c);
+        clear();
+        return false;
+    }
+    std::memcpy(code, c, sizeof code);
+    std::memset(c, 0, sizeof c);
+    made_us = now_us;
+    return true;
+}
+
+bool ConsoleCode::matches(const char *cc) const noexcept
+{
+    // (the length is no secret: every code has 6 characters)
+    if (!cc || !code[0])
+        return false;
+    int len = 0;
+    while (len <= proto::kCodeLen && cc[len])
+        ++len;
+    if (len != proto::kCodeLen)
+        return false;
+    // every byte compared whatever differs: the time says nothing about how much was right
+    unsigned diff = 0;
+    for (int i = 0; i < proto::kCodeLen; ++i)
+        diff |= static_cast<unsigned>(static_cast<unsigned char>(code[i]) ^ static_cast<unsigned char>(cc[i]));
+    return diff == 0;
+}
+
+void ConsoleCode::clear() noexcept
+{
+    std::memset(code, 0, sizeof code);
+    made_us = 0;
+}
 
 std::size_t qr_link(char *out, std::size_t cap, const char *page, const char *room, const char *nonce,
-                    const char *hub) noexcept
+                    const char *hub, const char *pk) noexcept
 {
-    const int n = std::snprintf(out, cap, "%s#ps5=%s&t=%s&hub=%s", page, room, nonce, hub);
+    const int n = pk && *pk ? std::snprintf(out, cap, "%s#ps5=%s&t=%s&hub=%s&k=%s", page, room, nonce, hub, pk)
+                            : std::snprintf(out, cap, "%s#ps5=%s&t=%s&hub=%s", page, room, nonce, hub);
     return n > 0 && static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : 0;
 }
 

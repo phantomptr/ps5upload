@@ -65,19 +65,10 @@ test("the website's Rooms page scrolls on a phone: the last room's button can be
   // Nothing sticks out sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-  // Its button works: the notice first, then the ways in, on a sheet that holds the page still.
+  // Its button works: the notice first, then the join page, which asks how to play.
   await last.click();
   await page.getByTestId("room-notice-accept").click();
-  await expect(page.getByTestId("rooms-ways")).toBeVisible();
-  await expect(page.getByTestId("rooms-join-app")).toBeInViewport({ ratio: 1 });
-  const at = await page.evaluate(() => window.scrollY);
-  await page.mouse.wheel(0, -20_000);
-  await page.waitForTimeout(200);
-  expect(await page.evaluate(() => window.scrollY)).toBe(at);
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("rooms-ways")).toBeHidden();
-  await page.mouse.wheel(0, -20_000);
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(page).toHaveURL(/\/join\/#lobby=/);
 });
 
 // Blur codes as a host's engine makes them (engine room_art.rs pins the same ones): a red to
@@ -227,11 +218,13 @@ for (const size of [
     await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });
     const reach = async (id: string) => {
       const el = page.getByTestId(id);
-      await el.scrollIntoViewIfNeeded();
+      // All of it, centred (Playwright's "if needed" leaves an element that shows in part where it
+      // is, and "nearest" can leave a fraction of a pixel out).
+      await el.evaluate((e) => e.scrollIntoView({ block: "center" }));
       await expect(el).toBeInViewport({ ratio: 1 });
     };
-    // "Open in the app?": both answers.
-    await expect(page.getByTestId("open-in-gate")).toBeVisible({ timeout: 30_000 });
+    // "How do you want to play?": the app and the browser.
+    await expect(page.getByTestId("join-chooser")).toBeVisible({ timeout: 30_000 });
     await reach("open-in-app");
     await reach("open-in-browser");
     await page.getByTestId("open-in-browser").click();

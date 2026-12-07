@@ -110,6 +110,18 @@ departs from the designs (the Play Rooms design, 2026-11-28, and the integration
 - Playback: each speaker (by `sid`) through its own jitter buffer (40–100 ms) and Opus decoder at
   48 kHz, mixed into the game's sound, which dips by "a little" (−6 dB) or "more" (−12 dB) while
   someone talks (50 ms down, 400 ms back). Volume 0–200 % and mute per person, this PS5 only.
+- **The host's own voice on the TV** (13.1.13, `room_overlay.cpp` `host_voice_frame`): on a hosting
+  screen of an open room whose voice is on, with a PS5Upload whose doc says
+  `remote_play.host_voice`, the companion socket asks `{"voice_link": {"on": true, "notice"}}`
+  and from then on carries what a host page's Remote Play socket does: the room's bundles in
+  (played over the menu's sound: `sound::voices_alone`), `voice`/`comms`/`muted`/`comms_refused`
+  (read with `rooms::parse_room_push`), `{"room_mic": …}` and the mic's frames out (voice_io's
+  `set_host`: the same capture thread, gate and rules as a guest's). My room has **My mic**,
+  **How I talk** and a row per person (←/→ volume, □ mute for this TV); TOUCHPAD + L1 and hold
+  TOUCHPAD + R1 work on the host screens. One host voice at a time: the engine hears the last of
+  the host's devices to turn the mic on (`mic_from`); when PS5Upload on the computer takes it, the
+  TV's mic goes off with a note. A game started on this PS5 closes the app (docs/PHASE0.md), and
+  the voice with it: this is for the time Play is open. Not tested on a PS5 yet.
 
 ## Wire (as the engines merged into play-13 speak it)
 

@@ -32,8 +32,18 @@ vi.mock("./uploadQueue", () => ({
 }));
 const askInstall = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("./installAsk", () => ({ askInstall }));
+const consoleCancel = vi.hoisted(() => ({
+  can: vi.fn(async () => false),
+  cancel: vi.fn(async () => ({ ok: true, reason: "" })),
+}));
+vi.mock("../api/installCancel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/installCancel")>()),
+  consoleCanCancelInstall: consoleCancel.can,
+  consoleCancelInstall: consoleCancel.cancel,
+}));
 
-import { commandTask, taskCapabilities } from "./taskControls";
+import { commandTask, stopRunningInstall, taskCapabilities } from "./taskControls";
+import { cancelKindOf } from "../api/installCancel";
 import type { Task } from "./tasks";
 
 const task = (control: Task["control"], status: Task["status"] = "running") =>
@@ -140,5 +150,49 @@ describe("real task controls", () => {
     expect(await commandTask(current, "cancel")).toBe(true);
     expect(invoke).toHaveBeenCalledWith("job_cancel", { jobId: "j-9" });
     expect(taskCapabilities(task({ owner: "remote-fetch", jobId: "j-9" }, "done")).canCancel).toBe(false);
+  });
+});
+
+// #1017: once the PS5 has taken an install, the app's Stop alone leaves its download running.
+describe("stopping an install the PS5 has taken", () => {
+  const item = { addr: "192.168.1.2", contentId: "UP0000-PPSA01234_00-ABCDEFGHIJKLMNOP", category: "gd" };
+
+  beforeEach(() => {
+    consoleCancel.can.mockReset().mockResolvedValue(false);
+    consoleCancel.cancel.mockReset().mockResolvedValue({ ok: true, reason: "" });
+  });
+
+  it("maps a package's category to the helper's kind, and leaves others alone", () => {
+    expect(["gd", "gp", "dp", "ac", "gde", "", null].map(cancelKindOf)).toEqual(["game", "patch", "patch", "dlc", "app", null, null]);
+  });
+
+  it("asks the PS5 to cancel it too, after a question that says it deletes", async () => {
+    consoleCancel.can.mockResolvedValue(true);
+    const ask = vi.fn(async (_: { confirmLabel: string; destructive: boolean }) => true);
+    const stop = vi.fn();
+    expect(await stopRunningInstall(item, ask, stop)).toBe(true);
+    expect(ask.mock.calls[0][0]).toMatchObject({ confirmLabel: "Stop and delete", destructive: true });
+    expect(consoleCancel.cancel).toHaveBeenCalledWith("192.168.1.2", item.contentId, "game");
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes nothing when the user says no", async () => {
+    consoleCancel.can.mockResolvedValue(true);
+    const stop = vi.fn();
+    expect(await stopRunningInstall(item, vi.fn(async () => false), stop)).toBe(false);
+    expect(consoleCancel.cancel).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("stops only the app's job when the console cannot, or the package has no content id", async () => {
+    const stop = vi.fn();
+    const ask = vi.fn(async (_: { confirmLabel: string }) => true);
+    expect(await stopRunningInstall(item, ask, stop)).toBe(true);
+    expect(ask.mock.calls[0][0]).toMatchObject({ confirmLabel: "Stop install" });
+    consoleCancel.can.mockResolvedValue(true);
+    expect(await stopRunningInstall({ ...item, contentId: null }, ask, stop)).toBe(true);
+    expect(consoleCancel.can).toHaveBeenCalledTimes(1);
+    expect(consoleCancel.cancel).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledTimes(2);
   });
 });
