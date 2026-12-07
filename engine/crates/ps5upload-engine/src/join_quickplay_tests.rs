@@ -484,3 +484,100 @@ fn the_script_takes_over_on_ps() {
     assert_eq!(p.strip_mask(a), None, "their own input waits");
     set_host_user(console, None);
 }
+
+/// Player `id` (Player `slot`) on a pad that reads the host's user, as a new pad does: PS (unless
+/// `ps` is false), a move, then ✕ that the PS5 takes.
+fn cross_on_host_pad(p: &mut Party, id: u64, slot: u8, ps: bool, t: Instant) {
+    p.seen_on_pad(slot, HOST, Some(HOST), Some(100), t);
+    p.guest_mut(id).unwrap().trace.counts(1, 0);
+    if ps {
+        p.saw_input(id, vpad::button::PS, t);
+        p.saw_input(id, 0, t);
+    }
+    p.saw_input(id, vpad::button::RIGHT, t);
+    p.saw_input(id, 0, t);
+    p.saw_input(id, vpad::button::CROSS, t);
+    p.saw_input(id, 0, t);
+}
+
+/// A pad made in the host's user reads it before anyone picks, so a pick of it changes nothing
+/// there: ✕ on the picker with the pad still in the host's user 3 s later is that pick, undone
+/// like one seen on the pad.
+#[test]
+fn a_cross_that_leaves_the_pad_in_the_hosts_user_is_a_host_pick() {
+    let console = "10.88.0.20";
+    let mut p = room(console);
+    let t = Instant::now();
+    let a = player(&mut p, "Ann", 2, t);
+    p.tick_turns(t);
+    cross_on_host_pad(&mut p, a, 2, true, t);
+    let fx = p.tick_turns(t + HOST_PICK_CHECK - Duration::from_millis(1));
+    assert!(closes(&fx).is_empty(), "{}", logs(&fx));
+    let fx = p.tick_turns(t + HOST_PICK_CHECK);
+    assert_eq!(closes(&fx), vec![2], "{}", logs(&fx));
+    assert_eq!(remakes(&fx), vec![(a, None)]);
+    let line = logs(&fx);
+    assert!(
+        line.contains("Player 2 on 10.88.0.20 pressed ✕ while picking and still sits in the host's user after 3 s: taken as the host's profile"),
+        "{line}"
+    );
+    assert!(line.contains("wrong pick 1 of 3"), "{line}");
+    assert_eq!(pick(&p, a), "host_pick");
+    let snap = p.snapshot(t, serde_json::Value::Null);
+    assert_eq!(snap["host_fix"]["user"], "Host", "{snap}");
+    // Once only.
+    remade(&mut p, a);
+    let fx = p.tick_turns(t + HOST_PICK_CHECK * 3);
+    assert!(closes(&fx).is_empty(), "{}", logs(&fx));
+    set_host_user(console, None);
+}
+
+/// Quick Play (a new user) or a free guest changes the pad's user: no undo.
+#[test]
+fn a_cross_that_changes_the_pads_user_is_not_a_host_pick() {
+    let console = "10.88.0.21";
+    let mut p = room(console);
+    let t = Instant::now();
+    let a = player(&mut p, "Ann", 2, t);
+    p.tick_turns(t);
+    cross_on_host_pad(&mut p, a, 2, true, t);
+    p.seen_on_pad(2, 0x5000, Some(HOST), Some(100), t + Duration::from_secs(1));
+    let fx = p.tick_turns(t + HOST_PICK_CHECK * 2);
+    assert!(closes(&fx).is_empty(), "{}", logs(&fx));
+    assert_eq!(pick(&p, a), "playing");
+    set_host_user(console, None);
+}
+
+/// ○ after the ✕ (back out of the picker) ends the check.
+#[test]
+fn circle_after_the_cross_ends_the_host_pick_check() {
+    let console = "10.88.0.22";
+    let mut p = room(console);
+    let t = Instant::now();
+    let a = player(&mut p, "Ann", 2, t);
+    p.tick_turns(t);
+    cross_on_host_pad(&mut p, a, 2, true, t);
+    p.saw_input(a, vpad::button::CIRCLE, t + Duration::from_secs(1));
+    p.saw_input(a, 0, t + Duration::from_secs(1));
+    let fx = p.tick_turns(t + HOST_PICK_CHECK * 2);
+    assert!(closes(&fx).is_empty(), "{}", logs(&fx));
+    set_host_user(console, None);
+}
+
+/// A ✕ from a player waiting their turn, or one before their PS reached the PS5: nothing.
+#[test]
+fn a_cross_outside_the_turn_or_before_ps_is_not_a_host_pick() {
+    let console = "10.88.0.23";
+    let mut p = room(console);
+    let t = Instant::now();
+    let a = player(&mut p, "Ann", 2, t);
+    let b = player(&mut p, "Bea", 3, t + Duration::from_millis(1));
+    p.tick_turns(t);
+    assert_eq!(p.picks.holder(&p, t), Some(a));
+    cross_on_host_pad(&mut p, b, 3, true, t);
+    cross_on_host_pad(&mut p, a, 2, false, t);
+    let fx = p.tick_turns(t + HOST_PICK_CHECK * 2);
+    assert!(closes(&fx).is_empty(), "{}", logs(&fx));
+    assert!(!logs(&fx).contains("taken as the host's profile"));
+    set_host_user(console, None);
+}

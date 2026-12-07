@@ -2930,8 +2930,12 @@ impl Party {
         // Quick Play's picking rules first (PS once per picker, the turn, the engine's own
         // picking), then the rest; a line from either is logged.
         // Only a player waiting their turn to pick has PS held back for that.
-        let my_turn = self.picks.holder(self, now) == Some(id)
-            || !self.guests.iter().any(|g| g.id == id && g.needs_pick(now));
+        let picking = self.picks.holder(self, now) == Some(id);
+        let my_turn = picking || !self.guests.iter().any(|g| g.id == id && g.needs_pick(now));
+        let new_cross = self
+            .guests
+            .iter()
+            .any(|g| g.id == id && buttons & vpad::button::CROSS != 0 && !g.cross_down);
         let auto = quickplay::script_on(&self.console);
         let console = self.console.clone();
         let qp_line = self
@@ -2946,6 +2950,19 @@ impl Party {
                     .map(|line| format!("join: Player {player} on {console} {line}"))
             });
         let rest = self.saw_input_rest(id, buttons, now);
+        // A ✕ that reached the picker on their turn: a pad still in the host's user a moment
+        // later is a pick of the host's profile ([`Party::check_host_picks`]).
+        if let Some(g) = self
+            .guests
+            .iter_mut()
+            .find(|g| g.id == id && g.active() && !g.viewer())
+        {
+            let through = new_cross
+                && !(g.cross_guard && !g.cross_open)
+                && g.trace.reaches_tv()
+                && !g.qp.quiet();
+            g.qp.saw_cross(buttons, through, picking, now);
+        }
         match (qp_line, rest) {
             (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
             (a, b) => a.or(b),

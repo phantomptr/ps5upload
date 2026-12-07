@@ -16,7 +16,9 @@
 //!   After [`super::WRONG_PICKS_MAX`] in [`super::WRONG_PICK_WINDOW`] their controller stays off
 //!   until the host gives it back. A pad made for the host's user reads that user before anyone
 //!   picks, so a pick of it there is only seen when Remote Play ends ([`Party::blame_pick`]); the
-//!   room then waits and starts the stream again by itself.
+//!   room then waits and starts the stream again by itself. Or sooner: a ✕ that reached the
+//!   picker (after their PS did) with the pad still in the host's user [`HOST_PICK_CHECK`] later
+//!   is taken as that pick ([`QuickPick::saw_cross`]).
 //! * **Users are kept.** A user a player picked is theirs: their pad is made again in it (Give
 //!   controller back, a rejoin within the return window, a helper restart) with no picker. A
 //!   Quick Play guest left signed in by an earlier player is given to the next one who needs a
@@ -28,6 +30,11 @@
 //! press starts a scripted run of presses ([`parse_script`]), logged step by step.
 
 use super::*;
+
+/// After a picking player's ✕ reached the picker, a pad still in the host's user (unchanged
+/// since it was made) this much later is taken as a pick of the host's profile: Quick Play
+/// makes a new user, a free guest is another one, so either would have changed it by now.
+pub(crate) const HOST_PICK_CHECK: Duration = Duration::from_secs(3);
 
 /// What a player picking a user has taken from their input: everything but the d-pad, ✕, ○ and
 /// PS (PS goes through only as [`QuickPick::ps_pass`] says).
@@ -69,6 +76,9 @@ pub(crate) struct QuickPick {
     /// The engine drives the picker for them now (`PS5UPLOAD_QUICKPLAY_AUTO`), and a run is due.
     pub(crate) scripted: bool,
     pub(crate) script_due: bool,
+    /// Their ✕ reached the picker then, on their turn, after their PS did: the pad still in the
+    /// host's user [`HOST_PICK_CHECK`] later is a pick of it ([`Party::check_host_picks`]).
+    host_check_at: Option<Instant>,
 }
 
 impl QuickPick {
@@ -83,6 +93,24 @@ impl QuickPick {
         self.ps_pass = false;
         self.scripted = false;
         self.script_due = false;
+        self.host_check_at = None;
+    }
+
+    /// A player's input with the press already passed or held (`cross_through`: a new ✕ press
+    /// that reached the PS5), `picking`: on their picking turn. A ✕ that reached the picker after
+    /// their PS did starts the host-profile check; ○, or anything outside the turn, ends it.
+    pub(crate) fn saw_cross(
+        &mut self,
+        buttons: u32,
+        cross_through: bool,
+        picking: bool,
+        now: Instant,
+    ) {
+        if !picking || buttons & vpad::button::CIRCLE != 0 {
+            self.host_check_at = None;
+        } else if cross_through && self.ps_spent && !self.scripted {
+            self.host_check_at = Some(now);
+        }
     }
 
     /// Nothing of theirs reaches the PS5 now.
@@ -326,7 +354,7 @@ impl Party {
     /// Time passes for the turns: one that ran out ends (quiet until Try again), the next player
     /// gets the picker (or a free Quick Play guest at once), queue changes are logged.
     pub(crate) fn tick_turns(&mut self, now: Instant) -> Vec<Effect> {
-        let mut fx = Vec::new();
+        let mut fx = self.check_host_picks(now);
         let console = self.console.clone();
         // A turn runs out only while someone else waits for it (alone, they keep it: #720).
         let waiting = self.pick_queue(now).len() > 1;
@@ -405,6 +433,50 @@ impl Party {
         fx
     }
 
+    /// A pad made in the host's user reads it before anyone picks, so a pick of it changes
+    /// nothing there: a picking player whose ✕ reached the picker [`HOST_PICK_CHECK`] ago and
+    /// whose pad still sits in the host's user (unchanged since it was made) is taken to have
+    /// picked it, and that is undone like a pick seen on the pad. A changed user, ○, leaving or
+    /// the turn passing ends the check.
+    pub(crate) fn check_host_picks(&mut self, now: Instant) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        let host = self.host_id();
+        let turn = self.picks.turn;
+        let console = self.console.clone();
+        for i in 0..self.guests.len() {
+            let g = &mut self.guests[i];
+            let Some(at) = g.qp.host_check_at else {
+                continue;
+            };
+            let still = host.is_some()
+                && g.active()
+                && !g.viewer()
+                && g.slot_open
+                && turn == Some(g.id)
+                && !g.qp.quiet()
+                && !g.qp.seen_other
+                && g.qp.seen.is_some()
+                && g.qp.seen == host
+                && g.plays_as.is_none();
+            if !still {
+                g.qp.host_check_at = None;
+                continue;
+            }
+            if now.saturating_duration_since(at) < HOST_PICK_CHECK {
+                continue;
+            }
+            g.qp.host_check_at = None;
+            let player = g.player;
+            let user = g.qp.seen.unwrap_or_default();
+            fx.push(Effect::Log(format!(
+                "join: Player {player} on {console} pressed ✕ while picking and still sits in the host's user after {} s: taken as the host's profile",
+                HOST_PICK_CHECK.as_secs()
+            )));
+            fx.extend(self.undo_pick(i, user, true, now, None));
+        }
+        fx
+    }
+
     /// The helper read `user` on Player `slot`'s pad (it was made for `made_for`; the reading was
     /// `seen_ms` old). A pick of a user in use is undone; another pick is theirs from now on.
     pub(crate) fn seen_on_pad(
@@ -453,6 +525,9 @@ impl Party {
         let had_other = g.qp.seen_other;
         if made_for != Some(user) {
             g.qp.seen_other = true;
+        }
+        if was.is_some_and(|w| w != user) || made_for != Some(user) {
+            g.qp.host_check_at = None;
         }
         // A pad made for a user reads that user before anyone picks: nothing to tell yet.
         if expected.is_none() && made_for == Some(user) && !had_other {
