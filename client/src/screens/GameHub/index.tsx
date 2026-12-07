@@ -63,6 +63,7 @@ import {
   appsInstalled,
   cheatsGet,
   cheatsToggle,
+  pkgInstalledInventory,
   profileInfo,
   savesList,
   type InstalledTitle,
@@ -83,6 +84,7 @@ import { installOffers } from "./collectionInstall";
 import { useRosterStore } from "../../state/roster";
 import { useGameView } from "./useGameView";
 import { installStagedPkg, stagedPkgAction } from "./installStaged";
+import { installedAddons } from "./installedAddons";
 import { CollectionCover } from "../Collection/CollectionCover";
 import { CoverFrame, PlatformTag } from "../../components/GameIconFrame";
 import { ConsolesCard } from "./ConsolesCard";
@@ -1160,6 +1162,16 @@ function PackagesTab({
   );
 
   const isAddons = kind === "addons";
+  // What the console has installed for this title now: only the Add-ons tab asks.
+  const inventory = useTabFetch(
+    isAddons ? host : null,
+    (addr) => pkgInstalledInventory(addr, titleId),
+    [titleId],
+  );
+  const installed = useMemo(
+    () => installedAddons(inventory.data ?? [], view?.copies ?? []),
+    [inventory.data, view?.copies],
+  );
   const { confirm, dialog } = useConfirm();
   // Unknown (no read of this console yet) counts as installed: the question
   // is a warning, not a gate, and asking it on a guess would be noise.
@@ -1212,6 +1224,57 @@ function PackagesTab({
       }
     >
       {dialog}
+      {connected && isAddons && (
+        <section className="mb-4" data-testid="game-installed-addons">
+          <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--color-muted)]">
+            {tr("game_hub_addons_installed", undefined, "Installed on this PS5")}
+            {inventory.loading && <Spinner size={12} />}
+          </h3>
+          {inventory.error ? (
+            <p className="text-sm text-[var(--color-muted)]">
+              {tr(
+                "game_hub_addons_installed_failed",
+                { error: inventory.error },
+                "Couldn't read the add-ons on this PS5: {error}",
+              )}
+            </p>
+          ) : inventory.data === null ? (
+            inventory.loading ? (
+              <p className="text-sm text-[var(--color-muted)]">
+                {tr("loading", undefined, "Loading…")}
+              </p>
+            ) : null
+          ) : installed.length === 0 ? (
+            <p className="text-sm text-[var(--color-muted)]">
+              {tr(
+                "game_hub_addons_none_installed",
+                undefined,
+                "No add-ons installed on this PS5.",
+              )}
+            </p>
+          ) : (
+            <ul className="divide-y divide-[var(--color-border)]">
+              {installed.map((a) => (
+                <li key={a.path} className="py-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium">{a.name}</div>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-[var(--color-muted)]">
+                      <span className="truncate font-mono">{a.label}</span>
+                      {a.size > 0 && <span>· {formatBytes(a.size)}</span>}
+                      {a.drive && <span className="font-mono">· {a.drive}</span>}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {connected && isAddons && (
+        <h3 className="mb-2 border-t border-[var(--color-border)] pt-3 text-xs font-semibold text-[var(--color-muted)]">
+          {tr("game_hub_addons_staged", undefined, "Staged packages")}
+        </h3>
+      )}
       {!connected ? (
         <NotConnectedNote />
       ) : matching.length === 0 ? (
