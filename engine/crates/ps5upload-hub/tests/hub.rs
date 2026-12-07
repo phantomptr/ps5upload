@@ -169,7 +169,10 @@ async fn expect_fatal(ws: &mut Ws, why: &str) {
 async fn host(t: &TestHub, r: &str, s: &str) -> Ws {
     let mut ws = connect(t).await;
     send(&mut ws, json!({"v":1,"t":"host","room":r,"secret":s})).await;
-    assert_eq!(recv(&mut ws).await, json!({"t":"hosted","room":r}));
+    assert_eq!(
+        recv(&mut ws).await,
+        json!({"t":"hosted","room":r,"caps":["ccode"]})
+    );
     ws
 }
 
@@ -321,7 +324,10 @@ async fn reclaim_and_room_taken() {
         json!({"v":1,"t":"host","room":r,"secret":secret(3)}),
     )
     .await;
-    assert_eq!(recv(&mut b).await, json!({"t":"hosted","room":r}));
+    assert_eq!(
+        recv(&mut b).await,
+        json!({"t":"hosted","room":r,"caps":["ccode"]})
+    );
     assert_eq!(recv(&mut b).await, json!({"t":"guest","gid":gid}));
     assert_eq!(recv_close(&mut a).await, Some(4001));
     // The old socket's disconnect must not have closed the room or the guest.
@@ -1251,7 +1257,10 @@ async fn strays_are_counted_by_class_and_never_logged() {
         json!({"v":1,"t":"host","room":r,"secret":secret(90)}),
     )
     .await;
-    assert_eq!(recv(&mut ws).await, json!({"t":"hosted","room":r}));
+    assert_eq!(
+        recv(&mut ws).await,
+        json!({"t":"hosted","room":r,"caps":["ccode"]})
+    );
     tokio::time::sleep(Duration::from_millis(100)).await;
     let logs = t.logs.lock().unwrap().join("\n");
     for bad in [

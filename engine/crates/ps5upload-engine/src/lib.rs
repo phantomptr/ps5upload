@@ -14978,6 +14978,9 @@ fn build_app_and_mcp(
         .route("/api/join/rooms/art", get(join::rooms_art_proxy))
         // A room by its code's fingerprint (13.1.10), through to the hub's /rooms/find.
         .route("/api/join/rooms/find", get(join::rooms_find_proxy))
+        // A PS5Upload Play console by its console code's fingerprint (13.1.13), through to the
+        // hub's /consoles/find.
+        .route("/api/join/consoles/find", get(join::consoles_find_proxy))
         .route(
             "/api/join/rooms/{id}/preview",
             get(join::rooms_preview_proxy),

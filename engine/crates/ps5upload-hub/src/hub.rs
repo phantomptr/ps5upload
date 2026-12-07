@@ -42,6 +42,8 @@ pub const GID_LEN: usize = 12;
 /// of 16 random bytes (what older apps make) never ends in it: the last of its 22 base64url
 /// characters holds 2 bits only, so it is always `A`, `Q`, `g` or `w`.
 pub const BOUND_ROOM_MARK: char = 'h';
+/// What a plain (non-lobby) room's host is told the hub can do (`hosted.caps`).
+pub const PLAIN_CAPS: [&str; 1] = ["ccode"];
 /// What a bound room id hashes before the secret: the id is never a prefix of the hash the hub
 /// keeps for reclaims.
 const BOUND_ROOM_DOMAIN: &[u8] = b"ps5upload-hub room\0";
@@ -91,6 +93,9 @@ pub(crate) struct State {
     /// Open connections per IPv6 /48 (see [`v6_site`]).
     conns_per_v6_site: HashMap<u64, usize>,
     joins: RateTable,
+    /// The room each console code fingerprint (`ccode`, 13.1.13) points to, for
+    /// `/consoles/find`. At most one per room; two rooms with one fingerprint: the newest wins.
+    pub(crate) consoles: HashMap<String, String>,
     /// Play Rooms: cards, caches, previews, buckets, switches (`rooms.rs`).
     pub(crate) lobby: rooms::RoomsState,
 }
@@ -103,6 +108,7 @@ impl State {
             conns_per_ip: HashMap::new(),
             conns_per_v6_site: HashMap::new(),
             joins: RateTable::new(c.max_tracked_ips),
+            consoles: HashMap::new(),
             lobby: rooms::RoomsState::new(&c.rooms, c.max_tracked_ips),
         }
     }
@@ -112,8 +118,39 @@ impl State {
         self.lobby.set_geo(g);
     }
 
+    /// Sets `room`'s console code (fingerprint and console key), or with None drops it. The old
+    /// fingerprint's entry goes only while it still points to this room (a newer room with the
+    /// same one keeps it).
+    pub(crate) fn set_ccode(&mut self, room: &str, new: Option<(String, String)>) {
+        let Some(r) = self.rooms.get_mut(room) else {
+            return;
+        };
+        let cc = new.as_ref().map(|(cc, _)| cc.clone());
+        if let Some((old, _)) = std::mem::replace(&mut r.ccode, new) {
+            if self.consoles.get(&old).is_some_and(|r| r == room) {
+                self.consoles.remove(&old);
+            }
+        }
+        if let Some(cc) = cc {
+            self.consoles.insert(cc, room.to_string());
+        }
+    }
+
+    /// The console key of the room the console code fingerprint `cc` points to.
+    pub(crate) fn find_console(&self, cc: &str) -> Option<(&str, &str)> {
+        let (id, room) = self
+            .consoles
+            .get_key_value(cc)
+            .and_then(|(_, id)| self.rooms.get_key_value(id.as_str()))?;
+        match &room.ccode {
+            Some((c, pk)) if c == cc && room.host.is_some() => Some((id.as_str(), pk.as_str())),
+            _ => None,
+        }
+    }
+
     fn remove_room(&mut self, id: &str, m: &rooms::RoomMetrics) -> Option<Room> {
         rooms::drop_ad_of_room(self, id, m);
+        self.set_ccode(id, None);
         let room = self.rooms.remove(id)?;
         if let Some(n) = self.rooms_per_ip.get_mut(&room.owner) {
             *n -= 1;
@@ -143,6 +180,9 @@ pub(crate) struct Room {
     pub(crate) pow: String,
     /// Knocks per guest client in this lobby (bounded like `guest_clients`).
     pub(crate) knock_clients: HashMap<IpKey, Bucket>,
+    /// The console code its host said (`ccode`, 13.1.13): its fingerprint and the console's key.
+    /// Plain rooms only; it goes with the host's socket.
+    ccode: Option<(String, String)>,
 }
 
 /// Guest clients a room keeps a signal budget for, per seat (8 seats: 32 clients a minute).
@@ -229,6 +269,8 @@ pub(crate) fn router(shared: Arc<Shared>, with_metrics: bool) -> Router {
         .route("/rooms/status", get(rooms::status_handler))
         .route("/rooms/art", get(rooms::art_handler))
         .route("/rooms/find", get(rooms::find_handler))
+        // A console by its console code's fingerprint (13.1.13).
+        .route("/consoles/find", get(rooms::console_find_handler))
         .route("/rooms/{id}/preview", get(rooms::preview_handler))
         // Website visit counts (site.rs): one beacon per page view, and the totals.
         .route(
@@ -655,13 +697,18 @@ fn disconnect(shared: &Shared, role: Role, conn: u64) {
         Role::Host { room } => {
             // A card lives on its host's socket and dies with it (also when it was replaced).
             rooms::drop_conn(&mut st, shared, &room, Some(conn));
-            let Some(r) = st.rooms.get_mut(&room) else {
-                return;
-            };
-            // A reclaim already put a new host in.
-            if r.host.as_ref().map(|h| h.conn) != Some(conn) {
+            // A reclaim already put a new host in (and dropped the console code then).
+            if st
+                .rooms
+                .get(&room)
+                .and_then(|r| r.host.as_ref())
+                .map(|h| h.conn)
+                != Some(conn)
+            {
                 return;
             }
+            st.set_ccode(&room, None);
+            let r = st.rooms.get_mut(&room).expect("checked above");
             r.host = None;
             r.hostless_since = Some(Instant::now());
             // On shutdown every guest's own task closes it as going away (1001), so it comes
@@ -786,6 +833,7 @@ fn handle_msg(
         "signal" => on_signal(shared, role, &msg),
         "leave" => on_leave(shared, role, me, &msg),
         "ad" | "unad" | "preview" => on_room_card(shared, role, me, ip, t, &msg),
+        "ccode" => Ok(on_ccode(shared, role, me, &msg)),
         _ => Err(ErrorKind::UnknownType),
     }
 }
@@ -874,7 +922,8 @@ fn on_host(
         let text = json!({"t": "error", "why": "no_lobby"}).to_string();
         return Ok(Action::ReplyThenClose(vec![text]));
     }
-    let mut replies = vec![json!({"t": "hosted", "room": room_id}).to_string()];
+    // A plain room may take a console code (`ccode`); a lobby's answer is its own.
+    let mut replies = vec![json!({"t": "hosted", "room": room_id, "caps": PLAIN_CAPS}).to_string()];
     if let Some(room) = st.rooms.get_mut(room_id) {
         if !ct_eq(&room.secret_hash, &hash) {
             return Err(ErrorKind::RoomTaken);
@@ -884,8 +933,10 @@ fn on_host(
         }
         if let Some(old) = room.host.replace(me.clone()) {
             old.send(Out::Close(CLOSE_REPLACED, "replaced"), &shared.metrics);
-            // The old socket's card goes with it; the new one lists again.
+            // The old socket's card goes with it; the new one lists again. So does its console
+            // code: the new socket sends it again.
             rooms::drop_conn(&mut st, shared, room_id, Some(old.conn));
+            st.set_ccode(room_id, None);
         }
         let room = st.rooms.get_mut(room_id).expect("checked above");
         room.hostless_since = None;
@@ -922,6 +973,7 @@ fn on_host(
                 lobby,
                 pow,
                 knock_clients: HashMap::new(),
+                ccode: None,
             },
         );
         Metrics::inc(&shared.metrics.hosts);
@@ -930,6 +982,39 @@ fn on_host(
         room: room_id.to_string(),
     };
     Ok(Action::Reply(replies))
+}
+
+/// `ccode` (13.1.13): a plain room's host sets (`cc` and `pk`) or clears (neither) its console
+/// code. Anything else (a guest, a lobby, a replaced socket, a bad fingerprint or key) is
+/// answered `ok:false`, never closed. Neither field is ever logged.
+fn on_ccode(shared: &Shared, role: &Role, me: &Peer, msg: &Msg) -> Action {
+    let answer = |ok: bool| Action::Reply(vec![json!({"t": "ccode", "ok": ok}).to_string()]);
+    let Role::Host { room } = role else {
+        return answer(false);
+    };
+    let field = |k: &str| match msg.get(k) {
+        None => Ok(None),
+        Some(_) => match str_field(msg, k) {
+            Ok(Some(v)) => Ok(Some(v)),
+            _ => Err(()),
+        },
+    };
+    let new = match (field("cc"), field("pk")) {
+        (Ok(None), Ok(None)) => None,
+        (Ok(Some(cc)), Ok(Some(pk))) if rooms::valid_cc(&cc) && rooms::valid_console_pk(&pk) => {
+            Some((cc.into_owned(), pk.into_owned()))
+        }
+        _ => return answer(false),
+    };
+    let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(r) = st.rooms.get(room.as_str()) else {
+        return answer(false);
+    };
+    if r.lobby || r.host.as_ref().map(|h| h.conn) != Some(me.conn) {
+        return answer(false);
+    }
+    st.set_ccode(room, new);
+    answer(true)
 }
 
 fn on_join(
