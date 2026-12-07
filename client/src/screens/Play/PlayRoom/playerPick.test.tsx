@@ -53,6 +53,15 @@ describe("a player's card: one line about their controller", () => {
     expect(line({ pick: "playing", picked_user: { id: 9, name: null } })).toBe("Alex plays as a Quick Play guest.");
     expect(line({ pick: "playing", picked_user: { id: 9, name: "Sam" } })).toBe("Alex plays as Sam.");
     expect(line({ pick: "user", plays_as: { id: 3, name: "User1" } })).toBe("Alex plays as User1.");
+    // The engine gave them a free user by itself (no picker): said so, Take back and Give a PS5 user stay.
+    expect(line({ pick: "user", plays_as: { id: 3, name: "User1" }, auto_given: true })).toBe("Alex plays as User1 (given automatically).");
+    const auto = renderToStaticMarkup(
+      <MemoryRouter>
+        <PlayerPick addr="10.0.0.2" guest={guest({ pick: "user", plays_as: { id: 3, name: "User1" }, auto_given: true })} guests={[]} users={null} name="Alex" actions={actions} />
+      </MemoryRouter>,
+    );
+    expect(auto).toContain('data-testid="pt-player-take-back"');
+    expect(auto).toContain('data-testid="pt-player-give-user"');
     expect(line({ pick: "user", plays_as: { id: 3, name: "Guest 2" }, leftover: true })).toBe("Alex plays as Guest 2 (left free by an earlier player).");
     expect(line({ pick: "host_pick" })).toBe("Alex picked your profile. PS5Upload put their controller back; they're choosing again.");
     expect(line({ pick: "taken_user" })).toBe("Alex picked a user someone else is using. PS5Upload put their controller back; they're choosing again.");

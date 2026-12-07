@@ -23,8 +23,28 @@ import { useRoomsSource } from "./PlayRoom/RoomsTab";
 import { KnockForm } from "../../components/RoomsBrowserCore";
 import { findRoom, roomCodeOf, type FindAnswer } from "../../lib/room/roomCode";
 import type { RoomsSource } from "../../lib/room/hubRooms";
+import { openExternalUrl } from "../../lib/openExternalUrl";
+import { handoffLink, playOnPs5Url } from "../../join/ps5Handoff";
 
 type Tr = ReturnType<typeof useTr>;
+
+/** "Play on my PS5 / PS4" in the app's invite step, as on the invite page: the PS5 this phone
+ *  scanned is in the website's storage (only its page may use the hub), so the website's page
+ *  opens in the browser with the link; with no PS5 scanned there, it says how to scan one. */
+export function PlayOnPs5Here({ link }: { link: string }) {
+  const tr = useTr();
+  if (!handoffLink(link)) return null;
+  return (
+    <div className="space-y-1 border-t border-[var(--color-border)] pt-3">
+      <Button type="button" variant="ghost" size="sm" onClick={() => void openExternalUrl(playOnPs5Url(link))} data-testid="join-invite-ps5">
+        {tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}
+      </Button>
+      <p className="text-xs text-[var(--color-muted)]">
+        {tr("join_ps5_scan", undefined, "Open PS5Upload Play on your PS5 or PS4 and scan the code on its screen with this phone.")}
+      </p>
+    </div>
+  );
+}
 
 /** What a typed code leads to: a host playing nearby (today's way, no hub needed), else the room
  *  the hub finds by it (ROOM_CODES.md), else why not. `null` source: the hub isn't known yet. */
@@ -289,6 +309,7 @@ export function JoinAFriend({ pending, onPendingDone }: { pending?: string | nul
               {tr("join_cancel", undefined, "Cancel")}
             </Button>
           </div>
+          <PlayOnPs5Here link={text} />
         </form>
         {dialog}
       </div>

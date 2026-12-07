@@ -97,6 +97,8 @@ export interface JoinGuest {
   /** The host may move them to watching: the engine's `can_watch` (their app or page knows
    *  viewers and they are no PS5's extra controller); from `caps` for an engine without it. */
   canWatch: boolean;
+  /** The engine gave them a free PS5 user by itself (no picker); the user is `playsAs`. */
+  autoGiven?: boolean;
 }
 
 /** Someone who watches and hears the game with no seat and no controller (the engine's
@@ -361,6 +363,36 @@ export interface JoinHostState {
   hostFix: { user: string | null } | null;
   /** 4 users are signed in on the PS5 and no guest is free (engine `users_full`). */
   usersFull: boolean;
+  /** The host's stream ended while a room was open (engine `stream_end`, 13.1.13); kept after the
+   *  room closes by itself, until a stream starts again or the host closes the room. */
+  streamEnd?: StreamEnd | null;
+}
+
+/** Why and when the host's stream ended with a room open: `host_pick`, a player picked the host's
+ *  profile on the PS5 (which ends Remote Play); `ended`, anything else. */
+export interface StreamEnd {
+  reason: "host_pick" | "ended";
+  player: number | null;
+  name: string | null;
+  /** Seconds since it ended. */
+  s: number;
+  code: string | null;
+  roomOpen: boolean;
+}
+
+export function readStreamEnd(v: unknown): StreamEnd | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const t = (x: unknown) => (typeof x === "string" && x ? x : null);
+  return {
+    reason: o.reason === "host_pick" ? "host_pick" : "ended",
+    player: n(o.player),
+    name: t(o.name),
+    s: n(o.s) ?? 0,
+    code: t(o.code),
+    roomOpen: o.room_open === true,
+  };
 }
 
 export const EMPTY_JOIN: JoinHostState = {
@@ -381,6 +413,7 @@ export const EMPTY_JOIN: JoinHostState = {
   roomSaved: null,
   hostFix: null,
   usersFull: false,
+  streamEnd: null,
 };
 
 const STATES: ReadonlySet<string> = new Set(["asking", "picking_user", "playing", "reconnecting", "left"]);
@@ -584,6 +617,7 @@ export function readJoinState(v: unknown): JoinHostState {
       codecWarning: readCodecWarning(g.codec_warning),
       room: readRoomPlayer(g),
       canWatch: typeof g.can_watch === "boolean" ? g.can_watch : Array.isArray(g.caps) && g.caps.includes("viewers"),
+      autoGiven: g.auto_given === true,
     }))
     .sort((a, b) => a.player - b.player);
   // Friends asking to join: the engine's `pending` (`asks` kept for an older one).
@@ -638,6 +672,7 @@ export function readJoinState(v: unknown): JoinHostState {
     roomSaved: readSavedRoom(o.room_saved),
     hostFix: o.host_fix && typeof o.host_fix === "object" ? { user: str((o.host_fix as Record<string, unknown>).user) } : null,
     usersFull: o.users_full === true,
+    streamEnd: readStreamEnd(o.stream_end),
   };
 }
 
@@ -1101,6 +1136,18 @@ export const joinApi = {
     return r;
   },
   close: (addr: string) => whole("/api/join/close", addr),
+  /** Starts the host's stream again engine-side, exactly as the last session there (POST
+   *  /api/join/restart, 13.1.13); a page attaches to it. A refusal says why: `too_many`,
+   *  `running`, `no_start` / `no_keys` (the page starts it itself then), `engine` (an older engine
+   *  or no answer). */
+  restart: async (addr: string): Promise<{ error: string | null }> => {
+    try {
+      const r = await request("/api/join/restart", { addr });
+      return { error: r.ok ? null : errorOf(r.json) };
+    } catch {
+      return { error: "engine" };
+    }
+  },
   /** The open invite (a new one when there is none or it expired); `renew` makes a new one
    *  even then, and the old link and code stop working (#657: without `new` the engine hands
    *  back the same invite, so "New link" changed nothing). */
@@ -1212,6 +1259,25 @@ export async function openUntilPlaying(
     await wait(everyMs);
     if (!alive()) return null;
   }
+}
+
+/** Opens the room (asked again while the stream comes up, `openUntilPlaying`) and makes its invite
+ *  when it has none: the one link when invites work anywhere, else the home network's. What the
+ *  room panel does when it shows, and "Restart with the same settings" after a stream ended (the
+ *  engine keeps the room's settings and its code). The state, or null (refused, or gone). */
+export async function openRoomWithInvite(
+  addr: string,
+  alive: () => boolean,
+  onRefused: (reply: { error: string; found?: string }) => void = () => {},
+): Promise<JoinHostState | null> {
+  const opened = await openUntilPlaying(addr, alive, onRefused);
+  if (!alive() || !opened) return null;
+  const net = opened.settings.internetInvites !== null && opened.settings.invites !== "wifi";
+  if (net ? !opened.invite?.internet : !opened.invite) {
+    const s = net ? await joinApi.inviteShare(addr) : await joinApi.invite(addr);
+    if (s) return s;
+  }
+  return opened;
 }
 
 /** The engine's Play Together state for a console: every second while it is open (the delays

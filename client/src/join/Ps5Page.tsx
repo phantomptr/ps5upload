@@ -2,12 +2,14 @@ import { useState } from "react";
 
 import { useTr } from "../state/lang";
 import type { Ps5Target } from "../lib/joinProtocol";
-import { canWatchOnPs5, freshInvite, freshTarget, handoffLink, saveInvite, sendToPs5, SITE, type HandoffResult, type SavedInvite } from "./ps5Handoff";
+import { roomCodeOf } from "../lib/room/roomCode";
+import { CodeField } from "./CodeBox";
+import { canWatchOnPs5, freshInvite, freshTarget, handoffLink, saveInvite, playOnPs5Url, sendCodeToPs5, sendToPs5, SITE, type HandoffResult } from "./ps5Handoff";
 
 type Tr = ReturnType<typeof useTr>;
 
 /** What happened, in words. */
-function resultText(tr: Tr, r: HandoffResult): string {
+export function resultText(tr: Tr, r: HandoffResult): string {
   switch (r) {
     case "ok":
       return tr("join_ps5_sent", undefined, "Sent. Look at your TV.");
@@ -15,6 +17,8 @@ function resultText(tr: Tr, r: HandoffResult): string {
       return tr("join_ps5_expired", undefined, "That code on your TV has expired. Show it again in PS5Upload Play and scan it.");
     case "refused":
       return tr("join_ps5_refused", undefined, "Your console couldn't take that invite.");
+    case "update":
+      return tr("join_ps5_update", undefined, "Update PS5Upload Play on your console.");
     case "hint":
       return tr("join_ps5_scan", undefined, "Open PS5Upload Play on your PS5 or PS4 and scan the code on its screen with this phone.");
     default:
@@ -23,20 +27,20 @@ function resultText(tr: Tr, r: HandoffResult): string {
 }
 
 /** One hand-off at a time, and what it said. */
-function useHandoff(): [string | null, boolean, (t: Ps5Target | null, inv: SavedInvite, role?: "viewer") => void, (s: string) => void] {
+function useHandoff(): [string | null, boolean, (go: () => Promise<HandoffResult>) => void, (s: string) => void] {
   const tr = useTr();
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const send = (t: Ps5Target | null, inv: SavedInvite, role?: "viewer") => {
+  const run = (go: () => Promise<HandoffResult>) => {
     if (busy) return;
     setBusy(true);
     setNote(null);
-    void sendToPs5(t, inv, role ? { role } : {}).then((r) => {
+    void go().then((r) => {
       setBusy(false);
       setNote(resultText(tr, r));
     });
   };
-  return [note, busy, send, setNote];
+  return [note, busy, run, setNote];
 }
 
 const BUTTON = "w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black disabled:opacity-40";
@@ -47,6 +51,8 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
   const tr = useTr();
   const [invite, setInvite] = useState(() => freshInvite());
   const [text, setText] = useState("");
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [note, busy, send] = useHandoff();
   const host = invite?.name ?? tr("join_host_fallback", undefined, "your friend");
   return (
@@ -57,7 +63,7 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
           <p className="text-sm text-white/60">{resultText(tr, "hint")}</p>
         ) : invite ? (
           <>
-            <button type="button" disabled={busy} className={BUTTON} onClick={() => send(target, invite)} data-testid="ps5-send">
+            <button type="button" disabled={busy} className={BUTTON} onClick={() => send(() => sendToPs5(target, invite))} data-testid="ps5-send">
               {tr("join_ps5_play_game", { host }, `Play ${host}'s game on your console`)}
             </button>
             {/* Watching instead (no seat, no controller): only for a room that takes viewers. */}
@@ -66,7 +72,7 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
                 type="button"
                 disabled={busy}
                 className="w-full rounded-full bg-white/15 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
-                onClick={() => send(target, invite, "viewer")}
+                onClick={() => send(() => sendToPs5(target, invite, { role: "viewer" }))}
                 data-testid="ps5-watch"
               >
                 {tr("join_ps5_watch_game", { host }, `Watch ${host}'s game on your console`)}
@@ -74,34 +80,65 @@ export function Ps5Page({ target }: { target: Ps5Target | null }) {
             )}
           </>
         ) : (
-          <form
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const inv = saveInvite(text);
-              if (!inv) return;
-              setInvite(inv);
-              send(target, inv);
-            }}
-          >
-            {/* Or the link pasted here: Play takes only an invite link (no words for a wrong one:
-                the page's size budget). */}
-            <label className="block space-y-1.5">
-              <span className="block text-sm text-white/60">
-                {tr("join_ps5_open_link", undefined, "Open your friend's invite link on this phone, then tap Play on my PS5 / PS4 there.")}
-              </span>
+          <>
+            <p className="text-sm text-white/80" data-testid="ps5-intro">
+              {tr("join_ps5_intro", undefined, "This connects your phone to that console for 5 minutes. Send it a room code or an invite link.")}
+            </p>
+            {/* The main way: the room code a friend read out (the console finds the room itself). */}
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (roomCodeOf(code)) send(() => sendCodeToPs5(target, code, password));
+              }}
+              data-testid="ps5-code-form"
+            >
+              <h2 className="text-base font-semibold">{tr("join_ps5_type_code", undefined, "Type a room code")}</h2>
+              <CodeField value={code} onChange={setCode} label={tr("join_ps5_type_code", undefined, "Type a room code")} testId="ps5-code" />
               <input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                inputMode="url"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                aria-label={tr("join_ps5_code_password", undefined, "Password (only if the room has one)")}
+                placeholder={tr("join_ps5_code_password", undefined, "Password (only if the room has one)")}
+                autoComplete="off"
+                maxLength={64}
                 className="block w-full rounded-lg border border-white/15 bg-black px-3 py-2 text-base outline-none focus:border-white/50"
-                data-testid="ps5-link"
+                data-testid="ps5-code-password"
               />
-            </label>
-            <button type="submit" disabled={busy || !handoffLink(text)} className={BUTTON} data-testid="ps5-paste-send">
-              {tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}
-            </button>
-          </form>
+              <button type="submit" disabled={busy || !roomCodeOf(code)} className={BUTTON} data-testid="ps5-code-send">
+                {tr("join_ps5_send", undefined, "Send to my console")}
+              </button>
+            </form>
+            <form
+              className="space-y-2 border-t border-white/10 pt-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const inv = saveInvite(text);
+                if (!inv) return;
+                setInvite(inv);
+                send(() => sendToPs5(target, inv));
+              }}
+            >
+              {/* Play takes only an invite link (no words for a wrong one: the page's size budget). */}
+              <label className="block space-y-1.5">
+                <span className="block text-sm text-white/60">{tr("join_ps5_paste_link", undefined, "Paste an invite link")}</span>
+                <input
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  inputMode="url"
+                  className="block w-full rounded-lg border border-white/15 bg-black px-3 py-2 text-base outline-none focus:border-white/50"
+                  data-testid="ps5-link"
+                />
+              </label>
+              <button type="submit" disabled={busy || !handoffLink(text)} className="w-full rounded-full bg-white/15 py-2.5 text-sm font-semibold text-white disabled:opacity-40" data-testid="ps5-paste-send">
+                {tr("join_ps5_play", undefined, "Play on my PS5 / PS4")}
+              </button>
+            </form>
+            <p className="text-sm text-white/60">
+              {tr("join_ps5_open_first", undefined, "Or open your friend's invite on this phone first, then scan again.")}
+            </p>
+          </>
         )}
         {note && (
           <p className="text-sm text-white/60" data-testid="ps5-note">
@@ -129,12 +166,12 @@ export function PlayOnPs5() {
         onClick={() => {
           const link = location.href;
           if (location.origin !== SITE) {
-            location.href = `${SITE}/join/#play=${encodeURIComponent(link)}`;
+            location.href = playOnPs5Url(link);
             return;
           }
           const inv = saveInvite(link);
           const t = freshTarget();
-          if (inv && t) send(t, inv);
+          if (inv && t) send(() => sendToPs5(t, inv));
           else setNote(resultText(tr, "hint"));
         }}
       >

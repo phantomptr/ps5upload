@@ -615,9 +615,8 @@ test("the host stopping keeps the friend's place until they play again", async (
   await page.getByTestId("join-go").click();
   await expect(page.getByTestId("join-player")).toBeVisible({ timeout: 30_000 });
   bye();
-  await expect(page.getByTestId("join-host-away")).toContainText(
-    /The host stopped playing — waiting for them to start again \(0:[0-5]\d\)/,
-  );
+  await expect(page.getByTestId("join-host-away")).toHaveText("The host's stream stopped. Waiting for the host…");
+  await expect(page.getByTestId("join-host-away-left")).toContainText(/Your place is kept for 0:[0-5]\d\./);
   await expect.poll(() => hellos.length).toBe(2);
   expect(hellos[1].resume).toBe("T");
   back();
@@ -630,6 +629,33 @@ test("the host stopping keeps the friend's place until they play again", async (
   await page.getByTestId("join-reconnecting-leave").click();
   await expect(page.getByTestId("join-reconnecting")).toHaveCount(0);
   await expect(page.getByTestId("join-go")).toBeVisible();
+});
+
+test("while the PS5's picker may be up: one banner at the top, never the host's profile", async ({ page }) => {
+  await serveJoinPage(page);
+  let send: (status: Record<string, unknown>) => void = () => {};
+  await page.routeWebSocket(/\/api\/join\/ws/, (ws) => {
+    ws.onMessage((m) => {
+      if (typeof m !== "string" || !m.includes("hello")) return;
+      ws.send(JSON.stringify({ stage: "joined", player: 2, token: "T", hevc: false }));
+      send = (status) => ws.send(JSON.stringify({ status: { player: 2, state: "picking_user", host: "Ann", pick: "picking", ...status } }));
+      send({ picker: true, pick_guard: { on_host: false, blocked: false, host: "Ann" } });
+    });
+  });
+  await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("join-name").fill("Ben");
+  await page.getByTestId("join-go").click();
+  const banner = page.getByTestId("join-picker-banner");
+  await expect(banner).toHaveText("Never pick Ann's profile: it ends the game for everyone. Choose Add User › Play quickly.", { timeout: 30_000 });
+  // The older hints and the guide card don't draw over the middle of the picture meanwhile.
+  await expect(page.getByTestId("join-picking")).toHaveCount(0);
+  await expect(page.getByTestId("join-guide")).toHaveCount(0);
+  send({ picker: true, pick_guard: { on_host: true, blocked: true, host: "Ann" } });
+  await expect(banner).toHaveText(
+    "That's Ann's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.",
+  );
+  send({ picker: false, pick: "playing" });
+  await expect(banner).toHaveCount(0);
 });
 
 test("the host ending Play Together tells the friend at once", async ({ page }) => {

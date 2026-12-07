@@ -128,6 +128,9 @@ describe("engine messages", () => {
         freeGuest: null,
         role: null,
         viewer: null,
+        picker: null,
+        pickGuard: null,
+        autoGiven: false,
       },
     });
     // The PS5 keeps refusing their controller (#1079): only a real true counts.

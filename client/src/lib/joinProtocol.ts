@@ -190,6 +190,14 @@ export interface JoinStatus {
   /** Viewers (13.0.8): what this guest is now, when the engine says (null: an older engine). */
   role: "player" | "viewer" | null;
   viewer: ViewerInfo | null;
+  /** This player's PS5 picker ("Who's using this controller?") may be up now; null from an engine
+   *  that doesn't say (the older hints then). */
+  picker: boolean | null;
+  /** The picker's guard: the cursor is on the host's profile (`onHost`), a ✕ there was just held
+   *  back (`blocked`), and the host's name. */
+  pickGuard: { onHost: boolean; blocked: boolean; host: string | null } | null;
+  /** The engine gave them a free PS5 user by itself (no picker). */
+  autoGiven: boolean;
 }
 
 /** A viewer's own state (engine join.rs "Viewers"): watching and hearing with no seat. */
@@ -201,6 +209,13 @@ export interface ViewerInfo {
   talk: boolean;
   /** Their ask for a seat still shows to the host. */
   askedSeat: boolean;
+}
+
+/** `pick_guard` as the engine sends it; null when absent. */
+export function readPickGuard(v: unknown): JoinStatus["pickGuard"] {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  return { onHost: o.on_host === true, blocked: o.blocked === true, host: typeof o.host === "string" && o.host ? o.host.slice(0, 64) : null };
 }
 
 /** `{"viewer": …}` as the engine sends it (a missing or odd one reads as plain watching). */
@@ -596,6 +611,9 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
         freeGuest: typeof s.free_guest === "string" && s.free_guest ? s.free_guest : null,
         role: s.role === "viewer" || s.role === "player" ? s.role : null,
         viewer: s.role === "viewer" ? readViewer(s.viewer) : null,
+        picker: typeof s.picker === "boolean" ? s.picker : null,
+        pickGuard: readPickGuard(s.pick_guard),
+        autoGiven: s.auto_given === true,
       },
     };
   }

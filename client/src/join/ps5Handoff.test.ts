@@ -10,6 +10,7 @@ import {
   INVITE_KEY,
   saveInvite,
   saveTarget,
+  sendCodeToPs5,
   sendToPs5,
   TARGET_FRESH_MS,
   TARGET_KEY,
@@ -263,5 +264,54 @@ describe('"Watch on my PS5"', () => {
     expect(canWatchOnPs5(`${NET_LINK}&watch=1`)).toBe(false);
     expect(canWatchOnPs5(`${LAN_LINK}&watch=1`)).toBe(false);
     expect(canWatchOnPs5("not a link")).toBe(false);
+  });
+});
+
+describe("sending a room code to the PS5", () => {
+  beforeEach(() => {
+    FakeWs.last = null;
+    FakeWs.made = [];
+  });
+
+  it("signals the code (no dash) with the TV's nonce, the password only when typed", async () => {
+    let done = sendCodeToPs5(TARGET, " k7m-2qx ", "", { WebSocketImpl: WS });
+    let ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    expect(ws.sent[1]).toEqual({ v: 1, t: "signal", to: "host", data: { code: { code: "K7M2QX", t: NONCE } } });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: true } });
+    await expect(done).resolves.toBe("ok");
+
+    done = sendCodeToPs5(TARGET, "K7M2QX", "pa ss", { WebSocketImpl: WS });
+    ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    expect(ws.sent[1]).toEqual({ v: 1, t: "signal", to: "host", data: { code: { code: "K7M2QX", password: "pa ss", t: NONCE } } });
+    // An app from before codes can't read it: update the app.
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "link" } });
+    await expect(done).resolves.toBe("update");
+
+    done = sendCodeToPs5(TARGET, "K7M2QX", "", { WebSocketImpl: WS });
+    ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "busy" } });
+    await expect(done).resolves.toBe("refused");
+  });
+
+  it("only to the default hub, and only a real code", async () => {
+    await expect(sendCodeToPs5({ ...TARGET, hub: "hub.example.net" }, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
+    await expect(sendCodeToPs5(TARGET, "K7M2Q", "", { WebSocketImpl: WS })).resolves.toBe("hint");
+    await expect(sendCodeToPs5(null, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
+    expect(FakeWs.made).toEqual([]);
+  });
+
+  it("an invite the app can't read is still just refused (not an update)", async () => {
+    const done = sendToPs5(TARGET, { link: LAN_LINK, name: null }, { WebSocketImpl: WS });
+    const ws = FakeWs.last!;
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "link" } });
+    await expect(done).resolves.toBe("refused");
   });
 });

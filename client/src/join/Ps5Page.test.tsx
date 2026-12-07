@@ -16,7 +16,7 @@ vi.mock("./ps5Handoff", async (orig) => ({
   freshInvite: () => saved.invite,
 }));
 
-import { Ps5Page } from "./Ps5Page";
+import { Ps5Page, resultText } from "./Ps5Page";
 
 const TARGET = { room: "A".repeat(21) + "h", t: "n0nce-AB_9", hub: "hub.phantomptr.com" };
 const LOBBY = `https://ps5upload.phantomptr.com/join/#lobby=${"L".repeat(22)}&hub=hub.phantomptr.com&via=rooms&n=Alex&tag=1A2B`;
@@ -44,5 +44,24 @@ describe('"Watch on my PS5" beside "Play on my PS5 / PS4"', () => {
     }
     // no invite on this phone: neither (the paste form)
     expect(page(null)).not.toContain('data-testid="ps5-watch"');
+  });
+});
+
+describe("no invite on this phone: a room code first, then a link", () => {
+  it("says how long it connects, then the code box with a password, the link form and the hint", () => {
+    const html = page(null);
+    expect(html).toContain("This connects your phone to that console for 5 minutes. Send it a room code or an invite link.");
+    expect(html.indexOf('data-testid="ps5-code"')).toBeLessThan(html.indexOf('data-testid="ps5-link"'));
+    expect(html).toContain('data-testid="ps5-code-password"');
+    expect(html).toContain('data-testid="ps5-code-send"');
+    expect(html).toContain("Paste an invite link");
+    expect(html).toContain("Or open your friend&#x27;s invite on this phone first, then scan again.");
+  });
+
+  it("maps an older app's answer to the update line", () => {
+    const tr = ((_k: string, _v: unknown, f?: string) => f ?? _k) as Parameters<typeof resultText>[0];
+    expect(resultText(tr, "update")).toBe("Update PS5Upload Play on your console.");
+    expect(resultText(tr, "ok")).toBe("Sent. Look at your TV.");
+    expect(resultText(tr, "refused")).toBe("Your console couldn't take that invite.");
   });
 });
