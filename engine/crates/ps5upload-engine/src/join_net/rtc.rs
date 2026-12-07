@@ -1014,9 +1014,26 @@ pub(crate) fn local_ips() -> Vec<IpAddr> {
         .into_iter()
         .map(IpAddr::V6),
     );
-    v.sort_by_key(|ip| (reach_rank(*ip), ip.is_ipv6(), *ip));
-    v.dedup();
+    order_ips(&mut v, default_v4());
     v
+}
+
+/// The IPv4 address this computer sends from to reach the internet (the default route's), when
+/// it has one. A UDP connect sends nothing; it only picks the route.
+fn default_v4() -> Option<IpAddr> {
+    let s = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    s.connect((Ipv4Addr::new(1, 1, 1, 1), 53)).ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_unspecified()).then_some(ip)
+}
+
+/// Best first ([`reach_rank`]), and within the home network the default route's address before
+/// the others: a computer with a virtual adapter (WSL, Hyper-V, Docker, a VM) has more private
+/// addresses, and one that sorts before the real network card (172.x before 192.168.x) sent the
+/// connection check's STUN and router requests where nothing answers (#1146).
+pub(crate) fn order_ips(v: &mut Vec<IpAddr>, default_v4: Option<IpAddr>) {
+    v.sort_by_key(|ip| (reach_rank(*ip), ip.is_ipv6(), Some(*ip) != default_v4, *ip));
+    v.dedup();
 }
 
 /// The most IPv6 addresses taken from one interface (a computer keeps several temporary ones while
@@ -2892,6 +2909,27 @@ pub(crate) use track_bench::{hold_room, release_room};
 #[cfg(test)]
 mod track_tests {
     use super::*;
+
+    #[test]
+    fn the_default_route_address_comes_first_on_the_home_network() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        // Ethernet, WSL's virtual adapter, Tailscale: the WSL one sorted first by address (#1146).
+        let mut v = vec![ip("192.168.1.20"), ip("172.24.16.1"), ip("100.101.1.2")];
+        order_ips(&mut v, Some(ip("192.168.1.20")));
+        assert_eq!(
+            v,
+            vec![ip("192.168.1.20"), ip("172.24.16.1"), ip("100.101.1.2")]
+        );
+        // No default route known: by address, as before.
+        order_ips(&mut v, None);
+        assert_eq!(
+            v,
+            vec![ip("172.24.16.1"), ip("192.168.1.20"), ip("100.101.1.2")]
+        );
+        // A tailnet default route (an exit node) does not put the tailnet first.
+        order_ips(&mut v, Some(ip("100.101.1.2")));
+        assert_eq!(v[2], ip("100.101.1.2"));
+    }
 
     /// A guest that pings and never reads: one pong waits, the latest ping's, behind what was
     /// there already.
