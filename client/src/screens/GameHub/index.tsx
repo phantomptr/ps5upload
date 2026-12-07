@@ -57,8 +57,6 @@ import { useLibraryScan } from "../../lib/useLibraryScan";
 import { shownGamePath } from "./gamePath";
 import { useConnectionStore } from "../../state/connection";
 import { usePlayTimeStore } from "../../state/playTime";
-import { usePkgLibrary, type PkgEntry } from "../../state/pkgLibrary";
-import { pushNotification } from "../../state/notifications";
 import {
   appsInstalled,
   cheatsGet,
@@ -73,18 +71,12 @@ import {
 } from "../../api/ps5";
 import { transferAddr, hostOf, mgmtAddr } from "../../lib/addr";
 import { useTitleInfo } from "../../lib/useTitleInfo";
-import {
-  driveOffers,
-  gamePath,
-  rosterOnly,
-  summaryLine,
-} from "../../lib/gamePage";
+import { rosterOnly, summaryLine } from "../../lib/gamePage";
 import type { GameView } from "../../api/games";
-import { installOffers } from "./collectionInstall";
 import { useRosterStore } from "../../state/roster";
 import { useGameView } from "./useGameView";
-import { installStagedPkg, stagedPkgAction } from "./installStaged";
 import { installedAddons } from "./installedAddons";
+import { GamePackages } from "./GamePackages";
 import { CollectionCover } from "../Collection/CollectionCover";
 import { CoverFrame, PlatformTag } from "../../components/GameIconFrame";
 import { ConsolesCard } from "./ConsolesCard";
@@ -109,7 +101,6 @@ import { anyWaiting } from "../Cheats/cheatApplied";
 import { useWaitingPoll } from "../Cheats/waitingPoll";
 import { runningOn, useRunningAppsStore } from "../../state/runningApps";
 // Direct import to avoid the barrel's circular-dep warning at build.
-import { useConfirm } from "../../components/ConfirmDialog";
 import { SaveBackupsList } from "./SaveBackupsList";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
@@ -1150,17 +1141,6 @@ function PackagesTab({
   const navigate = useNavigate();
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
   const connected = !!host?.trim() && payloadStatus === "up";
-  const wantCategory = kind === "addons" ? "ac" : "gp";
-  const entries = usePkgLibrary(host ?? "", (s) => s.entries);
-
-  const matching = useMemo(
-    () =>
-      (entries ?? []).filter(
-        (e: PkgEntry) => e.titleId === titleId && e.category === wantCategory,
-      ),
-    [entries, titleId, wantCategory],
-  );
-
   const isAddons = kind === "addons";
   // What the console has installed for this title now: only the Add-ons tab asks.
   const inventory = useTabFetch(
@@ -1172,48 +1152,6 @@ function PackagesTab({
     () => installedAddons(inventory.data ?? [], view?.copies ?? []),
     [inventory.data, view?.copies],
   );
-  const { confirm, dialog } = useConfirm();
-  // Unknown (no read of this console yet) counts as installed: the question
-  // is a warning, not a gate, and asking it on a guess would be noise.
-  const baseInstalled =
-    view?.consoles.find((c) => c.host === hostOf(host ?? ""))?.installed ??
-    true;
-  const onInstall = (e: PkgEntry) => {
-    if (!host?.trim()) return;
-    const what = isAddons
-      ? tr("pkglib.addon.dlc", undefined, "DLC")
-      : tr("pkglib.addon.update", undefined, "update");
-    void installStagedPkg({
-      host,
-      entry: e,
-      baseInstalled,
-      confirmWithoutBase: () =>
-        confirm({
-          title: tr(
-            "pkglib.baseMissing.title",
-            undefined,
-            "Base game isn't installed",
-          ),
-          message:
-            e.platform === "ps5"
-              ? tr(
-                  "pkglib.baseMissing.bodyPs5",
-                  { kind: what, id: titleId },
-                  `This ${what} is for ${titleId}, but its base game isn't installed on the PS5. Some PS5 updates carry the whole app and install on their own; if this one can't, the PS5 will say so.`,
-                )
-              : tr(
-                  "pkglib.baseMissing.body",
-                  { kind: what, id: titleId },
-                  `This ${what} is for ${titleId}, but its base game isn't installed on the PS5. Sony's installer will accept it, but nothing installs until the base game is on the console — install the base first.`,
-                ),
-          confirmLabel: tr(
-            "pkglib.baseMissing.installAnyway",
-            undefined,
-            "Install anyway",
-          ),
-        }),
-    });
-  };
   return (
     <TabCard
       icon={isAddons ? Package : Download}
@@ -1223,9 +1161,10 @@ function PackagesTab({
           : tr("game_hub_updates", undefined, "Updates")
       }
     >
-      {dialog}
-      {connected && isAddons && (
-        <section className="mb-4" data-testid="game-installed-addons">
+      {!connected ? (
+        <NotConnectedNote />
+      ) : isAddons ? (
+        <section data-testid="game-installed-addons">
           <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--color-muted)]">
             {tr("game_hub_addons_installed", undefined, "Installed on this PS5")}
             {inventory.loading && <Spinner size={12} />}
@@ -1252,150 +1191,33 @@ function PackagesTab({
                 "No add-ons installed on this PS5.",
               )}
             </p>
-          ) : (
-            <ul className="divide-y divide-[var(--color-border)]">
-              {installed.map((a) => (
-                <li key={a.path} className="py-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium">{a.name}</div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-[var(--color-muted)]">
-                      <span className="truncate font-mono">{a.label}</span>
-                      {a.size > 0 && <span>· {formatBytes(a.size)}</span>}
-                      {a.drive && <span className="font-mono">· {a.drive}</span>}
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+          ) : null}
+          <GamePackages
+            titleId={titleId}
+            title={title}
+            host={host ?? ""}
+            view={view}
+            kind="addons"
+            installed={installed}
+            inventoryReady={inventory.data !== null || !!inventory.error}
+          />
         </section>
-      )}
-      {connected && isAddons && (
-        <h3 className="mb-2 border-t border-[var(--color-border)] pt-3 text-xs font-semibold text-[var(--color-muted)]">
-          {tr("game_hub_addons_staged", undefined, "Staged packages")}
-        </h3>
-      )}
-      {!connected ? (
-        <NotConnectedNote />
-      ) : matching.length === 0 ? (
-        <p className="text-sm text-[var(--color-muted)]">
-          {isAddons
-            ? tr(
-                "game_hub_no_addons_v2",
-                undefined,
-                "No DLC packages staged for this title. Send one from Upload & Install.",
-              )
-            : tr(
-                "game_hub_no_updates_v2",
-                undefined,
-                "No update packages staged for this title. Send one from Upload & Install.",
-              )}
-        </p>
       ) : (
-        <ul className="divide-y divide-[var(--color-border)]">
-          {matching.map((e) => (
-            <li
-              key={e.path}
-              className="flex items-center justify-between gap-4 py-2"
-            >
-              <div className="min-w-0">
-                <div className="truncate text-sm font-medium">
-                  {e.originalName || e.title || e.name}
-                </div>
-                <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--color-muted)]">
-                  {e.appVer && <span className="font-mono">v{e.appVer}</span>}
-                  {e.size > 0 && <span>· {formatBytes(e.size)}</span>}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {e.installedHere && (
-                  <Badge tone="good" variant="soft">
-                    {tr("game_hub_installed", undefined, "Installed")}
-                  </Badge>
-                )}
-                {stagedPkgAction(e) === "busy" ? (
-                  <Badge tone="neutral" variant="soft">
-                    {e.status === "installing"
-                      ? tr("pkglib.installing", undefined, "Installing…")
-                      : tr("game_pkg_queued", undefined, "Queued")}
-                  </Badge>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant={e.installedHere ? "ghost" : "secondary"}
-                    leftIcon={<Download size={13} />}
-                    onClick={() => onInstall(e)}
-                  >
-                    {stagedPkgAction(e) === "reinstall"
-                      ? tr("pkglib.reinstall", undefined, "Reinstall")
-                      : tr("pkglib.install", undefined, "Install")}
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
+        <GamePackages
+          titleId={titleId}
+          title={title}
+          host={host ?? ""}
+          view={view}
+          kind="updates"
+          installed={[]}
+          inventoryReady
+        />
       )}
       <div className="mt-4">
         <Button variant="ghost" size="sm" onClick={() => navigate("/send")}>
           {tr("game_hub_open_install_v2", undefined, "Open Upload & Install")}
         </Button>
       </div>
-      {connected && driveOffers(view, host ?? "", kind).length > 0 && (
-        <div
-          className="mt-4 border-t border-[var(--color-border)] pt-3"
-          data-testid="game-drive-offers"
-        >
-          <h3 className="mb-2 text-xs font-semibold text-[var(--color-muted)]">
-            {tr("game_drive_offers", undefined, "On your drives")}
-          </h3>
-          <ul className="divide-y divide-[var(--color-border)]">
-            {driveOffers(view, host ?? "", kind).map((o) => (
-              <li
-                key={o.path}
-                className="flex items-center justify-between gap-4 py-2"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">
-                    {o.title || o.name}
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--color-muted)]">
-                    {o.version && (
-                      <span className="font-mono">v{o.version}</span>
-                    )}
-                    {o.size_bytes > 0 && (
-                      <span>· {formatBytes(o.size_bytes)}</span>
-                    )}
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leftIcon={<Download size={13} />}
-                  onClick={() => {
-                    installOffers(hostOf(host ?? ""), [
-                      { game: { title }, offer: o },
-                    ]);
-                    pushNotification(
-                      "info",
-                      tr(
-                        "collection.queued",
-                        { n: 1 },
-                        "{n} packages queued for install",
-                      ),
-                      {
-                        link: gamePath(titleId),
-                      },
-                    );
-                  }}
-                >
-                  {tr("game_install", undefined, "Install")}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </TabCard>
   );
 }

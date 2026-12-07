@@ -101,18 +101,6 @@ export function queueLinkFor(host: string, connectedHost: string): string {
   return `/tasks?console=${encodeURIComponent(hostOf(host))}`;
 }
 
-/** The packages on the drives that `host` could take for this game: its newer update, or the
- *  DLC it lacks. */
-export function driveOffers(
-  view: GameView | null,
-  host: string,
-  kind: "updates" | "addons",
-): CollectionOffer[] {
-  const e = view?.consoles.find((c) => c.host === hostOf(host));
-  if (!e?.installed) return [];
-  return kind === "updates" ? (e.update ? [e.update] : []) : e.dlc_missing;
-}
-
 /** What an Install / Install update / Install DLC button queues once the console was read again:
  *  the same kind of action from the fresh state, or nothing when the console has it by now. */
 export function offersAfterReread(
