@@ -226,6 +226,38 @@ own server instead of Tailscale's, see
   internet too (see "Can a friend who isn't at my place play together").
 - **The web UI:** see the next question.
 
+**Q: How do I let friends play my PS5 from anywhere?**
+Each friend connects straight to your PS5 with PS5Upload over Tailscale, with their own
+controller and their own PS5 user: no room, no picker, and it works from their Wi-Fi or mobile
+data. A PS5 has one Remote Play at a time, so it's one friend per PS5.
+
+**On your side (once per PS5)**
+
+1. Put the PS5 on Tailscale (the question above, step 1). Note its Tailscale address (100.x…).
+2. In Tailscale's admin page (login.tailscale.com › **Machines**), open the PS5 › **Share…** and
+   invite your friend's email. They see only that PS5, nothing else on your tailnet. Turn off key
+   expiry for it too (**Disable key expiry**), so it stays on.
+3. Add your friend's PSN account as a user on that PS5, so their saves and trophies stay theirs,
+   and keep **Settings › System › Remote Play › Enable Remote Play** on.
+4. Make a Remote Play PIN for them: **Accounts › Remote Play › Generate PIN** in PS5Upload. It's
+   valid for a few minutes.
+
+**On your friend's side**
+
+1. Install PS5Upload (phone or computer), make a free Tailscale account and accept your share.
+2. **Settings › Tailscale › Sign in to Tailscale**.
+3. **Connection › Add a PS5** with the 100.x address you sent.
+4. Pair in Play setup with your PIN and their own PSN account, then **Play › Start**.
+
+The first time they try, the PS5 turns their device away (it isn't on the PS5's list yet): your
+PS5's Tailscale panel says "*their device* tried to reach this PS5 over Tailscale". Press
+**Allow**, and they try again.
+
+Good to know: keep the PS5 on, since a PS5 in rest mode leaves Tailscale and can't be woken from
+outside your home. When the connection says **relayed** (common on mobile data), it goes through
+Tailscale's servers and can be slower than at home. Game uploads and payloads don't go over
+Tailscale; only Play and the app do.
+
 **Q: Can I reach FTP, a payload manager or a payload's web page on the PS5 over Tailscale?**
 Yes, if you turn it on. The PS5's Tailscale panel (Connection, or Settings › This PS5) has **Also
 reach these ports on the PS5 over Tailscale**. It is off until you use it.
