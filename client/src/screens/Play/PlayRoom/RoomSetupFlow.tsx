@@ -138,6 +138,9 @@ export function RoomSetupFlow({
   const setDraft = useRoomDraft((s) => s.set);
   const [continued, setContinued] = useState(false);
   const [stopping, setStopping] = useState(false);
+  // Next pressed into Check and open: Next goes away there, so the focus moves on to Open room
+  // (a keyboard user is not left on the page's start).
+  const [nextToOpen, setNextToOpen] = useState(false);
   const [audience, setAudience] = useState<Audience>(() => audienceFrom(savedCodec));
   const stages = setupStages({ streamingHere, continued });
   const [want, setWant] = useState<SetupStage>(startAt ?? stages[0]);
@@ -337,7 +340,15 @@ export function RoomSetupFlow({
           </Button>
         )}
         {at !== "stop" && next && (
-          <Button size="md" variant="primary" onClick={() => setWant(next)} data-testid="room-setup-next">
+          <Button
+            size="md"
+            variant="primary"
+            onClick={() => {
+              setNextToOpen(next === "check");
+              setWant(next);
+            }}
+            data-testid="room-setup-next"
+          >
             {tr("room_setup_next", undefined, "Next")}
             <ArrowRight size={14} aria-hidden className="ms-1.5 rtl:rotate-180" />
           </Button>
@@ -350,6 +361,7 @@ export function RoomSetupFlow({
             onClick={() => onOpen(streaming ? null : codecFor(audience, savedCodec))}
             disabled={!canStart}
             loading={starting}
+            autoFocus={nextToOpen}
             className="max-sm:w-full"
             data-testid="pt-start-invite"
           >
