@@ -304,6 +304,29 @@ int main(int argc, char **argv)
     f.guest.route_changed_us = 0;
     shot("playing-poor", App::Screen::playing, f);
     f.guest.route = -1;
+    // Quick Play (13.1.12): the first time the PS5's picker is theirs, the big "To press PS" card;
+    // after that the reminder with the buttons; a free guest to choose; waiting their turn; the
+    // host's profile picked; the controller taken back; "Your controller here"
+    {
+        App::Fake q = f;
+        std::snprintf(q.guest.pick, sizeof q.guest.pick, "picking");
+        shot("playing-pick-card", App::Screen::playing, q);
+        q.ps_card_done = true;
+        shot("playing-pick-reminder", App::Screen::playing, q);
+        std::snprintf(q.guest.free_guest, sizeof q.guest.free_guest, "Guest 2");
+        shot("playing-pick-free-guest", App::Screen::playing, q);
+        q.guest.free_guest[0] = 0;
+        std::snprintf(q.guest.pick, sizeof q.guest.pick, "queued");
+        q.guest.queue_pos = 2;
+        shot("playing-queued", App::Screen::playing, q);
+        std::snprintf(q.guest.pick, sizeof q.guest.pick, "host_pick");
+        shot("playing-host-pick", App::Screen::playing, q);
+        std::snprintf(q.guest.pick, sizeof q.guest.pick, "taken_back");
+        shot("playing-taken-back", App::Screen::playing, q);
+        q.guest.pick[0] = 0;
+        q.pad_help = true;
+        shot("playing-pad-help", App::Screen::playing, q);
+    }
     f.host.phase = CompanionView::pairing;
     std::snprintf(f.host.pair_display, sizeof f.host.pair_display, "PQR-STU");
     f.host.pair_left_s = 251;
@@ -788,8 +811,24 @@ int main(int argc, char **argv)
         }
         md.guests[0].user = 0x2000;
         std::snprintf(md.guests[0].user_name, sizeof md.guests[0].user_name, "User2");
-        md.guests[1].wait_profile = true;
-        shot("host-room-waiting-user", App::Screen::host, m);
+        // Quick Play (13.1.12): Lee chooses on the PS5's picker, then plays as a Quick Play guest,
+        // then picked the host's profile 3 times (controller off, the host's own may need fixing)
+        std::snprintf(md.guests[0].pick, sizeof md.guests[0].pick, "user");
+        std::snprintf(md.guests[1].pick, sizeof md.guests[1].pick, "picking");
+        shot("host-room-picking", App::Screen::host, m);
+        std::snprintf(md.guests[1].pick, sizeof md.guests[1].pick, "playing");
+        md.guests[1].picked_quick = true;
+        shot("host-room-quick-play", App::Screen::host, m);
+        std::snprintf(md.guests[1].pick, sizeof md.guests[1].pick, "stopped");
+        md.guests[1].host_picks = 3;
+        md.host_fix = true;
+        std::snprintf(md.host_fix_user, sizeof md.host_fix_user, "Sam");
+        shot("host-room-controller-off", App::Screen::host, m);
+        app.fake(App::Screen::menu, m);
+        app.fake_player_menu(4);
+        shot("host-player-menu-pad", App::Screen::menu, m);
+        md.host_fix = false;
+        std::snprintf(md.guests[1].pick, sizeof md.guests[1].pick, "picking");
         app.fake(App::Screen::assign, m);
         app.fake_assign(4);
         shot("host-assign", App::Screen::assign, m);

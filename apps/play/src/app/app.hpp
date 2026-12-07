@@ -91,6 +91,8 @@ class App
         bool code_watch = false;   // the enter-code screen's "Watch only"
         bool filter_watch = false; // the Rooms filter's "Can watch"
         int rooms_tab = -1;        // the Join list's tab: 0 Public, 1 Private, -1 as it is
+        bool ps_card_done = false; // the big "To press PS" card was done once on this PS5
+        bool pad_help = false;     // "Your controller here" open
     };
     void fake(Screen s, const Fake &f) noexcept
     {
@@ -115,6 +117,8 @@ class App
             rooms_tab_ = f.rooms_tab ? rooms::Tab::priv : rooms::Tab::pub;
         if (f.notice_accepted >= 0)
             settings_.notice = f.notice_accepted;
+        settings_.ps_card_done = f.ps_card_done;
+        pad_help_open_ = f.pad_help;
     }
     // For screenshots: the keyboard, the confirm dialog, the welcome page, the host's tab.
     void fake_keyboard(const char *title, const char *text, bool secret) noexcept;
@@ -473,6 +477,7 @@ class App
             viewer,
             room_viewers,
             room_pause_all,
+            room_take_all, // "Take back all controllers" (Quick Play, 13.1.12; asks first)
             tab_hint, // a line saying the room is closed / easier in PS5Upload
         } kind;
         long long id;
@@ -555,6 +560,7 @@ class App
             forget_host, // the pick screen's triangle: one remembered computer
             unblock,     // the blocked list: let someone ask again
             host_public, // "Host a room" as Public, the first time: then Start
+            take_all,    // "Take back all controllers"
         } act = close_room;
         long long guest = 0; // remove: the guest's id (their seat is looked up when ✕ is pressed)
         bool viewer = false; // remove: they watch (named by id; looked up among the viewers)
@@ -579,6 +585,12 @@ class App
     int welcome_page_ = 0;
     // in game
     bool ov_open_ = false;
+    // Controller help (13.1.12): "Your controller here" open (the first join ever on this PS5, or
+    // the Room menu's Controller help), and the big "To press PS" card shown for this pick.
+    bool pad_help_open_ = false;
+    bool ps_card_big_ = false;
+    bool ps_card_now(const GuestView &v) const noexcept;
+    void draw_pad_cards(ui::Canvas &l, const GuestView &v) noexcept;
     int ov_sel_ = 0;
     stay::Cursor ov_cur_; // who (or which row after the people) the cursor is on, kept as the list changes
     // keep: put the cursor back on what it was on first. True: that person is gone.

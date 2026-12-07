@@ -178,6 +178,21 @@ check(assigns == [{"id": 3, "user": 4096}, {"id": 3, "user": 12288}], "assign na
 check("intent_error host_user" in out, "the host's own user is refused")
 check("assign_plays_as player=2 user=Cy" in out, "the status then says who plays as which")
 
+# 8c3. Quick Play (13.1.12): players choose who they are on the PS5's own picker; the host takes a
+# controller back, gives one back, a new turn, every controller back at once - each by the player's id.
+p, port, rep = engine("quick-play", "--lifetime", "10", "--quick-play")
+out = run("companion", "127.0.0.1", str(port), "apptok", "--quick-play", "--seconds", "3")
+r = finish(p, rep)
+it = [{k: v for k, v in i.items() if k != "req"} for i in r["intents"]]
+check("pick player=2 id=3 pick=picking" in out and "pick player=3 id=4 pick=stopped queue=0 quick=0 user=- host_picks=3" in out
+      and "pick player=4 id=5 pick=queued queue=1" in out, "each player's pick, place in line and host's-profile count")
+check("host_fix user=play-cli" in out, "the host's own controller may need its user again")
+qp = [i for i in it if set(i) & {"take_back", "give_back", "retry_pick", "take_back_all"}]
+check(qp == [{"take_back": {"id": 3}}, {"give_back": {"id": 4}}, {"retry_pick": {"id": 4}}, {"take_back_all": {}}],
+      "take back, give back, try again, take back all: by id, in order")
+check("pick player=2 id=3 pick=taken_back" in out and "pick player=3 id=4 pick=playing queue=0 quick=1" in out,
+      "the picks follow: taken back, then a Quick Play guest after a new turn")
+
 # 8d. Host a room from the couch (13.0.10): the wizard's one intent starts Remote Play and opens the
 # room; the user on the couch is not the one Remote Play signs in.
 p, port, rep = engine("host-room", "--lifetime", "10", "--host")

@@ -19,7 +19,7 @@ struct Plan
 {
     int vis = 0;     // who can join: 0 with the code only (private), 2 public (1 was friends, now private)
     int players = 1; // friends who play (1-3; the room's size is this + 1)
-    int viewers = 0; // people who may watch (0 nobody, up to 4)
+    int viewers = 0; // people who may watch (0 nobody, up to 16)
     // the password: 0 keep the room's (or none), 1 the one typed (`password`), 2 none
     int pw = 0;
     char password[72] = {};
@@ -42,7 +42,7 @@ inline Plan from_doc(const CompanionDoc &d) noexcept
     Plan p;
     p.vis = d.room.known ? vis_of(d.room.vis) : 0;
     p.players = d.max_players < 1 ? 1 : d.max_players > 3 ? 3 : d.max_players;
-    p.viewers = d.viewers_max < 0 ? 0 : d.viewers_max > 4 ? 4 : d.viewers_max;
+    p.viewers = d.viewers_max < 0 ? 0 : d.viewers_max > 16 ? 16 : d.viewers_max;
     return p;
 }
 

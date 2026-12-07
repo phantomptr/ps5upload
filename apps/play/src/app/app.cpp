@@ -7,6 +7,7 @@
 #include "../ui/i18n.hpp"
 #include "../ui/strings.hpp"
 #include "log.hpp"
+#include "pick.hpp"
 #include "platform.hpp"
 #include "route_pick.hpp"
 #include "route_ui.hpp"
@@ -640,8 +641,30 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     case Screen::joining: input_joining(p); break;
     case Screen::playing:
         // the controller is the friend's game's, except while the Room menu is open
-        if (ov_open_)
+        if (pad_help_open_)
+        {
+            // "Your controller here": ✕, ○ or OPTIONS closes it (seen: not shown by itself again)
+            if (p & (pad::kCross | pad::kCircle | pad::kOptions))
+            {
+                pad_help_open_ = false;
+                if (!settings_.pad_help_seen)
+                {
+                    settings_.pad_help_seen = true;
+                    save();
+                }
+                platform::blip(platform::Blip::back);
+            }
+        }
+        else if (ov_open_)
             input_overlay(p);
+        else if ((p & pad::kCross) && ps_card_now(guest_view()))
+        {
+            // the big "To press PS" card's "Got it" (✕ reaches the game too: the card is not the
+            // controller's, so the chord works while it shows)
+            settings_.ps_card_done = true;
+            save();
+            platform::blip(platform::Blip::choose);
+        }
         else if (guest_view().role.viewer() && (p & (pad::kCross | pad::kOptions)))
         {
             // Watching: the controller is never the game's, so ✕ or OPTIONS opens the Room menu
@@ -1267,6 +1290,9 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         {
             go(Screen::playing);
             joined_at_ = now;
+            // the first join ever on this PS5: what the controller does here
+            if (!settings_.pad_help_seen && !gv.role.viewer())
+                pad_help_open_ = true;
         }
         const bool live = gv.phase == GuestView::joined || gv.phase == GuestView::reconnecting;
         if (live && !streaming_)
@@ -1316,6 +1342,26 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         }
         if (ch.ps_sent)
             ps_note_until_ = now + 2500000;
+        // The big "To press PS" card (Quick Play): done once the chord was pressed while the
+        // picker was theirs, or once they got past the picker after it showed.
+        {
+            const pick::Pick pk = pick::parse(gv.pick);
+            const bool up = !gv.role.viewer() && pick::picker_up(pk);
+            bool done = ch.ps_sent && up;
+            if (up && !settings_.ps_card_done)
+                ps_card_big_ = true;
+            else if (ps_card_big_ && !up)
+            {
+                ps_card_big_ = false;
+                done = done || pk == pick::Pick::playing || pk == pick::Pick::user || pk == pick::Pick::waiting_user;
+            }
+            if (done && !settings_.ps_card_done)
+            {
+                settings_.ps_card_done = true;
+                save();
+                dirty_ = true;
+            }
+        }
         // OPTIONS + TOUCHPAD, then △: the Room menu (docs/ROOMS.md)
         if (ch.room_menu && screen_ == Screen::playing)
         {
@@ -1367,7 +1413,7 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     // The game gets "nothing pressed" while the Room menu or any other screen is up - and
     // nothing at all from a viewer, whose controller is the app's own menu's for as long as they
     // watch (the guest's send_pad refuses it as well, guest.cpp).
-    platform::pad_to_menu(streaming_ && (ov_open_ || screen_ != Screen::playing || gv.role.viewer()));
+    platform::pad_to_menu(streaming_ && (ov_open_ || pad_help_open_ || screen_ != Screen::playing || gv.role.viewer()));
     // The resume token kept on disk (back after the host restarts or the app closes).
     if (gv.phase == GuestView::joined && gv.token[0])
     {
@@ -2066,7 +2112,9 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     constexpr int kTopBand = 170, kBottomBand = 280;
     const platform::Chords ch = fake_.on ? platform::Chords{fake_.ps, fake_.leave, false, false, false, false}
                                          : platform::chords_peek();
-    if (ov_open_)
+    // A card in the middle of the picture: the whole layer is drawn on (as for the Room menu).
+    const bool card = !ov_open_ && (pad_help_open_ || ps_card_now(v));
+    if (ov_open_ || card)
         std::memset(l.pixels(), 0, sizeof(std::uint32_t) * ui::kW * ui::kH);
     else
     {
@@ -2081,6 +2129,13 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     std::uint32_t tone = col::panel;
     char role_buf[256];
     const char *role_words = role_note(v, role_buf, sizeof role_buf);
+    // Quick Play (13.1.12): where this player is in choosing who they are on the PS5's picker.
+    // "picking" without a free guest to name says it at the bottom (the PS reminder) instead.
+    const pick::Pick pk = v.role.viewer() ? pick::Pick::none : pick::parse(v.pick);
+    char pick_buf[256];
+    const char *pick_words = pk == pick::Pick::picking && !v.free_guest[0]
+                                 ? nullptr
+                                 : pick::guest_line(pk, v.queue_pos, v.free_guest, pick_buf, sizeof pick_buf);
     if (v.phase == GuestView::reconnecting)
         banner = tr(S::st_reconnecting), tone = col::accent_dim;
     else if (role_words[0])
@@ -2088,7 +2143,9 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
         banner = role_words, tone = col::accent_dim;
     else if (now < ps_note_until_)
         banner = tr(S::play_ps_sent);
-    else if (v.wait_profile && !v.role.viewer())
+    else if (pick_words)
+        banner = pick_words, tone = col::accent_dim;
+    else if (v.wait_profile && !v.role.viewer() && pk == pick::Pick::none)
         // let in with no controller until the host chooses who they play as: a calm wait
         banner = tr(S::play_wait_profile), tone = col::accent_dim;
     else if (v.move_first)
@@ -2127,10 +2184,30 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     // Top right: the way to the host and how good it is (docs/ROUTES.md).
     if (route_ui::draw_chip(l, v, now, joined_at_))
         *top = kTopBand;
-    // Bottom: the controls hint (first seconds), or the hold ring while a chord is held.
+    // Bottom: the controls hint (first seconds), or the hold ring while a chord is held. While the
+    // PS5's picker is theirs (after the big card was done once): how to press PS, with the buttons.
     const bool hold = ch.ps > 0 || ch.leave > 0;
     const bool hints = settings_.hints && joined_at_ && now - joined_at_ < 10000000;
-    if (hold || hints)
+    const pick::Card pc = pick::ps_card(pk, !v.role.viewer(), settings_.ps_card_done, false);
+    if (pc.line && !hold && !ov_open_)
+    {
+        const int y0 = ui::kH - 150, h = 96;
+        const int tw = ui::Canvas::text_width(Font::body, tr(S::gp_picking));
+        int w = 44 + 200 + 40 + 220 + 40 + tw + 44;
+        if (w > ui::kW - 80)
+            w = ui::kW - 80;
+        const int x = (ui::kW - w) / 2;
+        for (int y = y0; y < y0 + h; ++y)
+            for (int xx = x; xx < x + w; ++xx)
+                l.pixels()[y * ui::kW + xx] = (col::accent_dim & 0xffffffu) | (225u << 24);
+        int bx = x + 32;
+        bx += l.button(ui::Canvas::Glyph::options, bx, y0 + 24, 48) + 10;
+        bx += l.text(Font::body, bx, y0 + (h - ui::font_height(Font::body)) / 2, "+", col::text) + 10;
+        bx += l.button(ui::Canvas::Glyph::touchpad, bx, y0 + 24, 48) + 24;
+        l.text(Font::body, bx, y0 + (h - ui::font_height(Font::body)) / 2, tr(S::gp_picking), col::text, x + w - bx - 24);
+        bottom = kBottomBand;
+    }
+    else if (hold || hints)
     {
         const int y0 = ui::kH - 170;
         // (watching: the controller is the app's menu's, there is no PS button to send)
@@ -2166,6 +2243,11 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     }
     // The room: who is talking, unread chat, the mic; the Room menu; chat lines over the game.
     const int ov = draw_overlay(l, v, now);
+    if (card)
+    {
+        draw_pad_cards(l, v);
+        *top = ui::kH;
+    }
     if (ov >= ui::kH)
         *top = ui::kH;
     else if (ov > *top)
@@ -2173,6 +2255,83 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     if (!bottom)
         bottom = draw_chat_lines(l, v, now);
     return bottom;
+}
+
+// The big "To press PS on your friend's PS5" card is up: seated, the PS5's picker is theirs, and
+// it was never done on this PS5.
+bool App::ps_card_now(const GuestView &v) const noexcept
+{
+    return streaming_ || fake_.on ? pick::ps_card(pick::parse(v.pick), !v.role.viewer(), settings_.ps_card_done, false).big
+                                  : false;
+}
+
+// The cards in the middle of the picture (Controller help, 13.1.12): "Your controller here" with
+// every held chord, or the big "To press PS" card while the PS5's picker is theirs. Straight
+// alpha: the panel's pixels with alpha, the buttons and words drawn on it.
+void App::draw_pad_cards(Canvas &l, const GuestView &v) noexcept
+{
+    auto panel = [&](int x, int y, int w, int h) {
+        for (int yy = y; yy < y + h; ++yy)
+            for (int xx = x; xx < x + w; ++xx)
+                l.pixels()[yy * ui::kW + xx] = (col::bg & 0xffffffu) | (240u << 24);
+        for (int xx = x; xx < x + w; ++xx)
+            for (int t = 0; t < 4; ++t)
+                l.pixels()[(y + t) * ui::kW + xx] = (col::accent & 0xffffffu) | (255u << 24);
+    };
+    auto chord = [&](int x, int y, int size, bool leave) {
+        if (leave)
+        {
+            x += l.button(Canvas::Glyph::l1, x, y, size) + 8;
+            x += l.text(Font::body, x, y + size / 2 - ui::font_height(Font::body) / 2, "+", col::text) + 8;
+            x += l.button(Canvas::Glyph::r1, x, y, size) + 8;
+            x += l.text(Font::body, x, y + size / 2 - ui::font_height(Font::body) / 2, "+", col::text) + 8;
+        }
+        x += l.button(Canvas::Glyph::options, x, y, size) + 8;
+        x += l.text(Font::body, x, y + size / 2 - ui::font_height(Font::body) / 2, "+", col::text) + 8;
+        return x + l.button(Canvas::Glyph::touchpad, x, y, size);
+    };
+    const int w = 1240, x = (ui::kW - w) / 2;
+    if (pad_help_open_)
+    {
+        // "Your controller here": each held chord with its buttons, then what it does
+        const int y = 190, h = 700;
+        panel(x, y, w, h);
+        l.text(Font::title, x + 48, y + 36, tr(S::pad_help_title), col::text, w - 96);
+        int yy = y + 130;
+        const int size = 56;
+        chord(x + 48, yy, size, false);
+        l.text_wrap(Font::body, x + 48, yy + size + 10, w - 96, tr(S::play_hint_ps), col::text, 2);
+        yy += 150;
+        const int tx = chord(x + 48, yy, size, false) + 14;
+        l.text(Font::body, tx, yy + size / 2 - ui::font_height(Font::body) / 2, "→", col::text);
+        l.button(Canvas::Glyph::triangle, tx + 44, yy, size);
+        l.text_wrap(Font::body, x + 48, yy + size + 10, w - 96, tr(S::play_hint_room), col::text, 2);
+        yy += 150;
+        chord(x + 48, yy, size, true);
+        l.text_wrap(Font::body, x + 48, yy + size + 10, w - 96, tr(S::play_hint_leave), col::text, 2);
+        yy += 150;
+        if (platform::kTalkButton)
+            l.text_wrap(Font::small, x + 48, yy, w - 96, tr(S::help_talk), col::muted, 2);
+        const int gx = x + 48, gy = y + h - 70;
+        const int bw = l.button(Canvas::Glyph::cross, gx, gy, 44);
+        l.text(Font::body, gx + bw + 12, gy + 22 - ui::font_height(Font::body) / 2, tr(S::card_got_it), col::text);
+        return;
+    }
+    (void)v;
+    // "To press PS on your friend's PS5: hold OPTIONS + TOUCHPAD. Then choose Quick Play."
+    const int y = 250, h = 520;
+    panel(x, y, w, h);
+    int yy = y + 40;
+    yy += l.text_wrap(Font::title, x + 48, yy, w - 96, tr(S::card_ps), col::text, 3) + 36;
+    const int size = 88;
+    // the buttons, big and in the middle
+    const int cw = Canvas::text_width(Font::small, "OPTIONS") + Canvas::text_width(Font::small, "TOUCHPAD") + size + 120;
+    chord(x + (w - cw) / 2, yy, size, false);
+    yy += size + 36;
+    l.text_wrap(Font::body, x + 48, yy, w - 96, tr(S::card_ps_then), col::text, 2);
+    const int gx = x + 48, gy = y + h - 74;
+    const int bw = l.button(Canvas::Glyph::cross, gx, gy, 44);
+    l.text(Font::body, gx + bw + 12, gy + 22 - ui::font_height(Font::body) / 2, tr(S::card_got_it), col::text);
 }
 
 void App::draw_settings(Canvas &c) noexcept
