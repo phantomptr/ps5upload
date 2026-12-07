@@ -28,6 +28,8 @@
 #include "fs_jobs.h"
 #include "path_policy.h"
 #include "pkg_info.h"
+#include "pkg_name.h"
+#include "runtime.h"
 #include "pkg_install_logic.h"
 #include "sigpipe_guard.h"
 #include "console_tasks.h"
@@ -1124,6 +1126,148 @@ out:
 }
 
 void webui_pkg_register_ops(void) { (void)ava1_op_register(AVA1_JOB_OP_PKG_INSTALL, op_pkg_install, NULL); }
+
+/* ---- /api/pkg/name, /api/pkg/rename (#1140) ---- */
+
+/* The page may change files here: the writable roots, as the data layer's may_write applies them. */
+static int may_change(const char *norm) { return is_path_allowed(norm) && !path_tree_op_refused(norm); }
+
+/* A package the page names for its name: normalised into norm. 200, or a status with *cause. A
+ * package on a share is not a file here: its name can't be changed in place (#1140). */
+static int name_path(const char *path, char *norm, size_t cap, const char **cause) {
+    if (!strncmp(path, "smb://", 6)) {
+        *cause = "pkg_name_share";
+        return 400;
+    }
+    if (!pkg_ends_with_ci(path, ".pkg")) {
+        *cause = "pkg_not_pkg";
+        return 400;
+    }
+    if (snprintf(norm, cap, "%s", path) >= (int)cap || fsj_normalize_path(norm) != 0) {
+        *cause = "bad_path";
+        return 400;
+    }
+    if (path_in_protected(norm)) {
+        *cause = "path_not_allowed";
+        return 403;
+    }
+    return 200;
+}
+
+/* An earlier rename a crash cut off is put back before the package is read (only where the page may
+ * write: elsewhere there is no journal of ours). 200, or 409 pkg_name_journal with the reason. */
+static int settle_first(const char *norm, const char **cause, char *detail, size_t dcap) {
+    if (!may_change(norm)) return 200;
+    if (pkg_name_settle(norm, NULL, detail, dcap) != 0) {
+        *cause = "pkg_name_journal";
+        return 409;
+    }
+    return 200;
+}
+
+int webui_pkg_name_json(const char *path, char *out, size_t cap, const char **cause, char *detail, size_t dcap) {
+    char norm[1024];
+    struct stat st;
+    pkg_names_t *names;
+    int http = 0, fd, st_code, k, writable;
+    if (detail && dcap) detail[0] = '\0';
+    st_code = name_path(path, norm, sizeof norm, cause);
+    if (st_code != 200) return st_code;
+    st_code = settle_first(norm, cause, detail, dcap);
+    if (st_code != 200) return st_code;
+    fd = open_checked(norm, norm, sizeof norm, &st, &http, cause);
+    if (fd < 0) return http;
+    names = calloc(1, sizeof *names);
+    if (!names) {
+        close(fd);
+        *cause = "out_of_memory";
+        return 500;
+    }
+    if (pkg_name_read(fd, names, detail, dcap) != 0) {
+        close(fd);
+        free(names);
+        *cause = "pkg_name_unreadable";
+        return 400;
+    }
+    close(fd);
+    writable = may_change(norm) && access(norm, W_OK) == 0;
+    k = pkg_name_names_json(names, out, cap);
+    free(names);
+    if (k < 2 || (size_t)k + 24 > cap) {
+        *cause = "internal";
+        return 500;
+    }
+    /* and whether the file can be written where it is (a read-only drive: Install offers to go on
+     * without the name change) */
+    snprintf(out + k - 1, cap - (size_t)k + 1, ",\"writable\":%s}", writable ? "true" : "false");
+    return 200;
+}
+
+int webui_pkg_rename(const char *path, const pkg_name_change_t *chg, char *out, size_t cap, const char **cause,
+                     char *detail, size_t dcap) {
+    char norm[1024], key[1100], warn[200], label[160];
+    const char *keys[1];
+    int modes[1] = { LEASE_CHANGE }, st_code, rc;
+    lease_hit_t hit;
+    uint64_t lease;
+    pkg_name_plan_t plan;
+    const char *base;
+    if (detail && dcap) detail[0] = '\0';
+    st_code = name_path(path, norm, sizeof norm, cause);
+    if (st_code != 200) return st_code;
+    if (!may_change(norm)) {
+        *cause = "path_not_allowed";
+        return 403;
+    }
+    if (access(norm, F_OK) != 0) {
+        *cause = "not_found";
+        return 404;
+    }
+    if (access(norm, W_OK) != 0) {
+        *cause = "pkg_name_read_only";
+        return 409;
+    }
+    /* Nobody may read or change it meanwhile: an install served from it, a copy of it, an upload
+     * over it (they hold leases on the path); and none starts while the name changes. */
+    {
+        const char *paths[1] = { norm };
+        char why[256];
+        if (lease_guard_check(LEASE_OP_OVERWRITE, paths, 1, NULL, LEASE_DEVICE_CONSOLE, "page", &hit, why, sizeof why,
+                              NULL, 0)) {
+            const char *msg = strstr(why, ": ");
+            snprintf(detail, dcap, "%s", msg ? msg + 2 : why);
+            *cause = "pkg_name_busy";
+            return 409;
+        }
+    }
+    snprintf(key, sizeof key, "path:%s", norm);
+    keys[0] = key;
+    base = strrchr(norm, '/');
+    snprintf(label, sizeof label, "Renaming %s", base ? base + 1 : norm);
+    memset(&hit, 0, sizeof hit);
+    lease = lease_runtime_console_take(keys, modes, 1, "pkg.rename", label, &hit);
+    if (!lease) {
+        if (hit.token) {
+            snprintf(detail, dcap, "%s", hit.label);
+            *cause = "pkg_name_busy";
+            return 409;
+        }
+        /* a key the table can't hold (never for a real path): the guard above is what stands */
+    }
+    rc = pkg_name_apply(norm, chg, &plan, warn, sizeof warn, detail, dcap);
+    lease_runtime_console_release(lease);
+    if (rc != 0) {
+        *cause = rc == PKG_NAME_ERR_REFUSED ? "pkg_name_refused" : "pkg_name_failed";
+        return rc == PKG_NAME_ERR_REFUSED ? 400 : 500;
+    }
+    if (pkg_name_plan_json(&plan, warn, out, cap) < 0) {
+        pkg_name_plan_free(&plan);
+        *cause = "internal";
+        return 500;
+    }
+    pkg_name_plan_free(&plan);
+    return 200;
+}
 
 /* ---- /api/payload/load ---- */
 

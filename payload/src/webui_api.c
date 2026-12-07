@@ -1457,6 +1457,115 @@ static void r_pkg_info(const char *b, size_t n, uint8_t *out, int fd) {
     free(json);
 }
 
+/* {"error":"<cause>","detail":"<reason>"} (detail left out when empty). */
+static void send_error_detail(int fd, int http, const char *cause, const char *detail) {
+    char *body;
+    size_t at, cap = 128 + 6 * 512;
+    if (!detail || !detail[0]) {
+        send_error(fd, http, cause, strlen(cause));
+        return;
+    }
+    body = malloc(cap);
+    if (!body) {
+        send_error(fd, http, cause, strlen(cause));
+        return;
+    }
+    at = (size_t)snprintf(body, cap, "{\"error\":\"");
+    at += webui_json_escape(body + at, cap - at - 16, cause, strlen(cause));
+    if (at + 16 > cap) at = cap - 16;
+    at += (size_t)snprintf(body + at, cap - at, "\",\"detail\":\"");
+    at += webui_json_escape(body + at, cap - at - 3, detail, strnlen(detail, 512));
+    if (at + 3 > cap) at = cap - 3;
+    memcpy(body + at, "\"}", 3);
+    send_json(fd, http, body, at + 2);
+    free(body);
+}
+
+#define API_PKG_NAME_JSON (128u * 1024u)
+#define API_PKG_NAME_MAX_KEYS PKG_NAME_MAX_ENTRIES
+
+/* {"path"}: the names a package on the console holds and whether they can be changed (#1140). */
+static void r_pkg_name(const char *b, size_t n, uint8_t *out, int fd) {
+    char path[API_PATH], detail[400];
+    char *json;
+    const char *cause = "internal";
+    int st;
+    (void)out;
+    /* a share's package is not a file here: its path is not one need_path takes */
+    if (need_str(fd, b, n, "path", path, sizeof path) != 0) return;
+    json = malloc(API_PKG_NAME_JSON);
+    if (!json) {
+        send_error(fd, 500, "out_of_memory", 13);
+        return;
+    }
+    st = webui_pkg_name_json(path, json, API_PKG_NAME_JSON, &cause, detail, sizeof detail);
+    if (st == 200) send_json(fd, 200, json, strlen(json));
+    else send_error_detail(fd, st, cause, detail);
+    free(json);
+}
+
+/* {"path","name"[,"all_languages":true]} or {"path","keys":[..],"names":[..]} (each language its own
+ * name): changes the package's names in the file itself (#1140). */
+static void r_pkg_rename(const char *b, size_t n, uint8_t *out, int fd) {
+    char path[API_PATH], detail[400], *name = NULL, *json = NULL;
+    char (*keys)[PKG_NAME_KEY_CAP] = NULL, (*vals)[PKG_NAME_TEXT_CAP] = NULL;
+    const char *kp[API_PKG_NAME_MAX_KEYS], *vp[API_PKG_NAME_MAX_KEYS];
+    const char *cause = "internal", *arr;
+    size_t alen;
+    int all = 0, st, nk = 0, nv = 0;
+    pkg_name_change_t chg;
+    (void)out;
+    memset(&chg, 0, sizeof chg);
+    if (need_str(fd, b, n, "path", path, sizeof path) != 0) return;
+    if (webui_json_bool(b, n, "all_languages", &all) < 0) {
+        send_bad(fd, "bad_all_languages");
+        return;
+    }
+    name = malloc(PKG_NAME_TEXT_CAP);
+    keys = calloc(API_PKG_NAME_MAX_KEYS, sizeof *keys);
+    vals = calloc(API_PKG_NAME_MAX_KEYS, sizeof *vals);
+    json = malloc(API_PKG_NAME_JSON);
+    if (!name || !keys || !vals || !json) {
+        send_error(fd, 500, "out_of_memory", 13);
+        goto done;
+    }
+    if (webui_json_str(b, n, "name", name, PKG_NAME_TEXT_CAP) == 1) {
+        chg.name = name;
+        chg.all_languages = all;
+    } else if (webui_json_array(b, n, "keys", &arr, &alen) == 1) {
+        size_t pos = 0;
+        while (nk < API_PKG_NAME_MAX_KEYS && webui_json_array_str(arr, alen, &pos, keys[nk], PKG_NAME_KEY_CAP) == 1) {
+            kp[nk] = keys[nk];
+            nk++;
+        }
+        if (webui_json_array(b, n, "names", &arr, &alen) == 1) {
+            pos = 0;
+            while (nv < API_PKG_NAME_MAX_KEYS && webui_json_array_str(arr, alen, &pos, vals[nv], PKG_NAME_TEXT_CAP) == 1) {
+                vp[nv] = vals[nv];
+                nv++;
+            }
+        }
+        if (nk == 0 || nk != nv) {
+            send_bad(fd, "bad_names");
+            goto done;
+        }
+        chg.n = nk;
+        chg.keys = kp;
+        chg.names = vp;
+    } else {
+        send_bad(fd, "bad_name");
+        goto done;
+    }
+    st = webui_pkg_rename(path, &chg, json, API_PKG_NAME_JSON, &cause, detail, sizeof detail);
+    if (st == 200) send_json(fd, 200, json, strlen(json));
+    else send_error_detail(fd, st, cause, detail);
+done:
+    free(name);
+    free(keys);
+    free(vals);
+    free(json);
+}
+
 static void r_pkg_icon(const char *b, size_t n, uint8_t *out, int fd) {
     char path[API_PATH];
     const char *cause = "internal";
@@ -4162,6 +4271,8 @@ static const struct {
     { "/api/proc/kill", r_proc_kill },
     { "/api/pkg/info", r_pkg_info },
     { "/api/pkg/icon", r_pkg_icon },
+    { "/api/pkg/name", r_pkg_name },
+    { "/api/pkg/rename", r_pkg_rename },
     { "/api/pkg/install", r_pkg_install },
     { "/api/payload/load", r_payload_load },
     { "/api/settings", r_settings },

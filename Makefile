@@ -1159,6 +1159,15 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/pkg_info_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-info-selftest
 	@echo "✓ the console page's package preview reads PS4/PS5 headers and refuses out-of-range offsets"
+	@echo "Running the console's package rename self-test (host build, ASan + UBSan, real fake package)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-pkg-name-selftest \
+		$(PAYLOAD_DIR)/tests/pkg_name_selftest.c $(PAYLOAD_DIR)/src/pkg_info.c
+	@rm -rf $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d
+	@gzip -dc $(PAYLOAD_DIR)/tests/fixtures/pkg_name_fixture.pkg.gz > $(SELFTEST_DIR)/pkg-name-fixture.pkg
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-name-selftest $(SELFTEST_DIR)/pkg-name-fixture.pkg
+	@rm -rf $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d
+	@echo "✓ a fake package's name changes in place, as the engine changes it (same bytes), and a refused or cut-off rename leaves it as it was (#1140)"
 	@echo "Running webui offline copy lookup self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-offline-selftest \

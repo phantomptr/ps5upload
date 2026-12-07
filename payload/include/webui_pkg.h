@@ -49,6 +49,21 @@ int webui_pkg_icon(const char *path, uint8_t **png, size_t *len, const char **ca
  * is 409 "pkg_install_busy_by" with its name in `who`, or "title_busy" when it installs this title. */
 int webui_pkg_install_check(const char *path, int replace, const char **cause, char *who, size_t who_cap);
 
+/* Name on the PS5 (#1140, pkg_name.h): POST /api/pkg/name {"path"} answers the names a package on
+ * the console holds and whether they can be changed (pkg_name_names_json plus "writable": the file
+ * can be written where it is). 200, or a status with *cause ("pkg_name_share": a package on a share,
+ * which is not a file here; "pkg_name_unreadable" with the reason in detail; "pkg_name_journal": an
+ * earlier cut-off rename could not be put back) and the reason in detail (may be ""). */
+#include "pkg_name.h"
+int webui_pkg_name_json(const char *path, char *out, size_t cap, const char **cause, char *detail, size_t dcap);
+
+/* POST /api/pkg/rename: changes the names in place (pkg_name_apply) unless someone reads or changes
+ * the file (an install served from it, a copy, an upload: 409 "pkg_name_busy" with the holder in
+ * detail) or it can't be written ("pkg_name_read_only", 409). A rule that refuses is 400
+ * "pkg_name_refused" with the reason in detail; on any failure the file is as it was. */
+int webui_pkg_rename(const char *path, const pkg_name_change_t *chg, char *out, size_t cap, const char **cause,
+                     char *detail, size_t dcap);
+
 /* Registers AVA1_JOB_OP_PKG_INSTALL with ava1_op.c. */
 void webui_pkg_register_ops(void);
 

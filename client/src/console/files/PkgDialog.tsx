@@ -6,6 +6,7 @@ import { t } from "../strings";
 import { Modal } from "../ui/Modal";
 import { filesErrorText } from "./Files";
 import { kindText, pkgErrorText, pkgIconUrl, pkgInfo, type PkgInfo } from "./pkg";
+import { PkgNameView, usePkgName, type PkgNameField } from "./PkgNameField";
 import "./viewer/viewer.css";
 
 type Load = { info: PkgInfo } | { error: string | null } | null;
@@ -31,24 +32,46 @@ export function pkgRows(info: PkgInfo): [string, string][] {
   return rows;
 }
 
+/** Whether "Name on the PS5" is offered for `info` (#1140): a fake PS5 package that is not an update. */
+export function nameOffered(info: PkgInfo | null): boolean {
+  return !!info && info.fake && info.platform === "ps5" && info.kind !== "patch";
+}
+
 /** The preview itself (props only: tests render it). */
 export function PkgDialogView({
   name,
+  path = "",
   state,
   icon,
   busy,
+  nameField,
   onInstall,
   onClose,
 }: {
   name: string;
+  /** The package on the console (Name on the PS5 offers its file and folder name). */
+  path?: string;
   state: Load;
   icon: string | null;
   busy: boolean;
+  /** Name on the PS5 (#1140): changed in the package before Install starts. */
+  nameField?: PkgNameField | null;
   onInstall: (replace: boolean, info: PkgInfo) => void;
   onClose: () => void;
 }) {
   const info = state && "info" in state ? state.info : null;
   const blocker = info ? installBlocker(info, busy) : null;
+  const field = nameOffered(info) ? (nameField ?? null) : null;
+  const naming = field?.state.busy ?? false;
+  const install = (i: PkgInfo) => {
+    if (!field) {
+      onInstall(i.installed, i);
+      return;
+    }
+    void field.apply().then((ok) => {
+      if (ok) onInstall(i.installed, i);
+    });
+  };
   const title = info?.title || name;
   return (
     <Modal label={title} className="cw-pkg" onBack={onClose}>
@@ -71,6 +94,7 @@ export function PkgDialogView({
         </dl>
       ) : null}
       {info?.fake ? <p className="cw-dim">{t("cw_pkg_fake_note")}</p> : null}
+      {field ? <PkgNameView path={path} field={field} /> : null}
       {info?.installed && !blocker ? (
         <p className="cw-field-error" role="alert" data-pkg-installed="">
           {t("cw_pkg_installed_note")}
@@ -95,11 +119,23 @@ export function PkgDialogView({
             type="button"
             className={`cw-focusable cw-button${info.installed ? "" : " is-primary"}`}
             data-action="pkg-install"
-            disabled={blocker != null}
-            onClick={() => onInstall(info.installed, info)}
+            disabled={blocker != null || naming || (field?.blocker ?? null) != null}
+            aria-busy={naming || undefined}
+            onClick={() => install(info)}
           >
             <PackagePlus aria-hidden />
             <span>{t(info.installed ? "cw_pkg_reinstall" : "cw_pkg_install")}</span>
+          </button>
+        ) : null}
+        {info && field?.state.error && !naming ? (
+          <button
+            type="button"
+            className="cw-focusable cw-button"
+            data-action="pkg-install-as-is"
+            disabled={blocker != null}
+            onClick={() => onInstall(info.installed, info)}
+          >
+            <span>{t("cw_pkg_name_install_anyway")}</span>
           </button>
         ) : null}
       </div>
@@ -129,6 +165,9 @@ export function PkgDialog({
 }) {
   const [state, setState] = useState<Load>(null);
   const [icon, setIcon] = useState<string | null>(null);
+  const info = state && "info" in state ? state.info : null;
+  // Read once the preview says it is a fake PS5 package: Name on the PS5 (#1140).
+  const nameField = usePkgName(nameOffered(info) ? path : null, filesErrorText);
   useEffect(() => {
     let live = true;
     let url: string | null = null;
@@ -164,5 +203,16 @@ export function PkgDialog({
       if (url) URL.revokeObjectURL(url);
     };
   }, [path]);
-  return <PkgDialogView name={name} state={state} icon={icon} busy={busy} onInstall={onInstall} onClose={onClose} />;
+  return (
+    <PkgDialogView
+      name={name}
+      path={path}
+      state={state}
+      icon={icon}
+      busy={busy}
+      nameField={nameField}
+      onInstall={onInstall}
+      onClose={onClose}
+    />
+  );
 }
