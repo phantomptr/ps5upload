@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Friends can join over the internet from a Windows PC that also has WSL or Hyper-V (#1146).** The connection check and the router asks went out on the virtual adapter instead of the real network card, so nothing answered and friends on other networks never got in. PS5Upload now uses the address Windows reaches the internet with. Confirmed by the reporter with the virtual adapter turned off; the fix itself is not tested on a PC with WSL yet.
+- **The Room menu and chat show in full in PS5Upload Play.** On a PS5 or PS4 joining a room, the Room menu (TOUCHPAD + □), chat (TOUCHPAD + △) and the controller cards were cut off at the middle of the screen, hiding the lower quick messages and every setting below them. They now use the whole screen. Not tested on a console yet.
 - **Games Kraken Mount 0.4.2 or later mounts from a disk image are playable (#1148).** They showed "Needs SMP" with Play turned off, and the library warned that Kraken Mount can't mount disk images. Newer Kraken Mount mounts them itself, so the warning and the block are gone while it runs. Not tested on a PS5 yet.
 
 ## 13.1.13

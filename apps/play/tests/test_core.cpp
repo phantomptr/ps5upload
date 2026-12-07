@@ -1,5 +1,6 @@
 // PS5Upload Play - host unit tests for the portable core (make -C apps/play test).
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/core/bands.hpp"
 #include "../src/core/chord.hpp"
 #include "../src/core/friends.hpp"
 #include "../src/core/hdr.hpp"
@@ -1143,8 +1144,28 @@ void test_room_codes()
     CHECK(rooms::parse_find(200, "{\"off\":true}", 12, k, &retry) == rooms::Find::failed);
 }
 
+void test_overlay_bands()
+{
+    // The Room menu asks for the whole screen: none of it is cut at the middle.
+    int top = 1080, bottom = 280;
+    bands::clamp(top, bottom, 1080);
+    CHECK(top == 1080 && bottom == 0);
+    // Playing: the two bands as asked.
+    top = 170, bottom = 280;
+    bands::clamp(top, bottom, 1080);
+    CHECK(top == 170 && bottom == 280);
+    // Too much of both: the top wins, the bottom takes what is left.
+    top = 900, bottom = 400;
+    bands::clamp(top, bottom, 1080);
+    CHECK(top == 900 && bottom == 180);
+    top = -5, bottom = 2000;
+    bands::clamp(top, bottom, 1080);
+    CHECK(top == 0 && bottom == 1080);
+}
+
 int main()
 {
+    test_overlay_bands();
     test_room_codes();
     test_invite_links();
     test_handoff();
