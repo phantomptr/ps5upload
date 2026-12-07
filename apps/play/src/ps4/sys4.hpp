@@ -25,6 +25,7 @@ extern "C"
     int sceKernelWaitEqueue(std::uint64_t eq, void *events, int count, int *out, std::uint32_t *timeout_us);
     // system
     int sceSysmoduleLoadModule(std::uint32_t id);
+    int sceSysmoduleUnloadModule(std::uint32_t id);
     int sceSystemServiceHideSplashScreen();
     int sceSystemServiceLoadExec(const char *path, const char *const *argv);
     int sceSystemServiceParamGetInt(int param, int *value);

@@ -28,10 +28,20 @@ Mem queue_mem;
 VdecComputeMemory queue_info{};
 void *compute_queue = nullptr;
 
+// The decoder library is unloaded while the app is away (give_back): a decoder deleted and its
+// queue given back still made the PS4 report CE-34878-0 on close (closetest4).
+bool lib_loaded = false;
+
 bool take_queue() noexcept
 {
     if (compute_queue)
         return true;
+    if (!lib_loaded)
+    {
+        const int rc = sceSysmoduleLoadModule(kSysmoduleVideodec2);
+        log("video: load libSceVideodec2 again %#x", rc);
+        lib_loaded = rc == 0;
+    }
     VdecComputeConfig config{};
     config.this_size = sizeof config;
     const int rc = sceVideodec2AllocateComputeQueue(&config, &queue_info, &compute_queue);
@@ -107,6 +117,16 @@ void give_back(Decoder &d) noexcept
     {
         log("video: compute queue given back %#x", sceVideodec2ReleaseComputeQueue(compute_queue));
         compute_queue = nullptr;
+    }
+}
+
+// Away (the PS4's screens are up): the library goes too, with every thread it started.
+void unload_lib() noexcept
+{
+    if (lib_loaded && !compute_queue)
+    {
+        log("video: unload libSceVideodec2 %#x", sceSysmoduleUnloadModule(kSysmoduleVideodec2));
+        lib_loaded = false;
     }
 }
 
@@ -240,7 +260,11 @@ void *thread_main(void *) noexcept
             if (is_active)
                 open_decoder(dec);
             else
+            {
                 give_back(dec);
+                if (away)
+                    unload_lib();
+            }
             continue;
         }
         if (!au)
@@ -299,6 +323,7 @@ bool init() noexcept
     const std::uint64_t t0 = net::now_us();
     int rc = sceSysmoduleLoadModule(kSysmoduleVideodec2);
     log("video: load libSceVideodec2 %#x in %.1f ms", rc, static_cast<double>(net::now_us() - t0) / 1000.0);
+    lib_loaded = rc == 0;
     VdecComputeMemory info{};
     info.this_size = sizeof info;
     rc = sceVideodec2QueryComputeMemoryInfo(&info);
