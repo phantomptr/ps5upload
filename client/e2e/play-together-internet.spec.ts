@@ -197,8 +197,8 @@ test("a friend anywhere joins through the hub, is allowed, plays as Player 2 and
 
   // The same link, from the local copy of the website.
   await page.goto(link.replace(SITE, `${siteOrigin}/join/`), { waitUntil: "domcontentloaded" });
-  // The app joins internet invites too: the page offers it first; this test plays in the browser.
-  await expect(page.getByTestId("open-in-gate")).toBeVisible({ timeout: 15_000 });
+  // The page asks how to play first; this test plays in the browser.
+  await expect(page.getByTestId("join-chooser")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("open-in-browser").first().click();
   await page.getByTestId("join-name").fill("Ben");
   await page.getByTestId("join-go").click();
@@ -261,8 +261,8 @@ test("the invite service can't be reached: the page offers the host's own page o
   // A tap goes there: the engine's own guest page, with the same invite key.
   await open.click();
   await expect(page).toHaveURL(`${lan}#i=${key}`);
-  // (A LAN link in a browser first offers the app.)
-  await expect(page.getByTestId("open-in-gate").or(page.getByTestId("join-name-step"))).toBeVisible();
+  // (A LAN link in a browser first asks how to play.)
+  await expect(page.getByTestId("join-chooser").or(page.getByTestId("join-name-step"))).toBeVisible();
 });
 
 /** A TCP proxy to the hub that holds every chunk `oneWayMs` each way (a hub that far away), and a

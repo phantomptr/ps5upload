@@ -724,11 +724,15 @@ export function parseInternetFragment(hash: string): InternetInvite | null {
  *  its hub room, the nonce the TV shows and the hub. */
 export interface Ps5Target {
   room: string;
+  /** The QR code's nonce (the phone in front of this TV); "" for a console found by its code. */
   t: string;
   hub: string;
+  /** The console's key (13.1.13): what the phone seals the hand-off to, so the hub can't read it.
+   *  Absent: an older PS5Upload Play (sent as before). */
+  k?: string;
 }
 
-/** The PS5 in a QR code's fragment (`#ps5=<room>&t=<nonce>&hub=<host[:port]>`), or null. */
+/** The PS5 in a QR code's fragment (`#ps5=<room>&t=<nonce>&hub=<host[:port]>[&k=<key>]`), or null. */
 export function parsePs5Fragment(hash: string): Ps5Target | null {
   const p = new URLSearchParams(hash.replace(/^#/, ""));
   const room = p.get("ps5") ?? "";
@@ -737,7 +741,8 @@ export function parsePs5Fragment(hash: string): Ps5Target | null {
   if (!/^[A-Za-z0-9_-]{22}$/.test(room) || !/^[A-Za-z0-9_-]{8,32}$/.test(t)) return null;
   // The hub as parseInternetFragment takes it.
   if (!/^([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(:\d{1,5})?$/.test(hub)) return null;
-  return { room, t, hub };
+  const k = p.get("k") ?? "";
+  return { room, t, hub, ...(/^[A-Za-z0-9_-]{40,100}$/.test(k) ? { k } : {}) };
 }
 
 /** A Play Together link a friend shared: `http://<computer>:<port>/join#i=<key>[&n=<name>]`, or

@@ -33,4 +33,27 @@ bool open(const char *blob, const char *challenge, const std::uint8_t room_sk[32
           std::size_t cap) noexcept;
 // base64url (no padding) decoding; returns the length or -1.
 long b64url_decode(const char *in, std::uint8_t *out, std::size_t cap) noexcept;
+
+// ---- the console key and the sealed hand-off (docs/EASY_JOIN.md, 13.1.13) ----------------------
+// PS5Upload Play's console key: a P-256 key pair made at each launch (the private key only in
+// memory). The phone that found this console by its console code (or scanned the QR's `k`) seals
+// the hand-off to it, so the hub that carries it cannot read the invite or a room's password.
+//
+// blob = base64url(0x01 || ephemeral public key (65, uncompressed) || nonce (12) || ciphertext ||
+//                  tag (16))   (the knock's layout)
+// key  = HKDF-SHA256(ikm = the ECDH x coordinate (32), salt = the room id's 22 characters as ASCII
+//                    (not decoded), info = "ps5upload play handoff v1", 16 bytes); AES-128-GCM, no
+//                    associated data. The plaintext is the hand-off JSON (invite::parse_handoff).
+constexpr std::size_t kHandoffMax = 2048; // the longest plaintext (parse_handoff's own limit)
+// A new key pair: sk (32 bytes) and pk, base64url of the 65-byte point (87 characters; cap >= 88).
+bool keygen(std::uint8_t sk[32], char *pk, std::size_t cap) noexcept;
+bool public_key(const std::uint8_t sk[32], char *pk, std::size_t cap) noexcept;
+// The phone's side (tests, and the reference for the web page): seals `plain` to console_pk for
+// the room room_id. eph_sk (32) / nonce (12): null for fresh random ones. Returns the blob's length
+// (0 on a bad key, too long a plaintext, no randomness or too small an `out`).
+std::size_t seal_handoff(const char *console_pk, const char *room_id, const char *plain, char *out, std::size_t cap,
+                         const std::uint8_t *eph_sk = nullptr, const std::uint8_t *nonce = nullptr) noexcept;
+// The console's side: false when it doesn't open (another key, another room, a changed byte).
+bool open_handoff(const char *blob, const char *room_id, const std::uint8_t console_sk[32], char *plain,
+                  std::size_t cap) noexcept;
 } // namespace play::seal

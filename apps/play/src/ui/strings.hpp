@@ -25,7 +25,8 @@ namespace play::ui
     X(home_invite, "%s invites you to play")                                                                    \
     X(home_invite_sub, "Join now. Your friend lets you in.")                                                    \
     X(phone_title, "Got an invite on your phone?")                                                                  \
-    X(phone_text, "Scan this to send it to this console, or type a room code there.")                                  \
+    X(phone_text, "Open it on your phone, choose Play on my PS5 / PS4, then scan this.")                        \
+    X(phone_code, "Or type this code on your phone:")                                                          \
     X(phone_wait, "Getting the phone code…")                                                                    \
     X(phone_offline, "The phone code needs the internet, and this PS5 can't reach it right now.")               \
     X(phone_again, "The phone code is off. Press △ to show it again.")                                          \

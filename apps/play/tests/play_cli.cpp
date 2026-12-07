@@ -701,6 +701,7 @@ int room(int argc, char **argv)
     int invites = 0;
     const std::uint64_t t0 = net::now_us();
     int state = -1;
+    char code[8] = {};
     while (net::now_us() - t0 < static_cast<std::uint64_t>(seconds) * 1000000 && (!want || invites < want))
     {
         const auto v = r.view();
@@ -711,6 +712,13 @@ int room(int argc, char **argv)
             std::fflush(stdout);
             state = v.state;
         }
+        // the console code on the TV (13.1.13): each new one the hub took
+        if (std::strcmp(v.code, code))
+        {
+            std::memcpy(code, v.code, sizeof code);
+            std::printf("code %s show=%s\n", code[0] ? code : "-", v.code_show[0] ? v.code_show : "-");
+            std::fflush(stdout);
+        }
         invite::Invite inv;
         while (r.take(inv))
         {
@@ -718,8 +726,9 @@ int room(int argc, char **argv)
             if (inv.n_routes)
                 std::printf(" route=%s:%u path=%s", inv.routes[0].dial_addr, inv.routes[0].dial_port,
                             inv.routes[0].path);
-            std::printf(" from_tv=%d internet=%d viewer=%d watch_ok=%d code=%s pw=%d\n", inv.nonce[0] != 0, inv.internet,
-                        inv.viewer, inv.watch_ok, inv.code[0] ? inv.code : "-", inv.password[0] != 0);
+            std::printf(" from_tv=%d internet=%d viewer=%d watch_ok=%d code=%s pw=%d lobby=%s\n", inv.nonce[0] != 0,
+                        inv.internet, inv.viewer, inv.watch_ok, inv.code[0] ? inv.code : "-", inv.password[0] != 0,
+                        inv.lobby[0] ? inv.lobby : "-");
             std::fflush(stdout);
             ++invites;
         }

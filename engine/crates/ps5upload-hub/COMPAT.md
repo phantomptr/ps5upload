@@ -235,6 +235,29 @@ all new.
 Play (`apps/play`) ignores the new list key and the bridge's new `"reason"` beside
 `{"bridge":"failed","why":"no_direct"}`: it shows its general message, as before.
 
+## 13.1.13: console codes (`caps` on a plain `hosted`, `ccode`, `GET /consoles/find`)
+
+Added on 2026-12-06. Not deployed: nothing here was run against the Fly app or a PS5.
+
+What changed on the wire, all of it additive (`v` stays 1):
+
+- a plain (non-lobby) room's `hosted` gains `"caps":["ccode"]` (new rooms and reclaims); a
+  lobby's `hosted` is unchanged;
+- a plain room's host may send `{"v":1,"t":"ccode","cc","pk"}` / `{"v":1,"t":"ccode"}`, answered
+  `{"t":"ccode","ok":true|false}` (never a close);
+- `GET /consoles/find?k=<cc>` answers `{"room","pk"}`, 404 `no_console` or 429 `rate_limited`;
+  its misses share `/rooms/find`'s buckets.
+
+| Who | With | What happens | Checked by |
+|---|---|---|---|
+| Engine or Play before 13.1.13 | new hub | the extra `caps` on `hosted` is an unknown field there; they read `t` and `room` only and never send `ccode` | `join_net/hub.rs` reads `t` (by reading it); `tests/hub.rs`, `tests/clients.rs` (the new `hosted`) |
+| New Play | hub before 13.1.13 | no `caps` on `hosted`: Play sends no `ccode` (an old hub would close the socket on it) and shows no console code; the QR route works as before | Play's check of `caps` (apps/play) |
+| New phone page or app | hub before 13.1.13 | `/consoles/find` is a 404 without JSON: the code can't be used, the QR route still works | by reading the router at `v13.1.12` |
+| New app | engine before 13.1.13 as its proxy | `/api/join/consoles/find` is not a route there (404) | by reading `join.rs` at `v13.1.12`; the new one in `join_room_tests.rs` |
+| Anyone | new hub | a miss on `/consoles/find` counts against `/rooms/find` and back | `tests/rooms.rs` `console_misses_share_the_code_lookup_limits` |
+
+**Order.** Deploy the hub first: console codes show on Play only once its hub says `ccode`.
+
 ## 13.0.20: the Private tab (`GET /rooms?locked=1&only=locked`, `"private"` counts)
 
 Added on 2026-12-02. Not deployed.

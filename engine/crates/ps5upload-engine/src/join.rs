@@ -7638,8 +7638,9 @@ pub(crate) mod quickplay;
 #[path = "join_room_api.rs"]
 pub(crate) mod room_api;
 pub use room_api::{
-    assign, close, host_user_set, kick, preview, ready, room, rooms_art_proxy, rooms_find_proxy,
-    rooms_preview_proxy, rooms_proxy, rooms_status_proxy, seat, unblock, viewer_set,
+    assign, close, consoles_find_proxy, host_user_set, kick, preview, ready, room, rooms_art_proxy,
+    rooms_find_proxy, rooms_preview_proxy, rooms_proxy, rooms_status_proxy, seat, unblock,
+    viewer_set,
 };
 #[cfg(test)]
 use room_api::{CloseBody, KickBody};
@@ -8941,6 +8942,7 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route("/api/join/rooms/status", get(rooms_status_proxy))
         .route("/api/join/rooms/art", get(rooms_art_proxy))
         .route("/api/join/rooms/find", get(rooms_find_proxy))
+        .route("/api/join/consoles/find", get(consoles_find_proxy))
         .route("/api/join/rooms/{id}/preview", get(rooms_preview_proxy))
         .route("/api/join/playing", post(playing))
         .route("/api/join/settings", post(set_settings))

@@ -351,8 +351,9 @@ anywhere else, and plays your PS5 as Player 2, 3 or 4 while you play as Player 1
    internet. With the PS5Upload app they can instead type the room code (like `K7M-2QX`; it works
    from anywhere) in **Play › Play Room › Join with a code/link**, pick you under **Playing
    nearby**, or find your room under **Rooms** when it is Public. No app? The link opens a page in any browser.
-   A browser first asks **Open in the PS5Upload app?**: with the app on that device, it opens
-   there with the invite filled in; otherwise **Continue in browser**.
+   The page first asks **How do you want to play?**: **Open in the PS5Upload app** (with a link
+   to download it), **Play in this browser**, **Play on my PS5 / PS4** (PS5Upload Play on their
+   own console), or **Watch** when your room takes viewers.
 3. **Let in.** Their name pops up over your picture: press **Let in** (or **Say no**). People you've
    played with get in without asking, unless you turn that off (see "Who can find my Play Room, and
    who gets in?").
@@ -4220,8 +4221,8 @@ In **Rooms** (13.0.0), in three places with the same rooms:
 - **The app:** **Play › Play Room › Rooms**: **Your friends' rooms** (people you've played with),
   **Nearby** (games on your network) and **Public rooms**.
 - **The website's Rooms page** (`https://ps5upload.phantomptr.com/rooms/`): pick a room, then
-  **Join in this browser**, **Open in PS5Upload**, or **Play on my PS5** (see "What's the easiest
-  way for a friend to join?").
+  choose how to play: the PS5Upload app, this browser, **Play on my PS5 / PS4**, or **Watch** (see
+  "What's the easiest way for a friend to join?").
 - **PS5Upload Play** on a PS5: **Join a room** (see "How do I join a game on my TV with
   PS5Upload Play?").
 
@@ -4373,12 +4374,14 @@ Most ways need no typing (13.0.0):
   you're still asked.
 - **Your friends' rooms:** people you've played with see "…'s room is open", whether the room is
   Private or Public.
-- **The phone and the TV ("Play on my PS5"):** PS5Upload Play's home screen shows a QR code. Your
-  friend scans it with their phone; the page that opens connects the phone to that console for a
-  while. There they **type the room code** (and the password, if the room has one), or paste your
-  invite link, and the console joins by itself. Or they open your invite link on that phone (in a
-  browser or the PS5Upload app) and tap **Play on my PS5 / PS4**. The order doesn't matter. An
-  older PS5Upload Play on the console asks to be updated for room codes.
+- **The phone and the TV ("Play on my PS5 / PS4"):** everything starts from your room link, QR
+  code or room code. Your friend opens it on their phone and picks **Play on my PS5 / PS4**. Then
+  they open PS5Upload Play on their console and type the code its home screen shows (like
+  `7KM-29P`), plus the room's password if it has one, and the console joins by itself ("Sent.
+  Look at your TV."). Or they scan the QR code next to that code with the phone's camera. Each code
+  works once and changes every 30 minutes; the password goes to the console sealed, so the
+  invite service can't read it. Scanned the TV's QR code first? The page says to open your room
+  link first. An older PS5Upload Play on the console asks to be updated.
 - **Send it to their PS5:** after a game, your room lists **Friends' PS5s**; **Send invite** puts
   "… invites you to play" on their TV while PS5Upload Play is open there.
 - **The room code** (6 characters, like `K7M-2QX`) and the link work everywhere (see "How does a

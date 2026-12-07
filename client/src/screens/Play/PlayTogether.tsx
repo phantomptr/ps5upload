@@ -807,7 +807,7 @@ export function PlayTogetherPanel({
                   <QrCode text={link} size={160} testId="pt-qr" label={tr("pt_qr_label", undefined, "QR code to join the game")} />
                 </div>
                 <p className="text-xs text-[var(--color-muted)]">
-                  {tr("pt_step_invite_body", undefined, "Your friend scans this with their phone's camera, or opens the link.")}
+                  {tr("pt_step_invite_pick", undefined, "Friends scan this with their phone, then pick how they want to play.")}
                 </p>
                 <p className="break-all font-mono text-xs" data-testid="pt-url">
                   {link}

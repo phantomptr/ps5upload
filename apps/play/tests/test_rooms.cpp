@@ -1032,6 +1032,72 @@ void test_seal()
     CHECK(seal::b64url_decode("AQID", dec, sizeof dec) == 3 && dec[2] == 3);
     CHECK(seal::b64url_decode("A*", dec, sizeof dec) == -1);
 }
+
+// The sealed hand-off (13.1.13): the phone seals to the console key with the room id as the salt.
+void test_seal_handoff()
+{
+    std::uint8_t sk[32];
+    char pk[90];
+    CHECK(seal::keygen(sk, pk, sizeof pk) && std::strlen(pk) == 87);
+    std::uint8_t sk2[32];
+    char pk2[90];
+    CHECK(seal::keygen(sk2, pk2, sizeof pk2) && std::strcmp(pk, pk2)); // a new key each launch
+    char again[90];
+    CHECK(seal::public_key(sk, again, sizeof again) && !std::strcmp(again, pk));
+    const char *room = "QmC7v41CxdU7YX73vWnXjh";
+    const char *plain = R"({"invite":{"link":"http://192.168.1.20:19113/join#i=abcdefgh123"},"cc":"7KM29P"})";
+    static char blob[3000], out[seal::kHandoffMax + 1];
+    const std::size_t n = seal::seal_handoff(pk, room, plain, blob, sizeof blob);
+    CHECK(n > 100 && std::strlen(blob) == n);
+    CHECK(seal::open_handoff(blob, room, sk, out, sizeof out) && !std::strcmp(out, plain));
+    // the hand-off it carries
+    invite::Invite inv;
+    CHECK(invite::parse_handoff(out, std::strlen(out), inv) && !std::strcmp(inv.cc, "7KM29P") && inv.key[0]);
+    // another room (salt), another console's key, a changed byte: it doesn't open
+    CHECK(!seal::open_handoff(blob, "QmC7v41CxdU7YX73vWnXjj", sk, out, sizeof out));
+    CHECK(!seal::open_handoff(blob, room, sk2, out, sizeof out));
+    char bent[3000];
+    std::memcpy(bent, blob, n + 1);
+    bent[n / 2] = bent[n / 2] == 'A' ? 'B' : 'A';
+    CHECK(!seal::open_handoff(bent, room, sk, out, sizeof out));
+    CHECK(!seal::open_handoff("AQ", room, sk, out, sizeof out) && !seal::open_handoff("", room, sk, out, sizeof out));
+    CHECK(!seal::open_handoff(blob, room, sk, out, 10)); // too small a buffer
+    // not the knock's seal: the knock's open (another info) doesn't open it
+    CHECK(!seal::open(blob, "QmC7v41CxdU7YX73vWnXjh", sk, out, sizeof out));
+    // the longest plaintext still seals and opens; one more byte doesn't seal
+    static char longest[seal::kHandoffMax + 2];
+    std::memset(longest, 'x', seal::kHandoffMax + 1);
+    longest[seal::kHandoffMax + 1] = 0;
+    CHECK(!seal::seal_handoff(pk, room, longest, blob, sizeof blob));
+    longest[seal::kHandoffMax] = 0;
+    CHECK(seal::seal_handoff(pk, room, longest, blob, sizeof blob) &&
+          seal::open_handoff(blob, room, sk, out, sizeof out) && std::strlen(out) == seal::kHandoffMax);
+    CHECK(!seal::seal_handoff(pk, room, plain, blob, 100)); // too small an out
+    CHECK(!seal::seal_handoff("AAAA", room, plain, blob, sizeof blob));
+
+    // Fixed inputs, a fixed blob: the vector tests/seal_check.py opens with standard libraries.
+    std::uint8_t csk[32], eph[32], nonce[12];
+    for (int i = 0; i < 32; ++i)
+        csk[i] = static_cast<std::uint8_t>(0x40 + i), eph[i] = static_cast<std::uint8_t>(i + 1);
+    for (int i = 0; i < 12; ++i)
+        nonce[i] = static_cast<std::uint8_t>(0xa0 + i);
+    char cpk[90];
+    CHECK(seal::public_key(csk, cpk, sizeof cpk));
+    const char *vp = R"({"code":{"code":"K7M2QX","password":"sesame"},"cc":"7KM29P"})";
+    static char v1[1024], v2[1024];
+    CHECK(seal::seal_handoff(cpk, room, vp, v1, sizeof v1, eph, nonce));
+    CHECK(seal::seal_handoff(cpk, room, vp, v2, sizeof v2, eph, nonce) && !std::strcmp(v1, v2));
+    CHECK(seal::open_handoff(v1, room, csk, out, sizeof out) && !std::strcmp(out, vp));
+    std::FILE *f = std::fopen("build/host-tests/handoff-vector.txt", "w");
+    if (f)
+    {
+        char sk64[64];
+        invite::b64url(csk, 32, sk64, sizeof sk64);
+        std::fprintf(f, "%s\n%s\n%s\n%s\n", sk64, room, v1, cpk);
+        std::fclose(f);
+    }
+    std::memset(out, 0, sizeof out);
+}
 } // namespace
 
 // A line's text and its sender's name can't carry the canvas's private-use references (the app's
@@ -3163,6 +3229,7 @@ int main()
     test_keyboard();
     test_seats();
     test_seal();
+    test_seal_handoff();
     test_viewers_parse();
     test_viewers_guest_messages();
     test_viewers_role();

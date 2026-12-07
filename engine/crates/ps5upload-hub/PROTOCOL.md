@@ -113,8 +113,13 @@ with each other.
 
 ```
 → {"v":1,"t":"host","room":"<room>","secret":"<secret>"}
-← {"t":"hosted","room":"<room>"}
+← {"t":"hosted","room":"<room>","caps":["ccode"]}
 ```
+
+`caps` (13.1.13): what a plain room's host may send besides the messages here: `"ccode"`
+(console codes, below). A hub before 13.1.13 answers `{"t":"hosted","room":"<room>"}` with no
+`caps`, and closes a socket that sends a type it does not know (`unknown_type`), so a host sends
+`ccode` only when it saw it there. A lobby room's `hosted` has its own `caps` ("Lobby rooms").
 
 - New room: created, owned by this socket.
 - Existing room, same secret (**reclaim**): this socket becomes the host. The previous host
@@ -134,6 +139,32 @@ Host receives:
 ← {"t":"signal","from":"<gid>","data":{...}}        from that guest
 ← {"t":"left","gid":"<gid>"}                        that guest left or disconnected
 ```
+
+### Console code (host, 13.1.13)
+
+PS5Upload Play shows a 6-character console code next to its QR code (`XXX-XXX`, from the room
+code alphabet). A phone that types it finds the console's waiting room through
+`GET /consoles/find` ("Other endpoints") and hands the invite over sealed to the console's key.
+The hub sees only the code's fingerprint and the key:
+
+```
+→ {"v":1,"t":"ccode","cc":"<cc>","pk":"<pk>"}      set or replace this room's console code
+→ {"v":1,"t":"ccode"}                              clear it
+← {"t":"ccode","ok":true}
+← {"t":"ccode","ok":false}                         not taken (below); the socket stays open
+```
+
+- `cc`: base64url, no padding, of the first 16 bytes of
+  SHA-256(`"ps5upload-console-code/1:"` + the 6 characters upper case, no dash): 22 characters
+  (`rooms::console_code_key`). `pk`: the console's P-256 public key, base64url of its 65-byte
+  uncompressed point: 87 characters.
+- One code per room: a new one replaces the old at once. Two rooms with the same `cc`: the
+  newest wins (the older one clearing or leaving does not take it away).
+- `ok:false` (never a close): a `cc` that is not 22 base64url characters, a `pk` that is not 87,
+  only one of the two, a field that is not a string, or a socket that is not the current host of
+  a plain room (no role yet, a guest, a lobby room's host, a replaced host).
+- The code goes when the host's socket drops, when it closes the room (`leave`), when another
+  socket reclaims the room (the new socket sends it again), and when the room is removed.
 
 ### Guest
 
@@ -202,7 +233,7 @@ Forwarded as `{"t":"signal","from":"host"|"<gid>","data":<data unchanged>}`.
 |-------|------|
 | `bad_json` | not JSON, not an object, `t` missing or not a string, a field of the wrong type |
 | `bad_version` | `v` missing on `host`/`join`, or not `1` |
-| `unknown_type` | `t` is not `host`, `join`, `signal`, `leave` |
+| `unknown_type` | `t` is not `host`, `join`, `signal`, `leave` (or, on a lobby socket, `ad`, `unad`, `preview`; from 13.1.13 also `ccode`) |
 | `too_large` | frame over 16 KiB (frames over 32 KiB are cut by the WebSocket layer, code 1009) |
 | `bad_frame` | a binary frame |
 | `bad_room` | `room` not 22 base64url characters |
@@ -280,7 +311,20 @@ is not run on Fly (no UDP there).
 ## Other endpoints
 
 - `GET /health`: `ok`.
-- `GET /rooms`, `/rooms/status`, `/rooms/art`, `/rooms/<id>/preview`: Play Rooms, below.
+- `GET /rooms`, `/rooms/status`, `/rooms/art`, `/rooms/find`, `/rooms/<id>/preview`: Play Rooms,
+  below.
+- `GET /consoles/find?k=<cc>` (13.1.13): the waiting room whose host set this console code
+  fingerprint (`ccode`, above) and the console's key: 200 `{"room":"<room id>","pk":"<pk>"}` and
+  nothing else (never the `cc`, a name or an address). Not found (no room has it, or `k` is not
+  22 base64url characters): 404 `{"why":"no_console"}`. Misses are limited exactly as on
+  `/rooms/find`, in the **same** buckets (per client, per IPv6 /48, the whole hub; a miss on
+  either route counts on both): past one, 429 `{"why":"rate_limited","retry_s":N}` with
+  `Retry-After`, asked before any lookup (a right code waits too). Hits take nothing. The same
+  gate as `/rooms/find`: CORS for our origins only (403 for others), the blocklist, the client
+  gate, and the `/rooms/status` bucket. `max-age=0`. Not switched off with `HUB_ROOMS` (it is
+  not the list). A hub before 13.1.13 answers 404 without JSON (and, to a browser on another
+  origin, without CORS headers); its plain `hosted` has no `caps`, so no console code is set on
+  it.
 - `/ws/` is `/ws`. A request to `/ws` that is not a WebSocket upgrade gets 400, 405 or 426.
 - `GET /robots.txt`: `User-agent: *` / `Disallow: /`.
 - `POST /v`: a website page view (`src/site.rs`). Only from the site's origin
@@ -330,6 +374,14 @@ In plain words, for the people who use it:
   room shows the same locked card to everyone who is not a friend. Signalling messages pass
   through unread; they carry the network addresses the two devices use to connect, and in a
   lobby room they only start after the host lets the guest in.
+- **Console codes (13.1.13).** For the code PS5Upload Play shows on the TV, the hub keeps only
+  its fingerprint and the console's public key, while the waiting room is open, and answers them
+  only with the room id and that key. A 6-character code is quick to work out from its
+  fingerprint (as with room codes), so the fingerprint is never sent, logged or counted by value;
+  what protects a code is that it is used once, changes every 30 minutes and when Play closes,
+  and that wrong guesses are limited (`/consoles/find`). The invite, and a room password with
+  it, goes from the phone to the console sealed to the console's key: the hub passes it on
+  unread and cannot open it.
 - **What it never sees.** Chat, voice, video, game streams, passwords, saves or files. Those go
   between the devices in the room, never through the hub (there is no media relay).
 - **What it keeps, and for how long.** Everything is kept in memory only and nothing is written
@@ -352,7 +404,7 @@ In plain words, for the people who use it:
 
 ```
 host  → {"v":1,"t":"host","room":"R","secret":"S"}
-host  ← {"t":"hosted","room":"R"}
+host  ← {"t":"hosted","room":"R","caps":["ccode"]}
 guest → {"v":1,"t":"join","room":"R"}
 guest ← {"t":"joined","gid":"G"}
 host  ← {"t":"guest","gid":"G"}
@@ -710,10 +762,10 @@ hour; a blocked client gets an empty 429 and the connection closed.
 | Request | Burst | Then |
 |---|---|---|
 | `GET /rooms` | 30 | 1 a second |
-| `GET /rooms/status`, `GET /rooms/art` and `GET /rooms/find` (one bucket) | 20 | 1 every 3 s |
-| `GET /rooms/find` misses, per client (13.1.10; 429 `rate_limited`, never a block) | 10 | 1 a minute |
-| `GET /rooms/find` misses, per IPv6 /48 | 30 | 3 a minute |
-| `GET /rooms/find` misses, the whole hub | 120 | 1 a second |
+| `GET /rooms/status`, `GET /rooms/art`, `GET /rooms/find` and `GET /consoles/find` (one bucket) | 20 | 1 every 3 s |
+| `GET /rooms/find` and `GET /consoles/find` misses together, per client (13.1.10, consoles 13.1.13; 429 `rate_limited`, never a block) | 10 | 1 a minute |
+| `GET /rooms/find` and `GET /consoles/find` misses together, per IPv6 /48 | 30 | 3 a minute |
+| `GET /rooms/find` and `GET /consoles/find` misses together, the whole hub | 120 | 1 a second |
 | `GET /rooms/<id>/preview` | 10 | 1 every 6 s |
 | knocks, all rooms | 10 | 1 a minute |
 | knocks, one room | 5 | 1 every 2 minutes |
@@ -743,6 +795,7 @@ hour; a blocked client gets an empty 429 and the connection closed.
   `hub_ads_total{kind}`, `hub_ads_removed_total{why}`, `hub_ads_refused_total{why}`,
   `hub_rooms_list_total{result}`, `hub_rooms_status_total{result}`, `hub_rooms_art_total{result}`,
   `hub_rooms_find_total{result}` (`found`, `missed`, `limited`, `off`, `blocked`, `update`),
+  `hub_consoles_find_total{result}` (13.1.13: `found`, `missed`, `limited`, `blocked`, `update`),
   `hub_previews_total{result}`,
   `hub_knocks_total{result}`, `hub_out_bytes_total{class}`, `hub_out_projected_bytes_month`,
   `hub_throttled_total{class}`, `hub_clients_blocked`, `hub_temp_blocks_total`, `hub_cutback`,
@@ -750,4 +803,5 @@ hour; a blocked client gets an empty 429 and the connection closed.
   `hub_blocklist_ips`.
 - Privacy: no response holds an address (tests check every one); cards hold only the fields above;
   logs hold event names and counts (`control`, `cutback`, `geo_file_unreadable`), never a name,
-  tag, room id, code fingerprint or address. Client keys and countries live in memory only.
+  tag, room id, code fingerprint (room or console) or address. `hub_out_bytes_total` has a
+  `console` class for `/consoles/find` answers. Client keys and countries live in memory only.

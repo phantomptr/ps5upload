@@ -29159,6 +29159,84 @@
         }
       }
     },
+    "/api/join/consoles/find": {
+      "get": {
+        "description": "`GET /api/join/consoles/find?k=<cc>` (13.1.13): the hub's `/consoles/find` (the PS5Upload\nPlay waiting room showing this console code, and the console's key), its answers passed on as\nthey are: 200 `{\"room\",\"pk\"}`, 404 `no_console`, 429 `rate_limited` (with `Retry-After`; its\nmisses share the hub's buckets with `/rooms/find`; a hub before 13.1.13: its own 404). 400\n`bad` for anything that is not a fingerprint. Never cached.",
+        "parameters": [
+          {
+            "description": "A console code's fingerprint (`cc`, 22 base64url characters).",
+            "in": "query",
+            "name": "k",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "retry_s": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "why": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/join/decide": {
       "post": {
         "description": "`POST /api/join/decide {id, allow}`: answer a guest who asks. `allow: \"watch\"` lets someone\nwho asked to play in as a viewer instead: 409 `old_client` (their page or app is from before\nviewers and would show a controller), `group` (another controller of a PS5 already in),\n`no_viewers` (the room takes none), `viewers_full`.",

@@ -2021,6 +2021,45 @@ pub async fn rooms_find_proxy(
     hub_proxy(q.k.as_deref().and_then(find_path), Ask::Find).await
 }
 
+#[derive(serde::Deserialize, Default)]
+pub struct ConsolesFindQuery {
+    /// A console code's fingerprint (`cc`, 22 base64url characters).
+    #[serde(default)]
+    k: Option<String>,
+}
+
+/// The hub path of the console lookup for the fingerprint `k` (None: not one).
+pub(crate) fn console_find_path(k: &str) -> Option<String> {
+    ps5upload_hub::rooms::valid_cc(k).then(|| format!("/consoles/find?k={k}"))
+}
+
+/// `GET /api/join/consoles/find?k=<cc>` (13.1.13): the hub's `/consoles/find` (the PS5Upload
+/// Play waiting room showing this console code, and the console's key), its answers passed on as
+/// they are: 200 `{"room","pk"}`, 404 `no_console`, 429 `rate_limited` (with `Retry-After`; its
+/// misses share the hub's buckets with `/rooms/find`; a hub before 13.1.13: its own 404). 400
+/// `bad` for anything that is not a fingerprint. Never cached.
+pub async fn consoles_find_proxy(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<ConsolesFindQuery>,
+) -> Response {
+    if let Some(r) = guard(&peer, &headers) {
+        return r;
+    }
+    hub_proxy(q.k.as_deref().and_then(console_find_path), Ask::Find).await
+}
+
+/// Tests: the console lookup through this engine's proxy (status and body).
+#[cfg(test)]
+pub(crate) async fn consoles_find_proxy_for_test(k: &str) -> (u16, String) {
+    let r = hub_proxy(console_find_path(k), Ask::Find).await;
+    let code = r.status().as_u16();
+    let body = axum::body::to_bytes(r.into_body(), 64 * 1024)
+        .await
+        .unwrap_or_default();
+    (code, String::from_utf8_lossy(&body).into_owned())
+}
+
 /// Tests: the lookup by code through this engine's proxy (status and body).
 #[cfg(test)]
 pub(crate) async fn rooms_find_proxy_for_test(k: &str) -> (u16, String) {

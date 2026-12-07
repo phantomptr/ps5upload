@@ -538,9 +538,11 @@ class App
     std::uint32_t finding_ = 0;
     char code_room_[24] = {};     // the room the code found ...
     char code_for_room_[8] = {};  // ... and the code: join_card seals it into the knock
-    // A room code handed over from the phone with its password (join_invite): used once, by
-    // choose_card for the room the code found; cleared when the person types a code themselves.
+    // A room code, or a Play Room's link, handed over from the phone with its password
+    // (join_invite): used once, by choose_card for that room (handed_pw_room_: the code's room once
+    // found, or the link's lobby); cleared when the person types a code themselves.
     char handed_pw_[68] = {};
+    char handed_pw_room_[24] = {};
     void start_find() noexcept;
     // "The game is full", with the room's size when known (audit D9).
     void seat_full_text(char *out, std::size_t cap) noexcept;

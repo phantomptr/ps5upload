@@ -15,8 +15,8 @@ Press counts start with PS5Upload Play open on its home screen ("✕" = one pres
 | 1 | **Same home network, nearby list** | the host's game is already on the app's home screen: ✕ (1 press, 0 typed) | host's engine answers the UDP probe (`play_discovery`, on by default); Play Together open | the host approves; no code. Before this change: Join › pick computer › "ask without a code" (3 presses + reading). |
 | 2 | **Tailscale, helper mesh** | same as 1 once the helper lists the engine (1 press) | helper running on the guest PS5 (its forward), host on system Tailscale | the helper's mesh says nothing about Play Together being open, so these engines show in "Join a room" (2 presses), not as a ready-made row. |
 | 3 | **Play again (remembered friend)** | "Play again with Alex": ✕ (1 press) | the guest joined that host before from this app (it keeps the host's friend pass); the host's engine reachable (LAN, or Tailscale through the helper) | works even when Play Together is closed: the engine opens it for the console being played when the host says yes. The host still approves every time. |
-| 4 | **Phone-assisted, TV-login pattern ("Play on my PS5")** | the app's home screen shows a QR code. Scan it with the phone (0 presses on the PS5; △ once if the code's 5 minutes ran out), tap "Play on my PS5" on the phone (1 tap). The app starts joining by itself. | the app reaches the hub over TLS (`wss://hub.phantomptr.com/ws`, BearSSL in the app); the invite must be playable from this PS5 (see "What the app can play") | the phone page keeps the last invite link opened on it (30 min), so the order doesn't matter: open the friend's link, then scan, or scan, then open the link. |
-| 5 | **Host pushes to a remembered friend's PS5** | the friend's TV shows "Alex invites you to play": ✕ (1 press) | the friend's app open on its home screen (its waiting room is on the hub 5 minutes at a stretch; △ opens it again); the host's PS5Upload has that friend's PS5 from an earlier game | "Send invite to <friend>'s PS5" in PS5Upload › Play › Play Together. The friend's app asks before joining: a push is not the person in front of the TV. |
+| 4 | **Phone-assisted, TV-login pattern ("Play on my PS5")** | the app's home screen shows a QR code. Scan it with the phone, or type the 6-character console code shown under it (13.1.13) (0 presses on the PS5; △ once if the waiting room lapsed), tap "Play on my PS5" on the phone (1 tap). The app starts joining by itself. | the app reaches the hub over TLS (`wss://hub.phantomptr.com/ws`, BearSSL in the app); the invite must be playable from this PS5 (see "What the app can play") | the phone page keeps the last invite link opened on it (30 min), so the order doesn't matter: open the friend's link, then scan, or scan, then open the link. |
+| 5 | **Host pushes to a remembered friend's PS5** | the friend's TV shows "Alex invites you to play": ✕ (1 press) | the friend's app open on its home screen (its waiting room is on the hub while the home screen shows: 30 minutes at a stretch, renewed while shown; △ opens it again if it lapsed); the host's PS5Upload has that friend's PS5 from an earlier game | "Send invite to <friend>'s PS5" in PS5Upload › Play › Play Together. The friend's app asks before joining: a push is not the person in front of the TV. |
 | 6 | **Invite link or QR on the host's TV, scanned by a phone** | phone joins in its browser (already existed) | — | the host app's Host screen already shows the invite code and QR; the guest page now also offers "Play on my PS5" (way 4). |
 | 7 | **Short code** | Join a room › computer (✕) › "Enter a code" (✕) › 6 characters on the code keyboard (≈ 4 moves + ✕ each, ≈ 30 presses) | the host's engine reachable | the fallback. The keyboard only has the code's 31 characters in a big 8 × 4 grid and jumps to Join after the 6th. |
 | 8 | **Typed engine address** | address keypad (12–21 presses) | — | last resort; kept. |
@@ -76,11 +76,29 @@ The engine finds the console it was for: Play Together open → a normal ask; cl
 is being played → it opens Play Together, asks, and closes it again if the host says no; not being
 played → "Your friend isn't playing right now".
 
-**Phone.** The app's home screen shows a QR code (right side) "Invite on your phone? Scan this
-with your phone, then tap Play on my PS5". The QR is
-`https://ps5upload.phantomptr.com/join/#ps5=<room>&t=<nonce>&hub=<hub>`. The room is open for 5
-minutes at a stretch while the home screen is up (owner rule: small hub load); after that the
-QR gives way to "The phone code is off. Press △ to show it again". The phone page: with an invite
+**Phone.** The app's home screen shows a QR code (right side) "Got an invite on your phone? Open it
+on your phone, choose Play on my PS5 / PS4, then scan this", and under it, once the hub took it,
+"Or type this code on your phone:" with the console code in big letters (`7KM-29P`, 13.1.13). The
+QR is `https://ps5upload.phantomptr.com/join/#ps5=<room>&t=<nonce>&hub=<hub>&k=<console key>`.
+The room is open while the home screen is up: a stretch of 30 minutes, renewed each frame the
+screen is drawn (owner rule: small hub load, so it is closed the moment the screen goes). If the
+app stopped drawing it for longer (in the background), the stretch lapses and the QR gives way to
+"The phone code is off. Press △ to show it again".
+
+**Console code and sealed hand-off (13.1.13).** At each launch the app makes a P-256 key pair (the
+private key only in memory). Each time the waiting room opens from off it makes a 6-character
+console code (the room-code alphabet, from secure random bytes without modulo bias). When the
+hub's `hosted` says `"caps": ["ccode"]` the app sends
+`{"v":1,"t":"ccode","cc":"<fingerprint>","pk":"<console key>"}` (again on every new link, a
+reclaim included); the fingerprint is `base64url(SHA-256("ps5upload-console-code/1:" + CODE)[..16])`,
+22 characters, and the code itself never goes to the hub. The code shows on the TV once the hub
+answers `{"t":"ccode","ok":true}`; an older hub (no caps) gets no `ccode` (it would close the link)
+and the TV shows no code. The code is new every 30 minutes while the room is open, and right after
+every hand-off the app answered `invite_ok: true` (single use). The phone that typed it asks the
+hub's `/consoles/find?k=<fingerprint>` for the room and key, joins the room and seals the hand-off
+to the key (seal.hpp: the knock's layout, HKDF salt = the room id's 22 ASCII characters, info
+"ps5upload play handoff v1"), adding `"cc": "<CODE>"`. A phone that scanned the QR has `k` and seals
+too (without `cc`, with `t`). The phone page: with an invite
 opened in the last 30 minutes on that phone it shows "Play <host>'s game on your PS5" (one tap);
 otherwise "Open your friend's invite link on this phone", plus a paste box. An invite page offers
 a small "Play on my PS5" under Join: on the website it sends at once when a PS5 was scanned in the
@@ -150,7 +168,18 @@ room, and none or a wrong one brings up the keyboard as usual. The nonce rules a
 code that isn't from this TV's own QR code waits on the home screen for the person to choose it.
 An older app can't read it and answers `why: "link"`; the phone then asks for an update.
 
-Answer (app → that guest): `{"invite_ok": true}` or `{"invite_ok": false, "why": "link" | "busy" | "route"}`.
+A Play Room link may carry the password typed on the phone (13.1.13):
+`{"invite": {"link": "…#lobby=…&pw=1", "password": "<at most 64>"}}`; the app knocks with it once
+instead of asking on the TV keyboard (a wrong one brings up the keyboard). Longer than 64: the
+whole hand-off is refused (`link`).
+
+Sealed (13.1.13): `{"sealed": "<blob>"}`, the plaintext being one of the above, plus a top-level
+`"cc": "<CODE>"` when the phone typed the console code. A blob that doesn't open with this launch's
+key is answered `why: "sealed"`; a `cc` that isn't the current console code (constant-time compare)
+`why: "code"`; a matching `cc` counts as the phone in front of this TV, like a matching `t`. A `cc`
+in an unsealed hand-off is ignored. An app from before 13.1.13 answers a sealed one `why: "link"`.
+
+Answer (app → that guest): `{"invite_ok": true}` or `{"invite_ok": false, "why": "link" | "busy" | "route" | "sealed" | "code"}`.
 `route`: none of the link's routes answers from this PS5, and (for an internet link or a Play Room)
 this home has no PS5Upload to play it through. An internet link or a Play Room this PS5 can only
 play through its home's PS5Upload is answered `true` (ROUTES.md §6; a Play Room was answered
@@ -176,6 +205,9 @@ joins at once. Without it (a host's push) the app asks first. Data is capped at 
 * **Who can push what to whom.** The phone page and a host's engine can put an invite *link* in
   front of the app (no code runs, nothing is installed, no setting changes). A pushed invite needs
   ✕ on the TV unless it carries the nonce only the TV shows (QR); the nonce changes every app start.
+  The console code works the same way: only the TV shows it, it is checked inside the sealed
+  hand-off (the hub sees only its fingerprint), and it changes after each use, every 30 minutes and
+  each time the waiting room opens. Guessing it goes through the hub's rate-limited `/consoles/find`.
   The worst a stranger who learned a room id can do is show "X invites you" on that TV, which the
   person can ignore; the hub's join and signal limits (30 joins, 60 signals a minute) bound it.
 * **The host always approves.** "again" and "nearby" are asks; the host's Let in is required.
@@ -209,18 +241,18 @@ joins at once. Without it (a host's push) the app asks first. Data is capped at 
 
 ## Hub
 
-No hub change is needed and none was made: the waiting room and the hand-off use protocol v1
-rooms and signals as they are (nothing to deploy). Owner rule: the hub only introduces; it keeps
-nothing for easy join. Remembered hosts, friend passes, lists and status live in the app
-(`friends.txt`, `room.txt`) and the engine (`play_together_friends.json`), never on the hub. A
-6-character code for the phone (typing instead of scanning) would need a hub change (a short alias
-for a room); it is not built: the QR is the way in, and the phone page takes a pasted link.
+The waiting room and the hand-off use protocol v1 rooms and signals. Owner rule: the hub only
+introduces; it keeps nothing for easy join. Remembered hosts, friend passes, lists and status live
+in the app (`friends.txt`, `room.txt`) and the engine (`play_together_friends.json`), never on the
+hub. The one addition (13.1.13) is the console code: a hub that offers `caps: ["ccode"]` keeps one
+fingerprint and console key per room, only while the host socket is up, and answers
+`GET /consoles/find?k=<fingerprint>` (ps5upload-hub PROTOCOL.md).
 
 ### Hub load per join (measured with play-cli against the live hub and the stand-in)
 
 | Who | Connected | Messages | Bytes (WebSocket, before TLS) |
 |---|---|---|---|
-| The app's waiting room | while the home screen is up, at most 5 min a stretch | `host`, `hosted`, then nothing but the hub's ping every 20 s when quiet, an answer per hand-off, `leave` | 328 in / 322 out for the upgrade, `host`, `hosted` and `leave`; + about 60 per hand-off |
+| The app's waiting room | while the home screen is up (30 min stretches, renewed while shown) | `host`, `hosted`, a `ccode` and its answer (a new one every 30 min and after each hand-off), then nothing but the hub's ping every 20 s when quiet, an answer per hand-off, `leave` | 328 in / 322 out for the upgrade, `host`, `hosted` and `leave`; + about 60 per hand-off |
 | A phone's hand-off | about 1 s | `join`, `joined`, one `signal` out, one `signal` back, `leave` | under 1.5 KB |
 | A host's "Send invite" | about 1 s (10 s at most) | the same five | under 2 KB |
 
