@@ -343,6 +343,14 @@ void catch_fatal() noexcept
         sigaction(sig, &sa, nullptr);
     signal(SIGPIPE, SIG_IGN); // a closed socket is an error return, not the end of the app
 }
+// The close test (CE-34878-0 on every close, 13.1.13): /data/ps5upload-play/close-test.txt names
+// parts to leave out at start ("video display pad voice sound net app"), so one installed build can
+// tell which part makes the PS4 report an error when it closes the app. No file: everything starts.
+char close_test[200] = {};
+bool skip(const char *part) noexcept
+{
+    return close_test[0] && std::strstr(close_test, part) != nullptr;
+}
 } // namespace
 
 int main()
@@ -352,8 +360,15 @@ int main()
     std::snprintf(path, sizeof path, "%s/log.txt", kDir);
     log_open(path);
     log("==== PS5Upload Play %s (PS4 spike, pid %d)", PLAY_VERSION, getpid());
+    {
+        std::snprintf(path, sizeof path, "%s/close-test.txt", kDir);
+        const long n = platform::read_file(path, close_test, sizeof close_test - 1);
+        close_test[n > 0 ? n : 0] = 0;
+        if (close_test[0])
+            log("close test: leaving out: %s", close_test);
+    }
     // The decoder library and its compute queue first, as on the PS5.
-    if (!ps4::video::init())
+    if (!skip("video") && !ps4::video::init())
         log("video: the decoder did not start; joining shows no picture");
     msg_buf[0] = static_cast<std::uint8_t *>(std::malloc(kMsgCap));
     msg_buf[1] = static_cast<std::uint8_t *>(std::malloc(kMsgCap));
@@ -376,9 +391,10 @@ int main()
     if (sceUserServiceGetUserName(user_id, user_name_buf, sizeof user_name_buf) != 0)
         user_name_buf[0] = 0;
     log("user: %#x", user_id);
-    if (!ps4::display::open())
+    if (!skip("display") && !ps4::display::open())
         log("display: did not open; nothing will show");
-    padio::open(user_id, padio::Options{}); // no scePadSetVibrationMode on the PS4
+    if (!skip("pad"))
+        padio::open(user_id, padio::Options{}); // no scePadSetVibrationMode on the PS4
     // A PS4 package on a PS5 (its PS4 mode): say so and stop here.
     {
         const auto cpu = ps4::console::read();
@@ -391,18 +407,39 @@ int main()
             refuse_on_ps5(ui_px, bg, logo);
         }
     }
-    voice_io::init(user_id);                 // the mic opens only when switched on in a room
+    if (!skip("voice"))
+        voice_io::init(user_id);                 // the mic opens only when switched on in a room
     std::size_t music_len = 0;
     std::uint8_t *music = load_asset("/app0/assets/music.pcm", &music_len);
-    ps4::sound::init(music, music_len);
-    net::init();
+    if (!skip("sound"))
+        ps4::sound::init(music, music_len);
+    if (!skip("net"))
+        net::init();
     // Never destroyed: closing the app from the PS4's menu runs the exit handlers while the video,
     // sound, network and room threads still run, and a `static App`'s destructor then tore their
     // state down under them (CE-34878-0 on every close). The app ends at once instead.
-    App &app = *new App(PLAY_VERSION, bg, logo);
     std::atexit(closed_by_system);
     signal(SIGTERM, on_term);
     catch_fatal();
+    if (skip("app"))
+    {
+        log("close test: no app; splash: hide %#x", sceSystemServiceHideSplashScreen());
+        for (;;)
+        {
+            if (!skip("display"))
+            {
+                ui::Canvas c(ui_px);
+                if (bg.w)
+                    c.copy_from(bg);
+                else
+                    c.clear(ui::color::bg);
+                c.text(ui::Font::title, 160, 420, "Close test", ui::color::text);
+                platform::present(ui_px);
+            }
+            sceKernelUsleep(16000);
+        }
+    }
+    App &app = *new App(PLAY_VERSION, bg, logo);
     app.load_settings();
     app.frame(net::now_us(), ui_px, layer);
     log("splash: hide %#x", sceSystemServiceHideSplashScreen());
