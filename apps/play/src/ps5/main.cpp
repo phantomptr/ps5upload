@@ -344,6 +344,25 @@ void on_term(int) noexcept
     log("app: SIGTERM");
     _exit(0);
 }
+// A thread that faults while the console ends the app (the PS4 showed CE-34878-0 that way, with no
+// close handler run): say which signal, where and on which thread, then end quietly.
+void on_fatal(int sig, siginfo_t *si, void *) noexcept
+{
+    log("app: signal %d (code %d) at %p on thread %#lx: ending", sig, si ? si->si_code : 0,
+        si ? si->si_addr : nullptr, reinterpret_cast<unsigned long>(pthread_self()));
+    _exit(0);
+}
+void catch_fatal() noexcept
+{
+    struct sigaction sa = {};
+    sa.sa_sigaction = on_fatal;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    static const int kSigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2};
+    for (const int sig : kSigs)
+        sigaction(sig, &sa, nullptr);
+    signal(SIGPIPE, SIG_IGN); // a closed socket is an error return, not the end of the app
+}
 GuestSinks &sinks() noexcept
 {
     return sinks_instance;
@@ -434,6 +453,7 @@ int main()
     App &app = *new App(PLAY_VERSION, bg, logo);
     std::atexit(play::platform::closed_by_system);
     signal(SIGTERM, play::platform::on_term);
+    play::platform::catch_fatal();
     app.load_settings();
     // First picture, then the splash can go.
     app.frame(net::now_us(), ui_px, layer);

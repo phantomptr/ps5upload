@@ -21,6 +21,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <pthread.h>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
@@ -322,6 +323,26 @@ void on_term(int) noexcept
     log("app: SIGTERM");
     _exit(0);
 }
+// 13.1.13's close handler never ran on the PS4 (the log just stops, then CE-34878-0): the PS4 ends
+// the app some other way, and a thread most likely faults while it does. Say which signal, where
+// and on which thread, then end quietly: the log tells the next close's story.
+void on_fatal(int sig, siginfo_t *si, void *) noexcept
+{
+    log("app: signal %d (code %d) at %p on thread %#lx: ending", sig, si ? si->si_code : 0,
+        si ? si->si_addr : nullptr, static_cast<unsigned long>(pthread_self()));
+    _exit(0);
+}
+void catch_fatal() noexcept
+{
+    struct sigaction sa = {};
+    sa.__sa_handler.__sa_sigaction = on_fatal; // the toolchain's sa_sigaction macro names a missing member
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    static const int kSigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2};
+    for (const int sig : kSigs)
+        sigaction(sig, &sa, nullptr);
+    signal(SIGPIPE, SIG_IGN); // a closed socket is an error return, not the end of the app
+}
 } // namespace
 
 int main()
@@ -381,6 +402,7 @@ int main()
     App &app = *new App(PLAY_VERSION, bg, logo);
     std::atexit(closed_by_system);
     signal(SIGTERM, on_term);
+    catch_fatal();
     app.load_settings();
     app.frame(net::now_us(), ui_px, layer);
     log("splash: hide %#x", sceSystemServiceHideSplashScreen());
