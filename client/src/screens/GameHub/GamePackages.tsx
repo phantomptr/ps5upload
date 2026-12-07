@@ -89,7 +89,12 @@ function useDrivePackages(host: string | null, titleId: string) {
         if (read.current.has(p.path)) continue;
         read.current.add(p.path);
         const m = await pkgMetadataConsole(transferAddr(host), p.path, p.size);
-        if (cancelled) return;
+        if (cancelled) {
+          // Read again on the next pass, or this file never gets its header (a rescan
+          // cancels the pass under way).
+          read.current.delete(p.path);
+          return;
+        }
         if (m) setMeta((prev) => ({ ...prev, [p.path]: m }));
       }
     })();
