@@ -144,6 +144,12 @@ struct GuestEvent
     int queue_pos = 0;
     int host_pick = 0;
     char free_guest[48] = {};
+    // The PS5's "Who's using this controller?" (13.1.13): `picker` this player's picker may be up
+    // now (their controller has no user and it is their turn); `pick_guard` null or {"on_host",
+    // "blocked", "host"}: the cursor is on the host's profile, and `blocked` a ✕ was just held back
+    // there; `auto_given` the engine gave them a free user by itself (no picker; `plays_as` names it).
+    bool picker = false, guard_on_host = false, guard_blocked = false, auto_given = false;
+    char guard_host[48] = {};
     // rumble / light (a message may carry both)
     bool has_rumble = false, has_light = false;
     std::uint8_t rumble_lr[2] = {};

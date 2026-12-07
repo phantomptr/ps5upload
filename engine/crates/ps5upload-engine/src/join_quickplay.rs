@@ -16,7 +16,8 @@
 //!   After [`super::WRONG_PICKS_MAX`] in [`super::WRONG_PICK_WINDOW`] their controller stays off
 //!   until the host gives it back. A pad made for the host's user reads that user before anyone
 //!   picks, so a pick of it there is only seen when Remote Play ends ([`Party::blame_pick`]); the
-//!   room then waits and starts the stream again by itself. Or sooner: a ✕ that reached the
+//!   room then waits and the host is offered "Restart with the same settings" (13.1.13: never by
+//!   itself, [`restart_route`]). Or sooner: a ✕ that reached the
 //!   picker (after their PS did) with the pad still in the host's user [`HOST_PICK_CHECK`] later
 //!   is taken as that pick ([`QuickPick::saw_cross`]).
 //! * **Users are kept.** A user a player picked is theirs: their pad is made again in it (Give
@@ -25,6 +26,14 @@
 //!   user (the PS5 has at most 4 users signed in).
 //! * **Take back.** The host takes one player's controller (they stay and can watch) or all of
 //!   them, and gives it back.
+//!
+//! 13.1.13, after a pick of the host's profile ended Remote Play on a PS5 Pro (FW 13.60):
+//!
+//! * **Auto-seat first.** When a player's turn comes and a free user is signed in (a Quick Play
+//!   guest left by an earlier player, or a local user with no PlayStation account, never the
+//!   host's), their pad is made in it at once: no picker ([`Party::free_user`]).
+//! * **The guarded picker.** Otherwise the picker's cursor is followed ([`Cursor`]) and ✕ never
+//!   reaches the PS5 while it may be on the host's profile; the undo above stays as a last resort.
 //!
 //! The engine can also pick for a player (`PS5UPLOAD_QUICKPLAY_AUTO`, off by default): their PS
 //! press starts a scripted run of presses ([`parse_script`]), logged step by step.
@@ -40,6 +49,211 @@ pub(crate) const HOST_PICK_CHECK: Duration = Duration::from_secs(3);
 /// PS (PS goes through only as [`QuickPick::ps_pass`] says).
 pub(crate) const PICK_STRIP: u32 =
     !(DPAD | vpad::button::CROSS | vpad::button::CIRCLE | vpad::button::PS);
+
+// ── The guarded picker (13.1.13) ────────────────────────────────────────────────────────────────
+//
+// "Who's using this controller?" is one row: [Add User] [the host's profile] [other users…].
+// Verified on a PS5 Pro, FW 13.60, 2026-12-06: the cursor STARTS ON THE HOST'S PROFILE, and ✕ on
+// it moves the host's user to the player's pad, which ends Remote Play for everyone at once (too
+// late for any undo). So while a player picks, the engine follows where the cursor can be and
+// never lets a ✕ through while it may be on the host's profile.
+//
+// What reaches the PS5 is exactly what is counted: the left stick is turned into d-pad presses
+// here (one step per push, until it comes back near the middle) and the stick itself is sent
+// centred. The cursor is kept as a range of places it can be (the PS5 repeats a held direction;
+// the row's ends stop it), relative to the host's profile.
+
+/// Where the cursor starts, relative to the host's profile (verified FW 13.60, 2026-12-06: on it).
+pub(crate) const PICKER_START: i32 = 0;
+/// The left end of the row: Add User, one left of the host's profile (FW 13.60, 2026-12-06).
+pub(crate) const PICKER_LEFT_END: i32 = -1;
+/// Users a PS5 holds at most: the row's right end when the engine does not know the users.
+pub(crate) const PICKER_USERS_MAX: i32 = 16;
+/// A direction held this long is taken as repeated by the PS5 (any number of steps).
+pub(crate) const PICKER_HOLD_REPEAT: Duration = Duration::from_millis(400);
+/// How long the player is told a ✕ was held back.
+pub(crate) const PICKER_BLOCK_SHOWN: Duration = Duration::from_secs(6);
+/// The stick counts as a step past this far from the middle, and is ready for the next once back
+/// within [`STICK_REARM`].
+const STICK_STEP: u8 = 64;
+const STICK_REARM: u8 = 32;
+
+/// Where the picker's cursor can be, relative to the host's profile (0): somewhere in `lo..=hi`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Cursor {
+    pub(crate) lo: i32,
+    pub(crate) hi: i32,
+    /// A ✕ went through off the host's profile: the row is left (Add User's menu, or a user
+    /// picked); ✕ is free until ○ or PS brings the row back. `row` is where it was then.
+    pub(crate) past_row: bool,
+    row: (i32, i32),
+    /// The direction (d-pad bits) held now and since when; whether its repeat was counted.
+    held: u32,
+    held_since: Option<Instant>,
+    repeated: bool,
+    /// The ✕ held now was held back (a press goes through or is held back as a whole).
+    pub(crate) cross_blocked: bool,
+    cross_down: bool,
+    circle_down: bool,
+    /// When a ✕ was last held back (the player is told for [`PICKER_BLOCK_SHOWN`]).
+    pub(crate) blocked_at: Option<Instant>,
+    /// The stick's direction as d-pad bits, latched until it comes back near the middle.
+    stick: u32,
+}
+
+impl Default for Cursor {
+    fn default() -> Self {
+        Cursor {
+            lo: PICKER_START,
+            hi: PICKER_START,
+            past_row: false,
+            row: (PICKER_START, PICKER_START),
+            held: 0,
+            held_since: None,
+            repeated: false,
+            cross_blocked: false,
+            cross_down: false,
+            circle_down: false,
+            blocked_at: None,
+            stick: 0,
+        }
+    }
+}
+
+impl Cursor {
+    /// The cursor may be on the host's profile now (a ✕ is held back).
+    pub(crate) fn on_host(&self) -> bool {
+        !self.past_row && self.lo <= 0 && 0 <= self.hi
+    }
+
+    /// The row shows again (○ back to it or the picker closed, PS brought it up): where it was,
+    /// and the host's profile too (where a new picker starts).
+    pub(crate) fn row_again(&mut self) {
+        let (lo, hi) = if self.past_row {
+            self.row
+        } else {
+            (self.lo, self.hi)
+        };
+        self.lo = lo.min(PICKER_START);
+        self.hi = hi.max(PICKER_START);
+        self.past_row = false;
+    }
+
+    /// The left stick as d-pad presses: the latched direction goes into `st.buttons` and the
+    /// stick is sent centred (what the PS5 sees is what is counted).
+    pub(crate) fn stick_to_dpad(&mut self, st: &mut PadState) {
+        let c = vpad::STICK_CENTER;
+        let dist = |v: u8| v.abs_diff(c);
+        let pick = |v: u8, neg: u32, pos: u32, latched: u32| -> u32 {
+            if dist(v) >= STICK_STEP {
+                if v < c {
+                    neg
+                } else {
+                    pos
+                }
+            } else if dist(v) > STICK_REARM {
+                latched & (neg | pos)
+            } else {
+                0
+            }
+        };
+        let x = pick(st.lx, vpad::button::LEFT, vpad::button::RIGHT, self.stick);
+        let y = pick(st.ly, vpad::button::UP, vpad::button::DOWN, self.stick);
+        self.stick = x | y;
+        st.buttons |= self.stick;
+        st.lx = c;
+        st.ly = c;
+    }
+
+    /// One input state while the row may show (`buttons` with the stick as the d-pad already).
+    /// `right_lo`/`right_hi`: how many places right of the host's profile the row surely has and
+    /// may have. A line for the log when ✕ was pressed.
+    pub(crate) fn saw(
+        &mut self,
+        buttons: u32,
+        right_lo: i32,
+        right_hi: i32,
+        now: Instant,
+    ) -> Option<String> {
+        use vpad::button as b;
+        let circle = buttons & b::CIRCLE != 0;
+        if circle && !self.circle_down {
+            // Back to the row (or the picker closed and comes back on the host's profile).
+            self.row_again();
+        }
+        self.circle_down = circle;
+        let dir = buttons & (b::LEFT | b::RIGHT);
+        if !self.past_row {
+            if dir != self.held {
+                if dir == b::LEFT {
+                    self.lo = (self.lo - 1).max(PICKER_LEFT_END);
+                    self.hi = (self.hi - 1).max(PICKER_LEFT_END);
+                } else if dir == b::RIGHT {
+                    self.lo = (self.lo + 1).min(right_lo.max(PICKER_START));
+                    self.hi = (self.hi + 1).min(right_hi.max(PICKER_START));
+                }
+                self.held = dir;
+                self.held_since = (dir != 0).then_some(now);
+                self.repeated = false;
+            } else if dir != 0
+                && !self.repeated
+                && self
+                    .held_since
+                    .is_some_and(|t| now.saturating_duration_since(t) >= PICKER_HOLD_REPEAT)
+            {
+                // Held: the PS5 repeats it, any number of steps, to the row's end.
+                self.repeated = true;
+                if dir == b::LEFT {
+                    self.lo = PICKER_LEFT_END;
+                } else {
+                    self.hi = right_hi.max(PICKER_START);
+                }
+            }
+        } else {
+            self.held = dir;
+        }
+        let cross = buttons & b::CROSS != 0;
+        let new_cross = cross && !self.cross_down;
+        self.cross_down = cross;
+        if !cross {
+            self.cross_blocked = false;
+        }
+        if !new_cross {
+            return None;
+        }
+        if self.on_host() {
+            self.cross_blocked = true;
+            self.blocked_at = Some(now);
+            return Some(format!(
+                "pressed ✕ while the cursor may be on the host's profile (places {}..{} from it): held back",
+                self.lo, self.hi
+            ));
+        }
+        self.cross_blocked = false;
+        if self.past_row {
+            return None;
+        }
+        Some(format!(
+            "pressed ✕ off the host's profile (places {}..{} from it, {}): not held back for it",
+            self.lo,
+            self.hi,
+            if self.hi < 0 {
+                "Add User"
+            } else {
+                "another user"
+            }
+        ))
+    }
+
+    /// A new ✕ press reached the PS5 (no rule held it back): on the row it chose a tile off the
+    /// host's profile, so the row is left until ○ or PS bring it back.
+    pub(crate) fn went_through(&mut self) {
+        if !self.past_row && !self.on_host() {
+            self.past_row = true;
+            self.row = (self.lo, self.hi);
+        }
+    }
+}
 
 /// One guest's Quick Play state.
 #[derive(Debug, Default)]
@@ -79,11 +293,15 @@ pub(crate) struct QuickPick {
     /// Their ✕ reached the picker then, on their turn, after their PS did: the pad still in the
     /// host's user [`HOST_PICK_CHECK`] later is a pick of it ([`Party::check_host_picks`]).
     host_check_at: Option<Instant>,
+    /// Where the picker's cursor can be ([`Cursor`]): ✕ is held back while it may be on the
+    /// host's profile.
+    pub(crate) cursor: Cursor,
 }
 
 impl QuickPick {
     /// Their pad was made (or made again) now.
     pub(crate) fn made(&mut self, now: Instant) {
+        self.cursor = Cursor::default();
         self.made_at = Some(now);
         self.seen = None;
         self.made_for = None;
@@ -206,6 +424,8 @@ impl QuickPick {
             ));
         }
         self.ps_pass = true;
+        // A picker brought up: it starts on the host's profile.
+        self.cursor.row_again();
         Some(format!(
             "pressed PS while picking: sent to the PS5 (the picker shows){at}"
         ))
@@ -303,6 +523,68 @@ impl Party {
             .or(self.picks.front_id)
     }
 
+    /// `g`'s own "Who's using this controller?" may be up now: their turn to pick, on a pad of
+    /// their own with nobody on it (the guarded picker follows its cursor, [`Cursor`]).
+    pub(crate) fn picker_up(&self, g: &Guest, now: Instant) -> bool {
+        g.slot_open
+            && !g.qp.quiet()
+            && !g.qp.remaking
+            && g.needs_pick(now)
+            && self.picks.holder(self, now) == Some(g.id)
+    }
+
+    /// How many places right of the host's profile the picker's row surely has (the other users
+    /// signed in) and may have (every other user on the PS5, or [`PICKER_USERS_MAX`] when they
+    /// were not read).
+    pub(crate) fn picker_right(&self) -> (i32, i32) {
+        let host = self.host_id();
+        let (signed, stored) = with_seen(&self.console, |s| {
+            (
+                s.signed_in.iter().map(|u| u.id).collect::<Vec<u32>>(),
+                s.stored.iter().map(|(u, _)| *u).collect::<Vec<u32>>(),
+            )
+        });
+        let lo = signed.iter().filter(|u| Some(**u) != host).count() as i32;
+        let hi = if stored.is_empty() {
+            PICKER_USERS_MAX
+        } else {
+            let mut all: Vec<u32> = signed.iter().chain(stored.iter()).copied().collect();
+            all.sort_unstable();
+            all.dedup();
+            all.iter().filter(|u| Some(**u) != host).count() as i32
+        };
+        (lo, hi.max(lo))
+    }
+
+    /// The guarded picker's part of a picking player's input (`buttons` with the stick as the
+    /// d-pad): where the cursor can be, and whether their ✕ is held back. A line for the log.
+    pub(crate) fn saw_picker(&mut self, id: u64, buttons: u32, now: Instant) -> Option<String> {
+        let up = self
+            .guests
+            .iter()
+            .find(|g| g.id == id && g.active() && !g.viewer())
+            .is_some_and(|g| self.picker_up(g, now));
+        let (lo, hi) = self.picker_right();
+        let console = self.console.clone();
+        let g = self.guest_mut(id)?;
+        if !up {
+            g.qp.cursor.cross_blocked = false;
+            return None;
+        }
+        let player = g.player;
+        let line = g.qp.cursor.saw(buttons, lo, hi, now)?;
+        if g.qp.cursor.cross_blocked {
+            // A player mashing ✕ there: one line a second at most.
+            return g.cross_log.pass(now).map(|skipped| {
+                format!(
+                    "join: Player {player} on {console} {line}{}",
+                    LogGate::more(skipped)
+                )
+            });
+        }
+        Some(format!("join: Player {player} on {console} {line}"))
+    }
+
     /// The users controllers in this room use, but `except`'s: the host's, and each player's
     /// (the one they were given or picked, or read on their pad).
     pub(crate) fn users_in_use(&self, except: u64) -> Vec<u32> {
@@ -343,6 +625,34 @@ impl Party {
             .next()
     }
 
+    /// A free user for guest `except`, seated with no picker (13.1.13: auto-seat first): a Quick
+    /// Play guest an earlier player left ([`Party::free_leftover`]), else a local user (no
+    /// PlayStation account: [`local_users`]) signed in now, never the host's (nor any user when the
+    /// host's is not known), never the one in front, never one a controller in this room uses or a
+    /// taken-back player keeps. `(id, name, how)`.
+    pub(crate) fn free_user(&self, except: u64) -> Option<(u32, String, By)> {
+        if let Some((u, name)) = self.free_leftover(except) {
+            return Some((u, name, By::Leftover));
+        }
+        let host = self.host_id()?;
+        let local = local_users(&self.console)?;
+        let signed = with_seen(&self.console, |s| s.signed_in.clone());
+        let mut used = self.users_in_use(except);
+        used.extend(
+            self.guests
+                .iter()
+                .filter(|g| g.active() && g.id != except)
+                .filter_map(|g| g.qp.had.as_ref().map(|a| a.user)),
+        );
+        signed
+            .iter()
+            .filter(|u| {
+                !u.foreground && u.id != host && !used.contains(&u.id) && local.contains(&u.id)
+            })
+            .map(|u| (u.id, clean_name(Some(&u.name)), By::Auto))
+            .next()
+    }
+
     /// The players still to pick, in turn: the one whose turn it is first, then by when their
     /// pad was made.
     pub(crate) fn pick_queue(&self, now: Instant) -> Vec<u64> {
@@ -380,16 +690,17 @@ impl Party {
             self.picks.turn = holder;
             self.picks.since = holder.map(|_| now);
             if let Some(id) = holder {
-                let free = self.free_leftover(id);
+                let free = self.free_user(id);
                 if let Some(g) = self.guest_mut(id) {
                     g.qp.ps_spent = false;
-                    if let (Some((user, name)), false) = (free, g.qp.remaking) {
-                        // A Quick Play guest an earlier player left free: theirs at once, no picker.
+                    if let (Some((user, name, by)), false) = (free, g.qp.remaking) {
+                        // A free user (a Quick Play guest an earlier player left, or a local
+                        // user): theirs at once, no picker, nothing passed to the PS5.
                         let a = Assigned {
                             user,
                             name: name.clone(),
                             owner: false,
-                            by: By::Leftover,
+                            by,
                         };
                         let seat = a.seat(g.player);
                         g.assigned = Some(a);
@@ -403,8 +714,9 @@ impl Party {
                         }
                         fx.push(Effect::Remake(id, Some(seat)));
                         fx.push(Effect::Log(format!(
-                            "join: Player {} on {console} is given {name}, a Quick Play guest an earlier player left signed in (no picker)",
-                            g.player
+                            "join: Player {} on {console} is given {name} ({user:#010x}), {} (given automatically, no picker)",
+                            g.player,
+                            given_what(by)
                         )));
                     }
                 }
@@ -687,6 +999,20 @@ impl Party {
             .plays_as
             .as_ref()
             .map(|(id, name)| serde_json::json!({"id": id, "name": name}));
+        // The guarded picker (13.1.13): their picker may be up (`picker`; the apps show the
+        // rule at the top and never draw over it), and whether the cursor may be on the host's
+        // profile now / a ✕ was just held back for it.
+        let picker = self.picker_up(g, now);
+        let guard = picker.then(|| {
+            let host = host_user(&self.console)
+                .map(|(_, n)| n)
+                .or_else(|| self.front_user.clone());
+            serde_json::json!({
+                "on_host": g.qp.cursor.on_host(),
+                "blocked": g.qp.cursor.blocked_at.is_some_and(|t| now.saturating_duration_since(t) < PICKER_BLOCK_SHOWN),
+                "host": host,
+            })
+        });
         serde_json::json!({
             "pick": word,
             "queue_pos": (word == "queued").then_some(pos),
@@ -694,6 +1020,9 @@ impl Party {
             "picked_user": picked,
             "plays_user": user,
             "leftover": by == Some(By::Leftover),
+            "auto_given": matches!(by, Some(By::Leftover | By::Auto)) && g.plays_as.is_some(),
+            "picker": picker,
+            "pick_guard": guard,
         })
     }
 
@@ -716,7 +1045,7 @@ impl Party {
             .guests
             .iter()
             .any(|g| g.needs_pick(now) || (g.active() && g.qp.timed_out));
-        let full = wants && signed >= USERS_SIGNED_IN_MAX && self.free_leftover(0).is_none();
+        let full = wants && signed >= USERS_SIGNED_IN_MAX && self.free_user(0).is_none();
         serde_json::json!({"host_fix": fix, "users_full": full})
     }
 }
@@ -731,27 +1060,38 @@ pub(crate) fn merge(v: &mut serde_json::Value, extra: serde_json::Value) {
 /// A free Quick Play guest for guest `id` (Player `player`) about to get a pad: theirs (logged),
 /// as the seat to make the pad in. None: there is none.
 pub(crate) fn give_leftover(key: &str, console: &str, id: u64, player: u8) -> Option<SeatProfile> {
-    let seat = with_party(key, |p| {
-        let (user, name) = p.free_leftover(id)?;
+    let (seat, by) = with_party(key, |p| {
+        let (user, name, by) = p.free_user(id)?;
         let g = p.guest_mut(id)?;
         let a = Assigned {
             user,
             name,
             owner: false,
-            by: By::Leftover,
+            by,
         };
         let seat = a.seat(player);
         g.assigned = Some(a);
-        Some(seat)
+        Some((seat, by))
     })
     .flatten()?;
     crate::log_at!(
         Info,
         "together",
-        "join: Player {player} on {console} is given {}, a Quick Play guest an earlier player left signed in (no picker)",
-        seat.name
+        "join: Player {player} on {console} is given {} ({:#010x}), {} (given automatically, no picker)",
+        seat.name,
+        seat.user,
+        given_what(by)
     );
     Some(seat)
+}
+
+/// What a user given with no picker was, for the log.
+pub(crate) fn given_what(by: By) -> &'static str {
+    match by {
+        By::Leftover => "a Quick Play guest an earlier player left signed in",
+        By::Auto => "a free local user signed in on the PS5",
+        By::Host | By::Picked => "a user",
+    }
 }
 
 /// Guest `id` plays as a user the host gave them (only that waits when it can't be seated).
@@ -1086,6 +1426,29 @@ pub async fn take_back_all_route(
     }
     let n = take_back_all(&b.addr);
     Json(serde_json::json!({"ok": true, "n": n})).into_response()
+}
+
+/// `POST /api/join/restart {addr}` → `{ok, session}`: the host's "Restart with the same settings"
+/// after the stream ended while the room was open (`stream_end` in GET /api/join). Starts the
+/// stream again as the last session there was (size, rate, codec, the same PS5 user); the room
+/// waits for it, or opens again with the same code. The engine never does this by itself. 409
+/// `too_many` (6 in 10 min), `running` (a stream runs), `no_start` (none started here), `no_keys`.
+pub async fn restart_route(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<AddrBody>,
+) -> Response {
+    if let Some(r) = guard(&peer, &headers) {
+        return r;
+    }
+    let addr = b.addr.clone();
+    let r = tokio::task::spawn_blocking(move || restart_host(&addr, Instant::now()))
+        .await
+        .unwrap_or(Err("failed"));
+    match r {
+        Ok(s) => Json(serde_json::json!({"ok": true, "session": s})).into_response(),
+        Err(why) => bad(StatusCode::CONFLICT, why),
+    }
 }
 
 // ── The engine picks for them (opt-in) ──────────────────────────────────────────────────────────

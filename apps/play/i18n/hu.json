@@ -55,7 +55,7 @@
   "st_connecting": "Kapcsolódás: %s…",
   "st_asking": "Várakozás, hogy a barátod beengedjen…",
   "st_asking_sub": "A kérésedet a PS5Uploadban és a tévén látja.",
-  "st_waiting": "A barátod újraindítja a játékát…",
+  "st_waiting": "A házigazda közvetítése leállt. Várakozás a házigazdára…",
   "st_reconnecting": "Megszakadt a kapcsolat. Visszacsatlakozás…",
   "way_lan": "Otthoni hálózat",
   "way_tailscale": "Tailscale",
@@ -248,8 +248,8 @@
   "home_again_sub": "A barátod kérést kap, hogy engedjen be",
   "home_invite": "%s meghív játszani",
   "home_invite_sub": "Csatlakozz most. A barátod beenged.",
-  "phone_title": "Meghívó a telefonodon?",
-  "phone_text": "Olvasd be a telefonoddal, majd koppints a „Játék a saját PS5-ömön / PS4-emen” gombra.",
+  "phone_title": "Meghívót kaptál a telefonodra?",
+  "phone_text": "Olvasd be, hogy elküldd erre a konzolra, vagy írj be ott egy szobakódot.",
   "phone_wait": "Telefonos kód kérése…",
   "phone_offline": "A telefonos kódhoz internet kell, és ez a PS5 most nem éri el.",
   "phone_again": "A telefonos kód ki van kapcsolva. Nyomd meg a △ gombot, hogy újra látszódjon.",
@@ -726,5 +726,10 @@
   "cs_quick_play": "Amikor a PS5 megkérdezi: „Ki használja ezt a kontrollert?”, válaszd a Gyors játékot.",
   "mic_on_note": "Mikrofon be: a hangod megy, amikor beszélsz",
   "mic_on_ptt": "Mikrofon be: tartsd a TOUCHPAD + R1 gombot a beszédhez",
-  "hs_players_sub": "A játékosoknak helyi többjátékos módú játék kell; mások nézhetik."
+  "hs_players_sub": "A játékosoknak helyi többjátékos módú játék kell; mások nézhetik.",
+  "pg_never": "Soha ne válaszd %s profilját: mindenkinek véget ér a játék. Válaszd a Felhasználó hozzáadása › Gyors játék lehetőséget.",
+  "pg_never_plain": "Soha ne válaszd a házigazda profilját: mindenkinek véget ér a játék. Válaszd a Felhasználó hozzáadása › Gyors játék lehetőséget.",
+  "pg_blocked": "Ez %s profilja: ha kiválasztod, mindenkinek véget ér a játék. Lépj a Felhasználó hozzáadása › Gyors játék lehetőségre vagy egy másik felhasználóra, majd nyomd meg a ✕ gombot.",
+  "pg_blocked_plain": "Ez a házigazda profilja: ha kiválasztod, mindenkinek véget ér a játék. Lépj a Felhasználó hozzáadása › Gyors játék lehetőségre vagy egy másik felhasználóra, majd nyomd meg a ✕ gombot.",
+  "cs_never_host": "Soha ne válaszd a házigazda profilját a PS5-ön: mindenkinek véget ér a játék."
 }

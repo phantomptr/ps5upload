@@ -271,6 +271,15 @@ bool parse_guest(const char *text, std::size_t len, GuestEvent &ev) noexcept
                        : d.boolean(hp)                   ? 1
                                                          : 0;
         copy_shown(ev.free_guest, sizeof ev.free_guest, d, d.get(v, "free_guest"));
+        ev.picker = d.boolean(d.get(v, "picker"));
+        ev.auto_given = d.boolean(d.get(v, "auto_given"));
+        const int pg = d.get(v, "pick_guard");
+        if (pg >= 0 && d.type(pg) == json::Type::object)
+        {
+            ev.guard_on_host = d.boolean(d.get(pg, "on_host"));
+            ev.guard_blocked = d.boolean(d.get(pg, "blocked"));
+            copy_shown(ev.guard_host, sizeof ev.guard_host, d, d.get(pg, "host"));
+        }
         copy(ev.role_word, sizeof ev.role_word, d, d.get(v, "role"));
         read_viewer(d, d.get(v, "viewer"), ev);
         return true;

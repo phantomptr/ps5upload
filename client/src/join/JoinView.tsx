@@ -130,6 +130,21 @@ export function pickWarning(
       );
 }
 
+/** The banner at the top while this player's PS5 picker may be up (an engine that says `picker`):
+ *  never the host's profile, Add User › Play quickly instead; firmer once a ✕ on the host's
+ *  profile was held back. Null when nothing is being picked. */
+export function pickerBanner(tr: Tr, s: Pick<JoinStatus, "picker" | "pickGuard" | "host"> | null, fallback: string | null): string | null {
+  if (!s?.picker) return null;
+  const host = s.pickGuard?.host ?? s.host ?? fallback ?? tr("join_the_host", undefined, "the host");
+  return s.pickGuard?.blocked
+    ? tr(
+        "join_picker_blocked",
+        { host },
+        `That's ${host}'s profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.`,
+      )
+    : tr("join_picker_never_host", { host }, `Never pick ${host}'s profile: it ends the game for everyone. Choose Add User › Play quickly.`);
+}
+
 /** Which way the connection goes, beside the delay: the home network, Tailscale, the internet. */
 export function pathLabel(tr: Tr, path: NetPath): string {
   switch (path) {
@@ -638,10 +653,13 @@ export function JoinView({
   // Only for a while (#916): when the console never tells us the pick happened (a pick made
   // some other way than PS then ✕), the hint would otherwise sit over the game for good.
   const pickHint = usePickHint(picking);
+  // An engine that says `picker` (13.1.13): one banner at the top while the picker may be up, in
+  // place of the older hints (which held the buttons up and sat in the middle on touch).
+  const pickerSaid = status?.picker != null;
   // A viewer's touch screen has no controller on it: a tap shows the buttons, a quiet moment
   // hides them, as with a mouse.
   const touchPlay = touch && !viewer;
-  const chrome = useAutoHide(autoHide, reconnecting || (pickHint && !touch) || barHover || barFocus, touchPlay);
+  const chrome = useAutoHide(autoHide, reconnecting || (pickHint && !touch && !pickerSaid) || barHover || barFocus, touchPlay);
   const { poke } = chrome;
   const hold = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const endHold = () => {
@@ -1023,7 +1041,10 @@ export function JoinView({
   // The PS5 keeps refusing their controller (#1079): never "ready", and nothing to pick.
   const padRefused = !viewer && !!status?.padRefused;
   const waiting = waitProfileText(tr, status, !!viewer);
-  const warn = !viewer && !onSeat && !playsAs && !padRefused ? pickWarning(tr, status, host) : null;
+  const warn = !viewer && !onSeat && !playsAs && !padRefused && !pickerSaid ? pickWarning(tr, status, host) : null;
+  // The picker may be up on the TV now: the banner at the top says what never to pick, and
+  // nothing else draws over the middle of the picture (where the PS5's row of users is).
+  const banner = !viewer && !onSeat && !playsAs && !padRefused && !reconnecting ? pickerBanner(tr, status, snap.host) : null;
   // The page's own PS button: players only (a viewer sends nothing), and not once the host took PS
   // from them (they keep it while they pick a user on the TV, which needs it).
   const canPs = !viewer && !reconnecting && !(status?.blockSystem && status.state === "playing");
@@ -1098,7 +1119,7 @@ export function JoinView({
           {tr("join_seat_tv_asks", { host }, `${host} chose a profile for you, but it couldn't be used. The TV will ask who you are.`)}
         </span>
       )}
-      {picking && !viewer && !onSeat && !padRefused && (
+      {picking && !viewer && !onSeat && !padRefused && !pickerSaid && (
         <span className="rounded-2xl bg-white/90 px-2.5 py-1 font-medium text-black" data-testid="join-picking" data-pick={status?.pick ?? ""}>
           {pickText(tr, status, showTouch)}
         </span>
@@ -1312,7 +1333,7 @@ export function JoinView({
           </span>
         )}
 
-        {showTouch ? (
+        {showTouch && !banner ? (
           // Over the on-screen controller: a card in the middle of the picture, which the
           // controller keeps clear (its top row is the shoulders and the touchpad).
           <div
@@ -1457,7 +1478,19 @@ export function JoinView({
           </p>
         )}
 
-        {pickHint && !onSeat && touch && !chrome.shown && !reconnecting && (
+        {banner && (
+          <p
+            role="status"
+            className={`pointer-events-none absolute left-1/2 z-40 w-max max-w-[min(36rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl bg-amber-300 px-3 py-1.5 text-center text-xs font-medium text-black ${
+              chrome.shown && !below ? "top-14" : "top-[max(0.5rem,env(safe-area-inset-top))]"
+            }`}
+            data-testid="join-picker-banner"
+            data-blocked={status?.pickGuard?.blocked ? "1" : undefined}
+          >
+            {banner}
+          </p>
+        )}
+        {pickHint && !pickerSaid && !onSeat && touch && !chrome.shown && !reconnecting && (
           <p
             className="pointer-events-none absolute left-1/2 top-2 z-20 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-2xl bg-white/90 px-2.5 py-1 text-center text-xs font-medium text-black"
             data-testid="join-picking-note"
@@ -1474,7 +1507,7 @@ export function JoinView({
           </p>
         )}
 
-        {showGuide && !playsAs && !waiting && (
+        {showGuide && !playsAs && !waiting && !banner && (
           <div
             className={`absolute left-1/2 z-30 -translate-x-1/2 rounded-2xl border border-white/10 bg-neutral-900/90 shadow-2xl backdrop-blur-md ${
               showTouch
@@ -1552,11 +1585,10 @@ export function JoinView({
             {stage.hostStopped ? (
               <>
                 <p className="max-w-sm text-base font-medium" data-testid="join-host-away">
-                  {tr(
-                    "join_host_away",
-                    { time: clock(leftS) },
-                    `The host stopped playing — waiting for them to start again (${clock(leftS)})`,
-                  )}
+                  {tr("join_host_stream_stopped", undefined, "The host's stream stopped. Waiting for the host…")}
+                </p>
+                <p className="text-sm text-white/70" data-testid="join-host-away-left">
+                  {tr("join_reconnecting_left", { time: clock(leftS) }, `Your place is kept for ${clock(leftS)}.`)}
                 </p>
                 {status?.tookHost && (
                   <p className="max-w-sm text-sm text-amber-300" data-testid="join-took-host">

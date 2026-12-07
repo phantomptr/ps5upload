@@ -30406,6 +30406,71 @@
         }
       }
     },
+    "/api/join/restart": {
+      "post": {
+        "description": "`POST /api/join/restart {addr}` → `{ok, session}`: the host's \"Restart with the same settings\"\nafter the stream ended while the room was open (`stream_end` in GET /api/join). Starts the\nstream again as the last session there was (size, rate, codec, the same PS5 user); the room\nwaits for it, or opens again with the same code. The engine never does this by itself. 409\n`too_many` (6 in 10 min), `running` (a stream runs), `no_start` (none started here), `no_keys`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.join.quickplay.AddrBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "session": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{ok, session}`: the host's \"Restart with the same settings\" after the stream ended while the room was open (`stream_end` in GET /api/join)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/join/retry_pick": {
       "post": {
         "description": "`POST /api/join/retry_pick {addr, player | id}` → `{ok, player}`: a player who did not pick\nwithin their turn gets another (end of the line). 409 `not_waiting` when their turn did not\nrun out, `not_player`; 404 `no_guest`.",

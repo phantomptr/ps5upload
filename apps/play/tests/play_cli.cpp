@@ -718,8 +718,8 @@ int room(int argc, char **argv)
             if (inv.n_routes)
                 std::printf(" route=%s:%u path=%s", inv.routes[0].dial_addr, inv.routes[0].dial_port,
                             inv.routes[0].path);
-            std::printf(" from_tv=%d internet=%d viewer=%d watch_ok=%d\n", inv.nonce[0] != 0, inv.internet, inv.viewer,
-                        inv.watch_ok);
+            std::printf(" from_tv=%d internet=%d viewer=%d watch_ok=%d code=%s pw=%d\n", inv.nonce[0] != 0, inv.internet,
+                        inv.viewer, inv.watch_ok, inv.code[0] ? inv.code : "-", inv.password[0] != 0);
             std::fflush(stdout);
             ++invites;
         }

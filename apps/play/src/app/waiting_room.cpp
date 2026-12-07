@@ -306,19 +306,30 @@ void WaitingRoom::session() noexcept
             const bool from_tv = inv.nonce[0] && nonce_[0] && !std::strcmp(inv.nonce, nonce_);
             if (!from_tv)
                 inv.nonce[0] = 0; // a push: the screen asks first
-            // The routes before answering: the phone hears at once whether this PS5 can play it.
-            // An internet invite nothing direct reaches, or a Play Room (a knock on its lobby), is
-            // played over the internet by this app itself, with this home's PS5Upload (the bridge,
-            // docs/ROUTES.md §6) as the fallback when there is one on this network.
-            const bool reach = pick_route(inv);
-            // ... over its own WebRTC way, or this home's PS5Upload
-            const bool internet = !reach && (inv.room[0] || inv.lobby[0]);
-            answer(link, gid, reach || internet, reach || internet ? nullptr : "route");
-            log("room: an invite (%s, %s)", from_tv ? "the phone in front of this TV" : "sent by a host",
-                reach                       ? "reachable"
-                : internet && bridge_.load() ? "over the internet, this home's PS5Upload as the fallback"
-                : internet                   ? "over the internet, from this PS5"
-                                             : "not reachable from here");
+            if (inv.code[0])
+            {
+                // A room code typed on the phone: the hub finds its room, as the app's own code
+                // keyboard does (App::join_handed_code), so there is no route to probe here.
+                answer(link, gid, true, nullptr);
+                log("room: a room code (%s, %s)", from_tv ? "the phone in front of this TV" : "sent by someone else",
+                    inv.password[0] ? "with a password" : "no password");
+            }
+            else
+            {
+                // The routes before answering: the phone hears at once whether this PS5 can play it.
+                // An internet invite nothing direct reaches, or a Play Room (a knock on its lobby), is
+                // played over the internet by this app itself, with this home's PS5Upload (the bridge,
+                // docs/ROUTES.md §6) as the fallback when there is one on this network.
+                const bool reach = pick_route(inv);
+                // ... over its own WebRTC way, or this home's PS5Upload
+                const bool internet = !reach && (inv.room[0] || inv.lobby[0]);
+                answer(link, gid, reach || internet, reach || internet ? nullptr : "route");
+                log("room: an invite (%s, %s)", from_tv ? "the phone in front of this TV" : "sent by a host",
+                    reach                       ? "reachable"
+                    : internet && bridge_.load() ? "over the internet, this home's PS5Upload as the fallback"
+                    : internet                   ? "over the internet, from this PS5"
+                                                 : "not reachable from here");
+            }
             pthread_mutex_lock(&lock_);
             if (queued_ == 2)
             {

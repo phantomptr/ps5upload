@@ -356,7 +356,7 @@ void App::draw_chat_panel(Canvas &c, bool layer) noexcept
 int App::draw_controls(Canvas &c, int x, int y, int w) noexcept
 {
     using G = Canvas::Glyph;
-    constexpr int kSize = 52, kRow = 78;
+    constexpr int kSize = 52, kRow = 72;
     const int th = ui::font_height(Font::body);
     struct Item
     {
@@ -409,7 +409,9 @@ int App::draw_controls(Canvas &c, int x, int y, int w) noexcept
         yy += kRow;
     }
     yy += 10;
-    yy += c.text_wrap(Font::body, x, yy, w, tr(S::cs_quick_play), col::accent, 2) + 10;
+    yy += c.text_wrap(Font::body, x, yy, w, tr(S::cs_quick_play), col::accent, 2) + 6;
+    // the host's profile on that picker ends the game for everyone (13.1.13)
+    yy += c.text_wrap(Font::small, x, yy, w, tr(S::cs_never_host), col::warn, 2) + 10;
     return yy - y;
 }
 } // namespace play

@@ -95,6 +95,10 @@ import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel, RoomClosedCard } from "./PlayTogether";
 import { PlayTogetherStart, togetherStartKind } from "./PlayTogetherStart";
 import { clearPendingRoom, friendsIn, seatAsks, useJoinHost } from "./playTogetherState";
+import { closeEndedRoom, restartRoom, StreamEndedCard } from "./StreamEndedCard";
+
+/** Errors that only say the stream ended: the restart card says it better while a room was open. */
+const STREAM_END_ERRORS: ReadonlySet<string> = new Set(["no_session", "console_ended", "lost"]);
 import { okToStartPlay } from "./JoinAFriend";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { log } from "../../state/logs";
@@ -622,6 +626,19 @@ export function StreamPanel({
   // Play Together on the console streaming (whichever it is): its friends, asks and invite.
   const [joinHost, setJoinHost] = useJoinHost(streaming, target?.host ?? null);
   const friendsPlaying = friendsIn(joinHost).length;
+  // The host's stream ended with a room open (engine `stream_end`, 13.1.13): read while nothing
+  // streams, for the console it streamed (or the one picked here after a reload). Never started
+  // again by itself: the card asks.
+  const endAddr = !streaming ? (target?.host ?? profile?.host ?? null) : null;
+  const [endState, setEndState] = useJoinHost(!!endAddr && !startHeld, endAddr);
+  const streamEnd = !running && !startHeld && endAddr && endAddr === profile?.host ? (endState.streamEnd ?? null) : null;
+  const endAlive = useRef(true);
+  useEffect(() => {
+    endAlive.current = true;
+    return () => {
+      endAlive.current = false;
+    };
+  }, []);
   /** Stopping Play ends Play Together: ask first while friends are in. */
   const okToStop = useCallback(async () => {
     const n = friendsIn(joinHost).length;
@@ -2166,7 +2183,32 @@ export function StreamPanel({
         </Callout>
       )}
 
-      {errorHere && (
+      {streamEnd && endAddr && (
+        <StreamEndedCard
+          end={streamEnd}
+          onRestart={async () => {
+            // Same console, user and video format as the last start; then the room again (the
+            // engine kept its settings and code) and its panel, so players reconnect.
+            const quality = useRemotePlayStore.getState().lastQuality;
+            const r = await restartRoom(endAddr, {
+              attach: () => start(true, endAddr),
+              start: () => start(false, endAddr, quality),
+              alive: () => endAlive.current && !!useRemotePlayStore.getState().stream,
+            });
+            if (r.state) {
+              setJoinHost(r.state);
+              setRoomClosed(false);
+              setTogetherOpen(true);
+            }
+            return r.error;
+          }}
+          onCloseRoom={async () => {
+            const s = await closeEndedRoom(endAddr);
+            setEndState(s ?? { ...endState, open: false, streamEnd: null });
+          }}
+        />
+      )}
+      {errorHere && !(streamEnd && STREAM_END_ERRORS.has(errorHere.code)) && (
         <Callout
           tone="error"
           title={

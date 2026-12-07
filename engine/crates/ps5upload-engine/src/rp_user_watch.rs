@@ -47,6 +47,9 @@ pub struct Snap {
     /// Each console user with an account id, by its tag ([`account_tag`]): None from a helper
     /// that does not tag them (or a console where no user has an account id).
     pub tagged: Option<Vec<(i64, String)>>,
+    /// The console users with no PlayStation account (local users, [`local_users_of`]): None from
+    /// a helper that does not list the registry's users.
+    pub local: Option<Vec<i64>>,
 }
 
 impl Snap {
@@ -55,8 +58,31 @@ impl Snap {
             users: Users::from_readiness(r),
             front_account: front_account(r),
             tagged: tagged_users(r),
+            local: local_users_of(r),
         }
     }
+}
+
+/// The users with no PlayStation account in the registry: every row of theirs says no account
+/// id, no "np" account type and no online id. Slot 1 alone never counts (the offline sign-in
+/// writes onto slot 1 whatever slot the user is in), so a user seen only there is not taken
+/// for local. Play Together seats a player in one of these with no picker (join_quickplay.rs).
+fn local_users_of(r: &ps5upload_core::remoteplay::RemotePlayReadiness) -> Option<Vec<i64>> {
+    let slots = r.slots.as_ref()?;
+    let mut out: Vec<i64> = Vec::new();
+    for s in slots.iter().filter(|s| s.uid > 0 && s.slot != 1) {
+        let rows = slots.iter().filter(|o| o.uid == s.uid);
+        let mut none = true;
+        for o in rows {
+            if o.acct != 0 || o.np != 0 || o.oid != 0 || o.ah.is_some() {
+                none = false;
+            }
+        }
+        if none && !out.contains(&s.uid) {
+            out.push(s.uid);
+        }
+    }
+    Some(out)
 }
 
 /// The helper's tag of an account id (remoteplay.c rp_account_tag): FNV-1a (32-bit) over its 8
@@ -403,6 +429,17 @@ pub fn end_verdict(host: &str) -> Option<SameUser> {
 }
 
 /// The session for `host` ended: its watcher logs who is in front now and stops.
+/// The local users (no PlayStation account) on `host`'s PS5 as the running session's watch last
+/// read them, or None (no session watched, or the helper does not say).
+pub fn local_users(host: &str) -> Option<Vec<u32>> {
+    let w = watch_of(host)?;
+    let s = w.seen.lock().ok()?;
+    let snap = s.last_poll.as_ref().or(s.start.as_ref())?;
+    snap.local
+        .as_ref()
+        .map(|v| v.iter().map(|u| *u as u32).collect())
+}
+
 pub fn end(host: &str) {
     if let Ok(mut m) = running().lock() {
         if let Some(w) = m.remove(host) {
@@ -479,6 +516,7 @@ mod tests {
             },
             front_account: acct.map(str::to_string),
             tagged: None,
+            local: None,
         }
     }
 
@@ -649,5 +687,27 @@ mod tests {
         assert_eq!(a.len(), 8);
         assert_eq!(a, pairing_tag(&[1, 2, 3, 4]));
         assert_ne!(a, pairing_tag(&[1, 2, 3, 5]));
+    }
+
+    #[test]
+    fn local_users_are_the_ones_with_no_account_anywhere() {
+        let r: ps5upload_core::remoteplay::RemotePlayReadiness =
+            serde_json::from_value(serde_json::json!({
+                "slots": [
+                    {"slot": 1, "uid": 0x10, "acct": 1, "np": 1, "oid": 1, "ah": "2804678d"},
+                    {"slot": 2, "uid": 0x20, "acct": 0, "np": 0, "oid": 0},
+                    {"slot": 3, "uid": 0x30, "acct": 1, "np": 1, "oid": 1, "ah": "c11540b5"},
+                    {"slot": 4, "uid": 0x40, "acct": 0, "np": 0, "oid": 0},
+                    // The offline sign-in's copy on slot 1 of a user with an account: not local.
+                    {"slot": 1, "uid": 0x40, "acct": 1, "np": 0, "oid": 0},
+                    // Only on slot 1: never taken for local.
+                    {"slot": 1, "uid": 0x50, "acct": 0, "np": 0, "oid": 0}
+                ]
+            }))
+            .unwrap();
+        assert_eq!(local_users_of(&r), Some(vec![0x20]));
+        let old: ps5upload_core::remoteplay::RemotePlayReadiness =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(local_users_of(&old), None);
     }
 }

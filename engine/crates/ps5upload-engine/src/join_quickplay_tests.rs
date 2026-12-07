@@ -376,7 +376,7 @@ fn a_free_guest_goes_to_the_next_player_and_a_full_ps5_is_told() {
     );
     let fx = p.tick_turns(t);
     assert_eq!(remakes(&fx), vec![(a, Some(0x5000))], "{}", logs(&fx));
-    assert!(logs(&fx).contains("left signed in (no picker)"));
+    assert!(logs(&fx).contains("left signed in"));
     {
         let g = p.guest_mut(a).unwrap();
         g.slot_open = true;
@@ -429,7 +429,7 @@ fn ps_goes_through_once_per_picker() {
     // A pick (a move, then ✕, the PS5 taking their input): blocked as before.
     p.guest_mut(a).unwrap().trace.counts(1, 0);
     p.saw_input(a, 0, t);
-    p.saw_input(a, vpad::button::RIGHT, t);
+    p.saw_input(a, vpad::button::LEFT, t);
     p.saw_input(a, 0, t);
     assert!(p
         .saw_input(a, vpad::button::CROSS, t)
@@ -494,7 +494,7 @@ fn cross_on_host_pad(p: &mut Party, id: u64, slot: u8, ps: bool, t: Instant) {
         p.saw_input(id, vpad::button::PS, t);
         p.saw_input(id, 0, t);
     }
-    p.saw_input(id, vpad::button::RIGHT, t);
+    p.saw_input(id, vpad::button::LEFT, t);
     p.saw_input(id, 0, t);
     p.saw_input(id, vpad::button::CROSS, t);
     p.saw_input(id, 0, t);
@@ -580,4 +580,201 @@ fn a_cross_outside_the_turn_or_before_ps_is_not_a_host_pick() {
     assert!(closes(&fx).is_empty(), "{}", logs(&fx));
     assert!(!logs(&fx).contains("taken as the host's profile"));
     set_host_user(console, None);
+}
+
+// ── 13.1.13: auto-seat first, the guarded picker ────────────────────────────────────────────────
+
+const LOCAL: u32 = 0x2000;
+const ACCOUNT: u32 = 0x3000;
+
+/// A room whose PS5 has the host, a local user and another PlayStation-account user signed in.
+fn room_with_users(console: &str, local: Option<Vec<u32>>) -> Party {
+    let p = room(console);
+    with_seen(console, |s| {
+        s.signed_in = vec![
+            user(HOST, "Host", true),
+            user(LOCAL, "User1", false),
+            user(ACCOUNT, "Friend", false),
+        ]
+    });
+    set_test_local_users(console, local);
+    p
+}
+
+/// When a player's turn comes and a free local user is signed in, it is theirs at once: no
+/// picker, nothing passed to the PS5; never the host's user, never an account user.
+#[test]
+fn auto_seat_gives_a_free_local_user_and_never_the_hosts_or_an_account() {
+    let console = "10.88.1.1";
+    // Even a helper wrongly calling the host's user local does not give it.
+    let mut p = room_with_users(console, Some(vec![HOST, LOCAL]));
+    let t = Instant::now();
+    let a = player(&mut p, "Alex", 2, t);
+    let fx = p.tick_turns(t);
+    assert_eq!(closes(&fx), vec![2], "{}", logs(&fx));
+    assert_eq!(remakes(&fx), vec![(a, Some(LOCAL))]);
+    assert!(logs(&fx).contains("given automatically"), "{}", logs(&fx));
+    let g = p.guest_mut(a).unwrap();
+    assert_eq!(g.assigned.as_ref().unwrap().by, By::Auto);
+    // Its pad made again, seated in that user: "given automatically" for the host's card.
+    let seat = g.assigned.as_ref().unwrap().seat(2);
+    g.slot_open = true;
+    g.qp.remaking = false;
+    g.pad_made(&link::OpenResult::Seated(LOCAL), Some(Some(seat)));
+    let g = p.guests.iter().find(|g| g.id == a).unwrap();
+    let v = p.pick_json(g, t);
+    assert_eq!(v["auto_given"], true);
+    assert_eq!(v["picker"], false);
+    assert_eq!(v["plays_user"]["name"], "User1");
+    // The next player: the local user is taken and the rest are the host's or an account's, so
+    // they get the picker.
+    let b = player(&mut p, "Bea", 3, t + Duration::from_millis(1));
+    let fx = p.tick_turns(t + Duration::from_millis(2));
+    assert!(remakes(&fx).is_empty(), "{}", logs(&fx));
+    assert_eq!(p.picks.holder(&p, t), Some(b));
+    let g = p.guests.iter().find(|g| g.id == b).unwrap();
+    assert_eq!(p.pick_json(g, t)["picker"], true);
+    set_test_local_users(console, None);
+    set_host_user(console, None);
+}
+
+/// Nothing is given when the engine can't tell local users (an older helper) or who the host is.
+#[test]
+fn auto_seat_needs_to_know_the_local_users_and_the_host() {
+    let console = "10.88.1.2";
+    let mut p = room_with_users(console, None);
+    let t = Instant::now();
+    let _a = player(&mut p, "Alex", 2, t);
+    let fx = p.tick_turns(t);
+    assert!(remakes(&fx).is_empty(), "{}", logs(&fx));
+    set_test_local_users(console, Some(vec![LOCAL]));
+    set_host_user(console, None);
+    p.picks.front_id = None;
+    assert!(p.free_user(0).is_none(), "host unknown: nobody is given");
+    set_host_user(console, Some((HOST, "Host".into())));
+    assert_eq!(
+        p.free_user(0).map(|(u, _, by)| (u, by)),
+        Some((LOCAL, By::Auto))
+    );
+    set_test_local_users(console, None);
+    set_host_user(console, None);
+}
+
+fn cross_held_back(p: &Party, id: u64) -> bool {
+    p.strip_mask(id).unwrap().1 & vpad::button::CROSS != 0
+}
+
+fn tap(p: &mut Party, id: u64, b: u32, t: Instant) {
+    p.saw_input(id, b, t);
+    p.saw_input(id, 0, t);
+}
+
+/// The cursor starts on the host's profile: ✕ there never reaches the PS5 (and the player is
+/// told); a step right off it lets ✕ through; back on the host's profile it is held again.
+#[test]
+fn the_guarded_picker_holds_cross_on_the_hosts_profile() {
+    let console = "10.88.1.3";
+    let mut p = room_with_users(console, None);
+    let t = Instant::now();
+    let a = player(&mut p, "Alex", 2, t);
+    p.tick_turns(t);
+    p.guest_mut(a).unwrap().trace.counts(1, 0);
+    // ✕ straight away: held back, as a whole press.
+    p.saw_input(a, vpad::button::CROSS, t);
+    assert!(cross_held_back(&p, a));
+    let g = p.guests.iter().find(|g| g.id == a).unwrap();
+    assert!(!g.playing, "nothing was picked");
+    let v = p.pick_json(g, t);
+    assert_eq!(v["picker"], true);
+    assert_eq!(v["pick_guard"]["on_host"], true);
+    assert_eq!(v["pick_guard"]["blocked"], true);
+    assert_eq!(v["pick_guard"]["host"], "Host");
+    p.saw_input(a, 0, t);
+    // Left then right: back on the host's profile, still held.
+    tap(&mut p, a, vpad::button::LEFT, t);
+    tap(&mut p, a, vpad::button::RIGHT, t);
+    p.saw_input(a, vpad::button::CROSS, t);
+    assert!(cross_held_back(&p, a));
+    p.saw_input(a, 0, t);
+    // Right: two other users are signed in, so it surely moved off the host's profile.
+    tap(&mut p, a, vpad::button::RIGHT, t);
+    let g = p.guests.iter().find(|g| g.id == a).unwrap();
+    assert_eq!(p.pick_json(g, t)["pick_guard"]["on_host"], false);
+    p.saw_input(a, vpad::button::CROSS, t);
+    assert!(!cross_held_back(&p, a), "off the host's profile: ✕ goes");
+    p.saw_input(a, 0, t);
+    set_host_user(console, None);
+}
+
+/// ✕ on Add User goes; ○ back to the row puts the host's profile in reach again (held until a
+/// move left), and with no other user a step right may not move at all.
+#[test]
+fn the_guarded_picker_is_careful_after_circle_and_at_the_rows_end() {
+    let console = "10.88.1.4";
+    let mut p = room(console); // only the host signed in: nothing right of them for sure
+    let t = Instant::now();
+    let a = player(&mut p, "Alex", 2, t);
+    p.tick_turns(t);
+    p.guest_mut(a).unwrap().trace.counts(1, 0);
+    tap(&mut p, a, vpad::button::RIGHT, t);
+    p.saw_input(a, vpad::button::CROSS, t);
+    assert!(cross_held_back(&p, a), "right may not have moved");
+    p.saw_input(a, 0, t);
+    tap(&mut p, a, vpad::button::LEFT, t);
+    tap(&mut p, a, vpad::button::LEFT, t); // the row's end: still Add User
+    p.saw_input(a, vpad::button::CROSS, t);
+    assert!(!cross_held_back(&p, a), "Add User");
+    p.saw_input(a, 0, t);
+    // In Add User's menu ✕ is free; ○ back to the row: held again until a move left.
+    tap(&mut p, a, vpad::button::CIRCLE, t);
+    p.saw_input(a, vpad::button::CROSS, t);
+    assert!(cross_held_back(&p, a));
+    p.saw_input(a, 0, t);
+    tap(&mut p, a, vpad::button::LEFT, t);
+    p.saw_input(a, vpad::button::CROSS, t);
+    assert!(!cross_held_back(&p, a));
+    p.saw_input(a, 0, t);
+    set_host_user(console, None);
+}
+
+/// A held direction is repeated by the PS5: the cursor may be anywhere that way.
+#[test]
+fn a_held_direction_may_go_any_number_of_steps() {
+    let mut c = Cursor::default();
+    let t = Instant::now();
+    c.saw(vpad::button::RIGHT, 2, 3, t);
+    c.saw(vpad::button::RIGHT, 2, 3, t + PICKER_HOLD_REPEAT);
+    c.saw(0, 2, 3, t + PICKER_HOLD_REPEAT);
+    assert_eq!((c.lo, c.hi), (1, 3));
+    c.saw(vpad::button::LEFT, 2, 3, t + PICKER_HOLD_REPEAT * 2);
+    c.saw(0, 2, 3, t + PICKER_HOLD_REPEAT * 2);
+    assert_eq!((c.lo, c.hi), (0, 2));
+    assert!(c.on_host());
+}
+
+/// The stick moves the cursor one step per push (until it comes back near the middle), and the
+/// PS5 gets that step as the d-pad, the stick centred.
+#[test]
+fn the_stick_is_one_step_per_push() {
+    let mut c = Cursor::default();
+    let st = |lx: u8| PadState {
+        lx,
+        ..PadState::NEUTRAL
+    };
+    let mut s = st(180); // not far enough yet
+    c.stick_to_dpad(&mut s);
+    assert_eq!(s.buttons, 0);
+    assert_eq!(s.lx, vpad::STICK_CENTER);
+    let mut s = st(255);
+    c.stick_to_dpad(&mut s);
+    assert_eq!(s.buttons, vpad::button::RIGHT);
+    let mut s = st(180); // easing back: still the same push
+    c.stick_to_dpad(&mut s);
+    assert_eq!(s.buttons, vpad::button::RIGHT);
+    let mut s = st(140); // near the middle: let go
+    c.stick_to_dpad(&mut s);
+    assert_eq!(s.buttons, 0);
+    let mut s = st(0);
+    c.stick_to_dpad(&mut s);
+    assert_eq!(s.buttons, vpad::button::LEFT);
 }

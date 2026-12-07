@@ -55,7 +55,7 @@
   "st_connecting": "Đang kết nối tới %s…",
   "st_asking": "Đang chờ bạn bè cho bạn vào…",
   "st_asking_sub": "Họ thấy yêu cầu của bạn trong PS5Upload và trên TV.",
-  "st_waiting": "Bạn bè đang khởi động lại trò chơi…",
+  "st_waiting": "Luồng phát của chủ phòng đã dừng. Đang chờ chủ phòng…",
   "st_reconnecting": "Mất kết nối. Đang vào lại…",
   "way_lan": "Mạng gia đình",
   "way_tailscale": "Tailscale",
@@ -248,8 +248,8 @@
   "home_again_sub": "Bạn của bạn sẽ được hỏi để cho bạn vào",
   "home_invite": "%s mời bạn chơi",
   "home_invite_sub": "Tham gia ngay. Bạn của bạn sẽ cho bạn vào.",
-  "phone_title": "Lời mời ở trên điện thoại?",
-  "phone_text": "Quét mã này bằng điện thoại, rồi chạm \"Chơi trên PS5 / PS4 của tôi\".",
+  "phone_title": "Bạn nhận được lời mời trên điện thoại?",
+  "phone_text": "Quét mã này để gửi lời mời đến máy này, hoặc nhập mã phòng ở đó.",
   "phone_wait": "Đang lấy mã cho điện thoại…",
   "phone_offline": "Mã cho điện thoại cần internet, và PS5 này hiện không kết nối được.",
   "phone_again": "Mã cho điện thoại đang tắt. Nhấn △ để hiện lại.",
@@ -726,5 +726,10 @@
   "cs_quick_play": "Khi PS5 hỏi “Ai đang dùng tay cầm này?”, hãy chọn Chơi nhanh.",
   "mic_on_note": "Mic bật: giọng bạn được gửi khi bạn nói",
   "mic_on_ptt": "Mic bật: giữ TOUCHPAD + R1 để nói",
-  "hs_players_sub": "Người chơi cần một trò chơi có chế độ nhiều người chơi tại chỗ; người khác có thể xem."
+  "hs_players_sub": "Người chơi cần một trò chơi có chế độ nhiều người chơi tại chỗ; người khác có thể xem.",
+  "pg_never": "Đừng bao giờ chọn hồ sơ của %s: trò chơi sẽ kết thúc với mọi người. Hãy chọn Thêm người dùng › Chơi nhanh.",
+  "pg_never_plain": "Đừng bao giờ chọn hồ sơ của chủ phòng: trò chơi sẽ kết thúc với mọi người. Hãy chọn Thêm người dùng › Chơi nhanh.",
+  "pg_blocked": "Đó là hồ sơ của %s: chọn nó sẽ kết thúc trò chơi với mọi người. Hãy chuyển đến Thêm người dùng › Chơi nhanh, hoặc một người dùng khác, rồi bấm ✕.",
+  "pg_blocked_plain": "Đó là hồ sơ của chủ phòng: chọn nó sẽ kết thúc trò chơi với mọi người. Hãy chuyển đến Thêm người dùng › Chơi nhanh, hoặc một người dùng khác, rồi bấm ✕.",
+  "cs_never_host": "Đừng bao giờ chọn hồ sơ của chủ phòng trên PS5: trò chơi sẽ kết thúc với mọi người."
 }
