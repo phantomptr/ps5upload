@@ -161,6 +161,10 @@ const SLOW_ROUTES: Readonly<Record<string, number>> = {
   // Through the console's payload loader, which is retried.
   "/api/payload/load": 60_000,
   "/api/library/scan": 60_000,
+  // A package's name (#1140): its container is hashed to check its digests (a big game's carries
+  // ~100 MiB of image digests), and a rename hashes it again before and after it writes.
+  "/api/pkg/name": 120_000,
+  "/api/pkg/rename": 300_000,
 };
 
 /** A network-share call may start the SMB daemon first (loader retries, its start-up), then sign in. */
