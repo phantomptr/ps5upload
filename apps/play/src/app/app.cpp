@@ -648,6 +648,15 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     // press in the menu or chat that is open.
     if ((held & pad::kTouchpad) && screen_ == Screen::playing)
         p &= ~Chords::kPartners;
+    // The host's own voice on the TV: TOUCHPAD + L1 the mic on / off, hold TOUCHPAD + R1 to talk
+    // (host_voice_frame), as in a game; never a tab switch then.
+    hv_held_ = hv_on_ ? held : 0;
+    if (hv_on_ && (held & pad::kTouchpad))
+    {
+        if (p & pad::kL1)
+            host_mic_switch(!hv_mic_);
+        p &= ~Chords::kPartners;
+    }
     if (!p)
         return;
     dirty_ = true;
@@ -1317,6 +1326,7 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         dirty_ = true;
     }
     was_front_ = in.in_front;
+    hv_held_ = 0; // the host's talk key, from on_input while in front
     if (in.in_front)
         on_input(in.pressed, in.held, now);
     beat(Beat::main, 3);
@@ -1502,9 +1512,13 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
             mic_on_ = false; // off on every join (the design's 7A.2)
             mixer_.clear();
         }
-        platform::ptt_on_create(false);
-        voice::Allow off;
-        platform::voice_allow(off);
+        // (the host's own voice on the TV has the mic then: host_voice_frame)
+        if (!hv_on_)
+        {
+            platform::ptt_on_create(false);
+            voice::Allow off;
+            platform::voice_allow(off);
+        }
     }
     beat(Beat::main, 5);
     seats_frame(now);
@@ -1617,6 +1631,8 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
         host_start_frame(hv);
         assign_frame(hv);
     }
+    // The host's own room voice on the TV (room_overlay.cpp).
+    host_voice_frame(hosting_screen, hv, now);
     // Animated or live screens redraw a few times a second; the rest only when something changed.
     const bool live_screen = screen_ == Screen::joining || screen_ == Screen::playing || hosting_screen ||
                              screen_ == Screen::pick || screen_ == Screen::rooms || screen_ == Screen::keyboard;

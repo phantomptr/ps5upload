@@ -156,6 +156,130 @@ bool App::mic_switch(bool on, bool say) noexcept
     return true;
 }
 
+// ---- the host's own room voice on the TV (13.1.13) ----
+void App::host_voice_frame(bool hosting, const CompanionView &hv, std::uint64_t now) noexcept
+{
+    const CompanionDoc &d = hv.doc;
+    // On a hosting screen of an open room whose voice is on, from a PS5Upload that takes it.
+    const bool want = hosting && !fake_.on && hv.phase == CompanionView::paired && d.host_voice && d.together_open &&
+                      d.room.known && d.room.voice[0] && std::strcmp(d.room.voice, "off") != 0;
+    if (want != hv_on_)
+    {
+        hv_on_ = want;
+        if (want)
+        {
+            // the notice accepted on this PS5 goes with it (the engine takes no voice before it)
+            host_->voice_link(true, settings_.notice);
+            platform::host_voice(host_);
+            // the mic was switched on meanwhile (the notice just accepted): the engine hears it now
+            if (hv_mic_)
+                host_->room_mic("on");
+            log("app: the host's room voice on");
+        }
+        else
+        {
+            host_->voice_link(false, 0);
+            platform::host_voice(nullptr);
+            hv_mic_ = hv_talk_turned_on_ = hv_engine_mic_ = false;
+            hv_from_[0] = 0;
+            hv_ptt_.update(false);
+            hv_talk_ = Companion::Talk{};
+            hv_why_ = "off";
+            voice::Allow off;
+            platform::voice_allow(off);
+            log("app: the host's room voice off");
+        }
+        dirty_ = true;
+    }
+    if (!hv_on_)
+        return;
+    if (host_->talk_rev() != hv_rev_)
+    {
+        hv_rev_ = host_->talk_rev();
+        hv_talk_ = host_->talk();
+        // One host voice at a time: PS5Upload on the computer turned the host's mic on there.
+        if (std::strcmp(hv_talk_.mic_from, hv_from_) != 0)
+        {
+            if (hv_mic_ && !std::strcmp(hv_talk_.mic_from, "page"))
+            {
+                hv_mic_ = hv_talk_turned_on_ = false;
+                hv_note_ = tr(S::hv_mic_moved);
+                hv_note_until_ = now + 6000000;
+            }
+            std::snprintf(hv_from_, sizeof hv_from_, "%s", hv_talk_.mic_from);
+        }
+        // The engine turned it off (the room's voice off, the socket came back): off here too.
+        if (hv_engine_mic_ && !hv_talk_.st.mic_on && hv_mic_)
+            hv_mic_ = hv_talk_turned_on_ = false;
+        hv_engine_mic_ = hv_talk_.st.mic_on;
+        // this TV's volumes and mutes for whoever speaks now
+        for (int i = 0; i < hv_talk_.st.n_people; ++i)
+        {
+            const int id = hv_talk_.st.people[i].sid;
+            if (id >= 0)
+                platform::voice_volume(id, hv_mixer_.volume(id), hv_mixer_.muted(id));
+        }
+        dirty_ = true;
+    }
+    // Hold TOUCHPAD + R1: talking (with the mic off, it is on while held, and off again after).
+    const bool talk = (hv_held_ & pad::kTouchpad) && (hv_held_ & pad::kR1);
+    if (talk && !hv_talk_held_ && !hv_mic_)
+        hv_talk_turned_on_ = host_mic_switch(true);
+    if (!talk && hv_talk_held_ && hv_talk_turned_on_)
+    {
+        hv_talk_turned_on_ = false;
+        host_mic_switch(false);
+    }
+    hv_talk_held_ = talk;
+    const platform::MicState ms = platform::mic_state();
+    const rooms::RoomState &rs = hv_talk_.st;
+    voice::Allow a;
+    a.mic_on = hv_mic_;
+    a.mode = settings_.voice_ptt ? voice::Mode::ptt : voice::Mode::open;
+    a.talk_held = hv_mic_ && talk;
+    a.room = d.room.voice;
+    a.paused = rs.paused[0] != 0;
+    a.in_front = was_front_;
+    a.silent = ms.silent;
+    a.kbps = rs.comms_known ? rs.kbps : 24;
+    a.frame_ms = rs.frame_ms;
+    platform::voice_allow(a);
+    const char *why = voice::why_not(a);
+    if (std::strcmp(why, hv_why_) != 0)
+        dirty_ = true;
+    hv_why_ = why;
+    if (const char *edge = hv_ptt_.update(a.talk_held))
+        host_->room_mic(edge);
+    platform::voice_duck(settings_.duck);
+}
+
+bool App::host_mic_switch(bool on) noexcept
+{
+    if (!hv_on_ || on == hv_mic_)
+        return false;
+    if (on && !need_notice(static_cast<int>(notice::Need::voice), Pending::host_mic))
+        return false;
+    hv_mic_ = on;
+    host_->room_mic(on ? "on" : "off");
+    platform::blip(platform::Blip::choose);
+    hv_note_ = tr(on ? (settings_.voice_ptt ? S::mic_on_ptt : S::mic_on_note) : S::mic_off);
+    hv_note_until_ = net::now_us() + 2500000;
+    dirty_ = true;
+    return true;
+}
+
+const char *App::host_mic_line() const noexcept
+{
+    if (hv_note_until_ && net::now_us() < hv_note_until_)
+        return hv_note_;
+    if (!hv_mic_)
+        return tr(S::hv_voice_note);
+    // the app behind the home screen: nothing goes (the system may have the mic)
+    if (!std::strcmp(hv_why_, "behind"))
+        return tr(S::mic_off);
+    return mic_line(hv_why_);
+}
+
 bool App::ov_sync(const rooms::RoomState &rs, bool keep) noexcept
 {
     Other people[8];

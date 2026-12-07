@@ -732,5 +732,7 @@
   "pg_never_plain": "Non scegliere mai il profilo dell'host: termina la partita per tutti. Scegli Aggiungi utente › Gioca subito.",
   "pg_blocked": "Questo è il profilo di %s: sceglierlo termina la partita per tutti. Spostati su Aggiungi utente › Gioca subito, o su un altro utente, poi premi ✕.",
   "pg_blocked_plain": "Questo è il profilo dell'host: sceglierlo termina la partita per tutti. Spostati su Aggiungi utente › Gioca subito, o su un altro utente, poi premi ✕.",
-  "cs_never_host": "Non scegliere mai il profilo dell'host sulla PS5: termina la partita per tutti."
+  "cs_never_host": "Non scegliere mai il profilo dell'host sulla PS5: termina la partita per tutti.",
+  "hv_voice_note": "Parla con la stanza da qui. La voce si interrompe se su questa PS5 parte un gioco: la PS5 chiude questa app.",
+  "hv_mic_moved": "Il tuo microfono ora è attivo in PS5Upload sul computer. Attivalo qui per parlare dalla TV."
 }

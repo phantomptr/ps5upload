@@ -104,4 +104,15 @@ describe("room link (API.md Play Rooms chat and voice)", () => {
     expect(commsRefusedText(tr, { why: "slow_down", retryMs: 2500 })).toBe("Slow down. Try again in 3 s.");
     expect(mergeLines([], [], null, 0)).toEqual([]);
   });
+
+  it("knows which of the host's devices has the mic (one host voice at a time)", () => {
+    const link = new RoomLink(() => 1000);
+    expect(link.snap().micFrom).toBeNull();
+    feed(link, { voice: { mode: "open", you: 0, mic: "on", mic_from: "tv", speaking: [], people: [] } });
+    expect(link.snap().micFrom).toBe("tv");
+    feed(link, { voice: { mode: "open", you: 0, mic: "on", mic_from: "page", speaking: [], people: [] } });
+    expect(link.snap().micFrom).toBe("page");
+    feed(link, { voice: { mode: "open", you: 0, mic: "off", mic_from: null, speaking: [], people: [] } });
+    expect(link.snap().micFrom).toBeNull();
+  });
 });

@@ -260,7 +260,6 @@ async fn four_talkers_leave_the_pads_latency_alone_and_fit_the_budget() {
     let mut host =
         crate::join_comms::attach(console, crate::join_comms::HOST_PID, "Host", None, true);
     host.on_text(r#"{"notice": 1}"#);
-    host.on_text(r#"{"room_mic": "on"}"#);
     let host_heard = Arc::new(AtomicUsize::new(0));
     let (host_stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
     let hh = host_heard.clone();
@@ -276,6 +275,8 @@ async fn four_talkers_leave_the_pads_latency_alone_and_fit_the_budget() {
     });
     let host_tx =
         crate::join_comms::attach(console, crate::join_comms::HOST_PID, "Host", None, true);
+    // One host voice at a time: the page that sends is the one whose mic is on.
+    host_tx.on_text(r#"{"room_mic": "on"}"#);
 
     let (sam, sam_h) = join_as(&url, &key, console, "Sam").await;
     let (kim, kim_h) = join_as(&url, &key, console, "Kim").await;

@@ -26,6 +26,8 @@ export interface RoomSnap {
   /** What to encode at (the engine's say): 24 or 12 kb/s, 20 or 40 ms; 0 paused. */
   kbps: number;
   frameMs: number;
+  /** The host only: which of the host's devices has the mic ("tv": PS5Upload Play on the TV). */
+  micFrom: "page" | "tv" | null;
   muted: { voice: boolean; chat: boolean };
   /** The last refusal, for a short line ("Slow down", "The host muted chat for you"). */
   refused: (CommsRefused & { at: number }) | null;
@@ -51,6 +53,7 @@ const EMPTY: RoomSnap = {
   voiceMode: null,
   kbps: 24,
   frameMs: 20,
+  micFrom: null,
   muted: { voice: false, chat: false },
   refused: null,
   needNotice: false,
@@ -155,6 +158,7 @@ export class RoomLink {
       voiceMode: v.mode ?? this.s.voiceMode,
       kbps: v.kbps,
       frameMs: v.frameMs,
+      micFrom: v.micFrom,
     });
   }
 

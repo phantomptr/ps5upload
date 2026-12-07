@@ -4258,7 +4258,13 @@ game twice.
 - **In PS5Upload Play:** TOUCHPAD + △ opens the chat over the game: the last messages, quick
   messages and a keyboard (✕ types, R2 sends, ○ closes; the game gets nothing while it is open).
   New messages show over the game for a few seconds, with who is talking. The host on the TV reads
-  and sends chat from **My room › Chat** (voice from the TV is not there yet).
+  and sends chat from **My room › Chat**.
+- **The host on the TV** (13.1.13) talks and hears the room from **My room**: **My mic**, **How I
+  talk**, and each person's volume (←/→) and **Mute** (□) for the TV. TOUCHPAD + L1 turns the mic on
+  or off and holding TOUCHPAD + R1 talks there too. It works while PS5Upload Play is open: starting
+  a game on that PS5 closes the app, and its voice with it. The host has one voice at a time: if
+  the host's mic is on in PS5Upload on the computer too, the one turned on last is heard, and the
+  other turns off. Not tested on a PS5 yet.
 - **The host** sets **Chat** (Off, Quick messages only, On) and **Voice** (Off, Push-to-talk only,
   Open mic allowed), can start new players muted, and mutes anyone's voice or chat, or all at once.
 - **For you only:** each person's volume and **Mute**, and **Hide** for their messages. **Tell the

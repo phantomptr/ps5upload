@@ -490,6 +490,12 @@ void App::run_pending() noexcept
         mic_on_ = true;
         guest_->send_mic("on");
         break;
+    case Pending::host_mic:
+        // back on My room: the voice link comes on again with the notice, then the mic (hv_mic_)
+        hv_mic_ = true;
+        if (hv_on_)
+            host_->room_mic("on");
+        break;
     case Pending::chat:
         // in a game: chat over the picture (TOUCHPAD + △ asked for it)
         if (streaming_ && screen_ == Screen::playing)

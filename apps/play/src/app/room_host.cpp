@@ -256,6 +256,15 @@ int App::host_rows(const CompanionView &v, Row *rows, int cap) const noexcept
         // the room's chat: read it, quick messages, type (a PS5Upload that sends the log)
         if (d.room.known && d.room.chat_log)
             add(Row::chat_open);
+        // the host's own voice on the TV (13.1.13): my mic, how I talk, each person's volume
+        if (hv_on_)
+        {
+            add(Row::hv_mic);
+            add(Row::hv_how);
+            for (int i = 0; i < hv_talk_.st.n_people; ++i)
+                if (!hv_talk_.st.people[i].host && hv_talk_.st.people[i].sid >= 0)
+                    add(Row::hv_person, hv_talk_.st.people[i].sid);
+        }
         if (d.room.known && d.n_guests)
             add(Row::room_ready);
         if (d.room.known)
@@ -682,6 +691,36 @@ void App::input_host(std::uint32_t p) noexcept
         if (cross)
             chat_open(true);
         break;
+    case Row::hv_mic:
+        if (change && !host_mic_switch(!hv_mic_) && screen_ != Screen::notice)
+            platform::blip(platform::Blip::bad);
+        break;
+    case Row::hv_how:
+        if (change)
+        {
+            settings_.voice_ptt = !settings_.voice_ptt;
+            save();
+            platform::blip(platform::Blip::choose);
+        }
+        break;
+    case Row::hv_person:
+    {
+        // ←/→ volume (10 % steps, 0-200), □ mute: for this TV only
+        const int id = static_cast<int>(r.id);
+        if (left || right)
+        {
+            hv_mixer_.set_volume(id, hv_mixer_.volume(id) + (left ? -10 : 10));
+            platform::voice_volume(id, hv_mixer_.volume(id), hv_mixer_.muted(id));
+            platform::blip(platform::Blip::move);
+        }
+        if (p & pad::kSquare)
+        {
+            hv_mixer_.set_muted(id, !hv_mixer_.muted(id));
+            platform::voice_volume(id, hv_mixer_.volume(id), hv_mixer_.muted(id));
+            platform::blip(platform::Blip::choose);
+        }
+        break;
+    }
     case Row::room_ready:
         if (cross)
         {
@@ -1385,6 +1424,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         title[0] = 0;
         int bars = -1;
         bool wait_user = false; // a player the host should look at (their turn ran out, controller off)
+        bool talking = false;   // a person the host hears now (their voice row)
         switch (r.kind)
         {
         case Row::ask:
@@ -1587,6 +1627,31 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             std::snprintf(title, sizeof title, "%s", tr(S::set_room_name));
             value = d.room.name;
             break;
+        case Row::hv_mic:
+            std::snprintf(title, sizeof title, "%s", tr(S::ov_mic));
+            value = tr(hv_mic_ ? S::on : S::off);
+            std::snprintf(sbuf, sizeof sbuf, "%s", host_mic_line());
+            sub = sbuf;
+            break;
+        case Row::hv_how:
+            std::snprintf(title, sizeof title, "%s", tr(S::ov_how_talk));
+            value = tr(settings_.voice_ptt ? S::talk_ptt : S::talk_open);
+            break;
+        case Row::hv_person:
+            for (int k = 0; k < hv_talk_.st.n_people; ++k)
+                if (hv_talk_.st.people[k].sid == r.id)
+                {
+                    const auto &pp = hv_talk_.st.people[k];
+                    std::snprintf(title, sizeof title, "%s", pp.name[0] ? pp.name : tr(S::host_friend));
+                    const int id = static_cast<int>(r.id);
+                    if (hv_mixer_.muted(id))
+                        std::snprintf(vbuf, sizeof vbuf, "%s", tr(S::ov_muted));
+                    else
+                        std::snprintf(vbuf, sizeof vbuf, tr(S::ov_volume), hv_mixer_.volume(id));
+                    value = vbuf;
+                    talking = pp.speaking || (id < 32 && (platform::voice_speaking() >> id & 1u));
+                }
+            break;
         case Row::chat_open:
             std::snprintf(title, sizeof title, "%s", tr(S::chat_title));
             if (host_chat_.unread())
@@ -1645,6 +1710,8 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         draw_row(c, kLeft, y, row_w, rh - 10, s, title, sub, value, with_bars ? 80 : 0);
         if (r.kind == Row::ask || r.kind == Row::seat_ask || wait_user)
             c.circle(kLeft + 14, y + (rh - 10) / 2, 7, col::warn);
+        if (talking)
+            c.circle(kLeft + 14, y + (rh - 10) / 2, 7, col::good);
         if (with_bars)
         {
             // beside the value: left of it, or right of it in a right-to-left language
@@ -1721,6 +1788,12 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
     {
         const int g[] = {G_CROSS, G_SQUARE, G_L1R1, G_CIRCLE};
         const S l[] = {S::vw_hint_give_seat, S::vw_hint_not_now, S::hint_tabs, S::hint_back};
+        draw_hints(c, g, l, 4);
+    }
+    else if (r && r->kind == Row::hv_person)
+    {
+        const int g[] = {static_cast<int>(Canvas::Glyph::dpad), G_SQUARE, G_L1R1, G_CIRCLE};
+        const S l[] = {S::hint_volume, S::hint_mute, S::hint_tabs, S::hint_back};
         draw_hints(c, g, l, 4);
     }
     else if (r && (r->kind == Row::guest || r->kind == Row::viewer))

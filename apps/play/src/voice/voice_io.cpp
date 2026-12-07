@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "voice_io.hpp"
 
+#include "../app/companion.hpp"
 #include "../app/log.hpp"
 #include "../core/jitter.hpp"
 #include "../net/net.hpp"
@@ -28,6 +29,7 @@ constexpr std::uint64_t kSpeakingUs = 300000; // "talking" for the indicator
 
 int user_id = -1;
 std::atomic<Guest *> guest{nullptr};
+std::atomic<Companion *> host{nullptr}; // the host's TV (no guest session then)
 pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 voice::Allow allow_now;      // under lock (the strings are static: "off"/"ptt"/"open" or the room's)
 char room_mode[8] = {};
@@ -173,7 +175,7 @@ void *capture_main(void *) noexcept
         else if (!away_since)
             away_since = now_us;
         const bool away = away_since && now_us - away_since >= 1000000;
-        const bool want = a.mic_on && guest.load() && enc && !away;
+        const bool want = a.mic_on && (guest.load() || host.load()) && enc && !away;
         if (want && handle < 0 && closed_at && now_us - closed_at < 1000000)
         {
             sceKernelUsleep(50000);
@@ -245,8 +247,11 @@ void *capture_main(void *) noexcept
                 continue;
             const int n = opus_encode(enc, frame, fsize, out, sizeof out);
             Guest *g = guest.load();
-            if (n > 0 && g && g->send_voice(seq++, level, out, static_cast<std::size_t>(n)))
+            Companion *h = g ? nullptr : host.load();
+            const std::size_t len = n > 0 ? static_cast<std::size_t>(n) : 0;
+            if (len && ((g && g->send_voice(seq, level, out, len)) || (h && h->send_voice(seq, level, out, len))))
                 frames_sent.fetch_add(1);
+            ++seq;
         }
     }
     return nullptr;
@@ -263,6 +268,11 @@ bool init(int user) noexcept
 void set_guest(Guest *g) noexcept
 {
     guest.store(g);
+}
+
+void set_host(Companion *c) noexcept
+{
+    host.store(c);
 }
 
 void allow(const voice::Allow &a) noexcept

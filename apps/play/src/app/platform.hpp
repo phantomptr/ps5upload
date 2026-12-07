@@ -7,6 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace play
+{
+class Companion;
+}
+
 namespace play::platform
 {
 // ---- controller ---------------------------------------------------------------------------
@@ -85,6 +90,10 @@ void voice_volume(int speaker, int percent, bool muted) noexcept;
 void voice_duck(int level) noexcept;
 // Who is talking right now (by the engine's speaker id; bit i = speaker i), from the voices heard.
 std::uint32_t voice_speaking() noexcept;
+// The host's own room voice on the TV (13.1.13): the mic's frames go to PS5Upload over `c` (null:
+// stop), and the others' voices come in here (and play even with no game picture).
+void host_voice(Companion *c) noexcept;
+void voice_packet(std::uint8_t speaker, std::uint16_t seq, const std::uint8_t *opus, std::size_t len) noexcept;
 
 // ---- screen -------------------------------------------------------------------------------
 // A picture from the game is on screen (shown within the last few hundred ms).
