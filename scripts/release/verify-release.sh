@@ -60,9 +60,9 @@ if grep -qxF "$play" <<<"$optional"; then
     required="$(printf '%s\n%s' "$required" "$play")"
   fi
 fi
-# Its package (PS5Upload-Play-FAKE99261-<v>.pkg), the same way, once the tag's apps/play/Makefile
+# Its package (PS5Upload-Play-PS5-FAKE99261-<v>.pkg), the same way, once the tag's apps/play/Makefile
 # has the `pkg` target that builds it (publish.yml requires it from then on).
-play_pkg="PS5Upload-Play-FAKE99261-$version.pkg"
+play_pkg="PS5Upload-Play-PS5-FAKE99261-$version.pkg"
 if grep -qxF "$play_pkg" <<<"$optional"; then
   if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
     git show "$tag:apps/play/Makefile" 2>/dev/null | grep -q '^pkg:' && pkg_required=1 || pkg_required=0

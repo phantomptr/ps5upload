@@ -46,7 +46,7 @@ computer.
 ```sh
 make -C apps/play            # dist/FAKE99261/ (Docker on macOS or Linux)
 make -C apps/play release    # also dist/PS5Upload-Play-FAKE99261-<version>.zip (+ .sha256)
-make -C apps/play pkg        # dist/PS5Upload-Play-FAKE99261-<VERSION>.pkg from dist/FAKE99261/ (needs cargo)
+make -C apps/play pkg        # dist/PS5Upload-Play-PS5-FAKE99261-<VERSION>.pkg from dist/FAKE99261/ (needs cargo)
 make -C apps/play test       # host unit tests and the network code against a stand-in engine
 make -C apps/play shots      # every screen as a .bmp in build/host-tests/shots (after a build)
 ```

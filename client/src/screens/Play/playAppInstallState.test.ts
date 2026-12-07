@@ -8,7 +8,7 @@ import {
   type PkgUpdateResult,
 } from "./playAppInstallState";
 
-const PKG = "https://example.invalid/releases/download/v13.0.21/PS5Upload-Play-FAKE99261-13.0.21.pkg";
+const PKG = "https://example.invalid/releases/download/v13.0.21/PS5Upload-Play-PS5-FAKE99261-13.0.21.pkg";
 
 function installer(answers: PkgUpdateResult[]) {
   const calls: { url: string; mode: string; existing?: string }[] = [];
@@ -103,7 +103,7 @@ describe("PS5Upload Play on a PS5", () => {
   });
 
   it("reads an install made from its package, with the release's package for its update", () => {
-    const url = "https://github.com/phantomptr/ps5upload/releases/download/v13.0.20/PS5Upload-Play-FAKE99261-13.0.20.pkg";
+    const url = "https://github.com/phantomptr/ps5upload/releases/download/v13.0.20/PS5Upload-Play-PS5-FAKE99261-13.0.20.pkg";
     const s = readPlayAppStatus({
       ...base,
       bundled: { version: "13.0.20", pkg_url: url },

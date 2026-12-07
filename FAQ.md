@@ -4393,7 +4393,7 @@ Either way can update the other's copy. If another app is changing apps on the P
 time, PS5Upload asks you to let it finish first.
 
 **Q: Is there a .pkg of PS5Upload Play?**
-Yes: each release on GitHub has `PS5Upload-Play-FAKE99261-<version>.pkg`, the same app as
+Yes: each release on GitHub has `PS5Upload-Play-PS5-FAKE99261-<version>.pkg`, the same app as
 a PS5 package, for consoles set up to install fake packages. (`PS5Upload-Play-PS4-...pkg` is the
 PS4 app: see "Is there PS5Upload Play for the PS4?") Install it like any other package
 (**Install a package**). ProsperoStore and PS5Upload's own install (above) stay the main way: they

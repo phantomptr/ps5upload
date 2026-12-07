@@ -245,7 +245,7 @@ jobs:
           scripts/play-app-ci.sh build payload/play
           ls -la payload/play
 
-      # The same app folder as a PS5 package (PS5Upload-Play-FAKE99261-<v>.pkg) for consoles that
+      # The same app folder as a PS5 package (PS5Upload-Play-PS5-FAKE99261-<v>.pkg) for consoles that
       # install fake packages: the engine's package builder (ps5upload-fpkg, bin app-pkg) packs it
       # with its blocks stored, reads it back, and checks the title id, version and files.
       - name: Setup Rust (PS5Upload Play package)
@@ -1371,9 +1371,9 @@ jobs:
             cp -v "$f" "release/PS5Upload-Play-PS4-FAKE99262-${TAG_VERSION}.pkg"
           done
           # Its PS5 package build, for consoles that install fake packages.
-          for f in artifacts/ps5upload-payload/play/PS5Upload-Play-FAKE99261-*.pkg; do
+          for f in artifacts/ps5upload-payload/play/PS5Upload-Play-PS5-FAKE99261-*.pkg; do
             [ -f "$f" ] || continue
-            cp -v "$f" "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.pkg"
+            cp -v "$f" "release/PS5Upload-Play-PS5-FAKE99261-${TAG_VERSION}.pkg"
           done
           if [ -f artifacts/ps5upload-android/PS5Upload-android.apk ]; then
             cp -v artifacts/ps5upload-android/PS5Upload-android.apk \
@@ -1442,8 +1442,8 @@ jobs:
           fi
           # Its package too, once apps/play/Makefile has the pkg target (verify-release.sh: same rule).
           if [ -f apps/play/Makefile ] && grep -q '^pkg:' apps/play/Makefile \
-            && [ ! -s "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.pkg" ]; then
-            echo "::error::release asset missing or empty: PS5Upload-Play-FAKE99261-${TAG_VERSION}.pkg"
+            && [ ! -s "release/PS5Upload-Play-PS5-FAKE99261-${TAG_VERSION}.pkg" ]; then
+            echo "::error::release asset missing or empty: PS5Upload-Play-PS5-FAKE99261-${TAG_VERSION}.pkg"
             missing=$((missing + 1))
           fi
           # PS5Upload Play PS4, once apps/play/Makefile has the ps4-spike target (verify-release.sh: same rule).
@@ -1619,7 +1619,7 @@ jobs:
           | Linux | `PS5Upload-@V@-linux-x64.AppImage`, `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, Bazzite); ARM: the `linux-arm64` files |
           | Android | `PS5Upload-@V@-android.apk` (older 32-bit phones: `PS5Upload-@V@-android-armv7.apk`) |
           | iPhone | `PS5Upload-@V@-ios-unsigned.ipa`, installed with AltStore or Sideloadly (see the README) |
-          | PS5Upload Play PS5 (on a PS5) | `PS5Upload-Play-FAKE99261-@V@.pkg`, for consoles set up to install packages (most people install it from ProsperoStore or from PS5Upload) |
+          | PS5Upload Play PS5 (on a PS5) | `PS5Upload-Play-PS5-FAKE99261-@V@.pkg`, for consoles set up to install packages (most people install it from ProsperoStore or from PS5Upload) |
           | PS5Upload Play PS4 (on a PS4) | `PS5Upload-Play-PS4-FAKE99262-@V@.pkg`, for a PS4 set up to install packages: joins Play Rooms, can't host. Don't install it on a PS5 |
           | Engine only (servers, Docker, advanced) | `ps5upload-engine-@V@-<system>`: not the app, it has no window |
 

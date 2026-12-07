@@ -57,7 +57,7 @@
 //!   `/data/ps5upload-play` and the download data `/user/download/FAKE99261`.
 //!
 //! **Installed from its package.** The release also has the app as a PS5 package
-//! (`PS5Upload-Play-FAKE99261-<version>.pkg`), installed like any game: `/user/app/FAKE99261/app.pkg` on
+//! (`PS5Upload-Play-PS5-FAKE99261-<version>.pkg`), installed like any game: `/user/app/FAKE99261/app.pkg` on
 //! a drive. That install is reported as `kind: "pkg"` (its version from
 //! `/user/appmeta/FAKE99261/param.json`, else the package's own header, else app.db), with the
 //! release's package link (`bundled.pkg_url`) for its update, which goes through the package install
@@ -673,11 +673,11 @@ pub(crate) struct PkgInstall {
     pub content_version: Option<String>,
 }
 
-/// The release's package of a version (`13.000.020` -> `.../v13.0.20/PS5Upload-Play-FAKE99261-13.0.20.pkg`).
+/// The release's package of a version (`13.000.020` -> `.../v13.0.20/PS5Upload-Play-PS5-FAKE99261-13.0.20.pkg`).
 pub(crate) fn pkg_url(content_version: &str) -> String {
     let v = human_version(content_version);
     format!(
-        "https://github.com/phantomptr/ps5upload/releases/download/v{v}/PS5Upload-Play-{TITLE_ID}-{v}.pkg"
+        "https://github.com/phantomptr/ps5upload/releases/download/v{v}/PS5Upload-Play-PS5-{TITLE_ID}-{v}.pkg"
     )
 }
 
@@ -2031,7 +2031,7 @@ mod tests {
         assert_eq!(older["action"], "update");
         assert_eq!(
             older["bundled"]["pkg_url"],
-            "https://github.com/phantomptr/ps5upload/releases/download/v13.0.20/PS5Upload-Play-FAKE99261-13.0.20.pkg"
+            "https://github.com/phantomptr/ps5upload/releases/download/v13.0.20/PS5Upload-Play-PS5-FAKE99261-13.0.20.pkg"
         );
         // A package whose version could not be read is still installed, and offered the update.
         let unknown = status_json(
