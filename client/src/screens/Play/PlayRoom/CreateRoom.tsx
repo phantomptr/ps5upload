@@ -190,6 +190,9 @@ export function CreateRoomFields({
         onPick={(n) => set({ size: n })}
         testId="room-size"
       />
+      <p className="-mt-2 text-xs text-[var(--color-muted)]" data-testid="room-local-mp-note">
+        {tr("room_local_mp_note", undefined, "Players need a game with local multiplayer; others can watch.")}
+      </p>
       <PlayedWithToggle checked={approval.friends} onChange={(on) => set({ approval: { ...approval, friends: on } })} />
       {viewers != null && <ViewersChoice value={viewers} onPick={(n) => set({ viewers: n })} testId="room-viewers" />}
       <ViewersTrustNote when={viewersNeedNote(viewers, shown)} />

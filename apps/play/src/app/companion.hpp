@@ -3,6 +3,7 @@
 // (Play Together, asks, guests, switches, Remote Play) and sends what the person chooses.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "../core/chat.hpp"
 #include "../core/quiet.hpp"
 #include "../core/worker.hpp"
 #include "../net/net.hpp"
@@ -160,6 +161,7 @@ struct CompanionDoc
         bool locked = false;
         char chat[8] = {};       // off / quick / on
         char voice[8] = {};      // off / ptt / open
+        bool chat_log = false;   // the room's chat comes with the doc (the TV's Chat reads it)
         bool start_muted = false;
         char listed[12] = {};    // off / listing / listed / refused / old_hub
         char listed_why[16] = {};
@@ -296,6 +298,15 @@ class Companion
     bool seat(int player, int to) noexcept;                          // move to `to`; 1 give Player 1; 0 take it back
     bool ready_check() noexcept;                                     // "Ready?" for everyone in
     bool chat_quick(int id, int notice = 0) noexcept;
+    bool chat_text(const char *text, int notice = 0) noexcept;      // a typed line, as the host
+    // The room's chat as the host's engine keeps it (the doc's room.chat_log): chat_rev() bumps
+    // on every change; chat_copy() takes the lines (new ones unread, those already there read).
+    std::uint32_t chat_rev() const noexcept
+    {
+        return chat_rev_.load();
+    }
+    void chat_copy(chat::Log &out) noexcept;
+    void chat_read() noexcept;
     bool keep_awake(const char *mode) noexcept;
     bool app_state(bool foreground) noexcept;
     // Viewers (13.0.8; the words are intents:: below). Each is sent only to a PS5Upload that
@@ -371,9 +382,33 @@ class Companion
     char version_[24] = {};               // the owner's (app_state)
     std::atomic<std::uint32_t> req_{1};
     std::atomic<unsigned> quiet_ms_{kQuietMs};
+    // the room's chat (under lock_; lines_ is the thread's parse buffer)
+    chat::Log chat_;
+    long long chat_last_id_ = -1;
+    bool chat_primed_ = false;
+    std::atomic<std::uint32_t> chat_rev_{0};
+
+  public:
+    // The doc's room.chat_log as read (oldest first).
+    struct ChatLines
+    {
+        bool present = false;
+        int n = 0;
+        chat::Incoming line[chat::Log::kLines];
+        bool host[chat::Log::kLines] = {};
+    };
+    // Merges a doc's chat lines into a log (for the thread and tests): lines newer than
+    // `*last_id` are news (unread, shown for a few seconds); the first read is history. Returns
+    // true when the log changed.
+    static bool merge_chat(const ChatLines &in, chat::Log &log, long long *last_id, bool *primed,
+                           std::uint64_t now_us) noexcept;
+
+  private:
+    ChatLines lines_;
 };
 
-bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) noexcept;
+bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc,
+                         Companion::ChatLines *chat = nullptr) noexcept;
 
 // The viewer intents as PS5Upload takes them (play_app.rs; a viewer is named by `id`, having no
 // player number). Each writes the intent's body (what goes between the message's braces, before

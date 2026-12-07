@@ -4220,12 +4220,25 @@ says when one side has to update. Got an invite instead? **Join with a code/link
 
 **Q: Can we chat and talk in a Play Room?**
 Yes (13.0.0), when the host allows it. **Chat**: ready-made quick messages (Ready?, GG, One more?,
-Brb…) and short text, 140 characters at most. **Voice**: push-to-talk, or an open mic where the
-host allows it. Your mic is off until you turn it on.
+Brb…) and short text, 140 characters at most. **Voice** has two modes, chosen on each device:
+**Mic on/off** (the default: with the mic on, only your voice goes when you speak, never silence)
+and **Push to talk**. Your mic is off until you turn it on. Headphones keep others from hearing the
+game twice.
 
-- **Push-to-talk:** in the app and the join page, hold **Hold to talk** or the **`** key. In
-  PS5Upload Play, hold **Create** (the DualSense's mic works). **Use open mic** appears when the
-  room allows it; use headphones so others don't hear the game twice.
+- **The same keys on every controller** (PS5Upload Play, the app, the join page): **TOUCHPAD + △**
+  chat, **TOUCHPAD + L1** mic on/off, hold **TOUCHPAD + R1** to talk. On a controller without a
+  touchpad, Back / View / Select takes the touchpad's place. TOUCHPAD alone still reaches the game,
+  a tenth of a second late.
+- **On a computer:** press **Enter** to chat over the game (Enter sends, Esc closes; your keys go
+  to the chat, not the game); the chat button shows every message. Tap **`** for the mic on/off;
+  in Push to talk, hold it.
+- **On a phone:** one big mic button (tap it, or press and hold in Push to talk; a red dot while it
+  sends) and a chat button that opens the messages above the on-screen controls; swipe down to
+  close.
+- **In PS5Upload Play:** TOUCHPAD + △ opens the chat over the game: the last messages, quick
+  messages and a keyboard (✕ types, R2 sends, ○ closes; the game gets nothing while it is open).
+  New messages show over the game for a few seconds, with who is talking. The host on the TV reads
+  and sends chat from **My room › Chat** (voice from the TV is not there yet).
 - **The host** sets **Chat** (Off, Quick messages only, On) and **Voice** (Off, Push-to-talk only,
   Open mic allowed), can start new players muted, and mutes anyone's voice or chat, or all at once.
 - **For you only:** each person's volume and **Mute**, and **Hide** for their messages. **Tell the
@@ -4233,9 +4246,10 @@ host allows it. Your mic is off until you turn it on.
 - **Accept the rules first.** Before your first chat, voice or public room, each app shows **Play
   Rooms: you're responsible for what you say and do**; press **I understand** (or **Not now**).
   **Rules & responsibility** shows it again.
-- In a browser, voice needs the secure (`https://`) invite link; on a plain home-network link the
-  page says "To talk too, open the secure invite link." If the connection gets tight, voice pauses
-  so the game keeps going.
+- In a browser, voice needs a secure page: the app, the secure (`https://`) invite link, or the
+  engine web page on port 19114. On a plain home-network link the page says how to get there. Some
+  iPhone and Linux browsers can't run voice at all; they say so, and chat still works. If the
+  connection gets tight, voice pauses so the game keeps going.
 
 Chat and voice go only between the people in the room: nothing goes through our server, and nothing
 is kept.
@@ -4381,9 +4395,8 @@ unofficial.
 Yes (13.1.10): **PS5Upload Play PS4**, for a PS4 set up to install packages. Each release on GitHub
 has it as `PS5Upload-Play-PS4-FAKE99262-<version>.pkg`; install it like any other package on the
 PS4. It joins rooms from the Rooms list or with a room code, on the same network or over the
-internet, with room voice, and plays as Player 2, 3 or 4 or watches. It can't host a room. The
-DualShock 4's SHARE button belongs to the PS4, so there is no hold-to-talk: you talk while your mic
-is on in the Room menu. It refuses to run on a PS5, and don't install it on a PS5: on some PS5s,
+internet, with room voice, and plays as Player 2, 3 or 4 or watches. It can't host a room. Voice
+uses the same keys as on a PS5: TOUCHPAD + L1 for the mic, hold TOUCHPAD + R1 to talk. It refuses to run on a PS5, and don't install it on a PS5: on some PS5s,
 opening a PS4 test package switches the console off before any app starts. PS5Upload itself, and
 everything else it does, is for the PS5 only. Not tested on a PS4 yet.
 
@@ -4463,12 +4476,14 @@ friends at most.
 **Q: Which buttons does PS5Upload Play use?**
 - D-pad or left stick: move. ✕ choose, ○ back, △ help, OPTIONS settings.
 - L1 / R1: tabs and sorts.
-- In a game, hold **OPTIONS + TOUCHPAD** for your friend's PS button (about a second; it sends one short press. "How do I press the PS button?" under Play has every other device).
-- Hold **OPTIONS + TOUCHPAD** and press △ for the **Room menu**: chat, mic, volume.
-- With your mic on, hold **Create** to talk.
+- In a game, every shortcut is **TOUCHPAD** + one button: **+ △** chat, **+ L1** mic on/off,
+  hold **+ R1** to talk, **+ □** the **Room menu** (chat, mic, volume).
+- Hold **OPTIONS + TOUCHPAD** for your friend's PS button (about a second; it sends one short press. "How do I press the PS button?" under Play has every other device).
 - Hold **L1 + R1 + OPTIONS + TOUCHPAD** to leave the game.
+- When the PS5 asks "Who's using this controller?", choose **Quick Play**.
 
-△ shows the same list, and Settings › **Show the controls while playing** keeps a reminder on
+The app opens on this list every time (press ✕ **Got it**), the Room menu's **Controls** shows it
+in a game, and Settings › **Controls** too. △ shows the same list, and Settings › **Show the controls while playing** keeps a reminder on
 screen.
 
 ---

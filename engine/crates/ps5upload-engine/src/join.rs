@@ -7844,9 +7844,12 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
         quickplay::merge(&mut v, extra);
     }
     crate::join_comms::extend_state(&c, &mut v);
-    if let Some(r) = v.get_mut("room").and_then(|r| r.as_object_mut()) {
-        // The chat log stays with the host's own views.
-        r.remove("chat_log");
+    if !secrets {
+        if let Some(r) = v.get_mut("room").and_then(|r| r.as_object_mut()) {
+            // The chat log stays with the host's own views: the paired app on the host's TV
+            // (13.1.12: its Chat reads it), never the event feed.
+            r.remove("chat_log");
+        }
     }
     v
 }

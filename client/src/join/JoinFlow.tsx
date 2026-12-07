@@ -5,7 +5,7 @@ import { useTr } from "../state/lang";
 import { tokenKey } from "../lib/joinClient";
 import { joinAppLink } from "../lib/joinProtocol";
 import { OpenInAppGate } from "../components/OpenInAppGate";
-import { JoinView } from "./JoinView";
+import { JoinView, coarsePointer } from "./JoinView";
 import { holdWhileJoined, JoinSession, restartsAfterCache } from "./session";
 import type { JoinTransport } from "./rtcTransport";
 import type { NetPath } from "./netPath";
@@ -247,7 +247,7 @@ export function JoinFlow({
               ownTier={null}
               ensureNotice={() => notice.ask()}
               onRules={notice.show}
-              touch={typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches}
+              touch={coarsePointer()}
             />
             {notice.sheet}
           </>

@@ -253,6 +253,9 @@ int App::host_rows(const CompanionView &v, Row *rows, int cap) const noexcept
         // who watches, apart from the players (kept by id, like every row here)
         for (int i = 0; i < d.n_viewers; ++i)
             add(Row::viewer, d.viewers[i].id);
+        // the room's chat: read it, quick messages, type (a PS5Upload that sends the log)
+        if (d.room.known && d.room.chat_log)
+            add(Row::chat_open);
         if (d.room.known && d.n_guests)
             add(Row::room_ready);
         if (d.room.known)
@@ -674,6 +677,10 @@ void App::input_host(std::uint32_t p) noexcept
     case Row::room_name:
         if (cross)
             open_keyboard(Kb::room_name, tr(S::kb_title_room), d.room.name, 32, false);
+        break;
+    case Row::chat_open:
+        if (cross)
+            chat_open(true);
         break;
     case Row::room_ready:
         if (cross)
@@ -1580,6 +1587,14 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
             std::snprintf(title, sizeof title, "%s", tr(S::set_room_name));
             value = d.room.name;
             break;
+        case Row::chat_open:
+            std::snprintf(title, sizeof title, "%s", tr(S::chat_title));
+            if (host_chat_.unread())
+            {
+                std::snprintf(vbuf, sizeof vbuf, tr(S::chat_new), host_chat_.unread());
+                value = vbuf;
+            }
+            break;
         case Row::room_ready:
             std::snprintf(title, sizeof title, "%s", tr(S::ready_check));
             if (d.room.ready_left_s >= 0 && d.room.ready_all)
@@ -1719,7 +1734,7 @@ void App::draw_host(Canvas &c, const CompanionView &v) noexcept
         const int g[] = {G_CROSS, G_L1R1, G_CIRCLE};
         const S l[] = {r && r->kind >= Row::sw_block && r->kind != Row::close && r->kind != Row::new_code &&
                                r->kind != Row::room_ready && r->kind != Row::room_pause_all &&
-                               r->kind != Row::room_take_all &&
+                               r->kind != Row::room_take_all && r->kind != Row::chat_open &&
                                r->kind != Row::host_start
                            ? S::hint_change
                            : S::hint_choose,
@@ -2215,6 +2230,7 @@ void App::draw_host_start(Canvas &c) noexcept
             std::snprintf(title, sizeof title, "%s", tr(S::hs_players));
             std::snprintf(val, sizeof val, "%d", hs_.players);
             value = val;
+            sub = tr(S::hs_players_sub); // "Players need a game with local multiplayer; others can watch."
             break;
         case hs_viewers:
             std::snprintf(title, sizeof title, "%s", tr(S::vw_set_max));

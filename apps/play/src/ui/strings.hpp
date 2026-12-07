@@ -186,9 +186,15 @@ namespace play::ui
     X(card_ps, "To press PS on your friend's PS5: hold OPTIONS + TOUCHPAD.") \
     X(card_ps_then, "Then choose Quick Play.") \
     X(card_got_it, "Got it") \
-    X(pad_help_title, "Your controller here") \
-    X(ov_pad_help, "Controller help") \
-    X(ov_chords, "Hold OPTIONS + TOUCHPAD: PS button · then △: this menu · with L1 + R1: leave") \
+    X(cs_hold, "Hold") \
+    X(cs_chat, "Chat") \
+    X(cs_mic, "Mic on / off") \
+    X(cs_talk, "Push to talk") \
+    X(cs_room, "Room menu") \
+    X(cs_ps, "Your friend's PS button (1 s)") \
+    X(cs_leave, "Leave the game (1 s)") \
+    X(cs_quick_play, "When the PS5 asks “Who's using this controller?”, choose Quick Play.") \
+    X(ov_chords, "TOUCHPAD + △ chat · + L1 mic · hold + R1 talk · + □ this menu") \
     X(host_connecting, "Connecting to PS5Upload…")                                                              \
     X(host_from, "Hosted from %s")                                                                              \
     X(host_pair_title, "Pair this PS5 with PS5Upload")                                                          \
@@ -271,7 +277,7 @@ namespace play::ui
     X(flag_sent, "%s: the host was told") \
     X(hint_flag, "Tell the host") \
     X(chat_too_long, "That line is too long (140 characters at most).") \
-    X(voice_ptt_only, "Push-to-talk only in this room: hold Create.") \
+    X(voice_ptt_only, "Push to talk only in this room: hold TOUCHPAD + R1.") \
     X(home_host_auto, "Host from this PS5 with PS5Upload on %s") \
     X(pair_grant_failed, "Pairing through the helper didn't work. Show a code instead.") \
     X(home_thanks, "Thanks & Support") \
@@ -370,6 +376,7 @@ namespace play::ui
     X(hint_sort, "Sort") \
     X(hint_clear, "Clear") \
     X(hint_close, "Close") \
+    X(hint_send, "Send") \
     X(hint_menu, "Player menu") \
     X(hint_volume, "Volume") \
     X(hint_mute, "Mute") \
@@ -443,9 +450,8 @@ namespace play::ui
     X(ov_type, "Type a message") \
     X(ov_mic, "My mic") \
     X(ov_how_talk, "How I talk") \
-    X(talk_ptt, "Push-to-talk (hold Create)") \
-    X(talk_open, "Open mic") \
-    X(talk_latched, "While my mic is on") \
+    X(talk_ptt, "Push to talk (hold TOUCHPAD + R1)") \
+    X(talk_open, "Mic on/off (only speech is sent)") \
     X(pm_give_p1, "Give Player 1") \
     X(pm_take_p1, "Take Player 1 back") \
     X(pm_move_to, "Move to Player %d") \
@@ -461,15 +467,16 @@ namespace play::ui
     X(ov_muted, "Muted") \
     X(ov_rules, "Rules & responsibility") \
     X(ov_leave, "Leave room") \
-    X(mic_hold, "Hold Create to talk") \
+    X(mic_hold, "Hold TOUCHPAD + R1 to talk") \
     X(mic_sending, "Talking…") \
     X(mic_no_mic, "No mic found") \
     X(mic_muted_sys, "Your mic is muted") \
     X(mic_host_muted, "The host muted your mic") \
     X(mic_room_off, "Voice is off in this room") \
     X(mic_paused, "Voice paused: your connection needs it for the game") \
-    X(mic_headset, "Open mic needs a headset here: push-to-talk stays on.") \
     X(mic_off, "Mic off") \
+    X(mic_on_note, "Mic on: your voice goes when you speak") \
+    X(mic_on_ptt, "Mic on: hold TOUCHPAD + R1 to talk") \
     X(mic_needs_host, "Some room features need the host to update PS5Upload.") \
     X(chat_off, "Chat is off") \
     X(chat_muted, "The host muted chat for you") \
@@ -477,7 +484,9 @@ namespace play::ui
     X(chat_quick_only, "Quick messages only in this room") \
     X(chat_new, "%d new") \
     X(chat_line, "%s: %s") \
-    X(play_hint_room, "Hold OPTIONS + TOUCHPAD, then press △: the Room menu") \
+    X(chat_title, "Chat") \
+    X(chat_none, "No messages yet.") \
+    X(play_hint_room, "TOUCHPAD + △: chat · TOUCHPAD + □: the Room menu") \
     X(quick_1, "Ready?") \
     X(quick_2, "Ready!") \
     X(quick_3, "GG") \
@@ -608,10 +617,6 @@ namespace play::ui
     X(help_title, "Controls") \
     X(help_move, "D-pad or left stick: move. ✕ choose, ○ back, △ help, OPTIONS settings.") \
     X(help_tabs, "L1 / R1: tabs and sorts.") \
-    X(help_ps, "In a game, hold OPTIONS + TOUCHPAD for your friend's PS button.") \
-    X(help_leave, "Hold L1 + R1 + OPTIONS + TOUCHPAD to leave the game.") \
-    X(help_room, "Hold OPTIONS + TOUCHPAD and press △ for the Room menu: chat, mic, volume.") \
-    X(help_talk, "With your mic on, hold Create to talk.") \
     X(set_thanks, "Thanks & Support") \
     X(set_how, "How it works") \
     X(set_rules, "Rules & responsibility") \
@@ -639,7 +644,7 @@ namespace play::ui
     X(ready_running, "Ready? %d ready · %d s") \
     X(ready_all, "Everyone's ready") \
     X(ready_yes, "Ready") \
-    X(ready_banner, "Ready? Answer in the Room menu (hold OPTIONS + TOUCHPAD, then △) · %d s") \
+    X(ready_banner, "Ready? Answer in the Room menu (TOUCHPAD + □) · %d s") \
     X(ov_ready, "I'm ready · %d s") \
     X(ready_sent, "You're ready. The host can see it.") \
     X(ov_leave_again, "Press ✕ again to leave the game") \
@@ -705,6 +710,7 @@ namespace play::ui
     X(hs_who, "Who can join") \
     X(hs_who_code, "Anyone with the code") \
     X(hs_players, "Friends who play") \
+    X(hs_players_sub, "Players need a game with local multiplayer; others can watch.") \
     X(hs_pw_kept, "The one you set before") \
     X(hs_pw_set, "Set") \
     X(hs_user, "Remote Play signs in as") \

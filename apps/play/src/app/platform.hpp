@@ -25,8 +25,10 @@ struct Chords
     float ps = 0, leave = 0; // hold progress 0-1
     bool ps_sent = false;    // the host's PS button went (latched until read)
     bool leave_now = false;  // the leave chord completed (latched until read)
-    bool room_menu = false;  // OPTIONS + TOUCHPAD held, then △: the Room menu (latched until read)
-    bool talk = false;       // Create held while it is push-to-talk
+    bool room_menu = false;  // TOUCHPAD + □ (or OPTIONS + TOUCHPAD, then △): the Room menu (latched)
+    bool talk = false;       // TOUCHPAD + R1 held (or Create while it is push-to-talk)
+    bool chat = false;       // TOUCHPAD + △: chat (latched until read)
+    bool mic_toggle = false; // TOUCHPAD + L1: the mic on / off (latched until read)
 };
 Chords chords() noexcept;
 // The same without taking the latched presses (for drawing the hold rings).
@@ -36,9 +38,8 @@ Chords chords_peek() noexcept;
 void pad_to_menu(bool on) noexcept;
 // Create is push-to-talk and never reaches the game (the Play Rooms design's 7A.3).
 void ptt_on_create(bool on) noexcept;
-// The controller has a button to hold for push-to-talk. The DualShock 4's SHARE is the PS4
-// system's and never reaches an app, so on the PS4 the Room menu's mic switch is the talk switch
-// (on = talking, "While my mic is on"), as on a PS5 where the host lets the game have Create.
+// Create can be held to talk too (where the host keeps it from the game). The DualShock 4's
+// SHARE is the PS4 system's and never reaches an app; hold TOUCHPAD + R1 works on both.
 #ifdef PLAY_PS4
 constexpr bool kTalkButton = false;
 #else

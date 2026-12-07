@@ -13,7 +13,8 @@ namespace play
 {
 namespace
 {
-constexpr std::size_t kTokens = 2400; // four players, four viewers, four asks, the room, 16 users
+// four players, 16 viewers, four asks, the room with its 50 chat lines, 16 users
+constexpr std::size_t kTokens = 3600;
 
 void copy(char *dst, std::size_t cap, const char *src) noexcept
 {
@@ -38,8 +39,10 @@ void jname(const json::Doc &d, int i, char *out, std::size_t cap) noexcept
 }
 } // namespace
 
-bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) noexcept
+bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc, Companion::ChatLines *chat) noexcept
 {
+    if (chat)
+        chat->present = false;
     static json::Token toks[kTokens]; // one parser at a time: the companion thread's
     json::Doc d(toks, kTokens);
     if (!d.parse(text, len))
@@ -287,6 +290,37 @@ bool parse_companion_doc(const char *text, std::size_t len, CompanionDoc &doc) n
                     if (doc.guests[k].id == d.integer(d.item(ids, i)))
                         doc.guests[k].ready = true;
         }
+        // The room's chat (the host's own view: a PS5Upload that sends it, 13.1.12)
+        const int cl = d.get(rm, "chat_log");
+        r.chat_log = d.type(cl) == json::Type::array;
+        if (chat && r.chat_log)
+        {
+            chat->present = true;
+            chat->n = 0;
+            for (std::uint32_t i = 0; i < d.count(cl) && chat->n < chat::Log::kLines; ++i)
+            {
+                const int c = d.item(cl, i);
+                chat::Incoming &in = chat->line[chat->n];
+                in = chat::Incoming{};
+                jname(d, d.get(c, "from"), in.from, sizeof in.from);
+                in.id = d.integer(d.get(c, "id"), -1);
+                in.sid = static_cast<int>(d.integer(d.get(c, "sid"), -1));
+                in.x = static_cast<int>(d.integer(d.get(c, "x"), 1));
+                const int q = d.get(c, "quick");
+                if (d.type(q) == json::Type::number)
+                    in.quick = d.integer(q) >= 1 && d.integer(q) <= chat::kQuick ? static_cast<int>(d.integer(q)) : 0;
+                else
+                {
+                    char raw[4 * chat::kTextMax + 64];
+                    if (d.str(d.get(c, "text"), raw, sizeof raw))
+                        chat::clean_text(raw, in.text, sizeof in.text, false);
+                }
+                if (in.id < 0 || (!in.quick && !in.text[0]))
+                    continue;
+                chat->host[chat->n] = d.boolean(d.get(c, "host"));
+                ++chat->n;
+            }
+        }
     }
     jstr(d, d.get(ses, "user"), doc.stream_user, sizeof doc.stream_user);
     jstr(d, d.get(con, "owner"), doc.console_owner, sizeof doc.console_owner);
@@ -506,7 +540,7 @@ void Companion::handle(const char *t, std::size_t n) noexcept
         pthread_mutex_lock(&lock_);
         doc.rev = view_.doc.rev;
         pthread_mutex_unlock(&lock_);
-        if (!parse_companion_doc(t, n, doc))
+        if (!parse_companion_doc(t, n, doc, &lines_))
         {
             log("companion: unread doc (%zu bytes): %.*s", n, static_cast<int>(n > 160 ? 160 : n), t);
             return;
@@ -514,6 +548,8 @@ void Companion::handle(const char *t, std::size_t n) noexcept
         if (lock_mine())
         {
             view_.doc = doc;
+            if (lines_.present && merge_chat(lines_, chat_, &chat_last_id_, &chat_primed_, net::now_us()))
+                chat_rev_.fetch_add(1);
             if (doc.paired)
                 view_.phase = CompanionView::paired;
             else if (view_.phase != CompanionView::pairing)
@@ -643,7 +679,7 @@ bool Companion::intent(const char *body) noexcept
 
 bool Companion::send_intent(const char *body, std::uint32_t req) noexcept
 {
-    char m[512];
+    char m[1600]; // a typed chat line (140 characters, escaped) fits
     const int n = std::snprintf(m, sizeof m, "{%s,\"req\":%u}", body, req ? req : req_.fetch_add(1));
     return n > 0 && static_cast<std::size_t>(n) < sizeof m && ws_.send_text(m);
 }
@@ -976,6 +1012,83 @@ bool Companion::chat_quick(int id, int notice) noexcept
     else
         std::snprintf(b, sizeof b, "\"chat\":{\"quick\":%d}", id);
     return intent(b);
+}
+
+bool Companion::chat_text(const char *text, int notice) noexcept
+{
+    char clean[4 * chat::kTextMax + 1];
+    if (!chat::clean_text(text, clean, sizeof clean, false))
+        return false;
+    char b[4 * chat::kTextMax * 2 + 96];
+    json::Writer w(b, sizeof b);
+    w.raw("\"chat\":{\"text\":");
+    w.str(clean);
+    if (notice > 0)
+    {
+        char nb[32];
+        std::snprintf(nb, sizeof nb, ",\"notice\":%d", notice);
+        w.raw(nb);
+    }
+    w.raw("}");
+    return w.ok() && intent(b);
+}
+
+void Companion::chat_copy(chat::Log &out) noexcept
+{
+    pthread_mutex_lock(&lock_);
+    out = chat_;
+    pthread_mutex_unlock(&lock_);
+}
+
+void Companion::chat_read() noexcept
+{
+    pthread_mutex_lock(&lock_);
+    const bool had = chat_.unread() > 0;
+    chat_.read_all();
+    pthread_mutex_unlock(&lock_);
+    if (had)
+        chat_rev_.fetch_add(1);
+}
+
+bool Companion::merge_chat(const ChatLines &in, chat::Log &log, long long *last_id, bool *primed,
+                           std::uint64_t now) noexcept
+{
+    bool changed = false;
+    // a new room: its line ids start again
+    if (in.n && in.line[in.n - 1].id < *last_id)
+    {
+        log.clear();
+        *last_id = -1;
+        changed = true;
+    }
+    const bool history = !*primed;
+    for (int i = 0; i < in.n; ++i)
+    {
+        const chat::Incoming &l = in.line[i];
+        if (l.id > *last_id)
+        {
+            // what was there before this TV looked is history: no toasts, not unread
+            log.add_line(l, history && now > chat::kFadeUs ? now - chat::kFadeUs : now, in.host[i]);
+            *last_id = l.id;
+            changed = true;
+            continue;
+        }
+        // the same line again ("×3"): its count
+        for (int k = log.size() - 1; k >= 0; --k)
+            if (log.at(k).id == l.id)
+            {
+                if (l.x > log.at(k).times)
+                {
+                    log.add_line(l, now, in.host[i]);
+                    changed = true;
+                }
+                break;
+            }
+    }
+    if (history)
+        log.read_all();
+    *primed = true;
+    return changed;
 }
 
 bool Companion::keep_awake(const char *mode) noexcept

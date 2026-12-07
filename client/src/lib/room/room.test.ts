@@ -555,6 +555,19 @@ describe("voice", () => {
     t = 3000;
     expect(m.read()).toEqual({ inKbps: 0, outKbps: 0 });
   });
+  it("voice detection: silence never opens the gate, a steady hum stops opening it, a voice over it does", () => {
+    const g = new VoiceGate(-48);
+    let t = 0;
+    // Silence (and digital silence) for a second: nothing goes.
+    for (let i = 0; i < 50; i++, t += 20) expect(g.feed(i % 2 ? -Infinity : -75, t)).toBe(false);
+    // A fan at -40 dBFS: it opens at first, then the noise is learnt and it closes.
+    let open = 0;
+    for (let i = 0; i < 500; i++, t += 20) if (g.feed(-40, t)) open = t;
+    expect(open).toBeLessThan(t - 2000);
+    expect(g.feed(-40, t)).toBe(false);
+    // Speech over the fan opens it again.
+    expect(g.feed(-22, t + 20)).toBe(true);
+  });
 });
 
 describe("knocks", () => {

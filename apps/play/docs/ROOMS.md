@@ -50,13 +50,17 @@ departs from the designs (the Play Rooms design, 2026-11-28, and the integration
   another name. Wrong password: "Wrong password. N tries left." and ✕ types it again.
 - **In game**: chat lines bottom-left (the last 3, fading after 6 s, links spelled with "·", rude
   words hidden in quick-only rooms by default), unread count and the mic's state top-right, who is
-  talking top-left. **Room menu**: hold OPTIONS + TOUCHPAD, then △ (△ never reaches the game, and
-  no PS press follows): your ping and the host's PS5 link, 16 quick messages, Type a message, My
+  talking top-left. **Chat**: TOUCHPAD + △ opens it over the game (the last lines, scrolling back
+  through the engine's 50, a row of quick messages, the keyboard: ✕ types, R2 sends, ○ closes; the
+  game gets nothing while it is open). **Mic**: TOUCHPAD + L1 on/off; hold TOUCHPAD + R1 to talk.
+  How I talk: "Mic on/off" (speech only goes, through the voice gate: never silence) or "Push to
+  talk". **Room menu**: TOUCHPAD + □, or hold OPTIONS + TOUCHPAD, then △ (none of a shortcut's
+  buttons reach the game, and no PS press follows): your ping and the host's PS5 link, 16 quick messages, Type a message, My
   mic, How I talk, game sound while others talk, Show chat, each person (←/→ volume, □ mute for
   you, △ Tell the host), Rules & responsibility, Leave room. While it is open the game gets
   "nothing pressed".
 - **Host** (L1/R1 tabs): My room (the room's line and listing, your PS5 link, asks with source,
-  tag, password ✓ and the round trip, players with bars, room settings: who can see it,
+  tag, password ✓ and the round trip, players with bars, **Chat** (the room's chat as its host, from the doc's `room.chat_log`: read, quick messages, type), room settings: who can see it,
   password, size, approvals, chat, voice, new players muted, mute all, lock, blocked, name; New
   invite code; Close room), Remote Play, This PS5. Rows are kept by identity, so a new ask never
   moves the cursor. Ending or loosening actions (close, wider visibility, removing the password,

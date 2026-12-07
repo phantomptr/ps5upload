@@ -618,7 +618,7 @@ int main(int argc, char **argv)
         if (app.fake_screen() != App::Screen::rooms || std::strcmp(was, now) != 0 || std::strncmp(was, "card|lobby", 10) != 0)
             return fail("back from Filter: not on the room it was on");
         snap("rooms-back-from-filter");
-        // Back from "Enter a code" (the computer's list, then the code): on "Enter a code" again,
+        // Back from "Enter a code" (the code keyboard): on "Enter a code" again,
         // never on the first public room, where ✕ asks a stranger to join.
         app.fake(App::Screen::rooms, r);
         app.fake_press(proto::pad::kDown, t += 200000); // the first room
@@ -627,8 +627,9 @@ int main(int argc, char **argv)
         if (code_row != 0)
             return fail("↑ from the first room: not on Enter a code");
         app.fake_press(proto::pad::kCross, t += 200000);
-        if (app.fake_screen() != App::Screen::pick)
-            return fail("Enter a code did not open the computer's list");
+        // (straight to the code keyboard since 13.1.10: the hub finds the room from any network)
+        if (app.fake_screen() != App::Screen::code)
+            return fail("Enter a code did not open the code keyboard");
         app.fake_press(proto::pad::kCircle, t += 200000);
         if (app.fake_screen() != App::Screen::rooms || app.fake_sel() != code_row)
             return fail("back from Enter a code: not on Enter a code");
@@ -696,6 +697,11 @@ int main(int argc, char **argv)
     r.overlay = true;
     shot("playing-room-menu", App::Screen::playing, r);
     r.overlay = false;
+    // chat over the game (TOUCHPAD + △), and the host's Chat on the TV
+    r.chat_open = true;
+    shot("playing-chat-open", App::Screen::playing, r);
+    r.chat_open = false;
+    shot("host-chat", App::Screen::host_chat, r);
     // the host's ready check: the banner over the game, then "I'm ready" first in the Room menu
     rs.ready_left_s = 24, rs.ready_asked = true, rs.ready_rev = 1;
     shot("playing-ready", App::Screen::playing, r);

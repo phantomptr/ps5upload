@@ -56,6 +56,7 @@ import {
   type StreamStats,
 } from "../../lib/remotePlayStream";
 import { pttKeyInUse } from "../../lib/room/voice";
+import { HostRoomOverlay } from "./PlayRoom/HostRoomOverlay";
 import {
   fetchRunningSession,
   rpInput,
@@ -1406,6 +1407,8 @@ export function StreamPanel({
           <RpBlockerPhase host={profile?.host ?? null} />
           <DropZone active={dropZone.active} />
           <DropChoice consoleName={target?.name ?? ""} />
+          {/* The host's Play Room over their full-screen game: talking, the mic, chat (Enter). */}
+          {full && running && phase === "playing" && <HostRoomOverlay touch={coarse} />}
           {running && phase !== "playing" && phase !== "moved" && (
             <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-black/40 text-sm text-white/85">
               <Spinner size={16} tone="inherit" />

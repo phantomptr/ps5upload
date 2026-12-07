@@ -39,7 +39,7 @@ struct Settings
     // "To press PS on your friend's PS5" card was done (the chord pressed or "Got it") once.
     bool pad_help_seen = false;
     bool ps_card_done = false;
-    bool talk_open = false;  // open mic instead of push-to-talk (only where the room allows it)
+    bool voice_ptt = false;  // voice: push to talk (TOUCHPAD + R1); false: "Mic on/off" (speech only)
     int duck = 1;            // the game's sound while others talk: 0 off, 1 a little, 2 more
     bool show_chat = true;   // chat lines over the game
     int hide_rude = -1;      // -1: on in Public rooms only, 0 off, 1 on

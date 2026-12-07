@@ -125,3 +125,17 @@ test("patching twice changes nothing, and an older patch starts again from the t
     done();
   }
 });
+
+test("the manifest asks for the microphone (room voice), once, however often it is patched", () => {
+  const [root, , done] = project();
+  try {
+    patch(root);
+    patch(root);
+    const manifest = readFileSync(join(root, "client/src-tauri/gen/android/app/src/main/AndroidManifest.xml"), "utf8");
+    for (const p of ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS"]) {
+      assert.equal(count(manifest, `<uses-permission android:name="${p}"`), 1, p);
+    }
+  } finally {
+    done();
+  }
+});

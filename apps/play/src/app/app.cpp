@@ -3,6 +3,8 @@
 #include "app.hpp"
 
 #include "../../third_party/qrcodegen/qrcodegen.h"
+#include "../core/chord.hpp"
+#include "../core/notice.hpp"
 #include "../core/proto.hpp"
 #include "../ui/i18n.hpp"
 #include "../ui/strings.hpp"
@@ -156,8 +158,27 @@ void App::load_settings() noexcept
             url[i] = 0;
     rooms_net_->init(hl > 0 ? url : WaitingRoom::kHubUrl);
     load_resume();
-    // The first run: three short pages (Settings › How it works shows them again).
-    if (!settings_.welcome_done && !fake_.on)
+    // Every time the app opens: the controls first (✕ "Got it"), then the first run's three short
+    // pages (Settings › How it works shows them again) or what the app was opened for.
+    if (!fake_.on)
+    {
+        help_landing_ = true;
+        screen_ = Screen::help;
+        depth_ = 0;
+        dirty_ = true;
+    }
+    else
+        take_intent();
+}
+
+void App::landing_done() noexcept
+{
+    help_landing_ = false;
+    screen_ = Screen::home;
+    depth_ = 0;
+    sel_ = 0;
+    dirty_ = true;
+    if (!settings_.welcome_done)
         go(Screen::welcome);
     else
         take_intent();
@@ -621,11 +642,19 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     }
     else if (!dirs)
         rep_bits_ = 0;
+    // With TOUCHPAD held, L1 / R1 / △ / □ / OPTIONS are a shortcut's (core/chord.hpp), never a
+    // press in the menu or chat that is open.
+    if ((held & pad::kTouchpad) && screen_ == Screen::playing)
+        p &= ~Chords::kPartners;
     if (!p)
         return;
     dirty_ = true;
+    // The controls, as the app opens: ✕ goes on (nothing else leaves it)
+    if (help_landing_ && screen_ == Screen::help)
+        return input_help(p);
     if ((p & pad::kOptions) && screen_ != Screen::playing && screen_ != Screen::settings &&
-        screen_ != Screen::keyboard && screen_ != Screen::notice && screen_ != Screen::confirm)
+        screen_ != Screen::keyboard && screen_ != Screen::notice && screen_ != Screen::confirm &&
+        screen_ != Screen::host_chat)
     {
         platform::blip(platform::Blip::choose);
         go(Screen::settings);
@@ -641,10 +670,13 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     case Screen::joining: input_joining(p); break;
     case Screen::playing:
         // the controller is the friend's game's, except while the Room menu is open
-        if (pad_help_open_)
+        if (cp_.open)
+            chat_input(p);
+        else if (pad_help_open_)
         {
-            // "Your controller here": ✕, ○ or OPTIONS closes it (seen: not shown by itself again)
-            if (p & (pad::kCross | pad::kCircle | pad::kOptions))
+            // The controls: ✕ "Got it" (the first time only ✕; then ○ too). The game gets
+            // nothing while it is up, and the ✕ that closes it never reaches the game (padio).
+            if (p & (settings_.pad_help_seen ? (pad::kCross | pad::kCircle | pad::kOptions) : pad::kCross))
             {
                 pad_help_open_ = false;
                 if (!settings_.pad_help_seen)
@@ -692,6 +724,7 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     case Screen::menu: input_menu(p); break;
     case Screen::host_start: input_host_start(p); break;
     case Screen::assign: input_assign(p); break;
+    case Screen::host_chat: chat_input(p); break;
     }
 }
 
@@ -1178,6 +1211,13 @@ void App::command(const char *line) noexcept
     }
     const unsigned port = static_cast<unsigned>(std::strtoul(num, nullptr, 10));
     log("app: command %s", verb);
+    // a command from the dev file stands for someone who has read the controls
+    if (help_landing_ && screen_ == Screen::help)
+    {
+        help_landing_ = false;
+        screen_ = Screen::home;
+        depth_ = 0;
+    }
     if (!std::strcmp(verb, "exit"))
     {
         save();
@@ -1362,9 +1402,23 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
                 dirty_ = true;
             }
         }
-        // OPTIONS + TOUCHPAD, then △: the Room menu (docs/ROOMS.md)
+        // TOUCHPAD + △: chat over the game (again, or ○: back to the game)
+        if (ch.chat && screen_ == Screen::playing)
+        {
+            if (cp_.open)
+                chat_close();
+            else if (need_notice(static_cast<int>(notice::Need::chat), Pending::chat))
+                chat_open(false);
+        }
+        // TOUCHPAD + L1: the mic on / off
+        if (ch.mic_toggle && screen_ == Screen::playing)
+            mic_switch(!mic_on_, true);
+        // TOUCHPAD + □ (or OPTIONS + TOUCHPAD, then △): the Room menu (docs/ROOMS.md)
         if (ch.room_menu && screen_ == Screen::playing)
         {
+            if (cp_.open)
+                chat_close();
+            pad_help_open_ = false;
             ov_open_ = !ov_open_;
             // the host's ready check waiting for this player: "I'm ready" first
             ov_sel_ = ready_pending(guest_view().room) ? kOvReady : 0;
@@ -1375,6 +1429,15 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
                 platform::blip(platform::Blip::choose);
             }
             dirty_ = true;
+        }
+        // Hold TOUCHPAD + R1: talking. With the mic off, the talk key turns it on for as long as
+        // it is held (and off again after).
+        if (ch.talk && !talk_held_ && !mic_on_ && screen_ == Screen::playing)
+            talk_turned_on_ = mic_switch(true, false);
+        if (!ch.talk && talk_held_ && talk_turned_on_)
+        {
+            talk_turned_on_ = false;
+            mic_switch(false, false);
         }
         talk_held_ = ch.talk;
         // The host moved this PS5 between a seat and watching, or a viewer's picture paused or
@@ -1395,6 +1458,9 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     else
     {
         ov_open_ = false;
+        if (cp_.open && !cp_.host)
+            cp_.open = false;
+        talk_turned_on_ = false;
         notice_sent_ = false;
         role_rev_seen_ = gv.role.rev;
         role_note_until_ = 0;
@@ -1413,7 +1479,8 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     // The game gets "nothing pressed" while the Room menu or any other screen is up - and
     // nothing at all from a viewer, whose controller is the app's own menu's for as long as they
     // watch (the guest's send_pad refuses it as well, guest.cpp).
-    platform::pad_to_menu(streaming_ && (ov_open_ || pad_help_open_ || screen_ != Screen::playing || gv.role.viewer()));
+    platform::pad_to_menu(streaming_ && (ov_open_ || pad_help_open_ || (cp_.open && !cp_.host) ||
+                                         screen_ != Screen::playing || gv.role.viewer()));
     // The resume token kept on disk (back after the host restarts or the app closes).
     if (gv.phase == GuestView::joined && gv.token[0])
     {
@@ -1480,7 +1547,8 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     else
         rv_ = fake_.rooms;
     // Keep the console awake while playing or hosting (every 10 s).
-    const bool hosting_screen = screen_ == Screen::host || screen_ == Screen::host_start || screen_ == Screen::assign;
+    const bool hosting_screen = screen_ == Screen::host || screen_ == Screen::host_start || screen_ == Screen::assign ||
+                                screen_ == Screen::host_chat;
     if ((streaming_ || hosting_screen) && now - last_tick_ >= 10000000)
     {
         last_tick_ = now;
@@ -1490,6 +1558,15 @@ void App::frame(std::uint64_t now, std::uint32_t *ui_px, std::uint32_t *layer) n
     if (hosting_screen && (hv.doc.rev != last_doc_rev_ || hv.phase == CompanionView::pairing))
     {
         last_doc_rev_ = hv.doc.rev;
+        dirty_ = true;
+    }
+    // the room's chat as the host's engine has it (My room's Chat row and the Chat screen)
+    if (hosting_screen && !fake_.on && host_->chat_rev() != host_chat_rev_)
+    {
+        host_chat_rev_ = host_->chat_rev();
+        host_->chat_copy(host_chat_);
+        if (screen_ == Screen::host_chat)
+            host_->chat_read(); // read while it shows (bumps the rev: copied again next frame)
         dirty_ = true;
     }
     // From Home's Host: once the room is known to be closed, "Host a room" opens by itself (once
@@ -1554,6 +1631,10 @@ void App::draw(std::uint32_t *ui_px, std::uint32_t *layer, std::uint64_t now, bo
     case Screen::menu: draw_menu(c); break;
     case Screen::host_start: draw_host_start(c); break;
     case Screen::assign: draw_assign(c); break;
+    case Screen::host_chat:
+        draw_frame(c, nullptr);
+        draw_chat_panel(c, false);
+        break;
     case Screen::playing:
     {
         const GuestView v = guest_view();
@@ -2113,8 +2194,8 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
     const platform::Chords ch = fake_.on ? platform::Chords{fake_.ps, fake_.leave, false, false, false, false}
                                          : platform::chords_peek();
     // A card in the middle of the picture: the whole layer is drawn on (as for the Room menu).
-    const bool card = !ov_open_ && (pad_help_open_ || ps_card_now(v));
-    if (ov_open_ || card)
+    const bool card = !ov_open_ && !cp_.open && (pad_help_open_ || ps_card_now(v));
+    if (ov_open_ || card || cp_.open)
         std::memset(l.pixels(), 0, sizeof(std::uint32_t) * ui::kW * ui::kH);
     else
     {
@@ -2138,6 +2219,8 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
                                  : pick::guest_line(pk, v.queue_pos, v.free_guest, pick_buf, sizeof pick_buf);
     if (v.phase == GuestView::reconnecting)
         banner = tr(S::st_reconnecting), tone = col::accent_dim;
+    else if (ov_note_until_ && now < ov_note_until_ && note_[0] && !ov_open_ && !cp_.open)
+        banner = note_; // the mic switched, a line refused: said over the game for a moment
     else if (role_words[0])
         // a seat given or taken, a viewer's picture paused or back
         banner = role_words, tone = col::accent_dim;
@@ -2254,6 +2337,12 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
         *top = ov < kTopBand ? kTopBand : ov;
     if (!bottom)
         bottom = draw_chat_lines(l, v, now);
+    // Chat over the game (TOUCHPAD + △): the whole layer
+    if (cp_.open && !cp_.host)
+    {
+        draw_chat_panel(l, true);
+        *top = ui::kH;
+    }
     return bottom;
 }
 
@@ -2293,26 +2382,12 @@ void App::draw_pad_cards(Canvas &l, const GuestView &v) noexcept
     const int w = 1240, x = (ui::kW - w) / 2;
     if (pad_help_open_)
     {
-        // "Your controller here": each held chord with its buttons, then what it does
-        const int y = 190, h = 700;
-        panel(x, y, w, h);
-        l.text(Font::title, x + 48, y + 36, tr(S::pad_help_title), col::text, w - 96);
-        int yy = y + 130;
-        const int size = 56;
-        chord(x + 48, yy, size, false);
-        l.text_wrap(Font::body, x + 48, yy + size + 10, w - 96, tr(S::play_hint_ps), col::text, 2);
-        yy += 150;
-        const int tx = chord(x + 48, yy, size, false) + 14;
-        l.text(Font::body, tx, yy + size / 2 - ui::font_height(Font::body) / 2, "→", col::text);
-        l.button(Canvas::Glyph::triangle, tx + 44, yy, size);
-        l.text_wrap(Font::body, x + 48, yy + size + 10, w - 96, tr(S::play_hint_room), col::text, 2);
-        yy += 150;
-        chord(x + 48, yy, size, true);
-        l.text_wrap(Font::body, x + 48, yy + size + 10, w - 96, tr(S::play_hint_leave), col::text, 2);
-        yy += 150;
-        if (platform::kTalkButton)
-            l.text_wrap(Font::small, x + 48, yy, w - 96, tr(S::help_talk), col::muted, 2);
-        const int gx = x + 48, gy = y + h - 70;
+        // The controls (the same cheat sheet the app opens with): TOUCHPAD + one button each
+        const int y = 150, h = 790, cw = 1600, cx = (ui::kW - cw) / 2;
+        panel(cx, y, cw, h);
+        l.text(Font::title, cx + 48, y + 30, tr(S::help_title), col::text, cw - 96);
+        draw_controls(l, cx + 48, y + 120, cw - 96);
+        const int gx = cx + 48, gy = y + h - 70;
         const int bw = l.button(Canvas::Glyph::cross, gx, gy, 44);
         l.text(Font::body, gx + bw + 12, gy + 22 - ui::font_height(Font::body) / 2, tr(S::card_got_it), col::text);
         return;

@@ -45,6 +45,7 @@ import { PlayAppPairing } from "./PlayAppPairing";
 import { hostNotLocalText } from "../../lib/hostRefusalText";
 import { RoomHeader } from "./PlayRoom/RoomHeader";
 import { HostVoice } from "./PlayRoom/HostVoice";
+import { endHostVoice } from "../../lib/room/hostVoice";
 import { useRoomNotice } from "./PlayRoom/RoomNotice";
 import { HubStatusPill } from "../../components/HubStatusPill";
 import { hubHttpBase, type RoomsSource } from "../../lib/room/hubRooms";
@@ -636,6 +637,10 @@ export function PlayTogetherPanel({
   // The PS5's users for the players' "Plays as" lists, read every 3 s while the room shows (the
   // read also tells the engine when a player's user signed out).
   const roomReady = useRoomReadiness(addr, state.open && helperOk);
+  // The room closed: the host's room voice (mic) goes with it, whether or not a panel is open.
+  useEffect(() => {
+    if (!state.open) endHostVoice();
+  }, [state.open]);
   const roomUsers = roomReady.join ? consoleUsers(roomReady.join, roomReady.info, roomReady.stream) : null;
   // An invite lasts 30 minutes: when it lapses while the panel is open, make the next one
   // (otherwise the panel showed "…" with no link and no way to get one).

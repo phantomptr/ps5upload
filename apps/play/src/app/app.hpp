@@ -56,6 +56,7 @@ class App
         terms,    // terms and privacy (from the notice's △)
         host_start, // "Host a room": the room's settings, then Remote Play and the room in one go
         assign,     // "Choose a user": the host gives a waiting player one of the PS5's users
+        host_chat,  // the room's chat as its host (My room's Chat, chat_panel.cpp)
     };
 
     App(const char *version, ui::Image bg, ui::Image logo) noexcept;
@@ -92,7 +93,8 @@ class App
         bool filter_watch = false; // the Rooms filter's "Can watch"
         int rooms_tab = -1;        // the Join list's tab: 0 Public, 1 Private, -1 as it is
         bool ps_card_done = false; // the big "To press PS" card was done once on this PS5
-        bool pad_help = false;     // "Your controller here" open
+        bool pad_help = false;     // the Controls card open
+        bool chat_open = false;    // chat open over the game
     };
     void fake(Screen s, const Fake &f) noexcept
     {
@@ -119,6 +121,11 @@ class App
             settings_.notice = f.notice_accepted;
         settings_.ps_card_done = f.ps_card_done;
         pad_help_open_ = f.pad_help;
+        cp_ = ChatPanel{};
+        cp_.open = f.chat_open;
+        cp_.host = s == Screen::host_chat;
+        if (cp_.host)
+            cp_.open = true;
     }
     // For screenshots: the keyboard, the confirm dialog, the welcome page, the host's tab.
     void fake_keyboard(const char *title, const char *text, bool secret) noexcept;
@@ -479,6 +486,7 @@ class App
             room_pause_all,
             room_take_all, // "Take back all controllers" (Quick Play, 13.1.12; asks first)
             tab_hint, // a line saying the room is closed / easier in PS5Upload
+            chat_open, // "Chat": the room's chat as its host (13.1.12; chat_panel.cpp)
         } kind;
         long long id;
         int player;
@@ -634,9 +642,40 @@ class App
     bool notice_sent_ = false;        // {"notice": n} went on this join
     std::uint32_t refused_seen_ = 0;  // the last comms refusal shown
     std::uint64_t ov_note_until_ = 0; // a refusal's words over the game
-    bool talk_held_ = false; // Create held (push-to-talk), from this frame's chords
+    bool talk_held_ = false; // TOUCHPAD + R1 (or Create) held, from this frame's chords
+    bool talk_turned_on_ = false; // the talk key turned the mic on: off again when it is let go
     chat::Log ov_chat_;
     std::uint32_t ov_chat_rev_ = 0;
+    // The mic switch (TOUCHPAD + L1, the Room menu's Mic): on or off, with the reasons it can't.
+    // `say`: the new state in words over the game for a moment.
+    bool mic_switch(bool on, bool say) noexcept;
+    void say_over_game(const char *words, std::uint64_t us) noexcept;
+
+    // chat_panel.cpp: chat - TOUCHPAD + △ in a game (over the picture; the game gets nothing while
+    // it is open), and My room's Chat for the host on the TV. The last lines (scroll through the
+    // engine's 50), a row of quick messages, and the keyboard: ✕ types, R2 sends, ○ closes.
+    struct ChatPanel
+    {
+        bool open = false;
+        bool host = false; // the host's (sent as the room's host), else this player's
+        int zone = 2;      // 0 the lines, 1 quick messages, 2 the keyboard
+        int scroll = 0;    // lines up from the newest
+        int quick = 0;     // 0-15
+        textkb::Keyboard kb;
+        std::uint64_t typed_us = 0;
+    } cp_;
+    void chat_open(bool host) noexcept;
+    void chat_close() noexcept;
+    void chat_input(std::uint32_t p) noexcept;
+    void draw_chat_panel(ui::Canvas &c, bool layer) noexcept;
+    const chat::Log &chat_lines() const noexcept;
+    chat::Log host_chat_; // the room's chat as the host's engine has it (the companion's doc)
+    std::uint32_t host_chat_rev_ = 0;
+    // The controls (TOUCHPAD + one button) with their buttons drawn: the cheat sheet that opens
+    // the app, Settings › Controls, and the Room menu's Controls. Returns the height used.
+    int draw_controls(ui::Canvas &c, int x, int y, int w) noexcept;
+    bool help_landing_ = false; // the cheat sheet is the app's first screen: ✕ goes on
+    void landing_done() noexcept;
     char device_[32] = {};
     voice::Mixer mixer_;     // each person's volume and mute (this PS5 only)
     std::uint32_t resume_saved_ = 0; // the joined token kept on disk (its first 4 bytes)

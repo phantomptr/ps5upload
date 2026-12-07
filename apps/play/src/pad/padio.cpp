@@ -204,6 +204,7 @@ std::atomic<int> rumble_rc{0};
 void *thread_main(void *) noexcept
 {
     Chords chords;
+    Swallow swallow;
     proto::PadState last_sent;
     std::uint64_t last_send = 0, last_motion = 0;
     bool sent_neutral = false;
@@ -271,11 +272,15 @@ void *thread_main(void *) noexcept
                 last_sent = proto::PadState{};
                 // the chords still work in the Room menu (△ closes it from the chord too)
                 const auto out = front ? chords.update(cur.buttons & ~pb::kIntercepted, now) : Chords::Out{};
+                // what is held now stays the app's after the menu closes, until it is let go
+                swallow.update(cur.buttons & ~pb::kIntercepted, true);
                 pthread_mutex_lock(&lock);
                 chord_view.ps = chord_view.leave = 0;
                 chord_view.room_menu = chord_view.room_menu || out.room_menu;
+                chord_view.chat = chord_view.chat || out.chat;
+                chord_view.mic_toggle = chord_view.mic_toggle || out.mic_toggle;
                 chord_view.leave_now = chord_view.leave_now || out.leave;
-                chord_view.talk = false;
+                chord_view.talk = out.talk; // talking while typing a chat line
                 pthread_mutex_unlock(&lock);
             }
             else
@@ -288,9 +293,12 @@ void *thread_main(void *) noexcept
                 chord_view.ps_sent = chord_view.ps_sent || out.ps_sent;
                 chord_view.leave_now = chord_view.leave_now || out.leave;
                 chord_view.room_menu = chord_view.room_menu || out.room_menu;
+                chord_view.chat = chord_view.chat || out.chat;
+                chord_view.mic_toggle = chord_view.mic_toggle || out.mic_toggle;
                 chord_view.talk = out.talk;
                 pthread_mutex_unlock(&lock);
-                const proto::PadState st = to_state(cur, out.buttons);
+                // the ✕ or ○ that closed a menu or a card is never the game's
+                const proto::PadState st = to_state(cur, swallow.update(out.buttons, false));
                 const bool changed = !proto::same_input(st, last_sent);
                 // Buttons, sticks and touch at once; motion alone 125 times a second; and a
                 // heartbeat every 100 ms.
@@ -371,6 +379,8 @@ platform::Chords chords() noexcept
     chord_view.ps_sent = false;
     chord_view.leave_now = false;
     chord_view.room_menu = false;
+    chord_view.chat = false;
+    chord_view.mic_toggle = false;
     pthread_mutex_unlock(&lock);
     return c;
 }
