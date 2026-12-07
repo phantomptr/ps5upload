@@ -141,3 +141,19 @@ describe("Kraken Mount older than 0.2.1", () => {
     expect(krakenOutdated(null)).toBeNull();
   });
 });
+
+describe("Kraken Mount that mounts disk images (#1148)", () => {
+  const snap = (mounter: string, version: string | null) =>
+    ({ mounter, running: false, errors: [], kraken: { version } }) as unknown as import("../api/ps5").SmpStatus;
+  it("is 0.4.2 or newer, running", async () => {
+    const { krakenMountsImages } = await import("./mounter");
+    for (const v of ["0.4.2", "v0.4.4", "1.0.0"]) expect(krakenMountsImages(snap("kraken", v))).toBe(true);
+    expect(krakenMountsImages(snap("both", "0.4.2"))).toBe(true);
+  });
+  it("is not an older or unknown version, or one that isn't running", async () => {
+    const { krakenMountsImages } = await import("./mounter");
+    for (const v of ["0.4.1", "0.2.0", null, "", "dev"]) expect(krakenMountsImages(snap("kraken", v))).toBe(false);
+    expect(krakenMountsImages(snap("smp", "0.4.4"))).toBe(false);
+    expect(krakenMountsImages(null)).toBe(false);
+  });
+});
