@@ -1,0 +1,484 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download } from "lucide-react";
+import {
+  Badge,
+  Button,
+  OverflowMenu,
+  Spinner,
+  type OverflowMenuItem,
+} from "../../components";
+import { useConfirm } from "../../components/ConfirmDialog";
+import {
+  pkgMetadataConsole,
+  pkgScanExternal,
+  type ExternalPkg,
+  type PkgConsoleMetadata,
+} from "../../api/ps5";
+import type { GameView } from "../../api/games";
+import { hostOf, transferAddr } from "../../lib/addr";
+import { formatBytes } from "../../lib/format";
+import { gamePath } from "../../lib/gamePage";
+import { useTr } from "../../state/lang";
+import { useInstallSettingsStore } from "../../state/installSettings";
+import { pushNotification } from "../../state/notifications";
+import { pkgLibraryStore, usePkgLibrary } from "../../state/pkgLibrary";
+import {
+  addonRows,
+  foundPackages,
+  sourceKinds,
+  updateRows,
+  type AddonRow,
+  type PackageSource,
+  type UpdateRow,
+} from "./addonSources";
+import { installOffers } from "./collectionInstall";
+import { installStagedPkg, stagedPkgAction } from "./installStaged";
+import type { InstalledAddon } from "./installedAddons";
+
+type Tr = ReturnType<typeof useTr>;
+
+/**
+ * The `.pkg` files on the console's USB / extended drives that belong to `titleId`, with their
+ * headers read. Scans when the page opens only while "scan drives automatically" is on (the same
+ * setting Upload & Install follows); otherwise it waits for `scan()`.
+ */
+function useDrivePackages(host: string | null, titleId: string) {
+  const autoScan = useInstallSettingsStore((s) => s.autoScanExternal);
+  const [pkgs, setPkgs] = useState<ExternalPkg[]>([]);
+  const [meta, setMeta] = useState<Record<string, PkgConsoleMetadata>>({});
+  const [scanning, setScanning] = useState(false);
+  const [scanned, setScanned] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const read = useRef<Set<string>>(new Set());
+
+  async function scan() {
+    if (!host?.trim()) return;
+    setScanning(true);
+    try {
+      const all = await pkgScanExternal(transferAddr(host));
+      const id = titleId.toUpperCase();
+      // The scan's title id comes from the file name; a file named otherwise is read below only
+      // when it has none, so a package of this game under any name still counts.
+      setPkgs(all.filter((p) => !p.titleId || p.titleId.toUpperCase() === id));
+      setError(null);
+    } catch (e) {
+      setPkgs([]);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setScanned(true);
+      setScanning(false);
+    }
+  }
+
+  useEffect(() => {
+    setPkgs([]);
+    setMeta({});
+    setScanned(false);
+    read.current = new Set();
+    if (autoScan && host?.trim()) void scan();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, titleId, autoScan]);
+
+  // The scan leaves the content ID, kind and version empty: read each header, one at a time.
+  useEffect(() => {
+    if (!host?.trim()) return;
+    let cancelled = false;
+    void (async () => {
+      for (const p of pkgs) {
+        if (cancelled) return;
+        if (read.current.has(p.path)) continue;
+        read.current.add(p.path);
+        const m = await pkgMetadataConsole(transferAddr(host), p.path, p.size);
+        if (cancelled) {
+          // Read again on the next pass, or this file never gets its header (a rescan
+          // cancels the pass under way).
+          read.current.delete(p.path);
+          return;
+        }
+        if (m) setMeta((prev) => ({ ...prev, [p.path]: m }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pkgs, host]);
+
+  return { pkgs, meta, scanning, scanned, error, scan, autoScan };
+}
+
+function whereLabel(tr: Tr, s: PackageSource): string {
+  switch (s.kind) {
+    case "console":
+      return tr("game_pkgs_src_console", { drive: s.drive }, "the PS5's {drive}");
+    case "library":
+      return tr("game_pkgs_src_library", undefined, "PS5Upload's library");
+    case "computer":
+      return tr("game_pkgs_src_computer", undefined, "this computer");
+  }
+}
+
+function kindLabel(tr: Tr, k: PackageSource["kind"]): string {
+  switch (k) {
+    case "console":
+      return tr("game_pkgs_on_console", undefined, "PS5 drive");
+    case "library":
+      return tr("game_pkgs_on_library", undefined, "PS5Upload's library");
+    case "computer":
+      return tr("game_pkgs_on_computer", undefined, "this computer");
+  }
+}
+
+/** "Package on: PS5 drive, this computer". */
+function OnLine({ sources }: { sources: PackageSource[] }) {
+  const tr = useTr();
+  if (sources.length === 0) return null;
+  return (
+    <span>
+      ·{" "}
+      {tr(
+        "game_pkgs_on",
+        { where: sourceKinds(sources).map((k) => kindLabel(tr, k)).join(", ") },
+        "package on: {where}",
+      )}
+    </span>
+  );
+}
+
+/**
+ * The Add-ons / Updates tab body: every add-on (or update) of the game with whether the console
+ * has it, and every package file that installs it, merged by content ID (add-ons) or version
+ * (updates) so one file found in three places is one row.
+ */
+export function GamePackages({
+  titleId,
+  title,
+  host,
+  view,
+  kind,
+  installed,
+  inventoryReady,
+}: {
+  titleId: string;
+  title: string;
+  host: string;
+  view: GameView | null;
+  kind: "addons" | "updates";
+  /** The add-ons the console has (Add-ons tab); ignored for Updates. */
+  installed: InstalledAddon[];
+  /** The console's add-ons were read (or Updates, which needs no read). */
+  inventoryReady: boolean;
+}) {
+  const tr = useTr();
+  const drives = useDrivePackages(host, titleId);
+  const library = usePkgLibrary(host, (s) => s.entries);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const { confirm, dialog } = useConfirm();
+  const consoleEntry = view?.consoles.find((c) => c.host === hostOf(host));
+  // Unknown (no read of this console yet) counts as installed: the question is a warning, not a
+  // gate, and asking it on a guess would be noise.
+  const baseInstalled = consoleEntry?.installed ?? true;
+
+  const found = useMemo(
+    () =>
+      foundPackages(titleId, {
+        external: drives.pkgs,
+        meta: drives.meta,
+        library: library ?? [],
+        copies: view?.copies ?? [],
+      }),
+    [titleId, drives.pkgs, drives.meta, library, view?.copies],
+  );
+  const addons = useMemo(() => addonRows(installed, found), [installed, found]);
+  const consoleVersion = consoleEntry?.installed ? (consoleEntry.version ?? null) : null;
+  // Cheap enough to work out on each render (a handful of rows).
+  const updates = updateRows(found, consoleVersion);
+
+  const whatUpdate = tr("pkglib.addon.update", undefined, "update");
+  const confirmWithoutBase = (s: PackageSource) =>
+    confirm({
+      title: tr("pkglib.baseMissing.title", undefined, "Base game isn't installed"),
+      message:
+        s.kind === "library" && s.entry.platform !== "ps5"
+          ? tr(
+              "pkglib.baseMissing.body",
+              { kind: whatUpdate, id: titleId },
+              `This ${whatUpdate} is for ${titleId}, but its base game isn't installed on the PS5. Sony's installer will accept it, but nothing installs until the base game is on the console — install the base first.`,
+            )
+          : tr(
+              "pkglib.baseMissing.bodyPs5",
+              { kind: whatUpdate, id: titleId },
+              `This ${whatUpdate} is for ${titleId}, but its base game isn't installed on the PS5. Some PS5 updates carry the whole app and install on their own; if this one can't, the PS5 will say so.`,
+            ),
+      confirmLabel: tr("pkglib.baseMissing.installAnyway", undefined, "Install anyway"),
+    });
+
+  /** Install one file. An update asks first when the base game is not on the console; an add-on
+   *  never does (it installs into its own folder, #924). */
+  async function install(s: PackageSource, isUpdate: boolean) {
+    if (busy.has(s.path)) return;
+    if (s.kind === "library") {
+      await installStagedPkg({
+        host,
+        entry: s.entry,
+        baseInstalled: baseInstalled || !isUpdate,
+        confirmWithoutBase: () => confirmWithoutBase(s),
+      });
+      return;
+    }
+    if (isUpdate && !baseInstalled && !(await confirmWithoutBase(s))) return;
+    if (s.kind === "computer") {
+      installOffers(hostOf(host), [{ game: { title }, offer: s.offer }]);
+      pushNotification(
+        "info",
+        tr("collection.queued", { n: 1 }, "{n} packages queued for install"),
+        { link: gamePath(titleId) },
+      );
+      return;
+    }
+    setBusy((b) => new Set(b).add(s.path));
+    try {
+      const r = await pkgLibraryStore(host).getState().installExternal(s.pkg, host);
+      if (!r.ok)
+        pushNotification(
+          "error",
+          tr(
+            "game_pkgs_install_failed",
+            { error: r.message ?? "" },
+            "Install failed: {error}",
+          ),
+        );
+    } finally {
+      setBusy((b) => {
+        const n = new Set(b);
+        n.delete(s.path);
+        return n;
+      });
+    }
+  }
+
+  const sourceBusy = (s: PackageSource) =>
+    busy.has(s.path) || (s.kind === "library" && stagedPkgAction(s.entry) === "busy");
+
+  function menuItems(
+    sources: PackageSource[],
+    again: boolean,
+    isUpdate: boolean,
+    showVersion: boolean,
+  ): OverflowMenuItem[] {
+    return sources.map((s) => {
+      const where = whereLabel(tr, s);
+      const label = again
+        ? tr("game_pkgs_reinstall_from", { where }, "Reinstall from {where}")
+        : tr("game_pkgs_install_from", { where }, "Install from {where}");
+      return {
+        label: showVersion && s.version ? `${label} · v${s.version}` : label,
+        description: s.path,
+        disabled: sourceBusy(s),
+        loading: busy.has(s.path),
+        onSelect: () => void install(s, isUpdate),
+      };
+    });
+  }
+
+  const differentVersions = (sources: PackageSource[]) =>
+    new Set(sources.map((s) => s.version)).size > 1;
+
+  /** The row's buttons: Install from the nearest newest file when the console lacks it, and a
+   *  menu of every file (Reinstall from … when it has it). */
+  function actions(sources: PackageSource[], again: boolean, isUpdate: boolean) {
+    if (sources.length === 0) return null;
+    const first = sources[0];
+    return (
+      <div className="flex shrink-0 items-center gap-2">
+        {!again &&
+          (sourceBusy(first) ? (
+            <Badge tone="neutral" variant="soft">
+              {tr("pkglib.installing", undefined, "Installing…")}
+            </Badge>
+          ) : (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<Download size={13} />}
+              title={whereLabel(tr, first)}
+              onClick={() => void install(first, isUpdate)}
+            >
+              {tr("pkglib.install", undefined, "Install")}
+            </Button>
+          ))}
+        {(again || sources.length > 1) && (
+          <OverflowMenu
+            items={menuItems(sources, again, isUpdate, differentVersions(sources))}
+            ariaLabel={tr("game_pkgs_more", undefined, "More install options")}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const drivesLine = (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]">
+      {drives.scanning ? (
+        <>
+          <Spinner size={12} />
+          {tr("game_pkgs_scanning", undefined, "Checking the PS5's drives…")}
+        </>
+      ) : drives.error ? (
+        <span>
+          {tr(
+            "game_pkgs_scan_failed",
+            { error: drives.error },
+            "Couldn't check the PS5's drives: {error}",
+          )}
+        </span>
+      ) : !drives.scanned ? (
+        <span>
+          {tr(
+            "game_pkgs_not_scanned",
+            undefined,
+            "The PS5's USB and extended drives weren't checked (scanning them automatically is off).",
+          )}
+        </span>
+      ) : null}
+      {!drives.scanning && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void drives.scan()}
+          data-testid="game-pkgs-scan"
+        >
+          {drives.scanned
+            ? tr("pkglib.external.rescan", undefined, "Refresh")
+            : tr("game_pkgs_scan", undefined, "Check the PS5's drives")}
+        </Button>
+      )}
+    </div>
+  );
+
+  const rowMeta = (bits: (string | null | false | undefined)[]) =>
+    bits.filter(Boolean).map((b, i) => (
+      <span key={i} className={i === 0 ? "truncate font-mono" : undefined}>
+        {i > 0 ? "· " : ""}
+        {b}
+      </span>
+    ));
+
+  if (kind === "updates") {
+    const have = consoleVersion;
+    return (
+      <section data-testid="game-update-packages">
+        {dialog}
+        <p className="mb-2 text-xs text-[var(--color-muted)]">
+          {have
+            ? tr("game_pkgs_console_version", { version: have }, "On this PS5: v{version}")
+            : !consoleEntry
+              ? null
+              : !consoleEntry.installed
+                ? tr("game_pkgs_console_no_game", undefined, "The game isn't installed on this PS5.")
+                : tr("game_pkgs_console_version_unknown", undefined, "The PS5 didn't report the installed version.")}
+        </p>
+        {updates.length === 0 ? (
+          <p className="text-sm text-[var(--color-muted)]">
+            {tr(
+              "game_pkgs_updates_none",
+              undefined,
+              "No update packages for this game on the PS5's drives, in PS5Upload's library or on this computer.",
+            )}
+          </p>
+        ) : (
+          <ul className="divide-y divide-[var(--color-border)]">
+            {updates.map((u: UpdateRow) => (
+              <li
+                key={u.version || u.sources[0].path}
+                className="flex items-center justify-between gap-4 py-2"
+                data-testid="game-update-row"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <span className="font-mono">
+                      {u.version ? `v${u.version}` : u.sources[0].path.split("/").pop()}
+                    </span>
+                    {u.state === "installed" && (
+                      <Badge tone="good" variant="soft">
+                        {tr("game_hub_installed", undefined, "Installed")}
+                      </Badge>
+                    )}
+                    {u.state === "older" && (
+                      <Badge tone="neutral" variant="soft">
+                        {tr("game_pkgs_older", undefined, "Older than installed")}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-[var(--color-muted)]">
+                    {u.sources[0].size > 0 && <span>{formatBytes(u.sources[0].size)}</span>}
+                    <OnLine sources={u.sources} />
+                  </div>
+                </div>
+                {actions(u.sources, u.state === "installed" || u.state === "older", true)}
+              </li>
+            ))}
+          </ul>
+        )}
+        {drivesLine}
+      </section>
+    );
+  }
+
+  const addonRow = (a: AddonRow, again: boolean) => (
+    <li
+      key={a.label}
+      className="flex items-center justify-between gap-4 py-2"
+      data-testid={again ? "game-installed-addon" : "game-missing-addon"}
+    >
+      <div className="min-w-0">
+        <div className="truncate text-sm font-medium">{a.name}</div>
+        <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-[var(--color-muted)]">
+          {rowMeta([
+            a.label,
+            (a.installed?.size ?? a.sources[0]?.size ?? 0) > 0 &&
+              formatBytes(a.installed?.size ?? a.sources[0].size),
+            a.installed?.drive,
+          ])}
+          <OnLine sources={a.sources} />
+        </div>
+      </div>
+      {actions(a.sources, again, false)}
+    </li>
+  );
+
+  return (
+    <>
+      {dialog}
+      {inventoryReady && addons.installed.length > 0 && (
+        <ul
+          className="mb-2 divide-y divide-[var(--color-border)]"
+          data-testid="game-installed-addons-list"
+        >
+          {addons.installed.map((a) => addonRow(a, true))}
+        </ul>
+      )}
+      <section
+        className="mt-3 border-t border-[var(--color-border)] pt-3"
+        data-testid="game-missing-addons"
+      >
+        <h3 className="mb-2 text-xs font-semibold text-[var(--color-muted)]">
+          {tr("game_pkgs_missing", undefined, "Not installed")}
+        </h3>
+        {!inventoryReady ? null : addons.missing.length === 0 ? (
+          <p className="text-sm text-[var(--color-muted)]">
+            {tr(
+              "game_pkgs_missing_none",
+              undefined,
+              "No other add-ons for this game on the PS5's drives, in PS5Upload's library or on this computer.",
+            )}
+          </p>
+        ) : (
+          <ul className="divide-y divide-[var(--color-border)]">
+            {addons.missing.map((a) => addonRow(a, false))}
+          </ul>
+        )}
+        {drivesLine}
+      </section>
+    </>
+  );
+}

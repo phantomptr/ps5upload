@@ -362,6 +362,15 @@ pub const PLAIN_PATH_CONTENT_WAIT: std::time::Duration = std::time::Duration::fr
 pub const PLAIN_PATH_NO_CONTENT_HINT: &str = "The PS5 accepted the package by file path, but no game content appeared on any drive, so it is not installed. If a tile for it shows on the home screen, delete it there. The package was kept: let the PS5 reach this computer and use Stream & install, or install it on the console from Settings > System > Debug Settings > Game > Package Installer.";
 
 /// What the user reads when the last resort was refused too.
+/// A streamed link whose server stopped answering or refused a part (`at`, a byte offset): the
+/// PS5 only saw a response cut short and stopped with `code` (#1154).
+pub fn link_source_failed_hint(at: u64, code: u32) -> String {
+    format!(
+        "The download link's server stopped answering at {:.1} GB (it refused that part of the file), so the PS5 stopped (0x{code:08X}). Nothing on the PS5 changed. Try again later, or send the link straight to the PS5 instead of streaming it through this computer.",
+        at as f64 / 1e9
+    )
+}
+
 pub fn path_fallback_refused_hint(code: u32) -> String {
     format!(
         "The PS5 could not reach this computer to fetch the package, and it also refused the copy on its own storage by file path (0x{code:08X}). Nothing was changed and the package was kept. Either let the PS5 reach this computer (allow ps5upload through the firewall, same network, Proxy Server set to Do Not Use) and use Stream & install, or install it on the console from Settings > System > Debug Settings > Game > Package Installer."
@@ -2604,6 +2613,11 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             let s = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
             s.get(sid).map(|x| (x.bytes_served, x.total_size))
         });
+        // A read from the link failed before the refusal: its server is why (#1154).
+        let source_failed = session_id.as_ref().and_then(|sid| {
+            let s = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            s.get(sid).and_then(|x| x.source_failed_at)
+        });
         let never_fetched = fetched.is_some_and(|(served, _)| served == 0);
         let net_diag = if never_fetched && is_network_class(code) {
             match served_from.as_deref() {
@@ -2613,7 +2627,9 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         } else {
             None
         };
-        let hint = if via_plain_path {
+        let hint = if let Some(at) = source_failed {
+            Some(link_source_failed_hint(at, code))
+        } else if via_plain_path {
             Some(path_fallback_refused_hint(code))
         } else if never_fetched && is_network_class(code) {
             Some(stream_unreachable_hint(
@@ -5247,6 +5263,14 @@ mod tests {
             verdict_after_wait(PV::Regressed, true, false),
             Verdict::Unverified
         );
+    }
+
+    #[test]
+    fn a_link_that_stopped_answering_is_named_with_where() {
+        let h = link_source_failed_hint(216_162_500_608, 0x80B2_2500);
+        assert!(h.contains("216.2 GB"), "{h}");
+        assert!(h.contains("0x80B22500"), "{h}");
+        assert!(h.contains("send the link straight to the PS5"), "{h}");
     }
 
     #[test]

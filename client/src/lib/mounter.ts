@@ -123,6 +123,18 @@ export function krakenOutdated(kraken: KrakenStatus | null | undefined): string 
   return compareVersions(v, KRAKEN_MIN_VERSION) === -1 ? v : null;
 }
 
+/** The first Kraken Mount that mounts disk images itself (.exfat, .ffpkg, .ffpfs, .ffpfsc). */
+export const KRAKEN_IMAGES_VERSION = "0.4.2";
+
+/** Kraken Mount runs and is new enough to mount disk images: a game from an image is playable
+ *  without ShadowMount+, whatever stale mount.lnk / mount_img.lnk it left say (#1148). An
+ *  unknown version counts as not. */
+export function krakenMountsImages(s: SmpStatus | null | undefined): boolean {
+  if (!krakenRuns(s)) return false;
+  const v = s?.kraken?.version?.trim().replace(/^v/i, "");
+  return !!v && /^\d/.test(v) && compareVersions(v, KRAKEN_IMAGES_VERSION) !== -1;
+}
+
 // ─── Kraken Mount's games are never cleaned up (#894) ────────────────
 //
 // A `.pkg` Kraken Mount mounts IS the game: deleting it, moving it or "freeing" it takes the game

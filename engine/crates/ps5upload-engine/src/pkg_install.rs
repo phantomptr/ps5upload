@@ -221,6 +221,10 @@ pub struct InstallSession {
     /// previous "every 512 requests" trigger never fired once on exactly the
     /// slow installs it existed to explain.
     pub last_rate_log_unix: u64,
+    /// Where a read from the package's link (Install from a link, streamed through this engine)
+    /// failed: its server stopped answering or refused that part. The PS5 only sees a response
+    /// cut short and stops with its own code, so the install's hint says this instead (#1154).
+    pub source_failed_at: Option<u64>,
     /// Total response-body bytes served across Range requests. This may exceed
     /// package size when Sony retries a range; it is diagnostic, not progress.
     pub bytes_served: u64,
@@ -487,6 +491,7 @@ mod persist {
                     requests_served: 0,
                     last_rate_log_unix: 0,
                     bytes_served: 0,
+                    source_failed_at: None,
                     transfer_bytes: 0,
                     transfer: TransferCoverage::new(s.total_size),
                     remote: None,
@@ -2219,6 +2224,7 @@ pub(crate) async fn install_start_handler(
         requests_served: 0,
         last_rate_log_unix: 0,
         bytes_served: 0,
+        source_failed_at: None,
         transfer_bytes: 0,
         transfer: TransferCoverage::new(expected_size),
         remote,
@@ -3437,6 +3443,15 @@ fn note_range_end(
         crate::install::serve_log::Outcome::ReadError(m) => Some(m.clone()),
         _ => None,
     };
+    if message
+        .as_deref()
+        .is_some_and(|m| m.contains("remote fetch failed"))
+    {
+        let mut ss = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(sess) = ss.get_mut(sid) {
+            sess.source_failed_at.get_or_insert(start);
+        }
+    }
     let log_it = state
         .serve_log
         .finish(sid, seq, sent, outcome, std::time::Instant::now());
@@ -5910,6 +5925,7 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
             requests_served: 0,
             last_rate_log_unix: 0,
             bytes_served: 0,
+            source_failed_at: None,
             transfer_bytes: 0,
             transfer: TransferCoverage::new(total),
             remote: None,

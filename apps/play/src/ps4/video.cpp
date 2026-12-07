@@ -25,7 +25,31 @@ constexpr std::uint32_t kSysmoduleVideodec2 = 0xcf; // ORBIS_SYSMODULE_VIDEODEC2
 
 // ---- the decoder ----------------------------------------------------------------------------
 Mem queue_mem;
+VdecComputeMemory queue_info{};
 void *compute_queue = nullptr;
+
+// The decoder library is unloaded while the app is away (give_back): a decoder deleted and its
+// queue given back still made the PS4 report CE-34878-0 on close (closetest4).
+bool lib_loaded = false;
+
+bool take_queue() noexcept
+{
+    if (compute_queue)
+        return true;
+    if (!lib_loaded)
+    {
+        const int rc = sceSysmoduleLoadModule(kSysmoduleVideodec2);
+        log("video: load libSceVideodec2 again %#x", rc);
+        lib_loaded = rc == 0;
+    }
+    VdecComputeConfig config{};
+    config.this_size = sizeof config;
+    const int rc = sceVideodec2AllocateComputeQueue(&config, &queue_info, &compute_queue);
+    log("video: compute queue %#x", rc);
+    if (rc != 0)
+        compute_queue = nullptr;
+    return rc == 0;
+}
 
 struct Decoder
 {
@@ -85,9 +109,32 @@ int create(Decoder &d, VdecConfig &c, std::uint32_t level) noexcept
     return sceVideodec2CreateDecoder(&c, &m, &d.dec);
 }
 
+// The decoder and the compute queue go back when a stream ends (see take_queue).
+void give_back(Decoder &d) noexcept
+{
+    close_decoder(d);
+    if (compute_queue)
+    {
+        log("video: compute queue given back %#x", sceVideodec2ReleaseComputeQueue(compute_queue));
+        compute_queue = nullptr;
+    }
+}
+
+// Away (the PS4's screens are up): the library goes too, with every thread it started.
+void unload_lib() noexcept
+{
+    if (lib_loaded && !compute_queue)
+    {
+        log("video: unload libSceVideodec2 %#x", sceSysmoduleUnloadModule(kSysmoduleVideodec2));
+        lib_loaded = false;
+    }
+}
+
 bool open_decoder(Decoder &d) noexcept
 {
     close_decoder(d);
+    if (!take_queue())
+        return false;
     VdecConfig c{};
     c.this_size = sizeof c;
     c.resource_type = 1;
@@ -153,6 +200,9 @@ unsigned q_head = 0, q_count = 0;
 pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t q_cond = PTHREAD_COND_INITIALIZER;
 bool active = false, waiting_key = true;
+// The app is behind the PS4's own screens (home, the PS menu): no decoder and no compute queue held
+// then, so the PS4 closing it from there sees nothing in use (CE-34878-0).
+bool away = false;
 unsigned generation = 0;
 std::uint8_t header_buf[16384];
 std::size_t header_len = 0;
@@ -181,7 +231,7 @@ void *thread_main(void *) noexcept
         pthread_mutex_lock(&q_lock);
         while (q_count == 0 && seen_gen == generation)
             pthread_cond_wait(&q_cond, &q_lock);
-        const bool is_active = active;
+        const bool is_active = active && !away;
         const unsigned gen = generation;
         // Take the next access unit straight into the decoder's own buffer, under the lock:
         // the network thread may reuse its queue slot as soon as it is popped.
@@ -209,6 +259,12 @@ void *thread_main(void *) noexcept
             errors_in_row = 0;
             if (is_active)
                 open_decoder(dec);
+            else
+            {
+                give_back(dec);
+                if (away)
+                    unload_lib();
+            }
             continue;
         }
         if (!au)
@@ -267,6 +323,7 @@ bool init() noexcept
     const std::uint64_t t0 = net::now_us();
     int rc = sceSysmoduleLoadModule(kSysmoduleVideodec2);
     log("video: load libSceVideodec2 %#x in %.1f ms", rc, static_cast<double>(net::now_us() - t0) / 1000.0);
+    lib_loaded = rc == 0;
     VdecComputeMemory info{};
     info.this_size = sizeof info;
     rc = sceVideodec2QueryComputeMemoryInfo(&info);
@@ -275,14 +332,11 @@ bool init() noexcept
         log("video: compute memory query %#x", rc);
         return false;
     }
-    info.cpu_gpu_memory = queue_mem.addr;
-    info.cpu_gpu_memory_size = queue_mem.len;
-    VdecComputeConfig config{};
-    config.this_size = sizeof config;
-    rc = sceVideodec2AllocateComputeQueue(&config, &info, &compute_queue);
-    log("video: compute queue %#x", rc);
-    if (rc != 0)
-        return false;
+    queue_info = info;
+    queue_info.cpu_gpu_memory = queue_mem.addr;
+    queue_info.cpu_gpu_memory_size = queue_mem.len;
+    // The compute queue is taken only while a stream plays (open_session) and given back when it
+    // ends: a queue held when the PS4 closes the app made it report CE-34878-0 on every close.
     static Mem slot_mem;
     if (!mem_direct(slot_mem, kAuMax * kQueue, k16K, kMemWbOnion, kProtCpuGpuRw))
         return false;
@@ -315,6 +369,8 @@ void end() noexcept
     pthread_mutex_lock(&q_lock);
     active = false;
     q_count = 0;
+    ++generation; // the decoder thread gives the decoder and its queue back
+    pthread_cond_signal(&q_cond);
     pthread_mutex_unlock(&q_lock);
 }
 
@@ -332,7 +388,7 @@ void header(const std::uint8_t *d, std::size_t n) noexcept
 void access_unit(const std::uint8_t *d, std::size_t n) noexcept
 {
     pthread_mutex_lock(&q_lock);
-    if (!active || !slots[0].data) // not joined, or init() did not get its memory
+    if (!active || away || !slots[0].data) // not joined, behind the PS4's screens, or no memory
     {
         pthread_mutex_unlock(&q_lock);
         return;
@@ -392,10 +448,24 @@ void access_unit(const std::uint8_t *d, std::size_t n) noexcept
     pthread_mutex_unlock(&q_lock);
 }
 
+void set_away(bool now_away) noexcept
+{
+    pthread_mutex_lock(&q_lock);
+    if (away != now_away)
+    {
+        away = now_away;
+        q_count = 0;
+        waiting_key = true; // back: start again at a keyframe (asked for, as after a loss)
+        ++generation;       // the decoder thread gives back or takes the decoder and its queue
+        pthread_cond_signal(&q_cond);
+    }
+    pthread_mutex_unlock(&q_lock);
+}
+
 bool wants_keyframe() noexcept
 {
     pthread_mutex_lock(&q_lock);
-    const bool w = active && waiting_key;
+    const bool w = active && !away && waiting_key;
     pthread_mutex_unlock(&q_lock);
     return w;
 }

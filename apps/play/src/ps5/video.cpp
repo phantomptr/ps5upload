@@ -26,7 +26,21 @@ constexpr std::size_t kAuMin = 4; // a start code and one byte: anything shorter
 
 // ---- the decoder ----------------------------------------------------------------------------
 Mem queue_mem;
+VdecComputeMemory queue_info{};
 void *compute_queue = nullptr;
+
+bool take_queue() noexcept
+{
+    if (compute_queue)
+        return true;
+    VdecComputeConfig config{};
+    config.this_size = sizeof config;
+    const int rc = sceVideodec2AllocateComputeQueue(&config, &queue_info, &compute_queue);
+    log("video: compute queue %#x", rc);
+    if (rc != 0)
+        compute_queue = nullptr;
+    return rc == 0;
+}
 void *cpu_block = nullptr;
 std::size_t cpu_block_len = 0;
 
@@ -53,9 +67,22 @@ void close_decoder(Decoder &d) noexcept
     d = Decoder{};
 }
 
+// The decoder and the compute queue go back when a stream ends or the app is behind the PS5's screens.
+void give_back(Decoder &d) noexcept
+{
+    close_decoder(d);
+    if (compute_queue)
+    {
+        log("video: compute queue given back %#x", sceVideodec2ReleaseComputeQueue(compute_queue));
+        compute_queue = nullptr;
+    }
+}
+
 bool open_decoder(Decoder &d, std::uint32_t codec) noexcept
 {
     close_decoder(d);
+    if (!take_queue())
+        return false;
     d.codec = codec;
     VdecConfig c{};
     c.this_size = sizeof c;
@@ -159,6 +186,7 @@ unsigned q_head = 0, q_count = 0;
 pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t q_cond = PTHREAD_COND_INITIALIZER;
 bool active = false, hevc = false, waiting_key = true;
+bool away = false; // behind the PS5's own screens: no decoder or compute queue held
 unsigned generation = 0;
 std::uint8_t header_buf[16384];
 std::size_t header_len = 0;
@@ -176,7 +204,7 @@ void *thread_main(void *) noexcept
         pthread_mutex_lock(&q_lock);
         while (q_count == 0 && seen_gen == generation)
             pthread_cond_wait(&q_cond, &q_lock);
-        const bool want_hevc = hevc, is_active = active;
+        const bool want_hevc = hevc, is_active = active && !away;
         const unsigned gen = generation;
         // Take the next access unit straight into the decoder's own buffer, under the lock:
         // the network thread may reuse its queue slot as soon as it is popped.
@@ -211,6 +239,8 @@ void *thread_main(void *) noexcept
                 close_decoder(dec);
                 open_decoder(dec, codec);
             }
+            else if (!is_active)
+                give_back(dec);
             continue;
         }
         if (au)
@@ -306,14 +336,11 @@ bool init() noexcept
         log("video: compute memory query %#x", rc);
         return false;
     }
-    info.cpu_gpu_memory = queue_mem.addr;
-    info.cpu_gpu_memory_size = queue_mem.len;
-    VdecComputeConfig config{};
-    config.this_size = sizeof config;
-    rc = sceVideodec2AllocateComputeQueue(&config, &info, &compute_queue);
-    log("video: compute queue %#x", rc);
-    if (rc != 0)
-        return false;
+    queue_info = info;
+    queue_info.cpu_gpu_memory = queue_mem.addr;
+    queue_info.cpu_gpu_memory_size = queue_mem.len;
+    // The compute queue is taken only while a stream plays and the app is in front (open_decoder),
+    // and given back otherwise: the PS4 reported CE-34878-0 on closing an app that held one.
     for (auto &s : slots)
     {
         s.data = big_alloc(kAuMax);
@@ -344,6 +371,8 @@ void end() noexcept
     pthread_mutex_lock(&q_lock);
     active = false;
     q_count = 0;
+    ++generation; // the decoder thread gives the decoder and its queue back
+    pthread_cond_signal(&q_cond);
     pthread_mutex_unlock(&q_lock);
 }
 
@@ -362,7 +391,7 @@ void header(const std::uint8_t *d, std::size_t n) noexcept
 void access_unit(const std::uint8_t *d, std::size_t n) noexcept
 {
     pthread_mutex_lock(&q_lock);
-    if (!active)
+    if (!active || away)
     {
         pthread_mutex_unlock(&q_lock);
         return;
@@ -426,10 +455,24 @@ void access_unit(const std::uint8_t *d, std::size_t n) noexcept
     pthread_mutex_unlock(&q_lock);
 }
 
+void set_away(bool now_away) noexcept
+{
+    pthread_mutex_lock(&q_lock);
+    if (away != now_away)
+    {
+        away = now_away;
+        q_count = 0;
+        waiting_key = true; // back: start again at a keyframe (asked for, as after a loss)
+        ++generation;       // the decoder thread gives back or takes the decoder and its queue
+        pthread_cond_signal(&q_cond);
+    }
+    pthread_mutex_unlock(&q_lock);
+}
+
 bool wants_keyframe() noexcept
 {
     pthread_mutex_lock(&q_lock);
-    const bool w = active && waiting_key;
+    const bool w = active && !away && waiting_key;
     pthread_mutex_unlock(&q_lock);
     return w;
 }

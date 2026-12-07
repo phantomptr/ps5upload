@@ -37,6 +37,9 @@ enum Row : int
     r_show_chat,
     r_people, // then one row per other person
 };
+// The rows after the people: Controller help, Rules, Leave room (13.1.12 added the first; the
+// cursor kept by ov_sync was clamped short of Leave room while this said 2).
+constexpr int kTailRows = 3;
 
 // A straight-alpha panel on the overlay layer.
 void panel(Canvas &l, int x, int y, int w, int h, std::uint32_t c, unsigned a) noexcept
@@ -292,7 +295,7 @@ bool App::ov_sync(const rooms::RoomState &rs, bool keep) noexcept
     bool lost = false;
     if (keep)
     {
-        const int at = stay::resolve(ov_cur_, ov_sel_, r_people, ids, np, 2, source, &lost);
+        const int at = stay::resolve(ov_cur_, ov_sel_, r_people, ids, np, kTailRows, source, &lost);
         if (at != ov_sel_)
             ov_sel_ = at, dirty_ = true;
     }
@@ -431,7 +434,7 @@ void App::input_overlay(std::uint32_t p) noexcept
     const rooms::RoomState &rs = v.room;
     Other people[8];
     const int np = others(rs, people, 8);
-    const int n = r_people + np + 3; // + Controller help, Rules, Leave
+    const int n = r_people + np + kTailRows; // + Controller help, Rules, Leave
     const int r_help = r_people + np, r_rules = r_help + 1, r_leave = r_rules + 1;
     // "Ask for a seat" while watching (where the host's engine takes the ask): a row above the
     // quick messages, as "I'm ready" is for a player
@@ -857,7 +860,7 @@ int App::draw_overlay(Canvas &l, const GuestView &v, std::uint64_t now) noexcept
     // the rows
     Other people[8];
     const int np = others(rs, people, 8);
-    const int rows_n = r_people + np + 3;
+    const int rows_n = r_people + np + kTailRows;
     // the rows scroll so the one chosen is always on screen (Leave room is last)
     const int fit = (y + h - 90 - yy) / 47;
     int first = r_type;

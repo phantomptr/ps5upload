@@ -7,7 +7,7 @@ import { hostOf, mgmtAddr } from "../../lib/addr";
 import { humanizePs5Error } from "../../lib/humanizeError";
 import { invoke } from "../../lib/invokeLogged";
 import { usePayloadCopy } from "../../lib/payloadCopy";
-import { krakenRuns, useMounterFor, useMounterStore } from "../../lib/mounter";
+import { krakenMountsImages, krakenRuns, useMounterFor, useMounterStore } from "../../lib/mounter";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 
@@ -47,6 +47,7 @@ export function useSmpState(host: string): {
     status !== null &&
     status !== "checking" &&
     !status.running &&
+    !krakenMountsImages(status) &&
     !status.errors.some((e) => e.startsWith("proc list:"));
   const recheck = useCallback(() => setTick((t) => t + 1), []);
   return { status, absent, recheck };
@@ -73,7 +74,8 @@ export function SmpNeededWarning({
       { name: "All files", extensions: ["*"] },
     ],
   });
-  // Kraken Mount runs: it mounts no disk images, and ShadowMount+ must not be started beside it
+  // Kraken Mount older than 0.4.2 runs (a newer one mounts images: useSmpState's `absent` is false
+  // then and this card isn't shown): it mounts no disk images, and ShadowMount+ must not be started beside it
   // (the engine refuses that send too), so there is nothing to send here.
   if (krakenRuns(mounter)) {
     return (

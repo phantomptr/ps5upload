@@ -21,6 +21,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <pthread.h>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
@@ -322,6 +323,46 @@ void on_term(int) noexcept
     log("app: SIGTERM");
     _exit(0);
 }
+// 13.1.13's close handler never ran on the PS4 (the log just stops, then CE-34878-0): the PS4 ends
+// the app some other way, and a thread most likely faults while it does. Say which signal, where
+// and on which thread, then end quietly: the log tells the next close's story.
+void on_fatal(int sig, siginfo_t *si, void *) noexcept
+{
+    log("app: signal %d (code %d) at %p on thread %#lx: ending", sig, si ? si->si_code : 0,
+        si ? si->si_addr : nullptr, static_cast<unsigned long>(pthread_self()));
+    _exit(0);
+}
+void catch_fatal() noexcept
+{
+    struct sigaction sa = {};
+    sa.__sa_handler.__sa_sigaction = on_fatal; // the toolchain's sa_sigaction macro names a missing member
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    static const int kSigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2};
+    for (const int sig : kSigs)
+        sigaction(sig, &sa, nullptr);
+    signal(SIGPIPE, SIG_IGN); // a closed socket is an error return, not the end of the app
+}
+// The close test (CE-34878-0 on every close, 13.1.13): /data/ps5upload-play/close-test.txt names
+// parts to leave out at start ("video display pad voice sound net app"), so one installed build can
+// tell which part makes the PS4 report an error when it closes the app. No file: everything starts.
+// sceSystemServiceGetStatus's answer (SceSystemServiceStatus; the rest kept as reserved bytes).
+struct SystemServiceStatus
+{
+    std::int32_t event_num;
+    bool system_ui_overlaid;
+    bool in_background;
+    bool cpu_mode7_normal;
+    bool live_streaming;
+    bool out_of_vr_area;
+    std::uint8_t reserved[251];
+};
+extern "C" int sceSystemServiceGetStatus(SystemServiceStatus *status);
+char close_test[200] = {};
+bool skip(const char *part) noexcept
+{
+    return close_test[0] && std::strstr(close_test, part) != nullptr;
+}
 } // namespace
 
 int main()
@@ -331,8 +372,15 @@ int main()
     std::snprintf(path, sizeof path, "%s/log.txt", kDir);
     log_open(path);
     log("==== PS5Upload Play %s (PS4 spike, pid %d)", PLAY_VERSION, getpid());
+    {
+        std::snprintf(path, sizeof path, "%s/close-test.txt", kDir);
+        const long n = platform::read_file(path, close_test, sizeof close_test - 1);
+        close_test[n > 0 ? n : 0] = 0;
+        if (close_test[0])
+            log("close test: leaving out: %s", close_test);
+    }
     // The decoder library and its compute queue first, as on the PS5.
-    if (!ps4::video::init())
+    if (!skip("video") && !ps4::video::init())
         log("video: the decoder did not start; joining shows no picture");
     msg_buf[0] = static_cast<std::uint8_t *>(std::malloc(kMsgCap));
     msg_buf[1] = static_cast<std::uint8_t *>(std::malloc(kMsgCap));
@@ -355,9 +403,10 @@ int main()
     if (sceUserServiceGetUserName(user_id, user_name_buf, sizeof user_name_buf) != 0)
         user_name_buf[0] = 0;
     log("user: %#x", user_id);
-    if (!ps4::display::open())
+    if (!skip("display") && !ps4::display::open())
         log("display: did not open; nothing will show");
-    padio::open(user_id, padio::Options{}); // no scePadSetVibrationMode on the PS4
+    if (!skip("pad"))
+        padio::open(user_id, padio::Options{}); // no scePadSetVibrationMode on the PS4
     // A PS4 package on a PS5 (its PS4 mode): say so and stop here.
     {
         const auto cpu = ps4::console::read();
@@ -370,24 +419,65 @@ int main()
             refuse_on_ps5(ui_px, bg, logo);
         }
     }
-    voice_io::init(user_id);                 // the mic opens only when switched on in a room
+    if (!skip("voice"))
+        voice_io::init(user_id);                 // the mic opens only when switched on in a room
     std::size_t music_len = 0;
     std::uint8_t *music = load_asset("/app0/assets/music.pcm", &music_len);
-    ps4::sound::init(music, music_len);
-    net::init();
+    if (!skip("sound"))
+        ps4::sound::init(music, music_len);
+    if (!skip("net"))
+        net::init();
     // Never destroyed: closing the app from the PS4's menu runs the exit handlers while the video,
     // sound, network and room threads still run, and a `static App`'s destructor then tore their
     // state down under them (CE-34878-0 on every close). The app ends at once instead.
-    App &app = *new App(PLAY_VERSION, bg, logo);
     std::atexit(closed_by_system);
     signal(SIGTERM, on_term);
+    catch_fatal();
+    if (skip("app"))
+    {
+        log("close test: no app; splash: hide %#x", sceSystemServiceHideSplashScreen());
+        for (;;)
+        {
+            if (!skip("display"))
+            {
+                ui::Canvas c(ui_px);
+                if (bg.w)
+                    c.copy_from(bg);
+                else
+                    c.clear(ui::color::bg);
+                c.text(ui::Font::title, 160, 420, "Close test", ui::color::text);
+                platform::present(ui_px);
+            }
+            sceKernelUsleep(16000);
+        }
+    }
+    App &app = *new App(PLAY_VERSION, bg, logo);
     app.load_settings();
     app.frame(net::now_us(), ui_px, layer);
     log("splash: hide %#x", sceSystemServiceHideSplashScreen());
-    std::uint64_t next_report = 0;
+    std::uint64_t next_report = 0, next_status = 0;
+    bool was_away = false;
     for (;;)
     {
         const std::uint64_t now = net::now_us();
+        if (now >= next_status)
+        {
+            // The home screen or the PS menu over the app: the PS4 may close it from there, and a
+            // decoder held then makes it report CE-34878-0. Given back until the app is back.
+            next_status = now + 100000;
+            SystemServiceStatus ss{};
+            if (sceSystemServiceGetStatus(&ss) == 0)
+            {
+                const bool away = ss.system_ui_overlaid || ss.in_background;
+                if (away != was_away)
+                {
+                    log("app: %s (overlaid %d, background %d)", away ? "behind the PS4's screens" : "back",
+                        ss.system_ui_overlaid, ss.in_background);
+                    ps4::video::set_away(away);
+                    was_away = away;
+                }
+            }
+        }
         app.frame(now, ui_px, layer);
         if (now >= next_report)
         {

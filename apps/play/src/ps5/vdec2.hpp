@@ -104,6 +104,7 @@ extern "C"
     int sceVideodec2QueryComputeMemoryInfo(VdecComputeMemory *info);
     int sceVideodec2AllocateComputeQueue(const VdecComputeConfig *config, const VdecComputeMemory *memory,
                                          void **queue);
+    int sceVideodec2ReleaseComputeQueue(void *compute_queue);
     int sceVideodec2QueryDecoderMemoryInfo(const VdecConfig *config, VdecMemory *memory);
     int sceVideodec2CreateDecoder(const VdecConfig *config, const VdecMemory *memory, void **decoder);
     int sceVideodec2DeleteDecoder(void *decoder);

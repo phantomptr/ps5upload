@@ -13,6 +13,8 @@ void begin(bool hevc) noexcept;
 void end() noexcept;
 void header(const std::uint8_t *d, std::size_t n) noexcept;
 void access_unit(const std::uint8_t *d, std::size_t n) noexcept;
+// Behind the PS5's own screens: the decoder and its compute queue are given back until the app is back.
+void set_away(bool away) noexcept;
 bool wants_keyframe() noexcept;
 struct Stats
 {

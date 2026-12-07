@@ -4,6 +4,7 @@
 // PS5Term's (src/demo_renderer.cpp, GPL-3.0-or-later), split into its row and column parts.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "display.hpp"
+#include "../core/bands.hpp"
 
 #include "../app/log.hpp"
 #include "../core/hdr.hpp"
@@ -409,8 +410,8 @@ void set_overlay(const std::uint32_t *layer, int top, int bottom) noexcept
 {
     if (!ov)
         return;
-    top = top < 0 ? 0 : top > static_cast<int>(kH) / 2 ? static_cast<int>(kH) / 2 : top;
-    bottom = bottom < 0 ? 0 : bottom > static_cast<int>(kH) / 2 ? static_cast<int>(kH) / 2 : bottom;
+    // The top band may be the whole screen (the Room menu, chat): it was cut at the middle.
+    bands::clamp(top, bottom, static_cast<int>(kH));
     pthread_mutex_lock(&ov_lock);
     if (top)
         std::memcpy(ov, layer, static_cast<std::size_t>(top) * kW * 4);

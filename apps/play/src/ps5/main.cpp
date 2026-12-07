@@ -158,6 +158,18 @@ std::uint8_t *load_asset(const char *path, std::size_t *len) noexcept
     *len = got;
     return d;
 }
+// sceSystemServiceGetStatus's answer (SceSystemServiceStatus; the rest kept as reserved bytes).
+struct SystemServiceStatus
+{
+    std::int32_t event_num;
+    bool system_ui_overlaid;
+    bool in_background;
+    bool cpu_mode7_normal;
+    bool live_streaming;
+    bool out_of_vr_area;
+    std::uint8_t reserved[251];
+};
+extern "C" int sceSystemServiceGetStatus(SystemServiceStatus *status);
 } // namespace
 
 namespace play::platform
@@ -344,6 +356,25 @@ void on_term(int) noexcept
     log("app: SIGTERM");
     _exit(0);
 }
+// A thread that faults while the console ends the app (the PS4 showed CE-34878-0 that way, with no
+// close handler run): say which signal, where and on which thread, then end quietly.
+void on_fatal(int sig, siginfo_t *si, void *) noexcept
+{
+    log("app: signal %d (code %d) at %p on thread %#lx: ending", sig, si ? si->si_code : 0,
+        si ? si->si_addr : nullptr, reinterpret_cast<unsigned long>(pthread_self()));
+    _exit(0);
+}
+void catch_fatal() noexcept
+{
+    struct sigaction sa = {};
+    sa.sa_sigaction = on_fatal;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    static const int kSigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2};
+    for (const int sig : kSigs)
+        sigaction(sig, &sa, nullptr);
+    signal(SIGPIPE, SIG_IGN); // a closed socket is an error return, not the end of the app
+}
 GuestSinks &sinks() noexcept
 {
     return sinks_instance;
@@ -434,6 +465,7 @@ int main()
     App &app = *new App(PLAY_VERSION, bg, logo);
     std::atexit(play::platform::closed_by_system);
     signal(SIGTERM, play::platform::on_term);
+    play::platform::catch_fatal();
     app.load_settings();
     // First picture, then the splash can go.
     app.frame(net::now_us(), ui_px, layer);
@@ -479,11 +511,30 @@ int main()
         }
         return nullptr;
     }, nullptr);
-    std::uint64_t next_cmd = 0, next_report = 0;
+    std::uint64_t next_cmd = 0, next_report = 0, next_status = 0;
+    bool was_away = false;
     for (;;)
     {
         const std::uint64_t now = net::now_us();
         beat(Beat::main, 0);
+        if (now >= next_status)
+        {
+            // The home screen or the PS menu over the app: the console may close it from there,
+            // and a decoder held then made the PS4 report CE-34878-0. Given back until it's back.
+            next_status = now + 100000;
+            SystemServiceStatus ss{};
+            if (sceSystemServiceGetStatus(&ss) == 0)
+            {
+                const bool away = ss.system_ui_overlaid || ss.in_background;
+                if (away != was_away)
+                {
+                    log("app: %s (overlaid %d, background %d)", away ? "behind the PS5's screens" : "back",
+                        ss.system_ui_overlaid, ss.in_background);
+                    ps5::video::set_away(away);
+                    was_away = away;
+                }
+            }
+        }
         app.frame(now, ui_px, layer);
         beat(Beat::main, 10);
         if (dev_mode && now >= next_cmd)
