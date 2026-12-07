@@ -133,12 +133,13 @@ fn ps5_pkg(d: &Value) -> Vec<u8> {
         std::fs::write(game.join("sce_sys/param.json"), &json).unwrap();
         let out = work.join("out");
         std::fs::create_dir_all(&out).unwrap();
-        ps5upload_fpkg::build::build(
-            &ps5upload_fpkg::build::BuildRequest::new(&game, &out),
-            &mut |_| {},
-        )
-        .unwrap()
-        .path
+        // One PlayGo chunk: the corpus gives packages sizes smaller than the 99 MiB of chunk
+        // placeholders a game build adds by default.
+        let mut request = ps5upload_fpkg::build::BuildRequest::new(&game, &out);
+        request.playgo_chunks = ps5upload_fpkg::playgo::DEFAULT_CHUNKS;
+        ps5upload_fpkg::build::build(&request, &mut |_| {})
+            .unwrap()
+            .path
     };
     let b = std::fs::read(path).unwrap();
     let _ = std::fs::remove_dir_all(&work);

@@ -72,6 +72,9 @@ fn request(source: &Path, out: &Path) -> BuildRequest {
         // And they exercise the flat layout's writers; the block layout that is now the default
         // round-trips in `writer.rs`.
         kraken: false,
+        // One chunk: these re-plan the source as it is, without the PlayGo placeholders a game
+        // build adds.
+        playgo_chunks: ps5upload_fpkg::playgo::DEFAULT_CHUNKS,
         ..BuildRequest::new(source, out)
     }
 }

@@ -17,12 +17,100 @@
 //! `playgo-chunk.dat` is `plgx` version `0x1000` in the layout LibOrbisPkg documents for the
 //! PS4, with two PS5 differences: the mchunk count is the byte at `0x20`, and a chunk's
 //! mchunk list is `u32` entries. Every table is 16-byte aligned.
+//!
+//! A game package carries a placeholder file per chunk past 0 (see [`placeholders`]); with
+//! those after the game's data, the tables take the official layout instead of the slices
+//! ([`placeholder_shape`]).
 
 use crate::flt;
 use crate::{format_err, Result, BLOCK};
 
-/// The chunk count a build uses unless told otherwise.
+/// The single-chunk count: an app package's, and the floor a caller names to keep that shape.
 pub const DEFAULT_CHUNKS: u16 = 1;
+/// A request's chunk count that leaves it to the build: a game package then declares at least
+/// [`GAME_MIN_CHUNKS`] (see [`chunks_for_request`]). What [`crate::build::BuildRequest::new`]
+/// sets unless `PS5UPLOAD_FPKG_CHUNKS` names a count.
+pub const AUTO_CHUNKS: u16 = 0;
+/// The fewest chunks a game package declares when nothing names a count of its own.
+///
+/// A package with only chunk 0 answers a question about any other chunk with 0x80B2000C
+/// (measured on FW 13.60), and games with no chunk table of their own still ask. Uncharted:
+/// Legacy of Thieves (PPSA05684, no `playgo-chunk.dat`, not an Unreal game) stayed on a black
+/// screen after its intro with one chunk, and played from the same dump with 100 chunks and a
+/// placeholder in each (#1122, FW 12.40). 100 is what the official layout declares for a game
+/// that carries no chunk layout of its own. A game's own table or Unreal pak chunks can ask for
+/// more (up to [`MAX_CHUNKS`]).
+pub const GAME_MIN_CHUNKS: u16 = 100;
+
+/// The size of a chunk's placeholder file: 1 MiB of zeros.
+pub const PLACEHOLDER_LEN: u64 = 1 << 20;
+const LANGUAGE_DIR: &str = "playgo-languages/";
+const CHUNK_DIR: &str = "playgo-chunks/";
+
+/// The placeholder files of a package with `chunk_count` chunks whose game supports
+/// `languages` (in [`crate::cnt_write::SCENARIO_LANGUAGES`] order): one per chunk past 0, in
+/// chunk order. The console treats a chunk with no data as not installed, so each gets 1 MiB of
+/// zeros of its own. Chunk `k` of the first `languages.len()` is that language's
+/// (`playgo-languages/NN-xx-XX.bin`, its chunk record naming that language), every other one
+/// `playgo-chunks/NNN.bin`, as in the official layout.
+pub fn placeholders(chunk_count: u16, languages: &[&str]) -> Vec<String> {
+    (1..chunk_count as usize)
+        .map(|k| match languages.get(k - 1) {
+            Some(lang) => format!("{LANGUAGE_DIR}{k:02}-{lang}.bin"),
+            None => format!("{CHUNK_DIR}{k:03}.bin"),
+        })
+        .collect()
+}
+
+/// Whether `path` is named as a chunk placeholder (see [`placeholders`]).
+pub fn is_placeholder(path: &str) -> bool {
+    placeholder_chunk(path).is_some()
+}
+
+/// The chunk a placeholder belongs to.
+pub fn placeholder_index(path: &str) -> Option<u16> {
+    placeholder_chunk(path).map(|(k, _)| k)
+}
+
+/// The chunk a placeholder belongs to, and its language if it has one.
+fn placeholder_chunk(path: &str) -> Option<(u16, Option<&str>)> {
+    if let Some(name) = path.strip_prefix(LANGUAGE_DIR) {
+        let (k, lang) = name.strip_suffix(".bin")?.split_once('-')?;
+        if k.len() != 2 || !k.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        return Some((k.parse().ok()?, Some(lang)));
+    }
+    let stem = path.strip_prefix(CHUNK_DIR)?.strip_suffix(".bin")?;
+    if stem.len() != 3 || !stem.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((stem.parse().ok()?, None))
+}
+
+/// A language's bit in a PlayGo language mask (see [`language_mask`]); 0 for an unknown code.
+fn language_bit(lang: &str) -> u64 {
+    crate::cnt_write::SCENARIO_LANGUAGES
+        .iter()
+        .position(|l| *l == lang)
+        .map_or(0, |i| 1u64 << (63 - i))
+}
+
+/// The chunk count a build uses: [`chunks_for_game`] with `requested` as the floor, and
+/// [`GAME_MIN_CHUNKS`] as the floor when `requested` is [`AUTO_CHUNKS`]. A count named (an
+/// app's [`DEFAULT_CHUNKS`], or `PS5UPLOAD_FPKG_CHUNKS=1` to go back to the single-chunk
+/// shape) is still raised by what the game's own table or pak chunks ask for.
+pub fn chunks_for_request<'a>(
+    requested: u16,
+    own_chunk_dat: &[u8],
+    paths: impl IntoIterator<Item = &'a str>,
+) -> u16 {
+    let floor = match requested {
+        AUTO_CHUNKS => GAME_MIN_CHUNKS,
+        n => n,
+    };
+    chunks_for_game(floor, own_chunk_dat, paths)
+}
 /// The most chunks the format's scenario table and the SDK allow.
 pub const MAX_CHUNKS: u16 = 255;
 
@@ -78,6 +166,11 @@ pub fn build(
         .unwrap_or(0)
         .next_multiple_of(BLOCK)
         .clamp(BLOCK, cnt_offset.max(BLOCK));
+    if chunk_count > 1 {
+        if let Some(p) = placeholder_shape(content_id, files, cnt_offset, chunk_count) {
+            return Ok(p);
+        }
+    }
     let units = data_end / BLOCK;
     let n = u64::from(chunk_count).min(units).max(1);
 
@@ -119,6 +212,105 @@ pub fn build(
         chunks,
         mchunks,
     })
+}
+
+/// The official layout, when `files` hold a placeholder for every chunk past 0, after all the
+/// game's data: chunk 0 owns the game (one mchunk from the image's start to the first
+/// placeholder) and the tail up to the container; chunk `k` owns its placeholder's 64 KiB units
+/// and nothing else. Each language chunk names its one language and the others the game's (the
+/// union of those); the scenario starts with every chunk initial. `None` for any other layout,
+/// which then keeps the equal slices.
+fn placeholder_shape(
+    content_id: &str,
+    files: &[(String, u64, u64)],
+    cnt_offset: u64,
+    chunk_count: u16,
+) -> Option<PlayGo> {
+    let n = chunk_count as usize;
+    let mut placed: Vec<Option<(u64, u64, Option<&str>)>> = vec![None; n];
+    let mut game_end = 0u64;
+    for (path, at, size) in files {
+        match placeholder_chunk(path) {
+            Some((k, lang)) if (1..n).contains(&(k as usize)) => {
+                if placed[k as usize].is_some() {
+                    return None;
+                }
+                let start = at / BLOCK * BLOCK;
+                let end = (at + (*size).max(1)).next_multiple_of(BLOCK);
+                placed[k as usize] = Some((start, end, lang));
+            }
+            Some(_) => return None,
+            // An empty file has no bytes to place, wherever its offset points.
+            None if *size == 0 => {}
+            None => game_end = game_end.max(at + size),
+        }
+    }
+    let first = placed.get(1).copied().flatten()?.0;
+    if game_end > first || first == 0 {
+        return None;
+    }
+    let mut mchunks: Vec<(u64, u64)> = Vec::with_capacity(n + 1);
+    let mut langs: Vec<Option<&str>> = vec![None; n];
+    mchunks.push((0, first));
+    let mut last_end = first;
+    for k in 1..n {
+        let (start, end, lang) = placed[k]?;
+        if start < last_end {
+            return None;
+        }
+        mchunks.push((start, end - start));
+        langs[k] = lang;
+        last_end = end;
+    }
+    if last_end > cnt_offset {
+        return None;
+    }
+    let mut chunks: Vec<Vec<u32>> = (0..n as u32).map(|k| vec![k]).collect();
+    if cnt_offset > last_end {
+        mchunks.push((last_end, cnt_offset - last_end));
+        chunks[0].push(n as u32);
+    }
+    let game_mask = langs
+        .iter()
+        .flatten()
+        .map(|l| language_bit(l))
+        .fold(0u64, |a, b| a | b);
+    let game_mask = if game_mask == 0 { u64::MAX } else { game_mask };
+    let masks: Vec<u64> = langs
+        .iter()
+        .map(|l| l.map_or(game_mask, language_bit))
+        .collect();
+
+    let mut entries: Vec<(u64, u16)> = files
+        .iter()
+        .map(|(path, _, _)| {
+            let chunk = placeholder_chunk(path).map_or(0, |(k, _)| k);
+            (flt::hash_path(path), chunk)
+        })
+        .collect();
+    entries.sort_by_key(|(hash, _)| *hash);
+    let mut chunk_dat = chunk_dat(content_id, &chunks, &mchunks, true);
+    set_placeholder_fields(&mut chunk_dat, game_mask, &masks);
+    Some(PlayGo {
+        chunk_dat,
+        hash_table: hash_table(&entries),
+        ficm: ficm(&entries),
+        chunks,
+        mchunks,
+    })
+}
+
+/// What [`placeholder_shape`] sets past [`chunk_dat`]'s fields: the game's language mask, each
+/// chunk's own, and every chunk in the scenario's initial set.
+fn set_placeholder_fields(d: &mut [u8], game_mask: u64, masks: &[u64]) {
+    let table = |i: usize| u32::from_le_bytes(d[0xC0 + i * 8..0xC4 + i * 8].try_into().unwrap());
+    let attrs = table(0) as usize;
+    let scenario = table(4) as usize;
+    put64(d, 0x38, game_mask);
+    for (k, mask) in masks.iter().enumerate() {
+        put64(d, attrs + k * 0x20 + 0x10, *mask);
+    }
+    put16(d, scenario + 0x14, masks.len() as u16);
 }
 
 /// The languages a `playgo-chunk.dat` says its game supports: the `u64` at `0x38`, one bit per
@@ -369,6 +561,119 @@ mod tests {
             chunks_for_game(1, &[], ["x/pakchunk999-ps5.pak"]),
             MAX_CHUNKS
         );
+    }
+
+    /// A game build declares at least 100 chunks (#1122); its own table or Unreal pak chunks
+    /// raise that, up to 255, and a named count (an app's 1) is only a floor.
+    #[test]
+    fn a_game_gets_at_least_a_hundred_chunks() {
+        let none: [&str; 0] = [];
+        // No chunk table of its own, not Unreal (Uncharted).
+        assert_eq!(
+            chunks_for_request(AUTO_CHUNKS, b"", ["eboot.bin", "data/a.psarc"]),
+            100
+        );
+        // Unreal with pak chunks up to 50: still 100.
+        let paks = [
+            "Game/Content/Paks/pakchunk0-ps5.pak",
+            "Game/Content/Paks/pakchunk50-ps5.utoc",
+        ];
+        assert_eq!(chunks_for_request(AUTO_CHUNKS, b"", paks), 100);
+        // Unreal with pak chunks up to 130: 131.
+        assert_eq!(
+            chunks_for_request(AUTO_CHUNKS, b"", ["x/pakchunk130-ps5.pak"]),
+            131
+        );
+        // Its own table asking for 120: 120.
+        let mut d = vec![0u8; 0x40];
+        d[..4].copy_from_slice(b"plgx");
+        d[0x0A..0x0C].copy_from_slice(&120u16.to_le_bytes());
+        assert_eq!(chunks_for_request(AUTO_CHUNKS, &d, none), 120);
+        // Never past what the format holds.
+        assert_eq!(
+            chunks_for_request(AUTO_CHUNKS, b"", ["x/pakchunk900-ps5.pak"]),
+            MAX_CHUNKS
+        );
+        // A named count is a floor: an app keeps one chunk, a game still raises it.
+        assert_eq!(chunks_for_request(DEFAULT_CHUNKS, b"", ["eboot.bin"]), 1);
+        assert_eq!(chunks_for_request(DEFAULT_CHUNKS, b"", paks), 51);
+        assert_eq!(chunks_for_request(7, b"", none), 7);
+    }
+
+    #[test]
+    fn placeholders_are_named_per_chunk_and_language() {
+        let p = placeholders(100, &["ja-JP", "en-US"]);
+        assert_eq!(p.len(), 99);
+        assert_eq!(p[0], "playgo-languages/01-ja-JP.bin");
+        assert_eq!(p[1], "playgo-languages/02-en-US.bin");
+        assert_eq!(p[2], "playgo-chunks/003.bin");
+        assert_eq!(p[98], "playgo-chunks/099.bin");
+        assert!(p.iter().all(|x| is_placeholder(x)));
+        let k: Vec<u16> = p.iter().map(|x| placeholder_index(x).unwrap()).collect();
+        assert_eq!(k, (1..100).collect::<Vec<u16>>());
+        assert!(placeholders(1, &["ja-JP"]).is_empty());
+        assert!(!is_placeholder("playgo-chunks/a.bin"));
+        assert!(!is_placeholder("playgo-chunks/01.bin"));
+        assert!(!is_placeholder("data/playgo-chunks/001.bin"));
+        assert!(!is_placeholder("playgo-languages/1-ja-JP.bin"));
+    }
+
+    /// The game in chunk 0, a placeholder per other chunk on its own 64 KiB units, each
+    /// language chunk naming its language, every chunk in the initial set.
+    #[test]
+    fn placeholders_take_the_official_layout() {
+        let langs = ["ja-JP", "en-US"];
+        let mut files: Vec<(String, u64, u64)> = vec![
+            ("eboot.bin".into(), BLOCK, 5 * BLOCK + 7),
+            ("a.pak".into(), 7 * BLOCK, 3),
+        ];
+        for (i, path) in placeholders(5, &langs).into_iter().enumerate() {
+            files.push((path, (8 + i as u64 * 16) * BLOCK, PLACEHOLDER_LEN));
+        }
+        let cnt = 80 * BLOCK;
+        let p = build(ID, &files, cnt, 5).unwrap();
+        assert_eq!(p.chunks.len(), 5);
+        assert_eq!(p.mchunks[0], (0, 8 * BLOCK));
+        assert_eq!(p.mchunks[1], (8 * BLOCK, PLACEHOLDER_LEN));
+        assert_eq!(p.mchunks[4], (56 * BLOCK, PLACEHOLDER_LEN));
+        assert_eq!(p.mchunks[5], (72 * BLOCK, 8 * BLOCK));
+        assert_eq!(p.chunks[0], vec![0, 5]);
+        assert_eq!(p.chunk_size(3), PLACEHOLDER_LEN);
+        let covered: u64 = p.mchunks.iter().map(|m| m.1).sum();
+        assert_eq!(
+            covered, cnt,
+            "the mchunks tile the image up to the container"
+        );
+        let d = &p.chunk_dat;
+        let word = |at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+        assert_eq!(source_chunk_count(d), Some(5));
+        assert_eq!(language_mask(d), Some(0xC000_0000_0000_0000));
+        assert_eq!(word(0x100 + 0x10), 0xC000_0000_0000_0000);
+        assert_eq!(word(0x100 + 0x20 + 0x10), 0x8000_0000_0000_0000);
+        assert_eq!(word(0x100 + 0x40 + 0x10), 0x4000_0000_0000_0000);
+        assert_eq!(word(0x100 + 0x60 + 0x10), 0xC000_0000_0000_0000);
+        // Every chunk initial.
+        let s = u32::from_le_bytes(d[0xE0..0xE4].try_into().unwrap()) as usize;
+        assert_eq!(u16::from_le_bytes([d[s + 0x14], d[s + 0x15]]), 5);
+        assert_eq!(u16::from_le_bytes([d[s + 0x16], d[s + 0x17]]), 5);
+        // The file map: the game in chunk 0, each placeholder in its own.
+        let mut map: Vec<u16> = p.ficm[0x10..]
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        map.sort();
+        assert_eq!(map, vec![0, 0, 1, 2, 3, 4]);
+
+        // Placeholders that are not after the game's data keep the slices.
+        files[0].1 = 200 * BLOCK;
+        let p = build(ID, &files, 240 * BLOCK, 5).unwrap();
+        assert_eq!(p.chunks[1], vec![1]);
+        assert_ne!(p.mchunks[1], (8 * BLOCK, PLACEHOLDER_LEN));
+        // So does a package missing one.
+        files[0].1 = BLOCK;
+        files.pop();
+        let p = build(ID, &files, cnt, 5).unwrap();
+        assert_ne!(p.mchunks[1], (8 * BLOCK, PLACEHOLDER_LEN));
     }
 
     fn files() -> Vec<(String, u64, u64)> {

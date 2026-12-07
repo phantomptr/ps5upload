@@ -14,6 +14,7 @@ What's new in ps5upload, written for humans.
 - **Take back controller and Give controller back.** On a player's card, **Take back controller** leaves them in the room to watch, and **Give controller back** returns it. **Take back all controllers** is in the room menu. Not tested on a PS5 yet.
 - **Giving a player a PS5 user is now optional.** Want a friend's saves to stay with one user? **Give a PS5 user instead** on their card still lets you choose one of the PS5's users for them. Not tested on a PS5 yet.
 - **PS5Upload Play shows its controller shortcuts clearly.** When the PS5 asks who you are, a card says to hold **OPTIONS + TOUCHPAD** to press PS and then choose Quick Play. The first time you join, a card lists the shortcuts, and the Room menu shows them at the top and under **Controller help**. Not tested on a PS5 yet.
+- **Converted games that stayed on a black screen after starting should now play (#1122).** A game with no PlayGo chunk list of its own (Uncharted: Legacy of Thieves Collection was one) got a package with a single chunk. Packages of games now have at least 100 chunks, each with a small placeholder, as official packages are laid out; a game that asks for more still gets them. This adds about 100 MB to each package. Thanks to trocololo. Not tested on a PS5 yet.
 - **The PS5 app's package now says PS5 in its name.** The release file is `PS5Upload-Play-PS5-FAKE99261-<version>.pkg`, like the PS4 one, so stores and people can tell the two apart.
 
 ## 13.1.11
