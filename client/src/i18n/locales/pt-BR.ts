@@ -10615,6 +10615,8 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "room_assign_signed_out": "{user} · conecte no PS5",
 "room_assign_gone": "{user} saiu no PS5. Conecte de novo lá ou escolha outro usuário. {name} espera até lá.",
 "room_assign_no_free": "Nenhum usuário livre: conecte um no PS5 ou deixe a pessoa assistir.",
+"room_assign_no_free_out": "Sem sessão neste PS5: {names}. Para dar um: pare o Remote Play, entre com ele no PS5 (botão PS › Trocar usuário), volte para o seu usuário e comece de novo. Ou deixe-os assistir.",
+"room_assign_no_free_none": "Nenhum usuário livre. Adicione um no PS5 com o Remote Play parado (Criar sala › Prepare seu PS5 mostra como), ou deixe-os assistir.",
 "room_assign_watch": "Mover para espectadores",
 "room_assign_err_signed_out": "Esse usuário não está conectado no PS5. Conecte lá primeiro.",
 "room_assign_err_in_use": "Outro jogador já tem esse usuário. Escolha outro.",

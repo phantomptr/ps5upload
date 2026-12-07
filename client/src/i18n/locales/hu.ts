@@ -10892,6 +10892,8 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "room_assign_signed_out": "{user} · jelentkeztesd be a PS5-ön",
 "room_assign_gone": "{user} kijelentkezett a PS5-ön. Jelentkeztesd be ott újra, vagy válassz másik felhasználót. {name} addig vár.",
 "room_assign_no_free": "Nincs szabad felhasználó: jelentkeztess be egyet a PS5-ön, vagy hagyd nézni.",
+"room_assign_no_free_out": "Kijelentkezve ezen a PS5-ön: {names}. Ha egyet adnál: állítsd le a Remote Playt, jelentkeztesd be a PS5-ön (PS gomb › Felhasználóváltás), válts vissza magadra, majd indítsd újra. Vagy hagyd, hogy nézzék.",
+"room_assign_no_free_none": "Nincs szabad felhasználó. Adj hozzá egyet a PS5-ön, amíg a Remote Play le van állítva (Szoba létrehozása › A PS5 előkészítése megmutatja, hogyan), vagy hagyd, hogy nézzék.",
 "room_assign_watch": "Áthelyezés a nézők közé",
 "room_assign_err_signed_out": "Ez a felhasználó nincs bejelentkezve a PS5-ön. Előbb jelentkeztesd be ott.",
 "room_assign_err_in_use": "Ez a felhasználó egy másik játékosé. Válassz másikat.",

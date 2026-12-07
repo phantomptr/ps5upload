@@ -10554,6 +10554,8 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "room_assign_signed_out": "{user} · connettilo sulla PS5",
 "room_assign_gone": "{user} si è disconnesso dalla PS5. Riconnettilo lì o scegli un altro utente. Fino ad allora {name} aspetta.",
 "room_assign_no_free": "Nessun utente libero: connettine uno sulla PS5 o fallo guardare.",
+"room_assign_no_free_out": "Disconnessi su questa PS5: {names}. Per darne uno: ferma Remote Play, accedi con quell'utente sulla PS5 (tasto PS › Cambia utente), torna al tuo utente e riavvia. Oppure lasciali guardare.",
+"room_assign_no_free_none": "Nessun utente libero. Aggiungine uno sulla PS5 con Remote Play fermo (Crea stanza › Prepara la tua PS5 spiega come), oppure lasciali guardare.",
 "room_assign_watch": "Sposta tra gli spettatori",
 "room_assign_err_signed_out": "Quell'utente non è connesso sulla PS5. Connettilo prima lì.",
 "room_assign_err_in_use": "Quell'utente ce l'ha un altro giocatore. Scegline un altro.",

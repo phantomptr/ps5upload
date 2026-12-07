@@ -10619,6 +10619,8 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "room_assign_signed_out": "{user} · PS5でサインインしてください",
 "room_assign_gone": "{user}がPS5でサインアウトしました。PS5でもう一度サインインするか、別のユーザーを選んでください。それまで{name}は待機します。",
 "room_assign_no_free": "空いているユーザーがありません。PS5で1人サインインするか、観戦してもらいましょう。",
+"room_assign_no_free_out": "このPS5でサインアウト中: {names}。誰かを割り当てるには、Remote Playを止め、PS5でそのユーザーにサインイン（PSボタン › ユーザーを切り替える）、自分に戻してから再開してください。または観戦にしてください。",
+"room_assign_no_free_none": "空いているユーザーがいません。Remote Playを止めた状態でPS5にユーザーを追加するか（ルーム作成 › PS5の準備に手順があります）、観戦にしてください。",
 "room_assign_watch": "観戦者にする",
 "room_assign_err_signed_out": "そのユーザーはPS5でサインインしていません。先にPS5でサインインしてください。",
 "room_assign_err_in_use": "そのユーザーはほかのプレイヤーが使っています。別のユーザーを選んでください。",

@@ -10602,6 +10602,8 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "room_assign_signed_out": "{user} · hãy đăng nhập trên PS5",
 "room_assign_gone": "{user} đã đăng xuất trên PS5. Hãy đăng nhập lại ở đó, hoặc chọn người dùng khác. {name} sẽ chờ đến lúc đó.",
 "room_assign_no_free": "Không còn người dùng trống: đăng nhập thêm một người trên PS5, hoặc để họ xem.",
+"room_assign_no_free_out": "Đã đăng xuất trên PS5 này: {names}. Để giao một người dùng: dừng Remote Play, đăng nhập người dùng đó trên PS5 (nút PS › Chuyển người dùng), chuyển lại về bạn, rồi bắt đầu lại. Hoặc để họ xem.",
+"room_assign_no_free_none": "Không còn người dùng trống. Thêm một người dùng trên PS5 khi Remote Play đã dừng (Tạo phòng › Chuẩn bị PS5 có hướng dẫn), hoặc để họ xem.",
 "room_assign_watch": "Chuyển sang người xem",
 "room_assign_err_signed_out": "Người dùng đó chưa đăng nhập trên PS5. Hãy đăng nhập ở đó trước.",
 "room_assign_err_in_use": "Người chơi khác đang dùng người dùng đó. Hãy chọn người khác.",

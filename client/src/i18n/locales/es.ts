@@ -10554,6 +10554,8 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "room_assign_signed_out": "{user} · inicia su sesión en la PS5",
 "room_assign_gone": "{user} cerró sesión en la PS5. Vuelve a iniciarla allí o elige otro usuario. {name} espera hasta entonces.",
 "room_assign_no_free": "No hay usuarios libres: inicia sesión con uno en la PS5 o deja que mire.",
+"room_assign_no_free_out": "Con la sesión cerrada en esta PS5: {names}. Para dar uno: detén Remote Play, inicia su sesión en la PS5 (botón PS › Cambiar usuario), vuelve a tu usuario y empieza de nuevo. O deja que miren.",
+"room_assign_no_free_none": "No hay ningún usuario libre. Añade uno en la PS5 con Remote Play detenido (Crear sala › Prepara tu PS5 explica cómo), o deja que miren.",
 "room_assign_watch": "Pasar a espectadores",
 "room_assign_err_signed_out": "Ese usuario no tiene la sesión iniciada en la PS5. Iníciala allí primero.",
 "room_assign_err_in_use": "Otro jugador tiene ese usuario. Elige otro.",

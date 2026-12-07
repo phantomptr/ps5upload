@@ -10614,6 +10614,8 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "room_assign_signed_out": "{user} · an der PS5 anmelden",
 "room_assign_gone": "{user} wurde auf der PS5 abgemeldet. Melde den Benutzer dort wieder an oder wähle einen anderen. {name} wartet so lange.",
 "room_assign_no_free": "Kein Benutzer frei: Melde einen an der PS5 an oder lass die Person zuschauen.",
+"room_assign_no_free_out": "Auf dieser PS5 abgemeldet: {names}. So gibst du einen davon: Remote Play beenden, ihn an der PS5 anmelden (PS-Taste › Benutzer wechseln), zu dir zurückwechseln, dann neu starten. Oder lass sie zuschauen.",
+"room_assign_no_free_none": "Kein freier Benutzer. Füge an der PS5 einen hinzu, während Remote Play aus ist (Raum erstellen › PS5 vorbereiten zeigt wie), oder lass sie zuschauen.",
 "room_assign_watch": "Zu den Zuschauern",
 "room_assign_err_signed_out": "Dieser Benutzer ist auf der PS5 nicht angemeldet. Melde ihn dort zuerst an.",
 "room_assign_err_in_use": "Ein anderer Spieler hat diesen Benutzer. Wähle einen anderen.",

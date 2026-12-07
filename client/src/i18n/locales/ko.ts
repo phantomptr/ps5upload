@@ -10617,6 +10617,8 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "room_assign_signed_out": "{user} · PS5에서 로그인하세요",
 "room_assign_gone": "{user}이(가) PS5에서 로그아웃됐어요. PS5에서 다시 로그인하거나 다른 사용자를 고르세요. 그때까지 {name}은(는) 기다려요.",
 "room_assign_no_free": "빈 사용자가 없어요. PS5에서 한 명 로그인하거나 관전하게 하세요.",
+"room_assign_no_free_out": "이 PS5에서 로그아웃된 사용자: {names}. 한 명을 주려면 Remote Play를 멈추고, PS5에서 그 사용자로 로그인한 뒤(PS 버튼 › 사용자 전환) 자신으로 돌아와 다시 시작하세요. 또는 관전하게 하세요.",
+"room_assign_no_free_none": "빈 사용자가 없습니다. Remote Play를 멈춘 상태에서 PS5에 사용자를 추가하거나(방 만들기 › PS5 준비하기에 방법이 있습니다) 관전하게 하세요.",
 "room_assign_watch": "관전자로 옮기기",
 "room_assign_err_signed_out": "그 사용자는 PS5에 로그인되어 있지 않아요. 먼저 PS5에서 로그인하세요.",
 "room_assign_err_in_use": "다른 플레이어가 그 사용자를 쓰고 있어요. 다른 사용자를 고르세요.",

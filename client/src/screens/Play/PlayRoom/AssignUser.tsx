@@ -81,6 +81,8 @@ export function AssignUser({
     setBusy(false);
   };
   const free = options.some((o) => o.why == null);
+  // users on the PS5 that only need signing in (named, so the host knows which)
+  const signedOut = options.filter((o) => o.why?.kind === "signed_out").map((o) => o.name);
   return (
     <div className="space-y-1.5" data-testid="pt-player-assign" data-need={need.kind}>
       {need.kind === "signed_out" && (
@@ -94,7 +96,17 @@ export function AssignUser({
       )}
       {need.kind === "no_free" && (
         <p className="text-xs text-[var(--color-warn)]" role="status" data-testid="pt-player-no-free">
-          {tr("room_assign_no_free", undefined, "No free user: sign one in on the PS5, or let them watch.")}
+          {signedOut.length
+            ? tr(
+                "room_assign_no_free_out",
+                { names: signedOut.join(", ") },
+                `Signed out on this PS5: ${signedOut.join(", ")}. To give one: stop Remote Play, sign it in at the PS5 (PS button › Switch user), switch back to yourself, then start again. Or let them watch.`,
+              )
+            : tr(
+                "room_assign_no_free_none",
+                undefined,
+                "No free user. Add one at the PS5 while Remote Play is stopped (Create room › Get your PS5 ready shows how), or let them watch.",
+              )}
         </p>
       )}
       {need.kind === "choose" && (

@@ -10616,6 +10616,8 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "room_assign_signed_out": "{user} · à connecter sur la PS5",
 "room_assign_gone": "{user} s'est déconnecté de la PS5. Reconnectez-le là-bas ou choisissez un autre utilisateur. {name} attend d'ici là.",
 "room_assign_no_free": "Aucun utilisateur libre : connectez-en un sur la PS5 ou laissez la personne regarder.",
+"room_assign_no_free_out": "Déconnectés sur cette PS5 : {names}. Pour en donner un : arrêtez Remote Play, connectez-le sur la PS5 (touche PS › Changer d'utilisateur), revenez sur votre utilisateur, puis relancez. Ou laissez-les regarder.",
+"room_assign_no_free_none": "Aucun utilisateur libre. Ajoutez-en un sur la PS5 pendant que Remote Play est arrêté (Créer un salon › Préparer votre PS5 explique comment), ou laissez-les regarder.",
 "room_assign_watch": "Passer en spectateur",
 "room_assign_err_signed_out": "Cet utilisateur n'est pas connecté sur la PS5. Connectez-le d'abord là-bas.",
 "room_assign_err_in_use": "Un autre joueur a cet utilisateur. Choisissez-en un autre.",

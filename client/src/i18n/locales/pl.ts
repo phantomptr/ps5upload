@@ -10837,6 +10837,8 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "room_assign_signed_out": "{user} · zaloguj go na PS5",
 "room_assign_gone": "{user} wylogował się na PS5. Zaloguj go tam ponownie albo wybierz innego użytkownika. Do tego czasu {name} czeka.",
 "room_assign_no_free": "Brak wolnego użytkownika: zaloguj jakiegoś na PS5 albo pozwól graczowi oglądać.",
+"room_assign_no_free_out": "Wylogowani na tej PS5: {names}. Aby dać jednego: zatrzymaj Remote Play, zaloguj go na PS5 (przycisk PS › Zmień użytkownika), wróć do siebie i uruchom ponownie. Albo pozwól im oglądać.",
+"room_assign_no_free_none": "Brak wolnego użytkownika. Dodaj go na PS5, gdy Remote Play jest zatrzymane (Utwórz pokój › Przygotuj PS5 pokazuje jak), albo pozwól im oglądać.",
 "room_assign_watch": "Przenieś do widzów",
 "room_assign_err_signed_out": "Ten użytkownik nie jest zalogowany na PS5. Najpierw zaloguj go tam.",
 "room_assign_err_in_use": "Tego użytkownika ma już inny gracz. Wybierz innego.",

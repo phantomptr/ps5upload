@@ -10571,6 +10571,8 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "room_assign_signed_out": "{user} · 请在 PS5 上登录",
 "room_assign_gone": "{user} 已在 PS5 上退出登录。请在那里重新登录，或选择其他用户。在此之前 {name} 会等待。",
 "room_assign_no_free": "没有空闲用户：在 PS5 上再登录一个，或让对方观看。",
+"room_assign_no_free_out": "这台 PS5 上已退出登录：{names}。要分配其中一个：先停止 Remote Play，在 PS5 上登录该用户（PS 按钮 › 切换用户），再切回你自己，然后重新开始。或者让他们观看。",
+"room_assign_no_free_none": "没有空闲的用户。请在停止 Remote Play 后到 PS5 上添加一个用户（创建房间 › 准备你的 PS5 里有步骤），或者让他们观看。",
 "room_assign_watch": "移到观众",
 "room_assign_err_signed_out": "该用户未在 PS5 上登录。请先在那里登录。",
 "room_assign_err_in_use": "其他玩家正在用该用户。请选择另一个。",

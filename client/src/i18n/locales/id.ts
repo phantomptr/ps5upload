@@ -10609,6 +10609,8 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "room_assign_signed_out": "{user} · masukkan di PS5",
 "room_assign_gone": "{user} keluar di PS5. Masukkan lagi di sana, atau pilih pengguna lain. {name} menunggu sampai saat itu.",
 "room_assign_no_free": "Tidak ada pengguna kosong: masukkan satu di PS5, atau biarkan dia menonton.",
+"room_assign_no_free_out": "Keluar di PS5 ini: {names}. Untuk memberikan salah satunya: hentikan Remote Play, masuk ke pengguna itu di PS5 (tombol PS › Ganti pengguna), kembali ke pengguna Anda, lalu mulai lagi. Atau biarkan mereka menonton.",
+"room_assign_no_free_none": "Tidak ada pengguna kosong. Tambahkan satu di PS5 saat Remote Play berhenti (Buat ruang › Siapkan PS5 Anda menjelaskan caranya), atau biarkan mereka menonton.",
 "room_assign_watch": "Pindah ke penonton",
 "room_assign_err_signed_out": "Pengguna itu belum masuk di PS5. Masukkan dulu di sana.",
 "room_assign_err_in_use": "Pengguna itu dipakai pemain lain. Pilih yang lain.",

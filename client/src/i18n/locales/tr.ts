@@ -10607,6 +10607,8 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "room_assign_signed_out": "{user} · PS5'te oturumunu aç",
 "room_assign_gone": "{user} PS5'te oturumu kapattı. Orada yeniden oturum aç ya da başka bir kullanıcı seç. {name} o zamana kadar bekler.",
 "room_assign_no_free": "Boş kullanıcı yok: PS5'te birinin oturumunu aç ya da izlemesine izin ver.",
+"room_assign_no_free_out": "Bu PS5'te oturumu kapalı: {names}. Birini vermek için: Remote Play'i durdur, PS5'te o kullanıcıyla oturum aç (PS düğmesi › Kullanıcı değiştir), kendine geri dön ve yeniden başlat. Ya da izlemelerine izin ver.",
+"room_assign_no_free_none": "Boş kullanıcı yok. Remote Play durmuşken PS5'e bir kullanıcı ekle (Oda oluştur › PS5'ini hazırla nasıl yapılacağını gösterir) ya da izlemelerine izin ver.",
 "room_assign_watch": "İzleyicilere taşı",
 "room_assign_err_signed_out": "Bu kullanıcının PS5'te oturumu açık değil. Önce orada oturum aç.",
 "room_assign_err_in_use": "Bu kullanıcı başka bir oyuncuda. Başka birini seç.",
