@@ -310,6 +310,9 @@ export interface VoiceStateMsg {
   frameMs: number;
   speaking: number[];
   people: VoicePerson[];
+  /** The host's own state only: which of the host's devices has the mic (one at a time): this
+   *  computer's host page, PS5Upload Play on the TV, or none. */
+  micFrom: "page" | "tv" | null;
 }
 
 /** `{"comms_refused": …}`. */
@@ -559,6 +562,7 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
         stepped: o.stepped === true,
         kbps: numOr(o.kbps) ?? 24,
         frameMs: numOr(o.frame_ms) ?? 20,
+        micFrom: o.mic_from === "tv" || o.mic_from === "page" ? o.mic_from : null,
         speaking: Array.isArray(o.speaking) ? o.speaking.filter((x): x is number => typeof x === "number") : [],
         people: (Array.isArray(o.people) ? o.people : [])
           .filter((p): p is Record<string, unknown> => !!p && typeof p === "object" && typeof p.sid === "number")

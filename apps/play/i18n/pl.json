@@ -732,5 +732,7 @@
   "pg_never_plain": "Nigdy nie wybieraj profilu gospodarza: to kończy grę dla wszystkich. Wybierz Dodaj użytkownika › Graj szybko.",
   "pg_blocked": "To profil %s: wybranie go kończy grę dla wszystkich. Przejdź do Dodaj użytkownika › Graj szybko albo do innego użytkownika, a potem naciśnij ✕.",
   "pg_blocked_plain": "To profil gospodarza: wybranie go kończy grę dla wszystkich. Przejdź do Dodaj użytkownika › Graj szybko albo do innego użytkownika, a potem naciśnij ✕.",
-  "cs_never_host": "Nigdy nie wybieraj profilu gospodarza na PS5: to kończy grę dla wszystkich."
+  "cs_never_host": "Nigdy nie wybieraj profilu gospodarza na PS5: to kończy grę dla wszystkich.",
+  "hv_voice_note": "Rozmawiaj stąd z pokojem. Głos się wyłącza, gdy na tej PS5 uruchomi się gra: PS5 zamyka wtedy tę aplikację.",
+  "hv_mic_moved": "Twój mikrofon jest teraz włączony w PS5Upload na komputerze. Włącz go tutaj, aby mówić z telewizora."
 }

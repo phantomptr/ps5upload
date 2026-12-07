@@ -732,5 +732,7 @@
   "pg_never_plain": "Nunca elijas el perfil del anfitrión: termina la partida para todos. Elige Añadir usuario › Jugar rápidamente.",
   "pg_blocked": "Ese es el perfil de %s: elegirlo termina la partida para todos. Ve a Añadir usuario › Jugar rápidamente, u otro usuario, y pulsa ✕.",
   "pg_blocked_plain": "Ese es el perfil del anfitrión: elegirlo termina la partida para todos. Ve a Añadir usuario › Jugar rápidamente, u otro usuario, y pulsa ✕.",
-  "cs_never_host": "Nunca elijas el perfil del anfitrión en la PS5: termina la partida para todos."
+  "cs_never_host": "Nunca elijas el perfil del anfitrión en la PS5: termina la partida para todos.",
+  "hv_voice_note": "Habla con la sala desde aquí. La voz se corta si se inicia un juego en esta PS5: la PS5 cierra esta app.",
+  "hv_mic_moved": "Tu micrófono está activado ahora en PS5Upload en el ordenador. Actívalo aquí para hablar desde la TV."
 }

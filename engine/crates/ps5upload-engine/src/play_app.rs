@@ -77,6 +77,17 @@
 //!   (picking, queued, playing, user, waiting_user, host_pick, taken_user, timed_out, stopped,
 //!   taken_back, stream_seat), `queue_pos`, `host_picks`, `picked_user` and `leftover`;
 //!   `together.host_fix` and `together.users_full` say what the host may need to do.
+//! * **The host's room voice on the TV** (13.1.13, `remote_play.host_voice` in the status):
+//!   `{"voice_link": {"on": bool, "notice"?: n}}` (answered `{"done": "voice_link", "ok", "on"}`)
+//!   puts this socket on the room's talk as the host, as a host page is (join_comms.rs; `notice`:
+//!   the notice version accepted on the TV). From then on the socket carries what a host page
+//!   gets: the room's voice bundles (binary `[0x0B]…`, join_voice.rs) and its `voice`, `comms`,
+//!   `muted` and `comms_refused` messages (not chat lines: the status has them). The app sends
+//!   `{"room_mic": "on" | "off" | "ptt_down" | "ptt_up"}` and its frames (binary `[0x0A]…`).
+//!   **One host voice at a time:** the last of the host's devices (this app, or a host page in
+//!   PS5Upload) to turn the mic on has it; the host's `voice` state says which (`mic_from`:
+//!   `"tv"`, `"page"`, null), and the other's frames are dropped until it turns the mic on again.
+//!   Off with `{"voice_link": {"on": false}}` or when the socket closes.
 //!
 //! **Host routes** (this computer, or a peer `PS5UPLOAD_ALLOW_IP` admits, as the rest of the host
 //! API): `POST /api/play/app/pair {code}` (the code on the TV: 400 `code` when it is not one, 400
@@ -1016,6 +1027,8 @@ fn status(console: &str, secrets: bool) -> Value {
             "paired": crate::consoles_api::rp_paired(console),
             "users": crate::consoles_api::rp_users_brief(console),
             "host": true,
+            // The app may talk and hear the room as its host (`voice_link`, `room_mic`, frames).
+            "host_voice": true,
         },
         // `version` and `app_api` (it serves the app's 127.0.0.1:9181) from its last hello
         // answer, null when not known: the app tells "no helper" from "an older helper".
@@ -1420,6 +1433,8 @@ async fn session(mut socket: WebSocket, ip: IpAddr) {
     // An action of this app's shows at once.
     let mut force = false;
     let mut rev = 0u64;
+    // The host's room voice from the TV (`voice_link`, join_comms.rs): on while the app asks.
+    let mut voice: Option<crate::join_comms::Link> = None;
     loop {
         tokio::select! {
             m = rx.recv() => match m {
@@ -1463,6 +1478,7 @@ async fn session(mut socket: WebSocket, ip: IpAddr) {
                 Some(ToApp::Revoked) => {
                     paired = None;
                     last = None;
+                    voice = None;
                     if socket.send(say(json!({"auth": "revoked"}))).await.is_err()
                         || socket.send(say(minimal_doc(hidden))).await.is_err()
                     {
@@ -1477,6 +1493,34 @@ async fn session(mut socket: WebSocket, ip: IpAddr) {
                     let Ok(Value::Object(m)) = serde_json::from_str::<Value>(t.as_str()) else {
                         continue;
                     };
+                    // The host's mic switch and talk key: straight to the room's voice.
+                    if m.contains_key("room_mic") {
+                        if let Some(l) = &voice {
+                            l.on_text(t.as_str());
+                        }
+                        continue;
+                    }
+                    if let Some(b) = m.get("voice_link") {
+                        let r = if paired.is_none() {
+                            Err("not_paired".to_string())
+                        } else if b["on"].as_bool().unwrap_or(true) {
+                            let l = voice.get_or_insert_with(|| {
+                                crate::log_at!(Info, "together", "play app: the app on {console} talks and hears the room");
+                                crate::join_comms::attach_tv(&console)
+                            });
+                            if let Some(n) = b["notice"].as_u64() {
+                                l.on_text(&json!({ "notice": n }).to_string());
+                            }
+                            Ok(json!({"on": true}))
+                        } else {
+                            voice = None;
+                            Ok(json!({"on": false}))
+                        };
+                        if socket.send(say(done("voice_link", m.get("req"), r))).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     let reply = handle(&m, &console, ip, conn, &tx, paired.is_some()).await;
                     if let Some(r) = reply {
                         if socket.send(say(r)).await.is_err() {
@@ -1486,8 +1530,27 @@ async fn session(mut socket: WebSocket, ip: IpAddr) {
                     force = true;
                     tick.reset_immediately();
                 }
+                Some(Ok(Message::Binary(b))) => {
+                    heard = Instant::now();
+                    // A voice frame from the TV's mic (join_voice.rs framing).
+                    if let Some(l) = &voice {
+                        l.on_binary(&b);
+                    }
+                }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => heard = Instant::now(),
+            },
+            // The room's voice to the TV: bundles, and the voice state (not the chat: the doc
+            // carries the room's chat).
+            out = async {
+                match voice.as_mut() {
+                    Some(l) => l.next(false).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if to_tv(&out) && socket.send(out).await.is_err() {
+                    break;
+                }
             },
             _ = tick.tick() => {
                 if paired.is_none() {
@@ -1525,6 +1588,23 @@ async fn session(mut socket: WebSocket, ip: IpAddr) {
         }
     }
     end(conn, &console, paired.is_some());
+}
+
+/// What of the room's talk goes to the TV: voice bundles and the voice state, its refusals and
+/// mutes; not the chat lines (the status carries the room's chat).
+fn to_tv(m: &Message) -> bool {
+    match m {
+        Message::Binary(_) => true,
+        Message::Text(t) => [
+            "{\"voice\"",
+            "{\"comms\"",
+            "{\"muted\"",
+            "{\"comms_refused\"",
+        ]
+        .iter()
+        .any(|k| t.as_str().starts_with(k)),
+        _ => false,
+    }
 }
 
 /// The socket is gone: its codes stop working; a paired app counts as closed.

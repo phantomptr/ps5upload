@@ -5,6 +5,7 @@
 #pragma once
 #include "../core/chat.hpp"
 #include "../core/quiet.hpp"
+#include "../core/rooms.hpp"
 #include "../core/worker.hpp"
 #include "../net/net.hpp"
 
@@ -204,6 +205,8 @@ struct CompanionDoc
     } rp_users[4];
     int n_rp_users = 0;
     bool can_host = false;
+    // The app may talk and hear the room as its host (13.1.13: `remote_play.host_voice`).
+    bool host_voice = false;
     int helper_present = -1; // -1 unknown, 0 no, 1 yes
     char keep_awake[16] = {};
 };
@@ -335,6 +338,37 @@ class Companion
     bool host_start(const char *body, std::size_t len) noexcept;
     void host_forget() noexcept; // the view's `hosting` back to nothing asked
 
+    // The host's room voice on the TV (13.1.13, play_app.rs; only to a PS5Upload whose doc says
+    // `host_voice`): `voice_link(true, notice)` puts this socket on the room's talk as the host
+    // (asked again on every reconnect until `voice_link(false)`); the others' voices then come to
+    // `voice_out` (set before start), and `room_mic` and `send_voice` go as a host page's do.
+    // One host voice at a time: talk().mic_from says which of the host's devices has the mic.
+    using VoiceFn = void (*)(std::uint8_t speaker, std::uint16_t seq, const std::uint8_t *opus, std::size_t len);
+    void set_voice_out(VoiceFn fn) noexcept
+    {
+        voice_fn_.store(fn);
+    }
+    bool voice_link(bool on, int notice) noexcept;
+    bool voice_wanted() const noexcept
+    {
+        return voice_want_.load();
+    }
+    bool room_mic(const char *word) noexcept; // "on", "off", "ptt_down", "ptt_up"
+    bool send_voice(std::uint16_t seq, std::uint8_t level, const std::uint8_t *opus, std::size_t len) noexcept;
+    // The room's voice as the engine tells the host ({"voice"}, {"comms"}, {"muted"},
+    // {"comms_refused"}); `mic_from` "tv", "page" or "". talk_rev() bumps on each change.
+    struct Talk
+    {
+        rooms::RoomState st;
+        char mic_from[8] = {};
+        unsigned frames_in = 0, frames_out = 0;
+    };
+    Talk talk() noexcept;
+    std::uint32_t talk_rev() const noexcept
+    {
+        return talk_rev_.load();
+    }
+
   private:
     // What one start() asked for. `next_` is the owner's (under lock_); the thread works on its
     // own copy (`cur_`), so a start() for another computer changes nothing under a running thread.
@@ -387,6 +421,14 @@ class Companion
     long long chat_last_id_ = -1;
     bool chat_primed_ = false;
     std::atomic<std::uint32_t> chat_rev_{0};
+    // the host's room voice (talk_ under lock_)
+    std::atomic<VoiceFn> voice_fn_{nullptr};
+    std::atomic<bool> voice_want_{false};
+    std::atomic<int> voice_notice_{0};
+    Talk talk_;
+    std::atomic<std::uint32_t> talk_rev_{0};
+    void voice_bundle(const std::uint8_t *d, std::size_t n) noexcept;
+    bool send_voice_link() noexcept; // the thread's, on every (re)connect
 
   public:
     // The doc's room.chat_log as read (oldest first).

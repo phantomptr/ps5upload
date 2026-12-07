@@ -160,6 +160,12 @@ MicState mic_state() noexcept { return voice_io::state(); }
 void voice_volume(int speaker, int percent, bool muted) noexcept { voice_io::volume(speaker, percent, muted); }
 void voice_duck(int level) noexcept { voice_io::duck(level); }
 std::uint32_t voice_speaking() noexcept { return voice_io::speaking(); }
+// Hosting is the PS5's (the PS4 app has no Host): kept for the shared code.
+void host_voice(Companion *c) noexcept { voice_io::set_host(c); }
+void voice_packet(std::uint8_t speaker, std::uint16_t seq, const std::uint8_t *opus, std::size_t len) noexcept
+{
+    voice_io::packet(speaker, seq, opus, len);
+}
 int local_pads(LocalPad *out) noexcept
 {
     padio::Extra e[padio::kExtra];

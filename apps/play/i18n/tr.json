@@ -732,5 +732,7 @@
   "pg_never_plain": "Ev sahibinin profilini asla seçme: oyun herkes için biter. Kullanıcı Ekle › Hızlı Oyna'yı seç.",
   "pg_blocked": "Bu %s profili: seçersen oyun herkes için biter. Kullanıcı Ekle › Hızlı Oyna'ya ya da başka bir kullanıcıya geç, sonra ✕'e bas.",
   "pg_blocked_plain": "Bu ev sahibinin profili: seçersen oyun herkes için biter. Kullanıcı Ekle › Hızlı Oyna'ya ya da başka bir kullanıcıya geç, sonra ✕'e bas.",
-  "cs_never_host": "PS5'te ev sahibinin profilini asla seçme: oyun herkes için biter."
+  "cs_never_host": "PS5'te ev sahibinin profilini asla seçme: oyun herkes için biter.",
+  "hv_voice_note": "Odayla buradan konuş. Bu PS5'te bir oyun başlarsa ses durur: PS5 bu uygulamayı kapatır.",
+  "hv_mic_moved": "Mikrofonun şu an bilgisayardaki PS5Upload'da açık. TV'den konuşmak için burada aç."
 }

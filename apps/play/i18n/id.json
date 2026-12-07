@@ -732,5 +732,7 @@
   "pg_never_plain": "Jangan pernah pilih profil host: game akan berakhir untuk semua orang. Pilih Tambah Pengguna › Main dengan cepat.",
   "pg_blocked": "Itu profil %s: memilihnya mengakhiri game untuk semua orang. Pindah ke Tambah Pengguna › Main dengan cepat, atau pengguna lain, lalu tekan ✕.",
   "pg_blocked_plain": "Itu profil host: memilihnya mengakhiri game untuk semua orang. Pindah ke Tambah Pengguna › Main dengan cepat, atau pengguna lain, lalu tekan ✕.",
-  "cs_never_host": "Jangan pernah pilih profil host di PS5: game akan berakhir untuk semua orang."
+  "cs_never_host": "Jangan pernah pilih profil host di PS5: game akan berakhir untuk semua orang.",
+  "hv_voice_note": "Bicara ke room dari sini. Suara berhenti jika game dimulai di PS5 ini: PS5 menutup aplikasi ini.",
+  "hv_mic_moved": "Mikrofonmu sekarang menyala di PS5Upload di komputer. Nyalakan di sini untuk bicara dari TV."
 }

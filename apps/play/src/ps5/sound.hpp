@@ -13,6 +13,8 @@ void stream_end() noexcept;
 void stream_header(const std::uint8_t *d, std::size_t n) noexcept;
 void stream_packet(std::uint16_t index, const std::uint8_t *d, std::size_t n) noexcept;
 void music(bool on, int volume_percent) noexcept;
+// The room's voices play with no game picture too (the host's own voice on the TV, 13.1.13).
+void voices_alone(bool on) noexcept;
 void sounds(bool on) noexcept;
 enum class Blip
 {

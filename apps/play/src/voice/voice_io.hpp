@@ -12,11 +12,19 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace play
+{
+class Companion;
+}
+
 namespace play::voice_io
 {
 // Starts the capture thread for this user (the port opens only when the mic is switched on).
 bool init(int user) noexcept;
 void set_guest(Guest *g) noexcept;
+// The host's own voice on the TV (13.1.13): frames go to PS5Upload over the companion socket
+// while no guest session is set (null: stop).
+void set_host(Companion *c) noexcept;
 void allow(const voice::Allow &a) noexcept;
 platform::MicState state() noexcept;
 // A speaker's frame from the engine (the guest thread).

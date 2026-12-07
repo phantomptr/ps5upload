@@ -2872,6 +2872,11 @@ void test_host_start()
     const char *old = R"({"doc":{"paired":true,"remote_play":{"paired":true}}})";
     CompanionDoc o;
     CHECK(parse_companion_doc(old, std::strlen(old), o) && !o.can_host && o.n_rp_users == 0);
+    // the host's voice on the TV (13.1.13): only where PS5Upload says it takes it
+    CHECK(!d.host_voice && !o.host_voice);
+    const char *hv = R"({"doc":{"paired":true,"remote_play":{"paired":true,"host":true,"host_voice":true}}})";
+    CompanionDoc h;
+    CHECK(parse_companion_doc(hv, std::strlen(hv), h) && h.host_voice);
 
     // the room as it was is the first guess
     host_start::Plan p = host_start::from_doc(d);

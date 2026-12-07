@@ -732,5 +732,7 @@
   "pg_never_plain": "Đừng bao giờ chọn hồ sơ của chủ phòng: trò chơi sẽ kết thúc với mọi người. Hãy chọn Thêm người dùng › Chơi nhanh.",
   "pg_blocked": "Đó là hồ sơ của %s: chọn nó sẽ kết thúc trò chơi với mọi người. Hãy chuyển đến Thêm người dùng › Chơi nhanh, hoặc một người dùng khác, rồi bấm ✕.",
   "pg_blocked_plain": "Đó là hồ sơ của chủ phòng: chọn nó sẽ kết thúc trò chơi với mọi người. Hãy chuyển đến Thêm người dùng › Chơi nhanh, hoặc một người dùng khác, rồi bấm ✕.",
-  "cs_never_host": "Đừng bao giờ chọn hồ sơ của chủ phòng trên PS5: trò chơi sẽ kết thúc với mọi người."
+  "cs_never_host": "Đừng bao giờ chọn hồ sơ của chủ phòng trên PS5: trò chơi sẽ kết thúc với mọi người.",
+  "hv_voice_note": "Nói chuyện với phòng từ đây. Giọng nói sẽ dừng nếu một game khởi động trên PS5 này: PS5 sẽ đóng ứng dụng này.",
+  "hv_mic_moved": "Mic của bạn hiện đang bật trong PS5Upload trên máy tính. Bật ở đây để nói từ TV."
 }

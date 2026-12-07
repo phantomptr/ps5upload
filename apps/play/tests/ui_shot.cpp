@@ -103,6 +103,8 @@ MicState mic_state() noexcept
 void voice_volume(int, int, bool) noexcept {}
 void voice_duck(int) noexcept {}
 std::uint32_t voice_speaking() noexcept { return 0; }
+void host_voice(Companion *) noexcept {}
+void voice_packet(std::uint8_t, std::uint16_t, const std::uint8_t *, std::size_t) noexcept {}
 int local_pads(LocalPad *out) noexcept
 {
     for (int i = 0; i < kLocalPads; ++i)

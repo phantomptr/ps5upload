@@ -1416,3 +1416,83 @@ async fn behind_a_container_nobody_is_offered_its_me_for_seeming_local() {
     ));
     reset(None);
 }
+
+/// The next binary message, within 5 s.
+async fn next_binary(ws: &mut App) -> Vec<u8> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let m = tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .expect("no binary message in time");
+        match m {
+            Some(Ok(TMsg::Binary(b))) => return b.to_vec(),
+            Some(Ok(_)) => {}
+            other => panic!("closed waiting for a binary message: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tv_talks_and_hears_the_room_as_its_host() {
+    use crate::join_voice::{parse_bundle, up_frame, KIND_VOICE_DOWN};
+    let _turn = TURN.lock().await;
+    reset(None);
+    let url = serve().await;
+    let (mut app, _token) = paired_app(&url).await;
+    let d = next_with(&mut app, "doc").await;
+    assert_eq!(d["doc"]["remote_play"]["host_voice"], true, "{d}");
+    // A guest in the room on this console, talking.
+    let console = "127.0.0.1";
+    let sam_id = 0x5a5a;
+    let mut sam = crate::join_comms::attach(console, sam_id, "Sam", Some(2), false);
+    sam.on_text(r#"{"notice": 1}"#);
+    sam.on_text(r#"{"mic": "on"}"#);
+    // The TV joins the room's talk as the host (the notice accepted there) and turns its mic on.
+    send(
+        &mut app,
+        json!({"voice_link": {"on": true, "notice": 1}, "req": 4}),
+    )
+    .await;
+    let done = next_with(&mut app, "done").await;
+    assert_eq!(done["done"], "voice_link");
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(done["req"], 4);
+    send(&mut app, json!({"room_mic": "on"})).await;
+    let v = loop {
+        let v = next_with(&mut app, "voice").await;
+        if v["voice"]["mic_from"] == "tv" {
+            break v;
+        }
+    };
+    assert_eq!(v["voice"]["mic"], "on");
+    assert_eq!(v["voice"]["you"], 0, "the TV speaks as the host");
+    // The TV's frame reaches Sam as the host's voice (speaker 0).
+    app.send(TMsg::Binary(up_frame(9, 120, &[7; 40]).into()))
+        .await
+        .unwrap();
+    let got = loop {
+        let m = tokio::time::timeout(Duration::from_secs(5), sam.next(false))
+            .await
+            .expect("Sam hears nothing");
+        if let axum::extract::ws::Message::Binary(b) = m {
+            break b.to_vec();
+        }
+    };
+    let frames = parse_bundle(&got).unwrap();
+    assert_eq!((frames[0].0, frames[0].1), (0, 9));
+    assert_eq!(frames[0].2, &[7; 40][..]);
+    // Sam's frame reaches the TV in a bundle.
+    assert!(sam.on_binary(&up_frame(3, 90, &[5; 20])));
+    let b = next_binary(&mut app).await;
+    assert_eq!(b[0], KIND_VOICE_DOWN);
+    let frames = parse_bundle(&b).unwrap();
+    let sid = crate::join_comms::sid_of(console, sam_id).expect("Sam is in the room");
+    assert_eq!((frames[0].0, frames[0].1), (sid, 3));
+    // Off: the host's mic goes with it.
+    send(&mut app, json!({"voice_link": {"on": false}})).await;
+    assert_eq!(next_with(&mut app, "done").await["on"], false);
+    assert!(!crate::join_comms::host_mic_on(console));
+    drop(sam);
+    crate::join_comms::room_closed(console);
+    reset(None);
+}

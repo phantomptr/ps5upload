@@ -22,7 +22,13 @@ export function hostVoice(): RoomVoice {
     if (s.kbps > 0) v.setRate(s.kbps, s.frameMs);
     // The room's voice went off (or the room closed and the engine said so): the mic too.
     if (mode === "off" && v.getState() === "live") v.stop();
+    // One host voice at a time: PS5Upload Play on the TV turned the host's mic on there, so this
+    // computer's mic stops (turning it on here takes it back). Only when that happens, not on
+    // every update while the engine has not yet heard this computer's own "on".
+    if (s.micFrom === "tv" && lastFrom !== "tv" && v.getState() === "live") v.stop();
+    lastFrom = s.micFrom;
   };
+  let lastFrom = hostRoom.snap().micFrom;
   unwatch = hostRoom.subscribe(follow);
   follow();
   return v;

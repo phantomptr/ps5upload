@@ -740,7 +740,9 @@ namespace play::ui
     X(hs_err_anywhere, "Public rooms need invites that work anywhere. Turn that on in the This PS5 tab, or pick Anyone with the code.") \
     X(hs_err_timeout, "Remote Play didn't start in time. Look at PS5Upload on %s.") \
     X(hs_err_helper, "The room didn't open: the PS5's helper isn't answering. Send it again from PS5Upload.") \
-    X(hs_err_other, "That didn't work (%s). Try again, or look at PS5Upload on %s.")
+    X(hs_err_other, "That didn't work (%s). Try again, or look at PS5Upload on %s.") \
+    X(hv_voice_note, "Talk to the room from here. Voice stops if a game starts on this PS5: the PS5 closes this app.") \
+    X(hv_mic_moved, "Your mic is on in PS5Upload on the computer now. Turn it on here to talk from the TV.")
 
 enum class S : int
 {
