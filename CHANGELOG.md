@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Room codes on a self-hosted join page (#1150).** With your own hub, friends can type a room's code on your own join page, as on the website, instead of needing a full invite link. The hub built into the engine needs nothing new; with a standalone hub, put a small `hub.json` beside the pages (see SELF_HOSTING.md). The website and the public hub work as before. Tested on this computer with the built-in hub; not with a friend over the internet yet.
+
 ## 13.1.14
 
 - **Friends can join over the internet from a Windows PC that also has WSL or Hyper-V (#1146).** The connection check and the router asks went out on the virtual adapter instead of the real network card, so nothing answered and friends on other networks never got in. PS5Upload now uses the address Windows reaches the internet with. Confirmed by the reporter with the virtual adapter turned off; the fix itself is not tested on a PC with WSL yet.

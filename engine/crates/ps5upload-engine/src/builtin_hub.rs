@@ -313,6 +313,17 @@ fn pages_router() -> axum::Router {
         .route("/app-icon/{name}", get(crate::app_icon::file))
         // The guest page's other languages, beside it (join_lang.rs).
         .route("/join/lang/{name}", get(crate::join_lang::file))
+        // The join page asks which hub holds its rooms, to look room codes up there (#1150):
+        // this address (`null`), since the hub and the page are served together here.
+        .route(
+            "/join/hub.json",
+            get(|| async {
+                (
+                    [(axum::http::header::CACHE_CONTROL, "no-cache")],
+                    axum::Json(serde_json::json!({ "hub": null })),
+                )
+            }),
+        )
         // The address without its slash (a link typed by hand); the #fragment stays.
         .route("/join", get(|| async { Redirect::permanent("/join/") }))
         .route("/pad", get(|| async { Redirect::permanent("/pad/") }))
@@ -754,6 +765,17 @@ mod tests {
         assert!(head.starts_with("http/1.1 200"), "{head}");
         assert!(head.contains("content-type: application/json"), "{head}");
         assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|v| v.is_object()));
+        // Which hub holds the join page's rooms (#1150): this one, for room codes.
+        let (head, body) = http(addr, "GET", "/join/hub.json", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "hub": null })
+        );
+        // And the code lookup is there too, as on the public hub (no such room: its own JSON
+        // answer, not the hub's plain 404 for an unknown path).
+        let (head, _) = http(addr, "GET", "/rooms/find?k=0", "").await;
+        assert!(head.contains("content-type: application/json"), "{head}");
         let (head, body) = http(addr, "GET", "/health", "").await;
         assert!(head.starts_with("http/1.1 200"));
         assert_eq!(body, b"ok\n");

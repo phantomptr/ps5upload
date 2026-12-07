@@ -109,10 +109,28 @@ location / {
 }
 ```
 
+### Room codes on your own page
+
+Friends can type a room's code on your own join page, as on the website: give them
+`https://play.example.com/join/` once and share only the code each time. The page asks the hub
+that serves it which room the code is (`/join/hub.json` says the hub is this same address), so
+nothing goes through the public hub. A code from your hub works only on your page, and the
+website's codes only there.
+
+With the standalone hub and the pages on another web host, put a `hub.json` beside the join page
+(`join/hub.json`) naming your hub, and list the pages' origin in `HUB_ALLOWED_ORIGINS`:
+
+```json
+{ "hub": "hub.example.com" }
+```
+
+Without that file the page shows no code box; full invite links work either way.
+
 ### Check it
 
 - `curl https://play.example.com/health` prints `ok`.
 - `curl -i https://play.example.com/api/join` answers `404`: the engine API is not there.
+- `curl https://play.example.com/join/hub.json` prints `{"hub":null}`: the join page offers room codes.
 - In the app, Settings › Play Room › Advanced shows the hub and the guest page address as set
   on the engine's server. A new invite starts with `https://play.example.com/join/`.
 
