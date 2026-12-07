@@ -14,6 +14,8 @@
 #include "../voice/voice_io.hpp"
 
 #include <cstdio>
+#include <cstdlib>
+#include <csignal>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -313,8 +315,25 @@ void exit_app() noexcept
     sceKernelUsleep(50000);
     const int rc = sceSystemServiceLoadExec("exit", nullptr);
     log("app: sceSystemServiceLoadExec returned %#x", rc);
-    for (;;)
-        sceKernelUsleep(1000000);
+    // The system normally ends the app within moments; if it said no or never does, end here
+    // rather than sit on a frozen screen.
+    for (int i = 0; i < 30; ++i)
+        sceKernelUsleep(100000);
+    log("app: still running 3 s after the exit request, ending");
+    _exit(0);
+}
+
+// The PS5 closing the app (PS button > Close Application) runs the exit handlers: say so in the log,
+// then end without running destructors, which other threads may still be using.
+void closed_by_system() noexcept
+{
+    log("app: closed by the system");
+    _exit(0);
+}
+void on_term(int) noexcept
+{
+    log("app: SIGTERM");
+    _exit(0);
 }
 GuestSinks &sinks() noexcept
 {
@@ -400,7 +419,12 @@ int main()
     if (!video_ok)
         log("video: the decoder did not start; joining shows no picture");
 
-    static App app(PLAY_VERSION, bg, logo);
+    // Never destroyed: closing the app from the PS5's menu runs the exit handlers while the video,
+    // sound, network and room threads still run, and a `static App`'s destructor would tear their
+    // state down under them (the PS4 build crashed with CE-34878-0 on every close). It ends at once.
+    App &app = *new App(PLAY_VERSION, bg, logo);
+    std::atexit(play::platform::closed_by_system);
+    signal(SIGTERM, play::platform::on_term);
     app.load_settings();
     // First picture, then the splash can go.
     app.frame(net::now_us(), ui_px, layer);

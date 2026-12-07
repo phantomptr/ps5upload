@@ -236,9 +236,14 @@ void exit_app() noexcept
     log("app: exit");
     padio::stream_to(nullptr); // the host's rumble off, the light bar back to the system
     sceKernelUsleep(50000);
-    sceSystemServiceLoadExec("exit", nullptr);
-    for (;;)
-        sceKernelUsleep(1000000);
+    const int rc = sceSystemServiceLoadExec("exit", nullptr);
+    log("app: sceSystemServiceLoadExec returned %#x", rc);
+    // The system normally ends the app within moments; if it said no or never does, end here
+    // rather than sit on a frozen screen.
+    for (int i = 0; i < 30; ++i)
+        sceKernelUsleep(100000);
+    log("app: still running 3 s after the exit request, ending");
+    _exit(0);
 }
 GuestSinks &sinks() noexcept { return sinks_instance; }
 std::uint8_t *message_buffer(int which, std::size_t *cap) noexcept
