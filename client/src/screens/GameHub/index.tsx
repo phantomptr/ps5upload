@@ -1200,6 +1200,13 @@ function PackagesTab({
             kind="addons"
             installed={installed}
             inventoryReady={inventory.data !== null || !!inventory.error}
+            onUninstalled={(a) =>
+              inventory.setData(
+                (inventory.data ?? []).filter(
+                  (x) => !x.path.startsWith(`${a.drive}/user/addcont/${titleId}/${a.label}/`),
+                ),
+              )
+            }
           />
         </section>
       ) : (

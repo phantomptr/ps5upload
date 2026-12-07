@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, Trash2 } from "lucide-react";
 import {
   Badge,
   Button,
@@ -8,6 +8,7 @@ import {
   type OverflowMenuItem,
 } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { consoleCanUninstallAddon, consoleUninstallAddon } from "../../api/addonUninstall";
 import {
   pkgMetadataConsole,
   pkgScanExternal,
@@ -157,6 +158,7 @@ export function GamePackages({
   kind,
   installed,
   inventoryReady,
+  onUninstalled,
 }: {
   titleId: string;
   title: string;
@@ -167,12 +169,26 @@ export function GamePackages({
   installed: InstalledAddon[];
   /** The console's add-ons were read (or Updates, which needs no read). */
   inventoryReady: boolean;
+  /** An add-on was removed from the console (Add-ons tab): drop it from what was read. */
+  onUninstalled?: (addon: InstalledAddon) => void;
 }) {
   const tr = useTr();
   const drives = useDrivePackages(host, titleId);
   const library = usePkgLibrary(host, (s) => s.entries);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const { confirm, dialog } = useConfirm();
+  // Whether this console's helper can remove an add-on: older helpers cannot, so no menu item.
+  const [canUninstall, setCanUninstall] = useState(false);
+  useEffect(() => {
+    if (kind !== "addons" || !host.trim()) return;
+    let cancelled = false;
+    void consoleCanUninstallAddon(host).then((ok) => {
+      if (!cancelled) setCanUninstall(ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [host, kind]);
   const consoleEntry = view?.consoles.find((c) => c.host === hostOf(host));
   // Unknown (no read of this console yet) counts as installed: the question is a warning, not a
   // gate, and asking it on a guess would be noise.
@@ -256,6 +272,50 @@ export function GamePackages({
     }
   }
 
+  /** Remove an installed add-on from the console, after asking: its package files stay. */
+  async function uninstall(a: InstalledAddon) {
+    const key = `addon:${a.label}`;
+    if (busy.has(key)) return;
+    const ok = await confirm({
+      title: tr("game_addon_uninstall_title", { name: a.name }, "Delete {name} from the PS5?"),
+      message: tr(
+        "game_addon_uninstall_body",
+        undefined,
+        "The PS5 removes this add-on as Settings > Storage does. Its package files are not touched, so it can be installed again from them.",
+      ),
+      confirmLabel: tr("game_addon_uninstall", undefined, "Delete from PS5"),
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy((b) => new Set(b).add(key));
+    try {
+      const r = await consoleUninstallAddon(host, titleId, a.label);
+      if (r.ok) {
+        pushNotification(
+          "success",
+          tr("game_addon_uninstalled", { name: a.name }, "{name} was deleted from the PS5"),
+          { link: gamePath(titleId) },
+        );
+        onUninstalled?.(a);
+      } else {
+        pushNotification(
+          "error",
+          tr(
+            "game_addon_uninstall_failed",
+            { name: a.name, reason: r.rc ? `${r.reason} (${r.rc})` : r.reason },
+            "Couldn't delete {name} from the PS5: {reason}",
+          ),
+        );
+      }
+    } finally {
+      setBusy((b) => {
+        const n = new Set(b);
+        n.delete(key);
+        return n;
+      });
+    }
+  }
+
   const sourceBusy = (s: PackageSource) =>
     busy.has(s.path) || (s.kind === "library" && stagedPkgAction(s.entry) === "busy");
 
@@ -285,12 +345,18 @@ export function GamePackages({
 
   /** The row's buttons: Install from the nearest newest file when the console lacks it, and a
    *  menu of every file (Reinstall from … when it has it). */
-  function actions(sources: PackageSource[], again: boolean, isUpdate: boolean) {
-    if (sources.length === 0) return null;
+  function actions(
+    sources: PackageSource[],
+    again: boolean,
+    isUpdate: boolean,
+    extra: OverflowMenuItem[] = [],
+  ) {
+    if (sources.length === 0 && extra.length === 0) return null;
     const first = sources[0];
     return (
       <div className="flex shrink-0 items-center gap-2">
         {!again &&
+          first &&
           (sourceBusy(first) ? (
             <Badge tone="neutral" variant="soft">
               {tr("pkglib.installing", undefined, "Installing…")}
@@ -306,9 +372,9 @@ export function GamePackages({
               {tr("pkglib.install", undefined, "Install")}
             </Button>
           ))}
-        {(again || sources.length > 1) && (
+        {((again && sources.length > 0) || sources.length > 1 || extra.length > 0) && (
           <OverflowMenu
-            items={menuItems(sources, again, isUpdate, differentVersions(sources))}
+            items={[...menuItems(sources, again, isUpdate, differentVersions(sources)), ...extra]}
             ariaLabel={tr("game_pkgs_more", undefined, "More install options")}
           />
         )}
@@ -424,7 +490,9 @@ export function GamePackages({
     );
   }
 
-  const addonRow = (a: AddonRow, again: boolean) => (
+  const addonRow = (a: AddonRow, again: boolean) => {
+    const inst = again && canUninstall ? a.installed : null;
+    return (
     <li
       key={a.label}
       className="flex items-center justify-between gap-4 py-2"
@@ -442,9 +510,28 @@ export function GamePackages({
           <OnLine sources={a.sources} />
         </div>
       </div>
-      {actions(a.sources, again, false)}
+      {actions(
+        a.sources,
+        again,
+        false,
+        inst
+          ? [
+              {
+                label: tr("game_addon_uninstall", undefined, "Delete from PS5"),
+                icon: <Trash2 size={13} />,
+                destructive: true,
+                separator: a.sources.length > 0,
+                loading: busy.has(`addon:${a.label}`),
+                disabled: busy.has(`addon:${a.label}`),
+                testId: "game-addon-uninstall",
+                onSelect: () => void uninstall(inst),
+              },
+            ]
+          : [],
+      )}
     </li>
-  );
+    );
+  };
 
   return (
     <>

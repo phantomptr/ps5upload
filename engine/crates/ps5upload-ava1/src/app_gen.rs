@@ -163,6 +163,7 @@ pub const METHOD_EVENTS: u16 = 210;
 pub const METHOD_LIBRARY: u16 = 211;
 pub const METHOD_INSTALLER_ENSURE: u16 = 212;
 pub const METHOD_INSTALL_CANCEL: u16 = 213;
+pub const METHOD_ADDON_UNINSTALL: u16 = 214;
 pub const JOB_OP_DELETE: u8 = 1;
 pub const JOB_OP_CHMOD_R: u8 = 2;
 pub const JOB_OP_HASH: u8 = 3;

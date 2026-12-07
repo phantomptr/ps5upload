@@ -219,6 +219,7 @@ methods! {
     (LIBRARY, 211, "LIBRARY"),
     (INSTALLER_ENSURE, 212, "INSTALLER_ENSURE"),
     (INSTALL_CANCEL, 213, "INSTALL_CANCEL"),
+    (ADDON_UNINSTALL, 214, "ADDON_UNINSTALL"),
 }
 
 /// A management call the payload refused.
