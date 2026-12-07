@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.12
 
 - **Automatic save backups catch PS4 saves again.** When a PS4 game saved on the PS5, the save still looked unchanged to PS5Upload, so it was not backed up again. A PS4 save now counts as changed when any of its files is newer, and the backup waits until the newest of them has been left alone for a few minutes. Each PS4 save is backed up once more after you update. Thanks to Traveler98008 for the report. Not tested on a PS5 yet.
 - **A viewer's phone no longer says "Waiting for the picture…" over a working picture.** On a phone or browser that watches over the internet, the line stayed in the middle of the screen although the game showed fine. Not tested on every browser yet.
