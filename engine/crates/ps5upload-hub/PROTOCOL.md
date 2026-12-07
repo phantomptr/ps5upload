@@ -145,7 +145,7 @@ Host receives:
 ```
 
 - No such room, or its host is away: `{"t":"error","why":"no_room"}`, close.
-- Room has 8 guests: `{"t":"error","why":"room_full"}`, close.
+- Room has 24 guests (8 before 13.1.12): `{"t":"error","why":"room_full"}`, close.
 - This client already has 3 guests in the room, or its IPv6 /48 has 6 (13.1.10: one person
   can't take all of a room's places): `{"t":"error","why":"too_many_seats"}`, close. A guest that
   leaves frees its place for the same client.
@@ -212,7 +212,7 @@ Forwarded as `{"t":"signal","from":"host"|"<gid>","data":<data unchanged>}`.
 | `bad_data` | signal `data` missing, not an object, or over 12 KiB |
 | `room_taken` | `host` with the wrong secret (for a bound room id: one it was not made from) |
 | `no_room` | `join` to a room that does not exist or has no host right now |
-| `room_full` | `join` to a room with 8 guests |
+| `room_full` | `join` to a room with 24 guests (8 before 13.1.12) |
 | `too_many_seats` | `join` from a client with 3 guests in that room already, or an IPv6 /48 with 6 (13.1.10) |
 | `rate_limited` | over a per-minute limit (below; a host's signals past its limit are dropped instead) |
 | `server_full` | `host` when the hub has 5,000 rooms |
@@ -379,13 +379,13 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 
 ```
 → {"v":1,"t":"host","room":"<bound room>","secret":"<secret>","lobby":true}
-← {"t":"hosted","room":"<room>","lobby":true,"caps":["ads","cid","knock","preview","status","sum"],
+← {"t":"hosted","room":"<room>","lobby":true,"caps":["ads","cid","knock","preview","status","sum","v16"],
    "ad_pow":{"n":"<nonce>","bits":18}}
 ```
 
 - `room` must be a bound id (`room_for_secret`, ending in `h`), else `bad_room`. Engines make it
   from a `lobby_secret` kept apart from the invite secret, so a card never carries an invite room.
-- Up to 16 guests at once (invite rooms: 8). The 3-minute guest timeout stays.
+- Up to 24 guests at once, invite rooms too (13.1.12: 3 players and up to 16 viewers; 16 and 8 before). The 3-minute guest timeout stays.
 - The host learns each guest's client id in this room: `← {"t":"guest","gid":"…","cid":"<8 base64url>"}`
   (a keyed hash of the guest's IPv4 or IPv6 /64 and the room, new key on every hub start; other
   rooms see another `cid`; never the address). Use it for password lockouts and room blocks.
@@ -440,7 +440,7 @@ page that never sends the new fields sees no change. A room's own protocol numbe
 | `ver` | `N.N.N` |
 | `caps` | up to 16 strings `[a-z0-9_]{1,16}` |
 | `slots` | `[in, max]`, max 1–8, in ≤ max (full rooms stay listed) |
-| `viewers` | optional (13.0.8): `[in, max]`, the people who watch without a player's place; max 0–8, in ≤ max, both whole numbers. Absent or `null`: the room takes no viewers (what every engine before 13.0.8 sends). Anything else: `ad_refused` `bad`, as for a wrong `slots`. The players' `slots` and the `viewers` never count against each other: `"slots": [4, 4], "viewers": [1, 2]` is a full room that one more person may watch |
+| `viewers` | optional (13.0.8): `[in, max]`, the people who watch without a player's place; max 0–16 (0–8 on a hub before 13.1.12, which has no `v16` in its `caps`), in ≤ max, both whole numbers. Absent or `null`: the room takes no viewers (what every engine before 13.0.8 sends). Anything else: `ad_refused` `bad`, as for a wrong `slots`. The players' `slots` and the `viewers` never count against each other: `"slots": [4, 4], "viewers": [1, 2]` is a full room that one more person may watch |
 | `pw` | a password is set (the password itself never reaches the hub) |
 | `lang` | one of the 21 app languages (`en`, `pt-BR`, `zh-CN` …) |
 | `region` | one of `na-west na-east central-am south-am eu-west eu-east middle-east africa asia-south asia-east asia-se oceania`; `"auto"` or absent: from the connection's country only; `"hidden"`: none shown |
@@ -483,7 +483,7 @@ region refines it within the same continent (a US host in Pacific time shows `na
 another continent keeps the country's region: that is where the traffic goes.
 
 Viewers (`viewers`, 13.0.8): engines send it only for a room that takes viewers (their limit is
-0–4 today; the hub's bound of 8 leaves room), with the capability `"viewers"` in `caps`. A page
+0–16 from 13.1.12, 0–4 before; a hub with `v16` in its `hosted` caps takes up to 16, an older one 8, and engines say at most 8 to it), with the capability `"viewers"` in `caps`. A page
 or app offers "Watch" only for a card that has both: `caps` with `"viewers"` (the host engine
 can admit one) and `viewers[1] > 0` (the host allows any); `viewers[0] < viewers[1]` says a
 place is free. To watch, the guest's knock carries `"role": "viewer"` (the knock is opaque to

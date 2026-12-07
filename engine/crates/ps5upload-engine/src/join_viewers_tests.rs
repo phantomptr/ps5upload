@@ -300,11 +300,11 @@ async fn viewers_have_their_own_limit_and_pass_the_same_door() {
     let s = open_room(console).await;
     let key = s["invite"]["key"].as_str().unwrap().to_string();
 
-    // The setting: 0-4, anything else refused; the 13.0 name is held to the most allowed.
-    let (code, _) = set_room(console, serde_json::json!({"viewers": 5})).await;
+    // The setting: 0-16, anything else refused; the 13.0 name is held to the most allowed.
+    let (code, _) = set_room(console, serde_json::json!({"viewers": 17})).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
-    let (code, v) = set_room(console, serde_json::json!({"watchers": 9})).await;
-    assert_eq!((code, &v["room"]["viewers_max"]), (StatusCode::OK, &4.into()), "{v}");
+    let (code, v) = set_room(console, serde_json::json!({"watchers": 99})).await;
+    assert_eq!((code, &v["room"]["viewers_max"]), (StatusCode::OK, &16.into()), "{v}");
     let (code, v) = set_room(console, serde_json::json!({"viewers": 0})).await;
     assert_eq!((code, &v["room"]["viewers_max"]), (StatusCode::OK, &0.into()), "{v}");
     assert_eq!(host_state(console).await["viewers_max"], 0);
@@ -651,15 +651,15 @@ async fn the_host_moves_people_between_a_seat_and_watching() {
     assert_eq!((code, &v["player"]), (StatusCode::OK, &2.into()), "{v}");
     let r = next_with(&mut sam, "role").await;
     assert_eq!(r["role"], serde_json::json!({"role": "player", "player": 2, "was": 0}), "{r}");
-    // Their user went as they moved to watching: no pad until the host gives one again.
-    assert_eq!(f.log().iter().filter(|l| *l == "open2").count(), opens);
+    // Their user went as they moved to watching: a pad with nobody on it, they pick on the TV in turn.
+    assert_eq!(f.log().iter().filter(|l| *l == "open2").count(), opens + 1);
     *f.signed_in.lock().unwrap() = vec![0x1000, 0x102];
     *f.foreground.lock().unwrap() = 0x1000;
     assert_eq!(
         room_api::assign_sel(console, room_api::Sel::Id(sam_id), 0x102).await.map(|v| v.0),
         Ok(2)
     );
-    assert_eq!(f.log().iter().filter(|l| *l == "open2").count(), opens + 1);
+    assert_eq!(f.log().iter().filter(|l| *l == "open2").count(), opens + 2, "the pad made again in the user given");
     let s = host_state(console).await;
     assert_eq!((&s["players_in"], &s["viewers_in"]), (&1.into(), &0.into()), "{s}");
     assert_eq!(s["guests"][0]["player"], 2, "{s}");
@@ -1176,7 +1176,7 @@ async fn older_pages_apps_engines_and_hubs_work_as_before() {
     assert_eq!(read(serde_json::json!({"watchers": 0})), 0);
     assert_eq!(read(serde_json::json!({"watchers": 1})), 1);
     assert_eq!(read(serde_json::json!({"watchers": 4})), 4);
-    assert_eq!(read(serde_json::json!({"watchers": 9})), 2);
+    assert_eq!(read(serde_json::json!({"watchers": 99})), 2);
     // …and it is written under that same key (a 13.0 engine reads 0-2 as it always did).
     let cfg = jr::RoomCfg {
         viewers: 1,
