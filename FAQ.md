@@ -356,8 +356,10 @@ anywhere else, and plays your PS5 as Player 2, 3 or 4 while you play as Player 1
 3. **Let in.** Their name pops up over your picture: press **Let in** (or **Say no**). People you've
    played with get in without asking, unless you turn that off (see "Who can find my Play Room, and
    who gets in?").
-4. **They choose Quick Play.** On the PS5's own "Who's using this controller?" picker, each player
-   chooses **Quick Play**, one at a time. On a phone or browser they press the PS button (on a
+4. **They get a user.** If the PS5 has a free user signed in, a player gets it by themselves.
+   Otherwise, on the PS5's own "Who's using this controller?" picker, each player chooses **Add
+   User › Play quickly**, one at a time, and **never your profile** (picking it ends the game for
+   everyone, so PS5Upload holds back that ✕). On a phone or browser they press the PS button (on a
    phone the on-screen one); in PS5Upload Play they hold **OPTIONS + TOUCHPAD** to press PS. See
    "Which PS5 user does a player play as?".
 
@@ -405,6 +407,12 @@ join screen with your last name filled in: one tap on **Join** (11.0.3).
   friend's game, also asks first: one stream at a time.
 - **The host's phone sleeps or the host closes the app:** friends keep playing, for up to 4 hours
   without the host's device (13.0.0; see "Do friends keep playing if I close the app, or my phone sleeps?").
+- **The host's stream ends while the room is open** (13.1.13): PS5Upload doesn't start it again
+  by itself. The host sees why (for example, "a player picked your profile on the PS5, and the PS5
+  stops Remote Play when that happens") and **Restart with the same settings**: the same console,
+  user and picture, and the same room with the same code. Friends see "The host's stream stopped.
+  Waiting for the host…" and come back within a minute; later, they join again with the same
+  code. **Close room** ends it.
 - **The host's stream drops by itself** (Wi-Fi, the console): friends wait for it to come back,
   with a countdown and **Leave**. When the stream restarts, friends keep their controllers and
   nobody picks a user again (13.0.0).
@@ -477,15 +485,26 @@ them in the room (see the next answer). Do this before you open the room: the PS
 switching users while Remote Play is on, and extra users are signed out after a PS5 restart.
 
 **Q: Which PS5 user does a player play as?**
-**Quick Play.** When a player joins, the PS5 asks "Who's using this controller?" and they choose
-**Quick Play**. On the join page they press the PS button (on a phone, the on-screen PS button);
-in PS5Upload Play they hold **OPTIONS + TOUCHPAD** to press PS. Only one player picks at a time;
-the others wait a few seconds for their turn.
+**A free user first, else Play quickly.** When a player's turn comes and the PS5 has a free user
+signed in (one without a PlayStation account, or a Quick Play guest an earlier player left),
+PS5Upload gives it to them at once, with no picker (13.1.13). Their card says "plays as User1
+(given automatically)"; you can take it back or give them another user. Your own user and users
+with a PlayStation account are never given this way.
 
-Your own profile is protected. If a player picks it, PS5Upload puts their controller back at once
-so the picker shows again and tells them to choose Quick Play. After 3 such picks in 10 minutes
-their controller stays off until you give it back. If Remote Play stops because of such a pick,
-the room stays open and the stream starts again by itself.
+Otherwise the PS5 asks "Who's using this controller?" and they choose **Add User › Play quickly**.
+On the join page they press the PS button (on a phone, the on-screen PS button); in PS5Upload
+Play they hold **OPTIONS + TOUCHPAD** to press PS. Only one player picks at a time; the others
+wait a few seconds for their turn.
+
+**Players never pick your profile.** The picker's cursor starts on your profile, and picking it
+makes the PS5 stop Remote Play for everyone. So PS5Upload follows the cursor and holds back a ✕
+there; the player sees "That's your profile: picking it ends the game for everyone. Move to Add
+User › Play quickly, or another user, then press ✕." While they pick, a line at the top of their
+screen says the same. If a pick of your profile or of another player's user still happens,
+PS5Upload puts their controller back at once so the picker shows again. After 3 such picks in 10
+minutes their controller stays off until you give it back. If Remote Play stops anyway, the room
+offers **Restart with the same settings** (see "What happens in a Play Room when the host stops,
+or a connection drops?").
 
 On a player's card, **Take back controller** leaves them in the room to watch, and **Give
 controller back** returns it; **Take back all controllers** is in the room menu. Want a friend's
@@ -3445,10 +3464,10 @@ controller?" on your TV after their first press. To answer it:
 1. Press **PS**: their controller's PS button, the **Press PS** button in the page's "One more step
    on the TV" card, the **PS** button on the page's bar, **H** on a keyboard, or **PS** on the
    on-screen controller.
-2. Move to **Quick Play** (or their own user) with the D-pad, the left stick or the arrow keys.
-   Never the host's user: that ends the host's game.
-3. Press **✕** (Enter on a keyboard). A first ✕ counts only after a move, so the host's user can't
-   be picked by accident.
+2. Move to **Add User › Play quickly** (or their own user) with the D-pad, the left stick or the
+   arrow keys. The cursor starts on the host's profile: never pick it, that ends the host's game.
+3. Press **✕** (Enter on a keyboard). A ✕ on the host's profile never reaches the PS5, so it
+   can't be picked by accident.
 
 If the host has **Block PS & Create for friends** on (the default), friends have PS only while they pick a user;
 after that their PS does nothing and the page says so. Someone watching (a viewer) has no
@@ -3546,8 +3565,8 @@ can't turn that rule off. What works:
    when your controller at the PS5 asks who is using it, pick **your main user**, not the one
    Play streams as.
 2. In a Play Room, players choose **Quick Play** (see "Which PS5 user does a player play as?"), so a
-   player's controller never takes the stream's user. If one picks your profile, PS5Upload puts
-   their controller back, and if the stream stops it starts again by itself.
+   player's controller never takes the stream's user. A ✕ on your profile never reaches the PS5,
+   and if the stream stops anyway, the room offers **Restart with the same settings**.
 
 If the stream still ends, Play says whether the stream's own user was picked on the PS5.
 
@@ -4355,8 +4374,11 @@ Most ways need no typing (13.0.0):
 - **Your friends' rooms:** people you've played with see "…'s room is open", whether the room is
   Private or Public.
 - **The phone and the TV ("Play on my PS5"):** PS5Upload Play's home screen shows a QR code. Your
-  friend scans it with their phone, opens your invite link on that phone, and taps **Play on my
-  PS5**: the PS5 starts joining by itself. The order doesn't matter.
+  friend scans it with their phone; the page that opens connects the phone to that console for a
+  while. There they **type the room code** (and the password, if the room has one), or paste your
+  invite link, and the console joins by itself. Or they open your invite link on that phone (in a
+  browser or the PS5Upload app) and tap **Play on my PS5 / PS4**. The order doesn't matter. An
+  older PS5Upload Play on the console asks to be updated for room codes.
 - **Send it to their PS5:** after a game, your room lists **Friends' PS5s**; **Send invite** puts
   "… invites you to play" on their TV while PS5Upload Play is open there.
 - **The room code** (6 characters, like `K7M-2QX`) and the link work everywhere (see "How does a
