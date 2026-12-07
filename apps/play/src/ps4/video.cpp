@@ -180,6 +180,9 @@ unsigned q_head = 0, q_count = 0;
 pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t q_cond = PTHREAD_COND_INITIALIZER;
 bool active = false, waiting_key = true;
+// The app is behind the PS4's own screens (home, the PS menu): no decoder and no compute queue held
+// then, so the PS4 closing it from there sees nothing in use (CE-34878-0).
+bool away = false;
 unsigned generation = 0;
 std::uint8_t header_buf[16384];
 std::size_t header_len = 0;
@@ -208,7 +211,7 @@ void *thread_main(void *) noexcept
         pthread_mutex_lock(&q_lock);
         while (q_count == 0 && seen_gen == generation)
             pthread_cond_wait(&q_cond, &q_lock);
-        const bool is_active = active;
+        const bool is_active = active && !away;
         const unsigned gen = generation;
         // Take the next access unit straight into the decoder's own buffer, under the lock:
         // the network thread may reuse its queue slot as soon as it is popped.
@@ -360,7 +363,7 @@ void header(const std::uint8_t *d, std::size_t n) noexcept
 void access_unit(const std::uint8_t *d, std::size_t n) noexcept
 {
     pthread_mutex_lock(&q_lock);
-    if (!active || !slots[0].data) // not joined, or init() did not get its memory
+    if (!active || away || !slots[0].data) // not joined, behind the PS4's screens, or no memory
     {
         pthread_mutex_unlock(&q_lock);
         return;
@@ -420,10 +423,24 @@ void access_unit(const std::uint8_t *d, std::size_t n) noexcept
     pthread_mutex_unlock(&q_lock);
 }
 
+void set_away(bool now_away) noexcept
+{
+    pthread_mutex_lock(&q_lock);
+    if (away != now_away)
+    {
+        away = now_away;
+        q_count = 0;
+        waiting_key = true; // back: start again at a keyframe (asked for, as after a loss)
+        ++generation;       // the decoder thread gives back or takes the decoder and its queue
+        pthread_cond_signal(&q_cond);
+    }
+    pthread_mutex_unlock(&q_lock);
+}
+
 bool wants_keyframe() noexcept
 {
     pthread_mutex_lock(&q_lock);
-    const bool w = active && waiting_key;
+    const bool w = active && !away && waiting_key;
     pthread_mutex_unlock(&q_lock);
     return w;
 }

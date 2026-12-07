@@ -346,6 +346,18 @@ void catch_fatal() noexcept
 // The close test (CE-34878-0 on every close, 13.1.13): /data/ps5upload-play/close-test.txt names
 // parts to leave out at start ("video display pad voice sound net app"), so one installed build can
 // tell which part makes the PS4 report an error when it closes the app. No file: everything starts.
+// sceSystemServiceGetStatus's answer (SceSystemServiceStatus; the rest kept as reserved bytes).
+struct SystemServiceStatus
+{
+    std::int32_t event_num;
+    bool system_ui_overlaid;
+    bool in_background;
+    bool cpu_mode7_normal;
+    bool live_streaming;
+    bool out_of_vr_area;
+    std::uint8_t reserved[251];
+};
+extern "C" int sceSystemServiceGetStatus(SystemServiceStatus *status);
 char close_test[200] = {};
 bool skip(const char *part) noexcept
 {
@@ -443,10 +455,29 @@ int main()
     app.load_settings();
     app.frame(net::now_us(), ui_px, layer);
     log("splash: hide %#x", sceSystemServiceHideSplashScreen());
-    std::uint64_t next_report = 0;
+    std::uint64_t next_report = 0, next_status = 0;
+    bool was_away = false;
     for (;;)
     {
         const std::uint64_t now = net::now_us();
+        if (now >= next_status)
+        {
+            // The home screen or the PS menu over the app: the PS4 may close it from there, and a
+            // decoder held then makes it report CE-34878-0. Given back until the app is back.
+            next_status = now + 100000;
+            SystemServiceStatus ss{};
+            if (sceSystemServiceGetStatus(&ss) == 0)
+            {
+                const bool away = ss.system_ui_overlaid || ss.in_background;
+                if (away != was_away)
+                {
+                    log("app: %s (overlaid %d, background %d)", away ? "behind the PS4's screens" : "back",
+                        ss.system_ui_overlaid, ss.in_background);
+                    ps4::video::set_away(away);
+                    was_away = away;
+                }
+            }
+        }
         app.frame(now, ui_px, layer);
         if (now >= next_report)
         {
