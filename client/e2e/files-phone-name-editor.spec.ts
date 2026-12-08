@@ -16,6 +16,7 @@ const TYPED = "My new folder for the games";
 const SHOTS = process.env.PS5UPLOAD_E2E_SHOTS;
 
 const NEW_FOLDER: Record<string, string> = { en: "New folder", de: "Neuer Ordner", ru: "Новая папка" };
+const RENAME: Record<string, string> = { en: "Rename", de: "Umbenennen", ru: "Переименовать" };
 const LINK: Record<string, string> = {
   en: "Download from a link",
   de: "Von einem Link herunterladen",
@@ -130,7 +131,7 @@ for (const viewport of [
 
         // Rename, from the row's ⋮.
         await main.getByTestId("fs-row-end").getByRole("button").first().click({ timeout: 60_000 });
-        await page.getByRole("menuitem").first().click();
+        await page.getByRole("menuitem", { name: RENAME[lang], exact: true }).click();
         const rename = main.getByTestId("fs-rename-input");
         await expect(rename).toBeFocused();
         await rename.fill("notes from the console.txt");

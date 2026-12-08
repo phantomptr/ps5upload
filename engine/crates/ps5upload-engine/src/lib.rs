@@ -206,12 +206,6 @@ mod zstd_runtime;
 mod standalone_notice;
 pub use standalone_notice::double_click_notice;
 
-/// The other disks this machine has mounted (Windows drive letters, macOS volumes, Linux disk
-/// mounts) that answered a quick read, for the desktop app's in-app file browser.
-pub fn local_disk_roots() -> Vec<String> {
-    local_fs::mounted_disks()
-}
-
 #[cfg(test)]
 mod api_surface_tests;
 #[cfg(test)]

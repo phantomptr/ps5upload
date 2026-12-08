@@ -238,7 +238,7 @@ pub async fn local_storage_roots() -> Result<Vec<String>, String> {
         // it runs off the async runtime. macOS and Linux keep the home folder alone.
         #[cfg(windows)]
         {
-            let drives = tokio::task::spawn_blocking(ps5upload_engine::local_disk_roots)
+            let drives = tokio::task::spawn_blocking(readable_windows_drives)
                 .await
                 .unwrap_or_default();
             Ok(home_then_drives(home, drives))
@@ -248,6 +248,34 @@ pub async fn local_storage_roots() -> Result<Vec<String>, String> {
             Ok(vec![home])
         }
     }
+}
+
+/// Every drive letter C: to Z: whose root can be listed. Each is tried on its own thread and
+/// one that does not answer within 2 s (a mapped drive that is offline) is left out.
+#[cfg(windows)]
+fn readable_windows_drives() -> Vec<String> {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let (tx, rx) = mpsc::channel();
+    let all: Vec<String> = (b'C'..=b'Z').map(|c| format!("{}:\\", c as char)).collect();
+    for d in &all {
+        let (tx, d) = (tx.clone(), d.clone());
+        std::thread::spawn(move || {
+            if std::fs::read_dir(&d).is_ok() {
+                let _ = tx.send(d);
+            }
+        });
+    }
+    drop(tx);
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut ok = Vec::new();
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(d) => ok.push(d),
+            Err(_) => break,
+        }
+    }
+    all.into_iter().filter(|d| ok.contains(d)).collect()
 }
 
 /// `home` first, then each of `drives` not already in the list.
