@@ -11,6 +11,7 @@ import {
   pkgNameErrorText,
   readPkgNames,
   renamePkg,
+  shareRenameOf,
   suggestName,
   type ConsolePkgNames,
 } from "./pkgName";
@@ -25,6 +26,8 @@ export interface PkgNameState {
   busy: boolean;
   /** Why the last change did not work. */
   error: string | null;
+  /** The names could not be read (a package on a share: it then installs with its own name). */
+  unread?: boolean;
 }
 
 export interface PkgNameField {
@@ -35,12 +38,15 @@ export interface PkgNameField {
   apply: () => Promise<boolean>;
   /** Why Install waits (a name that does not fit), or null. */
   blocker: string | null;
+  /** A package on a share (#1140): the name Install carries to the queue, or null (no change). The
+   *  file there is not changed: the console installs it with this name. */
+  shareRename: { name: string; all: boolean } | null;
 }
 
 /**
- * The names of the package at `path` (a fake PS5 package on this console's drives; null: none), read
- * once, and the change the field asks for. A package on a share is not read: it can't be changed
- * there, and the field says so.
+ * The names of the package at `path` (a fake PS5 package on this console's drives or a share; null:
+ * none), read once, and the change the field asks for. On this console Install changes the file
+ * first (apply); on a share the name goes with the install instead (shareRename, #1140).
  */
 export function usePkgName(path: string | null, fallback: (e: unknown) => string | null): PkgNameField {
   const [state, setState] = useState<PkgNameState>({ names: null, value: "", all: false, busy: false, error: null });
@@ -48,12 +54,15 @@ export function usePkgName(path: string | null, fallback: (e: unknown) => string
   useEffect(() => {
     live.current = true;
     setState({ names: null, value: "", all: false, busy: false, error: null });
-    if (!path || onShare(path)) return;
+    if (!path) return;
     readPkgNames(path).then(
       (names) => {
         if (live.current) setState((s) => ({ ...s, names, value: names.name }));
       },
-      () => undefined, // nothing to offer: the package installs as it is
+      () => {
+        // nothing to offer: the package installs as it is
+        if (live.current) setState((s) => ({ ...s, unread: true }));
+      },
     );
     return () => {
       live.current = false;
@@ -63,7 +72,8 @@ export function usePkgName(path: string | null, fallback: (e: unknown) => string
   const setAll = useCallback((all: boolean) => setState((s) => ({ ...s, all, error: null })), []);
   const apply = useCallback(async (): Promise<boolean> => {
     const want = pendingName(state.names, state.value, state.all);
-    if (!path || !want) return true;
+    // a share's package is not changed here: the name goes with the install (shareRename)
+    if (!path || !want || state.names?.on_share) return true;
     setState((s) => ({ ...s, busy: true, error: null }));
     try {
       const r = await renamePkg(path, want.name, want.all);
@@ -85,14 +95,16 @@ export function usePkgName(path: string | null, fallback: (e: unknown) => string
       return false;
     }
   }, [path, state.names, state.value, state.all, fallback]);
-  return { state, setValue, setAll, apply, blocker: nameBlocker(state.names, state.value, state.all) };
+  const shareRename = shareRenameOf(state.names, state.value, state.all);
+  return { state, setValue, setAll, apply, blocker: nameBlocker(state.names, state.value, state.all), shareRename };
 }
 
 /**
  * "Name on the PS5" in an install dialog (#1140): the name the package gives its game, in a field,
- * with the file's and the folder's name a tap away. Install changes it in the package first. A
- * package that can't be changed (on a share, on a read-only drive, an official one) says why and
- * installs with the name it has.
+ * with the file's and the folder's name a tap away. Install changes it in the package first, or, for
+ * a package on a share, in what the console reads as it installs. A package that can't be changed (a
+ * share whose package could not be read, a read-only drive, an official one) says why and installs
+ * with the name it has.
  */
 export function PkgNameView({
   path,
@@ -105,7 +117,7 @@ export function PkgNameView({
   const { state, setValue, setAll } = field;
   const { names } = state;
   const title = t("cw_pkg_name_title");
-  if (onShare(path))
+  if (onShare(path) && !names && state.unread)
     return (
       <section className="cw-pkgname" data-pkg-name="share">
         <h3 className="cw-pkgname-title">
@@ -199,7 +211,7 @@ export function PkgNameView({
           <span className={`cw-tag${state.all ? " is-on" : ""}`}>{t(state.all ? "cw_settings_on" : "cw_settings_off")}</span>
         </button>
       ) : null}
-      <p className="cw-dim">{t("cw_pkg_name_hint")}</p>
+      <p className="cw-dim">{t(names.on_share ? "cw_pkg_name_share_hint" : "cw_pkg_name_hint")}</p>
       {state.busy ? (
         <p className="cw-dim" role="status">
           {t("cw_pkg_name_saving")}

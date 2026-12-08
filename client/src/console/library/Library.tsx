@@ -178,7 +178,8 @@ export interface LibraryViewProps {
   onOpen: (g: GameGroup | null) => void;
   /** Queue these installs, in this order (a game, then its update); asked after the confirm.
    *  `replace`: a full copy over the installed game, which is removed first (#1073). */
-  onInstall: (entries: Entry[], replace?: boolean) => void;
+  /** `rename`: Name on the PS5 for the entry at its `at` (a package on a share, #1140). */
+  onInstall: (entries: Entry[], replace?: boolean, rename?: ShareRename | null) => void;
   /** Installed, Not installed, Updates or all (#1073). */
   show?: ShowFilter;
   onShow?: (show: ShowFilter) => void;
@@ -440,6 +441,13 @@ export interface InstallAsk {
   refused?: string | null;
 }
 
+/** Name on the PS5 for a package on a share (#1140): carried by its install, not written to the share. */
+export interface ShareRename {
+  at: string;
+  name: string;
+  all: boolean;
+}
+
 /** The package whose name Install offers to change (#1140): the first fake PS5 package that is not an update. */
 export function nameEntry(entries: readonly Entry[]): Entry | null {
   return entries.find((e) => e.kind === "pkg" && e.fake && e.platform === "ps5" && e.type !== "patch") ?? null;
@@ -454,13 +462,18 @@ export function InstallConfirm({
   onCancel,
 }: {
   ask: InstallAsk;
-  onInstall: (entries: Entry[], replace: boolean) => void;
+  onInstall: (entries: Entry[], replace: boolean, rename?: ShareRename | null) => void;
   onCancel: () => void;
 }) {
   const named = nameEntry(ask.entries);
   const field = usePkgName(named?.at ?? null, failText);
   const first = ask.entries[0];
-  const go = () => onInstall(ask.entries, !!ask.replace);
+  // without the name change: nothing carried; with it, a share's package carries its name to the queue
+  const plain = () => onInstall(ask.entries, !!ask.replace);
+  const go = () => {
+    const r = named && field.shareRename ? { at: named.at, ...field.shareRename } : null;
+    onInstall(ask.entries, !!ask.replace, r);
+  };
   return (
     <ConfirmDialog
       title={ask.replace ? t("cw_pkg_reinstall_title", { name: displayName(first) }) : t("cw_lib_confirm_title")}
@@ -469,7 +482,7 @@ export function InstallConfirm({
       danger={!!ask.replace}
       busy={field.state.busy || (named != null && field.blocker != null)}
       altLabel={named && field.state.error && !field.state.busy ? t("cw_pkg_name_install_anyway") : undefined}
-      onAlt={go}
+      onAlt={plain}
       onConfirm={() => {
         void field.apply().then((ok) => {
           if (ok) go();
@@ -685,8 +698,8 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
       {confirm ? (
         <InstallConfirm
           ask={confirm}
-          onInstall={(entries, replace) => {
-            p.onInstall(entries, replace);
+          onInstall={(entries, replace, rename) => {
+            p.onInstall(entries, replace, rename);
             setConfirm(null);
           }}
           onCancel={() => setConfirm(null)}
@@ -1159,12 +1172,14 @@ export function useLibrarySnapshot(): { sources: LibSource[]; scans: ReadonlyMap
  * the queue runs strictly in order). Each runs when the ones before it are done, with the page
  * open or not. One on a share is installed straight from the share by the helper.
  */
-async function install(entries: readonly Entry[], replace = false): Promise<void> {
+async function install(entries: readonly Entry[], replace = false, rename: ShareRename | null = null): Promise<void> {
   const names: string[] = [];
   try {
     for (const e of entries) {
       const name = displayName(e);
-      await addToQueue({ kind: "install", src: e.at, name, key: e.key, ...(replace ? { replace: true } : {}) });
+      // Name on the PS5 for a package on a share (#1140): it installs with this name
+      const named = rename && rename.at === e.at ? { rename: rename.name, ...(rename.all ? { rename_all: true } : {}) } : {};
+      await addToQueue({ kind: "install", src: e.at, name, key: e.key, ...(replace ? { replace: true } : {}), ...named });
       names.push(name);
     }
     patch({ message: { tone: "info", text: t("cw_queue_added", { name: names.join(", ") }) } });
@@ -1411,7 +1426,7 @@ export function Library({
           stopAsked = true;
         }}
         onOpen={openGame}
-        onInstall={(e, replace) => void install(e, replace)}
+        onInstall={(e, replace, rename) => void install(e, replace, rename)}
         show={view.show}
         onShow={(show) => changeView({ show })}
         backportUpdates={view.backportUpdates}

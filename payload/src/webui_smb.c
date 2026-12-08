@@ -936,7 +936,7 @@ static int session_ok(const char *s) {
     return 1;
 }
 
-char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap) {
+char *webui_smb_serve_start(const char *smb_path, const char *rename_name, int rename_all, char *err, size_t err_cap) {
     smb_share_t *s = calloc(1, sizeof *s);
     char *rel = malloc(SMBP_PATH_MAX), *r = NULL, id[SMB_ID_LEN + 1], tok[48] = "";
     sj_buf_t req;
@@ -962,7 +962,15 @@ char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap) {
     /* "Faster copy from network shares" reads a streamed package with several reads in flight too
      * (#1017); off, the request is as before (one read at a time) */
     if (webui_smb_read_ahead()) sj_raw(&req, ",\"read_ahead\":true");
-    rc = req.err || !req.buf ? -1 : smbc_request(req.buf, req.len, 45000, 1, &r, tok, sizeof tok);
+    /* Name on the PS5 (#1140): served renamed. The daemon reads the package's container twice for it
+     * (to plan and to check), so the answer may take longer on a slow share. */
+    if (rename_name && rename_name[0]) {
+        sj_kv_str(&req, 1, "rename_name", rename_name);
+        if (rename_all) sj_raw(&req, ",\"rename_all\":true");
+    }
+    rc = req.err || !req.buf ? -1
+                             : smbc_request(req.buf, req.len, rename_name && rename_name[0] ? 120000 : 45000, 1, &r, tok,
+                                            sizeof tok);
     if (req.buf) crypto_wipe(req.buf, req.cap);
     sj_free(&req);
     if (rc != 0) {
@@ -1172,7 +1180,20 @@ done:
     return rc;
 }
 
+static char *daemon_path_op(const char *op, const char *smb_path, const char *to_smb_path, int wait_ms, char *err,
+                     size_t err_cap);
+
 char *webui_smb_care_op(const char *op, const char *smb_path, const char *to_smb_path, char *err, size_t err_cap) {
+    return daemon_path_op(op, smb_path, to_smb_path, SMB_WAIT_MS, err, err_cap);
+}
+
+char *webui_smb_pkg_names(const char *smb_path, char *err, size_t err_cap) {
+    /* the daemon reads the package's container to check its digests: longer than a stat */
+    return daemon_path_op("pkg_name", smb_path, NULL, 90000, err, err_cap);
+}
+
+static char *daemon_path_op(const char *op, const char *smb_path, const char *to_smb_path, int wait_ms, char *err,
+                     size_t err_cap) {
     smb_share_t *s = calloc(1, sizeof *s);
     char id[SMB_ID_LEN + 1], id2[SMB_ID_LEN + 1], *rel = malloc(SMBP_PATH_MAX), *rel2 = malloc(SMBP_PATH_MAX), *r = NULL;
     sj_buf_t req;
@@ -1208,7 +1229,7 @@ char *webui_smb_care_op(const char *op, const char *smb_path, const char *to_smb
         sj_free(&req);
         snprintf(err, err_cap, "out_of_memory");
     } else {
-        rc = smbc_request(req.buf, req.len, SMB_WAIT_MS, 1, &r, err, err_cap);
+        rc = smbc_request(req.buf, req.len, wait_ms, 1, &r, err, err_cap);
         crypto_wipe(req.buf, req.cap);
         sj_free(&req);
         if (rc != 0) {

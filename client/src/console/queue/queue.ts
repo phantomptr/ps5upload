@@ -44,6 +44,10 @@ export interface QueueItem {
   bytes_total: number;
   /** Stop was asked while it ran. */
   cancel: boolean;
+  /** Name on the PS5 for an install from a share (#1140): the name it installs with, "" none. */
+  rename?: string;
+  /** Why that name could not be used (it installed with its own), "" none. */
+  note?: string;
 }
 
 export interface Queue {
@@ -92,6 +96,8 @@ export function parseQueue(raw: unknown): Queue {
       bytes_done: num(o.bytes_done),
       bytes_total: num(o.bytes_total),
       cancel: o.cancel === true,
+      rename: str(o.rename),
+      note: str(o.note),
     });
   }
   return { paused: r.paused === true, reason: str(r.reason), consoleStop: r.console_stop === true, items };
@@ -134,8 +140,18 @@ export async function fetchQueue(): Promise<Queue> {
 }
 
 /** Add an item; its id. A copy needs `dest` (the console path it becomes). `replace`: an install
- *  over the installed game (Sony removes the installed copy first). */
-export async function addToQueue(item: { kind: QueueKind; src: string; dest?: string; name?: string; key?: string; replace?: boolean }): Promise<number> {
+ *  over the installed game (Sony removes the installed copy first). `rename` (an install from a
+ *  share, #1140): the name it installs with, changed in what the console reads. */
+export async function addToQueue(item: {
+  kind: QueueKind;
+  src: string;
+  dest?: string;
+  name?: string;
+  key?: string;
+  replace?: boolean;
+  rename?: string;
+  rename_all?: boolean;
+}): Promise<number> {
   const r = await call<{ id?: unknown }>("/api/queue/add", item);
   if (!r || typeof r.id !== "number") throw new ApiError(500, "bad_reply");
   queueChanged();

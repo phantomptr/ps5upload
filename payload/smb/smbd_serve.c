@@ -172,7 +172,13 @@ static int read_block(session_t *s, int64_t b, uint8_t *buf, uint32_t len) {
         if (n == 0) return XE_IO; /* shorter than when the session started */
         got += (uint32_t)n;
     }
+    if (s->opts.overlay) s->opts.overlay(s->opts.overlay_ctx, off, buf, len);
     return 0;
+}
+
+/* The session's overlay goes (serve_opts_t); only the fetcher uses it. */
+static void overlay_release(const serve_opts_t *o) {
+    if (o && o->overlay_free && o->overlay_ctx) o->overlay_free(o->overlay_ctx);
 }
 
 int serve_hdr_read(void *ctx, uint64_t off, void *buf, size_t len) {
@@ -362,6 +368,7 @@ static void win_collect(session_t *s, wreq_t *q, unsigned *inflight, int *err, d
         } else {
             e->fill += (uint32_t)e->r.got;
             if (e->fill == e->len) {
+                if (s->opts.overlay) s->opts.overlay(s->opts.overlay_ctx, (uint64_t)e->b * s->block, e->x->buf, e->len);
                 e->x->len = e->len;
                 e->x->state = SL_READY;
                 e->x->used = now;
@@ -753,6 +760,9 @@ static void teardown(session_t *s) {
     if (s->listen_fd >= 0) close(s->listen_fd);
     if (s->have_fetcher) pthread_join(s->fetcher, NULL);
     if (s->have_fetcher) log_summary(s);
+    overlay_release(&s->opts);
+    s->opts.overlay = NULL;
+    s->opts.overlay_ctx = NULL;
     pthread_mutex_lock(&s->mu);
     for (i = 0; i < SERVE_CONNS_MAX; i++)
         if (s->conns[i] >= 0) shutdown(s->conns[i], SHUT_RDWR);
@@ -790,24 +800,22 @@ static int name_ok(const char *n) {
 
 int serve_start(xfs_t *fs, void (*fs_close)(xfs_t *), const char *path, const char *name, const char *tag,
                 const serve_opts_t *opts, serve_info_t *out) {
-    session_t *s, *old;
+    session_t *s = NULL, *old;
     xstat_t st;
     uint8_t rnd[8];
     int rc, i;
     if (!name_ok(name) || strlen(path) >= SMBP_PATH_MAX) {
         if (fs_close) fs_close(fs);
+        overlay_release(opts);
         return XE_BAD_REQUEST;
     }
     rc = fs->ops->stat(fs, path, &st);
     if (rc == 0 && st.kind != XK_FILE) rc = XE_IS_DIR;
-    if (rc != 0) {
-        if (fs_close) fs_close(fs);
-        return rc;
-    }
-    s = calloc(1, sizeof *s);
+    if (rc == 0) s = calloc(1, sizeof *s);
     if (!s) {
         if (fs_close) fs_close(fs);
-        return XE_NOMEM;
+        overlay_release(opts);
+        return rc != 0 ? rc : XE_NOMEM;
     }
     s->fs = *fs;
     s->fs_close = fs_close;

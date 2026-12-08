@@ -22,6 +22,7 @@ import {
   pkgNameErrorText,
   readPkgNames,
   renamePkg,
+  shareRenameOf,
   suggestName,
   type ConsolePkgNames,
 } from "./pkgName";
@@ -79,7 +80,14 @@ const INFO: PkgInfo = {
 
 const fieldOf = (over: Partial<PkgNameState> = {}, apply: () => Promise<boolean> = async () => true): PkgNameField => {
   const state: PkgNameState = { names: NAMES, value: NAMES.name, all: false, busy: false, error: null, ...over };
-  return { state, setValue: vi.fn(), setAll: vi.fn(), apply: vi.fn(apply), blocker: nameBlocker(state.names, state.value, state.all) };
+  return {
+    state,
+    setValue: vi.fn(),
+    setAll: vi.fn(),
+    apply: vi.fn(apply),
+    blocker: nameBlocker(state.names, state.value, state.all),
+    shareRename: shareRenameOf(state.names, state.value, state.all),
+  };
 };
 
 describe("Name on the PS5: a name from a file or folder name (#1140)", () => {
@@ -275,9 +283,24 @@ describe("Name on the PS5 in the Library's Install confirm", () => {
     expect(nameEntry([lib({ kind: "folder" })])).toBeNull();
   });
 
-  it("a package on a share says its name can't be changed there", () => {
-    const html = markup(<PkgNameView path="smb://abc/Games/a.pkg" field={fieldOf({ names: null })} />);
+  it("a package on a share whose names could not be read says it keeps its name; nothing while they are read", () => {
+    const html = markup(<PkgNameView path="smb://abc/Games/a.pkg" field={fieldOf({ names: null, unread: true })} />);
     expect(html).toContain(t("cw_pkg_name_share"));
     expect(html).not.toContain("<input");
+    expect(markup(<PkgNameView path="smb://abc/Games/a.pkg" field={fieldOf({ names: null })} />)).toBe("");
+  });
+
+  it("a package on a share (#1140): the field, saying the file there stays as it is; Install carries the name", () => {
+    const share: ConsolePkgNames = { ...NAMES, writable: true, on_share: true };
+    const html = markup(<PkgNameView path="smb://abc/Games/Astro_Bot.pkg" field={fieldOf({ names: share, value: "Astro Bot" })} />);
+    expect(html).toContain("<input");
+    expect(html).toContain(t("cw_pkg_name_share_hint"));
+    expect(html).not.toContain(t("cw_pkg_name_hint"));
+    expect(shareRenameOf(share, " Astro Bot ", false)).toEqual({ name: "Astro Bot", all: false });
+    expect(shareRenameOf(share, "Astro Bot", true)).toEqual({ name: "Astro Bot", all: true });
+    expect(shareRenameOf(share, share.name, false)).toBeNull(); // unchanged: nothing carried
+    expect(shareRenameOf({ ...share, refusal: { code: "retail", reason: "x" } }, "Astro Bot", false)).toBeNull();
+    expect(shareRenameOf(NAMES, "Astro Bot", false)).toBeNull(); // on the console: renamed in place instead
+    expect(fieldOf({ names: share, value: "Astro Bot" }).shareRename).toEqual({ name: "Astro Bot", all: false });
   });
 });

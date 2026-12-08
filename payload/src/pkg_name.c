@@ -283,7 +283,7 @@ void pkg_name_rsa_metadata(const uint8_t *msg, size_t n, uint8_t out[384]) {
 
 /* ---- the file ---- */
 
-static int rd(int fd, uint64_t off, void *buf, size_t len) {
+static int rd_fd(int fd, uint64_t off, void *buf, size_t len) {
     size_t got = 0;
     while (got < len) {
         ssize_t k = pread(fd, (char *)buf + got, len - got, (off_t)(off + got));
@@ -292,6 +292,12 @@ static int rd(int fd, uint64_t off, void *buf, size_t len) {
         got += (size_t)k;
     }
     return 0;
+}
+
+/* The package through its reader: refused past its end. */
+static int rd(const pkg_name_src_t *src, uint64_t off, void *buf, size_t len) {
+    if (off > src->len || len > src->len - off) return -1;
+    return len ? src->read(src->ctx, off, buf, len) : 0;
 }
 
 static int wr(int fd, uint64_t off, const void *buf, size_t len) {
@@ -306,12 +312,12 @@ static int wr(int fd, uint64_t off, const void *buf, size_t len) {
 }
 
 /* A read of `len` at `off`, refused past the end before anything is allocated. NULL on failure. */
-static uint8_t *read_alloc(int fd, uint64_t flen, uint64_t off, uint64_t len) {
+static uint8_t *read_alloc(const pkg_name_src_t *src, uint64_t flen, uint64_t off, uint64_t len) {
     uint8_t *b;
     if (off > flen || len > flen - off || len > (64ull << 20) + 0x10000) return NULL;
     b = malloc(len ? (size_t)len : 1);
     if (!b) return NULL;
-    if (len && rd(fd, off, b, (size_t)len) != 0) {
+    if (len && rd(src, off, b, (size_t)len) != 0) {
         free(b);
         return NULL;
     }
@@ -335,7 +341,7 @@ typedef struct {
 enum { R_HEAD, R_PARAM, R_TABLE, R_GENERAL, R_COUNT };
 
 typedef struct {
-    int fd;
+    const pkg_name_src_t *src;
     uint64_t flen, base, end;
     ent_t *e;
     uint32_t ne;
@@ -369,7 +375,7 @@ static int cnt_index(const cnt_t *c, uint32_t id) {
 static int cnt_read(const cnt_t *c, uint64_t off, void *buf, size_t len) {
     int i;
     if (off > c->end || len > c->end - off) return -1;
-    if (len && rd(c->fd, c->base + off, buf, len) != 0) return -1;
+    if (len && rd(c->src, c->base + off, buf, len) != 0) return -1;
     for (i = 0; i < R_COUNT; i++) {
         const reg_t *r = &c->r[i];
         uint64_t from, to;
@@ -497,7 +503,7 @@ static int cnt_region(cnt_t *c, int i, uint64_t at, uint32_t len) {
         if (c->r[k].b && at < c->r[k].at + c->r[k].len && c->r[k].at < at + len) return -1;
     c->r[i].b = malloc(len ? len : 1);
     if (!c->r[i].b) return -1;
-    if (len && rd(c->fd, c->base + at, c->r[i].b, len) != 0) {
+    if (len && rd(c->src, c->base + at, c->r[i].b, len) != 0) {
         free(c->r[i].b);
         c->r[i].b = NULL;
         return -1;
@@ -508,16 +514,16 @@ static int cnt_region(cnt_t *c, int i, uint64_t at, uint32_t len) {
 }
 
 /* The container at `base` (cnt.rs read): its header, entry table and extent. */
-static int cnt_load(int fd, uint64_t flen, uint64_t base, cnt_t *c, char *err, size_t cap) {
+static int cnt_load(const pkg_name_src_t *src, uint64_t flen, uint64_t base, cnt_t *c, char *err, size_t cap) {
     uint8_t *h0 = malloc(CNT_HEAD), *rows = NULL;
     uint32_t count, table, i;
     uint64_t end, body_end;
     memset(c, 0, sizeof *c);
-    c->fd = fd;
+    c->src = src;
     c->flen = flen;
     c->base = base;
     if (!h0) return PKG_NAME_ERR_READ;
-    if (base > flen || CNT_HEAD > flen - base || rd(fd, base, h0, CNT_HEAD) != 0) {
+    if (base > flen || CNT_HEAD > flen - base || rd(src, base, h0, CNT_HEAD) != 0) {
         say(err, cap, "the package is shorter than its container");
         free(h0);
         return PKG_NAME_ERR_READ;
@@ -542,7 +548,7 @@ static int cnt_load(int fd, uint64_t flen, uint64_t base, cnt_t *c, char *err, s
     }
     rows = malloc((size_t)count * 32 + 1);
     if (!rows || (uint64_t)table + (uint64_t)count * 32 > flen - base ||
-        (count && rd(fd, base + table, rows, (size_t)count * 32) != 0)) {
+        (count && rd(src, base + table, rows, (size_t)count * 32) != 0)) {
         say(err, cap, "the container's entry table can't be read");
         free(rows);
         free(h0);
@@ -1498,7 +1504,7 @@ static int ends_with(const uint8_t *s, size_t n, const char *suf) {
 }
 
 /* 1 a ZIP was read, 0 the package has none, -1 it is malformed (err). */
-static int si_read(int fd, uint64_t flen, si_t *si, char *err, size_t cap) {
+static int si_read(const pkg_name_src_t *src, uint64_t flen, si_t *si, char *err, size_t cap) {
     uint64_t tail_len, tail_start, eocd, cd_size, cd_off, cd_abs;
     uint8_t *tail, *cd;
     size_t rel, pos = 0;
@@ -1508,7 +1514,7 @@ static int si_read(int fd, uint64_t flen, si_t *si, char *err, size_t cap) {
     if (flen < 22) return 0;
     tail_len = flen < 22 + 0xFFFF ? flen : 22 + 0xFFFF;
     tail_start = flen - tail_len;
-    tail = read_alloc(fd, flen, tail_start, tail_len);
+    tail = read_alloc(src, flen, tail_start, tail_len);
     if (!tail) {
         say(err, cap, "the package's end can't be read");
         return -1;
@@ -1534,7 +1540,7 @@ static int si_read(int fd, uint64_t flen, si_t *si, char *err, size_t cap) {
     }
     cd_abs = eocd - cd_size;
     si->zip_start = cd_abs - cd_off;
-    cd = read_alloc(fd, flen, cd_abs, cd_size);
+    cd = read_alloc(src, flen, cd_abs, cd_size);
     if (!cd) {
         say(err, cap, "SI central directory can't be read");
         return -1;
@@ -1569,7 +1575,7 @@ static int si_read(int fd, uint64_t flen, si_t *si, char *err, size_t cap) {
             free(cd);
             return -1;
         }
-        if (local > flen || 30 > flen - local || rd(fd, local, lh, 30) != 0 || le32(lh) != 0x04034b50u) {
+        if (local > flen || 30 > flen - local || rd(src, local, lh, 30) != 0 || le32(lh) != 0x04034b50u) {
             say(err, cap, "SI member %.*s has no local header", (int)(nl > 120 ? 120 : nl), (const char *)nm);
             free(cd);
             return -1;
@@ -1671,18 +1677,17 @@ static void loaded_free(loaded_t *L) {
     memset(L, 0, sizeof *L);
 }
 
-/* The package on fd, as far as its names go (pkg_name.rs load + Ps5::load). */
-static int load(int fd, loaded_t *L, char *err, size_t cap) {
-    struct stat st;
+/* The package through src, as far as its names go (pkg_name.rs load + Ps5::load). */
+static int load(const pkg_name_src_t *src, loaded_t *L, char *err, size_t cap) {
     uint8_t fih[0x100];
     pkg_names_t *n;
     const ent_t *pe;
     memset(L, 0, sizeof *L);
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    if (!src || !src->read) {
         say(err, cap, "the package can't be read");
         return PKG_NAME_ERR_READ;
     }
-    L->flen = (uint64_t)st.st_size;
+    L->flen = src->len;
     n = L->names = calloc(1, sizeof *n);
     if (!n) {
         say(err, cap, "out of memory");
@@ -1690,7 +1695,7 @@ static int load(int fd, loaded_t *L, char *err, size_t cap) {
     }
     n->default_index = -1;
     snprintf(n->platform, sizeof n->platform, "ps5");
-    if (L->flen < 4 || rd(fd, 0, fih, 4) != 0) {
+    if (L->flen < 4 || rd(src, 0, fih, 4) != 0) {
         say(err, cap, "this is not a PS4 or PS5 package");
         loaded_free(L);
         return PKG_NAME_ERR_READ;
@@ -1710,7 +1715,7 @@ static int load(int fd, loaded_t *L, char *err, size_t cap) {
         loaded_free(L);
         return PKG_NAME_ERR_READ;
     }
-    if (L->flen < sizeof fih || rd(fd, 0, fih, sizeof fih) != 0) {
+    if (L->flen < sizeof fih || rd(src, 0, fih, sizeof fih) != 0) {
         say(err, cap, "FIH header truncated");
         loaded_free(L);
         return PKG_NAME_ERR_READ;
@@ -1728,7 +1733,7 @@ static int load(int fd, loaded_t *L, char *err, size_t cap) {
     }
     L->cnt_offset = le64(fih + 0x58);
     {
-        int rc = cnt_load(fd, L->flen, L->cnt_offset, &L->cnt, err, cap);
+        int rc = cnt_load(src, L->flen, L->cnt_offset, &L->cnt, err, cap);
         if (rc != 0) {
             loaded_free(L);
             return rc;
@@ -1787,7 +1792,7 @@ static int targets(const pkg_names_t *n, int all, int *out) {
 }
 
 /* The room a new name has (Ps5::names_with_room). */
-static void with_room(int fd, loaded_t *L) {
+static void with_room(const pkg_name_src_t *src, loaded_t *L) {
     pkg_names_t *n = L->names;
     size_t manifest = (size_t)-1, spare;
     int which[PKG_NAME_MAX_ENTRIES], k, i, def;
@@ -1795,8 +1800,8 @@ static void with_room(int fd, loaded_t *L) {
     char scratch[160];
     if (n->refusal || !L->doc) return;
     /* A manifest that can't be read here limits nothing here: the rename reads it again and says. */
-    if (si_read(fd, L->flen, &si, scratch, sizeof scratch) == 1 && si.xml.ok && si.xml.size <= MAX_MANIFEST) {
-        uint8_t *x = read_alloc(fd, L->flen, si.xml.offset, si.xml.size);
+    if (si_read(src, L->flen, &si, scratch, sizeof scratch) == 1 && si.xml.ok && si.xml.size <= MAX_MANIFEST) {
+        uint8_t *x = read_alloc(src, L->flen, si.xml.offset, si.xml.size);
         if (x) {
             manifest = manifest_room(x, (size_t)si.xml.size, n->name);
             free(x);
@@ -1824,11 +1829,11 @@ static void with_room(int fd, loaded_t *L) {
     n->has_room = 1;
 }
 
-int pkg_name_read(int fd, pkg_names_t *out, char *err, size_t cap) {
+int pkg_name_read_src(const pkg_name_src_t *src, pkg_names_t *out, char *err, size_t cap) {
     loaded_t L;
-    int rc = load(fd, &L, err, cap);
+    int rc = load(src, &L, err, cap);
     if (rc != 0) return rc;
-    if (L.ps5) with_room(fd, &L);
+    if (L.ps5) with_room(src, &L);
     memcpy(out, L.names, sizeof *out);
     loaded_free(&L);
     return 0;
@@ -1982,14 +1987,14 @@ void pkg_name_plan_free(pkg_name_plan_t *p) {
     memset(p, 0, sizeof *p);
 }
 
-static int fd_read_cb(void *ctx, uint64_t off, void *buf, size_t len) { return rd(*(int *)ctx, off, buf, len); }
+static int src_read_cb(void *ctx, uint64_t off, void *buf, size_t len) { return rd(ctx, off, buf, len); }
 
 /* Whether the package preview (pkg_info.c) reads `name` as the package's title. */
-static int reader_reads(int fd, uint64_t flen, const char *name) {
+static int reader_reads(const pkg_name_src_t *src, uint64_t flen, const char *name) {
     pkg_info_t *info = calloc(1, sizeof *info);
     int r = 0;
     if (!info) return 0;
-    if (!pkg_info_read(fd_read_cb, &fd, flen, info)) r = !strcmp(info->title, name);
+    if (!pkg_info_read(src_read_cb, (void *)src, flen, info)) r = !strcmp(info->title, name);
     free(info);
     return r;
 }
@@ -2005,12 +2010,12 @@ static int u64_cmp(const void *a, const void *b) {
 
 /* A ZIP member's CRC-32 in its local header and the central directory, brought up to date when
  * both held the right one for the member as it was. */
-static int zip_crc(int fd, uint64_t flen, const member_t *m, const uint8_t *old, const uint8_t *now, size_t n,
+static int zip_crc(const pkg_name_src_t *src, uint64_t flen, const member_t *m, const uint8_t *old, const uint8_t *now, size_t n,
                    patches_t *ps, pkg_name_plan_t *plan) {
     uint8_t local[4], was[4], is[4];
     uint32_t c;
     if (!memcmp(old, now, n)) return 0;
-    if (m->local + 18 > flen || rd(fd, m->local + 14, local, 4) != 0) return -1;
+    if (m->local + 18 > flen || rd(src, m->local + 14, local, 4) != 0) return -1;
     c = pkg_name_crc32(0, old, n);
     put_le32(was, c);
     if ((m->flags & 8) || memcmp(local, was, 4) != 0 || m->crc != c) return 0;
@@ -2021,7 +2026,7 @@ static int zip_crc(int fd, uint64_t flen, const member_t *m, const uint8_t *old,
 }
 
 /* The trailing ZIP's part of a rename (Ps5::plan_zip). */
-static int plan_zip(int fd, uint64_t flen, const si_t *zip, const dpair_t d[3], patches_t *ps, pkg_name_plan_t *plan,
+static int plan_zip(const pkg_name_src_t *src, uint64_t flen, const si_t *zip, const dpair_t d[3], patches_t *ps, pkg_name_plan_t *plan,
                     char *err, size_t cap) {
     int in_count = ps->n, i;
     pkg_name_patch_t *inc = ps->p;
@@ -2057,7 +2062,7 @@ static int plan_zip(int fd, uint64_t flen, const si_t *zip, const dpair_t d[3], 
                 if (!w || blocks[w - 1] != blocks[i]) blocks[w++] = blocks[i];
             nb = w;
         }
-        old = read_alloc(fd, flen, m->offset, m->size);
+        old = read_alloc(src, flen, m->offset, m->size);
         now = old ? malloc((size_t)m->size ? (size_t)m->size : 1) : NULL;
         block = malloc(BLOCK);
         if (!old || !now || !block) {
@@ -2072,7 +2077,7 @@ static int plan_zip(int fd, uint64_t flen, const si_t *zip, const dpair_t d[3], 
             size_t at = (size_t)blocks[i] * 4;
             uint8_t c[4];
             int q;
-            if (rd(fd, start, block, (size_t)len) != 0) {
+            if (rd(src, start, block, (size_t)len) != 0) {
                 free(old);
                 free(now);
                 free(block);
@@ -2109,7 +2114,7 @@ static int plan_zip(int fd, uint64_t flen, const si_t *zip, const dpair_t d[3], 
             inc = ps->p; /* the array may have moved */
         }
         free(block);
-        if (zip_crc(fd, flen, m, old, now, (size_t)m->size, ps, plan) != 0) {
+        if (zip_crc(src, flen, m, old, now, (size_t)m->size, ps, plan) != 0) {
             free(old);
             free(now);
             goto oom;
@@ -2128,7 +2133,7 @@ static int plan_zip(int fd, uint64_t flen, const si_t *zip, const dpair_t d[3], 
             say(err, cap, "the package's manifest (pfsimage.xml) is too large to rewrite");
             return PKG_NAME_ERR_REFUSED;
         }
-        old = read_alloc(fd, flen, m->offset, m->size);
+        old = read_alloc(src, flen, m->offset, m->size);
         if (!old) goto oom;
         if (strcmp(plan->previous, plan->name) != 0) {
             int r = set_manifest_name(old, (size_t)m->size, plan->previous, plan->name, &now, err, cap);
@@ -2152,7 +2157,7 @@ static int plan_zip(int fd, uint64_t flen, const si_t *zip, const dpair_t d[3], 
                 return PKG_NAME_ERR_REFUSED;
             }
         if (changed(ps, m->offset, 0, old, now, (size_t)m->size) ||
-            zip_crc(fd, flen, m, old, now, (size_t)m->size, ps, plan) != 0) {
+            zip_crc(src, flen, m, old, now, (size_t)m->size, ps, plan) != 0) {
             free(old);
             free(now);
             goto oom;
@@ -2192,7 +2197,7 @@ static int recompute(cnt_t *c, uint8_t param_digest[32], uint8_t body_digest[32]
     return 0;
 }
 
-int pkg_name_plan(int fd, const pkg_name_change_t *chg, pkg_name_plan_t *plan, char *err, size_t cap) {
+int pkg_name_plan_src(const pkg_name_src_t *src, const pkg_name_change_t *chg, pkg_name_plan_t *plan, char *err, size_t cap) {
     loaded_t L;
     pkg_names_t *n;
     edit_t *ed = NULL, *real = NULL;
@@ -2200,7 +2205,7 @@ int pkg_name_plan(int fd, const pkg_name_change_t *chg, pkg_name_plan_t *plan, c
     patches_t ps = { 0 };
     uint8_t *saved[R_COUNT] = { 0 };
     memset(plan, 0, sizeof *plan);
-    rc = load(fd, &L, err, cap);
+    rc = load(src, &L, err, cap);
     if (rc != 0) return rc;
     n = L.names;
     if (n->refusal) {
@@ -2229,7 +2234,7 @@ int pkg_name_plan(int fd, const pkg_name_change_t *chg, pkg_name_plan_t *plan, c
     else snprintf(plan->name, sizeof plan->name, "%s", n->name);
     plan->changed = nr;
     plan->len = L.flen;
-    plan->reader_reads_name = reader_reads(fd, L.flen, n->name);
+    plan->reader_reads_name = reader_reads(src, L.flen, n->name);
     if (nr == 0) goto out;
     {
         reg_t *pr = &L.cnt.r[R_PARAM];
@@ -2284,13 +2289,13 @@ int pkg_name_plan(int fd, const pkg_name_change_t *chg, pkg_name_plan_t *plan, c
         if (changed(&ps, L.cnt_offset, 0x100, saved[R_HEAD] + 0x100, head(&L.cnt) + 0x100, 0x80) ||
             changed(&ps, L.cnt_offset, 0xFE0, saved[R_HEAD] + 0xFE0, head(&L.cnt) + 0xFE0, HDR_REGION - 0xFE0))
             goto oom;
-        z = si_read(fd, L.flen, &zip, err, cap);
+        z = si_read(src, L.flen, &zip, err, cap);
         if (z < 0) {
             rc = PKG_NAME_ERR_READ;
             goto out;
         }
         if (z == 1) {
-            rc = plan_zip(fd, L.flen, &zip, dg, &ps, plan, err, cap);
+            rc = plan_zip(src, L.flen, &zip, dg, &ps, plan, err, cap);
             if (rc != 0) goto out;
         }
         qsort(ps.p, (size_t)ps.n, sizeof *ps.p, patch_cmp);
@@ -2321,12 +2326,12 @@ out:
     return rc;
 }
 
-int pkg_name_check(int fd, const pkg_name_plan_t *plan, char *err, size_t cap) {
+int pkg_name_check_src(const pkg_name_src_t *src, const pkg_name_plan_t *plan, char *err, size_t cap) {
     loaded_t L;
     pkg_names_t *n;
     char why[400];
     int rc, i;
-    rc = load(fd, &L, why, sizeof why);
+    rc = load(src, &L, why, sizeof why);
     if (rc != 0) {
         say(err, cap, "the renamed package does not check out: %s", why);
         return PKG_NAME_ERR_REFUSED;
@@ -2353,7 +2358,7 @@ int pkg_name_check(int fd, const pkg_name_plan_t *plan, char *err, size_t cap) {
     }
     if (plan->ncrc || plan->nzip) {
         si_t zip;
-        if (si_read(fd, L.flen, &zip, why, sizeof why) != 1) WRONG("the ZIP that ends it no longer reads");
+        if (si_read(src, L.flen, &zip, why, sizeof why) != 1) WRONG("the ZIP that ends it no longer reads");
         if (zip.crc.ok) {
             uint8_t *block = malloc(BLOCK);
             if (!block) WRONG("out of memory");
@@ -2361,7 +2366,7 @@ int pkg_name_check(int fd, const pkg_name_plan_t *plan, char *err, size_t cap) {
                 uint64_t b = plan->crc_blocks[i], start = b * BLOCK,
                          len = zip.zip_start - start < BLOCK ? zip.zip_start - start : BLOCK;
                 uint8_t held[4], c[4];
-                if (rd(fd, start, block, (size_t)len) != 0 || rd(fd, zip.crc.offset + b * 4, held, 4) != 0) {
+                if (rd(src, start, block, (size_t)len) != 0 || rd(src, zip.crc.offset + b * 4, held, 4) != 0) {
                     free(block);
                     WRONG("block %llu does not read", (unsigned long long)b);
                 }
@@ -2380,12 +2385,12 @@ int pkg_name_check(int fd, const pkg_name_plan_t *plan, char *err, size_t cap) {
             uint8_t *data, local[4], c[4];
             uint32_t crc;
             if (!m) WRONG("%s is gone from its ZIP", plan->zip_members[i]);
-            data = read_alloc(fd, L.flen, m->offset, m->size);
+            data = read_alloc(src, L.flen, m->offset, m->size);
             if (!data) WRONG("%s does not read", plan->zip_members[i]);
             crc = pkg_name_crc32(0, data, (size_t)m->size);
             free(data);
             put_le32(c, crc);
-            if (m->crc != crc || rd(fd, m->local + 14, local, 4) != 0 || memcmp(local, c, 4) != 0)
+            if (m->crc != crc || rd(src, m->local + 14, local, 4) != 0 || memcmp(local, c, 4) != 0)
                 WRONG("%s's ZIP checksum is wrong", plan->zip_members[i]);
         }
     }
@@ -2393,7 +2398,7 @@ int pkg_name_check(int fd, const pkg_name_plan_t *plan, char *err, size_t cap) {
         pkg_info_t *info = calloc(1, sizeof *info);
         const char *bad;
         if (!info) WRONG("out of memory");
-        bad = pkg_info_read(fd_read_cb, &fd, L.flen, info);
+        bad = pkg_info_read(src_read_cb, (void *)src, L.flen, info);
         if (bad) {
             free(info);
             WRONG("it no longer reads (%s)", bad);
@@ -2410,6 +2415,97 @@ int pkg_name_check(int fd, const pkg_name_plan_t *plan, char *err, size_t cap) {
 #undef WRONG
     loaded_free(&L);
     return 0;
+}
+
+/* ---- the same over a file, and over a stream ---- */
+
+static int fd_src_read(void *ctx, uint64_t off, void *buf, size_t len) { return rd_fd(*(int *)ctx, off, buf, len); }
+
+/* A reader over the regular file open on *fd: 0, or -1. */
+static int fd_src(int *fd, pkg_name_src_t *s) {
+    struct stat st;
+    if (fstat(*fd, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
+    s->read = fd_src_read;
+    s->ctx = fd;
+    s->len = (uint64_t)st.st_size;
+    return 0;
+}
+
+int pkg_name_read(int fd, pkg_names_t *out, char *err, size_t cap) {
+    pkg_name_src_t s;
+    if (fd_src(&fd, &s) != 0) {
+        say(err, cap, "the package can't be read");
+        return PKG_NAME_ERR_READ;
+    }
+    return pkg_name_read_src(&s, out, err, cap);
+}
+
+int pkg_name_plan(int fd, const pkg_name_change_t *chg, pkg_name_plan_t *plan, char *err, size_t cap) {
+    pkg_name_src_t s;
+    if (fd_src(&fd, &s) != 0) {
+        memset(plan, 0, sizeof *plan);
+        say(err, cap, "the package can't be read");
+        return PKG_NAME_ERR_READ;
+    }
+    return pkg_name_plan_src(&s, chg, plan, err, cap);
+}
+
+int pkg_name_check(int fd, const pkg_name_plan_t *plan, char *err, size_t cap) {
+    pkg_name_src_t s;
+    if (fd_src(&fd, &s) != 0) {
+        say(err, cap, "the renamed package does not check out: it can't be read");
+        return PKG_NAME_ERR_REFUSED;
+    }
+    return pkg_name_check_src(&s, plan, err, cap);
+}
+
+void pkg_name_overlay(const pkg_name_plan_t *plan, uint64_t off, void *buf, size_t len) {
+    int lo = 0, hi, i;
+    if (!plan || !len) return;
+    /* the first patch that ends past off (patches are in offset order and never overlap) */
+    hi = plan->npatches;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (plan->patches[mid].offset + plan->patches[mid].len <= off) lo = mid + 1;
+        else hi = mid;
+    }
+    for (i = lo; i < plan->npatches; i++) {
+        const pkg_name_patch_t *p = &plan->patches[i];
+        uint64_t from, to;
+        if (p->offset >= off + len) break;
+        from = p->offset > off ? p->offset : off;
+        to = p->offset + p->len < off + len ? p->offset + p->len : off + len;
+        memcpy((uint8_t *)buf + (from - off), p->data + (from - p->offset), (size_t)(to - from));
+    }
+}
+
+typedef struct {
+    const pkg_name_src_t *base;
+    const pkg_name_plan_t *plan;
+} overlay_t;
+
+static int overlay_read(void *ctx, uint64_t off, void *buf, size_t len) {
+    const overlay_t *o = ctx;
+    if (rd(o->base, off, buf, len) != 0) return -1;
+    pkg_name_overlay(o->plan, off, buf, len);
+    return 0;
+}
+
+int pkg_name_plan_stream(const pkg_name_src_t *src, const pkg_name_change_t *chg, pkg_name_plan_t *plan, char *err,
+                         size_t cap) {
+    overlay_t o;
+    pkg_name_src_t renamed;
+    int rc = pkg_name_plan_src(src, chg, plan, err, cap);
+    if (rc != 0) return rc;
+    if (plan->npatches == 0) return 0;
+    o.base = src;
+    o.plan = plan;
+    renamed.read = overlay_read;
+    renamed.ctx = &o;
+    renamed.len = src->len;
+    rc = pkg_name_check_src(&renamed, plan, err, cap);
+    if (rc != 0) pkg_name_plan_free(plan);
+    return rc;
 }
 
 /* ---- writing it: the undo journal ---- */
@@ -2461,7 +2557,7 @@ int pkg_name_settle(const char *path, int *restored, char *err, size_t cap) {
     }
     n = (size_t)st.st_size;
     j = malloc(n ? n : 1);
-    if (!j || (n && rd(jfd, 0, j, n) != 0)) {
+    if (!j || (n && rd_fd(jfd, 0, j, n) != 0)) {
         close(jfd);
         free(j);
         say(err, cap, "an earlier rename's undo journal can't be read");
@@ -2535,7 +2631,7 @@ static int write_journal(const char *jp, int fd, const pkg_name_plan_t *plan, ch
         put_le64(j + at, plan->patches[i].offset);
         put_le32(j + at + 8, plan->patches[i].len);
         at += 12;
-        if (rd(fd, plan->patches[i].offset, j + at, plan->patches[i].len) != 0) {
+        if (rd_fd(fd, plan->patches[i].offset, j + at, plan->patches[i].len) != 0) {
             free(j);
             say(err, cap, "the package can't be read");
             return -1;

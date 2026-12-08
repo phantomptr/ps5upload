@@ -107,6 +107,15 @@ typedef struct {
     char zip_members[2][160]; /* ZIP members whose own CRC-32 changes */
 } pkg_name_plan_t;
 
+/* A package read through a reader, not a file here: one on a network share, read by the SMB daemon
+ * (#1140). read gets `len` bytes at `off` into buf (0), or fails (-1); it is never asked past `len`,
+ * the package's length. */
+typedef struct {
+    int (*read)(void *ctx, uint64_t off, void *buf, size_t len);
+    void *ctx;
+    uint64_t len;
+} pkg_name_src_t;
+
 /* Error classes: -1 not a package or unreadable (err says), -2 refused (a rule: err says why). */
 #define PKG_NAME_ERR_READ (-1)
 #define PKG_NAME_ERR_REFUSED (-2)
@@ -123,6 +132,22 @@ int pkg_name_plan(int fd, const pkg_name_change_t *chg, pkg_name_plan_t *plan, c
 int pkg_name_check(int fd, const pkg_name_plan_t *plan, char *err, size_t cap);
 
 void pkg_name_plan_free(pkg_name_plan_t *plan);
+
+/* The same three over a reader (the fd ones read the file through one). */
+int pkg_name_read_src(const pkg_name_src_t *src, pkg_names_t *out, char *err, size_t cap);
+int pkg_name_plan_src(const pkg_name_src_t *src, const pkg_name_change_t *chg, pkg_name_plan_t *plan, char *err,
+                      size_t cap);
+int pkg_name_check_src(const pkg_name_src_t *src, const pkg_name_plan_t *plan, char *err, size_t cap);
+
+/* A rename of a package nobody can write (on a share), made in what is read instead (#1140): plans
+ * `chg`, then reads the package back through the plan's patches and checks it as pkg_name_apply
+ * checks a file it wrote. 0 (plan filled: serve the package with pkg_name_overlay over every read;
+ * the bytes are those pkg_name_apply would have written), or an error class with nothing to free. */
+int pkg_name_plan_stream(const pkg_name_src_t *src, const pkg_name_change_t *chg, pkg_name_plan_t *plan, char *err,
+                         size_t cap);
+
+/* Lays the plan's patches over buf, which holds the package's bytes [off, off+len) as they are. */
+void pkg_name_overlay(const pkg_name_plan_t *plan, uint64_t off, void *buf, size_t len);
 
 /* `name` as it is stored: trimmed, not empty, valid UTF-8, no control characters, at most
  * PKG_NAME_MAX_BYTES. 0 (out holds it), or -2 with the reason. *code (may be NULL) gets

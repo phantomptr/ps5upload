@@ -68,6 +68,14 @@ typedef struct {
      * fails is handled as one read failing: the reads still out come in first, then the same
      * wait, reconnect and retry (or the same failure) as one at a time. */
     unsigned window;
+    /* What is served instead of the share's bytes (#1140: a package renamed in what Sony reads,
+     * pkg_name_plan_stream): called on every block as it comes in from the share, with the block's
+     * offset in the file, before anything of it is sent. NULL: the share's bytes as they are. The
+     * session takes over overlay_ctx: overlay_free (may be NULL) is called on it when the session
+     * ends, also when serve_start fails. */
+    void (*overlay)(void *ctx, uint64_t off, void *buf, size_t len);
+    void *overlay_ctx;
+    void (*overlay_free)(void *ctx);
 } serve_opts_t;
 
 typedef struct {

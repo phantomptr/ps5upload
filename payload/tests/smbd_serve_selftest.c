@@ -334,6 +334,70 @@ static double whole_get(const serve_opts_t *o) {
     return ok ? t : -1;
 }
 
+/* ---- #1140: what is served instead of the share's bytes (a package renamed in what is read) ---- */
+
+typedef struct {
+    uint64_t off;
+    uint32_t len;
+    uint8_t v;
+} fake_patch_t;
+
+/* Spans a block edge (BLOCK and 64 KiB), the very start and the very end. */
+static const fake_patch_t g_patches[] = {
+    { 0, 16, 0xA1 }, { BLOCK - 5, 11, 0xB2 }, { 3 * 65536 - 1, 2, 0xC3 }, { 2u * 1024u * 1024u, 70000, 0xD4 },
+    { FILE_SIZE - 9, 9, 0xE5 },
+};
+static int g_overlay_freed;
+
+static void fake_overlay(void *ctx, uint64_t off, void *buf, size_t len) {
+    size_t i;
+    (void)ctx;
+    for (i = 0; i < sizeof g_patches / sizeof g_patches[0]; i++) {
+        const fake_patch_t *p = &g_patches[i];
+        uint64_t from = p->off > off ? p->off : off, to = p->off + p->len < off + len ? p->off + p->len : off + len;
+        if (from < to) memset((uint8_t *)buf + (from - off), p->v, (size_t)(to - from));
+    }
+}
+
+static void fake_overlay_free(void *ctx) {
+    (void)ctx;
+    g_overlay_freed++;
+}
+
+/* The whole file in one GET (and a range across a patch) through a session with the overlay: what
+ * comes out is the file with the patches laid over it. */
+static int overlay_served(const serve_opts_t *base) {
+    serve_opts_t o = *base;
+    serve_info_t si;
+    resp_t r;
+    char target[128];
+    uint8_t *want = malloc(FILE_SIZE);
+    int ok;
+    static int ctx;
+    memcpy(want, g_data, FILE_SIZE);
+    fake_overlay(NULL, 0, want, FILE_SIZE);
+    o.overlay = fake_overlay;
+    o.overlay_ctx = &ctx;
+    o.overlay_free = fake_overlay_free;
+    if (start(&si, &o) != 0) {
+        free(want);
+        return 0;
+    }
+    snprintf(target, sizeof target, "/%s/PPSA01234.pkg", si.id);
+    http(si.port, "GET", target, "bytes=-20", &r); /* the tail, read before the session started */
+    ok = r.status == 206 && r.len == 20 && !memcmp(r.body, want + FILE_SIZE - 20, 20);
+    resp_free(&r);
+    http(si.port, "GET", target, "bytes=262140-262150", &r);
+    ok = ok && r.status == 206 && r.len == 11 && !memcmp(r.body, want + 262140, 11);
+    resp_free(&r);
+    http(si.port, "GET", target, NULL, &r);
+    ok = ok && r.status == 200 && !r.closed_early && r.len == FILE_SIZE && !memcmp(r.body, want, FILE_SIZE);
+    resp_free(&r);
+    (void)serve_stop(si.id);
+    free(want);
+    return ok;
+}
+
 int main(void) {
     serve_info_t si;
     serve_opts_t o;
@@ -618,9 +682,39 @@ int main(void) {
             g_delay_us = 0;
         }
 
+        /* #1140: the overlay on blocks read with several reads in flight */
+        g_delay_us = 0;
+        g_overlay_freed = 0;
+        CHECK(overlay_served(&w));
+        CHECK(g_overlay_freed == 1);
+
         g_window_on = 0;
         free(g_hits);
         g_hits = NULL;
+    }
+
+    /* ---- #1140: the overlay, one read at a time; freed once, also when the start is refused ---- */
+    g_overlay_freed = 0;
+    CHECK(overlay_served(&o));
+    CHECK(g_overlay_freed == 1);
+    {
+        serve_opts_t ov = o;
+        serve_info_t a;
+        xfs_t fs;
+        int ctx = 0;
+        ov.overlay = fake_overlay;
+        ov.overlay_ctx = &ctx;
+        ov.overlay_free = fake_overlay_free;
+        g_overlay_freed = 0;
+        share_init(&fs);
+        CHECK(serve_start(&fs, NULL, g_path, "../x.pkg", "", &ov, &a) == XE_BAD_REQUEST);
+        share_init(&fs);
+        CHECK(serve_start(&fs, NULL, "/tmp", "x.pkg", "", &ov, &a) == XE_IS_DIR);
+        g_no_seek = 1;
+        CHECK(start(&a, &ov) == XE_NOT_SUPPORTED);
+        g_no_seek = 0;
+        CHECK(g_overlay_freed == 3);
+        CHECK(!serve_active());
     }
 
     unlink(g_path);

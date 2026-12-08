@@ -12,6 +12,9 @@ import { t } from "../strings";
 /** /api/pkg/name: the engine's answer, and whether the file can be written where it is. */
 export interface ConsolePkgNames extends PkgNames {
   writable?: boolean;
+  /** A package on a network share (#1140): the name is changed in what the console reads as it
+   *  installs, not in the file there (Install carries it: shareRename). */
+  on_share?: boolean;
 }
 
 export interface PkgRenameReply {
@@ -58,6 +61,12 @@ export function pendingName(names: ConsolePkgNames | null, value: string, all: b
   const every = all && names.other_names > 0;
   if (!name || (name === names.name && !every)) return null;
   return { name, all: every };
+}
+
+/** A package on a share (#1140): the name its install carries (the file there is not changed), or
+ *  null (no change, or not on a share). */
+export function shareRenameOf(names: ConsolePkgNames | null, value: string, all: boolean): { name: string; all: boolean } | null {
+  return names?.on_share ? pendingName(names, value, all) : null;
 }
 
 /** Why Install can't go on with the name in the field, or null (pure: the field and tests ask). */

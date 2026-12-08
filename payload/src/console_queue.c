@@ -269,6 +269,32 @@ void cq_set_job(uint32_t id, const char *job, int step) {
     pthread_mutex_unlock(&g_mu);
 }
 
+int cq_set_rename(uint32_t id, const char *name, int all) {
+    cq_item_t *it;
+    int ok = 0;
+    pthread_mutex_lock(&g_mu);
+    it = find_locked(id);
+    if (it && it->kind == CQ_INSTALL && it->state == CQ_PENDING && !strncmp(it->src, "smb://", 6)) {
+        copy_str(it->rename, sizeof it->rename, name);
+        it->rename_all = (uint8_t)(it->rename[0] && all);
+        g_dirty = 1;
+        ok = 1;
+    }
+    pthread_mutex_unlock(&g_mu);
+    return ok;
+}
+
+void cq_set_note(uint32_t id, const char *note) {
+    cq_item_t *it;
+    pthread_mutex_lock(&g_mu);
+    it = find_locked(id);
+    if (it) {
+        copy_str(it->note, sizeof it->note, note);
+        g_dirty = 1;
+    }
+    pthread_mutex_unlock(&g_mu);
+}
+
 void cq_set_dest(uint32_t id, const char *dest) {
     cq_item_t *it;
     pthread_mutex_lock(&g_mu);
@@ -406,8 +432,12 @@ static int item_json(const cq_item_t *it, char *out, size_t cap, size_t *pos, in
     if (put_str(out, cap, pos, "src", it->src, 1) || put_str(out, cap, pos, "dest", it->dest, 0) ||
         put_str(out, cap, pos, "name", it->name, 0) || put_str(out, cap, pos, "key", it->key, 0) ||
         put_str(out, cap, pos, "job", it->job, 0) || put_str(out, cap, pos, "error", it->error, 0) ||
-        put_str(out, cap, pos, "wait", it->wait, 0))
+        put_str(out, cap, pos, "wait", it->wait, 0) || put_str(out, cap, pos, "rename", it->rename, 0) ||
+        put_str(out, cap, pos, "note", it->note, 0))
         return -1;
+    k = snprintf(out + *pos, cap - *pos, ",\"rename_all\":%s", it->rename_all ? "true" : "false");
+    if (k < 0 || (size_t)k >= cap - *pos) return -1;
+    *pos += (size_t)k;
     if (live) {
         int64_t end = it->state == CQ_RUNNING ? now : it->ended;
         int64_t ran = it->started && end > it->started ? end - it->started : 0;
@@ -433,6 +463,15 @@ int cq_install_body(const cq_item_t *it, int stream, char *out, size_t cap) {
     out[0] = '{';
     out[1] = '\0';
     if (put_str(out, cap, &pos, "path", staged ? it->dest : it->src, 1) != 0) return -1;
+    /* the rename of a package from a share: in what is streamed, or in the staged copy */
+    if (it->rename[0] && !strncmp(it->src, "smb://", 6)) {
+        if (put_str(out, cap, &pos, "rename_name", it->rename, 0) != 0) return -1;
+        if (it->rename_all) {
+            k = snprintf(out + pos, cap - pos, ",\"rename_all\":true");
+            if (k < 0 || (size_t)k >= cap - pos) return -1;
+            pos += (size_t)k;
+        }
+    }
     k = snprintf(out + pos, cap - pos, "%s%s}", staged ? ",\"remove_after\":true" : "", it->replace ? ",\"replace\":true" : "");
     if (k < 0 || (size_t)k >= cap - pos) return -1;
     return (int)(pos + (size_t)k);
@@ -578,6 +617,14 @@ int cq_deserialize(const char *text, size_t n, int64_t now) {
                 if (webui_json_str(p, len, "name", slot->name, sizeof slot->name) != 1) slot->name[0] = '\0';
                 if (webui_json_str(p, len, "key", slot->key, sizeof slot->key) != 1) slot->key[0] = '\0';
                 if (webui_json_str(p, len, "error", slot->error, sizeof slot->error) != 1) slot->error[0] = '\0';
+                /* absent (a file from before #1140): no rename, no note */
+                if (slot->kind != CQ_INSTALL || webui_json_str(p, len, "rename", slot->rename, sizeof slot->rename) != 1)
+                    slot->rename[0] = '\0';
+                {
+                    int all = 0;
+                    slot->rename_all = (uint8_t)(slot->rename[0] && webui_json_bool(p, len, "rename_all", &all) == 1 && all);
+                }
+                if (webui_json_str(p, len, "note", slot->note, sizeof slot->note) != 1) slot->note[0] = '\0';
                 slot->order = snum(p, len, "order");
                 {
                     int rep = 0; /* absent (a file from before #1073): no */

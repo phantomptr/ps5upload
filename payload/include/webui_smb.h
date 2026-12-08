@@ -72,8 +72,14 @@ int webui_smb_http_status(const char *token);
 /* Stream install (#1073, smb/smbd_serve.h): the SMB daemon serves the package at `smb_path`
  * ("smb://<share id>/<path>") to Sony's installer on the console's loopback. The daemon's reply
  * {"session","port","size","name","title_id","content_id","title","version","category","kind"} (heap;
- * free it), or NULL with `err` set (a daemon or share token, "unknown_share", "bad_path"). */
-char *webui_smb_serve_start(const char *smb_path, char *err, size_t err_cap);
+ * free it), or NULL with `err` set (a daemon or share token, "unknown_share", "bad_path").
+ * `rename_name` (NULL or "": none): Name on the PS5 (#1140), the package served renamed (the file on
+ * the share is not changed); the reply then has "renamed" (the name served) or "rename_error" (why
+ * it is served under its own name). A daemon that has neither does not know renames. */
+char *webui_smb_serve_start(const char *smb_path, const char *rename_name, int rename_all, char *err, size_t err_cap);
+/* The names a package on a share holds (#1140): pkg_name_names_json's object from the daemon (heap;
+ * free it; it may be {"error":..,"detail"}), or NULL with a token in err. */
+char *webui_smb_pkg_names(const char *smb_path, char *err, size_t err_cap);
 /* The session's status (heap), or NULL with `err` ("unknown_job" once the daemon is gone). */
 char *webui_smb_serve_status(const char *session, char *err, size_t err_cap);
 void webui_smb_serve_stop(const char *session);

@@ -105,6 +105,16 @@ describe("the console's queue (#982)", () => {
     expect(renderToStaticMarkup(<QueueView q={queue([])} onError={vi.fn()} />)).toBe("");
   });
 
+  it("#1140: reads an install's name from a share and why it could not be used; a finished one says so", () => {
+    const raw = { id: 6, kind: "install", state: "done", src: "smb://nas/a.pkg", rename: "Astro Bot", note: "the share stopped answering" };
+    const q = parseQueue({ items: [raw, { id: 7, kind: "install", state: "done", src: "smb://nas/b.pkg" }] });
+    expect(q.items[0]).toMatchObject({ rename: "Astro Bot", note: "the share stopped answering" });
+    expect(q.items[1]).toMatchObject({ rename: "", note: "" });
+    const h = renderToStaticMarkup(<QueueView q={q} onError={vi.fn()} />).replace(/&#x27;/g, "'");
+    expect(h).toContain(t("cw_pkg_name_kept", { reason: "the share stopped answering" }));
+    expect(h.split("data-queue-note").length - 1).toBe(1);
+  });
+
   it("a queue paused by a restart during an install says so and offers Resume", () => {
     const h = renderToStaticMarkup(<QueueView q={queue([item()], { paused: true, reason: "interrupted_install" })} onError={vi.fn()} />);
     expect(h).toContain(t("cw_queue_paused_interrupted"));
@@ -138,11 +148,13 @@ describe("the console's queue (#982)", () => {
     expect(mockCall).toHaveBeenCalledWith("/api/queue/add", { kind: "install", src: "/data/a.pkg", name: "a" });
     await addToQueue({ kind: "install", src: "/data/a.pkg", name: "a", replace: true });
     expect(mockCall).toHaveBeenLastCalledWith("/api/queue/add", { kind: "install", src: "/data/a.pkg", name: "a", replace: true });
+    await addToQueue({ kind: "install", src: "smb://nas/a.pkg", name: "a", rename: "Astro Bot", rename_all: true });
+    expect(mockCall).toHaveBeenLastCalledWith("/api/queue/add", { kind: "install", src: "smb://nas/a.pkg", name: "a", rename: "Astro Bot", rename_all: true });
     mockCall.mockResolvedValue({});
     await cancelQueued(9);
     await moveToTop(9);
     await setPaused(true);
-    expect(mockCall.mock.calls.map((c) => c[0])).toEqual(["/api/queue/add", "/api/queue/add", "/api/queue/cancel", "/api/queue/top", "/api/queue/pause"]);
+    expect(mockCall.mock.calls.map((c) => c[0])).toEqual(["/api/queue/add", "/api/queue/add", "/api/queue/add", "/api/queue/cancel", "/api/queue/top", "/api/queue/pause"]);
   });
 
   it("a read that answers late never puts the old queue back after Cancel", async () => {

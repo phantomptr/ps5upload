@@ -366,6 +366,61 @@ static void test_replace(void) {
     CHECK(cq_install_body(&it, 0, body, 8) == -1);
 }
 
+/* #1140: Name on the PS5 for an install from a share rides with the item, over a restart, into the
+ * install call (stream and copy way); a package on the console never gets one (the page renamed it) */
+static void test_rename(void) {
+    cq_item_t it;
+    long a, b, c;
+    int n;
+    char body[4096];
+    cq_reset();
+    a = cq_add(CQ_INSTALL, "smb://nas/Games/A.pkg", NULL, "A", "k:A", 0, 10);
+    b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "k:B", 0, 11);
+    c = cq_add(CQ_COPY, "smb://nas/Games/C", "/data/games/C", "C", "k:C", 0, 12);
+    CHECK(a > 0 && b > 0 && c > 0);
+    CHECK(cq_set_rename((uint32_t)a, "Astro \"Bot\" ✓", 1) == 1);
+    CHECK(cq_set_rename((uint32_t)b, "B2", 0) == 0); /* on the console: not here */
+    CHECK(cq_set_rename((uint32_t)c, "C2", 0) == 0); /* not an install */
+    CHECK(cq_get((uint32_t)b, &it) && !it.rename[0]);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(it.rename, "Astro \"Bot\" ✓") && it.rename_all == 1);
+    CHECK(cq_json(json, sizeof json, 20) > 0 && strstr(json, "\"rename\":\"Astro \\\"Bot\\\" ✓\"") &&
+          strstr(json, "\"rename_all\":true") && strstr(json, "\"note\":\"\""));
+    /* kept over a restart */
+    n = cq_serialize(file, sizeof file);
+    CHECK(n > 0 && cq_deserialize(file, (size_t)n, 30) == 3);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(it.rename, "Astro \"Bot\" ✓") && it.rename_all == 1);
+    /* a file from before #1140: none */
+    {
+        const char *old = "{\"v\":1,\"next_id\":5,\"paused\":0}\n"
+                          "{\"id\":4,\"kind\":\"install\",\"state\":\"pending\",\"src\":\"smb://nas/D.pkg\",\"order\":1}\n";
+        CHECK(cq_deserialize(old, strlen(old), 40) == 1);
+        CHECK(cq_get(4, &it) && !it.rename[0] && !it.rename_all && !it.note[0]);
+        CHECK(cq_install_body(&it, 1, body, sizeof body) > 0 && !strstr(body, "rename"));
+    }
+    CHECK(cq_deserialize(file, (size_t)n, 30) == 3);
+    /* the stream: the share's path with the name */
+    CHECK(cq_take_next(&it, 50, 1) && (long)it.id == a);
+    n = cq_install_body(&it, 1, body, sizeof body);
+    CHECK(n > 0 && !strcmp(body, "{\"path\":\"smb://nas/Games/A.pkg\",\"rename_name\":\"Astro \\\"Bot\\\" ✓\",\"rename_all\":true}"));
+    /* running: the name stays as it started */
+    CHECK(cq_set_rename((uint32_t)a, "Other", 0) == 0);
+    /* the copy way: the staged copy gets it */
+    cq_set_dest((uint32_t)a, "/user/data/ps5upload/pkg_temp/queue-1.pkg");
+    CHECK(cq_get((uint32_t)a, &it));
+    n = cq_install_body(&it, 0, body, sizeof body);
+    CHECK(n > 0 && !strcmp(body, "{\"path\":\"/user/data/ps5upload/pkg_temp/queue-1.pkg\",\"rename_name\":\"Astro "
+                                 "\\\"Bot\\\" ✓\",\"rename_all\":true,\"remove_after\":true}"));
+    /* how it went, beside the item */
+    cq_set_note((uint32_t)a, "the share stopped answering");
+    cq_finish((uint32_t)a, CQ_DONE, NULL, 60);
+    CHECK(cq_get((uint32_t)a, &it) && !strcmp(it.note, "the share stopped answering"));
+    CHECK(cq_json(json, sizeof json, 70) > 0 && strstr(json, "\"note\":\"the share stopped answering\""));
+    /* asked again without a name (pending): dropped */
+    a = cq_add(CQ_INSTALL, "smb://nas/Games/E.pkg", NULL, "E", "k:E", 0, 80);
+    CHECK(cq_set_rename((uint32_t)a, "E2", 0) == 1 && cq_set_rename((uint32_t)a, "", 1) == 1);
+    CHECK(cq_get((uint32_t)a, &it) && !it.rename[0] && !it.rename_all);
+}
+
 /* R4: unpacking an archive is an item of its own; it needs a folder to unpack into and survives a restart */
 static void test_extract(void) {
     long a, b;
@@ -403,6 +458,7 @@ static void test_own_stage(void) {
 int main(void) {
     test_own_stage();
     test_replace();
+    test_rename();
     test_stream_and_waits();
     test_extract();
     test_order_and_failures_go_on();

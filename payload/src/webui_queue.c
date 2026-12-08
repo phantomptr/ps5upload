@@ -349,6 +349,17 @@ static void copy_step(cq_item_t *it, char *reply) {
     }
 }
 
+/* An install that was asked to rename (#1140): the job's result says whether the name could not be
+ * changed ({"name_kept":"<why>"}, webui_pkg.c); the page shows that beside the item. */
+static void name_note(const cq_item_t *it, const char *reply, int smb) {
+    char *result = malloc(1024), *why = malloc(CQ_NOTE_MAX);
+    if (!smb && result && why && webui_json_str(reply, strlen(reply), "result", result, 1024) == 1 &&
+        webui_json_str(result, strlen(result), "name_kept", why, CQ_NOTE_MAX) == 1 && why[0])
+        cq_set_note(it->id, why);
+    free(result);
+    free(why);
+}
+
 /* Reads the running item's job and moves it along. */
 static void watch(cq_item_t *it, char *reply) {
     char body[CQ_JOB_MAX + 16], state[16], err[CQ_ERR_MAX];
@@ -404,6 +415,7 @@ static void watch(cq_item_t *it, char *reply) {
             }
             return;
         }
+        if (it->kind == CQ_INSTALL && it->rename[0]) name_note(it, reply, smb);
         cq_finish(it->id, CQ_DONE, NULL, (int64_t)time(NULL));
         return;
     }
@@ -502,8 +514,9 @@ void webui_queue_get(const char *b, size_t n, uint8_t *out, int fd) {
 
 void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd) {
     char kind[16], *src = malloc(CQ_PATH_MAX), *dest = malloc(CQ_PATH_MAX), *key = malloc(CQ_KEY_MAX), name[CQ_NAME_MAX];
+    char rename[CQ_NAME_MAX], clean[CQ_NAME_MAX];
     long id;
-    int k, replace = 0;
+    int k, replace = 0, rename_all = 0, has_rename;
     (void)out;
     webui_queue_start();
     if (!src || !dest || !key) {
@@ -527,8 +540,29 @@ void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd) {
         send_err(fd, 400, "bad_replace");
         goto done;
     }
+    /* "rename":"..",["rename_all":true] (an install from a share, #1140): Name on the PS5, made in
+     * what the console reads; the file on the share stays as it is */
+    has_rename = webui_json_str(b, n, "rename", rename, sizeof rename);
+    if (has_rename < 0 || webui_json_bool(b, n, "rename_all", &rename_all) < 0) {
+        send_err(fd, 400, "bad_rename");
+        goto done;
+    }
+    clean[0] = '\0';
+    if (has_rename == 1 && rename[0]) {
+        char why[160];
+        if (strcmp(kind, "install") || strncmp(src, "smb://", 6)) {
+            send_err(fd, 400, "bad_rename");
+            goto done;
+        }
+        if (pkg_name_clean(rename, clean, sizeof clean, NULL, why, sizeof why) != 0) {
+            send_err(fd, 400, "pkg_name_refused");
+            goto done;
+        }
+    }
     id = cq_add(!strcmp(kind, "copy") ? CQ_COPY : !strcmp(kind, "extract") ? CQ_EXTRACT : CQ_INSTALL, src, dest, name, key,
                 replace, (int64_t)time(NULL));
+    /* the last ask counts for a pending one (an install asked again without a rename drops it) */
+    if (id > 0 && !strcmp(kind, "install") && !strncmp(src, "smb://", 6)) (void)cq_set_rename((uint32_t)id, clean, rename_all);
     if (id == 0) send_err(fd, 409, "queue_full");
     else if (id < 0) send_err(fd, 400, "bad_request");
     else {
