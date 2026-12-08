@@ -292,6 +292,20 @@ static void test_no_spin_on_dead_sockets(void)
 
 /* A DERP node's address (#1044): the map's IPv4, an IPv4 HostName, the app's list (any case),
  * then the system lookup; the unresolved names are listed once each. */
+/* The most specific match picks the peer (#1055): an exit node's 0.0.0.0/0 must not win over
+ * a peer's own address or a narrower route. */
+static void test_prefix_match_bits(void)
+{
+	tn_prefix4 exitnode[1] = {{0, 0}};
+	tn_prefix4 routes[2] = {{0xc0a85600u, 24}, {0xc0a80000u, 16}};
+	CHECK(tn_prefix4_match_bits(0x64400001u, exitnode, 1, 0x64400002u) == 0);
+	CHECK(tn_prefix4_match_bits(0x64400002u, exitnode, 0, 0x64400002u) == 32);
+	CHECK(tn_prefix4_match_bits(0x64400002u, NULL, 0, 0x64400003u) == -1);
+	CHECK(tn_prefix4_match_bits(0x64400005u, routes, 2, 0xc0a85663u) == 24);
+	CHECK(tn_prefix4_match_bits(0x64400005u, routes, 2, 0xc0a80101u) == 16);
+	CHECK(tn_prefix4_match_bits(0x64400005u, routes, 2, 0x08080808u) == -1);
+}
+
 static void test_derp_node_ip(void)
 {
 	tn_host_addr t[2];
@@ -405,6 +419,7 @@ int main(void)
 {
 	test_extra_endpoints();
 	test_derp_node_ip();
+	test_prefix_match_bits();
 	test_poll_fail_wait();
 	test_no_spin_on_dead_sockets();
 	test_peer_allow();

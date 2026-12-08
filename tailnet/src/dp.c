@@ -237,22 +237,44 @@ static int prefix_has(const tn_prefix4 *p, uint32_t ip)
 	return (ip & mask) == (p->addr & mask);
 }
 
-static int peer_allows(const dp_peer *p, uint32_t ip)
+/* How well a peer's addresses cover `ip`: 32 for its own address, else the longest of its
+ * allowed prefixes that holds `ip`, -1 for none. */
+int tn_prefix4_match_bits(uint32_t self_addr, const tn_prefix4 *allowed, uint32_t n, uint32_t ip)
 {
-	if (p->addr4 == ip)
-		return 1;
-	for (uint8_t i = 0; i < p->n_allowed; i++)
-		if (prefix_has(&p->allowed[i], ip))
-			return 1;
-	return 0;
+	if (self_addr == ip)
+		return 32;
+	int best = -1;
+	for (uint32_t i = 0; i < n; i++)
+		if (allowed[i].bits > best && prefix_has(&allowed[i], ip))
+			best = allowed[i].bits;
+	return best;
 }
 
+static int peer_allows(const dp_peer *p, uint32_t ip)
+{
+	return tn_prefix4_match_bits(p->addr4, p->allowed, p->n_allowed, ip) >= 0;
+}
+
+/* The peer a packet for `ip` goes to: the most specific match wins, as in WireGuard's
+ * cryptokey routing. First-match let an exit node (0.0.0.0/0) listed before the PS5's
+ * own peer take every packet (#1055). */
 static dp_peer *peer_by_ip(tn_dp *d, uint32_t ip)
 {
-	for (uint32_t i = 0; i < d->n_peers; i++)
-		if (d->peers[i].used && d->peers[i].wg_ok && peer_allows(&d->peers[i], ip))
-			return &d->peers[i];
-	return NULL;
+	dp_peer *best = NULL;
+	int best_bits = -1;
+	for (uint32_t i = 0; i < d->n_peers; i++) {
+		dp_peer *p = &d->peers[i];
+		if (!p->used || !p->wg_ok)
+			continue;
+		int bits = tn_prefix4_match_bits(p->addr4, p->allowed, p->n_allowed, ip);
+		if (bits > best_bits) {
+			best = p;
+			best_bits = bits;
+			if (bits == 32)
+				break;
+		}
+	}
+	return best;
 }
 
 static dp_peer *peer_by_index(tn_dp *d, uint32_t idx, tn_wg_keypair **kp)
