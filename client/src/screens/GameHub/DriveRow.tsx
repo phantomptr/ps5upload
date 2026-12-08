@@ -121,7 +121,6 @@ import { cachedGameMeta, forgetGameMeta, peekGameMeta } from "../../lib/gameMeta
 import { formatBytes } from "../../lib/format";
 import { mgmtAddr } from "../../lib/addr";
 import { useImageRetry } from "../../lib/useImageRetry";
-import { isTauriEnv } from "../../lib/tauriEnv";
 import { createLimiter } from "../../lib/limitConcurrency";
 import { humanizePs5Error, humanizeCaught, humanizeUninstallError } from "../../lib/humanizeError";
 import { ConsoleInstallRefusal, installRefusal, registerRefusedText } from "../../lib/consoleInstall";
@@ -2390,9 +2389,7 @@ function LibraryRowImpl({
                     "Remove the XMB tile. Source files on disk are not touched.",
                   ),
                 });
-                // heal_appmeta is a desktop-only command (no engine route).
-                if (isTauriEnv())
-                  items.push({
+                items.push({
                     label: tr(
                       "library_heal_metadata",
                       undefined,

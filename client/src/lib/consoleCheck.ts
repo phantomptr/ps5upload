@@ -8,6 +8,7 @@ import { PAYLOAD_MANAGER_PORT, PS5_LOADER_PORT } from "./addr";
 import { checkSaysRest, powerFromCheck } from "./consolePower";
 import { localNetworkHintFor } from "./localNetworkHint";
 import { isIOS } from "./platform";
+import { isTauriEnv } from "./tauriEnv";
 import type { Translator } from "../state/lang";
 
 type HelperCheck = Awaited<ReturnType<typeof payloadCheck>>;
@@ -98,7 +99,7 @@ export function closedPortText(
   }
   // "No route to host" at once, on a Mac, with the console known to be up from another
   // computer, is what a denied Local Network permission looks like: say where it is.
-  const networkHint = localNetworkHintFor(check.error, userAgent, isIOS());
+  const networkHint = localNetworkHintFor(check.error, userAgent, isIOS(), isTauriEnv());
   if (networkHint === "ios") {
     return `${detail}. ${tr("connection_ios_local_network_hint", undefined, "iOS may be blocking this app from your local network. Open Settings → PS5Upload, turn on Local Network, then check again.")}`;
   }

@@ -18,6 +18,8 @@ int tn_unhex(uint8_t *out, size_t n, const char *in, size_t inlen);
 size_t tn_b64(char *out, size_t cap, const uint8_t *in, size_t n); /* std, padded */
 int tn_parse_ip4(const char *s, size_t n, uint32_t *ip);
 int tn_parse_prefix4(const char *s, size_t n, tn_prefix4 *p); /* "a.b.c.d/n" or bare */
+/* dp.c: 32 if `ip` is `self_addr`, else the longest of `allowed` holding it, -1 for none. */
+int tn_prefix4_match_bits(uint32_t self_addr, const tn_prefix4 *allowed, uint32_t n, uint32_t ip);
 int tn_parse_ep4(const char *s, size_t n, tn_ep4 *ep);        /* "a.b.c.d:port" */
 int64_t tn_parse_time(const char *s, size_t n);               /* RFC 3339 -> unix s; 0 for year 1 */
 size_t tn_strlcpy(char *dst, const char *src, size_t cap);

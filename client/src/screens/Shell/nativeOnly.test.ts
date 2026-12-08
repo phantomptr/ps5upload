@@ -6,14 +6,14 @@ import { NAV_ITEMS } from "../../layout/navItems";
 
 const app: string = readFileSync(new URL("../../App.tsx", import.meta.url), "utf8");
 
-// shell_run_cmd has no browser mapping, so the screen can do nothing there.
+// shell_run_cmd maps to the engine's /api/ps5/shell/run: the web UI has the Shell too.
 describe("Shell outside the desktop app", () => {
-  it("is hidden from the browser build's nav", () => {
-    expect(NAV_ITEMS.find((i) => i.to === "/shell")?.hideInBrowser).toBe(true);
+  it("is in the browser build's nav", () => {
+    expect(NAV_ITEMS.find((i) => i.to === "/shell")?.hideInBrowser).toBeFalsy();
   });
 
-  it("is guarded by NativeOnlyRoute", () => {
-    expect(app).toMatch(/path="\/shell"\s*element=\{\s*<NativeOnlyRoute>/);
+  it("is not guarded by NativeOnlyRoute", () => {
+    expect(app).not.toMatch(/path="\/shell"\s*element=\{\s*<NativeOnlyRoute>/);
   });
 });
 

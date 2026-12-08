@@ -214,7 +214,6 @@ export const NAV_ITEMS: NavItem[] = [
     key: "shell",
     fallback: "Shell",
     icon: TerminalSquare,
-    hideInBrowser: true,
   },
 
   // The app itself.

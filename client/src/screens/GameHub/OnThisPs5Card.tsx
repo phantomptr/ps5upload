@@ -35,7 +35,6 @@ import { krakenGameFor, krakenTitleIds } from "../../lib/mounter";
 import { isSmpMountSource } from "../../lib/mountPaths";
 import { humanizePs5Error, humanizeUninstallError } from "../../lib/humanizeError";
 import { useStaleHostGuard } from "../../lib/staleHostGuard";
-import { isTauriEnv } from "../../lib/tauriEnv";
 import { audit } from "../../state/auditLog";
 import { useCollectionStore } from "../../state/collection";
 import { useConnectionStore } from "../../state/connection";
@@ -530,7 +529,7 @@ export function OnThisPs5Card({
     try {
       const { rows } = await readRunningApps(
         addr,
-        isTauriEnv() ? () => appdbQuery(addr).then((r) => r.apps) : null,
+        () => appdbQuery(addr).then((r) => r.apps),
       );
       const row = rows.find((r) => r.title_id?.toUpperCase() === title.titleId.toUpperCase());
       if (!row) throw new Error(tr("game_ps5_not_running", undefined, "The PS5 does not list this game as running."));

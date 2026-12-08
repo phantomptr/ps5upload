@@ -369,14 +369,29 @@ fn record_installed(host: &str, mgmt: &str, pid: i32) {
     }
 }
 
-fn elfldr_pids(mgmt: &str) -> Result<Vec<i32>, String> {
+fn elfldr_pids(mgmt: &str) -> Result<(Vec<i32>, Option<String>), String> {
     let list = process_list(mgmt).map_err(|e| format!("{e:#}"))?;
-    Ok(list
+    let pids = list
         .processes
         .iter()
         .filter(|p| p.name == ELFLDR_NAME)
         .map(|p| p.pid)
-        .collect())
+        .collect();
+    Ok((pids, game_running(&list.processes)))
+}
+
+/// The title id of a game that is running, if any. A swap injects into a system process and
+/// writes kernel flags; a forum report (FW 13.40) saw the PS5 power off when the helper came up
+/// after a game had been opened, never the other way round. Not proven to be the swap, so it
+/// is simply left alone while a game runs.
+fn game_running(processes: &[ps5upload_core::process_mgr::ProcessInfo]) -> Option<String> {
+    processes
+        .iter()
+        .map(|p| (p, p.title_id.to_ascii_uppercase()))
+        .find(|(p, id)| {
+            p.kind == "app" && crate::looks_like_title_id(id) && !id.starts_with("NPXS")
+        })
+        .map(|(_, id)| id)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -441,7 +456,16 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
     if let Some(later) = send_settling(host) {
         return Ok(later);
     }
-    let before = elfldr_pids(&mgmt)?;
+    let (before, game) = elfldr_pids(&mgmt)?;
+    if let Some(game) = game {
+        crate::log_info!("elfldr on {host}: left as it is, a game is running ({game})");
+        return Ok(Outcome {
+            action: "skipped",
+            health: None,
+            reason: Some("game_running"),
+            pid: before.first().copied(),
+        });
+    }
     let mine = installed()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -528,7 +552,7 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
             let deadline = Instant::now() + Duration::from_secs(20);
             while Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(500));
-                let now = elfldr_pids(&mgmt).unwrap_or_default();
+                let now = elfldr_pids(&mgmt).unwrap_or_default().0;
                 let answering = probe(
                     host,
                     LOADER_PORT,
@@ -557,7 +581,7 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
             let deadline = Instant::now() + Duration::from_secs(20);
             while Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(500));
-                let now = elfldr_pids(&mgmt).unwrap_or_default();
+                let now = elfldr_pids(&mgmt).unwrap_or_default().0;
                 let answering = probe(
                     host,
                     LOADER_PORT,
@@ -793,6 +817,25 @@ mod tests {
         h.join().unwrap();
         assert_eq!(check, SilentClient::Unclear);
         assert_eq!(upgrade_after_check(check), Decision::Upgrade);
+    }
+
+    #[test]
+    fn a_running_game_leaves_the_loader_alone() {
+        use ps5upload_core::process_mgr::ProcessInfo;
+        let row = |kind: &str, title: &str| {
+            let mut p: ProcessInfo = serde_json::from_str("{}").unwrap();
+            p.kind = kind.into();
+            p.title_id = title.into();
+            p
+        };
+        assert_eq!(game_running(&[row("system", ""), row("payload", "")]), None);
+        assert_eq!(game_running(&[row("app", "")]), None);
+        // A system app (NPXS: the browser, the store) is not a game.
+        assert_eq!(game_running(&[row("app", "NPXS40008")]), None);
+        assert_eq!(
+            game_running(&[row("system", ""), row("app", "ppsa01234")]),
+            Some("PPSA01234".into())
+        );
     }
 
     #[test]

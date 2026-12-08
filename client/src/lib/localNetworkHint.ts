@@ -24,12 +24,17 @@ export function looksLikeMacLocalNetworkBlock(
   return /os error 65\b/i.test(error) && /no route to host/i.test(error);
 }
 
-/** Which Local Network instructions a failed probe gets, if any. */
+/** Which Local Network instructions a failed probe gets, if any. `inApp`: the probe ran in this
+ *  device's own app. In a browser the engine on another computer (a NAS's Docker, a PC) made
+ *  the probe, so this device's permission can't be the cause. A refused connection reached
+ *  the console, so a blocked network isn't either. */
 export function localNetworkHintFor(
   error: string | null | undefined,
   userAgent: string,
   isIos: boolean,
+  inApp = true,
 ): "ios" | "mac" | null {
+  if (!inApp || (error && /refused/i.test(error))) return null;
   if (isIos) return "ios";
   return looksLikeMacLocalNetworkBlock(error, userAgent) ? "mac" : null;
 }

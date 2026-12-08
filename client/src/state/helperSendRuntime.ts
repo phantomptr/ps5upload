@@ -32,13 +32,15 @@ export function loaderHint(error: string, host?: string): string {
       "This PS5 address is an IPv6 address. The PS5's loader and the helper listen on IPv4 only: use the console's IPv4 address (like 192.168.1.20, under Settings › Network › View Connection Status on the PS5). ({error})",
     ).replace("{error}", error);
   }
-  if (/no route to host|EHOSTUNREACH|os error 65\b/i.test(error)) {
+  // In a browser the engine on another computer made the connection: this device's Local
+  // Network or Android permission has nothing to do with it.
+  if (isTauriEnv() && /no route to host|EHOSTUNREACH|os error 65\b/i.test(error)) {
     return trStatic(
       "connection_no_route",
       "This device can't reach the PS5 (no route to host). On a Mac, iPhone or iPad, allow PS5Upload under Settings › Privacy & Security › Local Network. Otherwise check that both are on the same network. ({error})",
     ).replace("{error}", error);
   }
-  if (/operation not permitted|EPERM|os error 1\b/i.test(error)) {
+  if (isTauriEnv() && /operation not permitted|EPERM|os error 1\b/i.test(error)) {
     return trStatic(
       "connection_not_permitted",
       "This device did not let the app connect to the PS5 (operation not permitted). On Android, allow PS5Upload to find and connect to devices on your local network (Settings › Apps › PS5Upload › Permissions), then try again. ({error})",
