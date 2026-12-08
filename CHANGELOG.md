@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **The Saves page shows when a PS4 save last changed.** A PS4 game's save could still show an old date (the date of its small key file) after the game saved; the page now shows the newest time of the save's files, the same time automatic backups go by. Automatic backups run every few minutes and wait about 3 minutes after a game saves, so a new backup can take up to about 15 minutes to appear. Not tested on a PS5 yet.
+
+## 13.1.16
+
 - **PS5Upload Play on the PS4 closes without an error after a room.** Closing Play from the PS4's menu after joining a room showed error CE-34878-0. Play now tells the PS4 regularly that its graphics work is done, which the PS4 expects from an app that decoded video. Tested on a PS4 Pro: closing mid-stream is clean now.
 - **Leave room ends the stream right away.** The video decoder stayed busy and the menu sounds stayed off after **Leave room** until the host closed the room. PS4 and PS5.
 - **Friends playing over the internet keep their sound in time.** One lost sound packet could push a friend's sound timing far ahead. Late sound is now dropped instead.
