@@ -392,6 +392,16 @@ pub(crate) fn save<T: Serialize>(name: &str, value: &T) -> std::io::Result<()> {
     save_to(&dir.join(name), value)
 }
 
+/// Flushes a file just written to the disk. Before a rename puts it in place: otherwise a power
+/// loss soon after can leave the new name on an empty file (a backup whose older copies were
+/// already pruned, or settings read back as damaged and replaced by defaults).
+pub(crate) fn sync_file(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .sync_all()
+}
+
 /// Writes `value` to `path` through a temporary file; an error names the file.
 pub(crate) fn save_to<T: Serialize>(path: &std::path::Path, value: &T) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
@@ -409,6 +419,7 @@ pub(crate) fn save_to<T: Serialize>(path: &std::path::Path, value: &T) -> std::i
     static WRITING: Mutex<()> = Mutex::new(());
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::write(&tmp, bytes)
+        .and_then(|_| sync_file(&tmp))
         .and_then(|_| std::fs::rename(&tmp, path))
         .map_err(|e| crate::state_io::io_error(&what, path, e))
 }
@@ -781,9 +792,17 @@ fn back_up_one_sparing(
             auto_backup_stem(&entry.title_id, user)
         ));
         let note = backup_note(console_identity(host).as_deref(), Some(user));
-        if let Err(e) = zip_folder_noted(&tmp, &entry.title_id, &dest, &note) {
-            let _ = std::fs::remove_file(&dest);
-            return Err(format!("zip: {e:#}"));
+        // Zipped under a temporary name and moved into place once whole: a zip cut short (the
+        // app closed, the disk full) never takes a backup's name, where restore would list it
+        // and prune would count it.
+        let part = dest.with_extension("zip.ps5upload-tmp");
+        if let Err(e) = zip_folder_noted(&tmp, &entry.title_id, &part, &note)
+            .map_err(|e| format!("{e:#}"))
+            .and_then(|()| sync_file(&part).map_err(|e| e.to_string()))
+            .and_then(|()| std::fs::rename(&part, &dest).map_err(|e| e.to_string()))
+        {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!("zip: {e}"));
         }
         // Older backups go only once the new one is there, so a failed zip never costs one;
         // counted in both layouts of the folder.

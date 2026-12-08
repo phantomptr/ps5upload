@@ -504,6 +504,11 @@ impl Dest for LocalDest {
             let _ = std::fs::remove_file(&tmp);
             return Sent::Failed(format!("the copy here does not check out: {e}"));
         }
+        // On the disk before it takes the name: older versions are pruned right after.
+        if let Err(e) = local::sync_file(&tmp) {
+            let _ = std::fs::remove_file(&tmp);
+            return Sent::Failed(format!("write {}: {e}", tmp.display()));
+        }
         if let Err(e) = std::fs::rename(&tmp, &dest) {
             let _ = std::fs::remove_file(&tmp);
             return Sent::Failed(format!("write {}: {e}", dest.display()));

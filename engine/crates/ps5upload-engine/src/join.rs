@@ -6501,10 +6501,24 @@ async fn ask<S: GuestSocket>(
         }
         name = s;
     }
-    // The password, when this way in needs one (off the lock: PBKDF2 takes a moment).
+    // The password, when this way in needs one (off the lock: PBKDF2 takes a moment). On a
+    // blocking thread: PBKDF2 and the per-address wait inside would hold a runtime worker, and a
+    // few guests knocking at once would stall the WebRTC driver for everyone seated.
     let via = meta.via();
-    let pw =
-        crate::join_room::check_password(via.needs_password(), password.as_deref(), &meta.who, now);
+    let pw = {
+        let (needed, who) = (via.needs_password(), meta.who.clone());
+        let has = needed && crate::join_room::has_password();
+        tokio::task::spawn_blocking(move || {
+            crate::join_room::check_password(needed, password.as_deref(), &who, now)
+        })
+        .await
+        // A check that never finished never lets anyone past a password.
+        .unwrap_or(if has {
+            crate::join_room::PwCheck::Missing
+        } else {
+            crate::join_room::PwCheck::NotNeeded
+        })
+    };
     meta.password_ok = match pw {
         crate::join_room::PwCheck::Ok => Some(true),
         crate::join_room::PwCheck::Wrong(_) | crate::join_room::PwCheck::LockedOut(_) => {

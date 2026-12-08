@@ -240,9 +240,11 @@ impl Drop for BatchGuard {
     }
 }
 
-/// A restore is active on the console (what [`try_reserve`] refuses).
-#[cfg(test)]
-fn console_busy(addr: &str) -> bool {
+/// A restore is active on the console (what [`try_reserve`] refuses). Also asked before any other
+/// install starts there (`install_handler`, the queue): a restore's automatic finish (Sony's
+/// uninstall, the put-back) runs after its install slot is released, and must not run beside
+/// another install, nor have the installer daemon recycled under one.
+pub(crate) fn console_busy(addr: &str) -> bool {
     let cid = install::console_id(addr);
     with_runs(|m| {
         m.values()

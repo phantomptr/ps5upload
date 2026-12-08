@@ -331,6 +331,12 @@ pub(crate) fn relay(
     staging_root: &Path,
 ) -> Result<Relayed> {
     let (files, dirs, skipped) = console.files()?;
+    // Two PS5 files whose names differ only in case are one file on many servers (a Windows or
+    // macOS share, SMB): placing the second would replace the first there and the copy would
+    // still report both delivered. Refuse before anything is copied.
+    if let Some((a, b)) = case_clash(&files) {
+        bail!("{a} and {b} differ only in capital letters, and the server may keep just one of them: nothing was copied.");
+    }
     let total: u64 = files.iter().map(|f| f.2).sum();
     if let Some(t) = &counters.total {
         t.store(total.max(1), Ordering::Relaxed);
@@ -428,6 +434,19 @@ pub(crate) fn relay(
     })
 }
 
+/// The first two listed files whose paths differ only in capital letters, if any.
+fn case_clash(files: &[ConsoleFile]) -> Option<(String, String)> {
+    let mut seen = std::collections::HashMap::new();
+    for (_, rel, _) in files {
+        if let Some(other) = seen.insert(rel.to_lowercase(), rel) {
+            if other != rel {
+                return Some((other.clone(), rel.clone()));
+            }
+        }
+    }
+    None
+}
+
 /// A move's second half, once the copy finished: every file is on the server at its size and
 /// every folder is there, the source on the console is still what was copied (nothing added,
 /// grown or gone meanwhile), and only then is the source deleted. Any doubt keeps the source.
@@ -444,16 +463,9 @@ pub(crate) fn finish_move(
     if let Some(first) = r.skipped.first() {
         bail!("{first} is a link, which can't be copied to the server: {KEPT}.");
     }
-    // Two PS5 files whose names differ only in case are one file on many servers (a Windows or
-    // macOS share): the second replaced the first there, and with equal sizes every check below
-    // would pass. The source stays.
-    let mut seen = std::collections::HashMap::new();
-    for (_, rel, _) in &r.files {
-        if let Some(other) = seen.insert(rel.to_lowercase(), rel) {
-            if other != rel {
-                bail!("{other} and {rel} differ only in capital letters, and the server may keep just one of them: {KEPT}.");
-            }
-        }
+    // [`relay`] already refused this; kept here so a move never deletes on a case clash.
+    if let Some((a, b)) = case_clash(&r.files) {
+        bail!("{a} and {b} differ only in capital letters, and the server may keep just one of them: {KEPT}.");
     }
     for (_, rel, size) in &r.files {
         let target = format!("{}/{rel}", r.dest_dir);
@@ -897,6 +909,63 @@ mod tests {
             root.join("sce_sys/param.json").exists(),
             "only the file goes"
         );
+    }
+
+    /// `Data.bin` and `data.bin` on the console are one file on a Windows, macOS or SMB share:
+    /// the copy is refused before anything is pulled or placed, so neither is silently lost.
+    #[test]
+    fn a_copy_with_names_differing_only_in_case_is_refused_up_front() {
+        let tmp = Scratch::new("case");
+        let root = game(&tmp.0);
+        struct CaseClash(DirConsole, PathBuf);
+        impl ConsoleSide for CaseClash {
+            fn files(&self) -> Result<Listing> {
+                let p = self.1.to_string_lossy().into_owned();
+                Ok((
+                    vec![
+                        (p.clone(), "game/Data.bin".into(), 11),
+                        (p, "game/data.bin".into(), 11),
+                    ],
+                    vec!["game".into()],
+                    Vec::new(),
+                ))
+            }
+            fn pull(
+                &self,
+                path: &str,
+                staging: &Path,
+                dl: &ps5upload_ava1::download::Counters,
+                cancel: &Arc<AtomicBool>,
+            ) -> Result<()> {
+                self.0.pull(path, staging, dl, cancel)
+            }
+            fn delete(&self) -> Result<()> {
+                self.0.delete()
+            }
+        }
+        let console = CaseClash(DirConsole::new(&root), root.join("eboot.bin"));
+        let fs = MemFs::new(&[]);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let e = copy_or_move(
+            rt.handle(),
+            &fs,
+            &console,
+            "/shared",
+            false,
+            &Default::default(),
+            &cancel,
+            &tmp.0.join("staging"),
+        )
+        .unwrap_err();
+        assert!(
+            e.to_string().contains("differ only in capital letters"),
+            "{e}"
+        );
+        assert_eq!(console.0.pulls.load(Ordering::SeqCst), 0, "nothing pulled");
+        assert!(fs.bytes("/shared/game/Data.bin").is_none());
+        assert!(fs.bytes("/shared/game/data.bin").is_none());
+        assert_eq!(console.0.deletes.load(Ordering::SeqCst), 0);
     }
 
     #[test]
