@@ -630,6 +630,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ps5/disk-usage"),
     ("GET", "/api/ps5/disk-usage/{id}"),
     ("POST", "/api/ps5/disk-usage/{id}/cancel"),
+    ("PUT", "/api/ps5/drive-name"),
     ("POST", "/api/ps5/dump"),
     ("POST", "/api/ps5/elfldr/ensure"),
     ("GET", "/api/ps5/elfldr/health"),
