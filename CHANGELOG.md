@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.16
 
 - **PS5Upload Play on the PS4 closes without an error after a room.** Closing Play from the PS4's menu after joining a room showed error CE-34878-0. Play now tells the PS4 regularly that its graphics work is done, which the PS4 expects from an app that decoded video. Tested on a PS4 Pro: closing mid-stream is clean now.
 - **Leave room ends the stream right away.** The video decoder stayed busy and the menu sounds stayed off after **Leave room** until the host closed the room. PS4 and PS5.
