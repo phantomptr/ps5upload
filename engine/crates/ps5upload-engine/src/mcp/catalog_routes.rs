@@ -575,6 +575,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/ps5/activity/db-query"),
     ("GET", "/api/ps5/activity/get"),
     ("POST", "/api/ps5/activity/reset"),
+    ("GET", "/api/ps5/addon/uninstall"),
+    ("POST", "/api/ps5/addon/uninstall"),
     ("GET", "/api/ps5/app-icon"),
     ("GET", "/api/ps5/app/doctor"),
     ("POST", "/api/ps5/app/launch"),
