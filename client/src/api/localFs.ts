@@ -15,7 +15,12 @@ export interface LocalEntry {
   path: string;
   is_dir: boolean;
   size: number;
+  /** Last modified, seconds since 1970 (0 or absent when unknown). */
+  mtime?: number;
 }
+
+/** How a folder's entries are ordered (folders always first). */
+export type LocalSort = "name" | "newest";
 
 /** How many entries the in-app browser asks for at a time: a folder of 100k entries as one
  *  reply is many MB of JSON and more rows than a window can hold anyway. */
@@ -25,8 +30,12 @@ export const localFs = {
   /** List a real directory (dirs first, then files, alphabetical). */
   listDir: (path: string) => invoke<LocalEntry[]>("local_list_dir", { path }),
   /** One page of `listDir` from `offset`; `next` is where the following one starts, if any. */
-  listDirPage: async (path: string, offset: number): Promise<{ entries: LocalEntry[]; next: number | null }> => {
-    const entries = await invoke<LocalEntry[]>("local_list_dir", { path, offset, limit: LIST_PAGE });
+  listDirPage: async (
+    path: string,
+    offset: number,
+    sort: LocalSort = "name",
+  ): Promise<{ entries: LocalEntry[]; next: number | null }> => {
+    const entries = await invoke<LocalEntry[]>("local_list_dir", { path, offset, limit: LIST_PAGE, sort });
     return { entries, next: entries.length === LIST_PAGE ? offset + LIST_PAGE : null };
   },
   /** Seed roots for the browser (Android: shared storage + removable). */

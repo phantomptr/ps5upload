@@ -2121,6 +2121,8 @@ settings_section_reset: "リセット",
   picker_use_folder: "このフォルダを使用",
   "picker_add_selected": "{count} 件を追加",
   "picker_tick_hint": "どのフォルダーでもファイルにチェックを入れ、まとめて追加します。",
+  "picker_sort_name": "名前順",
+  "picker_sort_newest": "新しい順",
   android_storage_prompt_title: "Android アップロードのためにファイルアクセスを許可",
   android_storage_prompt_body:
     "「すべてのファイルへのアクセス」を許可すると、PS5Upload がスマートフォンからゲームフォルダ、.zip ダンプ、.pkg ファイルをアップロードできるようになります。",

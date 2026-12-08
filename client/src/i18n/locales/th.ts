@@ -2111,6 +2111,8 @@ settings_section_reset: "รีเซ็ต",
   picker_use_folder: "ใช้โฟลเดอร์นี้",
   "picker_add_selected": "เพิ่ม {count} รายการ",
   "picker_tick_hint": "เลือกไฟล์จากโฟลเดอร์ใดก็ได้ แล้วเพิ่มพร้อมกัน",
+  "picker_sort_name": "ก ถึง ฮ",
+  "picker_sort_newest": "ใหม่สุดก่อน",
   android_storage_prompt_title: "อนุญาตการเข้าถึงไฟล์สำหรับการอัปโหลดบน Android",
   android_storage_prompt_body:
     "ให้สิทธิ์ All files access เพื่อให้ PS5Upload อัปโหลดโฟลเดอร์เกม ไฟล์ดัมป์ .zip และไฟล์ .pkg จากโทรศัพท์ของคุณได้",

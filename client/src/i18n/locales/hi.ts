@@ -2115,6 +2115,8 @@ settings_section_reset: "रीसेट",
   picker_use_folder: "यह फ़ोल्डर उपयोग करें",
   "picker_add_selected": "{count} जोड़ें",
   "picker_tick_hint": "किसी भी फ़ोल्डर में फ़ाइलें चुनें, फिर उन्हें एक साथ जोड़ें।",
+  "picker_sort_name": "अ से ज्ञ",
+  "picker_sort_newest": "नए पहले",
   android_storage_prompt_title: "Android अपलोड के लिए फ़ाइल पहुँच दें",
   android_storage_prompt_body:
     "All files access दें ताकि PS5Upload आपके फ़ोन से गेम फ़ोल्डर, .zip डंप और .pkg फ़ाइलें अपलोड कर सके।",

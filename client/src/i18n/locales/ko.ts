@@ -2120,6 +2120,8 @@ settings_section_reset: "초기화",
   picker_use_folder: "이 폴더 사용",
   "picker_add_selected": "{count}개 추가",
   "picker_tick_hint": "아무 폴더에서나 파일을 선택한 다음 한꺼번에 추가하세요.",
+  "picker_sort_name": "이름순",
+  "picker_sort_newest": "최신순",
   android_storage_prompt_title: "Android 업로드를 위한 파일 접근 허용",
   android_storage_prompt_body:
     "PS5Upload가 휴대폰의 게임 폴더, .zip 덤프, .pkg 파일을 업로드할 수 있도록 모든 파일 액세스를 허용하세요.",

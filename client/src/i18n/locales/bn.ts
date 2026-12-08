@@ -2108,6 +2108,8 @@ picker_use_this: "খোলা ফোল্ডারটি ব্যবহার
 picker_use_folder: "এই ফোল্ডারটি ব্যবহার করুন",
 "picker_add_selected": "{count}টি যোগ করুন",
 "picker_tick_hint": "যেকোনো ফোল্ডারে ফাইল টিক দিন, তারপর একসাথে যোগ করুন।",
+"picker_sort_name": "ক থেকে য়",
+"picker_sort_newest": "নতুনগুলো আগে",
 android_storage_prompt_title: "অ্যান্ড্রয়েড আপলোডের জন্য ফাইল অ্যাক্সেসের অনুমতি দিন",
 android_storage_prompt_body: "সমস্ত ফাইল অ্যাক্সেস করুন যাতে PS5Upload আপনার ফোন থেকে গেম ফোল্ডার, .zip ডাম্প এবং .pkg ফাইল আপলোড করতে পারে ।",
 android_storage_no_settings: "এই ডিভাইসে ফাইল অ্যাক্সেসের জন্য কোনো সেটিংস পেজ নেই। এখান থেকে আপলোড হয়তো কাজ করবে না; বাকি সব কাজ করে।",

@@ -2119,6 +2119,8 @@ settings_section_reset: "Réinitialisation",
   picker_use_folder: "Utiliser ce dossier",
   "picker_add_selected": "Ajouter {count}",
   "picker_tick_hint": "Cochez des fichiers dans n'importe quel dossier, puis ajoutez-les ensemble.",
+  "picker_sort_name": "A à Z",
+  "picker_sort_newest": "Plus récents d'abord",
   android_storage_prompt_title: "Autoriser l'accès aux fichiers pour les envois Android",
   android_storage_prompt_body:
     "Accordez l'accès à tous les fichiers pour que PS5Upload puisse envoyer des dossiers de jeu, des dumps .zip et des fichiers .pkg depuis votre téléphone.",

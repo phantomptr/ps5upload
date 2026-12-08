@@ -2119,6 +2119,8 @@ picker_use_this: "Usar a pasta aberta:",
 picker_use_folder: "Usar esta pasta",
 "picker_add_selected": "Adicionar {count}",
 "picker_tick_hint": "Marque arquivos em qualquer pasta e depois adicione-os juntos.",
+"picker_sort_name": "A a Z",
+"picker_sort_newest": "Mais recentes primeiro",
 android_storage_prompt_title: "Permitir acesso a arquivos para uploads no Android",
 android_storage_prompt_body:
   "Conceda Acesso a todos os arquivos para que o PS5Upload possa enviar pastas de jogos, dumps .zip e arquivos .pkg do seu celular.",

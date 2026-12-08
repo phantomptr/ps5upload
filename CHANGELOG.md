@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Newest first in the file picker (#1159).** When you choose files or folders on your phone or computer, a button at the top switches between **A to Z** and **Newest first**, so what you just downloaded is at the top. Folders stay above files. The app remembers your choice.
 - **Updating the helper waits until the old one is really gone (#903).** The app sent the new helper 3 seconds after the old one closed its connection, but the old one could still be stopping for a few seconds more, and once a PS5 Pro crashed in that moment. The helper now keeps a small port open until its very end, and the app waits for it to close. Helpers from before this version give no such sign, so the app waits 15 seconds for them. Not tested on a PS5 yet.
 - **The Saves page shows when a PS4 save last changed.** A PS4 game's save could still show an old date (the date of its small key file) after the game saved; the page now shows the newest time of the save's files, the same time automatic backups go by. Automatic backups run every few minutes and wait about 3 minutes after a game saves, so a new backup can take up to about 15 minutes to appear. Not tested on a PS5 yet.
 

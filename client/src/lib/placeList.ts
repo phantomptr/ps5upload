@@ -2,7 +2,7 @@
 // UI, the computer the engine runs on), a saved server, and another console. The in-app file
 // browser (LocalPathPicker) and Files' second pane both list through here.
 
-import { localFs } from "../api/localFs";
+import { localFs, type LocalSort } from "../api/localFs";
 import { remoteApi } from "../api/remote";
 import { fsListDir } from "../api/ps5";
 import { transferAddr } from "./addr";
@@ -65,7 +65,12 @@ export function placeTransferPath(place: Place, path: string): string {
 }
 
 /** One page of a folder in `place`, from `more` (a previous page's `more`) or the start. */
-export async function listPlace(place: Place, path: string, more?: string | null): Promise<PlacePage> {
+export async function listPlace(
+  place: Place,
+  path: string,
+  more?: string | null,
+  sort: LocalSort = "name",
+): Promise<PlacePage> {
   if (place.kind === "console") {
     const list = await fsListDir(transferAddr(place.host), path);
     return {
@@ -90,7 +95,7 @@ export async function listPlace(place: Place, path: string, more?: string | null
       more: page.next_cursor,
     };
   }
-  const page = await localFs.listDirPage(path, more ? Number(more) : 0);
+  const page = await localFs.listDirPage(path, more ? Number(more) : 0, sort);
   return { entries: page.entries, more: page.next === null ? null : String(page.next) };
 }
 
