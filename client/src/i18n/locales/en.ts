@@ -5111,7 +5111,7 @@ first_run_description_v3: "Loads what most set-ups need, in the right order: kst
 health_subtitle_v2: "Checks that the PS5, this app and the network between them are working, says what to fix when something is not, and measures how fast files move between them.",
 remotePlay_subtitle_v2: "Set this PS5 up for Remote Play and get the PIN that pairs the PS Remote Play app with it.",
 saves_description_v2: "Save data on the PS5, one entry per game. Back a game's saves up to a .zip on this computer and restore them later.",
-saves_description_browser: "Save data on the PS5, one entry per game. Backing saves up to a .zip and restoring them needs the desktop app; here you can see them and open their folders.",
+saves_description_browser: "Save data on the PS5, one entry per game. With Copy to…, save a game's saves as a file on this device or load one back; the engine can also back them up for you, below. Backups to USB need the desktop app.",
 screenshots_description_v3: "Screenshots saved on the PS5 (its Capture Gallery). Preview them, download them to this computer, or select some to delete them.",
 screenshots_description_browser_v2: "Screenshots saved on the PS5 (its Capture Gallery). Download them to a folder on the computer running ps5upload, or select some to delete them.",
 shell_description_v2: "Type commands that run on the PS5, in the helper's process. For advanced use. Output is limited to 256 KB per command; the up and down arrows recall earlier commands.",
