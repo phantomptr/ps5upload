@@ -1644,6 +1644,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/image_mount_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-image-mount-selftest
 	@echo "✓ a title's nullfs link to a disk image keeps no drive margin, so edits to the game fit its spare room"
+	@echo "Running drive id self-test (host build)..."
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-drive-id-selftest \
+		$(PAYLOAD_DIR)/tests/drive_id_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-drive-id-selftest
+	@echo "✓ a drive is named by its own serial / superblock id and size, never by its mount path; one that can't be told gets no id"
 	@echo "Checking per-console isolation..."
 	@./scripts/check-per-console-isolation.sh
 	@echo "✓ one console's data cannot be shown under another's name"
