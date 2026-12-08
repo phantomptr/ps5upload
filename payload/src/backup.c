@@ -557,9 +557,18 @@ int backup_restore_reply(char *out, size_t cap, const char *tag_json, int rc,
                     c->failed, ok && missed > 0 ? "true" : "false", err);
 }
 
-static int rm_rf(const char *path) {
+/* Deepest folder rm_rf goes into (fs_jobs.c's walkers use the same). A snapshot is a flat folder
+ * of files; anything deeper was made by hand (fs.mkdir -p) and is left, not followed until the
+ * worker's stack runs out. */
+#define BACKUP_RM_MAX_DEPTH 64
+
+static int rm_rf_in(const char *path, int depth, dev_t root_dev) {
     struct stat st;
+    int rc = 0;
+    if (depth > BACKUP_RM_MAX_DEPTH) return -1;
     if (lstat(path, &st) != 0) return -1;
+    /* Never into another device than the root's: a drive mounted below is not ours to empty. */
+    if (st.st_dev != root_dev) return -1;
     if (S_ISDIR(st.st_mode)) {
         DIR *d = opendir(path);
         if (d) {
@@ -569,14 +578,26 @@ static int rm_rf(const char *path) {
                     strcmp(e->d_name, "..") == 0)
                     continue;
                 char child[1024];
-                snprintf(child, sizeof(child), "%s/%s", path, e->d_name);
-                rm_rf(child);
+                int n = snprintf(child, sizeof(child), "%s/%s", path, e->d_name);
+                /* A cut name would be this folder again (or another entry): never recurse on it. */
+                if (n < 0 || (size_t)n >= sizeof(child)) {
+                    rc = -1;
+                    continue;
+                }
+                if (rm_rf_in(child, depth + 1, root_dev) != 0) rc = -1;
             }
             closedir(d);
         }
-        return rmdir(path);
+        if (rmdir(path) != 0) rc = -1;
+        return rc;
     }
     return unlink(path);
+}
+
+static int rm_rf(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return -1;
+    return rm_rf_in(path, 0, st.st_dev);
 }
 
 int backup_delete(const char *tag, int64_t timestamp) {

@@ -500,6 +500,14 @@ static int send_all(int s, const void *b, size_t n) {
     return 0;
 }
 
+/* Closes a loader connection whose image was cut short with a reset (SO_LINGER 0), not a FIN:
+ * EOF is the loader's "run it", and a cut image must never run. */
+static void close_reset(int s) {
+    struct linger lg = {1, 0};
+    (void)setsockopt(s, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+    close(s);
+}
+
 /* Streams an image to the loader: from `mem`, or (mem NULL) `len` bytes of `fd` from offset 0.
  * The caller holds g_loader_mu. A refused connect is retried (LOADER_RETRY_MS); nothing is ever
  * opened without sending at once (a loader handed a silent connection waits on it). Half-closes,
@@ -541,9 +549,13 @@ static int loader_send(const uint8_t *mem, int fd, uint64_t len, const char **ca
         sent += n;
     }
     free(buf);
+    if (sent != len) {
+        close_reset(s); /* no EOF: a cut image is never run */
+        return -1;
+    }
     (void)shutdown(s, SHUT_WR);
     close(s);
-    return sent == len ? 0 : -1;
+    return 0;
 }
 
 /* One JSON line to the daemon, its one-line answer back (NUL-terminated, newline cut). 0, or -1

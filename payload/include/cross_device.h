@@ -44,7 +44,8 @@
  *   src/file_compare.c    1  dir    keep_aside: an unsaved save copy kept as <copy>.unsaved or <copy>.N.unsaved
  *                                 (same folder), for runtime.c's save close and the copies of a save an
  *                                 earlier helper left open
- *   src/fs_jobs.c         1  dir    chmod/copy tmp inside the destination folder
+ *   src/fs_jobs.c         1  guard  a copy's tmp inside the destination folder -> target (a folder target
+ *                                   is refused, then xdev_rename_crosses_l, failing closed)
  *   src/console_download.c 1 dir    Download to PS5: .ps5upload-dl-<hex>.part beside the target -> target
  *   src/dl_resume.c       1  dir    Download to PS5 resume record: <file>.tmp -> file (dl-resume folder)
  *                                   (same folder; the device is compared again before the rename)

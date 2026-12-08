@@ -27,6 +27,7 @@
 #include <string.h>
 #include <limits.h>
 #include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <sys/mman.h>
@@ -258,6 +259,23 @@ int shellui_rpc_hold(void) {
         return -1;
     }
     return 0;
+}
+
+/* For the exit (runtime_exit_barrier): shellui_rpc_hold(), retried for up to `max_ms`, so a call
+ * attached to SceShellUI finishes (and detaches) before the process goes. A process that exits, or
+ * is killed, while it traces SceShellUI takes SceShellUI down with it. 0 with the lock held, -1 when
+ * a call was still running at the end. */
+int shellui_rpc_hold_wait(int max_ms) {
+    struct timespec t0, now;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        long long elapsed;
+        if (shellui_rpc_hold() == 0) return 0;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        elapsed = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
+        if (elapsed >= max_ms) return -1;
+        usleep(10000);
+    }
 }
 
 /* Gives the lock back. `forget`: SceShellUI was signalled, so the cached pid and the addresses

@@ -17,6 +17,7 @@
 #include "ava1_app_gen.h"
 #include "ava1_op.h"
 #include "blake3.h"
+#include "cross_device.h"
 #include "path_policy.h"
 #include "utf8_cut.h"
 
@@ -587,9 +588,15 @@ int fsj_copy_atomic(const char *src, const char *dst, const fsj_hooks_t *h) {
     unsigned seq = __atomic_add_fetch(&g_seq, 1, __ATOMIC_RELAXED);
     struct timespec now;
     struct stat dst_st;
+    size_t dlen = dst ? strlen(dst) : 0;
+    /* The target is a file name, never a folder: "/mnt/usb0/" (a hand-edited or damaged backup
+     * manifest) would put the temp file on the drive and rename it onto the covered mount point,
+     * whose parent is another device: the cross-device rename that panics this kernel. */
+    if (!src || dlen == 0 || dst[dlen - 1] == '/') return -1;
+    if (lstat(dst, &dst_st) == 0 && S_ISDIR(dst_st.st_mode)) return -1;
     (void)clock_gettime(CLOCK_MONOTONIC, &now);
-    /* Next to dst: the final rename stays in one folder, so it can never cross a device. The
-     * suffix (pid, clock, counter) keeps a stale temp left by a crash from ever colliding. */
+    /* Next to dst: the final rename stays in one folder. The suffix (pid, clock, counter) keeps
+     * a stale temp left by a crash from ever colliding. */
     if (snprintf(tmp, sizeof tmp, "%s.part%d.%llx.%u", dst, (int)getpid(),
                  (unsigned long long)now.tv_sec * 1000000000ull + (unsigned long long)now.tv_nsec, seq) >= (int)sizeof tmp)
         return -1;
@@ -655,7 +662,14 @@ int fsj_copy_atomic(const char *src, const char *dst, const fsj_hooks_t *h) {
         times[1].tv_usec = 0;
         if (utimes(tmp, times) != 0)
             PLOG(PLOG_WARN, PLOG_FILES, "[fs_jobs] keep time %s: errno %d", tmp, errno);
-        if (rename(tmp, dst) != 0) rc = -1; /* same folder: never a cross-device rename */
+        /* Same folder, and checked anyway (cross_device.h, failing closed): the temp file, the
+         * target's folder and an existing target must all be on one device before rename(). */
+        if (!xdev_rename_is_safe(xdev_rename_crosses_l(tmp, dst, xdev_lstat_dev, xdev_stat_dev))) {
+            PLOG(PLOG_WARN, PLOG_FILES, "[fs_jobs] copy to %s refused: the rename would cross a device", dst);
+            rc = -1;
+        } else if (rename(tmp, dst) != 0) {
+            rc = -1;
+        }
     }
     if (rc != 0) unlink(tmp); /* only the temporary file; dst was never touched */
     return rc;

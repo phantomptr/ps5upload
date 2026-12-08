@@ -52,6 +52,7 @@
 #include "webui_codec.h"
 #include "webui_tile.h"
 #include "register.h"
+#include "shellui_rpc.h"
 #include "indicator.h"
 #include "hw_info.h"
 #include "hw_guard.h"
@@ -1251,12 +1252,39 @@ static void exiting_note_clear_if_gone(void) {
 /* Set once main holds sony_api_lock for the exit (runtime_exit_barrier): the exit watchdog must not
  * read the held lock as a Sony call in flight. */
 static volatile int g_exit_barrier_held = 0;
+/* Set once main also holds shellui_rpc's lock for the exit: no call into SceShellUI runs, and none
+ * can start. Until then the watchdog counts a held ShellUI lock as a call in flight. */
+static volatile int g_exit_rpc_held = 0;
+
+/* How long the exit waits for a call into SceShellUI (a game launch: attach, then each injected
+ * step waits up to PT_WAIT_TIMEOUT_MS, 10 s, for SceShellUI to stop). Long enough for an attach and
+ * two such steps; the exit watchdog still bounds the whole stop (WATCHDOG_CEILING_MS). */
+#define EXIT_SHELLUI_WAIT_MS 30000
+
+static void sony_wait_mark(void);
 
 void runtime_exit_barrier(void) {
-    int krw = 0;
+    int krw = 0, rpc = 0;
     start_trace("EXIT_BARRIER_ASK");
     pthread_mutex_lock(&sony_api_lock);
     g_exit_barrier_held = 1;
+    /* Then SceShellUI's lock (the order home_restart.c takes them: the Sony lock, ShellUI's, the
+     * kernel R/W lock). A game launch calls into SceShellUI under that lock alone, not the Sony
+     * lock, with SceShellUI stopped under ptrace for each step. A process that exits while it
+     * traces SceShellUI takes SceShellUI down with it, and so does a SIGKILL from the next helper.
+     * So the call is waited for, and the note says so (sony_wait_mark): the next helper's reap
+     * waits for this process instead of killing it. Held from here until the process is gone. */
+    if (shellui_rpc_hold() == 0) {
+        rpc = 1;
+    } else {
+        sony_wait_mark();
+        start_trace("EXIT_BARRIER_SHELLUI_WAIT");
+        rpc = shellui_rpc_hold_wait(EXIT_SHELLUI_WAIT_MS) == 0;
+        if (!rpc)
+            fprintf(stderr, "[payload2] exit: a call into SceShellUI is still running after %d ms; going on\n",
+                    EXIT_SHELLUI_WAIT_MS);
+    }
+    if (rpc) g_exit_rpc_held = 1;
     /* The kernel R/W lock is innermost (kernel_rw_lock.h): taken after the Sony lock, never
      * before. A thread inside a kernel R/W sequence gets 2 s to finish it; the exit goes on either
      * way (a sequence of ours is never left waiting on this thread). */
@@ -1267,7 +1295,8 @@ void runtime_exit_barrier(void) {
         }
         usleep(10000);
     }
-    start_tracef("EXIT_BARRIER_HELD kernel_rw=%s", krw ? "held" : "busy_going_on");
+    start_tracef("EXIT_BARRIER_HELD kernel_rw=%s shellui=%s", krw ? "held" : "busy_going_on",
+                 rpc ? "held" : "busy_going_on");
 }
 
 void runtime_sony_wait_clear(void) { (void)unlink(SONY_WAIT_PATH); }
@@ -1601,7 +1630,7 @@ static void *runtime_shutdown_watchdog(void *arg) {
      * while the process goes down), up to a hard ceiling that it logs loudly (final review: console). */
     {
         struct timespec t0, now;
-        int announced = 0, held = 0, d;
+        int announced = 0, held = 0, rpc_held = 0, d;
         clock_gettime(CLOCK_MONOTONIC, &t0);
         for (;;) {
             long long elapsed;
@@ -1619,6 +1648,15 @@ static void *runtime_shutdown_watchdog(void *arg) {
                 busy = pthread_mutex_trylock(&sony_api_lock) != 0;
                 held = !busy;
             }
+            /* A call into SceShellUI (a game launch, under shellui_rpc's lock, not the Sony lock) counts
+             * the same: _exit while SceShellUI is traced takes it down. Held once free, like the Sony
+             * lock, so none starts while the process goes down; main holding it for the exit is none. */
+            if (!busy && !g_exit_rpc_held) {
+                if (shellui_rpc_hold() == 0)
+                    rpc_held = 1;
+                else
+                    busy = 1;
+            }
             d = ava1_exit_decide(elapsed, busy, WATCHDOG_BASE_MS, WATCHDOG_CEILING_MS);
             if (d == AVA1_EXIT_OK) break;
             if (d == AVA1_EXIT_FORCED) {
@@ -1628,6 +1666,8 @@ static void *runtime_shutdown_watchdog(void *arg) {
                         elapsed, WATCHDOG_CEILING_MS);
                 break;
             }
+            if (rpc_held) shellui_rpc_release(0); /* inner lock first */
+            rpc_held = 0;
             if (held) pthread_mutex_unlock(&sony_api_lock); /* not at the exit yet: do not block the others */
             if (!announced) {
                 sony_wait_mark(); /* the next instance's reap waits for us instead of killing us mid-call */
@@ -1639,6 +1679,7 @@ static void *runtime_shutdown_watchdog(void *arg) {
             }
         }
         (void)held; /* when held, the lock stays taken: _exit below, nothing else runs a Sony call */
+        (void)rpc_held; /* the same for SceShellUI's lock */
     }
     /* Journals are fsynced on every append; make the last ones certain, bounded (an fsync on a wedged
      * drive must not stop the forced exit this thread exists to guarantee). */

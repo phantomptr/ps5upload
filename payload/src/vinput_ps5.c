@@ -107,6 +107,9 @@ static int vps5_launch(void *ctx) {
         ssize_t w = send(fd, b, n, MSG_NOSIGNAL);
         if (w < 0 && errno == EINTR) continue;
         if (w <= 0) {
+            /* A reset, not a FIN: EOF is the loader's "run it", and a cut image must never run. */
+            struct linger lg = {1, 0};
+            (void)setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
             close(fd);
             return -1;
         }
