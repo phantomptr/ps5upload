@@ -721,6 +721,23 @@ export function libraryInstallStates(
   return out;
 }
 
+/** Every install waiting or running on `host`, by `installKey` of its source, whatever the
+ *  source: what a screen listing package files from several places shows on each row. Pure. */
+export function installStatesBySource(
+  items: QueueItem[],
+  host: string,
+): Map<string, "queued" | "installing"> {
+  const h = hostOf(host);
+  const out = new Map<string, "queued" | "installing">();
+  for (const it of items) {
+    if (it.sourceKind !== "install" || !it.install) continue;
+    if (hostOf(it.addr) !== h) continue;
+    if (it.status === "pending") out.set(installKey(it.install), "queued");
+    else if (it.status === "running") out.set(installKey(it.install), "installing");
+  }
+  return out;
+}
+
 /** Whether a queue item is an upload the activity bar and task list should
  *  show as one. An install item's executor registers its own task, so
  *  mirroring it too would show every install twice, once as an "Upload". */
@@ -750,7 +767,9 @@ function knownSize(n: number | null | undefined): number {
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
-function installKey(r: InstallRequest): string {
+/** What tells two installs apart: the source (`ps5:<path>` on the console, `pc:<path>` on this
+ *  computer, `url:<link>`). */
+export function installKey(r: InstallRequest): string {
   switch (r.via) {
     case "library":
     case "console-path":

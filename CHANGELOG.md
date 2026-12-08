@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A game's Add-ons and Updates tabs follow the install.** After **Install** on a package from your computer or the PS5's drive, the row kept its **Install** button while the package installed, and stayed under **Not installed** afterwards until the page was reloaded. The row now says **Queued**, then **Installing…**, whichever screen started the install, and when it is done the tab reads the PS5 again, so the add-on moves to **Installed on this PS5** (and an update shows as installed). Checked in unit tests only. Not tested on a PS5 yet.
 - **Tailscale connects again when your tailnet has an exit node (#1055).** With an exit node on the tailnet, the PS5's Tailscale could send the app's traffic to the exit node instead of to your phone or computer, so connecting from outside your home failed while it worked at home. Traffic now goes to the device it is meant for. Thanks to the reporters who found the cause. Not tested over Tailscale on a PS5 yet.
 - **No elfldr swap while a game is running.** A few seconds after the helper starts, the app replaces the PS5's elfldr with a fixed copy. It now leaves elfldr alone while a game is open, after a report of a PS5 that powered off when PS5Upload was started after a game. Not tested on a PS5 yet.
 - **Install from USB marks installed packages reliably.** When the list was scanned twice quickly, one package could miss its details and never show **Installed**. Fixed.

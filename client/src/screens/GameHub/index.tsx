@@ -690,7 +690,15 @@ export default function GameHubScreen() {
         )}
 
       {/* Tab content */}
-      <GameTabContent view={gv.view} game={game} host={host} tab={activeTab} />
+      <GameTabContent
+        view={gv.view}
+        game={game}
+        host={host}
+        tab={activeTab}
+        refreshView={() => {
+          if (host?.trim()) void gv.refresh(host).catch(() => {});
+        }}
+      />
     </div>
   );
 }
@@ -725,11 +733,14 @@ function GameTabContent({
   view,
   game,
   host,
+  refreshView,
 }: {
   tab: TabId;
   view: GameView | null;
   game: GameInfo;
   host: string | null;
+  /** Read this game on the console again (its installed version, after an update install). */
+  refreshView: () => void;
 }) {
   switch (tab) {
     case "overview":
@@ -747,6 +758,7 @@ function GameTabContent({
           host={host}
           view={view}
           kind="addons"
+          refreshView={refreshView}
         />
       );
     case "updates":
@@ -757,6 +769,7 @@ function GameTabContent({
           host={host}
           view={view}
           kind="updates"
+          refreshView={refreshView}
         />
       );
     default:
@@ -785,8 +798,11 @@ function useTabFetch<T>(
   refreshing: boolean;
   error: string | null;
   setData: (data: T) => void;
+  /** Ask again (the answer changed: an install finished). The data on hand stays shown. */
+  reload: () => void;
 } {
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
+  const [asks, setAsks] = useState(0);
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -821,9 +837,17 @@ function useTabFetch<T>(
     // `fetcher` is intentionally excluded — callers pass an inline closure,
     // so including it would refetch on every render. `deps` is the contract.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, payloadStatus, ...deps]);
+  }, [host, payloadStatus, asks, ...deps]);
 
-  return { data, loading, refreshing: loading && data !== null && dataFor === asked, error, setData };
+  const reload = useCallback(() => setAsks((n) => n + 1), []);
+  return {
+    data,
+    loading,
+    refreshing: loading && data !== null && dataFor === asked,
+    error,
+    setData,
+    reload,
+  };
 }
 
 /** Standard card wrapper for a fetched tab: title, spinner, error, body. */
@@ -1130,12 +1154,14 @@ function PackagesTab({
   host,
   view,
   kind,
+  refreshView,
 }: {
   titleId: string;
   title: string;
   host: string | null;
   view: GameView | null;
   kind: "addons" | "updates";
+  refreshView: () => void;
 }) {
   const tr = useTr();
   const navigate = useNavigate();
@@ -1207,6 +1233,10 @@ function PackagesTab({
                 ),
               )
             }
+            onInstallsDone={() => {
+              inventory.reload();
+              refreshView();
+            }}
           />
         </section>
       ) : (
@@ -1218,6 +1248,7 @@ function PackagesTab({
           kind="updates"
           installed={[]}
           inventoryReady
+          onInstallsDone={refreshView}
         />
       )}
       <div className="mt-4">

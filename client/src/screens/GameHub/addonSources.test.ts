@@ -7,6 +7,7 @@ import {
   contentIdOf,
   foundPackages,
   sourceKinds,
+  sourceRequest,
   updateRows,
 } from "./addonSources";
 import type { InstalledAddon } from "./installedAddons";
@@ -64,6 +65,29 @@ function inst(label: string, name: string): InstalledAddon {
     drive: "",
   };
 }
+
+describe("sourceRequest", () => {
+  // The request each kind's Install queues (GamePackages' `install`): the row finds its install
+  // in the queue by it, so a different shape leaves the row on Install while it installs.
+  it("is the request the install of each kind of file queues", () => {
+    const found = foundPackages(TID, {
+      external: [usb("DLCA")],
+      library: [lib("DLCB", "ac")],
+      copies: [copy("DLCC", "dlc")],
+    });
+    const by = (kind: string) => found.find((f) => f.source.kind === kind)!.source;
+    expect(sourceRequest(by("console"))).toEqual({ via: "external", pkg: usb("DLCA") });
+    expect(sourceRequest(by("library"))).toEqual({
+      via: "library",
+      path: "/user/data/ps5upload/pkg_library/DLCB.pkg",
+    });
+    // installOffers streams the offer's path: the collection copy's absolute path.
+    expect(sourceRequest(by("computer"))).toEqual({
+      via: "stream",
+      source: `/files/DLC/${cid("DLCC")}.pkg`,
+    });
+  });
+});
 
 describe("contentIdOf", () => {
   it("takes the header's, else the one in the file name", () => {
