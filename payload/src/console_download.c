@@ -390,9 +390,12 @@ static int console_download_op(void *unused, ava1_op_ctx_t *op, const uint8_t *a
         (void)unlink(tmp);
         (void)unlink(state_file);
     }
-    /* An earlier run's leftovers first, then this .part, recorded before it exists. */
-    (void)dl_inflight_sweep(time(NULL));
+    /* This .part is recorded (live) before it exists, then an earlier run's leftovers go. The
+     * order matters: a .part being continued may be one of those leftovers, older than the age the
+     * sweep removes, and the sweep never touches a live entry. Swept first, it was unlinked under
+     * the open fd and the finished download had nothing to publish. */
     (void)dl_inflight_add(tmp);
+    (void)dl_inflight_sweep(time(NULL));
     if (!resume) {
         d.fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (d.fd >= 0 && (fstat(d.fd, &st) != 0 || !S_ISREG(st.st_mode))) {

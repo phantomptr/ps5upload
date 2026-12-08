@@ -151,6 +151,10 @@ void shellui_rpc_emergency_detach(void) {
      * holding the attach, our detach unfreezes ShellUI before
      * the kernel cleans us up. */
     if (g_attached && g_shellui_pid > 0) {
+        /* If we died mid pt_call/pt_syscall, ShellUI still holds our
+         * injected rip/rsp/args. Put its own registers back first so the
+         * detach resumes it where it was stopped, not inside the call. */
+        (void)pt_emergency_restore_regs(g_shellui_pid);
         (void)syscall(SYS_ptrace, PT_DETACH, g_shellui_pid, (caddr_t)0, 0);
         g_attached = 0;
     }

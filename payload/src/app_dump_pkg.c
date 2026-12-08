@@ -337,6 +337,12 @@ struct pfs_dirent_t {
     uint32_t entsize;
 } __attribute__((packed));
 
+#define PFS_MAX_LEVEL 48
+/* Folder entries one walk reads at most. A real game has well under a million files; a crafted
+ * image whose folders list the same folders again (a cycle through several levels, or many
+ * entries for one folder) would otherwise be walked exponentially up to PFS_MAX_LEVEL. */
+#define PFS_MAX_ENTRIES (8u * 1000u * 1000u)
+
 typedef struct {
     int fd;
     struct pfs_header_t hdr;
@@ -344,6 +350,8 @@ typedef struct {
     int dry;
     const app_dump_hooks_t *h;
     uint64_t *files, *bytes;
+    uint64_t anc[PFS_MAX_LEVEL + 1]; /* the folder inodes from the root down to the one being read */
+    uint64_t entries;                /* folder entries read so far, the whole walk */
 } pfs_t;
 
 static int pfs_inode(pfs_t *p, uint64_t ino, struct di_d32 *out) {
@@ -360,7 +368,8 @@ static int pfs_inode(pfs_t *p, uint64_t ino, struct di_d32 *out) {
 static int pfs_dir(pfs_t *p, uint64_t ino, int level, const char *path) {
     struct di_d32 node;
     uint32_t b;
-    if (level > 48 || pfs_inode(p, ino, &node) != 0) return -1;
+    if (level > PFS_MAX_LEVEL || pfs_inode(p, ino, &node) != 0) return -1;
+    p->anc[level] = ino;
     for (b = 0; b < node.blocks; b++) {
         uint64_t pos = (uint64_t)p->hdr.blocksz * ((uint64_t)node.db[0] + b);
         uint64_t end = pos + p->hdr.blocksz;
@@ -371,6 +380,7 @@ static int pfs_dir(pfs_t *p, uint64_t ino, int level, const char *path) {
             if (ad_cancelled(p->h)) return -2;
             if (ad_pread_all(p->fd, &ent, sizeof ent, (off_t)pos) != 0) return -1;
             if (ent.type == 0) break; /* the rest of this block is empty */
+            if (++p->entries > PFS_MAX_ENTRIES) return -1; /* damaged or crafted: see PFS_MAX_ENTRIES */
             if (ent.entsize < sizeof ent || ent.namelen >= sizeof name || ent.entsize < sizeof ent + ent.namelen)
                 return -1; /* damaged: an entry that does not advance would loop forever */
             name[0] = '\0';
@@ -398,7 +408,11 @@ static int pfs_dir(pfs_t *p, uint64_t ino, int level, const char *path) {
                     *p->bytes += f.size;
                     ad_add(p->h, 1, 0);
                 }
-            } else if (ent.type == 3 && ent.ino != ino) {
+            } else if (ent.type == 3) {
+                /* A folder that is this one or one above it is a cycle: never walked again. */
+                int cyc = 0;
+                for (int k = 0; k <= level && !cyc; k++) cyc = p->anc[k] == ent.ino;
+                if (cyc) continue;
                 if (!p->dry && ad_mkdirs(full) != 0) return -1;
                 if ((rc = pfs_dir(p, ent.ino, level + 1, full)) != 0) return rc;
             }

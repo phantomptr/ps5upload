@@ -8,7 +8,9 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -238,6 +240,29 @@ static int g_daemon_busy;     /* the installer daemon serves an install */
 static char g_daemon_title[16];
 static uint64_t g_daemon_at;
 
+/* connect() bounded to `ms`. SO_SNDTIMEO does not limit connect() on FreeBSD: a daemon whose
+ * backlog is full makes the kernel retry the SYN for over a minute. The socket is back in
+ * blocking mode on success. 0 or -1. */
+static int connect_bounded(int s, const struct sockaddr_in *a, int ms) {
+    int fl = fcntl(s, F_GETFL, 0);
+    if (fl < 0 || fcntl(s, F_SETFL, fl | O_NONBLOCK) != 0) return -1;
+    int rc = connect(s, (const struct sockaddr *)a, sizeof *a);
+    if (rc != 0 && errno == EINPROGRESS) {
+        struct pollfd pfd;
+        pfd.fd = s;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        rc = -1;
+        if (poll(&pfd, 1, ms) > 0) {
+            int soerr = 0;
+            socklen_t sl = sizeof soerr;
+            if (getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &sl) == 0 && soerr == 0) rc = 0;
+        }
+    }
+    if (rc != 0 || fcntl(s, F_SETFL, fl) != 0) return -1;
+    return 0;
+}
+
 /* One line to the installer daemon, without ever starting it. 0 and the reply, or -1. */
 static int daemon_status(char *reply, size_t cap) {
     struct sockaddr_in a;
@@ -252,7 +277,7 @@ static int daemon_status(char *reply, size_t cap) {
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    if (connect(s, (struct sockaddr *)&a, sizeof a) != 0 || send(s, req, sizeof req - 1, MSG_NOSIGNAL) < 0) {
+    if (connect_bounded(s, &a, 1000) != 0 || send(s, req, sizeof req - 1, MSG_NOSIGNAL) < 0) {
         close(s);
         return -1;
     }

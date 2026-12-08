@@ -97,6 +97,13 @@ int pt_call_timed_out(void);
  * poison an unrelated game-process attach used by the cheats engine. */
 int pt_tracee_was_lost(pid_t pid);
 
+/* Fatal-signal path only: if a pt_call/pt_syscall on `pid` is between
+ * swapping in its injected registers and restoring the originals, write the
+ * originals back with a raw PT_SETREGS (no locks; async-signal-safe).
+ * Returns 0 if restored, -1 if nothing was pending or the kernel refused
+ * (e.g. the tracee is running, not stopped). Best effort only. */
+int pt_emergency_restore_regs(pid_t pid);
+
 /* Issue a syscall in the target process. The trampoline is the
  * `syscall` instruction inside libkernel.sprx, located via the
  * known-NID `HoLVWNanBBc` plus a 0xa byte offset to land on the
