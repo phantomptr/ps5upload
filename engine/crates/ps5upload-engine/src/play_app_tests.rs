@@ -1399,6 +1399,142 @@ async fn hosting_from_the_couch_starts_the_stream_and_opens_the_room_with_its_se
     reset(None);
 }
 
+/// The answer to intent `req` and its first `steps` `hosting` steps, in whichever order they come
+/// (a step told from the background may pass the answer).
+async fn answer_and_steps(app: &mut App, req: u64, steps: usize) -> (Value, Vec<Value>) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let (mut done, mut seen) = (None, Vec::new());
+    while done.is_none() || seen.len() < steps {
+        let m = tokio::time::timeout_at(deadline, app.next())
+            .await
+            .expect("the answer and its steps in time");
+        let Some(Ok(TMsg::Text(t))) = m else { continue };
+        let v: Value = serde_json::from_str(t.as_str()).unwrap();
+        if v["done"] == "host" && v["req"] == req {
+            done = Some(v);
+        } else if v["hosting"]["req"] == req {
+            seen.push(v["hosting"].clone());
+        }
+    }
+    (done.unwrap(), seen)
+}
+
+async fn hosting_given_back() {
+    for _ in 0..250 {
+        if with_hub(|h| h.hosting.is_empty()) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the console's hosting mark was not given back");
+}
+
+/// #1168: Host with no helper on the PS5. The engine starts it once, through the helper gate,
+/// only when the PS5 proved it has none, says so (`helper`), and goes on once it serves Play
+/// Together; a refusal ends it in plain words; a helper that is up, one not known to be absent,
+/// or an app that did not ask, changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hosting_starts_a_missing_helper_once_then_goes_on() {
+    use crate::host_helper::{test_seam, Seen};
+    let _turn = TURN.lock().await;
+    let _live = crate::rp_stream_api::LIVE_TEST_LOCK.lock().await;
+    reset(None);
+    let console = "127.0.0.1";
+    crate::join::test_close_party(console);
+    rp_pair(console, "Bob");
+    helper_here(console, false);
+    let url = serve().await;
+    let (mut app, _token) = paired_app(&url).await;
+
+    // An app before 13.1.20 does not ask: nothing is sent, hosting goes as it always did.
+    test_seam::script(console, Seen::DownLoaderUp, |_| panic!("never sent"));
+    let s = crate::rp_stream_api::test_live::Session::start(console);
+    send(&mut app, json!({"host": {}, "req": 21})).await;
+    let r = answer(&mut app, 21).await;
+    assert_eq!((&r["ok"], &r["stage"]), (&true.into(), &"starting".into()));
+    assert_eq!(test_seam::sends(console), 0);
+    drop(s);
+    hosting_given_back().await;
+
+    // The helper answers (or is not known to be absent): nothing sent either.
+    for seen in [Seen::Up, Seen::Unknown] {
+        test_seam::script(console, seen, |_| panic!("never sent"));
+        let s = crate::rp_stream_api::test_live::Session::start(console);
+        send(&mut app, json!({"host": {"start_helper": true}, "req": 22})).await;
+        let r = answer(&mut app, 22).await;
+        assert_eq!(r["stage"], "starting", "{seen:?}: {r}");
+        assert_eq!(test_seam::sends(console), 0, "{seen:?}");
+        drop(s);
+        hosting_given_back().await;
+    }
+
+    // No helper and no loader to take one: said at once, nothing sent, nothing started.
+    test_seam::script(console, Seen::DownLoaderDown, |_| panic!("never sent"));
+    send(&mut app, json!({"host": {"start_helper": true}, "req": 23})).await;
+    let r = answer(&mut app, 23).await;
+    assert_eq!(
+        (&r["ok"], &r["error"]),
+        (&false.into(), &"helper_no_loader".into())
+    );
+    assert!(crate::rp_stream_api::live_session(console).is_none());
+    hosting_given_back().await;
+
+    // Absent, and the gate says not now: one try, the TV told why, nothing started.
+    test_seam::script(console, Seen::DownLoaderUp, |_| {
+        Err(crate::helper_send::GateError::Refused(
+            crate::helper_send::Refusal {
+                code: "loader_busy",
+                message: "busy".into(),
+                retry_after_ms: None,
+                forceable: false,
+            },
+        ))
+    });
+    send(&mut app, json!({"host": {"start_helper": true}, "req": 24})).await;
+    let (r, steps) = answer_and_steps(&mut app, 24, 1).await;
+    assert_eq!((&r["ok"], &r["stage"]), (&true.into(), &"helper".into()));
+    assert_eq!(
+        steps[0],
+        json!({"stage": "failed", "error": "helper_refused", "why": "loader_busy", "req": 24})
+    );
+    assert_eq!(test_seam::sends(console), 1);
+    assert!(crate::rp_stream_api::live_session(console).is_none());
+    hosting_given_back().await;
+
+    // Absent: sent once; once it serves Play Together, Remote Play and the room as always.
+    test_seam::script(console, Seen::DownLoaderUp, |c| {
+        helper_here(c, true);
+        Ok(())
+    });
+    let s = crate::rp_stream_api::test_live::Session::start(console);
+    send(&mut app, json!({"host": {"start_helper": true}, "req": 25})).await;
+    let (r, steps) = answer_and_steps(&mut app, 25, 1).await;
+    assert_eq!((&r["ok"], &r["stage"]), (&true.into(), &"helper".into()));
+    assert_eq!(steps[0], json!({"stage": "starting", "req": 25}));
+    // Only one start at a time: a second press meanwhile is told so.
+    send(&mut app, json!({"host": {"start_helper": true}, "req": 26})).await;
+    assert_eq!(answer(&mut app, 26).await["error"], "starting");
+    s.set_playing();
+    assert_eq!(
+        hosting(&mut app, 25).await,
+        json!({"stage": "room", "req": 25})
+    );
+    assert_eq!(
+        hosting(&mut app, 25).await,
+        json!({"stage": "open", "req": 25})
+    );
+    assert_eq!(test_seam::sends(console), 1, "one send for one press");
+    assert_eq!(crate::join::app_view(console, false)["open"], true);
+    hosting_given_back().await;
+
+    crate::join::test_close_party(console);
+    drop(s);
+    test_seam::clear(console);
+    helper_here(console, false);
+    crate::consoles_api::test_forget_keys(console);
+    reset(None);
+}
+
 #[tokio::test]
 async fn behind_a_container_nobody_is_offered_its_me_for_seeming_local() {
     let _turn = TURN.lock().await;

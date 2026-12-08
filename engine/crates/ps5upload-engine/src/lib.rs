@@ -87,6 +87,7 @@ mod helper_silence;
 mod helper_stop;
 mod home_restart_api;
 mod host_guard;
+mod host_helper;
 mod https_serve;
 mod hub_status;
 mod icon_cache;
@@ -14223,6 +14224,8 @@ fn build_app_and_mcp(
     let cleanup_installs = pkg_state.clone();
     // Files' folder sizes (#974): the measuring worker sleeps until something is queued.
     folder_sizes::start(pkg_state.clone());
+    // The helper sends the engine starts itself (PS5Upload Play's Host, host_helper.rs).
+    helper_send::set_installs(pkg_state.clone());
     let app = Router::new()
         .route("/", get(ui_handler))
         .route(

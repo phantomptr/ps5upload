@@ -521,6 +521,39 @@ pub(crate) fn early_refusal(
     None
 }
 
+/// The engine's install state, for the sends this engine starts by itself (PS5Upload Play's host
+/// intent, host_helper.rs); set once at start-up. Unset (a test, a tool): those sends do not go.
+static INSTALLS: OnceLock<PkgInstallStateHandle> = OnceLock::new();
+
+/// Start-up: the install state the gate checks for the sends the engine starts itself.
+pub(crate) fn set_installs(installs: PkgInstallStateHandle) {
+    let _ = INSTALLS.set(installs);
+}
+
+/// The install state set at start-up (None before, or in a test that set none).
+pub(crate) fn installs() -> Option<PkgInstallStateHandle> {
+    INSTALLS.get().cloned()
+}
+
+/// Sends the helper this engine carries to `host` through the gate, stamped with this engine's
+/// AVA1 trust (`ava1_api::stamped_helper`): what `POST /api/pkg/payload-restore` sends. Blocking.
+pub(crate) fn send_bundled_helper(
+    installs: &PkgInstallStateHandle,
+    host: &str,
+    opts: &SendOpts,
+) -> Result<SentPayload, GateError> {
+    let image = crate::bundled_payload::image_bytes(crate::bundled_payload::Image::Payload)
+        .map_err(GateError::Failed)?;
+    send_helper(
+        installs,
+        host,
+        "ps5upload.elf",
+        &image,
+        opts,
+        &mut |b: &mut Vec<u8>| *b = crate::ava1_api::stamped_helper(b),
+    )
+}
+
 /// Sends `image` (a helper) to `host`'s loader through the gate. Blocking.
 ///
 /// `stamp` writes this engine's AVA1 trust into the image (`ava1_api::stamped_helper`).

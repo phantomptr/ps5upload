@@ -4387,7 +4387,7 @@ pub(crate) fn stream_rumble(console: &str, left: u8, right: u8) {
 }
 
 /// Whether the console's helper has Play Together: `Ok(false)` for an older helper.
-fn helper_has_vpad(console: &str) -> anyhow::Result<bool> {
+pub(crate) fn helper_has_vpad(console: &str) -> anyhow::Result<bool> {
     Ok(link::port_for(console).status(console)?.is_some())
 }
 
