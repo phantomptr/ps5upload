@@ -5,6 +5,7 @@ import type { Volume } from "../../api/ps5";
 import { Button, Modal } from "../../components";
 import { formatBytes } from "../../lib/format";
 import { planMove, quickDestinations } from "../../lib/moveTo";
+import { namedDriveOf } from "../../lib/driveNames";
 import { useTr } from "../../state/lang";
 import { ConsoleFolderBrowser, DestButton } from "./ConsoleFolderBrowser";
 
@@ -52,6 +53,8 @@ export function MoveToDialog({
   }, [open, startPath]);
 
   const plan = planMove(items, dest, volumes);
+  // Which drive the destination is on, by the name the user gave it (#1161).
+  const destDrive = namedDriveOf(dest, volumes);
   const blocked = plan.fits === "no" || plan.intoItself || plan.alreadyThere || !!listError;
   const what =
     items.length === 1
@@ -109,7 +112,11 @@ export function MoveToDialog({
               return (
                 <DestButton key={`q:${path}`} path={path} selected={dest === path} onPick={setDest}>
                   <Icon size={14} className="shrink-0" />
-                  <span className="min-w-0 flex-1 truncate font-mono">{path}</span>
+                  <span className="min-w-0 flex-1 truncate" title={volume.drive_name ? `${volume.drive_name} (${path})` : path}>
+                    {/* The user's name for the drive (#1161), then where it is mounted now. */}
+                    {volume.drive_name && <span className="me-1.5 font-medium">{volume.drive_name}</span>}
+                    <span className="font-mono">{path}</span>
+                  </span>
                   <span className="shrink-0 text-[var(--color-muted)]">
                     {formatBytes(volume.free_bytes)} {tr("fs_free", undefined, "free")}
                   </span>
@@ -169,6 +176,11 @@ export function MoveToDialog({
                 : "border-[var(--color-border)] bg-[var(--color-surface-2)]"
           }`}
         >
+          {destDrive && (
+            <span className="font-medium" data-testid="move-dest-drive">
+              {tr("fs_move_to_drive", { drive: destDrive }, "To {drive}.")}{" "}
+            </span>
+          )}
           {summary}
           {plan.fits === "tight" && !blocked && (
             <>

@@ -155,6 +155,7 @@ import { useTr } from "../../state/lang";
 import { useSmpState } from "./SmpNeeded";
 import { krakenRuns, useMounterFor } from "../../lib/mounter";
 import { formatDuration } from "../../lib/formatDate";
+import { driveLabel, namedDriveOf } from "../../lib/driveNames";
 
 // Module-level limiter shared across every LibraryRow mounted at once.
 // 4 concurrent FS_READs keeps the metadata fetch snappy (browser
@@ -2752,6 +2753,7 @@ function LibraryRowImpl({
         <ConfirmRow
           confirm={confirm}
           tied={tiedToConsole}
+          drive={namedDriveOf(confirm.entry.path, volumes)}
           busy={busy !== null}
           onCancel={() => setConfirm(null)}
           onRun={confirm.kind === "delete" ? runDelete : runChmod}
@@ -3081,9 +3083,9 @@ function MoveModal({
             onChange={(e) => setVolume(e.target.value)}
             className="rounded-full border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] px-4 py-2 text-sm"
           >
-            {volumePaths.map((p) => (
-              <option key={p} value={p}>
-                {p}
+            {volumes.map((v) => (
+              <option key={v.path} value={v.path}>
+                {driveLabel(v)}
               </option>
             ))}
           </select>
@@ -3791,6 +3793,7 @@ export function confirmClosesFor(busy: string | null): boolean {
 export function ConfirmRow({
   confirm,
   tied,
+  drive = null,
   busy,
   onCancel,
   onRun,
@@ -3798,6 +3801,9 @@ export function ConfirmRow({
   confirm: PendingConfirm;
   /** The row is registered or mounted on the console: a delete takes it off first. */
   tied: boolean;
+  /** "Backup HDD (/mnt/usb0)" when the drive holding the row has a name (#1161): which of two
+   *  look-alike drives the delete is on. */
+  drive?: string | null;
   /** Something runs on this row: the action waits (no second delete, none during a Move). */
   busy: boolean;
   onCancel: () => void;
@@ -3807,7 +3813,8 @@ export function ConfirmRow({
   const { kind, entry } = confirm;
   const message =
     kind === "delete"
-      ? tr(
+      ? (drive ? `${tr("fs_delete_on_drive", { drive }, "On {drive}.")} ` : "") +
+        tr(
           "library_confirm_delete",
           { name: entry.name },
           `Delete "${entry.name}"? This removes the path recursively from your PS5 and can't be undone.`,
