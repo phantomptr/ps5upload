@@ -14,6 +14,8 @@ What's new in ps5upload, written for humans.
 - **Installs wait while a restore is running on the same PS5.** A queued install could start while a restore was finishing and make the rest of a batch restore fail as busy.
 - **Save backups survive a power cut.** Backups and settings are written to disk completely before they replace the old ones.
 - **Helper stops more safely.** Stopping or replacing the helper waits for a game launch it is in the middle of; a failed payload send can no longer leave the PS5 running a cut-off file; and the USB network adapter's helper is stopped before it is started again. Not tested on a PS5 yet.
+- **FTP uploads no longer hold up other jobs on the same server.** A download, inspect or restore on that server used to sit at "running" until the upload ended.
+- **Damaged settings or history files no longer break the app.** A damaged file is kept beside it as `.bad` and the app starts that part fresh.
 - **App fixes.** After switching consoles, **Install from USB** and **Cheats** no longer show the previous PS5's items; **Install and restart** and **Upload now** can't run twice from a double click; the QR scanner always turns the camera off; **Refresh** no longer loses package titles.
 
 ---
