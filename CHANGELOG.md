@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.19
 
 - **Close room in PS5Upload Play works with friends still in, and ends Remote Play (#1169).** On the PS5, **Close room** did nothing while friends were connected; after you confirm, it now closes the room for everyone. Remote Play that PS5Upload Play started for the room now ends with it (a stream someone watches in the app keeps running). Not tested on a PS5 yet.
 
