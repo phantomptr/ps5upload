@@ -23,6 +23,7 @@ vi.mock("../../state/lang", () => ({
 import {
   RowActionButtonList,
   buildRowActions,
+  isHelperPayloadName,
   RowActionsTrigger,
   RowMenuList,
   menuPlacement,
@@ -512,5 +513,21 @@ describe("Files Recent dropdown", () => {
     // The translucent page tint is what let the rows below read through it.
     expect(cls).not.toContain("bg-[var(--color-surface)]");
     expect(html).toContain("/data/homebrew");
+  });
+});
+
+describe("isHelperPayloadName: the helper never goes to the loader as a plain payload (#1173)", () => {
+  it("knows the helper by its name, any case, with or without a folder", () => {
+    expect(isHelperPayloadName("ps5upload.elf")).toBe(true);
+    expect(isHelperPayloadName("PS5Upload-13.1.19.ELF")).toBe(true);
+    expect(isHelperPayloadName("/data/ps5upload/ps5upload.bin")).toBe(true);
+    expect(isHelperPayloadName("C:\\x\\ps5upload.elf")).toBe(true);
+  });
+  it("leaves other payloads, the installer daemon and the loader alone", () => {
+    expect(isHelperPayloadName("kstuff.elf")).toBe(false);
+    expect(isHelperPayloadName("ps5upload-installer.elf")).toBe(false);
+    expect(isHelperPayloadName("ps5upload-elfldr.elf")).toBe(false);
+    expect(isHelperPayloadName("ps5upload.pkg")).toBe(false);
+    expect(isHelperPayloadName("my-ps5upload.elf")).toBe(false);
   });
 });

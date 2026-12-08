@@ -190,6 +190,20 @@ export function isConsolePayloadName(name: string): boolean {
   return /\.(elf|bin)$/i.test(name);
 }
 
+/** The app's own helper, told by its name (ps5upload*.elf or .bin; the installer daemon and the
+ *  loader are not it, as the engine's `is_ps5upload_payload` says). It never goes to the loader as
+ *  a plain payload: a raw send over a running helper can power the console off, so Connection's
+ *  guarded helper send is the one way it goes. */
+export function isHelperPayloadName(name: string): boolean {
+  const base = (name.split(/[\\/]/).pop() ?? name).trim().toLowerCase();
+  return (
+    isConsolePayloadName(base) &&
+    base.startsWith("ps5upload") &&
+    !base.includes("installer") &&
+    !base.includes("elfldr")
+  );
+}
+
 /** A row's actions, in the order the desktop row draws them as buttons and
  *  the phone layout lists them behind ⋮. One list, so both run the same
  *  handlers. */

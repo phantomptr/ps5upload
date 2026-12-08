@@ -28,6 +28,7 @@ import {
 } from "../../lib/placeList";
 import { childToReveal, REVEAL_MS } from "../../lib/revealChild";
 import { isTauriEnv } from "../../lib/tauriEnv";
+import { isConsolePayloadName } from "./RowActions";
 import { queueConsoleSend, whenQueueRowEnds } from "../../state/consoleSendQueue";
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
@@ -77,6 +78,9 @@ export interface PsSide {
   upload: (paths: string[], known: FsPickedItem[]) => Promise<void>;
   clearSelection: () => void;
   refresh: () => void;
+  /** Files' Load payload, asking first, for a .elf/.bin on another console shown in the second
+   *  pane (#1173). */
+  runPayload?: (host: string, path: string, name: string) => void;
 }
 
 const join = (dir: string, name: string) => `${dir === "/" ? "" : dir.replace(/\/+$/, "")}/${name}`;
@@ -383,7 +387,7 @@ export function TwoPanes({
               );
             })}
           </div>
-          <OtherPane pane={pane} servers={servers} consoles={consoles} />
+          <OtherPane pane={pane} servers={servers} consoles={consoles} runPayload={ps.runPayload} />
         </>
       )}
     </div>
@@ -533,6 +537,16 @@ function useOtherPane(here: string, servers: Connection[]) {
   };
 }
 
+/** What a double-click on `e` runs in the second pane: a .elf/.bin on a console (#1173), else
+ *  nothing (a file on this computer or a server is not on any console's loader). */
+export function otherPanePayload(
+  place: Place | null,
+  e: { name: string; path: string; is_dir: boolean },
+): { host: string; path: string; name: string } | null {
+  if (place?.kind !== "console" || e.is_dir || !isConsolePayloadName(e.name)) return null;
+  return { host: place.host, path: e.path, name: e.name };
+}
+
 const placeValue = (p: Place | null) =>
   !p ? "" : p.kind === "computer" ? "computer" : p.kind === "server" ? `server:${p.id}` : `console:${p.host}`;
 
@@ -540,10 +554,13 @@ export function OtherPane({
   pane,
   servers,
   consoles,
+  runPayload,
 }: {
   pane: OtherPaneState;
   servers: Connection[];
   consoles: { name: string; host: string }[];
+  /** Double-click on a payload when this side is a console: offer to run it there (#1173). */
+  runPayload?: (host: string, path: string, name: string) => void;
 }) {
   const tr = useTr();
   const { place, dir, entries, selected, revealed, loading, clearReveal } = pane;
@@ -735,6 +752,10 @@ export function OtherPane({
                   onDoubleClick={(ev) => {
                     if ((ev.target as HTMLElement).closest("input,button")) return;
                     if (e.is_dir) pane.open(e.path);
+                    else if (runPayload) {
+                      const run = otherPanePayload(place, e);
+                      if (run) runPayload(run.host, run.path, run.name);
+                    }
                   }}
                   className={
                     "flex items-center gap-2 rounded-[var(--radius-card)] border px-2.5 py-1 text-sm focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] " +
