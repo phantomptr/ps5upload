@@ -87,7 +87,6 @@
 #include "focus_probe.h"
 #include "proc_list.h"
 #include "proc_identity.h"
-#include "drive_id.h"
 #include "smp_meta.h"
 #include "blake3.h"
 #include "index_glob.h"
@@ -2082,165 +2081,11 @@ static int mount_is_disk_image(const char *path) {
     return image_mount_walk(path, image_mount_statfs, NULL);
 }
 
-/* ── Drive ids for fs.volumes (#1161) ────────────────────────────────────────
- *
- * The app lets the user name a drive, and finds the name again by the drive's own id
- * (drive_id.h) wherever the drive is mounted now. Each mounted drive's id is read once, from the
- * device it is mounted from, opened read-only: 4 KiB (boot sector) or 8 KiB (UFS superblock). The
- * read runs on its own thread and fs.volumes waits for it at most DRIVE_ID_WAIT_MS: a drive that
- * is slow to answer (a disk spinning up) costs the list that long once, and a read that never
- * returns leaves that drive without an id (shown by its path) instead of holding the list. The
- * result is kept for as long as the same mount is there, so the list does no reads afterwards. */
-#define DRIVE_ID_SLOTS 16
-#define DRIVE_ID_WAIT_MS 300
-
-enum { DRIVE_ID_EMPTY = 0, DRIVE_ID_PENDING = 1, DRIVE_ID_DONE = 2 };
-
-typedef struct {
-    int state;
-    unsigned gen;      /* the listing that last saw this mount */
-    unsigned token;    /* which read owns the slot */
-    char on[96];
-    char from[96];
-    uint32_t fsid0, fsid1;
-    uint64_t blocks;
-    char id[DRIVE_ID_MAX];
-} drive_id_slot_t;
-
-static drive_id_slot_t g_drive_ids[DRIVE_ID_SLOTS];
-static pthread_mutex_t g_drive_ids_mtx = PTHREAD_MUTEX_INITIALIZER;
-static unsigned g_drive_ids_gen;
-static unsigned g_drive_ids_token;
-
-typedef struct {
-    int slot;
-    unsigned token;
-    int kind;
-    char from[96];
-} drive_id_job_t;
-
-static void *drive_id_reader(void *arg) {
-    drive_id_job_t *job = (drive_id_job_t *)arg;
-    char id[DRIVE_ID_MAX] = "";
-    proc_name_set_self(PS5UPLOAD2_PROC_NAME);
-    {
-        const size_t want = job->kind == DRIVE_ID_READ_UFS ? DRIVE_ID_UFS_BYTES : DRIVE_ID_BOOT_BYTES;
-        const off_t at = job->kind == DRIVE_ID_READ_UFS ? (off_t)DRIVE_ID_UFS_OFFSET : (off_t)DRIVE_ID_BOOT_OFFSET;
-        /* A device read wants a sector-aligned buffer: align by hand inside a larger block. */
-        unsigned char *raw = (unsigned char *)malloc(want + 4096u);
-        if (raw) {
-            unsigned char *buf = (unsigned char *)(((uintptr_t)raw + 4095u) & ~(uintptr_t)4095u);
-            int fd = open(job->from, O_RDONLY);
-            if (fd >= 0) {
-                ssize_t got = pread(fd, buf, want, at);
-                if (got > 0) (void)drive_id_parse(job->kind, buf, (size_t)got, id, sizeof id);
-                close(fd);
-            }
-            free(raw);
-        }
-    }
-    pthread_mutex_lock(&g_drive_ids_mtx);
-    if (g_drive_ids[job->slot].state == DRIVE_ID_PENDING && g_drive_ids[job->slot].token == job->token) {
-        snprintf(g_drive_ids[job->slot].id, sizeof g_drive_ids[job->slot].id, "%s", id);
-        g_drive_ids[job->slot].state = DRIVE_ID_DONE;
-    }
-    pthread_mutex_unlock(&g_drive_ids_mtx);
-    free(job);
-    return NULL;
-}
-
-/* Starts the read of a mount's id unless it is known or under way. Call with the mutex held.
- * Returns the slot, or -1 (no id for this mount: none to read, or no room). */
-static int drive_id_begin(const struct statfs *m, unsigned gen) {
-    const int kind = drive_id_read_kind(m->f_mntonname, m->f_fstypename, m->f_mntfromname);
-    const uint32_t f0 = (uint32_t)m->f_fsid.val[0], f1 = (uint32_t)m->f_fsid.val[1];
-    int free_slot = -1;
-    if (kind == DRIVE_ID_READ_NONE) return -1;
-    if (strlen(m->f_mntonname) >= sizeof g_drive_ids[0].on ||
-        strlen(m->f_mntfromname) >= sizeof g_drive_ids[0].from)
-        return -1;
-    for (int i = 0; i < DRIVE_ID_SLOTS; i++) {
-        drive_id_slot_t *s = &g_drive_ids[i];
-        if (s->state != DRIVE_ID_EMPTY && strcmp(s->on, m->f_mntonname) == 0 &&
-            strcmp(s->from, m->f_mntfromname) == 0 && s->fsid0 == f0 && s->fsid1 == f1 &&
-            s->blocks == (uint64_t)m->f_blocks) {
-            s->gen = gen;
-            return i;
-        }
-    }
-    /* A new mount: an empty slot, else one no recent listing saw (its drive is gone). A slot
-     * still waiting on a read is never taken. */
-    for (int i = 0; i < DRIVE_ID_SLOTS && free_slot < 0; i++)
-        if (g_drive_ids[i].state == DRIVE_ID_EMPTY) free_slot = i;
-    for (int i = 0; i < DRIVE_ID_SLOTS && free_slot < 0; i++)
-        if (g_drive_ids[i].state == DRIVE_ID_DONE && g_drive_ids[i].gen != gen) free_slot = i;
-    if (free_slot < 0) return -1;
-    {
-        drive_id_slot_t *s = &g_drive_ids[free_slot];
-        drive_id_job_t *job = (drive_id_job_t *)calloc(1, sizeof *job);
-        pthread_t t;
-        if (!job) return -1;
-        memset(s, 0, sizeof *s);
-        snprintf(s->on, sizeof s->on, "%s", m->f_mntonname);
-        snprintf(s->from, sizeof s->from, "%s", m->f_mntfromname);
-        s->fsid0 = f0;
-        s->fsid1 = f1;
-        s->blocks = (uint64_t)m->f_blocks;
-        s->gen = gen;
-        s->token = ++g_drive_ids_token;
-        s->state = DRIVE_ID_PENDING;
-        job->slot = free_slot;
-        job->token = s->token;
-        job->kind = kind;
-        snprintf(job->from, sizeof job->from, "%s", m->f_mntfromname);
-        if (create_worker_thread(&t, drive_id_reader, job) != 0) {
-            free(job);
-            s->state = DRIVE_ID_DONE; /* no id for this mount */
-            return free_slot;
-        }
-        pthread_detach(t);
-    }
-    return free_slot;
-}
-
-/* Fills ids[i] (DRIVE_ID_MAX each, nmnts of them) with the id of mnts[i]: "internal" for /data,
- * the drive's id for a drive slot whose read finished, "" otherwise. */
-static void drive_ids_for(const struct statfs *mnts, int nmnts, char (*ids)[DRIVE_ID_MAX]) {
-    int *slots;
-    unsigned gen;
-    if (nmnts <= 0) return;
-    for (int i = 0; i < nmnts; i++)
-        snprintf(ids[i], DRIVE_ID_MAX, "%s", strcmp(mnts[i].f_mntonname, "/data") == 0 ? "internal" : "");
-    slots = (int *)malloc((size_t)nmnts * sizeof *slots);
-    if (!slots) return;
-    pthread_mutex_lock(&g_drive_ids_mtx);
-    gen = ++g_drive_ids_gen;
-    for (int i = 0; i < nmnts; i++) slots[i] = drive_id_begin(&mnts[i], gen);
-    pthread_mutex_unlock(&g_drive_ids_mtx);
-    for (int waited = 0;; waited += 10) {
-        int pending = 0;
-        pthread_mutex_lock(&g_drive_ids_mtx);
-        for (int i = 0; i < nmnts; i++)
-            if (slots[i] >= 0 && g_drive_ids[slots[i]].state == DRIVE_ID_PENDING) pending = 1;
-        if (!pending || waited >= DRIVE_ID_WAIT_MS) {
-            for (int i = 0; i < nmnts; i++)
-                if (slots[i] >= 0 && g_drive_ids[slots[i]].state == DRIVE_ID_DONE)
-                    snprintf(ids[i], DRIVE_ID_MAX, "%s", g_drive_ids[slots[i]].id);
-            pthread_mutex_unlock(&g_drive_ids_mtx);
-            free(slots);
-            return;
-        }
-        pthread_mutex_unlock(&g_drive_ids_mtx);
-        usleep(10 * 1000);
-    }
-}
-
 static int handle_fs_list_volumes(runtime_state_t *state) {
     const size_t RESP_CAP = 64u * 1024u; /* heap; ~330 B per mount, was 16 KiB */
     char *resp = NULL;
     size_t off = 0;
     struct statfs *mnts = NULL;
-    char (*ids)[DRIVE_ID_MAX] = NULL;
     int nmnts;
     int first_volume = 1;
     int i;
@@ -2268,20 +2113,13 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
     }
 
     resp = (char *)malloc(RESP_CAP);
-    ids = (char (*)[DRIVE_ID_MAX])calloc(nmnts > 0 ? (size_t)nmnts : 1u, DRIVE_ID_MAX);
-    if (!resp || !ids) {
-        free(resp);
-        free(ids);
+    if (!resp) {
         free(mnts);
         return mgmt_reply(MGMT_FRAME_ERROR, "fs_list_volumes_oom", 19);
     }
-    /* Each drive's own id (drive_id.h), so the app can find a name the user gave it wherever it
-     * is mounted now. Read once per mount; "" when it can't be told (the app then shows the path
-     * alone). */
-    drive_ids_for(mnts, nmnts, ids);
 
     n = snprintf(resp + off, RESP_CAP - off, "{\"volumes\":[");
-    if (n < 0 || (size_t)n >= RESP_CAP - off) { free(resp); free(ids); free(mnts); return -1; }
+    if (n < 0 || (size_t)n >= RESP_CAP - off) { free(resp); free(mnts); return -1; }
     off += (size_t)n;
 
     for (i = 0; i < nmnts; i++) {
@@ -2391,7 +2229,7 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
                      "\"safety_reserve_bytes\":%llu,"
                      "\"allocatable_bytes\":%llu,"
                      "\"writable\":%s,\"is_placeholder\":false,"
-                     "\"source_image\":\"%s\",\"drive_id\":\"%s\"}",
+                     "\"source_image\":\"%s\"}",
                      first_volume ? "" : ",",
                      path_esc,
                      from_esc,
@@ -2401,8 +2239,7 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
                      (unsigned long long)safety_reserve,
                      (unsigned long long)allocatable,
                      writable ? "true" : "false",
-                     source_esc,
-                     is_ours ? "" : ids[i]);
+                     source_esc);
         if (n < 0 || (size_t)n >= RESP_CAP - off) {
             /* Never answer with a clipped list (SPEC.md §7.3): the old `break`
              * sent the volumes that fit as a success and silently dropped the
@@ -2410,7 +2247,6 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
             fprintf(stderr, "[payload2] fs_list_volumes: response buffer full at %d/%d mounts\n",
                     i, nmnts);
             free(resp);
-            free(ids);
             free(mnts);
             return mgmt_reply(MGMT_FRAME_ERROR, "fs_list_volumes_reply_truncated", 31);
         }
@@ -2428,8 +2264,6 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
      * trailer/return paths below need to. */
     free(mnts);
     mnts = NULL;
-    free(ids);
-    ids = NULL;
 
     /* Reserve room for the "]}" trailer — if a previous iteration
      * landed on the boundary, leave space for the close-array tokens. */
