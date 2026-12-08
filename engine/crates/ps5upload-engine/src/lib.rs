@@ -61,7 +61,6 @@ mod convert_source;
 mod diag_api;
 mod disk_usage;
 mod download_relay;
-mod drive_names;
 mod elfldr_guard;
 mod emulator_saves;
 mod engine_log;
@@ -7584,8 +7583,6 @@ async fn ps5_volumes(
             for vol in &mut v.volumes {
                 vol.likely_fits_bytes = vol.likely_fits_bytes();
             }
-            // The names the user gave the drives, found by each drive's own id (#1161).
-            drive_names::apply(&console, &mut v.volumes);
             (StatusCode::OK, Json(v)).into_response()
         }
         Err(e) => api_types::payload_error(StatusCode::BAD_GATEWAY, &e),
@@ -14263,7 +14260,6 @@ fn build_app_and_mcp(
         )
         .route("/api/ps5/cleanup", post(ps5_cleanup))
         .route("/api/ps5/volumes", get(ps5_volumes))
-        .route("/api/ps5/drive-name", axum::routing::put(drive_names::put))
         .route("/api/ps5/pkg/scan-external", get(ps5_pkg_scan_external))
         .route("/api/ps5/pkg/metadata", get(ps5_pkg_metadata))
         .route("/api/ps5/list-dir", get(ps5_list_dir))
