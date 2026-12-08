@@ -4210,6 +4210,26 @@
         ],
         "type": "object"
       },
+      "DriveNameBody": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "drive_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "drive_id"
+        ],
+        "type": "object"
+      },
       "DriveSensor": {
         "description": "One physical disk discovered on `/dev/daN`. Temp and usage fields are\noptional because not all drives support LOG SENSE and not all are\nmounted. `access_denied` is surfaced when the device node exists but\nthe payload can't open it (rare, only seen on very locked-down FW).",
         "properties": {
@@ -19751,6 +19771,17 @@
             "description": "Bytes considered safe for a new allocation after the reserve above.\nThis is advisory telemetry; callers should use `allocatable_bytes()` so\nresponses from older payloads remain safe too.",
             "minimum": 0,
             "type": "integer"
+          },
+          "drive_id": {
+            "description": "The drive's own id, read by the payload from the file system (exFAT/FAT volume serial or\nthe UFS superblock id, with the size): the same drive keeps it wherever it is mounted, so\n`/mnt/usb0` and `/mnt/usb1` swapping does not swap their names (#1161). \"internal\" for\ninternal storage. Empty when the drive can't be told apart, and from older payloads.",
+            "type": "string"
+          },
+          "drive_name": {
+            "description": "The name the user gave this drive. Filled in by the engine for the app (only when\n`drive_id` names one drive among those mounted); a payload never sends it.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "free_bytes": {
             "minimum": 0,
@@ -43378,6 +43409,81 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "described"
+        }
+      }
+    },
+    "/api/ps5/drive-name": {
+      "put": {
+        "description": "PUT /api/ps5/drive-name — `{addr, drive_id, name}`: names the drive with that id (`drive_id`\nfrom `/api/ps5/volumes`); an empty name forgets it. Answers `{drive_id, name}`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveNameBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "drive_id": {},
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{addr, drive_id, name}`: names the drive with that id (`drive_id` from `/api/ps5/volumes`); an empty name forgets it",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
         }
       }
     },
