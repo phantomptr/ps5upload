@@ -31,10 +31,9 @@ describe("the palette's screens", () => {
   it("keeps the usual order with nothing pinned, and skips pins this build can't show", () => {
     const plain = paletteScreens([], where).map((i) => i.to);
     expect(plain.slice(0, 5)).toEqual(["/home", "/play", "/rooms", "/bug-report", "/thanks"]);
-    // Shell has no browser path: pinned or not, the browser build leaves it out.
+    // The browser build has the Shell too now (the engine runs its commands).
     const browser = paletteScreens(["/shell", "/files"], { ...where, inBrowser: true }).map((i) => i.to);
-    expect(browser).not.toContain("/shell");
-    expect(browser[5]).toBe("/files");
+    expect(browser.slice(5, 7)).toEqual(["/shell", "/files"]);
   });
 });
 

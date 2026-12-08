@@ -236,9 +236,25 @@ describe("plain next steps for the errors a send meets (12.6.15)", () => {
     ["connect 192.168.1.5:9021: Operation not permitted (os error 1)", "Permissions"],
     ['cannot resolve "ps5.lan": failed to lookup address information', "IP address"],
   ])("%s", (raw, says) => {
-    const msg = loaderHint(raw, "192.168.1.5");
-    expect(msg).toContain(says);
-    expect(msg).toContain(raw);
+    vi.stubGlobal("window", { isTauri: true });
+    try {
+      const msg = loaderHint(raw, "192.168.1.5");
+      expect(msg).toContain(says);
+      expect(msg).toContain(raw);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("gives no phone or Mac permission steps in a browser (the engine made the connection)", () => {
+    for (const raw of [
+      "connect 192.168.1.5:9021: No route to host (os error 65)",
+      "connect 192.168.1.5:9021: Operation not permitted (os error 1)",
+    ]) {
+      const msg = loaderHint(raw, "192.168.1.5");
+      expect(msg).not.toContain("Local Network");
+      expect(msg).not.toContain("Permissions");
+    }
   });
 
   it("an IPv6 console address is told to use IPv4", () => {

@@ -225,10 +225,7 @@ function useCommands(close: () => void, open: boolean): Command[] {
     return [
       ...screens.map((i) => nav(i.to, i.key, i.fallback, NAV_KEYWORDS[i.to])),
       // Tabs worth jumping to directly.
-      // Send is desktop-only (the browser's Payloads screen has no Send tab).
-      ...(isTauriEnv()
-        ? [nav("/payloads?tab=send", "payloads_tab_send", "Send payload", ["send payload"])]
-        : []),
+      nav("/payloads?tab=send", "payloads_tab_send", "Send payload", ["send payload"]),
       // Logs and Audit log are tabs of Activity & logs; About and What's new tabs of Help.
       nav("/tasks?tab=logs", "logs", "Logs", ["errors", "app log"]),
       nav("/tasks?tab=logs&log=kernel", "logs_tab_kernel", "Kernel log", ["dmesg", "klog"]),
