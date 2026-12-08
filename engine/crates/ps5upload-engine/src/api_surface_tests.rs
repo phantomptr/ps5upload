@@ -1123,6 +1123,93 @@ async fn a_ps4_game_becomes_a_ps4_package() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A PS4 folder whose param.sfo says update (CATEGORY gp) but that is the whole game, dumped with
+/// its update installed: with `ps4_whole_game` it becomes a PS4 package of the game at its
+/// APP_VER, CATEGORY gd. Without it, it is refused as an update; an update package is refused
+/// even with it (it holds only the files that changed).
+#[tokio::test]
+async fn a_ps4_game_dumped_with_its_update_becomes_a_game_package() {
+    use ps5upload_fpkg::ps4_pkg::{peek_path, sfo_text, Ps4Kind};
+    let app = app();
+    let root = crate::test_tmp::temp_path(format!("ps5upload-ps4-whole-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(
+            &include_bytes!("../../ps5upload-fpkg/tests/fixtures/ps4/update.pkg.gz")[..],
+        ),
+        &mut bytes,
+    )
+    .unwrap();
+    let update_pkg = root.join("update.pkg");
+    std::fs::write(&update_pkg, bytes).unwrap();
+    // The update's files as a folder, as a dump of the game with its update installed holds
+    // them (its sce_sys, param.sfo CATEGORY gp, over the game's).
+    let dump = root.join("CUSA99990");
+    let mut tree = ps5upload_fpkg::source::open(&update_pkg).unwrap();
+    for f in tree.files().to_vec() {
+        let at = dump.join(&f.path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, tree.read(&f.path).unwrap()).unwrap();
+    }
+    drop(tree);
+    let sfo = std::fs::read(dump.join("sce_sys/param.sfo")).unwrap();
+    let params = ps5upload_pkg::sfo_params(&sfo).unwrap();
+    assert_eq!(sfo_text(&params, "CATEGORY").as_deref(), Some("gp"));
+    let version = sfo_text(&params, "APP_VER").unwrap();
+    let out = root.join("out");
+    let build = |body: Value| {
+        let app = app.clone();
+        async move {
+            let r = post_json(&app, "/api/fpkg/build", &body.to_string()).await;
+            let status = r.status();
+            (status, json_of(r).await)
+        }
+    };
+
+    let (status, v) = build(json!({ "source": dump, "output_dir": out })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("PS4 update"), "{v}");
+    let (status, v) =
+        build(json!({ "source": update_pkg, "output_dir": out, "ps4_whole_game": true })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("isn't the whole game"),
+        "{v}"
+    );
+
+    let (status, v) = build(json!({
+        "source": dump, "output_dir": out, "name": "whole", "ps4_whole_game": true
+    }))
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{v}");
+    let id = v["job_id"].as_str().unwrap().to_string();
+    let mut done = Value::Null;
+    for _ in 0..1000 {
+        done = json_of(get(&app, &format!("/api/jobs/{id}")).await).await;
+        if done["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(done["status"], "done", "{done}");
+    let made = out.join("whole.pkg");
+    let info = peek_path(&made).unwrap().expect("a PS4 package");
+    assert_eq!(info.kind, Ps4Kind::Game);
+    assert_eq!(sfo_text(&info.params, "CATEGORY").as_deref(), Some("gd"));
+    assert_eq!(sfo_text(&info.params, "APP_VER"), Some(version));
+    let mut p = ps5upload_fpkg::source::open(&made).unwrap();
+    assert_eq!(
+        p.read("eboot.bin").unwrap(),
+        std::fs::read(dump.join("eboot.bin")).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A package too big for the firmware it is for fails at once, saying why, before anything is
 /// written: 300 GiB (sparse: no disk used) is past what 9.60 opens. The connected console's
 /// 13.60, which opens it, doesn't override the firmware asked for.
@@ -1341,6 +1428,108 @@ async fn a_plain_game_packages_without_its_ampr_emulator() {
         .unwrap_or_default()
         .to_string();
     assert!(text.contains("backport"), "{text}");
+}
+
+/// A package with `remove_backport` leaves the backport libraries in fakelib out and keeps the
+/// rest (the emulator beside them, the game's files). The inspection says which firmware the
+/// game needs on its own. A backport that lowered eboot.bin's SDK is refused before any job.
+#[tokio::test]
+async fn a_package_leaves_the_backport_out() {
+    use crate::remove_backport::tests::eboot;
+    use crate::unpack_packs::tests::{game, Scratch};
+    let app = app();
+    let scratch = Scratch::new("route-pkg-backport");
+    let src = game(&scratch.0, false);
+    std::fs::write(src.join("eboot.bin"), eboot(0x1020_0041)).unwrap();
+    std::fs::write(
+        src.join("sce_sys/param.json"),
+        br#"{"contentId":"UP0000-PPSA99996_00-UNPACKTEST000000","contentVersion":"01.000.000","titleId":"PPSA99996","applicationCategoryType":0,"sdkVersion":"0x1020004100000000","requiredSystemSoftwareVersion":"0x0400000000000000"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(src.join("fakelib")).unwrap();
+    std::fs::write(
+        src.join("fakelib/libSceSaveData.native.sprx"),
+        b"\x7fELF a newer system library",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("fakelib/libScePlayGo.sprx"),
+        b"PlayGo PRX stub reads /app0/playgo_stub.dat",
+    )
+    .unwrap();
+    let out = scratch.0.join("out");
+
+    let r = post_json(
+        &app,
+        "/api/fpkg/inspect",
+        &json!({ "source": src, "output_dir": out }).to_string(),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let seen = json_of(r).await;
+    assert_eq!(
+        seen["backport"]["libraries"],
+        json!(["fakelib/libSceSaveData.native.sprx"]),
+        "{seen}"
+    );
+    assert_eq!(seen["backport"]["needs_firmware"], "10.20", "{seen}");
+    assert!(seen["backport"]["blocked"].is_null(), "{seen}");
+
+    let r = post_json(
+        &app,
+        "/api/fpkg/build",
+        &json!({
+            "source": src, "output_dir": out, "compression": "fast", "remove_backport": true,
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::ACCEPTED);
+    let id = json_of(r).await["job_id"].as_str().unwrap().to_string();
+    let mut done = Value::Null;
+    for _ in 0..3000 {
+        done = json_of(get(&app, &format!("/api/jobs/{id}")).await).await;
+        if done["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(done["status"], "done", "{done}");
+    let mut pkg =
+        ps5upload_fpkg::source::open(std::path::Path::new(done["dest"].as_str().unwrap())).unwrap();
+    let names: Vec<String> = pkg.files().iter().map(|f| f.path.clone()).collect();
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.ends_with("libSceSaveData.native.sprx")),
+        "{names:?}"
+    );
+    assert_eq!(
+        pkg.read("fakelib/libScePlayGo.sprx").unwrap(),
+        b"PlayGo PRX stub reads /app0/playgo_stub.dat"
+    );
+    assert_eq!(
+        pkg.read("data/sub/table.bin").unwrap(),
+        std::fs::read(src.join("data/sub/table.bin")).unwrap()
+    );
+    assert!(names.iter().any(|n| n == "eboot.bin"), "{names:?}");
+
+    // A backport that lowered eboot.bin's SDK can't be undone: refused, nothing written.
+    std::fs::write(src.join("eboot.bin"), eboot(0x0400_0031)).unwrap();
+    let r = post_json(
+        &app,
+        "/api/fpkg/build",
+        &json!({ "source": src, "output_dir": out, "name": "again", "remove_backport": true })
+            .to_string(),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    let text = json_of(r).await["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(text.contains("the backport can't be removed"), "{text}");
+    assert!(!out.join("again.pkg").exists());
 }
 
 /// A packed folder build: a game folder is a source only with `ampr_zstd`, and the request is

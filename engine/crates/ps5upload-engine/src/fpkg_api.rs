@@ -246,6 +246,53 @@ pub(crate) struct BuildReq {
     /// `plain_ampr_emu` says why not.
     #[serde(default)]
     leave_out_ampr_emu: bool,
+    /// Leave the backport libraries in the game's `fakelib`/`fakelib2` out of the package, the
+    /// emulators there kept (the inspection's `backport` lists both), as an image or folder
+    /// build's `remove_backport` does. For a console whose own firmware runs the game: some
+    /// backport libraries stop saving from working there (CE-107098-5). Refused (400), with the
+    /// reason, when the backport lowered `eboot.bin`'s SDK, or the game stays in asset packs
+    /// (without `unpack_packs`) whose own list names them. A game with no backport library is
+    /// packaged as it is. Not for a PS4 game.
+    #[serde(default)]
+    remove_backport: bool,
+    /// A PS4 folder or image whose `param.sfo` says it is an update (CATEGORY `gp`) is the whole
+    /// game, dumped with its update installed (the update's `sce_sys` copied over the game's):
+    /// packaged as the game at its `APP_VER`, its `param.sfo` with CATEGORY `gd`. No update is
+    /// merged in. Refused for a PS4 update package (that holds only the files that changed) and
+    /// for a source whose CATEGORY isn't `gp`.
+    #[serde(default)]
+    ps4_whole_game: bool,
+}
+
+/// Why a package of `source` can't leave its backport out (`remove_backport`), in a sentence;
+/// `None` when it can, or when it has no backport (then nothing is left out).
+fn package_backport_refusal(source: &Path, unpack: bool) -> Option<String> {
+    let mut tree = match ps5upload_fpkg::source::open(source) {
+        Ok(t) => t,
+        Err(e) => return Some(e.to_string()),
+    };
+    let found = crate::remove_backport::report(tree.as_mut())?;
+    if let Some(why) = found.blocked {
+        return Some(format!("the backport can't be removed: {why}"));
+    }
+    (found.packed.is_some() && !unpack).then(|| {
+        "the backport can't be removed: the game is in asset packs, whose own list names the \
+         backport libraries. Turn on Unpack the asset packs to leave them out"
+            .to_string()
+    })
+}
+
+/// `reader` (the source as it is when `None`), then the backport libraries left out of what it
+/// gives: after any packs were decoded, as an image build does.
+fn without_backport(reader: Option<build::SourceReader>) -> build::SourceReader {
+    build::SourceReader(Arc::new(move |tree| {
+        let mut tree = match &reader {
+            Some(r) => (r.0)(tree)?,
+            None => tree,
+        };
+        let libs = crate::remove_backport::removable(&mut *tree)?;
+        Ok(crate::remove_backport::without(tree, &libs))
+    }))
 }
 
 /// The firmware a package build checks its size against: the one the user asked the package
@@ -929,6 +976,7 @@ pub(crate) async fn fpkg_build_handler(
         .map(resolve_engine_path);
     // A plain game's package without its AMPR emulator (no packs to unpack).
     let plain_leave_out = req.leave_out_ampr_emu && !req.unpack_packs;
+    let (remove_backport, unpack) = (req.remove_backport, req.unpack_packs);
     let (inspection, plain_refusal) = {
         let out = out.clone();
         let source_path = source_path.clone();
@@ -946,6 +994,13 @@ pub(crate) async fn fpkg_build_handler(
             let refusal = (plain_leave_out && inspection.packs.is_none())
                 .then(|| plain_leave_out_refusal(&source_path))
                 .flatten();
+            // A PS4 game has no backport, and a merged one is another source.
+            let ps4 = inspection.ps4_game || inspection.ps4_kind.is_some() || update.is_some();
+            let refusal = refusal.or_else(|| {
+                (remove_backport && !ps4)
+                    .then(|| package_backport_refusal(&source_path, unpack))
+                    .flatten()
+            });
             Ok((inspection, refusal))
         })
         .await
@@ -986,6 +1041,11 @@ pub(crate) async fn fpkg_build_handler(
         )))
     } else {
         None
+    };
+    let reader = if req.remove_backport {
+        Some(without_backport(reader))
+    } else {
+        reader
     };
 
     // A PS4 game (or one with its update merged in) becomes a PS4 package; without param.json
@@ -1265,7 +1325,16 @@ async fn ps4_package_build(
     use ps5upload_fpkg::source::SourceTree;
 
     let refuse = |why: String| json_err(StatusCode::BAD_REQUEST, why).into_response();
-    if update.is_none() {
+    // The whole game dumped with its update installed: a game, once its param.sfo says so.
+    let whole_game = req.ps4_whole_game && update.is_none();
+    if whole_game && inspection.ps4_kind != Some(Ps4Kind::Patch) {
+        return refuse(format!(
+            "{}: \"the whole game, dumped with its update installed\" is only for a PS4 source \
+             whose param.sfo says it is an update",
+            source_path.display()
+        ));
+    }
+    if update.is_none() && !whole_game {
         match inspection.ps4_kind {
             Some(Ps4Kind::Patch) => {
                 return refuse(format!(
@@ -1291,6 +1360,27 @@ async fn ps4_package_build(
                 Some(u) => Box::new(
                     ps5upload_fpkg::ps4_merge::open(&source_path, u).map_err(|e| e.to_string())?,
                 ),
+                None if whole_game => {
+                    // A PS4 update package holds only the files the update changed.
+                    if ps5upload_fpkg::ps4_pkg::peek_path(&source_path)
+                        .ok()
+                        .flatten()
+                        .is_some()
+                    {
+                        return Err(format!(
+                            "{} is a PS4 update package, which holds only the files the update \
+                             changed: it isn't the whole game. Choose its game as the source and \
+                             this as the update to merge in",
+                            source_path.display()
+                        ));
+                    }
+                    let tree =
+                        ps5upload_fpkg::source::open(&source_path).map_err(|e| e.to_string())?;
+                    let game = ps5upload_fpkg::ps4_merge::Ps4WholeGame::new(tree)
+                        .map_err(|e| e.to_string())?;
+                    crate::log_at!(Info, "convert", "PS4 package: {}", game.describe());
+                    Box::new(game)
+                }
                 None => ps5upload_fpkg::source::open(&source_path).map_err(|e| e.to_string())?,
             };
             match ps4w::refusal(tree.as_mut()) {

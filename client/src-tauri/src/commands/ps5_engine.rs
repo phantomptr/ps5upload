@@ -2669,6 +2669,10 @@ pub async fn fpkg_build(
     ampr_emu_build: Option<String>,
     // With unpack_packs: the AMPR emulator is left out of the package.
     leave_out_ampr_emu: Option<bool>,
+    // The backport libraries in the game's fakelib are left out of the package.
+    remove_backport: Option<bool>,
+    // A PS4 folder or image that says update is the whole game: a game package at its version.
+    ps4_whole_game: Option<bool>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/fpkg/build");
@@ -2690,6 +2694,8 @@ pub async fn fpkg_build(
             "add_ampr_emu": add_ampr_emu.unwrap_or(true),
             "ampr_emu_build": ampr_emu_build,
             "leave_out_ampr_emu": leave_out_ampr_emu.unwrap_or(false),
+            "remove_backport": remove_backport.unwrap_or(false),
+            "ps4_whole_game": ps4_whole_game.unwrap_or(false),
         }),
     )
     .await

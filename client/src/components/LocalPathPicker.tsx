@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 
 import { Button } from ".";
-import { localFs, storageAccessUsesPrompt } from "../api/localFs";
+import { localFs, storageAccessUsesPrompt, type LocalSort } from "../api/localFs";
 import { RemoteApiError } from "../api/remote";
 import { parentOf, fmtSize } from "../lib/pathBrowser";
 import { displayPath, remotePath } from "../lib/remotePath";
@@ -88,6 +88,9 @@ export interface PickerViewProps {
   onAddSelected?: () => void;
   /** The folder just come back out of (its name): focused and lit for a moment. */
   revealed?: string | null;
+  /** This device's folders only (#1159): by name or newest first; absent hides the switch. */
+  sort?: LocalSort;
+  onSort?: (sort: LocalSort) => void;
 }
 
 function passes(name: string, filters?: { extensions: string[] }[]): boolean {
@@ -201,6 +204,18 @@ export function PickerView(p: PickerViewProps) {
                 <ChevronUp size={18} />
               </button>
               <span className="flex-1 truncate text-xs text-[var(--color-muted)]">{p.cwdLabel}</span>
+              {p.sort && p.onSort && (
+                <button
+                  type="button"
+                  aria-pressed={p.sort === "newest"}
+                  className="shrink-0 rounded-full border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] px-2 py-0.5 text-xs"
+                  onClick={() => p.onSort?.(p.sort === "newest" ? "name" : "newest")}
+                >
+                  {p.sort === "newest"
+                    ? tr("picker_sort_newest", undefined, "Newest first")
+                    : tr("picker_sort_name", undefined, "A to Z")}
+                </button>
+              )}
               {!p.remote && p.roots.length > 1 && (
                 <select
                   className="max-w-[40%] truncate rounded-full border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] px-1 py-0.5 text-xs"
@@ -381,6 +396,25 @@ export function PickerView(p: PickerViewProps) {
 
 const LAST_DIR_KEY = "ps5upload.remoteLastDir.";
 
+const SORT_KEY = "ps5upload.picker.sort";
+
+/** The order last chosen for this device's folders, kept across pickers. */
+function readSort(): LocalSort {
+  try {
+    return window.localStorage.getItem(SORT_KEY) === "newest" ? "newest" : "name";
+  } catch {
+    return "name";
+  }
+}
+
+function writeSort(sort: LocalSort) {
+  try {
+    window.localStorage.setItem(SORT_KEY, sort);
+  } catch {
+    /* private mode: the choice lasts this picker only */
+  }
+}
+
 function readLastDir(id: string): string | null {
   try {
     return window.localStorage.getItem(LAST_DIR_KEY + id);
@@ -439,6 +473,8 @@ export function LocalPathPicker() {
   /** The folder shown (set once its listing is in), and the folder come back out of. */
   const cwdRef = useRef<string | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
+  const [sort, setSort] = useState<LocalSort>(readSort);
+  const sortRef = useRef(sort);
   useEffect(() => {
     if (!revealed) return;
     const timer = setTimeout(() => setRevealed(null), REVEAL_MS);
@@ -457,7 +493,7 @@ export function LocalPathPicker() {
           : connectionId
             ? { kind: "server", id: connectionId }
             : { kind: "computer" };
-        const page = await listPlace(place, path, more);
+        const page = await listPlace(place, path, more, sortRef.current);
         setEntries((prev) => (more ? [...prev, ...page.entries] : page.entries));
         setCursor(page.more);
         if (connectionId) writeLastDir(connectionId, path);
@@ -565,6 +601,13 @@ export function LocalPathPicker() {
       mode={pending.mode}
       entries={entries}
       cwdLabel={cwdLabel}
+      sort={consoleHost || connectionId ? undefined : sort}
+      onSort={(next) => {
+        setSort(next);
+        sortRef.current = next;
+        writeSort(next);
+        if (cwdRef.current) void loadDir(cwdRef.current);
+      }}
       canGoUp={!!parent}
       loading={loading}
       error={error}

@@ -984,6 +984,8 @@ export async function browserInvoke<T>(
         add_ampr_emu: args["addAmprEmu"] ?? true,
         ampr_emu_build: args["amprEmuBuild"],
         leave_out_ampr_emu: args["leaveOutAmprEmu"] ?? false,
+        remove_backport: args["removeBackport"] ?? false,
+        ps4_whole_game: args["ps4WholeGame"] ?? false,
       }, true);
     }
     case "ps5_elfldr_health": {
@@ -1501,6 +1503,11 @@ export async function browserInvoke<T>(
       const all = await getJson<unknown[]>(
         `/api/local/list-dir?path=${uenc(args["path"] as string)}`,
       );
+      if (args["sort"] === "newest") {
+        // Folders first, then newest first, as the command does it; a route without times keeps its order.
+        type E = { is_dir?: boolean; mtime?: number };
+        all.sort((a, b) => Number(!!(b as E).is_dir) - Number(!!(a as E).is_dir) || ((b as E).mtime ?? 0) - ((a as E).mtime ?? 0));
+      }
       if (args["limit"] == null) return all as T;
       const offset = Number(args["offset"] ?? 0);
       return all.slice(offset, offset + Number(args["limit"])) as T;

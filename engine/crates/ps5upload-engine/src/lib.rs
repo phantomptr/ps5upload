@@ -5811,11 +5811,18 @@ async fn ps5_saves_list(
 ) -> impl IntoResponse {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
     let uid = q.user_id.unwrap_or(0);
-    let r: Result<SaveList, anyhow::Error> =
-        tokio::task::spawn_blocking(move || list_saves(&addr, uid))
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|r| r);
+    let r: Result<SaveList, anyhow::Error> = tokio::task::spawn_blocking(move || {
+        // A PS4 save shows the time of its newest file, as the automatic backup judges it:
+        // the console lists the folder's time, which a game's save written into the image
+        // does not change (Discord, Portal Knights: "changed Nov 25" after a save today).
+        list_saves(&addr, uid).map(|mut l| {
+            save_backup::ps4_save_times(&mut l.saves, &|p| save_backup::folder_entries(&addr, p));
+            l
+        })
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r);
     match r {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),

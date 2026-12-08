@@ -172,6 +172,8 @@ async function build(item: ConvertItem) {
           pkg?.leaveOutAmprEmu
           ? { leaveOutAmprEmu: true }
           : {}),
+      ...(item.removeBackport ? { removeBackport: true } : {}),
+      ...(item.ps4WholeGame ? { ps4WholeGame: true } : {}),
     },
     {
       install: swap,

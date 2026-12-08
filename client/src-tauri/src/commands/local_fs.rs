@@ -23,6 +23,8 @@ pub struct LocalEntry {
     path: String,
     is_dir: bool,
     size: u64,
+    /// Last modified, seconds since 1970 (0 when unknown).
+    mtime: i64,
 }
 
 /// List a real local directory: directories first, then files, each
@@ -36,8 +38,10 @@ pub async fn local_list_dir(
     path: String,
     offset: Option<usize>,
     limit: Option<usize>,
+    sort: Option<String>,
 ) -> Result<Vec<LocalEntry>, String> {
-    tokio::task::spawn_blocking(move || read_sorted(&path, offset, limit))
+    let newest = sort.as_deref() == Some("newest");
+    tokio::task::spawn_blocking(move || read_sorted(&path, offset, limit, newest))
         .await
         .map_err(|e| format!("local_list_dir: {e}"))?
 }
@@ -50,6 +54,7 @@ pub async fn local_list_dir(
 /// first page are kept, for at most [`LISTING_CACHE_MAX`] folders.
 struct ListingCache {
     path: String,
+    newest: bool,
     mtime: Option<SystemTime>,
     at: Instant,
     entries: Arc<Vec<LocalEntry>>,
@@ -64,25 +69,33 @@ fn dir_mtime(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-fn cached_listing(path: &str) -> Option<Arc<Vec<LocalEntry>>> {
+fn cached_listing(path: &str, newest: bool) -> Option<Arc<Vec<LocalEntry>>> {
     let cache = LISTINGS.lock().ok()?;
-    let hit = cache.iter().find(|c| c.path == path)?;
+    let hit = cache
+        .iter()
+        .find(|c| c.path == path && c.newest == newest)?;
     let fresh =
         hit.at.elapsed() < LISTING_TTL && hit.mtime.is_some() && hit.mtime == dir_mtime(path);
     fresh.then(|| hit.entries.clone())
 }
 
-fn keep_listing(path: &str, mtime: Option<SystemTime>, entries: Option<Arc<Vec<LocalEntry>>>) {
+fn keep_listing(
+    path: &str,
+    newest: bool,
+    mtime: Option<SystemTime>,
+    entries: Option<Arc<Vec<LocalEntry>>>,
+) {
     let Ok(mut cache) = LISTINGS.lock() else {
         return;
     };
-    cache.retain(|c| c.path != path);
+    cache.retain(|c| c.path != path || c.newest != newest);
     let Some(entries) = entries else { return };
     if cache.len() >= LISTING_CACHE_MAX {
         cache.remove(0);
     }
     cache.push(ListingCache {
         path: path.to_string(),
+        newest,
         mtime,
         at: Instant::now(),
         entries,
@@ -93,10 +106,11 @@ fn read_sorted(
     path: &str,
     offset: Option<usize>,
     limit: Option<usize>,
+    newest: bool,
 ) -> Result<Vec<LocalEntry>, String> {
     let start = offset.unwrap_or(0);
     let cached = match limit {
-        Some(_) if start > 0 => cached_listing(path),
+        Some(_) if start > 0 => cached_listing(path, newest),
         _ => None,
     };
     let all = match cached {
@@ -104,10 +118,10 @@ fn read_sorted(
         None => {
             // Taken before the read: a change during it leaves the kept copy stale, never current.
             let mtime = dir_mtime(path);
-            let all = Arc::new(read_all_sorted(path)?);
+            let all = Arc::new(read_all_sorted(path, newest)?);
             // Kept only when there are pages after this one.
             let more = limit.is_some_and(|n| all.len() > start.saturating_add(n));
-            keep_listing(path, mtime, more.then(|| all.clone()));
+            keep_listing(path, newest, mtime, more.then(|| all.clone()));
             all
         }
     };
@@ -116,7 +130,9 @@ fn read_sorted(
     Ok(all[start..end].to_vec())
 }
 
-fn read_all_sorted(path: &str) -> Result<Vec<LocalEntry>, String> {
+/// Folders first, then files; each by name (case-insensitive), or newest first with `newest`
+/// (#1159: a phone's Download folder, to find what just came in).
+fn read_all_sorted(path: &str, newest: bool) -> Result<Vec<LocalEntry>, String> {
     let rd = std::fs::read_dir(path).map_err(|e| format!("read_dir {path}: {e}"))?;
     let mut out: Vec<LocalEntry> = Vec::new();
     for ent in rd.flatten() {
@@ -129,12 +145,24 @@ fn read_all_sorted(path: &str) -> Result<Vec<LocalEntry>, String> {
             path: ent.path().to_string_lossy().into_owned(),
             is_dir: md.is_dir(),
             size: if md.is_file() { md.len() } else { 0 },
+            mtime: md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64),
         });
     }
-    out.sort_by(|a, b| match (a.is_dir, b.is_dir) {
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    out.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| {
+                if newest {
+                    b.mtime.cmp(&a.mtime)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Ok(out)
 }
@@ -360,7 +388,7 @@ mod tests {
         std::fs::write(tmp.join("b.txt"), b"hello").unwrap();
         std::fs::write(tmp.join("A.bin"), b"xy").unwrap();
 
-        let out = local_list_dir(tmp.to_string_lossy().into_owned(), None, None)
+        let out = local_list_dir(tmp.to_string_lossy().into_owned(), None, None, None)
             .await
             .unwrap();
         let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
@@ -375,9 +403,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// #1159: newest first, folders still on top; equal times fall back to the name.
+    #[tokio::test]
+    async fn local_list_dir_sorts_newest_first_when_asked() {
+        let tmp = crate::test_tmp::temp_path(format!("ps5_lf_new_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("old_dir")).unwrap();
+        std::fs::create_dir_all(tmp.join("new_dir")).unwrap();
+        for n in ["a_old.pkg", "b_new.pkg", "c_mid.pkg"] {
+            std::fs::write(tmp.join(n), b"x").unwrap();
+        }
+        let set = |n: &str, secs: u64| {
+            let t = SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+            let mut o = std::fs::File::options();
+            o.write(true);
+            // Windows opens a folder only with backup semantics.
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, 0x0200_0000);
+            o.open(tmp.join(n))
+                .or_else(|_| std::fs::File::open(tmp.join(n)))
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        };
+        set("a_old.pkg", 1_000);
+        set("b_new.pkg", 3_000);
+        set("c_mid.pkg", 2_000);
+        set("old_dir", 1_000);
+        set("new_dir", 3_000);
+        let path = tmp.to_string_lossy().into_owned();
+        let names = |v: Vec<LocalEntry>| v.into_iter().map(|e| e.name).collect::<Vec<_>>();
+        let newest = local_list_dir(path.clone(), None, None, Some("newest".into()))
+            .await
+            .unwrap();
+        assert_eq!(newest[0].mtime, 3_000);
+        assert_eq!(
+            names(newest),
+            vec!["new_dir", "old_dir", "b_new.pkg", "c_mid.pkg", "a_old.pkg"]
+        );
+        let by_name = local_list_dir(path, None, None, None).await.unwrap();
+        assert_eq!(
+            names(by_name),
+            vec!["new_dir", "old_dir", "a_old.pkg", "b_new.pkg", "c_mid.pkg"]
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[tokio::test]
     async fn local_list_dir_errors_on_missing_dir() {
-        let r = local_list_dir("/no/such/ps5upload-test-dir-xyz".into(), None, None).await;
+        let r = local_list_dir("/no/such/ps5upload-test-dir-xyz".into(), None, None, None).await;
         assert!(r.is_err());
     }
 
@@ -787,7 +861,7 @@ mod paging_tests {
         }
         let path = dir.to_string_lossy().into_owned();
         let names = |offset, limit| -> Vec<String> {
-            read_sorted(&path, offset, limit)
+            read_sorted(&path, offset, limit, false)
                 .unwrap()
                 .into_iter()
                 .map(|e| e.name)
@@ -815,27 +889,27 @@ mod paging_tests {
         }
         let path = dir.to_string_lossy().into_owned();
         let names = |offset, limit| -> Vec<String> {
-            read_sorted(&path, Some(offset), Some(limit))
+            read_sorted(&path, Some(offset), Some(limit), false)
                 .unwrap()
                 .into_iter()
                 .map(|e| e.name)
                 .collect()
         };
         assert_eq!(names(0, 2), ["a", "b"]);
-        assert!(super::cached_listing(&path).is_some());
+        assert!(super::cached_listing(&path, false).is_some());
         // Changing a file's contents leaves the folder's modified time alone: the kept listing
         // still answers (sizes are as of the first page, like one listing in pages).
         std::fs::write(dir.join("c"), b"longer").unwrap();
-        let rest = read_sorted(&path, Some(2), Some(2)).unwrap();
+        let rest = read_sorted(&path, Some(2), Some(2), false).unwrap();
         assert_eq!(rest.len(), 1);
         assert_eq!(rest[0].size, 1);
         // A first page reads again.
         assert_eq!(
-            read_sorted(&path, Some(0), Some(5)).unwrap()[2].size,
+            read_sorted(&path, Some(0), Some(5), false).unwrap()[2].size,
             "longer".len() as u64
         );
         // Everything fit in that page: nothing is kept.
-        assert!(super::cached_listing(&path).is_none());
+        assert!(super::cached_listing(&path, false).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -246,8 +246,13 @@ fn c_payload_binds_only_9120() {
     binders.sort();
     assert_eq!(
         binders,
-        vec!["ava1/ava1_server.c", "src/webui_server.c"],
-        "only the AVA1 server (9120) and the console web UI server (WEBUI_PORT) open a listener"
+        vec![
+            "ava1/ava1_server.c",
+            "src/life_port.c",
+            "src/webui_server.c"
+        ],
+        "only the AVA1 server (9120), the \"still running\" port (9121, accepts and drops, #903) \
+         and the console web UI server (WEBUI_PORT) open a listener"
     );
     // The AVA1 server binds AVA1_DEFAULT_PORT; the only other helper port is the web UI's.
     let cfg = std::fs::read_to_string(payload().join("include/config.h")).unwrap();

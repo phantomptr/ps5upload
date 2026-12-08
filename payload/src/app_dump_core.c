@@ -699,13 +699,71 @@ static int ps4_meta(dump_t *d, const char *out) {
     return 0;
 }
 
+static uint32_t le32_at(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+int ad_sfo_swap_category(const char *path, const char *from, const char *to) {
+    enum { SFO_MAX = 64 * 1024 }; /* a param.sfo is a few KiB */
+    uint8_t *sfo;
+    size_t len = strlen(from), n;
+    uint32_t keys, data, count, i;
+    ssize_t got;
+    int fd, rc = 0;
+    if (len == 0 || len != strlen(to)) return -1;
+    if ((fd = open(path, O_RDWR)) < 0) return -1;
+    if (!(sfo = malloc(SFO_MAX))) {
+        close(fd);
+        return -1;
+    }
+    got = read(fd, sfo, SFO_MAX);
+    if (got < 0x14 || memcmp(sfo, "\0PSF", 4) != 0) {
+        free(sfo);
+        close(fd);
+        return -1;
+    }
+    n = (size_t)got;
+    keys = le32_at(sfo + 8);
+    data = le32_at(sfo + 12);
+    count = le32_at(sfo + 16);
+    if (count > 256) count = 256;
+    for (i = 0; i < count; i++) {
+        size_t row = 0x14 + (size_t)i * 16, key_at, max, at;
+        uint16_t fmt;
+        if (row + 16 > n) {
+            rc = -1;
+            break;
+        }
+        key_at = (size_t)keys + (size_t)(sfo[row] | sfo[row + 1] << 8);
+        fmt = (uint16_t)(sfo[row + 2] | sfo[row + 3] << 8);
+        max = le32_at(sfo + row + 8);
+        at = (size_t)data + le32_at(sfo + row + 12);
+        if (key_at >= n || n - key_at < sizeof "CATEGORY" || memcmp(sfo + key_at, "CATEGORY", sizeof "CATEGORY") != 0)
+            continue;
+        /* utf-8 text, NUL-terminated within its slot; anything else is left alone */
+        if (fmt != 0x0204 || max < len + 1 || at > n || max > n - at) {
+            rc = -1;
+            break;
+        }
+        if (memcmp(sfo + at, from, len) != 0 || sfo[at + len] != '\0') break;
+        rc = ad_pwrite_all(fd, to, len, (off_t)at) == 0 ? 1 : -1;
+        break;
+    }
+    free(sfo);
+    if (close(fd) != 0 && rc == 1) rc = -1;
+    return rc;
+}
+
 /* One block of ps4_dumper.c: the package's sce_sys, nptitle/npbind, the nested image (or, with
- * none, the mounted tree; ps5-app-dumper copies nothing then), then its SELFs decrypted. */
-static int ps4_block(dump_t *d, const char *out, const char *const *pkgs, const char *suffix) {
+ * none, the mounted tree; ps5-app-dumper copies nothing then), then its SELFs decrypted. *found:
+ * whether the block had anything to copy (a package, an image or a mount). */
+static int ps4_block(dump_t *d, const char *out, const char *const *pkgs, const char *suffix, int *found) {
     char pkg[APP_DUMP_PATH_MAX], img[APP_DUMP_PATH_MAX], mnt[APP_DUMP_PATH_MAX], sce[APP_DUMP_PATH_MAX];
     const char *id = d->a->title_id;
     int rc;
+    *found = 0;
     if (find_pkg(pkg, sizeof pkg, pkgs, id, 1)) {
+        *found = 1;
         note(d->h, "extracting the %s package's sce_sys", suffix);
         if (app_dump_unpkg_ps4(pkg, out, d->h) == -2) return -2;
     }
@@ -715,6 +773,7 @@ static int ps4_block(dump_t *d, const char *out, const char *const *pkgs, const 
         cpath(mnt, sizeof mnt, "/mnt/sandbox/pfsmnt/%s-%s", id, suffix) != 0)
         return fail_io(d, "path", id);
     note(d->h, "copying %s", suffix);
+    if (is_file(img) || is_dir(mnt)) *found = 1;
     if (is_file(img)) {
         uint64_t f = 0, b = 0;
         rc = app_dump_unpfs(img, out, 0, d->h, &f, &b);
@@ -731,9 +790,16 @@ static int ps4_block(dump_t *d, const char *out, const char *const *pkgs, const 
 
 static int ps4_dump(dump_t *d, const char *out) {
     char npbind[APP_DUMP_PATH_MAX], npwr[32], src[APP_DUMP_PATH_MAX], dst[APP_DUMP_PATH_MAX];
-    int rc;
-    if ((rc = ps4_block(d, out, k_app_pkgs, "app0")) != 0) return rc;
-    if ((rc = ps4_block(d, out, k_patch_pkgs, "patch0")) != 0) return rc;
+    int rc, found, patched;
+    if ((rc = ps4_block(d, out, k_app_pkgs, "app0", &found)) != 0) return rc;
+    if ((rc = ps4_block(d, out, k_patch_pkgs, "patch0", &patched)) != 0) return rc;
+    /* The update's files went over the game's, its sce_sys too: the param.sfo now says "gp" (an
+     * update) though the folder is the whole game. It says "gd" again; APP_VER stays the update's. */
+    if (patched && join(src, sizeof src, out, "sce_sys/param.sfo") == 0) {
+        int sw = ad_sfo_swap_category(src, "gp", "gd");
+        if (sw == 1) note(d->h, "the dump holds the game with its update: param.sfo CATEGORY gp -> gd");
+        else if (sw < 0) fprintf(stderr, "app_dump: could not read %s to set CATEGORY gd\n", src);
+    }
     if (join(npbind, sizeof npbind, out, "sce_sys/npbind.dat") == 0 &&
         app_dump_read_npwr(npbind, npwr, sizeof npwr) == 0 && npwr[0] &&
         cpath(src, sizeof src, "/user/trophy/conf/%s/TROPHY.TRP", npwr) == 0 &&

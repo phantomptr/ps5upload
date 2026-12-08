@@ -15,6 +15,7 @@ import {
   DeleteSourceOption,
   FreeArchiveOption,
   RemoveBackportOption,
+  backportNotNeeded,
   backportRefusal,
   deleteSourceRefusal,
 } from "./SourceOptions";
@@ -28,12 +29,12 @@ const backport: BackportInfo = {
   ],
 };
 
-describe("Remove backport libraries", () => {
+describe("Leave out the backport", () => {
   it("says how many libraries go and which emulators stay", () => {
     const html = renderToStaticMarkup(
       <RemoveBackportOption backport={backport} unpacks={false} checked onChange={() => {}} />,
     );
-    expect(html).toContain("Remove backport libraries");
+    expect(html).toContain("Leave out the backport (fakelib/)");
     expect(html).toContain("Leaves the 2 backport libraries");
     // Each kind of emulator once.
     expect(html).toContain("Emulators in fakelib are kept: AMPR, DLC.");
@@ -68,6 +69,37 @@ describe("Remove backport libraries", () => {
     );
     expect(on).not.toContain("Turn on zstd asset packs");
     expect(on).toContain('aria-checked="true"');
+  });
+
+  it("is not needed on a PS5 at or above the game's own firmware, and unknown either way is no", () => {
+    const needs = { ...backport, needs_firmware: "10.20" };
+    expect(backportNotNeeded(needs, "13.20")).toBe(true);
+    expect(backportNotNeeded(needs, "10.20")).toBe(true);
+    expect(backportNotNeeded(needs, "10.01")).toBe(false);
+    expect(backportNotNeeded(needs, "9.60")).toBe(false);
+    expect(backportNotNeeded({ ...backport, needs_firmware: "9.00" }, "13.20")).toBe(true);
+    // Either side unknown: the backport stays unless the user leaves it out.
+    expect(backportNotNeeded(needs, null)).toBe(false);
+    expect(backportNotNeeded(needs, undefined)).toBe(false);
+    expect(backportNotNeeded(backport, "13.20")).toBe(false);
+    expect(backportNotNeeded({ ...backport, needs_firmware: "0x1020" }, "13.20")).toBe(false);
+  });
+
+  it("says why it is on when this PS5 doesn't need the backport", () => {
+    const html = renderToStaticMarkup(
+      <RemoveBackportOption backport={backport} unpacks={false} checked notNeeded onChange={() => {}} />,
+    );
+    expect(html).toContain("This PS5 is new enough for this game, so the backport isn&#x27;t needed");
+    expect(html).toContain("some backport libraries stop saving from working");
+    const plain = renderToStaticMarkup(
+      <RemoveBackportOption backport={backport} unpacks={false} checked={false} onChange={() => {}} />,
+    );
+    expect(plain).not.toContain("remove-backport-not-needed");
+    // A backport that can't go says why, not that it isn't needed.
+    const blocked = renderToStaticMarkup(
+      <RemoveBackportOption backport={{ ...backport, blocked: "lowered" }} unpacks={false} checked notNeeded onChange={() => {}} />,
+    );
+    expect(blocked).not.toContain("remove-backport-not-needed");
   });
 });
 

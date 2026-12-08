@@ -601,6 +601,12 @@ function runC(files, opts, tally, problems, notes) {
 
 function runRust(groups, opts, tally, problems, notes) {
   for (const { workspace, pkg, exprs, files } of groups.values()) {
+    if (pkg === "ps5upload-ctest" && process.platform !== "linux") {
+      // Its CI jobs (payload C over AVA1, the sanitized build) run on Linux only; on a macOS
+      // runner the C did not build (13.1.17), and a Mac adds nothing they don't check.
+      notes.push(`${pkg} (${files.join(", ")}): left out on ${process.platform}; its CI jobs run it on Linux`);
+      continue;
+    }
     const expr = `package(${pkg}) & (${[...new Set(exprs)].map((e) => `(${e})`).join(" | ")})`;
     const env = { ...process.env, CARGO_TERM_COLOR: "never", NEXTEST_HIDE_PROGRESS_BAR: "1" };
     if (opts.sanitize && pkg === "ps5upload-ctest" && process.platform === "linux") {
@@ -618,7 +624,10 @@ function runRust(groups, opts, tally, problems, notes) {
     say(`\n== Rust ${pkg} (${files.join(", ")})${env.AVA1_CTEST_SANITIZE ? ", ASan + UBSan" : ""}\n   filter: ${expr}`);
     const build = spawnSync("cargo", [...base, "--no-run"], { cwd, env, encoding: "utf8", maxBuffer: 256 << 20 });
     if (build.status !== 0) {
-      problems.push(`${pkg}: the tests did not build:\n${`${build.stdout}${build.stderr}`.slice(-3000)}`);
+      const out = `${build.stdout}${build.stderr}`;
+      // A C compiler's message sits far above cargo's last lines: keep those lines too.
+      const cErrors = out.split("\n").filter((l) => /\.(c|h):\d+:\d+: (fatal )?error|error: /.test(l)).slice(0, 20).join("\n");
+      problems.push(`${pkg}: the tests did not build:\n${cErrors ? `${cErrors}\n...\n` : ""}${out.slice(-3000)}`);
       continue;
     }
     // RAR tests run the separate ps5upload-unrar program from target/<profile> (rar_helper.rs

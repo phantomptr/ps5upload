@@ -518,6 +518,66 @@ static void test_ps4_dump(void) {
     CHECK(exists("ps4/CUSA00001/dump-info.json"));
 }
 
+/* A param.sfo with APP_VER then CATEGORY (both utf-8 text, slots of 8 and 4). */
+static size_t make_sfo(uint8_t *b, const char *category) {
+    static const char keys[] = "APP_VER\0CATEGORY\0\0\0"; /* 20 bytes, 4-aligned */
+    size_t kt = 0x14 + 2 * 16, dt = kt + 20;
+    memset(b, 0, dt + 12);
+    memcpy(b, "\0PSF\x01\x01\0\0", 8);
+    b[8] = (uint8_t)kt;
+    b[12] = (uint8_t)dt;
+    b[16] = 2;
+    /* APP_VER: key 0, utf-8, len 6, max 8, data 0 */
+    b[0x14 + 2] = 0x04, b[0x14 + 3] = 0x02, b[0x14 + 4] = 6, b[0x14 + 8] = 8;
+    /* CATEGORY: key 8, utf-8, len 3, max 4, data 8 */
+    b[0x24] = 8, b[0x26] = 0x04, b[0x27] = 0x02, b[0x28] = 3, b[0x2c] = 4, b[0x30] = 8;
+    memcpy(b + kt, keys, 20);
+    memcpy(b + dt, "01.09", 6);
+    memcpy(b + dt + 8, category, 3);
+    return dt + 12;
+}
+
+/* A PS4 title running with its update: the dump is the whole game, so its param.sfo (the update's)
+ * says CATEGORY gd, APP_VER kept. Only gp changes; a malformed file is refused. */
+static void test_ps4_dump_with_patch(void) {
+    app_dump_args_t a = args("CUSA00002", "ps4p", 0, 0, 0);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    uint8_t sfo[256];
+    char buf[512], path[1024];
+    size_t n;
+    put_str("root/mnt/sandbox/pfsmnt/CUSA00002-app0/eboot.bin", "GAME");
+    put_str("root/mnt/sandbox/pfsmnt/CUSA00002-app0/data.bin", "OLD");
+    n = make_sfo(sfo, "gd");
+    put("root/mnt/sandbox/pfsmnt/CUSA00002-app0/sce_sys/param.sfo", sfo, n);
+    put_str("root/mnt/sandbox/pfsmnt/CUSA00002-patch0/data.bin", "NEW");
+    n = make_sfo(sfo, "gp");
+    put("root/mnt/sandbox/pfsmnt/CUSA00002-patch0/sce_sys/param.sfo", sfo, n);
+
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    CHECK(get("ps4p/CUSA00002/eboot.bin", buf, sizeof buf) == 4);
+    CHECK(get("ps4p/CUSA00002/data.bin", buf, sizeof buf) == 3 && !strcmp(buf, "NEW"));
+    CHECK(get("ps4p/CUSA00002/sce_sys/param.sfo", buf, sizeof buf) == (long)n);
+    CHECK(!memcmp(buf + 0x14 + 32 + 20, "01.09", 6));
+    CHECK(!memcmp(buf + 0x14 + 32 + 28, "gd\0", 3));
+    CHECK(!memcmp(buf, sfo, 0x14 + 32 + 28)); /* nothing else moved */
+
+    /* only gp turns into gd; a gd file, a short file and a missing one are left alone */
+    put("fs/gd.sfo", sfo, make_sfo(sfo, "gd"));
+    path_of(path, sizeof path, "fs/gd.sfo");
+    CHECK(ad_sfo_swap_category(path, "gp", "gd") == 0);
+    put("fs/gp.sfo", sfo, make_sfo(sfo, "gp"));
+    path_of(path, sizeof path, "fs/gp.sfo");
+    CHECK(ad_sfo_swap_category(path, "gp", "gd") == 1);
+    CHECK(get("fs/gp.sfo", buf, sizeof buf) > 0 && !memcmp(buf + 0x14 + 32 + 28, "gd\0", 3));
+    put("fs/short.sfo", sfo, 0x18);
+    path_of(path, sizeof path, "fs/short.sfo");
+    CHECK(ad_sfo_swap_category(path, "gp", "gd") == -1);
+    path_of(path, sizeof path, "fs/none.sfo");
+    CHECK(ad_sfo_swap_category(path, "gp", "gd") == -1);
+}
+
 int main(void) {
     char root[600];
     snprintf(g_tmp, sizeof g_tmp, "/tmp/ps5upload-app-dump-selftest-%d", (int)getpid());
@@ -537,6 +597,7 @@ int main(void) {
     test_decrypt();
     test_elf2fself();
     test_ps4_dump();
+    test_ps4_dump_with_patch();
 
     if (!fails) rm_rf(g_tmp);
     else printf("left %s for a look\n", g_tmp);

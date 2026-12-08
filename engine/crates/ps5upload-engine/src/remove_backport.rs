@@ -221,6 +221,32 @@ pub(crate) struct BackportReport {
     /// `lz4` or `zstd` when the game is in asset packs: its backport can be left out only by a
     /// conversion that unpacks it (one that writes zstd packs).
     pub(crate) packed: Option<&'static str>,
+    /// The firmware the game needs without its backport, as "M.mm": the higher of `param.json`'s
+    /// `sdkVersion` and `requiredSystemSoftwareVersion`. A console at or above it runs the game
+    /// on its own system libraries, so the backport isn't needed there. Absent when neither is
+    /// readable.
+    pub(crate) needs_firmware: Option<String>,
+}
+
+/// The firmware the game needs on its own (see [`BackportReport::needs_firmware`]). A backport
+/// may have lowered `requiredSystemSoftwareVersion`; `sdkVersion` is what the game was built
+/// for, which a removable backport left alone ([`blocked`]).
+fn needs_firmware(tree: &mut dyn SourceTree) -> Option<String> {
+    let param = param_json(tree)?;
+    let word = |key: &str| {
+        param
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .and_then(sdk_word)
+            .filter(|&w| firmware(w).is_some())
+    };
+    // major.minor only: the build below it is no firmware's.
+    let top = word("sdkVersion")
+        .into_iter()
+        .chain(word("requiredSystemSoftwareVersion"))
+        .map(|w| w & 0xFFFF_0000)
+        .max()?;
+    firmware(top)
 }
 
 /// The game's backport, or `None` when its fakelib holds no backport library (nothing to offer).
@@ -234,6 +260,7 @@ pub(crate) fn report(tree: &mut dyn SourceTree) -> Option<BackportReport> {
         emulators: found.emulators,
         blocked: blocked(tree),
         packed: packed(tree),
+        needs_firmware: needs_firmware(tree),
     })
 }
 
@@ -354,11 +381,11 @@ impl SourceTree for Without {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A raw ELF with one PT_SCE_PROCPARAM segment whose param block carries the PS5 SDK `sdk`.
-    fn eboot(sdk: u32) -> Vec<u8> {
+    pub(crate) fn eboot(sdk: u32) -> Vec<u8> {
         let mut e = vec![0u8; 0x1000];
         e[0..4].copy_from_slice(b"\x7fELF");
         e[0x20..0x28].copy_from_slice(&0x40u64.to_le_bytes()); // e_phoff
@@ -687,6 +714,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The firmware a game needs without its backport: the higher of its SDK and its declared
+    /// system version, major.minor; nothing when neither can be read.
+    #[test]
+    fn the_firmware_a_game_needs_on_its_own() {
+        let with_param = |param: &[u8]| files(vec![("sce_sys/param.json", param.to_vec())]);
+        let needs = |param: &[u8]| needs_firmware(&mut with_param(param));
+        assert_eq!(
+            needs(br#"{"sdkVersion":"0x1020004100000000"}"#).as_deref(),
+            Some("10.20")
+        );
+        // A lowered declared version doesn't hide what the game was built for, and a higher one
+        // counts.
+        assert_eq!(
+            needs(br#"{"sdkVersion":"0x0900004000000000","requiredSystemSoftwareVersion":"0x0400000000000000"}"#)
+                .as_deref(),
+            Some("9.00")
+        );
+        assert_eq!(
+            needs(br#"{"sdkVersion":"0x0900004000000000","requiredSystemSoftwareVersion":"0x1100000000000000"}"#)
+                .as_deref(),
+            Some("11.00")
+        );
+        assert_eq!(
+            needs(br#"{"requiredSystemSoftwareVersion":"0x0760000000000000"}"#).as_deref(),
+            Some("7.60")
+        );
+        for unknown in [&br#"{"sdkVersion":"12.00"}"#[..], b"{}", b"not json"] {
+            assert_eq!(needs(unknown), None);
+        }
+        assert_eq!(needs_firmware(&mut files(vec![])), None);
+    }
+
     #[test]
     fn nothing_to_remove_leaves_the_game_as_it_is() {
         let mut t: Box<dyn SourceTree> = Box::new(files(vec![
@@ -717,6 +776,7 @@ mod tests {
         assert_eq!(r.packed, None);
         let r = report(&mut game(0x1200_0038)).unwrap();
         assert_eq!((r.blocked, r.packed), (None, None));
+        assert_eq!(r.needs_firmware.as_deref(), Some("12.00"));
 
         assert!(packed_refusal("lz4").contains("LZ4 asset packs"));
         assert!(packed_refusal("zstd").contains("ampr_emu.index"));

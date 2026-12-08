@@ -7,7 +7,7 @@
 import { FolderSearch, GitMerge } from "lucide-react";
 
 import type { FpkgInspection } from "../../api/fpkg";
-import { Button, Input } from "../../components";
+import { Button, Checkbox, Input } from "../../components";
 import { useTr } from "../../state/lang";
 
 /** What a PS4 source is, said in a line under the check (null for a PS5 source). */
@@ -55,6 +55,52 @@ export function Ps4KindNote({ inspection }: { inspection: FpkgInspection }) {
   return (
     <div className="text-xs text-[var(--color-muted)]" data-testid="ps4-game-note" data-kind={inspection.ps4_kind ?? "game"}>
       {text}
+    </div>
+  );
+}
+
+/** Whether "This is the whole game" is offered for the checked source: a PS4 folder or image
+ *  whose param.sfo says update. A game dumped with its update installed says that (the
+ *  update's sce_sys was copied over the game's). A PS4 update package holds only the files
+ *  that changed, so it never is. */
+export function wholeGameOffered(inspection: FpkgInspection | null, source: string): boolean {
+  return (
+    !!inspection &&
+    inspection.ps4_kind === "patch" &&
+    !inspection.ps4_merge &&
+    !/\.pkg$/i.test(source.trim())
+  );
+}
+
+/** "This is the whole game (dumped with its update installed)": the source becomes a PS4 package
+ *  of the game at this version, and no game is asked for. */
+export function Ps4WholeGameOption({
+  checked,
+  onChange,
+  locked,
+}: {
+  checked: boolean;
+  onChange: (on: boolean) => void;
+  locked: boolean;
+}) {
+  const tr = useTr();
+  return (
+    <div className="border-t border-[var(--color-border)] pt-2.5" data-testid="ps4-whole-game">
+      <Checkbox
+        checked={checked}
+        onChange={onChange}
+        disabled={locked}
+        label={tr(
+          "fpkg.ps4_whole_game",
+          undefined,
+          "This is the whole game (dumped with its update installed)",
+        )}
+        hint={tr(
+          "fpkg.ps4_whole_game_hint",
+          undefined,
+          "An update on its own is much smaller than the game. PS5Upload's own dumps of an updated game are whole games. It becomes a PS4 package of the game at this version.",
+        )}
+      />
     </div>
   );
 }
