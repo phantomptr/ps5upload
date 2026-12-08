@@ -311,7 +311,6 @@ import NotificationInbox from "../../layout/NotificationInbox";
 import { createLongPress } from "../../lib/longPress";
 import { backUpTarget, filesBackStep, folderTitle, revealAboveKeyboard } from "./phoneFiles";
 import { FilesColumn, PhoneFolderRow, PhoneSelectionActions, PhoneSelectionRow, PhoneStagedBar } from "./PhoneBars";
-import { driveLabel, namedDriveOf } from "../../lib/driveNames";
 
 function parent(p: string): string {
   if (p === "/" || p === "") return "/";
@@ -1286,20 +1285,12 @@ export default function FileSystemScreen() {
     return !!why;
   };
 
-  /** "On Backup HDD (/mnt/usb0)." ahead of a delete question, when the drive holding `dir` has a
-   *  name (#1161): which of two look-alike drives the files are on. Nothing for an unnamed one. */
-  const onDriveLine = (dir: string): string => {
-    const drive = namedDriveOf(dir, volumes);
-    return drive ? `${tr("fs_delete_on_drive", { drive }, "On {drive}.")}\n\n` : "";
-  };
-
   const runDelete = async (name: string) => {
     if (await refusedByLease([joinPath(path, name)])) return;
     const kraken = await krakenWarning([name]);
     const ok = await confirmDialog({
       title: tr("fs_delete_confirm_title", { name }, `Delete "${name}"?`),
       message:
-        onDriveLine(path) +
         tr(
           "fs_delete_confirm_body",
           undefined,
@@ -1921,7 +1912,6 @@ export default function FileSystemScreen() {
         `Delete ${names.length} item${names.length === 1 ? "" : "s"}?`,
       ),
       message:
-        onDriveLine(path) +
         tr(
           "fs_bulk_delete_confirm_body",
           { path },
@@ -4420,7 +4410,7 @@ export default function FileSystemScreen() {
                     onClick={() => setPath(v.path)}
                     // A path and a size: left to right in every language ("250 GiB", not "GiB 250").
                     dir="ltr"
-                    title={`${driveLabel(v)} · ${formatBytes(v.free_bytes)} ${tr("fs_free", "free")}`}
+                    title={`${v.path} · ${formatBytes(v.free_bytes)} ${tr("fs_free", "free")}`}
                     aria-current={active ? "true" : undefined}
                     // Exactly ONE thing is highlighted: the drive you are
                     // currently in. Nothing else competes for that meaning.
@@ -4445,8 +4435,6 @@ export default function FileSystemScreen() {
                           : "text-[var(--color-muted)]"
                       }
                     />
-                    {/* The user's name for the drive (#1161) before its path. */}
-                    {v.drive_name && <span className="font-sans font-medium">{v.drive_name}</span>}
                     {v.path}
                     <span className="opacity-60">
                       · {formatBytes(v.free_bytes)}

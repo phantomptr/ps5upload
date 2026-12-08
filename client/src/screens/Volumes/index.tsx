@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { HardDrive, FileArchive, Unplug, RefreshCw, PackageCheck, PieChart, Pencil } from "lucide-react";
+import { HardDrive, FileArchive, Unplug, RefreshCw, PackageCheck, PieChart } from "lucide-react";
 import { filesViewLink } from "../FileSystem/filesViews";
 
 import { useConnectionStore } from "../../state/connection";
@@ -18,7 +18,6 @@ import {
   ConnectionGate,
   Badge,
   ProgressBar,
-  Input,
 } from "../../components";
 // Direct import to avoid the barrel's circular-dep warning at build.
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -32,7 +31,6 @@ import { saveFsLastPath } from "../../lib/fsLastPath";
 import { canEjectUsb, useUsbEject } from "../../lib/useUsbEject";
 import { refreshVolumesAfterChange, useConsoleVolumes } from "../../state/volumes";
 import { KeptByApp } from "./KeptByApp";
-import { canNameDrive, DRIVE_NAME_MAX, setDriveName } from "../../lib/driveNames";
 
 /** Path prefix for volumes our FS_MOUNT creates. Showing an Unmount
  *  button only for these keeps us from accidentally offering to
@@ -304,16 +302,6 @@ export default function VolumesScreen() {
                   onFreeUp={
                     v.is_placeholder ? undefined : () => navigate(filesViewLink("space", { path: v.path }))
                   }
-                  onRename={
-                    canNameDrive(v)
-                      ? async (name) => {
-                          if (!host?.trim() || !v.drive_id) return;
-                          const probe = guard.capture();
-                          await setDriveName(transferAddr(probe.host), v.drive_id, name);
-                          if (!probe.isStale()) await refresh();
-                        }
-                      : undefined
-                  }
                 />
               ))}
             </div>
@@ -456,7 +444,6 @@ export function StorageCard({
   onEject,
   ejecting = false,
   onFreeUp,
-  onRename,
 }: {
   volume: Volume;
   /** What the console holds back on this drive now (internal storage only): free blocks its
@@ -470,27 +457,8 @@ export function StorageCard({
   ejecting?: boolean;
   /** Opens "What takes space?" for this drive (Files), the way to free it up. */
   onFreeUp?: () => void;
-  /** Names the drive (empty: no name). Absent when the drive can't be told apart from others
-   *  (an older helper, a drive that could not be read): it is shown by its path only. */
-  onRename?: (name: string) => Promise<void>;
 }) {
   const tr = useTr();
-  const [naming, setNaming] = useState<string | null>(null);
-  const [nameSaving, setNameSaving] = useState(false);
-  const [nameError, setNameError] = useState<string | null>(null);
-  const saveName = async () => {
-    if (!onRename || naming === null) return;
-    setNameSaving(true);
-    setNameError(null);
-    try {
-      await onRename(naming.trim());
-      setNaming(null);
-    } catch (e) {
-      setNameError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setNameSaving(false);
-    }
-  };
   const isPackageDrive = isInternalVolume(v.path)
     ? isInternalVolume(packageDrive)
     : packageDrive === v.path.replace(/\/+$/, "");
@@ -509,14 +477,7 @@ export function StorageCard({
           squeezing the line under the path onto two rows. */}
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="min-w-[9rem] flex-1">
-          {/* The user's name for the drive (#1161), found by the drive's own id, with the path it
-              is mounted at now. */}
-          {v.drive_name && (
-            <div className="truncate text-sm font-semibold" data-testid="volumes-drive-name">
-              {v.drive_name}
-            </div>
-          )}
-          <div className={`truncate font-mono ${v.drive_name ? "text-xs" : "text-sm"}`}>{v.path}</div>
+          <div className="truncate font-mono text-sm">{v.path}</div>
           <div className="mt-0.5 text-xs text-[var(--color-muted)]">
             {v.mount_from ? `${v.mount_from} · ` : ""}
             {v.fs_type}
@@ -591,40 +552,7 @@ export function StorageCard({
           />
         </div>
       )}
-      {naming !== null && (
-        <form
-          className="flex flex-wrap items-end gap-2"
-          data-testid="volumes-name-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void saveName();
-          }}
-        >
-          <div className="min-w-[10rem] flex-1">
-            <Input
-              label={tr("volumes_drive_name_label", undefined, "Name for this drive")}
-              value={naming}
-              maxLength={DRIVE_NAME_MAX}
-              autoFocus
-              placeholder={tr("volumes_drive_name_placeholder", undefined, "e.g. Games SSD")}
-              onChange={(e) => setNaming(e.target.value)}
-              error={nameError ?? undefined}
-              hint={tr(
-                "volumes_drive_name_hint",
-                undefined,
-                "The name stays with this drive even when it is mounted at another path. Leave it empty to remove the name.",
-              )}
-            />
-          </div>
-          <Button type="submit" variant="primary" size="sm" loading={nameSaving} disabled={nameSaving}>
-            {tr("save", undefined, "Save")}
-          </Button>
-          <Button type="button" variant="ghost" size="sm" onClick={() => setNaming(null)} disabled={nameSaving}>
-            {tr("cancel", undefined, "Cancel")}
-          </Button>
-        </form>
-      )}
-      {((v.writable && !v.is_placeholder && !isPackageDrive) || onEject || onFreeUp || onRename || /^\/mnt\/ext\d+$/.test(v.path)) && (
+      {((v.writable && !v.is_placeholder && !isPackageDrive) || onEject || onFreeUp || /^\/mnt\/ext\d+$/.test(v.path)) && (
         <div className="flex flex-wrap gap-2">
           {onFreeUp && (
             <Button
@@ -635,21 +563,6 @@ export function StorageCard({
               onClick={onFreeUp}
             >
               {tr("volumes_free_up", undefined, "Free up space")}
-            </Button>
-          )}
-          {onRename && naming === null && (
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<Pencil size={12} />}
-              onClick={() => {
-                setNameError(null);
-                setNaming(v.drive_name ?? "");
-              }}
-            >
-              {v.drive_name
-                ? tr("volumes_rename_drive", undefined, "Rename drive")
-                : tr("volumes_name_drive", undefined, "Name this drive")}
             </Button>
           )}
           {v.writable && !v.is_placeholder && !isPackageDrive && (
