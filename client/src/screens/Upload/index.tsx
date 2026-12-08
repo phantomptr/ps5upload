@@ -549,13 +549,24 @@ export default function UploadScreen({
   ): string | null => {
     if (!source || !host?.trim()) return null;
     if (source.kind === "archive" && !archiveExtractMode) return null;
-    return queueAdd(
-      buildUploadQueueItem(
-        source,
-        rarPassword,
-        uploadItemOptions(strategy, source.kind === "pkg", ...freshStamp()),
-      ),
+    const item = buildUploadQueueItem(
+      source,
+      rarPassword,
+      uploadItemOptions(strategy, source.kind === "pkg", ...freshStamp()),
     );
+    // The same source to the same place on this PS5 is already waiting or sending (a second
+    // click): that one, not a second copy that uploads the same data again.
+    const same = useUploadQueueStore
+      .getState()
+      .items.find(
+        (q) =>
+          (q.status === "pending" || q.status === "running") &&
+          hostOf(q.addr) === hostOf(item.addr) &&
+          q.sourcePath === item.sourcePath &&
+          q.resolvedDest === item.resolvedDest,
+      );
+    if (same) return same.id;
+    return queueAdd(item);
   };
 
   /** Queue every part of a multi-part archive set in one click.
@@ -633,6 +644,8 @@ export default function UploadScreen({
     flat: boolean;
   } | null>(null);
   const recheckAfterMove = useRef(false);
+  // handleUpload is past its first check and waiting on the slow-path check.
+  const uploadStarting = useRef(false);
 
   // Clear preflight error whenever the source changes (new file/folder
   // pick, or source cleared). The error is tied to the OLD source's
@@ -747,7 +760,7 @@ export default function UploadScreen({
     // zip, failed folder walk). Don't ship a half-detected source — for an
     // archive that's `zipInfo: null`, which would fail deep in the flow.
     // An archive sent as it is needs no listing; one with nothing chosen waits for a choice.
-    if (!source || detecting || preflightBusy) return;
+    if (!source || detecting || preflightBusy || uploadStarting.current) return;
     if (detectError && !archiveAsIs) return;
     if (source.kind === "archive" && !archiveExtractMode) return;
     // A .pkg installs via the queue's finisher (the single-shot transfer path
@@ -770,13 +783,21 @@ export default function UploadScreen({
       }));
       return;
     }
-    if (
-      !(await guardSlowPath(
+    // Busy before the slow-path check: a second click while it waits must not send twice.
+    // (The ref: a double click lands before the state's re-render.)
+    uploadStarting.current = true;
+    setPreflightBusy(true);
+    let goOn: boolean;
+    try {
+      goOn = await guardSlowPath(
         host,
         source.meta?.total_size ?? source.pkgInfo?.totalBytes ?? source.zipInfo?.total_uncompressed ?? null,
-      ))
-    )
-      return;
+      );
+    } finally {
+      uploadStarting.current = false;
+      setPreflightBusy(false);
+    }
+    if (!goOn) return;
     if (source.kind === "pkg") {
       sendNow("overwrite");
       return;

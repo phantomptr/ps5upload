@@ -145,6 +145,20 @@ describe("desktop updates", () => {
     }
   });
 
+  it("two quick Install and restart clicks run the installer once", async () => {
+    const api = await import("../api/ps5");
+    vi.mocked(api.updateInstall).mockReturnValueOnce(new Promise<void>(() => {}));
+    const { useUpdateStore } = await import("./update");
+    useUpdateStore.setState({ phase: { kind: "downloaded", result: result("10.2.0"), download: download() } });
+    const first = useUpdateStore.getState().install();
+    // Clicked again while the first is still on its checks (before `installing` is set).
+    await useUpdateStore.getState().install();
+    void first;
+    await vi.waitFor(() => expect(api.updateInstall).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.updateInstall).toHaveBeenCalledTimes(1);
+  });
+
   it("a failed install keeps the download, is not tried again by itself, and Try again retries it", async () => {
     const api = await import("../api/ps5");
     vi.mocked(api.updateInstall).mockRejectedValueOnce("could not move C:\\Apps\\PS5Upload.exe aside");

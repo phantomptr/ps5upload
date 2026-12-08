@@ -456,6 +456,9 @@ function phaseFromResult(result: UpdateCheck): UpdatePhase {
     : { kind: "up-to-date", result };
 }
 
+/** install() is past its first check and not yet `installing`: blocks a second start. */
+let installStarting = false;
+
 export const useUpdateStore = create<UpdateStore>((set, get) => {
   // Seed from cache so the sidebar badge is correct on the very first
   // render, before any async work. This is safe because the cache is
@@ -739,16 +742,23 @@ export const useUpdateStore = create<UpdateStore>((set, get) => {
 
     async install() {
       const phase = get().phase;
-      if (phase.kind !== "downloaded" || !phase.download.can_install || get().installing) return;
-      // Installing quits the app, and with it friends' Play Room: asked first while they play.
-      // (Loaded here: the engine store reads the page's address when it loads.)
+      if (phase.kind !== "downloaded" || !phase.download.can_install || get().installing || installStarting) return;
+      // Held from here: a second click (or auto-install racing "Restart now") during the awaits
+      // below would otherwise run update_install twice.
+      installStarting = true;
       try {
-        const [{ okToEndFriendsGame }, { getEngineUrl }] = await Promise.all([import("../lib/friendsGuard"), import("./engine")]);
-        if (!(await okToEndFriendsGame(getEngineUrl()))) return;
-      } catch {
-        // Nobody to ask (no engine here): install as before.
+        // Installing quits the app, and with it friends' Play Room: asked first while they play.
+        // (Loaded here: the engine store reads the page's address when it loads.)
+        try {
+          const [{ okToEndFriendsGame }, { getEngineUrl }] = await Promise.all([import("../lib/friendsGuard"), import("./engine")]);
+          if (!(await okToEndFriendsGame(getEngineUrl()))) return;
+        } catch {
+          // Nobody to ask (no engine here): install as before.
+        }
+        set({ installing: true, installFallback: null });
+      } finally {
+        installStarting = false;
       }
-      set({ installing: true, installFallback: null });
       try {
         await updateInstall(phase.download.path, phase.result.latest_version);
         // The app quits from here; nothing else to do.
