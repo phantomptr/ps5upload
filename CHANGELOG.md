@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.18
 
 - **Tailscale connects again when your tailnet has an exit node (#1055).** With an exit node on the tailnet, the PS5's Tailscale could send the app's traffic to the exit node instead of to your phone or computer, so connecting from outside your home failed while it worked at home. Traffic now goes to the device it is meant for. Thanks to the reporters who found the cause. Not tested over Tailscale on a PS5 yet.
 - **No elfldr swap while a game is running.** A few seconds after the helper starts, the app replaces the PS5's elfldr with a fixed copy. It now leaves elfldr alone while a game is open, after a report of a PS5 that powered off when PS5Upload was started after a game. Not tested on a PS5 yet.
