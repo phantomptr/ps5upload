@@ -4930,7 +4930,7 @@ captures_delete_partial: "Deleted {ok}; {failed} failed ({reason}). The failed o
 "install.stream.file.title": "Install a package file",
 "install.tab.stream.lead": "The PS5 installs straight from this computer or from a link. No copy is put on the PS5 first, so it needs no spare space there, and it is the most reliable way to install.",
 "install.tab.upload.lead": "The package is copied onto the PS5 first, then installed from that copy. Use this when the PS5 cannot reach this computer (Stream fails with a network error), or to keep packages on the PS5 so you can reinstall them later without this computer.",
-"install.upload.file.browser": "Copying a package to the PS5 from here needs the desktop app. In the web UI, use Stream & install, or install packages that are already on the PS5 below.",
+"install.upload.file.browser": "Choose a .pkg or .fpkg on the server (the computer the engine runs on). The copy needs free space on the PS5 for the whole package, and stays in the list below until you remove it.",
 "install.upload.file.help": "Choose a .pkg or .fpkg. The copy needs free space on the PS5 for the whole package, and stays in the list below until you remove it.",
 "install.upload.file.title": "Copy a package to the PS5 and install it",
 "linkcard.confirm.direct": "The PS5 downloads the package from the link by itself and installs it. This computer is not needed once it has started, and progress shows on the PS5 (Downloads), not here. If the PS5 cannot fetch the link, the app streams it through this computer instead. Reinstalling over an installed game may remove it if Sony's installer fails. Use only a package link you trust and are authorized to install.",
