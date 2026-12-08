@@ -128,6 +128,12 @@ pub(crate) const HIGH_WATER: usize = 256 * 1024;
 /// Play Rooms voice on the reliable channel (a page without a `voice` channel) is dropped, never
 /// waited for, once this much waits there: it would only arrive late.
 pub(crate) const VOICE_DROP_AT: usize = 16 * 1024;
+/// A guest's pictures and sound waiting for the WebRTC driver (one queue for every guest), past
+/// which more is dropped rather than queued: about 4 s of a 15 Mbit/s stream. In normal play the
+/// driver takes each at once and this stays near zero; it fills only when the driver falls
+/// behind (a slow PC, many guests), where an unbounded queue grew memory and lag without end.
+/// A dropped picture makes the driver drop the rest up to the next keyframe and ask for one.
+pub(crate) const MEDIA_QUEUE_MAX: usize = 8 * 1024 * 1024;
 /// A peer that left (or failed) stays on the host's panel this long.
 const ENDED_SHOWN: Duration = Duration::from_secs(30);
 
@@ -488,6 +494,8 @@ impl PeerInfo {
             "backlog_peak_bytes": f.map(|f| f.peak.load(Ordering::Relaxed)),
             // Times the session's send waited for the channel (its pictures then skip ahead).
             "send_waits": f.map(|f| f.waits.load(Ordering::Relaxed)),
+            // Pictures and sound dropped because the driver fell behind (MEDIA_QUEUE_MAX).
+            "media_dropped": f.map(|f| f.media_dropped.load(Ordering::Relaxed)),
             "high_water_bytes": HIGH_WATER,
         })
     }
@@ -534,6 +542,14 @@ pub(crate) fn peers_json(room: &str) -> Vec<serde_json::Value> {
 pub(crate) struct Flow {
     /// Bytes the session sent that the driver has not taken yet.
     unwritten: AtomicUsize,
+    /// Video, sound and voice bytes the session sent that the driver has not taken yet
+    /// ([`MEDIA_QUEUE_MAX`]).
+    pub(crate) media: AtomicUsize,
+    /// A picture was dropped at [`MEDIA_QUEUE_MAX`]: 1 until the driver asked for a keyframe,
+    /// then 2 until one comes; pictures before it are dropped (they would not decode).
+    pub(crate) video_gap: std::sync::atomic::AtomicU8,
+    /// Media messages dropped at [`MEDIA_QUEUE_MAX`].
+    pub(crate) media_dropped: AtomicU64,
     /// Bytes the driver holds plus what the data channel buffers.
     queued: AtomicUsize,
     closed: AtomicBool,
@@ -549,6 +565,16 @@ pub(crate) struct Flow {
 }
 
 impl Flow {
+    /// Room for `len` media bytes in the driver's queue: counted if so (the driver takes them
+    /// off as it takes the message), refused and counted as dropped if not.
+    fn take_media(&self, len: usize) -> bool {
+        if self.media.fetch_add(len, Ordering::Relaxed) + len <= MEDIA_QUEUE_MAX {
+            return true;
+        }
+        self.media.fetch_sub(len, Ordering::Relaxed);
+        self.media_dropped.fetch_add(1, Ordering::Relaxed);
+        false
+    }
     fn pending(&self) -> usize {
         self.unwritten.load(Ordering::Relaxed) + self.queued.load(Ordering::Relaxed)
     }
@@ -650,6 +676,8 @@ impl crate::join::GuestSocket for RtcSocket {
             return Err(());
         }
         match m {
+            // Over the cap a sound frame goes: the browser conceals its gap.
+            Message::Binary(b) if !self.flow.take_media(b.len()) => Ok(()),
             Message::Binary(b) => self.up.send(rtc::Cmd::Audio(self.id, b)).map_err(|_| ()),
             _ => Ok(()),
         }
@@ -663,6 +691,9 @@ impl crate::join::GuestSocket for RtcSocket {
             return self.send(m).await;
         };
         if self.info.voice.load(Ordering::Relaxed) {
+            if !self.flow.take_media(b.len()) {
+                return Ok(());
+            }
             return self.up.send(rtc::Cmd::Voice(self.id, b)).map_err(|_| ());
         }
         // No voice channel: with the rest, unless that is backed up (then the bundle is late
@@ -680,6 +711,19 @@ impl crate::join::GuestSocket for RtcSocket {
             return Err(());
         }
         match m {
+            Message::Binary(b) if !self.flow.take_media(b.len()) => {
+                // A dropped picture: the driver skips to the next keyframe and asks for one. (A
+                // dropped codec header leaves the driver the one it holds.)
+                if b.first() == Some(&1) {
+                    let _ = self.flow.video_gap.compare_exchange(
+                        0,
+                        1,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                }
+                Ok(())
+            }
             Message::Binary(b) => self.up.send(rtc::Cmd::Video(self.id, b)).map_err(|_| ()),
             _ => Ok(()),
         }

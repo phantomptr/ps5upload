@@ -31,6 +31,9 @@ const READ_SESSIONS: usize = 4;
 const STEP: std::time::Duration = std::time::Duration::from_secs(30);
 /// Longest wait for a server to answer `ABOR` and the `NOOP` after it.
 const RECLAIM: std::time::Duration = std::time::Duration::from_secs(10);
+/// Longest wait for the control session while another command of this connection has it.
+/// Every command on it is bounded by [`STEP`], so a wait past this means it is stuck.
+const CONTROL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Longest wait for a server to confirm a file once all of it was sent.
 const PUT_COMMIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -520,26 +523,25 @@ pub struct FtpFs {
     /// leaves the data connection's TLS handshake waiting forever, so trying MLSD and falling
     /// back is not an option there.
     mlsd: bool,
+    /// The control session, for one short command at a time. An upload never holds it: it
+    /// writes over a session of its own (FTP has one transfer per session), so another job on
+    /// the same server is not left waiting for the whole file.
     session: Mutex<Ftp>,
-    /// Set while an upload holds `session` (FTP has one transfer per session): a listing then
-    /// goes over a read session instead of waiting for the whole file.
-    writing: std::sync::atomic::AtomicBool,
     pages: super::Pages,
 }
 
-/// A file being written over STOR, holding the session it was started on. A failed or given-up
-/// write drops the data connection, which the session remembers: its next command reads the
-/// reply first.
-struct FtpWriter<'a> {
-    _session: tokio::sync::MutexGuard<'a, Ftp>,
-    _writing: Writing<'a>,
+/// A file being written over STOR on a session of its own. A failed or given-up write closes
+/// that session with the data connection; a finished one goes back to the read sessions.
+struct FtpWriter {
+    session: Session,
+    readers: Readers,
     stream: suppaftp::tokio::TransferStream<suppaftp::tokio::AsyncRustlsStream>,
     host: String,
     path: String,
 }
 
 #[async_trait::async_trait]
-impl super::RemoteWriter for FtpWriter<'_> {
+impl super::RemoteWriter for FtpWriter {
     async fn write(&mut self, data: &[u8]) -> Result<(), RemoteError> {
         super::write_all_to(&mut self.stream, data, &self.path)
             .await
@@ -547,24 +549,27 @@ impl super::RemoteWriter for FtpWriter<'_> {
     }
 
     async fn finish(self: Box<Self>) -> Result<(), RemoteError> {
-        let (host, path) = (self.host, self.path);
+        let Self {
+            session,
+            readers,
+            stream,
+            host,
+            path,
+        } = *self;
         // The server answers once the file is on its disk, which a slow NAS takes a while over.
-        tokio::time::timeout(PUT_COMMIT, self.stream.finish())
+        tokio::time::timeout(PUT_COMMIT, stream.finish())
             .await
             .map_err(|_| RemoteError::Io(format!("{host}: no answer after writing {path}")))?
-            .map_err(|e| map_err(&host, e))
+            .map_err(|e| map_err(&host, e))?;
+        // Confirmed: the session is free again, and the next file of a folder upload reuses it.
+        let mut idle = readers.lock().await;
+        if idle.len() < READ_SESSIONS {
+            idle.push(session);
+        }
+        Ok(())
     }
 
     async fn abort(self: Box<Self>) {}
-}
-
-/// [`FtpFs::writing`] while a writer lives: cleared when it goes, however it goes.
-struct Writing<'a>(&'a std::sync::atomic::AtomicBool);
-
-impl Drop for Writing<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
 }
 
 /// `path` ("/games/x") under `home` ("/ftp/t") on the server.
@@ -631,15 +636,30 @@ impl FtpFs {
             live: Arc::default(),
             mlsd,
             session: Mutex::new(session),
-            writing: Default::default(),
             pages: Default::default(),
         })
+    }
+
+    /// The control session, waited for no longer than [`CONTROL_WAIT`]: a job never sits at
+    /// "running" behind another one's stuck command.
+    async fn control(&self, what: &str) -> Result<tokio::sync::MutexGuard<'_, Ftp>, RemoteError> {
+        tokio::time::timeout(CONTROL_WAIT, self.session.lock())
+            .await
+            .map_err(|_| {
+                RemoteError::Io(format!(
+                    "{}: the connection stayed busy with another task for {} s ({what})",
+                    self.host,
+                    CONTROL_WAIT.as_secs()
+                ))
+            })
     }
 
     /// SIZE, then MDTM, on one exact path.
     async fn probe(&self, path: &str) -> Probe {
         let full = under(&self.home, path);
-        let mut s = self.session.lock().await;
+        let Ok(mut s) = self.control("a file check").await else {
+            return Probe::Unknown;
+        };
         let size = tokio::time::timeout(STEP, s.size(full.as_str())).await;
         let size_absent = match size {
             Ok(Ok(n)) => return Probe::Present(Some(n as u64)),
@@ -660,9 +680,9 @@ impl FtpFs {
         self.counts
             .1
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        // An upload holds the session for its whole file: a listing meanwhile (the user
-        // browsing the server) goes over a read session rather than wait for it to end.
-        if self.writing.load(std::sync::atomic::Ordering::SeqCst) {
+        // The control session is busy (another job's command): a listing meanwhile (the user
+        // browsing the server) goes over a read session rather than wait for it.
+        let Ok(mut s) = self.session.try_lock() else {
             let mut side = self.side_session().await?;
             let listed = self.list_on(&mut side.ftp, dir).await;
             if listed.is_ok() {
@@ -672,8 +692,7 @@ impl FtpFs {
                 }
             }
             return listed;
-        }
-        let mut s = self.session.lock().await;
+        };
         self.list_on(&mut s, dir).await
     }
 
@@ -682,7 +701,7 @@ impl FtpFs {
     /// answer as an empty one (which LIST of its path can, on a server that globs). `None` when
     /// the answer says neither (no answer, or one other than success and 550).
     async fn folder_there(&self, full: &str) -> Option<bool> {
-        let mut s = self.session.lock().await;
+        let mut s = self.control("a folder check").await.ok()?;
         cwd_says(&mut s, full).await
     }
 
@@ -1069,7 +1088,7 @@ impl RemoteFs for FtpFs {
         // (or a folder, which SIZE refuses) falls back to the listing.
         let full = under(&self.home, path);
         let sized = {
-            let mut s = self.session.lock().await;
+            let mut s = self.control("a file size").await?;
             let host = self.host.as_str();
             timed(host, "a file size", async {
                 s.size(full.as_str()).await.map_err(|e| map_err(host, e))
@@ -1138,7 +1157,7 @@ impl RemoteFs for FtpFs {
     async fn create_dir(&self, path: &str) -> Result<(), RemoteError> {
         let full = under(&self.home, path);
         let made = {
-            let mut s = self.session.lock().await;
+            let mut s = self.control("making a folder").await?;
             let host = self.host.as_str();
             timed(host, "making a folder", async {
                 s.mkdir(full.as_str()).await.map_err(|e| map_err(host, e))
@@ -1197,7 +1216,7 @@ impl RemoteFs for FtpFs {
         };
         target_free(to, name, listing, probe)?;
         let (src, dst) = (under(&self.home, from), under(&self.home, to));
-        let mut s = self.session.lock().await;
+        let mut s = self.control("a rename").await?;
         let host = self.host.as_str();
         timed(host, "a rename", async {
             s.rename(src.as_str(), dst.as_str())
@@ -1207,10 +1226,10 @@ impl RemoteFs for FtpFs {
         .await
     }
 
-    /// STOR in binary mode on the shared session: no limit on the whole file (a game file takes
-    /// minutes), only on a server that stops taking bytes. A failed or cancelled write drops the
-    /// data connection, which the session remembers: its next command reads the reply first.
-    /// The writer holds the session for the whole file: FTP has one transfer per session.
+    /// STOR in binary mode: no limit on the whole file (a game file takes minutes), only on a
+    /// server that stops taking bytes. The writer has a session of its own for the whole file
+    /// (FTP has one transfer per session), so the control session stays free for other jobs on
+    /// this server. A failed or cancelled write closes that session.
     /// Always from the start (STOR): REST before STOR is not one every server keeps to.
     async fn create_writer<'a>(
         &'a self,
@@ -1224,8 +1243,9 @@ impl RemoteFs for FtpFs {
             )));
         }
         let full = under(&self.home, path);
-        let mut s = self.session.lock().await;
+        let mut session = self.side_session().await?;
         let host = self.host.as_str();
+        let s = &mut session.ftp;
         timed(host, "starting an upload", async {
             s.transfer_type(FileType::Binary)
                 .await
@@ -1238,11 +1258,9 @@ impl RemoteFs for FtpFs {
                 .map_err(|e| map_err(host, e))
         })
         .await?;
-        self.writing
-            .store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(Box::new(FtpWriter {
-            _session: s,
-            _writing: Writing(&self.writing),
+            session,
+            readers: Arc::clone(&self.readers),
             stream,
             host: self.host.clone(),
             path: path.to_string(),
@@ -1251,7 +1269,7 @@ impl RemoteFs for FtpFs {
 
     async fn remove_file(&self, path: &str) -> Result<(), RemoteError> {
         let full = under(&self.home, path);
-        let mut s = self.session.lock().await;
+        let mut s = self.control("removing a file").await?;
         let host = self.host.as_str();
         timed(host, "removing a file", async {
             s.rm(full.as_str()).await.map_err(|e| map_err(host, e))
@@ -1266,7 +1284,7 @@ impl RemoteFs for FtpFs {
             ));
         }
         let full = under(&self.home, path);
-        let mut s = self.session.lock().await;
+        let mut s = self.control("removing a folder").await?;
         let host = self.host.as_str();
         timed(host, "removing a folder", async {
             s.rmdir(full.as_str()).await.map_err(|e| map_err(host, e))
@@ -1879,6 +1897,18 @@ mod tests {
                                 drop(d);
                                 "226 Options: -l".into()
                             }
+                            // Takes the file and keeps nothing of it.
+                            "STOR" => {
+                                let Some(l) = data.take() else {
+                                    wr.write_all(b"425 No data connection\r\n").await.ok();
+                                    continue;
+                                };
+                                wr.write_all(b"150 Accepted data connection\r\n").await.ok();
+                                let (mut d, _) = l.accept().await.unwrap();
+                                let mut sink = Vec::new();
+                                d.read_to_end(&mut sink).await.ok();
+                                "226 File successfully transferred".into()
+                            }
                             "QUIT" => {
                                 wr.write_all(b"221 Goodbye\r\n").await.ok();
                                 break;
@@ -1924,8 +1954,8 @@ mod tests {
         ));
     }
 
-    /// An upload holds the session for its whole file; browsing meanwhile is answered over
-    /// another session, not after the upload.
+    /// Another job holds the control session (one command at a time); browsing meanwhile is
+    /// answered over another session, not after it.
     #[tokio::test]
     async fn browsing_is_not_held_up_by_an_upload() {
         let port = globbing_server().await;
@@ -1938,7 +1968,6 @@ mod tests {
         };
         let fs = FtpFs::connect(&conn, &secret, false).await.unwrap();
         let held = fs.session.lock().await;
-        fs.writing.store(true, std::sync::atomic::Ordering::SeqCst);
         let page =
             tokio::time::timeout(std::time::Duration::from_secs(10), fs.list(GLOB_DIR, None))
                 .await
@@ -1950,6 +1979,40 @@ mod tests {
         fs.list(GLOB_DIR, None).await.unwrap();
         assert_eq!(fs.counters().0, sign_ins);
         drop(held);
+    }
+
+    /// Audit 5: an upload writes over a session of its own, so another job's command on the same
+    /// server (a folder made, a file sized) is answered while the file is still going, and the
+    /// session is kept for the next file once the server confirms this one.
+    #[tokio::test]
+    async fn an_upload_does_not_hold_up_other_jobs_on_the_server() {
+        let port = globbing_server().await;
+        let mut conn = crate::remote::store::conn("t", crate::remote::store::Protocol::Ftp);
+        conn.host = "127.0.0.1".into();
+        conn.port = port;
+        conn.user = "t".into();
+        let secret = Secret::Password {
+            password: "t".into(),
+        };
+        let fs = FtpFs::connect(&conn, &secret, false).await.unwrap();
+        let mut w = fs.create_writer("/torrents/a.bin", 4, 0).await.unwrap();
+        w.write(b"abcd").await.unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            fs.create_dir("/torrents/made"),
+        )
+        .await
+        .expect("another job waited for the upload")
+        .unwrap();
+        w.finish().await.unwrap();
+        let sign_ins = fs.counters().0;
+        let w = fs.create_writer("/torrents/b.bin", 0, 0).await.unwrap();
+        w.finish().await.unwrap();
+        assert_eq!(
+            fs.counters().0,
+            sign_ins,
+            "the upload session was not reused"
+        );
     }
 
     /// A server whose first RETR sends only the first `cut` bytes of `body` and closes the data

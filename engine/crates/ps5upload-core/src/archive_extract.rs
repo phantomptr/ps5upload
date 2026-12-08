@@ -542,9 +542,15 @@ fn extract_tar(archive: &Path, sink: &mut Sink) -> Result<()> {
         fn end(&mut self) -> std::io::Result<()> {
             if let Some((f, p)) = self.out.take() {
                 if self.sink.durable {
-                    free::flush_file(&f).map_err(|e| {
-                        std::io::Error::new(e.kind(), format!("flush {}: {e}", p.display()))
-                    })?;
+                    if let Err(e) = free::flush_file(&f) {
+                        // As a zip/7z/RAR file that fails: no half-kept copy is left.
+                        drop(f);
+                        let _ = std::fs::remove_file(&p);
+                        return Err(std::io::Error::new(
+                            e.kind(),
+                            format!("flush {}: {e}", p.display()),
+                        ));
+                    }
                 }
             }
             Ok(())
@@ -561,6 +567,14 @@ fn extract_tar(archive: &Path, sink: &mut Sink) -> Result<()> {
         failed: None,
     };
     let walked = tar_walk(archive, &layout, 0, &mut v, cancel);
+    // A file the walk stopped inside (a write that failed, a cancel, the archive cut short):
+    // a durable unpack removes it, as `Sink::file_checked` does for zip, 7z and RAR.
+    if (walked.is_err() || v.failed.is_some()) && v.sink.durable {
+        if let Some((f, p)) = v.out.take() {
+            drop(f);
+            let _ = std::fs::remove_file(&p);
+        }
+    }
     if let Some(e) = v.failed.take() {
         return Err(e);
     }
@@ -757,5 +771,51 @@ mod tests {
             let e = host_path(dest, bad).unwrap_err().to_string();
             assert!(e.contains("cannot write") && e.contains(bad), "{bad}: {e}");
         }
+    }
+
+    /// Audit 13: a durable (free-as-you-go) tar unpack that stops inside a file removes that
+    /// file, as zip, 7z and RAR do, instead of leaving a half-written copy.
+    #[test]
+    fn a_durable_tar_unpack_that_stops_mid_file_leaves_no_half_file() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let base = crate::test_tmp::temp_path(format!("ps5u-tarhalf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let archive = base.join("g.tar");
+        {
+            let mut b = tar::Builder::new(std::fs::File::create(&archive).unwrap());
+            let body = vec![7u8; 2 << 20];
+            let mut h = tar::Header::new_gnu();
+            h.set_size(body.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            b.append_data(&mut h, "big.bin", body.as_slice()).unwrap();
+            b.finish().unwrap();
+        }
+        let dest = base.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        let cancel = AtomicBool::new(false);
+        // Cancelled once the first chunk of the file is written.
+        let mut on_bytes = |done: u64, _: u64| {
+            if done > 0 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        };
+        let mut sink = super::Sink {
+            dest: &dest,
+            discard: false,
+            durable: true,
+            done: 0,
+            total: 2 << 20,
+            on_bytes: &mut on_bytes,
+            cancel: &cancel,
+        };
+        let r = super::extract_tar(&archive, &mut sink);
+        assert!(r.is_err(), "the cancel did not stop the unpack");
+        assert!(
+            !dest.join("big.bin").exists(),
+            "a half-written file was left"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

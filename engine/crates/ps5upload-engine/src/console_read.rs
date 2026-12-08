@@ -10,6 +10,7 @@
 //! as long as the reads stay sequential.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -53,16 +54,24 @@ fn to_io(e: anyhow::Error) -> io::Error {
 }
 
 /// `want` bytes at `offset`, looped until they arrived or the file ended, each call retried
-/// on a transient failure. A short reply is looped, not taken as the end.
+/// on a transient failure. A short reply is looped, not taken as the end. A set `stop` ends it
+/// before the next call (a read-ahead nobody wants any more).
 fn fetch_chunk(
     fetch: &Fetch,
     offset: u64,
     want: u64,
     retry_pause: Duration,
+    stop: &AtomicBool,
 ) -> io::Result<Vec<u8>> {
     let mut out: Vec<u8> = Vec::with_capacity(want as usize);
     let mut failures = 0;
     while (out.len() as u64) < want {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "the read-ahead was stopped",
+            ));
+        }
         let at = offset + out.len() as u64;
         match fetch(at, want - out.len() as u64) {
             Ok(b) if b.is_empty() => break,
@@ -89,9 +98,10 @@ fn fetch_window(
     start: u64,
     want: u64,
     retry_pause: Duration,
+    stop: &AtomicBool,
 ) -> io::Result<Vec<u8>> {
     if want <= CHUNK {
-        return fetch_chunk(fetch, start, want, retry_pause);
+        return fetch_chunk(fetch, start, want, retry_pause, stop);
     }
     let spans: Vec<(u64, u64)> = (0..want.div_ceil(CHUNK))
         .map(|i| (start + i * CHUNK, CHUNK.min(want - i * CHUNK)))
@@ -99,7 +109,7 @@ fn fetch_window(
     let parts: Vec<io::Result<Vec<u8>>> = std::thread::scope(|s| {
         let handles: Vec<_> = spans
             .iter()
-            .map(|&(at, n)| s.spawn(move || fetch_chunk(fetch, at, n, retry_pause)))
+            .map(|&(at, n)| s.spawn(move || fetch_chunk(fetch, at, n, retry_pause, stop)))
             .collect();
         handles
             .into_iter()
@@ -121,9 +131,22 @@ fn fetch_window(
     Ok(out)
 }
 
+/// Never set: the fetch the caller waits on is never stopped.
+static NEVER: AtomicBool = AtomicBool::new(false);
+
 struct Ahead {
     start: u64,
-    task: JoinHandle<io::Result<Vec<u8>>>,
+    task: Option<JoinHandle<io::Result<Vec<u8>>>>,
+    /// Set when this window is no longer wanted (a seek elsewhere, or the reader dropped after
+    /// a cancel): its thread then sends no more reads to the console.
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Ahead {
+    /// Not joined: a read already sent ends on its own, and nothing after it is asked.
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// A console file as a `ReadSeek`: `len` from `fs.stat`, bytes from `fs.read`.
@@ -164,12 +187,18 @@ impl ConsoleReader {
         let sequential = self.pos == self.last_end;
         let prefetched = match self.ahead.take() {
             // A fetch that failed is repeated here, where the caller sees the final error.
-            Some(a) if a.start == self.pos => a.task.join().ok().and_then(Result::ok),
+            // Joined before `a` drops, so its stop comes after the thread is done.
+            Some(mut a) if a.start == self.pos => a
+                .task
+                .take()
+                .and_then(|t| t.join().ok())
+                .and_then(Result::ok),
+            // Any other window is dropped here, which stops its thread.
             _ => None,
         };
         let data = match prefetched {
             Some(d) if !d.is_empty() => d,
-            _ => fetch_window(&self.fetch, self.pos, want, self.retry_pause)?,
+            _ => fetch_window(&self.fetch, self.pos, want, self.retry_pause, &NEVER)?,
         };
         if data.is_empty() {
             return Err(io::Error::new(
@@ -183,9 +212,16 @@ impl ConsoleReader {
         if sequential && self.last_end < self.len {
             let (fetch, start, pause) = (self.fetch.clone(), self.last_end, self.retry_pause);
             let n = WINDOW.min(self.len - start);
+            let stop = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&stop);
+            // Dropped with the reader (a cancelled convert) or when a seek leaves it unused,
+            // which stops it: see [`Ahead`].
             self.ahead = Some(Ahead {
                 start,
-                task: std::thread::spawn(move || fetch_window(&fetch, start, n, pause)),
+                task: Some(std::thread::spawn(move || {
+                    fetch_window(&fetch, start, n, pause, &flag)
+                })),
+                stop,
             });
         }
         Ok(())
@@ -444,7 +480,7 @@ mod tests {
             }
             inner(off, len)
         });
-        let got = fetch_window(&fetch, 0, WINDOW, NO_PAUSE).unwrap();
+        let got = fetch_window(&fetch, 0, WINDOW, NO_PAUSE, &NEVER).unwrap();
         assert_eq!(got, bytes[..(CHUNK + 10) as usize]);
     }
 
@@ -457,5 +493,31 @@ mod tests {
         let e = r.read_to_end(&mut got).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
         assert_eq!(got, bytes);
+    }
+
+    /// Audit 9: a reader dropped (a cancelled convert) stops its read-ahead instead of letting
+    /// it go on sending reads to the console for the rest of the window.
+    #[test]
+    fn a_dropped_reader_stops_its_read_ahead() {
+        let bytes = data((WINDOW * 2) as usize);
+        let inner = from_bytes(bytes.clone());
+        let ahead_calls = Arc::new(AtomicUsize::new(0));
+        let calls = ahead_calls.clone();
+        // 64 KiB a reply, 5 ms each: a whole read-ahead window is 128 calls, 32 per thread.
+        let fetch: Fetch = Arc::new(move |off, len| {
+            if off >= WINDOW {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            inner(off, len.min(64 * 1024))
+        });
+        let mut r = reader(&bytes, fetch);
+        let mut one = [0u8; 1];
+        r.read_exact(&mut one).unwrap();
+        drop(r);
+        // Long past the ~160 ms the whole window would take.
+        std::thread::sleep(Duration::from_millis(500));
+        let n = ahead_calls.load(Ordering::SeqCst);
+        assert!(n < 32, "the read-ahead went on after the drop: {n} reads");
     }
 }

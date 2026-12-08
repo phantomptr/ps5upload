@@ -1729,7 +1729,10 @@ impl Driver {
             }
             Cmd::Video(id, b) => {
                 if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
-                    to_track(p, &b, Instant::now());
+                    p.flow.media.fetch_sub(b.len(), Ordering::Relaxed);
+                    if past_video_gap(p, &b) {
+                        to_track(p, &b, Instant::now());
+                    }
                 }
             }
             Cmd::AudioOn(id) => {
@@ -1744,11 +1747,13 @@ impl Driver {
             }
             Cmd::Audio(id, b) => {
                 if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
+                    p.flow.media.fetch_sub(b.len(), Ordering::Relaxed);
                     to_audio(p, &b, Instant::now());
                 }
             }
             Cmd::Voice(id, b) => {
                 if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
+                    p.flow.media.fetch_sub(b.len(), Ordering::Relaxed);
                     to_voice(p, &b);
                 }
             }
@@ -2633,6 +2638,31 @@ fn to_track(p: &mut Peer, b: &[u8], now: Instant) {
         }
         _ => {}
     }
+}
+
+/// Whether a video message goes on to the track after pictures were dropped at the media queue's
+/// cap ([`super::MEDIA_QUEUE_MAX`]): none is, until a keyframe; the keyframe is asked for once.
+fn past_video_gap(p: &mut Peer, b: &[u8]) -> bool {
+    let gap = p.flow.video_gap.load(Ordering::Relaxed);
+    if gap == 0 || b.first() != Some(&1) {
+        return true;
+    }
+    let hevc = p.video.as_ref().is_some_and(|v| v.hevc);
+    if crate::rp_stream_api::is_keyframe(&b[1..], hevc) {
+        // A drop after this keyframe was queued sets the gap again, and is not lost here.
+        let _ = p
+            .flow
+            .video_gap
+            .compare_exchange(gap, 0, Ordering::Relaxed, Ordering::Relaxed);
+        return true;
+    }
+    if gap == 1 {
+        p.flow.video_gap.store(2, Ordering::Relaxed);
+        if let Some(tx) = &p.to_session {
+            let _ = tx.try_send(Message::Text(r#"{"keyframe":true}"#.into()));
+        }
+    }
+    false
 }
 
 /// The track's queue into str0m's as it takes them ([`Catchup::pump`]): the counts, the log line
