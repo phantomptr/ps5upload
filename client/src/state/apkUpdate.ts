@@ -154,6 +154,11 @@ const setStep = (step: ApkStep) => useApkUpdateStore.setState({ step });
 const POLL_MS = 500;
 /** Give up watching a dialog nobody answers (the app keeps working either way). */
 const WATCH_LIMIT_MS = 30 * 60 * 1000;
+/** How long Android gets to show its dialog after taking the APK. AppUpdater.kt stays on
+ *  "writing" when its install receiver never fires, and mobile has no Cancel: past this the row
+ *  says the dialog did not come and the update can be tried again. Copying even a large APK
+ *  into the session takes seconds. */
+export const DIALOG_LIMIT_MS = 2 * 60 * 1000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -196,7 +201,11 @@ async function startInstall(bridge: UpdaterBridge, path: string): Promise<string
       return null;
     }
     if (s.state === "confirm") break;
-    if (Date.now() - started > WATCH_LIMIT_MS) return null;
+    if (Date.now() - started > DIALOG_LIMIT_MS) {
+      const message = installRefusalMessage("no-dialog");
+      setStep({ kind: "failed", message });
+      return message;
+    }
     await sleep(POLL_MS);
   }
   void (async () => {

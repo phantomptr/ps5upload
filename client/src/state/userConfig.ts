@@ -207,7 +207,12 @@ export async function hydrateFromUserConfig(): Promise<void> {
   try {
     data = await invoke<SettingsSnapshot | null>("user_config_load");
   } catch {
-    return; // command not available, or file unreadable — stay on localStorage
+    // Command not available, or the file is damaged: stay on localStorage. The Rust shell still
+    // gets the engine address (its own commands otherwise talk to the local engine while the page
+    // talks to a remote one), and the file is rewritten from these values.
+    pushEngineUrl(useEngineStore.getState().engineUrl);
+    await persistNow();
+    return;
   }
   // The restored settings are the ones asked for. The file still holds the ones from before the
   // restore, and applying it put the theme, the language, the engine address, the save folder,

@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) })
 vi.mock("../lib/openExternalUrl", () => ({ openExternalUrl: vi.fn(async () => true) }));
 
 import {
+  DIALOG_LIMIT_MS,
   apkUpdaterAvailable,
   downloadAndInstallApk,
   installRefusalMessage,
@@ -140,6 +141,15 @@ describe("downloadAndInstallApk", () => {
     const p = downloadAndInstallApk(RESULT);
     await vi.advanceTimersByTimeAsync(2000);
     expect(await p).toBe("The update did not install. Try again, or use the download page.");
+  });
+
+  it("stops waiting when Android never shows its dialog, so the update can be tried again", async () => {
+    fakeBridge({ states: ["writing"] });
+    updateDownloadApk.mockResolvedValue({ path: "/p.apk", bytes: 1, verified: true });
+    const p = downloadAndInstallApk(RESULT);
+    await vi.advanceTimersByTimeAsync(DIALOG_LIMIT_MS + 1000);
+    expect(await p).toBe(installRefusalMessage("no-dialog"));
+    expect(useApkUpdateStore.getState().step.kind).toBe("failed");
   });
 
   it("goes back to idle when the dialog is cancelled", async () => {

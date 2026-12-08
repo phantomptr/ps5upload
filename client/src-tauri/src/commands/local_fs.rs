@@ -14,8 +14,10 @@
 //! commands back that flow; on desktop they are harmless helpers.
 
 use serde::Serialize;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct LocalEntry {
     name: String,
     path: String,
@@ -28,6 +30,7 @@ pub struct LocalEntry {
 /// than failing the whole listing. With `limit`, one page of that order from `offset`: the in-app
 /// browser asks for pages, since a folder of 100k entries (a phone's camera backup, say) as one
 /// IPC reply is many MB of JSON. Off the async workers: a read and a stat per entry.
+/// A page past the first reuses the sorted listing the first page read (see [`ListingCache`]).
 #[tauri::command]
 pub async fn local_list_dir(
     path: String,
@@ -39,11 +42,81 @@ pub async fn local_list_dir(
         .map_err(|e| format!("local_list_dir: {e}"))?
 }
 
+/// A sorted listing kept for the pages after the first. Each page used to read, stat and sort the
+/// whole folder again, so the 50 pages of a 100k-entry folder did 50 × 100k stats. A first page
+/// (offset 0, which is also what opening or refreshing a folder asks for) always reads the folder
+/// afresh and replaces what is kept for it; later pages reuse it while the folder's modified time
+/// is unchanged and it is younger than [`LISTING_TTL`]. Only paged listings longer than their
+/// first page are kept, for at most [`LISTING_CACHE_MAX`] folders.
+struct ListingCache {
+    path: String,
+    mtime: Option<SystemTime>,
+    at: Instant,
+    entries: Arc<Vec<LocalEntry>>,
+}
+
+const LISTING_CACHE_MAX: usize = 4;
+const LISTING_TTL: Duration = Duration::from_secs(5 * 60);
+
+static LISTINGS: Mutex<Vec<ListingCache>> = Mutex::new(Vec::new());
+
+fn dir_mtime(path: &str) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn cached_listing(path: &str) -> Option<Arc<Vec<LocalEntry>>> {
+    let cache = LISTINGS.lock().ok()?;
+    let hit = cache.iter().find(|c| c.path == path)?;
+    let fresh =
+        hit.at.elapsed() < LISTING_TTL && hit.mtime.is_some() && hit.mtime == dir_mtime(path);
+    fresh.then(|| hit.entries.clone())
+}
+
+fn keep_listing(path: &str, mtime: Option<SystemTime>, entries: Option<Arc<Vec<LocalEntry>>>) {
+    let Ok(mut cache) = LISTINGS.lock() else {
+        return;
+    };
+    cache.retain(|c| c.path != path);
+    let Some(entries) = entries else { return };
+    if cache.len() >= LISTING_CACHE_MAX {
+        cache.remove(0);
+    }
+    cache.push(ListingCache {
+        path: path.to_string(),
+        mtime,
+        at: Instant::now(),
+        entries,
+    });
+}
+
 fn read_sorted(
     path: &str,
     offset: Option<usize>,
     limit: Option<usize>,
 ) -> Result<Vec<LocalEntry>, String> {
+    let start = offset.unwrap_or(0);
+    let cached = match limit {
+        Some(_) if start > 0 => cached_listing(path),
+        _ => None,
+    };
+    let all = match cached {
+        Some(all) => all,
+        None => {
+            // Taken before the read: a change during it leaves the kept copy stale, never current.
+            let mtime = dir_mtime(path);
+            let all = Arc::new(read_all_sorted(path)?);
+            // Kept only when there are pages after this one.
+            let more = limit.is_some_and(|n| all.len() > start.saturating_add(n));
+            keep_listing(path, mtime, more.then(|| all.clone()));
+            all
+        }
+    };
+    let start = start.min(all.len());
+    let end = limit.map_or(all.len(), |n| start.saturating_add(n).min(all.len()));
+    Ok(all[start..end].to_vec())
+}
+
+fn read_all_sorted(path: &str) -> Result<Vec<LocalEntry>, String> {
     let rd = std::fs::read_dir(path).map_err(|e| format!("read_dir {path}: {e}"))?;
     let mut out: Vec<LocalEntry> = Vec::new();
     for ent in rd.flatten() {
@@ -63,10 +136,6 @@ fn read_sorted(
         (false, true) => std::cmp::Ordering::Greater,
         _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
     });
-    let start = offset.unwrap_or(0).min(out.len());
-    let end = limit.map_or(out.len(), |n| start.saturating_add(n).min(out.len()));
-    out.truncate(end);
-    out.drain(..start);
     Ok(out)
 }
 
@@ -730,6 +799,43 @@ mod paging_tests {
         assert_eq!(names(Some(2), Some(2)), ["b.txt", "c.txt"]);
         assert_eq!(names(Some(3), Some(2)), ["c.txt"]);
         assert!(names(Some(9), Some(2)).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Later pages come from the listing the first page read; a first page (a refresh) reads the
+    /// folder again.
+    #[test]
+    fn later_pages_reuse_the_first_pages_listing_and_a_first_page_reads_again() {
+        let dir =
+            crate::test_tmp::temp_path(format!("ps5upload-local-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let path = dir.to_string_lossy().into_owned();
+        let names = |offset, limit| -> Vec<String> {
+            read_sorted(&path, Some(offset), Some(limit))
+                .unwrap()
+                .into_iter()
+                .map(|e| e.name)
+                .collect()
+        };
+        assert_eq!(names(0, 2), ["a", "b"]);
+        assert!(super::cached_listing(&path).is_some());
+        // Changing a file's contents leaves the folder's modified time alone: the kept listing
+        // still answers (sizes are as of the first page, like one listing in pages).
+        std::fs::write(dir.join("c"), b"longer").unwrap();
+        let rest = read_sorted(&path, Some(2), Some(2)).unwrap();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].size, 1);
+        // A first page reads again.
+        assert_eq!(
+            read_sorted(&path, Some(0), Some(5)).unwrap()[2].size,
+            "longer".len() as u64
+        );
+        // Everything fit in that page: nothing is kept.
+        assert!(super::cached_listing(&path).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

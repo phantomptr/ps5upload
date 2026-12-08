@@ -30,16 +30,20 @@ fn a_missing_or_empty_file_is_no_settings() {
     assert_eq!(load_from(&path).unwrap(), JsonValue::Null);
 }
 
-/// People edit this file by hand: a typo must be reported, not read as "no settings", which the
-/// renderer would then save its defaults over.
+/// People edit this file by hand: a typo must be reported, not read as "no settings". The renderer
+/// then writes the file from the settings it has, so the damaged one is kept as settings.json.bad.
 #[test]
-fn a_damaged_file_is_an_error_and_stays_on_disk() {
+fn a_damaged_file_is_an_error_and_is_kept_as_a_copy() {
     let dir = Scratch::new("damaged");
     std::fs::create_dir_all(&dir.0).unwrap();
     let path = dir.0.join("settings.json");
     std::fs::write(&path, b"{\"theme\": ").unwrap();
     assert!(load_from(&path).unwrap_err().contains("parse"));
     assert_eq!(std::fs::read(&path).unwrap(), b"{\"theme\": ");
+    assert_eq!(
+        std::fs::read(dir.0.join("settings.json.bad")).unwrap(),
+        b"{\"theme\": "
+    );
 }
 
 #[test]
