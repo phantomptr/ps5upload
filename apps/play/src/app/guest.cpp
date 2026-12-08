@@ -343,7 +343,10 @@ void Guest::run() noexcept
                     ws_.send_text("{\"leave\":1}");
                 net::sleep_ms(50);
                 ws_.close();
-                joined_ = false;
+                // The stream's sinks end here too: the decoder went back, and the menu's sound
+                // came back, only when the host ended the room, never on Leave.
+                if (joined_.exchange(false))
+                    sinks_.end();
                 set_phase(GuestView::ended, "left");
                 final_state = true;
                 break;

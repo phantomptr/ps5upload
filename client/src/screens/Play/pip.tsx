@@ -254,8 +254,7 @@ export async function openPip(opts: { title: string; onBack: () => void }): Prom
       }}
     />,
   );
-  watchStreamEnd(cur);
-  return true;
+  return watchStreamEnd(cur, stream);
 }
 
 /**
@@ -328,6 +327,7 @@ function fallBackToVideo(kind: PipKind, canvas: HTMLCanvasElement): Promise<bool
 
 /** The canvas as a picture-in-picture video (Safari, and the fallback). */
 async function openVideoPip(canvas: HTMLCanvasElement): Promise<boolean> {
+  const stream = useRemotePlayStore.getState().stream;
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -358,16 +358,22 @@ async function openVideoPip(canvas: HTMLCanvasElement): Promise<boolean> {
     if (mode === "inline") onLeave();
   });
   useRemotePlayStore.getState().setPip("video");
-  watchStreamEnd(cur);
-  return true;
+  return watchStreamEnd(cur, stream);
 }
 
-/** The stream ended (Stop, the console): picture in picture closes with it. */
-function watchStreamEnd(cur: NonNullable<typeof open>): void {
+/** The stream ended (Stop, the console): picture in picture closes with it. `stream` is the one
+ *  the window was opened for: a Stop while the browser was still opening it (the awaits before
+ *  this) left a window with a frozen frame, holding the canvas capture, until closed by hand.
+ *  False when it was closed here. */
+function watchStreamEnd(cur: NonNullable<typeof open>, stream: unknown): boolean {
+  const ended = (s: ReturnType<typeof useRemotePlayStore.getState>) =>
+    !s.stream || s.stream !== stream || !s.pictureHere;
   const unsub = useRemotePlayStore.subscribe((s) => {
-    if ((!s.stream || !s.pictureHere) && open === cur) closePip();
+    if (ended(s) && open === cur) closePip();
   });
   cur.cleanups.push(unsub);
+  if (ended(useRemotePlayStore.getState()) && open === cur) closePip();
+  return open === cur;
 }
 
 /** The picture, filling its window, with a bar on hover: sound, keep the picture's shape and keep

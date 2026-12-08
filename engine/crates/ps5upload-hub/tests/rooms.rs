@@ -2280,8 +2280,8 @@ async fn ccode(h: &mut Ws, code: Option<&str>, pk: &str) -> Value {
 
 /// A console code points to its room and key, exactly `{"room","pk"}`; a new code replaces the
 /// old at once, a clear drops it, and it goes with the host's socket (closed, left or replaced)
-/// and the room. The code's case, dashes and spaces do not matter. Two rooms with one code: the
-/// newest wins.
+/// and the room. The code's case, dashes and spaces do not matter. Two live rooms with one code:
+/// only the same console key takes it over.
 #[tokio::test]
 async fn a_console_is_found_by_its_code_and_the_code_follows_the_host() {
     let t = start(cfg()).await;
@@ -2340,17 +2340,25 @@ async fn a_console_is_found_by_its_code_and_the_code_follows_the_host() {
     let _ = recv_close(&mut h3).await;
     assert_eq!(get(&t, &console_path("GHJ789"), &ip(9)).await.status, 404);
 
-    // One code, two rooms: the newest wins; the older one clearing does not take it away.
-    let (mut ha, _ra) = plain_host(&t, 4, &ip(4)).await;
+    // One code, two live rooms: another console key can't take it (someone who saw the code on
+    // the TV would get that console's handoff); the same console's key can, and the older room
+    // clearing does not take it away.
+    let (mut ha, ra) = plain_host(&t, 4, &ip(4)).await;
     let (mut hb, rb) = plain_host(&t, 5, &ip(5)).await;
     assert_eq!(ccode(&mut ha, Some("KMN222"), &console_pk(4)).await, ok);
-    assert_eq!(ccode(&mut hb, Some("KMN222"), &console_pk(5)).await, ok);
+    assert_eq!(
+        ccode(&mut hb, Some("KMN222"), &console_pk(5)).await,
+        json!({"t":"ccode","ok":false})
+    );
+    let a = get(&t, &console_path("KMN222"), &ip(9)).await;
+    assert_eq!(a.json(), json!({"room": ra, "pk": console_pk(4)}));
+    assert_eq!(ccode(&mut hb, Some("KMN222"), &console_pk(4)).await, ok);
     assert_eq!(ccode(&mut ha, None, "").await, ok);
     let a = get(&t, &console_path("KMN222"), &ip(9)).await;
-    assert_eq!(a.json(), json!({"room": rb, "pk": console_pk(5)}));
+    assert_eq!(a.json(), json!({"room": rb, "pk": console_pk(4)}));
 
     let m = t.hub.shared.metrics_text();
-    assert_eq!(metric(&m, "hub_consoles_find_total{result=\"found\"}"), 5);
+    assert_eq!(metric(&m, "hub_consoles_find_total{result=\"found\"}"), 6);
     assert!(metric(&m, "hub_out_bytes_total{class=\"console\"}") > 0);
     // Neither a code nor a fingerprint is in a log line or the metrics.
     for code in ["7KM29P", "ABC234", "DEF567", "GHJ789", "KMN222"] {

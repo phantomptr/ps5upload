@@ -1699,7 +1699,7 @@ export default function InstallPackageScreen({
   const archiveEl = hostReady ? <ArchivePackagesCard host={host} /> : null;
   const onPs5El = (
     <>
-      {hostReady && <ExternalPackages host={host} />}
+      {hostReady && <ExternalPackages key={hostOf(host)} host={host} />}
 
       <section data-testid="install-library">
         <header className="mb-2 flex flex-wrap items-center gap-2">
@@ -2393,7 +2393,11 @@ function ExternalPackages({ host }: { host: string }) {
         if (enrichedRef.current.has(p.path)) continue;
         enrichedRef.current.add(p.path);
         const m = await pkgMetadataConsole(transferAddr(host), p.path);
-        if (cancelled) return;
+        if (cancelled) {
+          // Not read to the end: let the next walk read it again.
+          enrichedRef.current.delete(p.path);
+          return;
+        }
         if (m && (m.title || m.appVer || m.category)) {
           setMeta((prev) => ({ ...prev, [p.path]: m }));
         }

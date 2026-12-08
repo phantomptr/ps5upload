@@ -182,7 +182,7 @@ if grep -q '^FAIL' "$results"; then
     exit 1
 fi
 # The system modules the app links (each one's libX.so import stub in the toolchain's lib/).
-ps4_libs=(kernel SceNet SceSysmodule SceUserService SceSystemService SceVideoOut ScePad SceVideodec2
+ps4_libs=(kernel SceNet SceSysmodule SceUserService SceSystemService SceVideoOut ScePad SceVideodec2 SceGnmDriver
           SceAudioOut SceAudioIn)
 # The sample Makefile's link line (OpenOrbis link.x, crt1.o, musl libc + libc++ and the
 # libkernel/libSce* import stubs).

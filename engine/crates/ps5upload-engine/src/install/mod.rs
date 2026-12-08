@@ -1608,6 +1608,15 @@ pub async fn install_handler(
                 .into_response();
         }
     }
+    // A home-screen restore finishes (uninstall, put-back) after its install slot is free: no
+    // other install starts on the console until it has ended.
+    if crate::title_restore_api::console_busy(&req.ps5_addr) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"ok":false,"error":"busy","reason":"restore_running"})),
+        )
+            .into_response();
+    }
     let job = match state.jobs.begin(&req.ps5_addr) {
         Ok(j) => j,
         Err(active) => {
@@ -1716,14 +1725,22 @@ async fn unless_stopped<T>(
 
 /// One call to the installer daemon, which may take as long as its 15-minute timeout to answer.
 /// The user stopping the job answers it with an error at once; `ended_by_stop` then ends the job.
+/// Sony's call keeps running on the PS5 after a stop, so it is followed to its end
+/// (`follow_abandoned`, as `hand_over_url` does): the console's next install waits for it
+/// instead of queueing silently behind it on the daemon.
 async fn install_call(
     state: &PkgInstallStateHandle,
     job: &str,
+    ip: &str,
     call: impl FnOnce() -> Result<ic::InstallReply, String> + Send + 'static,
 ) -> Result<ic::InstallReply, String> {
-    match unless_stopped(state, job, tokio::task::spawn_blocking(call)).await {
+    let mut handle = tokio::task::spawn_blocking(call);
+    match unless_stopped(state, job, &mut handle).await {
         Some(r) => r.unwrap_or_else(|e| Err(format!("install task failed: {e}"))),
-        None => Err("stopped by the user".into()),
+        None => {
+            follow_abandoned(state, ip, handle);
+            Err("stopped by the user".into())
+        }
     }
 }
 
@@ -2202,7 +2219,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                         hint: None,
                     })
                 } else {
-                    install_call(&state, &job, move || ic::install_path(&i, &p, &h)).await
+                    install_call(&state, &job, &ip, move || ic::install_path(&i, &p, &h)).await
                 };
                 // The console refused its own copy (see STAGED_ROUTE_REFUSALS;
                 // not expected on FW 13.60 since daemon 1.3.9). Try once more
@@ -2307,7 +2324,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                         hint: None,
                     })
                 } else {
-                    install_call(&state, &job, move || ic::install_url(&i, &final_url, &h)).await
+                    install_call(&state, &job, &ip, move || {
+                        ic::install_url(&i, &final_url, &h)
+                    })
+                    .await
                 };
                 // The console refused the link as its own server serves it
                 // (once put down to a missing Last-Modified; on FW 13.60 the
@@ -2501,7 +2521,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 crate::pkg_install::release_serve_session(&state.sessions, &sid);
             }
             let (i, p, h) = (ip.clone(), path.clone(), hint_name.clone());
-            reply = install_call(&state, &job, move || ic::install_path_plain(&i, &p, &h)).await;
+            reply = install_call(&state, &job, &ip, move || {
+                ic::install_path_plain(&i, &p, &h)
+            })
+            .await;
             if ended_by_stop(&state, &job, &req, started, None).await {
                 return;
             }
@@ -2919,8 +2942,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     crate::pkg_install::release_serve_session(&state.sessions, sid);
                 }
                 let (i, p, h) = (ip.clone(), path.clone(), hint_name.clone());
-                let r =
-                    install_call(&state, &job, move || ic::install_path_plain(&i, &p, &h)).await;
+                let r = install_call(&state, &job, &ip, move || {
+                    ic::install_path_plain(&i, &p, &h)
+                })
+                .await;
                 if ended_by_stop(&state, &job, &req, started, None).await {
                     return;
                 }
@@ -5316,7 +5341,7 @@ mod tests {
         let call = {
             let (state, job) = (state.clone(), job.clone());
             tokio::spawn(async move {
-                install_call(&state, &job, move || {
+                install_call(&state, &job, "10.0.0.3", move || {
                     let _ = gate.recv();
                     Ok(ic::InstallReply::BadPath)
                 })
@@ -5330,7 +5355,16 @@ mod tests {
             .expect("the stop ends the wait")
             .unwrap();
         assert!(answer.unwrap_err().contains("stopped"));
+        // Sony's call is still running on the PS5: the console's next install waits for it.
+        assert!(state.abandoned.pending("10.0.0.3"));
         let _ = release.send(());
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            state.abandoned.settled("10.0.0.3"),
+        )
+        .await
+        .expect("followed to its end once the call returns");
+        assert!(!state.abandoned.pending("10.0.0.3"));
     }
 
     #[tokio::test]

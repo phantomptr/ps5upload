@@ -17,6 +17,7 @@
 
 mod activity;
 // Thanks & Support for PS5Upload Play and Minion: GET /api/support (public, from the client's data).
+mod addon_uninstall_api;
 mod ampr_emu_api;
 mod ampr_index_api;
 mod ampr_trace;
@@ -14294,6 +14295,10 @@ fn build_app_and_mcp(
         .route(
             "/api/ps5/install/cancel",
             get(install_cancel_api::probe).post(install_cancel_api::cancel),
+        )
+        .route(
+            "/api/ps5/addon/uninstall",
+            get(addon_uninstall_api::probe).post(addon_uninstall_api::uninstall),
         )
         .route("/api/ps5/console-tasks", get(console_tasks_api::list))
         .route("/api/ps5/console-sync", get(console_sync_api::snapshot))

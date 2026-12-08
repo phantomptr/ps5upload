@@ -1,5 +1,5 @@
 import { LocalCheatImport } from "./LocalCheatImport";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { cachedCheatIndex, loadCheatIndex } from "../../lib/cheatIndex";
 import { Gamepad2, Globe, Power, RefreshCw, RotateCcw, WandSparkles, Zap } from "lucide-react";
@@ -68,8 +68,26 @@ export default function CheatsScreen() {
   const [showBrowser, setShowBrowser] = useState(false);
   const [details, setDetails] = useState<Map<string, AppInfoDetails | null>>(new Map());
 
+  // The console the screen is on now, and the newest list read: a reply that comes back after a
+  // switch to another PS5 (or after a newer read) is dropped, not shown as this one's.
+  const addrNow = useRef(addr);
+  const refreshSeq = useRef(0);
+  useEffect(() => {
+    if (addrNow.current === addr) return;
+    addrNow.current = addr;
+    refreshSeq.current++;
+    setInstalled([]);
+    setDownloaded([]);
+    setStatus(null);
+    setDetails(new Map());
+    setError(null);
+    setLoading(false);
+  }, [addr]);
+
   const refresh = useCallback(async () => {
     if (!up) return;
+    const seq = ++refreshSeq.current;
+    const current = () => seq === refreshSeq.current && addrNow.current === addr;
     setLoading(true);
     setError(null);
     try {
@@ -78,13 +96,14 @@ export default function CheatsScreen() {
         cheatsStatus(addr).catch(() => null),
         appsInstalled(addr).catch(() => null),
       ]);
+      if (!current()) return;
       setDownloaded(list.titles ?? []);
       setStatus(st);
       if (apps) setInstalled(apps.titles);
     } catch (e) {
-      setError(humanizePs5Error(String(e)));
+      if (current()) setError(humanizePs5Error(String(e)));
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [addr, up]);
 
@@ -93,7 +112,9 @@ export default function CheatsScreen() {
   usePoll(
     () =>
       cheatsStatus(addr)
-        .then(setStatus)
+        .then((st) => {
+          if (addrNow.current === addr) setStatus(st);
+        })
         .catch(() => {}),
     5000,
     { host: host ?? undefined, enabled: up, immediate: false },

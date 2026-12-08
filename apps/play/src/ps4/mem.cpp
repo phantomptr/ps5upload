@@ -29,12 +29,22 @@ bool mem_direct(Mem &m, std::size_t len, std::size_t align, int type, int prot) 
     return true;
 }
 
+void gpu_done() noexcept
+{
+    static unsigned said;
+    const int rc = sceGnmSubmitDone();
+    if (said < 3 && (said == 0 || rc != 0))
+        ++said, log("gpu: submit done %#x", rc);
+}
+
 void mem_free(Mem &m) noexcept
 {
     if (m.addr && m.phys >= 0)
     {
-        sceKernelMunmap(m.addr, m.len);
-        sceKernelReleaseDirectMemory(m.phys, m.len);
+        const int u = sceKernelMunmap(m.addr, m.len);
+        const int r = sceKernelReleaseDirectMemory(m.phys, m.len);
+        if (u != 0 || r != 0)
+            log("memory: free %zu KiB: unmap %#x, release %#x", m.len >> 10, u, r);
     }
     m = {};
 }

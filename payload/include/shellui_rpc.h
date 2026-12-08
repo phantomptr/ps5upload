@@ -112,6 +112,10 @@ static inline int shellui_launch_result(long rax, int dispatched,
  * with `forget` the cached pid and addresses are dropped, so the next use resolves the new process. */
 int shellui_rpc_hold(void);
 void shellui_rpc_release(int forget);
+/* The exit's form of shellui_rpc_hold(): waits up to `max_ms` for a call in flight to finish (a
+ * process that exits while it traces SceShellUI takes SceShellUI down), then holds the lock until
+ * the process is gone. 0 held, -1 a call was still running at the end. */
+int shellui_rpc_hold_wait(int max_ms);
 
 /* Crash-time recovery: best-effort PT_DETACH any target we have an
  * active attach on. Called from main.c's fatal-signal handler so

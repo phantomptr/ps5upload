@@ -118,7 +118,11 @@ function QrScanner({ onInvite, onClose }: { onInvite: (inv: Invite) => void; onC
     void (async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-        if (!live || !video.current) return;
+        if (!live || !video.current) {
+          // Closed while the camera was starting: the cleanup ran before there was a stream.
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         video.current.srcObject = stream;
         await video.current.play();
         const Detector = (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => { detect: (v: HTMLVideoElement) => Promise<{ rawValue: string }[]> } }).BarcodeDetector;

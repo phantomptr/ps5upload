@@ -407,6 +407,40 @@ int pt_tracee_was_lost(pid_t pid) {
     return tracee_is_lost(pid);
 }
 
+/* Registers saved by the pt_call/pt_syscall currently holding a tracee in an
+ * injected context. A fatal signal in the helper while a target runs with our
+ * swapped registers would otherwise detach it at the injected PC/stack (see
+ * pt_emergency_restore_regs). The pid is published after the copy and cleared
+ * before the slot is reused, so the handler reads either a complete set or
+ * nothing. Serialized by the same lock as g_pt_call_dispatched. */
+static struct reg g_inflight_regs;
+static volatile sig_atomic_t g_inflight_pid = 0;
+
+static void inflight_regs_set(pid_t pid, const struct reg *r) {
+    g_inflight_pid = 0;
+    atomic_signal_fence(memory_order_seq_cst);
+    memcpy(&g_inflight_regs, r, sizeof(g_inflight_regs));
+    atomic_signal_fence(memory_order_seq_cst);
+    g_inflight_pid = (sig_atomic_t)pid;
+}
+
+static void inflight_regs_clear(void) {
+    g_inflight_pid = 0;
+}
+
+int pt_emergency_restore_regs(pid_t pid) {
+    /* Async-signal-safe: raw syscall only, no kernel_rw_lock (see
+     * shellui_rpc_emergency_detach for why sys_ptrace must not be used
+     * here). Fails harmlessly (EBUSY) if the tracee is running rather
+     * than stopped. */
+    if (pid <= 0 || g_inflight_pid != (sig_atomic_t)pid) return -1;
+    atomic_signal_fence(memory_order_seq_cst);
+    int rc = (int)syscall(SYS_ptrace, PT_SETREGS, pid,
+                          (caddr_t)&g_inflight_regs, 0);
+    g_inflight_pid = 0;
+    return rc == 0 ? 0 : -1;
+}
+
 long pt_call(pid_t pid, intptr_t addr, ...) {
     struct reg jmp_reg;
     struct reg bak_reg;
@@ -442,17 +476,20 @@ long pt_call(pid_t pid, intptr_t addr, ...) {
         return -1;
     }
     jmp_reg.r_rsp = ret_slot;
+    inflight_regs_set(pid, &bak_reg);
     if (pt_setregs(pid, &jmp_reg) != 0) {
         /* Best-effort restore of the original registers in case the
          * failed PT_SETREGS partially applied — keeps this path
          * consistent with every other failure branch below, which all
          * restore bak_reg before returning. */
         (void)restore_stopped_or_terminate(pid, &bak_reg);
+        inflight_regs_clear();
         return -1;
     }
 
     if (pt_continue(pid, 0) != 0) {
         (void)restore_stopped_or_terminate(pid, &bak_reg);
+        inflight_regs_clear();
         return -1;
     }
     /* Past this point the remote function call has been dispatched
@@ -472,6 +509,7 @@ long pt_call(pid_t pid, intptr_t addr, ...) {
         int saved_errno = errno;
         if (saved_errno == ETIMEDOUT) g_pt_call_timed_out = 1;
         (void)recover_after_remote_timeout(pid, &bak_reg);
+        inflight_regs_clear();
         errno = saved_errno;
         return -1;
     }
@@ -479,12 +517,15 @@ long pt_call(pid_t pid, intptr_t addr, ...) {
         /* Exited/signalled targets have no registers to restore and must not be
          * detached using a potentially-reused cached pid. */
         mark_tracee_lost(pid);
+        inflight_regs_clear();
         return -1;
     }
 
     long rax = -1;
     if (pt_getregs(pid, &jmp_reg) == 0) rax = jmp_reg.r_rax;
-    if (restore_stopped_or_terminate(pid, &bak_reg) != 0) return -1;
+    int restored = restore_stopped_or_terminate(pid, &bak_reg);
+    inflight_regs_clear();
+    if (restored != 0) return -1;
     return rax;
 }
 
@@ -523,12 +564,14 @@ long pt_syscall(pid_t pid, int sysno, ...) {
     jmp_reg.r_r9  = va_arg(ap, uint64_t);
     va_end(ap);
 
+    inflight_regs_set(pid, &bak_reg);
     if (pt_setregs(pid, &jmp_reg) != 0) {
         /* Mirror pt_call: best-effort restore of the original regs in
          * case the failed PT_SETREGS partially applied, and so a later
          * PT_DETACH doesn't resume the target at the syscall site with
          * junk argument registers. */
         (void)restore_stopped_or_terminate(pid, &bak_reg);
+        inflight_regs_clear();
         return -1;
     }
 
@@ -540,20 +583,25 @@ long pt_syscall(pid_t pid, int sysno, ...) {
             if (!tracee_is_lost(pid)) {
                 (void)restore_stopped_or_terminate(pid, &bak_reg);
             }
+            inflight_regs_clear();
             return -1;
         }
         if (pt_getregs(pid, &jmp_reg) != 0) {
             (void)restore_stopped_or_terminate(pid, &bak_reg);
+            inflight_regs_clear();
             return -1;
         }
         step_budget--;
     }
     if (step_budget == 0) {
         (void)restore_stopped_or_terminate(pid, &bak_reg);
+        inflight_regs_clear();
         return -1;
     }
 
-    if (restore_stopped_or_terminate(pid, &bak_reg) != 0) return -1;
+    int restored = restore_stopped_or_terminate(pid, &bak_reg);
+    inflight_regs_clear();
+    if (restored != 0) return -1;
     return jmp_reg.r_rax;
 }
 

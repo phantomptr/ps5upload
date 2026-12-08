@@ -9,6 +9,7 @@
 #include "../smb/smbd_json.h"
 #include "notif.h"
 #include "power_phase.h"
+#include "proc_list.h"
 #include "stream_relay.h"
 #include "usbnet_proto.h"
 #include "webui_server.h"
@@ -493,6 +494,9 @@ static int send_to_loader(void) {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof to);
     }
     if (send_all(fd, (const char *)b, n) != 0) {
+        /* A reset, not a FIN: EOF is the loader's "run it", and a cut image must never run. */
+        struct linger lg = {1, 0};
+        (void)setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
         close(fd);
         return -1;
     }
@@ -554,6 +558,72 @@ static void stop_daemon(const char *why) {
     pthread_mutex_unlock(&g_mu);
 }
 
+/* The pid in the daemon's pid file (usbnet/main.c writes it once its port is bound), or 0. */
+static int pid_file_read(void) {
+    char buf[24];
+    ssize_t n;
+    long v;
+    int fd = open(USBNET_PID_PATH, O_RDONLY);
+    if (fd < 0) return 0;
+    n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = '\0';
+    v = strtol(buf, NULL, 10);
+    return v > 1 && v < 0x7fffffff ? (int)v : 0;
+}
+
+/* The running daemon's pid, shown to be the daemon by its name (USBNET_NAME): the one its last
+ * answer gave, else its pid file. 0 when neither can be shown: a pid that may belong to another
+ * process by now is never signalled. */
+static int daemon_pid_verified(void) {
+    int cand[2], i;
+    char name[64];
+    pthread_mutex_lock(&g_mu);
+    cand[0] = g.pid_daemon;
+    pthread_mutex_unlock(&g_mu);
+    cand[1] = pid_file_read();
+    for (i = 0; i < 2; i++) {
+        if (!pid_alive(cand[i])) continue;
+        if (proc_name_by_pid(cand[i], name, sizeof name) == 0 && strcmp(name, USBNET_NAME) == 0) return cand[i];
+    }
+    return 0;
+}
+
+/* 1 while something still holds the daemon's control port: a connection is taken, or it is not
+ * refused in time. Only a refusal says the port is free. */
+static int port_held(void) {
+    int fd = dial(USBNET_PORT, 500);
+    if (fd >= 0) {
+        close(fd);
+        return 1;
+    }
+    return fd != -2;
+}
+
+/* Before a daemon goes to the loader: an earlier one that holds its port but does not answer (stuck
+ * in a USB call, or after rest mode) is stopped first, and nothing is sent while the port is held. A
+ * raw loader send beside a live payload has powered consoles off. 0 when the port is free. */
+static int clear_old_daemon(void) {
+    long long until;
+    int pid;
+    if (!port_held()) return 0;
+    pid = daemon_pid_verified();
+    if (!pid) {
+        fprintf(stderr, "[usbnet] the daemon's port is still held and its process cannot be shown: not sending another\n");
+        return -1;
+    }
+    fprintf(stderr, "[usbnet] the daemon's port is still held by pid %d, which does not answer: stopping it\n", pid);
+    kill_daemon(pid);
+    until = now_ms() + USBNET_QUIT_WAIT_MS;
+    while (now_ms() < until) {
+        if (!port_held()) return 0;
+        nap_ms(100);
+    }
+    fprintf(stderr, "[usbnet] the daemon's port is still held after stopping pid %d: not sending another\n", pid);
+    return -1;
+}
+
 /* {"ok":true,"elf":"<id>","pid":N}: 1 ours (pid set), 0 another build, -1 no daemon answer. */
 static int ping(int *pid) {
     char reply[256], elf[32];
@@ -589,6 +659,14 @@ static void launch(void) {
         g.pid_daemon = pid;
         pthread_mutex_unlock(&g_mu);
         stop_daemon("another build");
+    }
+    if (clear_old_daemon() != 0) {
+        pthread_mutex_lock(&g_mu);
+        snprintf(g.error, sizeof g.error, "%s",
+                 "an earlier adapter driver is still running and could not be stopped; trying again in 30 s");
+        g.next_try_ms = now_ms() + 30000;
+        pthread_mutex_unlock(&g_mu);
+        return;
     }
     pthread_mutex_lock(&g_mu);
     large = g.large;

@@ -225,3 +225,5 @@ MGMT_H1(AVA1_METHOD_LIBRARY, MGMT_FRAME_LIBRARY, MGMT_FRAME_LIBRARY_ACK, 0, hand
 MGMT_H1(AVA1_METHOD_INSTALLER_ENSURE, MGMT_FRAME_INSTALLER_ENSURE, MGMT_FRAME_INSTALLER_ENSURE_ACK, 0, handle_installer_ensure, mgmt_call_text)
 /* ---- cancel on the console an install its installer has taken (#1017; libSceBgft under sony_api_lock, off unless its calls resolve) ---- */
 MGMT_H1(AVA1_METHOD_INSTALL_CANCEL, MGMT_FRAME_INSTALL_CANCEL, MGMT_FRAME_INSTALL_CANCEL_ACK, MGMT_SONY, handle_install_cancel, mgmt_call_text)
+/* ---- remove one installed add-on through Sony (register.c uninstall_addcont, sony_api_lock; off unless it resolves) ---- */
+MGMT_H1(AVA1_METHOD_ADDON_UNINSTALL, MGMT_FRAME_ADDON_UNINSTALL, MGMT_FRAME_ADDON_UNINSTALL_ACK, MGMT_SONY, handle_addon_uninstall, mgmt_call_text)

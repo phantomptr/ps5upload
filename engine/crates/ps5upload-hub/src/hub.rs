@@ -1013,6 +1013,21 @@ fn on_ccode(shared: &Shared, role: &Role, me: &Peer, msg: &Msg) -> Action {
     if r.lobby || r.host.as_ref().map(|h| h.conn) != Some(me.conn) {
         return answer(false);
     }
+    // A code another live room holds with a different console key stays with it: the code is on
+    // the TV, so anyone who can see it could otherwise claim it and receive the handoff (and a
+    // room password) meant for that console. The same console (its key) takes it back at once;
+    // a room whose host is gone gives it up.
+    if let Some((cc, pk)) = &new {
+        let held_by_other = st.consoles.get(cc).is_some_and(|other| {
+            other != room
+                && st.rooms.get(other.as_str()).is_some_and(|o| {
+                    o.host.is_some() && o.ccode.as_ref().is_some_and(|(c, k)| c == cc && k != pk)
+                })
+        });
+        if held_by_other {
+            return answer(false);
+        }
+    }
     st.set_ccode(room, new);
     answer(true)
 }

@@ -1729,7 +1729,10 @@ impl Driver {
             }
             Cmd::Video(id, b) => {
                 if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
-                    to_track(p, &b, Instant::now());
+                    p.flow.media.fetch_sub(b.len(), Ordering::Relaxed);
+                    if past_video_gap(p, &b) {
+                        to_track(p, &b, Instant::now());
+                    }
                 }
             }
             Cmd::AudioOn(id) => {
@@ -1744,11 +1747,13 @@ impl Driver {
             }
             Cmd::Audio(id, b) => {
                 if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
+                    p.flow.media.fetch_sub(b.len(), Ordering::Relaxed);
                     to_audio(p, &b, Instant::now());
                 }
             }
             Cmd::Voice(id, b) => {
                 if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
+                    p.flow.media.fetch_sub(b.len(), Ordering::Relaxed);
                     to_voice(p, &b);
                 }
             }
@@ -2635,6 +2640,31 @@ fn to_track(p: &mut Peer, b: &[u8], now: Instant) {
     }
 }
 
+/// Whether a video message goes on to the track after pictures were dropped at the media queue's
+/// cap ([`super::MEDIA_QUEUE_MAX`]): none is, until a keyframe; the keyframe is asked for once.
+fn past_video_gap(p: &mut Peer, b: &[u8]) -> bool {
+    let gap = p.flow.video_gap.load(Ordering::Relaxed);
+    if gap == 0 || b.first() != Some(&1) {
+        return true;
+    }
+    let hevc = p.video.as_ref().is_some_and(|v| v.hevc);
+    if crate::rp_stream_api::is_keyframe(&b[1..], hevc) {
+        // A drop after this keyframe was queued sets the gap again, and is not lost here.
+        let _ = p
+            .flow
+            .video_gap
+            .compare_exchange(gap, 0, Ordering::Relaxed, Ordering::Relaxed);
+        return true;
+    }
+    if gap == 1 {
+        p.flow.video_gap.store(2, Ordering::Relaxed);
+        if let Some(tx) = &p.to_session {
+            let _ = tx.try_send(Message::Text(r#"{"keyframe":true}"#.into()));
+        }
+    }
+    false
+}
+
 /// The track's queue into str0m's as it takes them ([`Catchup::pump`]): the counts, the log line
 /// when the guest fell behind, and the keyframe ask.
 fn pump_track(p: &mut Peer, now: Instant) {
@@ -2684,7 +2714,7 @@ fn pump_track(p: &mut Peer, now: Instant) {
 
 /// One of the session's sound messages onto the audio track: the header sets the frame length,
 /// a frame goes out at its own index's time (a lost one leaves its gap, which the browser
-/// conceals).
+/// conceals; a late one is dropped).
 fn to_audio(p: &mut Peer, b: &[u8], now: Instant) {
     let Some(a) = p.audio.as_mut().filter(|a| a.on) else {
         return;
@@ -2697,11 +2727,10 @@ fn to_audio(p: &mut Peer, b: &[u8], now: Instant) {
         }
         Some(4) if b.len() > 3 => {
             let idx = u16::from_be_bytes([b[1], b[2]]);
-            a.count = match a.last {
-                None => 0,
-                // Forward by the wrapped difference (a late one far behind starts over there).
-                Some(l) => a.count.wrapping_add(idx.wrapping_sub(l) as u64),
+            let Some(count) = audio_count(a.last, a.count, idx) else {
+                return;
             };
+            a.count = count;
             a.last = Some(idx);
             let t = MediaTime::new(a.count.wrapping_mul(a.ticks), Frequency::FORTY_EIGHT_KHZ);
             let (mid, pt) = (a.mid, a.pt);
@@ -2710,6 +2739,25 @@ fn to_audio(p: &mut Peer, b: &[u8], now: Instant) {
             }
         }
         _ => {}
+    }
+}
+
+/// The frame count a sound frame with index `idx` goes out at, after the last one sent (`last`,
+/// at `count`), or `None` to drop it. A frame at or behind the last one (wrap-aware: up to half
+/// the u16 range back) is late, such as one recovered by FEC after a newer frame went out or one
+/// that arrived out of order. Its time has passed, so it is dropped; counting it forward by the
+/// wrapped difference jumped the clock about 65535 frames (~11 minutes) for every loss.
+fn audio_count(last: Option<u16>, count: u64, idx: u16) -> Option<u64> {
+    match last {
+        None => Some(0),
+        Some(l) => {
+            let d = idx.wrapping_sub(l);
+            if d == 0 || d >= 0x8000 {
+                None
+            } else {
+                Some(count.wrapping_add(d as u64))
+            }
+        }
     }
 }
 
@@ -3229,6 +3277,23 @@ mod track_tests {
         t.on = false;
         t.estimate(1_000, t0);
         assert!(!t.slow(t0 + Duration::from_secs(20)), "not on the track");
+    }
+
+    #[test]
+    fn a_late_sound_frame_is_dropped_and_does_not_leap_the_clock() {
+        // The first frame starts the count at 0.
+        assert_eq!(super::audio_count(None, 0, 100), Some(0));
+        // The next frame steps by one; a gap steps over the lost frames.
+        assert_eq!(super::audio_count(Some(100), 0, 101), Some(1));
+        assert_eq!(super::audio_count(Some(101), 1, 104), Some(4));
+        // A frame recovered by FEC after a newer one went out is late: dropped, not 65535 ahead.
+        assert_eq!(super::audio_count(Some(101), 1, 100), None);
+        // A repeat of the last frame is dropped too.
+        assert_eq!(super::audio_count(Some(101), 1, 101), None);
+        // The index wraps: 65535 then 0 is one step forward.
+        assert_eq!(super::audio_count(Some(65535), 7, 0), Some(8));
+        // Late across the wrap: 0 sent, then 65535 arrives.
+        assert_eq!(super::audio_count(Some(0), 8, 65535), None);
     }
 
     #[test]

@@ -448,6 +448,7 @@ int main()
                 c.text(ui::Font::title, 160, 420, "Close test", ui::color::text);
                 platform::present(ui_px);
             }
+            ps4::gpu_done();
             sceKernelUsleep(16000);
         }
     }
@@ -479,6 +480,7 @@ int main()
             }
         }
         app.frame(now, ui_px, layer);
+        ps4::gpu_done();
         if (now >= next_report)
         {
             next_report = now + 10000000;

@@ -107,7 +107,10 @@ pub struct SaveArchiveZipReq {
 #[tauri::command]
 /// Returns the path the zip was written to: the picked one on desktop, the Downloads file an
 /// Android `content://` (or empty) destination was redirected to.
-pub async fn save_archive_zip(req: SaveArchiveZipReq) -> Result<String, String> {
+pub async fn save_archive_zip(
+    app: tauri::AppHandle,
+    req: SaveArchiveZipReq,
+) -> Result<String, String> {
     // As finalize and cleanup: only `<one of our scratch dirs>/<one folder>` is zipped, never
     // some other folder of this computer.
     zip_source(&req.src_dir, &req.inner_root)?;
@@ -119,7 +122,16 @@ pub async fn save_archive_zip(req: SaveArchiveZipReq) -> Result<String, String> 
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("ps5upload-save-archive.zip");
-    let dest_buf = super::save_dest::resolve_save_dest(&req.dest_zip, fallback)?;
+    // A place the person chose (save dialog, or a folder the app saves to), or the scratch dir
+    // being zipped itself (the USB backup zips there before uploading it): never anywhere else
+    // the page names.
+    let in_scratch = super::save_dest::resolve_save_dest(&req.dest_zip, fallback)
+        .ok()
+        .filter(|d| super::save_dest::inside_any(d, &[std::path::PathBuf::from(&req.src_dir)]));
+    let dest_buf = match in_scratch {
+        Some(d) => d,
+        None => super::save_dest::resolve_save_dest_for(&app, &req.dest_zip, fallback)?,
+    };
     let dest = dest_buf.to_string_lossy().into_owned();
     tokio::task::spawn_blocking(move || {
         zip_replacing(

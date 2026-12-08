@@ -534,6 +534,11 @@ pub(crate) fn store_here(
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("the copy here does not check out: {e}"));
     }
+    // On the disk before it takes the name: older versions are pruned right after.
+    if let Err(e) = local::sync_file(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("write {}: {e}", tmp.display()));
+    }
     std::fs::rename(&tmp, &dest).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("write {}: {e}", dest.display())

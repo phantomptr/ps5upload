@@ -128,6 +128,9 @@ int mgmt_run_fs_list(const uint8_t *req, uint32_t n, mgmt_ctx_t *cx) {
     if (path[0] != '/') return mgmt_reply_error(cx, AVA1_ERR_PATH, "fs_list_dir_bad_path");
     /* Component-scoped: a bare strstr("..") locked users out of directories like `..cache`. */
     if (has_dotdot_component(path)) return mgmt_reply_error(cx, AVA1_ERR_PATH, "fs_list_dir_path_denied");
+    /* The trust store and the saved shares' key folder: their contents are refused to fs.read, and
+     * their names, sizes and modes are not listed either. */
+    if (path_in_protected(path)) return mgmt_reply_error(cx, AVA1_ERR_PATH, "fs_list_dir_path_denied");
     dir = opendir(path);
     if (!dir) return errno_error(cx, "fs_list_dir_opendir", errno);
     buf = malloc(FS_LIST_BLOB_MAX);
@@ -224,9 +227,11 @@ int mgmt_run_fs_stat(const uint8_t *req, uint32_t n, mgmt_ctx_t *cx) {
     int rc;
     if (ava1_fs_path_decode(req, n, &q) != 0) return mgmt_reply_error(cx, AVA1_ERR_PROTOCOL, "bad FsPath request");
     if ((rc = take_path(cx, q.path, q.path_len, path, "fs_stat_bad_path")) != AVA1_STATUS_OK) return rc;
-    /* The same policy as fs.list: metadata of any absolute path without a `..` component. */
+    /* The same policy as fs.list: metadata of any absolute path without a `..` component, outside
+     * the protected folders. */
     if (path[0] != '/') return mgmt_reply_error(cx, AVA1_ERR_PATH, "fs_stat_bad_path");
     if (has_dotdot_component(path)) return mgmt_reply_error(cx, AVA1_ERR_PATH, "fs_stat_path_denied");
+    if (path_in_protected(path)) return mgmt_reply_error(cx, AVA1_ERR_PATH, "fs_stat_path_denied"); /* as fs.list */
     /* Follows a link (an existence probe asks about the target); a dangling link is reported as a link. */
     if (stat(path, &st) != 0 && lstat(path, &st) != 0) return errno_error(cx, "fs_stat_failed", errno);
     memset(&s, 0, sizeof s);

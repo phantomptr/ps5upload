@@ -153,3 +153,18 @@ describe("the start after a settings restore", () => {
     expect(useSaveSettingsStore.getState().savePath).toBe("/mnt/usb9/old-saves");
   });
 });
+
+describe("a settings file that cannot be read", () => {
+  beforeEach(() => invoke.mockReset());
+
+  it("still tells the app's back end which engine to use", async () => {
+    const { useEngineStore } = await import("./engine");
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "user_config_load") throw new Error("parse settings.json: expected value");
+      return undefined;
+    });
+    await hydrateFromUserConfig();
+    const pushed = invoke.mock.calls.filter(([c]) => c === "engine_url_set");
+    expect(pushed).toEqual([["engine_url_set", { url: useEngineStore.getState().engineUrl }]]);
+  });
+});

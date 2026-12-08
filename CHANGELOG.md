@@ -6,6 +6,24 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **PS5Upload Play on the PS4 closes without an error after a room.** Closing Play from the PS4's menu after joining a room showed error CE-34878-0. Play now tells the PS4 regularly that its graphics work is done, which the PS4 expects from an app that decoded video. Tested on a PS4 Pro: closing mid-stream is clean now.
+- **Leave room ends the stream right away.** The video decoder stayed busy and the menu sounds stayed off after **Leave room** until the host closed the room. PS4 and PS5.
+- **Friends playing over the internet keep their sound in time.** One lost sound packet could push a friend's sound timing far ahead. Late sound is now dropped instead.
+- **Copying from the PS5 to a network share no longer loses a file whose name differs only in capital letters.** Two files like `Data.bin` and `data.bin` used to end up as one on shares that ignore case; the copy now stops first and says which two names clash.
+- **Stop during an install keeps track of the PS5's install.** If the PS5 kept installing after **Stop**, the next install now waits for it openly instead of silently.
+- **Installs wait while a restore is running on the same PS5.** A queued install could start while a restore was finishing and make the rest of a batch restore fail as busy.
+- **Save backups survive a power cut.** Backups and settings are written to disk completely before they replace the old ones.
+- **Helper stops more safely.** Stopping or replacing the helper waits for a game launch it is in the middle of; a failed payload send can no longer leave the PS5 running a cut-off file; and the USB network adapter's helper is stopped before it is started again. Tested on a PS5 Pro: the helper replaced one second into a game launch, and the console stayed up. The USB adapter part is not tested on a PS5 yet.
+- **FTP uploads no longer hold up other jobs on the same server.** A download, inspect or restore on that server used to sit at "running" until the upload ended.
+- **Damaged settings or history files no longer break the app.** A damaged file is kept beside it as `.bad` and the app starts that part fresh.
+- **Delete an add-on from the PS5 on the game page.** In a game's Add-ons tab, an installed add-on's **⋯** menu has **Delete from PS5**. After a confirmation, the PS5 removes it the way Settings › Storage does, and the row leaves **Installed on this PS5**. Its package files are not touched, so it installs again from them. The item shows only when the helper on the console can do it (this release's helper or newer). Tested on a PS5 Slim on firmware 12.60: an add-on was deleted, the system no longer listed it as installed, and it was installed again from its package. Also tested on a PS5 Pro on firmware 13.60: the add-on was gone in under a second, the game still started, and the add-on installed again from its package.
+- **A console's code can't be taken over by someone who saw it on the TV.** The rooms server now keeps a console code with the console that showed it, so a phone that types the code always reaches that console. Nothing changes for you.
+- **App fixes.** After switching consoles, **Install from USB** and **Cheats** no longer show the previous PS5's items; **Install and restart** and **Upload now** can't run twice from a double click; the QR scanner always turns the camera off; **Refresh** no longer loses package titles.
+
+---
+
+## 13.1.15
+
 - **Room codes on a self-hosted join page (#1150).** With your own hub, friends can type a room's code on your own join page, as on the website, instead of needing a full invite link. The hub built into the engine needs nothing new; with a standalone hub, put a small `hub.json` beside the pages (see SELF_HOSTING.md). The website and the public hub work as before. Tested on this computer with the built-in hub; not with a friend over the internet yet.
 
 ## 13.1.14

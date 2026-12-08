@@ -37,6 +37,9 @@
 #define LANE_IO_MS_DEFAULT 10000 /* a lane that takes longer than this for one chunk is dead */
 #define HTTP_IDLE_MS 60000      /* a kept-alive installer connection with no request */
 #define HELLO_MS 5000
+/* Lane connections still in their hello (token not yet checked). Each holds a thread for up to HELLO_MS;
+ * past this many, new ones are closed at once so a silent flood cannot pile up threads. */
+#define LANE_PENDING_MAX (SRELAY_LANES_MAX + 8)
 #define FB_CONNECT_MS 3000
 #define TRIES_MAX 6
 #define REQ_MAX 8192
@@ -101,6 +104,7 @@ typedef struct relay {
     /* lanes */
     int lane_fds[SRELAY_LANES_MAX];
     int lanes_live, lanes_ever, lane_drops;
+    int lanes_pending; /* accepted lane connections whose hello is not checked yet (g_mu) */
     long long down_since; /* when the last lane went (or the relay started without one); 0 while one is live */
     /* fallback */
     int fb_fds[SRELAY_FALLBACK_CONNS];
@@ -948,6 +952,7 @@ static void *lane_thread(void *arg) {
         if (!diff) status = 0;
     }
     pthread_mutex_lock(&g_mu);
+    r->lanes_pending--;
     if (status == 0 && !r->stopping) {
         for (int i = 0; i < SRELAY_LANES_MAX; i++)
             if (r->lane_fds[i] < 0) {
@@ -1065,7 +1070,15 @@ static void *lane_listener(void *arg) {
             a->fd = fd;
         }
         pthread_mutex_lock(&g_mu);
-        if (!a || r->stopping || spawn(r, lane_thread, a) != 0) {
+        if (!a || r->stopping || r->lanes_pending >= LANE_PENDING_MAX) {
+            pthread_mutex_unlock(&g_mu);
+            free(a);
+            close(fd);
+            continue;
+        }
+        r->lanes_pending++; /* before the thread can run and take it back */
+        if (spawn(r, lane_thread, a) != 0) {
+            r->lanes_pending--;
             pthread_mutex_unlock(&g_mu);
             free(a);
             close(fd);

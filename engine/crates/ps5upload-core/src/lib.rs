@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod addon_uninstall;
 pub mod app_lifecycle;
 pub mod appmeta_heal;
 pub mod archive_extract;

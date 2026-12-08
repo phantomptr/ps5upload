@@ -154,10 +154,17 @@ static int launch_extractor(void) {
                 p += w;
                 left -= (size_t)w;
             }
+            if (left) {
+                /* Cut short: a reset, not a FIN (EOF is the loader's "run it"), so a cut image never runs. */
+                struct linger lg = {1, 0};
+                (void)setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+                close(fd);
+                return -1;
+            }
             /* elfldr reads the ELF by its own sizes; closing promptly never leaves it waiting. */
             shutdown(fd, SHUT_WR);
             close(fd);
-            return left ? -1 : 0;
+            return 0;
         }
         close(fd);
         if (now_ms() >= until) return -1;

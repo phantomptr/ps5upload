@@ -621,6 +621,13 @@ function runRust(groups, opts, tally, problems, notes) {
       problems.push(`${pkg}: the tests did not build:\n${`${build.stdout}${build.stderr}`.slice(-3000)}`);
       continue;
     }
+    // RAR tests run the separate ps5upload-unrar program from target/<profile> (rar_helper.rs
+    // helper_path). A whole-workspace test run builds it; a -p run of one package does not, and
+    // every RAR test then fails on "ps5upload-unrar is missing". Build it beside the tests.
+    if (workspace === "engine" && (pkg === "ps5upload-core" || pkg === "ps5upload-engine")) {
+      const unrar = spawnSync("cargo", ["build", "-p", "ps5upload-unrar"], { cwd, env, encoding: "utf8", maxBuffer: 256 << 20 });
+      if (unrar.status !== 0) notes.push(`ps5upload-unrar did not build; RAR tests may fail:\n${`${unrar.stdout}${unrar.stderr}`.slice(-1500)}`);
+    }
     const args = [...base, "--retries", "0", "--no-fail-fast", "--status-level", "all", "--final-status-level", "none", "--hide-progress-bar"];
     let empty = false;
     notes.push(

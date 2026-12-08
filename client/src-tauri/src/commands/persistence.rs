@@ -151,6 +151,32 @@ fn load_keeping_unreadable(path: &PathBuf, default: JsonValue) -> Result<JsonVal
     })
 }
 
+/// Where a damaged merge-style store is moved: `<name>.json.bad`, beside it.
+fn bad_copy_of(path: &std::path::Path) -> PathBuf {
+    path.with_extension("json.bad")
+}
+
+/// Load a merge-style store (the resume ids, the payload history): each change reads the file,
+/// edits it and writes it back. A file that does not parse made every read and every change fail,
+/// so nothing ever wrote over it and resume stayed off until someone deleted it by hand. It is
+/// moved aside as `<name>.json.bad` and the store starts empty; the next change writes a good one.
+/// A file that cannot be read at all (permissions, I/O) is still an error.
+fn load_setting_aside_damaged(path: &PathBuf, default: JsonValue) -> Result<JsonValue, String> {
+    match load_json_or_default(path, default.clone()) {
+        Ok(v) => Ok(v),
+        Err(e) if e.starts_with("parse ") => {
+            let bad = bad_copy_of(path);
+            if let Err(re) = std::fs::rename(path, &bad) {
+                eprintln!("[persistence] could not move damaged {path:?} aside: {re}");
+            } else {
+                eprintln!("[persistence] {e}; moved to {bad:?}, starting empty");
+            }
+            Ok(default)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Write a JSON value atomically: temp file + fsync + rename, so a
 /// power-cut mid-write doesn't corrupt the store. Per-call unique tmp
 /// suffix so concurrent callers don't collide on the shared path.
@@ -218,7 +244,11 @@ fn empty_send_payload_history() -> JsonValue {
 #[tauri::command]
 pub async fn send_payload_history_load(app: AppHandle) -> Result<JsonValue, String> {
     let path = data_file(&app, Store::SendPayloadHistory.filename())?;
-    load_json_or_default(&path, empty_send_payload_history())
+    // Under the lock: a damaged file is moved aside here.
+    let _guard = store_mutex(Store::SendPayloadHistory)
+        .lock()
+        .map_err(|e| format!("history store mutex poisoned: {e}"))?;
+    load_setting_aside_damaged(&path, empty_send_payload_history())
 }
 
 #[tauri::command]
@@ -236,7 +266,7 @@ pub async fn send_payload_history_add(app: AppHandle, record: JsonValue) -> Resu
 
 /// The read-modify-write of one add; the caller holds the store's lock.
 fn history_add(path: &PathBuf, record: JsonValue) -> Result<(), String> {
-    let mut current = load_json_or_default(path, empty_send_payload_history())?;
+    let mut current = load_setting_aside_damaged(path, empty_send_payload_history())?;
 
     // Dedupe: if an entry with the same (path, host, port) already exists,
     // replace it with the new record (which carries the fresh timestamp
@@ -366,7 +396,7 @@ pub async fn resume_txid_lookup(
 
 /// The prune and read of one lookup; the caller holds the store's lock.
 fn resume_lookup(path: &PathBuf, req: &ResumeTxidLookupReq) -> Result<JsonValue, String> {
-    let mut store = load_json_or_default(path, empty_resume_txids())?;
+    let mut store = load_setting_aside_damaged(path, empty_resume_txids())?;
     let pruned = resume_txid_prune_expired(&mut store);
     let key = resume_txid_match_key(&req.host, &req.src, &req.dest);
     let tx_id_hex = store
@@ -431,7 +461,7 @@ pub async fn resume_txid_remember(
 
 /// The prune and upsert of one remember; the caller holds the store's lock.
 fn resume_remember(path: &PathBuf, req: ResumeTxidRememberReq) -> Result<(), String> {
-    let mut store = load_json_or_default(path, empty_resume_txids())?;
+    let mut store = load_setting_aside_damaged(path, empty_resume_txids())?;
     let _ = resume_txid_prune_expired(&mut store);
     let key = resume_txid_match_key(&req.host, &req.src, &req.dest);
     let now = now_unix_ms();
@@ -487,7 +517,7 @@ pub async fn resume_txid_forget(app: AppHandle, req: ResumeTxidForgetReq) -> Res
 
 /// The prune and removal of one forget; the caller holds the store's lock.
 fn resume_forget(path: &PathBuf, req: &ResumeTxidForgetReq) -> Result<(), String> {
-    let mut store = load_json_or_default(path, empty_resume_txids())?;
+    let mut store = load_setting_aside_damaged(path, empty_resume_txids())?;
     let key = resume_txid_match_key(&req.host, &req.src, &req.dest);
     let mut dirty = resume_txid_prune_expired(&mut store);
     if let Some(records) = store.get_mut("records").and_then(|v| v.as_array_mut()) {
@@ -787,6 +817,33 @@ mod tests {
             records[records.len() - 1]["path"],
             format!("/{}.elf", SEND_PAYLOAD_HISTORY_MAX + 1)
         );
+    }
+
+    /// A damaged resume or history file broke resume until it was deleted by hand: nothing wrote
+    /// over it. It is moved aside and the store starts empty.
+    #[test]
+    fn a_damaged_resume_or_history_file_is_moved_aside_and_the_store_starts_empty() {
+        let dir = Scratch::new("set-aside");
+        let path = dir.file("t.json");
+        std::fs::write(&path, b"{\"records\": [").unwrap();
+        let none = json!({ "tx_id_hex": null });
+        assert_eq!(resume_lookup(&path, &lookup_req("/a")).unwrap(), none);
+        assert_eq!(
+            std::fs::read(bad_copy_of(&path)).unwrap(),
+            b"{\"records\": ["
+        );
+        assert!(!path.exists());
+        resume_remember(&path, remember_req("/a", "aa")).unwrap();
+        assert_eq!(
+            resume_lookup(&path, &lookup_req("/a")).unwrap()["tx_id_hex"],
+            "aa"
+        );
+
+        let history = dir.file("h.json");
+        std::fs::write(&history, b"not json").unwrap();
+        history_add(&history, sent("/1.elf", "h", 9021)).unwrap();
+        assert_eq!(read(&history)["records"].as_array().unwrap().len(), 1);
+        assert_eq!(std::fs::read(bad_copy_of(&history)).unwrap(), b"not json");
     }
 
     #[test]

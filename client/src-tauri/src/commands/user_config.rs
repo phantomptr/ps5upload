@@ -114,7 +114,13 @@ fn load_from(path: &Path) -> Result<JsonValue, String> {
             if bytes.is_empty() {
                 return Ok(JsonValue::Null);
             }
-            serde_json::from_slice(&bytes).map_err(|e| format!("parse {path:?}: {e}"))
+            serde_json::from_slice(&bytes).map_err(|e| {
+                // The renderer goes on with the settings it has and writes the file from them, so
+                // the damaged one (a typo in a hand edit) is kept beside it as settings.json.bad.
+                // Best effort: a copy that fails leaves things no worse than before.
+                let _ = std::fs::write(path.with_extension("json.bad"), &bytes);
+                format!("parse {path:?}: {e}")
+            })
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(JsonValue::Null),
         Err(e) => Err(format!("read {path:?}: {e}")),

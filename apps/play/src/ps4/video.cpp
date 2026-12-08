@@ -61,10 +61,16 @@ struct Decoder
 };
 Decoder dec;
 
-void close_decoder(Decoder &d) noexcept
+void delete_decoder(Decoder &d) noexcept
 {
     if (d.dec)
         log("video: delete decoder %#x", sceVideodec2DeleteDecoder(d.dec));
+    d.dec = nullptr;
+}
+
+void close_decoder(Decoder &d) noexcept
+{
+    delete_decoder(d);
     for (auto &a : d.au)
         mem_free(a);
     mem_free(d.frames);
@@ -110,14 +116,17 @@ int create(Decoder &d, VdecConfig &c, std::uint32_t level) noexcept
 }
 
 // The decoder and the compute queue go back when a stream ends (see take_queue).
+// In that order: the decoder, then its queue, then the memory both used (the queue may still
+// reference it until it is released).
 void give_back(Decoder &d) noexcept
 {
-    close_decoder(d);
+    delete_decoder(d);
     if (compute_queue)
     {
         log("video: compute queue given back %#x", sceVideodec2ReleaseComputeQueue(compute_queue));
         compute_queue = nullptr;
     }
+    close_decoder(d);
 }
 
 // Away (the PS4's screens are up): the library goes too, with every thread it started.

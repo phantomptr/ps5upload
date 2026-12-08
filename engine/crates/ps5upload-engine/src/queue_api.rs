@@ -888,6 +888,9 @@ impl QueueState {
 
     fn console_is_in_use(&self, console: &str) -> bool {
         crate::helper_stop::is_busy(console)
+            // A restore's automatic finish runs without the install slot; the install would be
+            // refused as busy meanwhile.
+            || crate::title_restore_api::console_busy(console)
             || self
                 .0
                 .installs

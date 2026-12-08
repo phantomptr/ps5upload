@@ -279,6 +279,9 @@ static int send_to_loader(void) {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof to);
     }
     if (send_all(fd, (const char *)smbd_elf, smbd_elf_len) != 0) {
+        /* A reset, not a FIN: EOF is the loader's "run it", and a cut image must never run. */
+        struct linger lg = {1, 0};
+        (void)setsockopt(fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
         close(fd);
         return -1;
     }

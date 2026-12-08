@@ -37,9 +37,19 @@ const usb = (label: string) => ({
   platform: "ps5",
 });
 
-async function fakeEngine(page: Page, artifacts: unknown[], dlcMissing: unknown[] = []) {
+async function fakeEngine(
+  page: Page,
+  artifacts: unknown[],
+  dlcMissing: unknown[] = [],
+  uninstall: { available: boolean; posts?: unknown[] } = { available: false },
+) {
   await seedConsole(page);
   await routeEngine(page, (path, req) => {
+    if (path === "/api/ps5/addon/uninstall") {
+      if (req.method() === "GET") return { available: uninstall.available };
+      uninstall.posts?.push(req.postDataJSON());
+      return { ok: true, path: `/user/addcont/${ID}/ARENAMODE0000002` };
+    }
     if (path === "/api/ps5/status")
       return { command_count: 1, instance_id: 1, prior_instance: "clean", ps5_kernel: "r1/releases/12.60", ucred_elevated: true, version: "13.1.13" };
     if (path === "/api/pkg/installed")
@@ -93,6 +103,37 @@ test("the Add-ons tab lists the installed add-ons by name, and one row per add-o
   await expect(missing).toHaveCount(1);
   await expect(missing).toContainText("Skin Pack");
   await expect(missing.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+});
+
+test("an installed add-on is deleted from the PS5 through its menu, after a confirmation", async ({ page }) => {
+  const posts: unknown[] = [];
+  await fakeEngine(page, [dlc("SEASONPASS000001", "Season Pass"), dlc("ARENAMODE0000002", "Arena Mode")], [], {
+    available: true,
+    posts,
+  });
+  await page.goto(`/games/${ID}?tab=addons`, { waitUntil: "domcontentloaded" });
+
+  const installed = page.getByTestId("game-installed-addon");
+  await expect(installed).toHaveCount(2, { timeout: 30_000 });
+  const arena = installed.filter({ hasText: "Arena Mode" });
+  await arena.getByRole("button", { name: "More install options" }).click();
+  await page.getByTestId("game-addon-uninstall").click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Delete Arena Mode from the PS5?");
+  await dialog.getByRole("button", { name: "Delete from PS5" }).click();
+
+  await expect(installed).toHaveCount(1);
+  await expect(installed).toContainText("Season Pass");
+  expect(posts).toEqual([{ addr: expect.any(String), title_id: ID, label: "ARENAMODE0000002" }]);
+});
+
+test("an older helper that cannot delete add-ons offers no Delete", async ({ page }) => {
+  await fakeEngine(page, [dlc("SEASONPASS000001", "Season Pass")]);
+  await page.goto(`/games/${ID}?tab=addons`, { waitUntil: "domcontentloaded" });
+  const installed = page.getByTestId("game-installed-addon");
+  await expect(installed).toHaveCount(1, { timeout: 30_000 });
+  await installed.getByRole("button", { name: "More install options" }).click();
+  await expect(page.getByTestId("game-addon-uninstall")).toHaveCount(0);
 });
 
 test("the Add-ons tab says so when the PS5 has no add-ons for the game", async ({ page }) => {

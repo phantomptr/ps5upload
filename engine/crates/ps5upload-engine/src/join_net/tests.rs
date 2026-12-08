@@ -748,6 +748,48 @@ fn a_custom_page_base_and_its_links() {
 
 // ── Back-pressure ────────────────────────────────────────────────────────────────────────────────
 
+/// Audit 11: pictures and sound past the driver's media cap are dropped, not queued without end,
+/// and a dropped picture marks the gap the driver skips to the next keyframe.
+#[tokio::test]
+async fn media_past_the_cap_is_dropped_not_queued() {
+    use crate::join::GuestSocket;
+    use std::sync::atomic::Ordering;
+    let (_in_tx, rx) = mpsc::channel(4);
+    let (up, mut up_rx) = mpsc::unbounded_channel();
+    let flow = Arc::new(super::Flow::default());
+    let mut s = super::RtcSocket {
+        id: 7,
+        rx,
+        up,
+        flow: flow.clone(),
+        info: super::PeerInfo::new("room", "g1"),
+    };
+    let pic = vec![1u8; 1024 * 1024];
+    let mut queued = 0;
+    for _ in 0..20 {
+        s.send_video(AxMsg::Binary(pic.clone().into()))
+            .await
+            .unwrap();
+    }
+    s.send_audio(AxMsg::Binary(vec![4u8; 100].into()))
+        .await
+        .unwrap();
+    while let Ok(c) = up_rx.try_recv() {
+        assert!(matches!(c, super::rtc::Cmd::Video(7, _)));
+        queued += 1;
+    }
+    assert_eq!(queued, super::MEDIA_QUEUE_MAX / pic.len());
+    assert_eq!(flow.media.load(Ordering::Relaxed), super::MEDIA_QUEUE_MAX);
+    assert_eq!(flow.media_dropped.load(Ordering::Relaxed), 13);
+    assert_eq!(flow.video_gap.load(Ordering::Relaxed), 1);
+    // Once the driver took them, there is room again.
+    flow.media.store(0, Ordering::Relaxed);
+    s.send_audio(AxMsg::Binary(vec![4u8; 100].into()))
+        .await
+        .unwrap();
+    assert!(matches!(up_rx.try_recv(), Ok(super::rtc::Cmd::Audio(7, _))));
+}
+
 #[tokio::test]
 async fn a_full_channel_holds_the_session_until_it_drains_or_closes() {
     use crate::join::GuestSocket;

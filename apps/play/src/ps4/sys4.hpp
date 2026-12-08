@@ -26,6 +26,9 @@ extern "C"
     // system
     int sceSysmoduleLoadModule(std::uint32_t id);
     int sceSysmoduleUnloadModule(std::uint32_t id);
+    // libSceGnmDriver: the PS4 expects this regularly from an app that used the GPU (the video
+    // decoder's compute queue does), drawing or not; without it a close can end in CE-34878-0.
+    int sceGnmSubmitDone();
     int sceSystemServiceHideSplashScreen();
     int sceSystemServiceLoadExec(const char *path, const char *const *argv);
     int sceSystemServiceParamGetInt(int param, int *value);
@@ -101,6 +104,9 @@ struct Stats
 };
 Stats stats() noexcept;
 } // namespace display
+
+// sceGnmSubmitDone once per main-loop pass (main thread only); logs its first answer and failures.
+void gpu_done() noexcept;
 
 // The game's pictures: H.264 only (no HEVC or HDR on the PS4), libSceVideodec2, depth 1.
 namespace video
