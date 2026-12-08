@@ -16,6 +16,7 @@ import { joinTries, raceTransport } from "./pathRace";
 import { fpOf, parsePs5Fragment } from "../lib/joinProtocol";
 import { DEFAULT_HUB, SITE, freshTarget, saveInvite, saveTarget } from "./ps5Handoff";
 import { CodeBox } from "./CodeBox";
+import { readHubConfig } from "./hubConfig";
 import type { FoundRoom } from "../lib/room/roomCode";
 import { Ps5Page } from "./Ps5Page";
 import { installArrowNav } from "../lib/tvNav";
@@ -70,21 +71,36 @@ if (handoff) {
     />,
   );
 } else if (location.origin === SITE && !hash.get("i")) {
-  // The website's join page opened bare: "Have a room code?" (ROOM_CODES.md). A room it finds is
-  // joined here as one from the Rooms page, with the code in the knock (the password asked first).
+  showCodeBox(DEFAULT_HUB);
+} else if (!hash.get("i")) {
+  // A self-hosted join page opened bare (#1150): `hub.json` beside it names the hub its rooms are
+  // on, and the code box looks codes up there. Without one (the engine's own page on the home
+  // network), the page goes on as before.
+  void readHubConfig(location.host).then((hub) => (hub ? showCodeBox(hub) : lanFlow()));
+} else {
+  lanFlow();
+}
+
+/** "Have a room code?" (ROOM_CODES.md), on the website with the public hub or on a self-hosted
+ *  page with its own. A room it finds is joined here as one from the Rooms page, with the code in
+ *  the knock (the password asked first). */
+function showCodeBox(hub: string) {
   const join = (r: FoundRoom, code: string) => {
-    const room: RoomFragment = { lobby: r.lobby, hub: DEFAULT_HUB, host: null, tag: "", pw: r.pw, via: "rooms", code, ...(r.viewersMax > 0 ? { watch: "ask" as const } : {}) };
+    const room: RoomFragment = { lobby: r.lobby, hub, host: null, tag: "", pw: r.pw, via: "rooms", code, ...(r.viewersMax > 0 ? { watch: "ask" as const } : {}) };
     history.replaceState(null, "", roomFragment(room));
-    show(<JoinFlow url={hubSocketUrl(DEFAULT_HUB)} invite={null} host={null} room={room} />);
+    show(<JoinFlow url={hubSocketUrl(hub)} invite={null} host={null} room={room} />);
   };
   show(
     <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 text-white" data-join-ui="">
       <div className="w-full max-w-sm">
-        <CodeBox source={{ base: `https://${DEFAULT_HUB}`, viaEngine: false }} onRoom={join} />
+        <CodeBox source={{ base: hub === location.host ? location.origin : `https://${hub}`, viaEngine: false }} onRoom={join} />
       </div>
     </div>,
   );
-} else {
+}
+
+/** The engine's own page on the home network: joined on its socket, WebRTC first. */
+function lanFlow() {
   const invite = hash.get("i") || null;
   // The engine may be served under a path (PS5UPLOAD_BASE_URL): the socket is beside this page.
   const prefix = location.pathname.replace(/\/join\/?$/, "");

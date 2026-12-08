@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Room codes on a self-hosted join page (#1150).** With your own hub, friends can type a room's code on your own join page, as on the website, instead of needing a full invite link. The hub built into the engine needs nothing new; with a standalone hub, put a small `hub.json` beside the pages (see SELF_HOSTING.md). The website and the public hub work as before. Tested on this computer with the built-in hub; not with a friend over the internet yet.
+
+## 13.1.14
+
 - **Friends can join over the internet from a Windows PC that also has WSL or Hyper-V (#1146).** The connection check and the router asks went out on the virtual adapter instead of the real network card, so nothing answered and friends on other networks never got in. PS5Upload now uses the address Windows reaches the internet with. Confirmed by the reporter with the virtual adapter turned off; the fix itself is not tested on a PC with WSL yet.
 - **PS5Upload Play PS4 closes cleanly from its home screen.** Closing the app from the PS4's menu showed CE-34878-0 every time: it held the PS4's video decoder from the start. It now takes the decoder only while a stream plays, so closing it from its own home screen no longer shows the error (tested on a PS4 Pro). Closing it while a stream plays can still show it; that is next. PS5Upload Play on the PS5 now takes its decoder the same way (not tested on a PS5 yet).
 - **Leave room works again in PS5Upload Play.** Since 13.1.12 the Room menu's cursor stopped on **Rules & responsibility** and could not reach **Leave room**. Not tested on a console yet.
