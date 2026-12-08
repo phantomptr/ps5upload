@@ -28,6 +28,10 @@ int ad_pread_all(int fd, void *buf, size_t n, off_t off);
 int ad_copy_range(int in_fd, uint64_t off, uint64_t size, const char *dst, const app_dump_hooks_t *h, int track);
 /* A name from a package or an image is a plain relative path with no `..`, `.` or empty part. */
 int ad_safe_relpath(const char *name);
+/* param.sfo at `path`: a CATEGORY of exactly `from` becomes `to` (same length), in place, found
+ * through the PSF key table. 1 rewritten, 0 no such CATEGORY (or another value), -1 unreadable or
+ * malformed. */
+int ad_sfo_swap_category(const char *path, const char *from, const char *to);
 
 /* ELF64 headers, spelled out so the host build needs no <elf.h>. */
 typedef struct {
