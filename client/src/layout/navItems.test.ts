@@ -108,9 +108,10 @@ describe("the sidebar's sections", () => {
 
   it("leaves out what the browser build can't offer", () => {
     const browserOnlyHidden = NAV_ITEMS.filter((i) => i.hideInBrowser).map((i) => i.to);
-    expect(browserOnlyHidden.length).toBeGreaterThan(0);
     const inBrowser = paths(sidebarGroups([], false, true));
     for (const p of browserOnlyHidden) expect(inBrowser).not.toContain(p);
+    // The engine runs the Shell's commands: the browser build has it too.
+    expect(inBrowser).toContain("/shell");
   });
 
   it("offers Workshop everywhere (looking inside an image needs no mount, #479)", () => {
@@ -353,7 +354,7 @@ describe("pinned screens", () => {
       "/cheats",
       "/files",
     ]);
-    expect(pinnedNavItems(["/shell", "/files"], false, true).map((i) => i.to)).toEqual(["/files"]);
+    expect(pinnedNavItems(["/shell", "/files"], false, true).map((i) => i.to)).toEqual(["/shell", "/files"]);
   });
 
   it("orders pinned items first, in pin order, the rest unchanged", () => {
