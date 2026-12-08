@@ -18,7 +18,9 @@
 // `title_meta_fetch` command — the request is issued from the
 // desktop process (no CORS), and a hostname
 // allowlist there acts as SSRF defense in case a compromised
-// renderer tries to pivot through this command.
+// renderer tries to pivot through this command. The web UI's shim
+// sends it to the engine (POST /api/title-meta/fetch), which allows
+// only a title page on the same two sites.
 //
 // Persisted cache: localStorage `ps5upload.titleinfo.cache` keyed
 // by titleId, value is `{ ts, info | null }` where ts is the fetch

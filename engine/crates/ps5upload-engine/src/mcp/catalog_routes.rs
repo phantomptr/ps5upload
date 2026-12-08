@@ -910,6 +910,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/tailnet/via"),
     ("POST", "/api/tar/inspect"),
     ("POST", "/api/tar/inspect/stream"),
+    ("POST", "/api/title-meta/fetch"),
     ("POST", "/api/transfer/7z"),
     ("POST", "/api/transfer/dir"),
     ("POST", "/api/transfer/dir-diff-preview"),

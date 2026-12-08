@@ -1994,3 +1994,22 @@ async fn a_console_file_download_refuses_a_bad_path_before_asking_the_console() 
     let r = get(&app, "/api/ps5/fs/get?addr=192.0.2.1").await;
     assert_eq!(r.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn title_meta_fetch_refuses_anything_but_a_title_page_before_fetching() {
+    let app = app();
+    for url in [
+        "http://prosperopatches.com/PPSA01285",
+        "https://example.com/PPSA01285",
+        "https://prosperopatches.com/admin",
+        "https://169.254.169.254/PPSA01285",
+    ] {
+        let r = post_json(
+            &app,
+            "/api/title-meta/fetch",
+            &json!({ "url": url }).to_string(),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{url}");
+    }
+}

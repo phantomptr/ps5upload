@@ -644,6 +644,16 @@ describe("Payload Library and console tools in the web UI", () => {
     expect(asked().body).toEqual({ addr: "a", path: "/f", algo: "crc32" });
 
     fetchMock.mockReset();
+    answer({ html: "<title>PPSA01285: Returnal</title>" });
+    await expect(
+      browserInvoke("title_meta_fetch", { url: "https://prosperopatches.com/PPSA01285" }),
+    ).resolves.toBe("<title>PPSA01285: Returnal</title>");
+    expect(asked()).toMatchObject({
+      url: "/api/title-meta/fetch",
+      body: { url: "https://prosperopatches.com/PPSA01285" },
+    });
+
+    fetchMock.mockReset();
     answer({ copied: 1 });
     await browserInvoke("heal_appmeta", { addr: "a", titleId: "CUSA00001", sourcePath: "/g" });
     expect(asked().body).toEqual({ addr: "a", title_id: "CUSA00001", source_path: "/g" });

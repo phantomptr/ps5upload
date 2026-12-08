@@ -4972,6 +4972,17 @@
         ],
         "type": "object"
       },
+      "FetchReq": {
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
       "FfpkgExtractResult": {
         "description": "Result of an extract op — caller can render \"wrote N files,\ntotal Y bytes\" + per-file detail.",
         "properties": {
@@ -63366,6 +63377,66 @@
         }
       }
     },
+    "/api/title-meta/fetch": {
+      "post": {
+        "description": "`POST /api/title-meta/fetch {url}`: a game's page on a title site, answered as `{html}`. The\nweb UI's Game details read the game's name and cover from it. Only\n`https://prosperopatches.com/<Game ID>` and `https://orbispatches.com/<Game ID>`; no\nredirects; 1 MiB at most.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "html": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "A game's page on a title site, answered as `{html}`",
+        "tags": [
+          "title-meta"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/transfer/7z": {
       "post": {
         "requestBody": {
@@ -65506,6 +65577,9 @@
     {
       "description": "Files on the computer the engine runs on.",
       "name": "this-computer"
+    },
+    {
+      "name": "title-meta"
     },
     {
       "description": "Uploads and downloads, as jobs.",

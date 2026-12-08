@@ -185,6 +185,7 @@ pub(crate) mod tailnet_engine;
 mod tailnet_guest;
 pub(crate) mod tailnet_system;
 mod telemetry;
+mod title_meta_api;
 mod title_restore_api;
 mod together_guard;
 mod trophy_fix_routes;
@@ -15327,6 +15328,7 @@ fn build_app_and_mcp(
         .route("/api/jobs/{id}/summary", get(telemetry::summary_handler))
         .route("/api/metrics", get(telemetry::metrics_handler))
         .route("/api/bug-report/bundle", post(bug_report_bundle_handler))
+        .route("/api/title-meta/fetch", post(title_meta_api::fetch_handler))
         .route(
             "/api/jobs/{id}",
             get({
