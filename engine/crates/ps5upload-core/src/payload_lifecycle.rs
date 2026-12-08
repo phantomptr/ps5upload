@@ -465,22 +465,52 @@ fn connect_evict_stream(
     bytes: &[u8],
     evict: impl FnOnce(),
 ) -> Result<u64, String> {
+    connect_evict_stream_within(ip, port, bytes, evict, LOADER_IDLE_SAFE)
+}
+
+/// How long the held loader connection may stay silent. Waiting for the old helper to be gone
+/// (#903) can take far longer than the patched elfldr's 15 s read deadline, after which it drops
+/// the connection and the write breaks.
+const LOADER_IDLE_SAFE: Duration = Duration::from_secs(10);
+
+/// [`connect_evict_stream`]; when `evict` ran longer than `idle_safe`, the held connection (which
+/// carried nothing) is reset and the image goes on a fresh one.
+fn connect_evict_stream_within(
+    ip: &str,
+    port: u16,
+    bytes: &[u8],
+    evict: impl FnOnce(),
+    idle_safe: Duration,
+) -> Result<u64, String> {
     let addr = join_host_port(ip, port);
     let targets = resolve_connect_targets(&addr).map_err(|e| format!("resolve {addr}: {e}"))?;
-    crate::loader_gate::note_connect(ip, port, "send a payload");
-    let mut last_err = String::new();
-    let mut stream = None;
-    for sa in &targets {
-        match TcpStream::connect_timeout(sa, ELF_CONNECT_TIMEOUT) {
-            Ok(s) => {
-                stream = Some(s);
-                break;
+    let connect = |why: &str| -> Result<TcpStream, String> {
+        crate::loader_gate::note_connect(ip, port, why);
+        let mut last_err = String::new();
+        for sa in &targets {
+            match TcpStream::connect_timeout(sa, ELF_CONNECT_TIMEOUT) {
+                Ok(s) => return Ok(s),
+                Err(e) => last_err = format!("connect {addr}: {e}"),
             }
-            Err(e) => last_err = format!("connect {addr}: {e}"),
         }
-    }
-    let mut stream = stream.ok_or(last_err)?;
+        Err(last_err)
+    };
+    let mut stream = connect("send a payload")?;
+    let started = std::time::Instant::now();
     evict();
+    if started.elapsed() > idle_safe {
+        abort_with_rst(&stream);
+        drop(stream);
+        crate::clog!(
+            Info,
+            "payload",
+            "loader {addr}: waited {:.1} s for the old helper; sending on a new connection",
+            started.elapsed().as_secs_f32()
+        );
+        // Not "connect ...": the old helper is already stopped, so no Payload Manager fallback.
+        stream = connect("send a payload after the wait")
+            .map_err(|e| format!("loader closed after the wait: {e}"))?;
+    }
     write_image(&mut stream, bytes, &addr)?;
     // The loader treats EOF on the write side as "go execute". A failure
     // here is not fatal on its own — the bytes are already in the kernel's
@@ -685,43 +715,71 @@ fn stream_to_port(
     retry_refused: Duration,
     before: impl FnOnce() -> Result<(), String>,
 ) -> Result<u64, SendFailure> {
+    stream_to_port_within(host, port, image, retry_refused, before, LOADER_IDLE_SAFE)
+}
+
+/// [`stream_to_port`]; when `before` ran longer than `idle_safe` (waiting for the old helper to be
+/// gone, #903), the held connection carried nothing and the loader may have dropped it: it is
+/// reset and the image goes on a fresh connection.
+fn stream_to_port_within(
+    host: &str,
+    port: u16,
+    image: &[u8],
+    retry_refused: Duration,
+    before: impl FnOnce() -> Result<(), String>,
+    idle_safe: Duration,
+) -> Result<u64, SendFailure> {
     let addr = join_host_port(host, port);
     let targets = resolve_within(host, &addr).map_err(SendFailure::Unreached)?;
-    let give_up = std::time::Instant::now() + retry_refused;
-    let mut stream = None;
-    while stream.is_none() {
-        crate::loader_gate::note_connect(host, port, "send a payload");
-        let mut last = format!("connect {addr}: no addresses to try");
-        let mut was_refused = false;
-        for sa in &targets {
-            match TcpStream::connect_timeout(sa, PAYLOAD_CONNECT_TIMEOUT) {
-                Ok(s) => {
-                    stream = Some(s);
-                    break;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                    was_refused = false;
-                    last = format!("connect {addr}: timeout");
-                }
-                Err(e) => {
-                    was_refused = e.kind() == std::io::ErrorKind::ConnectionRefused;
-                    last = format!("connect {addr}: {e}");
+    let connect = |retry_refused: Duration, why: &str| -> Result<TcpStream, SendFailure> {
+        let give_up = std::time::Instant::now() + retry_refused;
+        let mut stream = None;
+        while stream.is_none() {
+            crate::loader_gate::note_connect(host, port, why);
+            let mut last = format!("connect {addr}: no addresses to try");
+            let mut was_refused = false;
+            for sa in &targets {
+                match TcpStream::connect_timeout(sa, PAYLOAD_CONNECT_TIMEOUT) {
+                    Ok(s) => {
+                        stream = Some(s);
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                        was_refused = false;
+                        last = format!("connect {addr}: timeout");
+                    }
+                    Err(e) => {
+                        was_refused = e.kind() == std::io::ErrorKind::ConnectionRefused;
+                        last = format!("connect {addr}: {e}");
+                    }
                 }
             }
-        }
-        if stream.is_none() {
-            if !was_refused || std::time::Instant::now() >= give_up {
-                return Err(SendFailure::Unreached(last));
+            if stream.is_none() {
+                if !was_refused || std::time::Instant::now() >= give_up {
+                    return Err(SendFailure::Unreached(last));
+                }
+                std::thread::sleep(LOADER_REFUSED_POLL);
             }
-            std::thread::sleep(LOADER_REFUSED_POLL);
         }
-    }
-    let mut stream =
-        stream.ok_or_else(|| SendFailure::Unreached(format!("connect {addr}: no connection")))?;
+        stream.ok_or_else(|| SendFailure::Unreached(format!("connect {addr}: no connection")))
+    };
+    let mut stream = connect(retry_refused, "send a payload")?;
+    let started = std::time::Instant::now();
     if let Err(why) = before() {
         // Nothing was written: end the connection so the loader does not run an empty image.
         abort_with_rst(&stream);
         return Err(SendFailure::Refused(why));
+    }
+    if started.elapsed() > idle_safe {
+        abort_with_rst(&stream);
+        drop(stream);
+        crate::clog!(
+            Info,
+            "payload",
+            "loader {addr}: waited {:.1} s for the old helper; sending on a new connection",
+            started.elapsed().as_secs_f32()
+        );
+        stream = connect(retry_refused, "send a payload after the wait")?;
     }
     write_image(&mut stream, image, &addr).map_err(SendFailure::Broke)?;
     // The loader takes EOF as "go execute". The bytes are already in the kernel's buffer, so this
@@ -1329,6 +1387,79 @@ mod tests {
     #[test]
     fn the_silent_gap_stays_inside_the_loaders_deadline() {
         assert!(EVICT_BUDGET + EVICT_GRACE < Duration::from_secs(15));
+        assert!(LOADER_IDLE_SAFE < Duration::from_secs(15));
+    }
+
+    /// The app's send path (`stream_to_port`): a long wait before the stream also moves the image
+    /// to a fresh connection, and the held one carries nothing.
+    #[test]
+    fn a_long_wait_before_streaming_uses_a_fresh_connection() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let image = b"\x7FELF-stream-after-a-long-wait".to_vec();
+        let mut first = None;
+        let sent = stream_to_port_within(
+            "127.0.0.1",
+            port,
+            &image,
+            Duration::ZERO,
+            || {
+                let (sock, _) = listener.accept().expect("first connection");
+                first = Some(sock);
+                std::thread::sleep(Duration::from_millis(60));
+                Ok(())
+            },
+            Duration::from_millis(10),
+        )
+        .expect("send");
+        assert_eq!(sent, image.len() as u64);
+        let (mut second, _) = listener.accept().expect("second connection");
+        let mut got = Vec::new();
+        second.read_to_end(&mut got).expect("read to EOF");
+        assert_eq!(got, image);
+        let mut b = Vec::new();
+        let n = first.expect("before ran").read_to_end(&mut b);
+        assert!(
+            n.is_err() || b.is_empty(),
+            "the held connection carried bytes"
+        );
+    }
+
+    /// #903 test on a Pro: the wait for the old helper outlasted the loader's read deadline and
+    /// the write broke. A long eviction now sends on a fresh connection; the first carries nothing.
+    #[test]
+    fn a_long_eviction_sends_on_a_fresh_connection() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let image = b"\x7FELF-after-a-long-wait".to_vec();
+        let mut first = None;
+        let sent = connect_evict_stream_within(
+            "127.0.0.1",
+            port,
+            &image,
+            || {
+                let (sock, _) = listener.accept().expect("first connection");
+                first = Some(sock);
+                std::thread::sleep(Duration::from_millis(60));
+            },
+            Duration::from_millis(10),
+        )
+        .expect("send");
+        assert_eq!(sent, image.len() as u64);
+        let (mut second, _) = listener.accept().expect("second connection");
+        let mut got = Vec::new();
+        second.read_to_end(&mut got).expect("read to EOF");
+        assert_eq!(got, image);
+        let mut b = Vec::new();
+        let n = first.expect("eviction ran").read_to_end(&mut b);
+        assert!(
+            n.is_err() || b.is_empty(),
+            "the held connection carried bytes"
+        );
     }
 
     #[test]
