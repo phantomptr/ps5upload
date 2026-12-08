@@ -53,7 +53,7 @@ import { BROWSE_IMAGE_EXTENSIONS } from "../LocalImage/imageTypes";
 import { displayPath, isRemotePath, parseRemotePath } from "../../lib/remotePath";
 import { useConnectionsStore } from "../../state/connections";
 import { MakeCard } from "./MakeCard";
-import { mergeRole, Ps4MergePicker } from "./Ps4Merge";
+import { mergeRole, Ps4MergePicker, Ps4WholeGameOption, wholeGameOffered } from "./Ps4Merge";
 import { OptionsCard } from "./OptionsCard";
 import {
   folderLz4Options,
@@ -68,6 +68,7 @@ import {
   DeleteSourceOption,
   FreeArchiveOption,
   RemoveBackportOption,
+  backportNotNeeded,
   backportRefusal,
   deleteSourceRefusal,
 } from "./SourceOptions";
@@ -339,6 +340,8 @@ export default function WorkshopScreen() {
         (build.kind === "image" || build.kind === "folder") && savesToServer(runChoice) ? serverFolder : undefined,
       // Only the game it was ticked for under ③, never the others added with it.
       removeBackport: (removesBackport && src === source.trim()) || undefined,
+      // Likewise "the whole game, dumped with its update installed" (a PS4 package only).
+      ps4WholeGame: (ps4WholeGame && build.kind === "pkg" && src === source.trim()) || undefined,
       freeArchive: frees || undefined,
     });
     // The answer went with the queued game: it is asked again for anything else.
@@ -411,7 +414,15 @@ export default function WorkshopScreen() {
   }, [ps4Addon, make, setMake]);
   // A PS4 update and its game, merged into one image or folder: the other half of the pair is
   // picked here, and the pair is checked by the engine before anything is made.
-  const role = mergeRole(inspection);
+  // "This is the whole game (dumped with its update installed)": ticked for this source only.
+  // Then it is a game at its version, made into a PS4 package, and no game is asked for.
+  const [wholeGameFor, setWholeGameFor] = useState<string | null>(null);
+  const offersWholeGame = wholeGameOffered(inspection, source);
+  const ps4WholeGame = offersWholeGame && wholeGameFor === source.trim();
+  useEffect(() => {
+    if (ps4WholeGame && make !== "pkg") setMake("pkg");
+  }, [ps4WholeGame, make, setMake]);
+  const role = ps4WholeGame ? null : mergeRole(inspection);
   const [mergeOther, setMergeOther] = useState("");
   const [merged, setMerged] = useState<FpkgInspection | null>(null);
   const [mergeError, setMergeError] = useState<string | null>(null);
@@ -425,9 +436,9 @@ export default function WorkshopScreen() {
   const [checking, setChecking] = useState(false);
   // A .rar's password: held for this source only, never stored.
   const [password, setPassword] = useState("");
-  // "Remove backport libraries": ticked for this source only (the one it names), so another
-  // game starts with it off.
-  const [removeBackportFor, setRemoveBackportFor] = useState<string | null>(null);
+  // "Leave out the backport": the choice made for this source only (the one it names); another
+  // game starts from its own default (on when this PS5 runs it without the backport).
+  const [backportChoice, setBackportChoice] = useState<{ src: string; on: boolean } | null>(null);
   // "Move the source to the Trash once the output is verified": the one source it was
   // confirmed for, in this window's memory only, and cleared when that conversion starts.
   const [deleteSourceFor, setDeleteSourceFor] = useState<string | null>(null);
@@ -746,6 +757,8 @@ export default function WorkshopScreen() {
           : plainLeavesOutEmu && !update
             ? { leaveOutAmprEmu: true }
             : {}),
+        ...(removesBackport && !update ? { removeBackport: true } : {}),
+        ...(ps4WholeGame && !update ? { ps4WholeGame: true } : {}),
       },
       {
         install,
@@ -830,7 +843,7 @@ export default function WorkshopScreen() {
   const mergeBlocks = (role === "patch" || mergePair !== null) && !mergeReady;
   // An archive is not looked inside until the run unpacks it; an image run unpacks it first,
   // as a package run does. An add-on becomes a folder only.
-  const canImage = !ps4Addon && (isLocalFolder || (src !== "" && isArchiveSource(src)));
+  const canImage = !ps4Addon && !ps4WholeGame && (isLocalFolder || (src !== "" && isArchiveSource(src)));
   // A game image or a package can be unpacked into a plain folder, wherever it is; a folder is
   // one already (it can become a folder in zstd packs, below), and an archive is unpacked first.
   const unpackable = src !== "" && isFolderableSource(src);
@@ -922,17 +935,20 @@ export default function WorkshopScreen() {
   // a warning about the old one would be about a file that never ships.
   const packsKept =
     !!inspection?.packs && !inspection.ps4_game && (build.kind === "pkg" ? !pkgUnpackOn : !unpackOn && !packsOn);
-  // "Remove backport libraries" is for an image or folder of the one game checked, when its
-  // fakelib holds any; not with an update merged in (the merged game is another source).
-  const backport =
-    !mergeReady && (build.kind === "image" || build.kind === "folder") ? (inspection?.backport ?? null) : null;
+  // "Leave out the backport" is for a package, image or folder of the one game checked, when its
+  // fakelib holds backport libraries; not with an update merged in (the merged game is another
+  // source) nor for a PS4 game.
+  const backport = !mergeReady && !ps4 ? (inspection?.backport ?? null) : null;
   // New zstd packs unpack a packed game on the way, and so does unpacking it to plain files:
   // either is what lets its backport go.
   const backportUnpacks =
-    unpackOn ||
+    (build.kind === "pkg" ? pkgUnpackOn : unpackOn) ||
     ((build.kind === "folder" || build.kind === "image") && lz4Active(lz4Choice) && lz4Choice?.kind === "zstd");
-  const removesBackport =
-    backport !== null && removeBackportFor === src && !backportRefusal(backport, backportUnpacks);
+  // On unless turned off when this PS5 runs the game on its own firmware (some backport libraries
+  // stop saving from working there); off when that can't be told.
+  const backportNeedless = backport !== null && backportNotNeeded(backport, consoleFirmware);
+  const removeBackportOn = backportChoice?.src === src ? backportChoice.on : backportNeedless;
+  const removesBackport = backport !== null && removeBackportOn && !backportRefusal(backport, backportUnpacks);
   // A game folder with an update merged in is a new folder too, and so is a packed one once
   // "Unpack the asset packs" is ticked (that checkbox is under "A game folder"; until it is, the
   // folder would be the same one and the engine refuses it).
@@ -1176,10 +1192,17 @@ export default function WorkshopScreen() {
       password={password}
       onPassword={setPassword}
       tools={
-        role && !inside ? (
+        (role || offersWholeGame) && !inside ? (
           <>
             {tools}
-            <Ps4MergePicker
+            {offersWholeGame && (
+              <Ps4WholeGameOption
+                checked={ps4WholeGame}
+                onChange={(on) => setWholeGameFor(on ? src : null)}
+                locked={locked}
+              />
+            )}
+            {role && <Ps4MergePicker
               role={role}
               other={mergeOther}
               onOther={(v) => {
@@ -1195,7 +1218,7 @@ export default function WorkshopScreen() {
               error={mergeError}
               checking={mergeChecking}
               locked={locked}
-            />
+            />}
           </>
         ) : (
           tools
@@ -1392,8 +1415,9 @@ export default function WorkshopScreen() {
               <RemoveBackportOption
                 backport={backport}
                 unpacks={backportUnpacks}
-                checked={removeBackportFor === src}
-                onChange={(on) => setRemoveBackportFor(on ? src : null)}
+                checked={removeBackportOn}
+                notNeeded={backportNeedless}
+                onChange={(on) => setBackportChoice({ src, on })}
               />
             )}
             {!locked && deleteSourceOffered && (

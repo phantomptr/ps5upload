@@ -984,6 +984,8 @@ export async function browserInvoke<T>(
         add_ampr_emu: args["addAmprEmu"] ?? true,
         ampr_emu_build: args["amprEmuBuild"],
         leave_out_ampr_emu: args["leaveOutAmprEmu"] ?? false,
+        remove_backport: args["removeBackport"] ?? false,
+        ps4_whole_game: args["ps4WholeGame"] ?? false,
       }, true);
     }
     case "ps5_elfldr_health": {

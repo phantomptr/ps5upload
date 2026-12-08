@@ -18,19 +18,37 @@ export function backportRefusal(backport: BackportInfo, unpacks: boolean): "bloc
   return backport.packed && !unpacks ? "packed" : null;
 }
 
-/** "Remove backport libraries": shown for a game whose fakelib holds backport libraries, when
- *  an image or a folder is made of it. The emulators in fakelib are kept, and the source is
- *  not changed; a game the backport changed more deeply says why it stays. */
+/** "M.mm" as a number to compare (`10.20` -> 1020), or null when it isn't one. */
+function firmwareNumber(v: string | null | undefined): number | null {
+  const m = /^\s*(\d{1,2})\.(\d{1,2})\s*$/.exec(v ?? "");
+  return m ? Number(m[1]) * 100 + Number(m[2].padEnd(2, "0")) : null;
+}
+
+/** Whether this PS5 runs the game without its backport: its firmware (`consoleFirmware`, "13.20")
+ *  is at or above what the game needs on its own (the engine's `needs_firmware`). False when
+ *  either can't be told: the backport then stays unless the user leaves it out. */
+export function backportNotNeeded(backport: BackportInfo, consoleFirmware: string | null | undefined): boolean {
+  const have = firmwareNumber(consoleFirmware);
+  const need = firmwareNumber(backport.needs_firmware);
+  return have !== null && need !== null && have >= need;
+}
+
+/** "Leave out the backport (fakelib/)": shown for a game whose fakelib holds backport libraries,
+ *  when a package, an image or a folder is made of it. The emulators in fakelib are kept, and
+ *  the source is not changed; a game the backport changed more deeply says why it stays.
+ *  `notNeeded`: this PS5 runs the game on its own firmware, which is why it starts on. */
 export function RemoveBackportOption({
   backport,
   unpacks,
   checked,
+  notNeeded = false,
   onChange,
 }: {
   backport: BackportInfo;
   /** This run writes zstd packs, so a packed game is unpacked on the way. */
   unpacks: boolean;
   checked: boolean;
+  notNeeded?: boolean;
   onChange: (on: boolean) => void;
 }) {
   const tr = useTr();
@@ -44,13 +62,22 @@ export function RemoveBackportOption({
         checked={checked && !refusal}
         onChange={onChange}
         disabled={!!refusal}
-        label={tr("fpkg.backport.remove", undefined, "Remove backport libraries")}
+        label={tr("fpkg.backport.leave_out", undefined, "Leave out the backport (fakelib/)")}
         hint={tr(
           "fpkg.backport.remove_body",
           { count },
           "Leaves the {count} backport libraries in this game's fakelib out of what is made, for a console whose own firmware runs the game. The game you chose is not changed.",
         )}
       />
+      {notNeeded && !refusal && (
+        <div className="text-xs text-[var(--color-muted)]" data-testid="remove-backport-not-needed">
+          {tr(
+            "fpkg.backport.not_needed",
+            undefined,
+            "This PS5 is new enough for this game, so the backport isn't needed; some backport libraries stop saving from working.",
+          )}
+        </div>
+      )}
       {kept && (
         <div className="text-xs text-[var(--color-muted)]" data-testid="remove-backport-kept">
           {tr("fpkg.backport.kept", { names: kept }, "Emulators in fakelib are kept: {names}.")}

@@ -11,7 +11,7 @@ vi.mock("../../state/lang", () => ({
 }));
 
 import type { FpkgInspection } from "../../api/fpkg";
-import { mergeRole, Ps4KindNote, Ps4MergePicker } from "./Ps4Merge";
+import { mergeRole, Ps4KindNote, Ps4MergePicker, Ps4WholeGameOption, wholeGameOffered } from "./Ps4Merge";
 
 const base: FpkgInspection = {
   source: "PS4 package",
@@ -49,6 +49,35 @@ describe("mergeRole", () => {
     expect(mergeRole({ ...base, ps4_kind: "addon" })).toBeNull();
     expect(mergeRole({ ...base, ps4_game: false })).toBeNull();
     expect(mergeRole(null)).toBeNull();
+  });
+});
+
+describe("This is the whole game (dumped with its update installed)", () => {
+  it("is offered for a PS4 folder or image that says update, never for an update package", () => {
+    const patch = { ...base, ps4_kind: "patch" as const };
+    expect(wholeGameOffered(patch, "/dumps/CUSA00207")).toBe(true);
+    expect(wholeGameOffered(patch, "/dumps/CUSA00207.exfat")).toBe(true);
+    expect(wholeGameOffered(patch, "/pkgs/CUSA00207-patch.PKG ")).toBe(false);
+    expect(wholeGameOffered({ ...base, ps4_kind: "game" }, "/dumps/CUSA00207")).toBe(false);
+    expect(wholeGameOffered({ ...base, ps4_kind: "addon" }, "/dumps/CUSA00207")).toBe(false);
+    expect(
+      wholeGameOffered(
+        { ...patch, ps4_merge: { title_id: "X", game_version: "01.00", update_version: "01.09", replaced: 1, added: 0 } },
+        "/dumps/CUSA00207",
+      ),
+    ).toBe(false);
+    expect(wholeGameOffered(null, "/dumps/CUSA00207")).toBe(false);
+  });
+
+  it("says what it means and how to tell", () => {
+    const html = renderToStaticMarkup(<Ps4WholeGameOption checked onChange={() => {}} locked={false} />);
+    expect(html).toContain("This is the whole game (dumped with its update installed)");
+    expect(html).toContain("An update on its own is much smaller than the game.");
+    expect(html).toContain("PS5Upload&#x27;s own dumps of an updated game are whole games.");
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain("checked");
+    const locked = renderToStaticMarkup(<Ps4WholeGameOption checked={false} onChange={() => {}} locked />);
+    expect(locked).toContain("disabled");
   });
 });
 

@@ -136,6 +136,9 @@ export interface BackportInfo {
   blocked?: string | null;
   /** The game is in asset packs: they can be left out only when new zstd packs are made. */
   packed?: "lz4" | "zstd" | null;
+  /** The firmware the game needs without its backport ("10.20"): the higher of its SDK and its
+   *  declared system version. Absent when neither can be read (or from an older engine). */
+  needs_firmware?: string | null;
 }
 
 /** Choices of one image or folder build that are off unless asked for. */
@@ -254,6 +257,12 @@ export interface FpkgBuildRequest {
   /** The AMPR emulator is left out of the package: with `unpackPacks` for a packed game, alone
    *  for a game in no packs whose inspection offers it (`plain_ampr_emu`). */
   leaveOutAmprEmu?: boolean;
+  /** The backport libraries in the game's fakelib are left out of the package (the
+   *  inspection's `backport`); the emulators there are kept. */
+  removeBackport?: boolean;
+  /** A PS4 folder or image whose param.sfo says update is the whole game, dumped with its update
+   *  installed: a PS4 package of the game at its version (CATEGORY gd). */
+  ps4WholeGame?: boolean;
 }
 
 /** `stored` = no compression: the fallback for a console that refuses a compressed package. */
@@ -329,6 +338,8 @@ export const fpkg = {
           ? // A plain game's emulator left out: nothing to unpack, no emulator choice.
             { leaveOutAmprEmu: true }
           : {}),
+      ...(req.removeBackport ? { removeBackport: true } : {}),
+      ...(req.ps4WholeGame ? { ps4WholeGame: true } : {}),
     }),
   /** Unpack a .zip / .7z / .rar into an unpack folder in `outputDir`, as a job; the job's
    *  `dest` is the game found inside. A RAR's password goes with it, never stored. With
