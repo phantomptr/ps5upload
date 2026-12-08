@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, ErrorCard, SuccessCard, Input } from "../../components";
-import { useConnectionStore } from "../../state/connection";
+import { useConnectionStore, PS5_LOADER_PORT } from "../../state/connection";
+import { PlaylistsPanel } from "./PlaylistsPanel";
 import { sendBlockedByRest } from "./probeVerdict";
 import { getEngineUrl } from "../../state/engine";
 import { hostOf } from "../../lib/addr";
@@ -57,5 +58,8 @@ export default function BrowserSendPanel() {
     <Button disabled={busy || asleep || !file || !host || !/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535} onClick={() => void send()}>{tr("payloads_tab_send", undefined, "Send payload")}</Button>
     {sent != null && <SuccessCard title={tr("browserPayload.sent", { n: sent }, "Sent {n} bytes to the loader.")} />}
     {error && <ErrorCard title={error} />}
+    {/* Playlists send payloads from the server (the engine's computer), as the app sends from
+        this computer; kept in this browser. */}
+    <PlaylistsPanel host={host ?? ""} port={PS5_LOADER_PORT} />
   </div>;
 }
