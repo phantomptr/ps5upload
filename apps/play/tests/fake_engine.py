@@ -575,9 +575,20 @@ def app(ws, args, state):
             if args.host_refuse:
                 ws.text({"done": "host", "req": req, "ok": False, "error": args.host_refuse})
                 continue
-            # answered at once, then each step as play_app.rs host_follow says it
-            ws.text({"done": "host", "req": req, "ok": True, "stage": "starting", "started": True,
-                     "user": m["host"].get("user") or "play-cli"})
+            if args.host_helper and m["host"].get("start_helper") is True:
+                # no helper on the PS5 (13.1.20): started first, then on as below
+                ws.text({"done": "host", "req": req, "ok": True, "stage": "helper", "started": False,
+                         "user": None})
+                time.sleep(0.3)
+                if args.host_helper != "ok":
+                    ws.text({"hosting": {"stage": "failed", "error": args.host_helper, "why": "test",
+                                         "req": req}})
+                    continue
+                ws.text({"hosting": {"stage": "starting", "req": req}})
+            else:
+                # answered at once, then each step as play_app.rs host_follow says it
+                ws.text({"done": "host", "req": req, "ok": True, "stage": "starting", "started": True,
+                         "user": m["host"].get("user") or "play-cli"})
             time.sleep(0.2)
             ws.text({"hosting": {"stage": "room", "req": req}})
             d = full["doc"]
@@ -904,6 +915,7 @@ def main():
     ap.add_argument("--host", action="store_true",
                     help="the app channel takes the host intent: idle, room closed, two paired PS5 users")
     ap.add_argument("--host-refuse", help="the host intent is refused with this word")
+    ap.add_argument("--host-helper", help="no helper on the PS5: started first; 'ok', or the word it fails with")
     ap.add_argument("--quick-play", action="store_true",
                     help="the app channel has players choosing on the PS5's picker (take_back, give_back...)")
     ap.add_argument("--assign", action="store_true",

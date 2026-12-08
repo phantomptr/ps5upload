@@ -201,11 +201,27 @@ r = finish(p, rep)
 it = [{k: v for k, v in i.items() if k != "req"} for i in r["intents"]]
 hosts = [i["host"] for i in it if "host" in i]
 check("host_users n=2 clash=1 other=Bea" in out, "the couch's user would be Remote Play's: another paired user offered")
-check(hosts == [{"set": {"visibility": "private", "size": 3, "viewers": 1, "password": "hunter22"}, "user": "Bea"}],
-      "one host intent: who can join, players, viewers, password, the other user")
+check(hosts == [{"set": {"visibility": "private", "size": 3, "viewers": 1, "password": "hunter22"}, "user": "Bea",
+                 "start_helper": True}],
+      "one host intent: who can join, players, viewers, password, the other user, start the helper")
 check("hosting starting -" in out and "hosting room -" in out and "hosting open -" in out,
       "the TV follows it: starting, opening the room, open")
 check("together=1" in out, "the room is open after")
+
+# 8d2. No helper on the PS5 (13.1.20, #1168): PS5Upload starts it first, then hosting goes on.
+p, port, rep = engine("host-helper", "--lifetime", "10", "--host", "--host-helper", "ok")
+out = run("companion", "127.0.0.1", str(port), "apptok", "--host-room", "--seconds", "3")
+r = finish(p, rep)
+check("hosting helper -" in out and "hosting starting -" in out and "hosting open -" in out
+      and out.index("hosting helper -") < out.index("hosting starting -"),
+      "the TV says the helper is starting, then Remote Play, then the room is open")
+check(len([i for i in r["intents"] if "host" in i]) == 1, "one host intent for both")
+p, port, rep = engine("host-helper-no", "--lifetime", "10", "--host", "--host-helper", "helper_refused")
+out = run("companion", "127.0.0.1", str(port), "apptok", "--host-room", "--seconds", "2")
+r = finish(p, rep)
+check("hosting helper -" in out and "hosting failed helper_refused" in out and "intent_error" not in out,
+      "a helper that could not be started is the wizard's to say")
+check(len([i for i in r["intents"] if "host" in i]) == 1, "asked once, never again by itself")
 
 # 8e. Refused (Remote Play not paired here): said once, nothing else sent.
 p, port, rep = engine("host-refused", "--lifetime", "10", "--host", "--host-refuse", "no_credentials")

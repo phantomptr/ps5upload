@@ -47,7 +47,9 @@ inline Plan from_doc(const CompanionDoc &d) noexcept
 }
 
 // The `host` intent's body (what goes between the message's braces, before `req`):
-// "host":{"set":{"visibility":"private","size":2,"viewers":0[,"password":"…"]}[,"user":"…"]}.
+// "host":{"set":{"visibility":"private","size":2,"viewers":0[,"password":"…"]}[,"user":"…"],
+// "start_helper":true}. `start_helper` (13.1.20, #1168): a PS5Upload that knows it starts the
+// helper first when the PS5 has none (the `helper` stage); an older one ignores it.
 // `had_password`: the room has one now (a plan with none clears it). 0 when it did not fit.
 inline std::size_t intent(char *out, std::size_t cap, const Plan &p, bool had_password) noexcept
 {
@@ -61,7 +63,7 @@ inline std::size_t intent(char *out, std::size_t cap, const Plan &p, bool had_pa
     w.raw("}");
     if (p.user[0])
         w.key("user").str(p.user);
-    w.raw("}");
+    w.raw(",\"start_helper\":true}");
     return w.ok() ? w.len() : 0;
 }
 
