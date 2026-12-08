@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A game's Add-ons and Updates tabs follow the install.** After **Install** on a package from your computer or the PS5's drive, the row kept its **Install** button while the package installed, and stayed under **Not installed** afterwards until the page was reloaded. The row now says **Queued**, then **Installing…**, whichever screen started the install, and when it is done the tab reads the PS5 again, so the add-on moves to **Installed on this PS5** (and an update shows as installed). Checked in unit tests only. Not tested on a PS5 yet.
 - **Close room in PS5Upload Play works with friends still in, and ends Remote Play (#1169).** On the PS5, **Close room** did nothing while friends were connected; after you confirm, it now closes the room for everyone. Remote Play that PS5Upload Play started for the room now ends with it (a stream someone watches in the app keeps running). Not tested on a PS5 yet.
 
 ## 13.1.18

@@ -23,10 +23,12 @@ import { useTr } from "../../state/lang";
 import { useInstallSettingsStore } from "../../state/installSettings";
 import { pushNotification } from "../../state/notifications";
 import { pkgLibraryStore, usePkgLibrary } from "../../state/pkgLibrary";
+import { installKey, installStatesBySource, useUploadQueueStore } from "../../state/uploadQueue";
 import {
   addonRows,
   foundPackages,
   sourceKinds,
+  sourceRequest,
   updateRows,
   type AddonRow,
   type PackageSource,
@@ -159,6 +161,7 @@ export function GamePackages({
   installed,
   inventoryReady,
   onUninstalled,
+  onInstallsDone,
 }: {
   titleId: string;
   title: string;
@@ -171,6 +174,9 @@ export function GamePackages({
   inventoryReady: boolean;
   /** An add-on was removed from the console (Add-ons tab): drop it from what was read. */
   onUninstalled?: (addon: InstalledAddon) => void;
+  /** An install of one of this tab's packages left the console queue (installed or failed):
+   *  read the console again, or the row keeps saying what it said before the install. */
+  onInstallsDone?: () => void;
 }) {
   const tr = useTr();
   const drives = useDrivePackages(host, titleId);
@@ -205,6 +211,36 @@ export function GamePackages({
     [titleId, drives.pkgs, drives.meta, library, view?.copies],
   );
   const addons = useMemo(() => addonRows(installed, found), [installed, found]);
+  // Each package file's install in the console queue, however it was started (this tab, the
+  // Overview, Upload & Install). A string, so a progress tick does not re-render the tab.
+  const mine = useMemo(
+    () => new Set(found.map((f) => installKey(sourceRequest(f.source)))),
+    [found],
+  );
+  const queueKey = useUploadQueueStore((s) =>
+    [...installStatesBySource(s.items, host)]
+      .filter(([k]) => mine.has(k))
+      .map(([k, v]) => `${k}\u0000${v}`)
+      .sort()
+      .join("\n"),
+  );
+  const queued = useMemo(() => {
+    const m = new Map<string, "queued" | "installing">();
+    for (const line of queueKey ? queueKey.split("\n") : []) {
+      const [k, v] = line.split("\u0000");
+      m.set(k, v as "queued" | "installing");
+    }
+    return m;
+  }, [queueKey]);
+  // An install that left the queue changed what the console has: read it again.
+  const wasQueued = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const before = wasQueued.current;
+    wasQueued.current = new Set(queued.keys());
+    if ([...before].some((k) => !queued.has(k))) onInstallsDone?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued]);
+  const queueState = (s: PackageSource) => queued.get(installKey(sourceRequest(s)));
   const consoleVersion = consoleEntry?.installed ? (consoleEntry.version ?? null) : null;
   // Cheap enough to work out on each render (a handful of rows).
   const updates = updateRows(found, consoleVersion);
@@ -231,7 +267,7 @@ export function GamePackages({
   /** Install one file. An update asks first when the base game is not on the console; an add-on
    *  never does (it installs into its own folder, #924). */
   async function install(s: PackageSource, isUpdate: boolean) {
-    if (busy.has(s.path)) return;
+    if (sourceBusy(s)) return;
     if (s.kind === "library") {
       await installStagedPkg({
         host,
@@ -316,8 +352,16 @@ export function GamePackages({
     }
   }
 
-  const sourceBusy = (s: PackageSource) =>
-    busy.has(s.path) || (s.kind === "library" && stagedPkgAction(s.entry) === "busy");
+  /** Where a file's install is: waiting in the console queue, running, or neither. A library
+   *  file also counts its own status (an install the queue has not taken yet). */
+  const sourcePhase = (s: PackageSource): "queued" | "installing" | null => {
+    const q = queueState(s);
+    if (q) return q;
+    if (s.kind === "library" && stagedPkgAction(s.entry) === "busy")
+      return s.entry.status === "installing" ? "installing" : "queued";
+    return busy.has(s.path) ? "installing" : null;
+  };
+  const sourceBusy = (s: PackageSource) => sourcePhase(s) !== null;
 
   function menuItems(
     sources: PackageSource[],
@@ -353,14 +397,22 @@ export function GamePackages({
   ) {
     if (sources.length === 0 && extra.length === 0) return null;
     const first = sources[0];
+    // Any of the row's files on its way in (an install from the ⋯ menu too): the row says so.
+    const phase = sources.map(sourcePhase).find((p) => p !== null) ?? null;
+    const phaseBadge = phase && (
+      <Badge tone="neutral" variant="soft">
+        {phase === "installing"
+          ? tr("pkglib.installing", undefined, "Installing…")
+          : tr("collection.badge_queued", undefined, "Queued")}
+      </Badge>
+    );
     return (
       <div className="flex shrink-0 items-center gap-2">
+        {again && phaseBadge}
         {!again &&
           first &&
-          (sourceBusy(first) ? (
-            <Badge tone="neutral" variant="soft">
-              {tr("pkglib.installing", undefined, "Installing…")}
-            </Badge>
+          (phase ? (
+            phaseBadge
           ) : (
             <Button
               size="sm"

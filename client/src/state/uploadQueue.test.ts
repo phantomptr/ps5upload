@@ -2523,6 +2523,31 @@ describe("libraryInstallStates", () => {
   });
 });
 
+describe("installStatesBySource", () => {
+  it("maps a console's queued and running installs of every kind by source", async () => {
+    const { installStatesBySource, installKey } = await import("./uploadQueue");
+    const it = (id: string, addr: string, install: unknown, status: string) =>
+      ({ id, addr, sourceKind: "install", install, status }) as unknown as QueueItem;
+    const stream = { via: "stream", source: "/files/DLC/a.pkg" } as const;
+    const usb = { via: "external", pkg: { path: "/mnt/usb1/b.pkg" } } as never;
+    const library = { via: "library", path: "/lib/c.pkg" } as const;
+    const m = installStatesBySource(
+      [
+        it("a", "10.0.0.2:9113", stream, "running"),
+        it("b", "10.0.0.2:9113", usb, "pending"),
+        it("c", "10.0.0.2:9113", library, "done"),
+        it("d", "10.0.0.3:9113", { via: "stream", source: "/files/DLC/d.pkg" }, "pending"),
+        { id: "e", addr: "10.0.0.2:9113", sourceKind: "file", status: "pending" } as never,
+      ],
+      "10.0.0.2",
+    );
+    expect(m.get(installKey(stream))).toBe("installing");
+    expect(m.get(installKey(usb))).toBe("queued");
+    expect(m.has(installKey(library))).toBe(false);
+    expect(m.size).toBe(2);
+  });
+});
+
 describe("failedStreamInstallIds", () => {
   it("finds only failed stream installs of that source", async () => {
     const { failedStreamInstallIds } = await import("./uploadQueue");

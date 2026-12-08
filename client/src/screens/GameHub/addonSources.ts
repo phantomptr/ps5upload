@@ -1,6 +1,7 @@
 import type { CollectionLocation, CollectionOffer } from "../../api/collection";
 import type { ExternalPkg, PkgConsoleMetadata } from "../../api/ps5";
 import type { PkgEntry } from "../../state/pkgLibrary";
+import type { InstallRequest } from "../../state/consoleQueueBridge";
 import { compareVersions } from "../../lib/versionNumbers";
 import { addonLabel, type InstalledAddon } from "./installedAddons";
 
@@ -32,6 +33,19 @@ export type PackageSource =
       path: string;
       offer: CollectionOffer;
     };
+
+/** The queue request installing `s` makes (GamePackages' `install`), so its row can find that
+ *  install in the queue. */
+export function sourceRequest(s: PackageSource): InstallRequest {
+  switch (s.kind) {
+    case "library":
+      return { via: "library", path: s.entry.path };
+    case "console":
+      return { via: "external", pkg: s.pkg };
+    case "computer":
+      return { via: "stream", source: s.offer.path };
+  }
+}
 
 const ORDER: Record<PackageSourceKind, number> = {
   console: 0,
