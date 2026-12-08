@@ -471,6 +471,27 @@ pub(crate) fn stop_couch(host: &str, session: u64) {
     }
 }
 
+/// Ends session `session` on `host` when the app closes the room it was started for: only the
+/// session [`start_for_couch`] started, still the API's, and with no page watching it (one that
+/// a page took over keeps running).
+pub(crate) fn release_couch(host: &str, session: u64) {
+    if API_SESSION.load(Ordering::Relaxed) != session {
+        return;
+    }
+    if let Some(l) = super::live().filter(|l| l.session == session && same_console(&l.host, host)) {
+        if l.away_for().is_none() {
+            return;
+        }
+        crate::log_at!(
+            Info,
+            "rp",
+            "rp_stream: {}: stopped: the room from the couch was closed (session {session})",
+            l.host
+        );
+        l.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 /// How session `session` on `host` is doing now.
 pub(crate) fn couch_progress(host: &str, session: u64) -> CouchProgress {
     match super::live().filter(|l| l.session == session && same_console(&l.host, host)) {

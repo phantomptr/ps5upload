@@ -785,7 +785,8 @@ bool Companion::invite(bool fresh) noexcept
 
 bool Companion::close_together() noexcept
 {
-    return intent("\"close\":{}");
+    // only after the app's own confirmation, which names who leaves with the room
+    return intent("\"close\":{\"confirm_friends\":true}");
 }
 
 bool Companion::set_switch(const char *key, const char *json_value) noexcept
