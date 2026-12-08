@@ -2391,13 +2391,12 @@ function ExternalPackages({ host }: { host: string }) {
       for (const p of pkgs) {
         if (cancelled) return;
         if (enrichedRef.current.has(p.path)) continue;
-        enrichedRef.current.add(p.path);
         const m = await pkgMetadataConsole(transferAddr(host), p.path);
-        if (cancelled) {
-          // Not read to the end: let the next walk read it again.
-          enrichedRef.current.delete(p.path);
-          return;
-        }
+        // Marked read only once read: marking it before the await let a second walk (a rescan
+        // while this one waited) skip the row this walk then dropped, and the row never got its
+        // details or its Installed mark.
+        if (cancelled) return;
+        enrichedRef.current.add(p.path);
         if (m && (m.title || m.appVer || m.category)) {
           setMeta((prev) => ({ ...prev, [p.path]: m }));
         }
