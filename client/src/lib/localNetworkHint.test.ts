@@ -66,4 +66,9 @@ describe("which Local Network instructions a failed probe gets", () => {
     expect(localNetworkHintFor("timed out", MAC, false)).toBe(null);
     expect(localNetworkHintFor(blocked, WIN, false)).toBe(null);
   });
+  it("gives no Local Network hint in a browser or for a refused connection (forum report)", () => {
+    expect(localNetworkHintFor("timed out", IPHONE, true, false)).toBe(null);
+    expect(localNetworkHintFor(blocked, MAC, false, false)).toBe(null);
+    expect(localNetworkHintFor("connect 192.168.1.150:9021: Connection refused (os error 111)", IPHONE, true)).toBe(null);
+  });
 });
