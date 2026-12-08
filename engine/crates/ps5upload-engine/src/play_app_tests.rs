@@ -1496,3 +1496,24 @@ async fn the_tv_talks_and_hears_the_room_as_its_host() {
     crate::join_comms::room_closed(console);
     reset(None);
 }
+
+/// Closing the room forgets the Remote Play session its `host` started (#1169): a later close,
+/// or another console's, never ends it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_the_room_lets_go_of_its_remote_play() {
+    let _t = TURN.lock().await;
+    reset(None);
+    let (a, b) = ("192.0.2.71", "192.0.2.72");
+    with_hub(|h| {
+        h.couch.insert(host_key(a), 7);
+        h.couch.insert(host_key(b), 8);
+    });
+    let v = act("close", &json!({"confirm_friends": true}), a)
+        .await
+        .unwrap();
+    assert_eq!(v["left"], json!([]));
+    assert_eq!(with_hub(|h| h.couch.get(&host_key(a)).copied()), None);
+    assert_eq!(with_hub(|h| h.couch.get(&host_key(b)).copied()), Some(8));
+    // no friends in: closing needs no confirmation
+    assert!(act("close", &json!({}), a).await.is_ok());
+}

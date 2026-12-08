@@ -58,7 +58,9 @@
 //! * intents, each with an optional `"req"` number echoed in the answer `{"done": kind, "req",
 //!   "ok", "error"?}`: `{"decide": {"ask", "allow"}}` (the first answer to an ask wins, from here
 //!   or PS5Upload: a later one gets `already_answered`), `{"kick": {"player"}}`, `{"invite":
-//!   {"new"?}}` (opens Play Together first when the console is being played), `{"close": {}}`,
+//!   {"new"?}}` (opens Play Together first when the console is being played),
+//!   `{"close": {"confirm_friends"?}}` (needed while friends are in; also ends the Remote Play
+//!   session the room's `host` started, unless a page watches it),
 //!   `{"settings": {"rev"?, "set": {"block_system_buttons"?, "max_players"?, "stream_seat"?,
 //!   "invites"?}}}` (the last change wins; the answer has the new `rev`, and `stale` when the app's
 //!   `rev` was behind), `{"keep_awake": {"mode": "off" | "transfers" | "always"}}`, `{"app":
@@ -675,6 +677,9 @@ struct Hub {
     grant_old_helper: HashMap<String, Instant>,
     /// Consoles (`host_key`) whose app's `host` intent is still on its way (one at a time).
     hosting: HashSet<String>,
+    /// By console (`host_key`): the Remote Play session a `host` intent started for its open
+    /// room, released when the app closes that room.
+    couch: HashMap<String, u64>,
 }
 
 /// A one-time grant this engine handed a console's helper: the console's PS5Upload Play sends it
@@ -1878,6 +1883,9 @@ async fn host_follow(
                 "together",
                 "play app: hosting from the couch on {console}: the room is open"
             );
+            if started {
+                with_hub(|h| h.couch.insert(host_key(console), session));
+            }
             let _ = tx.send(ToApp::Say(tell("open", None))).await;
         }
         Err(e) => {
@@ -2061,7 +2069,12 @@ pub(crate) async fn act(kind: &str, b: &Value, console: &str) -> Result<Value, S
             if !friends.is_empty() && b["confirm_friends"].as_bool() != Some(true) {
                 return Err("friends_playing".into());
             }
-            Ok(json!({"was_open": crate::join::close_party(console), "left": friends}))
+            let was_open = crate::join::close_party(console);
+            // Remote Play the room's start began ends with the room, unless someone watches it.
+            if let Some(session) = with_hub(|h| h.couch.remove(&host_key(console))) {
+                crate::rp_stream_api::control::release_couch(console, session);
+            }
+            Ok(json!({"was_open": was_open, "left": friends}))
         }
         "settings" => {
             let set = b.get("set").and_then(Value::as_object).ok_or("set")?;
