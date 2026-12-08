@@ -7,6 +7,9 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Close room in PS5Upload Play works with friends still in, and ends Remote Play (#1169).** On the PS5, **Close room** did nothing while friends were connected; after you confirm, it now closes the room for everyone. Remote Play that PS5Upload Play started for the room now ends with it (a stream someone watches in the app keeps running). Not tested on a PS5 yet.
+
+## 13.1.18
+
 - **Tailscale connects again when your tailnet has an exit node (#1055).** With an exit node on the tailnet, the PS5's Tailscale could send the app's traffic to the exit node instead of to your phone or computer, so connecting from outside your home failed while it worked at home. Traffic now goes to the device it is meant for. Thanks to the reporters who found the cause. Not tested over Tailscale on a PS5 yet.
 - **No elfldr swap while a game is running.** A few seconds after the helper starts, the app replaces the PS5's elfldr with a fixed copy. It now leaves elfldr alone while a game is open, after a report of a PS5 that powered off when PS5Upload was started after a game. Not tested on a PS5 yet.
 - **Install from USB marks installed packages reliably.** When the list was scanned twice quickly, one package could miss its details and never show **Installed**. Fixed.
