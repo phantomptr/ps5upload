@@ -44785,6 +44785,86 @@
         }
       }
     },
+    "/api/ps5/fs/get": {
+      "get": {
+        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`) and takes a `Range`. Read-only; a folder is refused.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "description": "The file on the console, an absolute path.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The handler builds this answer in a way the generator cannot read."
+          },
+          "206": {
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "416": {
+            "$ref": "#/components/responses/Error",
+            "description": "Range not satisfiable"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "One console file as a download",
+        "tags": [
+          "console-files"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "none"
+        }
+      }
+    },
     "/api/ps5/fs/hash": {
       "post": {
         "description": "POST /api/ps5/fs/hash {addr, path, algo: blake3|crc32}: a file on the console, hashed there.\nSame reply as the app's commands: `{path, size, hash}` for BLAKE3, `{crc32, size, err}` for\nCRC32. A big file takes as long as it takes.",

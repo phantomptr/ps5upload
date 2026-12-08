@@ -126,6 +126,8 @@ import {
 } from "./fsGuards";
 import { pickSaveDest as saveDialog } from "../../lib/pickSaveDest";
 import { isTauriEnv } from "../../lib/tauriEnv";
+import { browserDownloadUrl } from "../../lib/browserDownload";
+import { consoleFileGetUrl } from "../../api/consoleFiles";
 import { isIOS, isWindows } from "../../lib/platform";
 import {
   PageHeader,
@@ -3451,6 +3453,12 @@ export default function FileSystemScreen() {
       fsType: volumes?.find((v) => v.path === currentVolumePath)?.fs_type,
     });
   };
+  /** The web UI: the browser saves a console file on the device it runs on (its own download,
+   *  with progress and resume there; the engine streams the file from the console). */
+  const downloadToDevice = (name: string) => {
+    if (!host) return;
+    browserDownloadUrl(consoleFileGetUrl(host, joinPath(path, name)), name);
+  };
   const rowActionsCtx: RowActionsContext = {
     tr,
     desktopApp: isTauriEnv(),
@@ -3463,6 +3471,7 @@ export default function FileSystemScreen() {
     properties: openProperties,
     viewable: viewableEntry,
     download: (e, asZip) => void runDownload(e, asZip),
+    downloadToDevice: isTauriEnv() ? undefined : (e) => downloadToDevice(e.name),
     renameFromTitle: (e) => setTitleRename({ name: e.name, folder: e.kind === "dir" }),
     toggleHidden: (e) =>
       void runRename(e.name, e.name.startsWith(".") ? shownName(e.name) : hiddenName(e.name)),
@@ -3856,6 +3865,15 @@ export default function FileSystemScreen() {
               label: tr("fs_menu_open", undefined, "Open"),
               run: () => openEntry(menuEntry),
             },
+            ...(!isTauriEnv() && menuEntry.kind !== "dir"
+              ? [
+                  {
+                    icon: Download,
+                    label: tr("fs_menu_download", undefined, "Download"),
+                    run: () => downloadToDevice(menuEntry.name),
+                  },
+                ]
+              : []),
             {
               icon: Download,
               // In the web UI the destination is the server's disk, not the computer in front of you.

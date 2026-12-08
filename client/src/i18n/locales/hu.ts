@@ -850,6 +850,7 @@ queue_phase_finalizing_hint:
 queue_mounted_at: "csatolva itt: {mount}",
 activity_clear_running_tooltip: "A beragadt futó bejegyzések megjelölése leállítottként, megszakítás nélkül. Akkor használd, ha a mögöttes művelet már megszűnt (motor-újraindítás, app-összeomlás), és a sor csak beragadt a felületen.",
 fs_download_tooltip: "Ennek a bejegyzésnek egy másolatának mentése egy mappába ezen a számítógépen",
+fs_download_device_tooltip: "A fájl másolatának mentése arra az eszközre, amelyről böngészel",
 fs_download_stop_tooltip: "A letöltés megszakítása. A részben letöltött fájl törlődik.",
 library_move_cancelled: "Mozgatás megszakítva. A forrás változatlan.",
 library_download_stopped: "Letöltés leállítva.",

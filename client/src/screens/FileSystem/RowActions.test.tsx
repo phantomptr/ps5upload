@@ -189,6 +189,22 @@ describe("buildRowActions: what a Files row offers", () => {
     expect(ids).not.toContain("verify");
   });
 
+  it("a file in the browser build downloads to this device; a folder does not", () => {
+    const downloadToDevice = vi.fn();
+    const c = { ...ctx(), desktopApp: false, downloadToDevice };
+    const e = { name: "game.pkg", kind: "file", size: 9e8 };
+    const actions = buildRowActions(e, c);
+    expect(actions[0].id).toBe("download");
+    expect(actions.some((a) => a.id === "download-zip")).toBe(false);
+    actions[0].run();
+    expect(downloadToDevice).toHaveBeenCalledWith(e);
+    expect(c.download).not.toHaveBeenCalled();
+    const dir = buildRowActions({ name: "PS4", kind: "dir", size: 0 }, c);
+    expect(dir.some((a) => a.id === "download")).toBe(false);
+    // no console: nothing to download from
+    expect(buildRowActions(e, { ...c, hasHost: false }).some((a) => a.id === "download")).toBe(false);
+  });
+
   it("properties keeps Rename first in the browser menu and Delete last", () => {
     const properties = vi.fn();
     const c = { ...ctx(), desktopApp: false, properties };

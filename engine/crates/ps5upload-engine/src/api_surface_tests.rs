@@ -1980,3 +1980,17 @@ async fn an_image_and_a_folder_go_straight_to_a_server() {
     assert!(!out.exists(), "nothing is written on this computer");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn a_console_file_download_refuses_a_bad_path_before_asking_the_console() {
+    let app = app();
+    for path in ["data%2Fx", "%2Fdata%2F..%2Fx", ""] {
+        let r = get(&app, &format!("/api/ps5/fs/get?addr=192.0.2.1&path={path}")).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{path}");
+        let v = json_of(r).await;
+        assert_eq!(v["error"], "bad_path", "{path}: {v}");
+    }
+    // No path at all: the query is refused.
+    let r = get(&app, "/api/ps5/fs/get?addr=192.0.2.1").await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+}

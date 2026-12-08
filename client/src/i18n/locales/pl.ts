@@ -838,6 +838,7 @@ queue_phase_finalizing_hint:
 queue_mounted_at: "zamontowane w {mount}",
 activity_clear_running_tooltip: "Oznacz zablokowane wpisy jako zatrzymane bez anulowania. Użyj, gdy podległa operacja już się zakończyła (restart silnika, awaria aplikacji), a wiersz utknął tylko w interfejsie.",
 fs_download_tooltip: "Zapisz kopię tego wpisu do folderu na tym komputerze",
+fs_download_device_tooltip: "Zapisz kopię tego pliku na urządzeniu, z którego przeglądasz",
 fs_download_stop_tooltip: "Anuluj to pobieranie. Częściowo pobrany plik zostanie usunięty.",
 library_move_cancelled: "Przenoszenie anulowane. Źródło pozostaje bez zmian.",
 library_download_stopped: "Pobieranie zatrzymane.",

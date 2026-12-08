@@ -21,3 +21,19 @@ export function browserDownloadText(
   a.click();
   URL.revokeObjectURL(url);
 }
+
+/**
+ * Have the browser download a URL itself (its own progress, pause and resume), for a file too big
+ * to hold in memory. The server's Content-Disposition names the file; `fileName` is the fallback.
+ * Browser builds only, for the same reason as above.
+ */
+export function browserDownloadUrl(url: string, fileName: string, doc: Document = document): void {
+  const a = doc.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.rel = "noopener";
+  a.style.display = "none";
+  doc.body.appendChild(a);
+  a.click();
+  a.remove();
+}

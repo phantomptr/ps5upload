@@ -930,6 +930,7 @@ queue_phase_finalizing_hint:
 queue_mounted_at: "mounted at {mount}",
 activity_clear_running_tooltip: "Mark stuck running entries as stopped without cancelling. Use when the underlying op is already gone (engine restart, app crash) and the row is just stuck in the UI.",
 fs_download_tooltip: "Save a copy of this entry to a folder on this computer",
+fs_download_device_tooltip: "Save a copy of this file to the device you are browsing on",
 fs_download_stop_tooltip: "Cancel this download. The partly downloaded file is removed.",
 library_move_cancelled: "Move cancelled. The source is unchanged.",
 library_download_stopped: "Download stopped.",

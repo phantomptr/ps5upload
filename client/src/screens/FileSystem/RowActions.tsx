@@ -156,6 +156,8 @@ export interface RowActionsContext {
   installingPkgName: string | null;
   viewable: (name: string, isDir: boolean) => boolean;
   download: (e: RowEntry, asZip?: boolean) => void;
+  /** The web UI: the browser downloads a file to the device it runs on (absent: not offered). */
+  downloadToDevice?: (e: RowEntry) => void;
   rename: (e: RowEntry) => void;
   /** Rename a game from its title (absent: not offered). */
   renameFromTitle?: (e: RowEntry) => void;
@@ -238,7 +240,18 @@ export function buildRowActions(e: RowEntry, ctx: RowActionsContext): RowAction[
         disabled: ctx.downloadActive,
       },
     );
-  }
+  } else if (!isDir && ctx.downloadToDevice && ctx.hasHost)
+    actions.push({
+      id: "download",
+      icon: Download,
+      label: tr("fs_menu_download", undefined, "Download"),
+      title: tr(
+        "fs_download_device_tooltip",
+        undefined,
+        "Save a copy of this file to the device you are browsing on",
+      ),
+      run: () => ctx.downloadToDevice?.(e),
+    });
   // An archive's main action, so it leads the row rather than hiding in the menu.
   if (!isDir && ctx.extract && ctx.hasHost && isExtractableArchive(e.name))
     actions.push({
