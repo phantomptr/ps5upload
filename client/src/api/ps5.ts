@@ -1270,6 +1270,12 @@ export interface Volume {
   /** For `/mnt/ps5upload/*` mounts, the backing image file. Empty
    *  string on storage drives or on mounts predating the tracker. */
   source_image?: string;
+  /** The drive's own id (its file system's serial, with its size): the same drive keeps it
+   *  wherever it is mounted (#1161). Absent when the drive can't be told apart, and from older
+   *  helpers: such a drive can't be named and shows only its path. */
+  drive_id?: string;
+  /** The name the user gave this drive (see `lib/driveNames.ts`). */
+  drive_name?: string;
 }
 
 /** Capacity suitable for a new allocation. Older payloads do not publish the
