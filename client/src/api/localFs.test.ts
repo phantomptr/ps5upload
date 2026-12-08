@@ -14,7 +14,7 @@ describe("localFs.listDirPage", () => {
   it("asks for a page and says where the next one starts", async () => {
     vi.mocked(invoke).mockResolvedValue(entries(2000));
     const page = await localFs.listDirPage("/d", 2000);
-    expect(invoke).toHaveBeenCalledWith("local_list_dir", { path: "/d", offset: 2000, limit: 2000 });
+    expect(invoke).toHaveBeenCalledWith("local_list_dir", { path: "/d", offset: 2000, limit: 2000, sort: "name" });
     expect(page.next).toBe(4000);
     expect(page.entries).toHaveLength(2000);
   });

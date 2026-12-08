@@ -1256,6 +1256,13 @@
             },
             "type": "array"
           },
+          "needs_firmware": {
+            "description": "The firmware the game needs without its backport, as \"M.mm\": the higher of `param.json`'s\n`sdkVersion` and `requiredSystemSoftwareVersion`. A console at or above it runs the game\non its own system libraries, so the backport isn't needed there. Absent when neither is\nreadable.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "packed": {
             "description": "`lz4` or `zstd` when the game is in asset packs: its backport can be left out only by a\nconversion that unpacks it (one that writes zstd packs).",
             "type": [
@@ -1268,7 +1275,8 @@
           "libraries",
           "emulators",
           "blocked",
-          "packed"
+          "packed",
+          "needs_firmware"
         ],
         "type": "object"
       },
@@ -1739,6 +1747,14 @@
               "string",
               "null"
             ]
+          },
+          "ps4_whole_game": {
+            "description": "A PS4 folder or image whose `param.sfo` says it is an update (CATEGORY `gp`) is the whole\ngame, dumped with its update installed (the update's `sce_sys` copied over the game's):\npackaged as the game at its `APP_VER`, its `param.sfo` with CATEGORY `gd`. No update is\nmerged in. Refused for a PS4 update package (that holds only the files that changed) and\nfor a source whose CATEGORY isn't `gp`.",
+            "type": "boolean"
+          },
+          "remove_backport": {
+            "description": "Leave the backport libraries in the game's `fakelib`/`fakelib2` out of the package, the\nemulators there kept (the inspection's `backport` lists both), as an image or folder\nbuild's `remove_backport` does. For a console whose own firmware runs the game: some\nbackport libraries stop saving from working there (CE-107098-5). Refused (400), with the\nreason, when the backport lowered `eboot.bin`'s SDK, or the game stays in asset packs\n(without `unpack_packs`) whose own list names them. A game with no backport library is\npackaged as it is. Not for a PS4 game.",
+            "type": "boolean"
           },
           "source": {
             "type": "string"

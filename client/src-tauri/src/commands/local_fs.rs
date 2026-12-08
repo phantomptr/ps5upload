@@ -415,9 +415,12 @@ mod tests {
         }
         let set = |n: &str, secs: u64| {
             let t = SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
-            std::fs::File::options()
-                .write(true)
-                .open(tmp.join(n))
+            let mut o = std::fs::File::options();
+            o.write(true);
+            // Windows opens a folder only with backup semantics.
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, 0x0200_0000);
+            o.open(tmp.join(n))
                 .or_else(|_| std::fs::File::open(tmp.join(n)))
                 .unwrap()
                 .set_modified(t)
