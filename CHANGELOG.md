@@ -6,6 +6,20 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **PS5Upload Play on the PS4 closes without an error after a room.** Closing Play from the PS4's menu after joining a room showed error CE-34878-0. Play now tells the PS4 regularly that its graphics work is done, which the PS4 expects from an app that decoded video. Not tested on a PS4 yet.
+- **Leave room ends the stream right away.** The video decoder stayed busy and the menu sounds stayed off after **Leave room** until the host closed the room. PS4 and PS5.
+- **Friends playing over the internet keep their sound in time.** One lost sound packet could push a friend's sound timing far ahead. Late sound is now dropped instead.
+- **Copying from the PS5 to a network share no longer loses a file whose name differs only in capital letters.** Two files like `Data.bin` and `data.bin` used to end up as one on shares that ignore case; the copy now stops first and says which two names clash.
+- **Stop during an install keeps track of the PS5's install.** If the PS5 kept installing after **Stop**, the next install now waits for it openly instead of silently.
+- **Installs wait while a restore is running on the same PS5.** A queued install could start while a restore was finishing and make the rest of a batch restore fail as busy.
+- **Save backups survive a power cut.** Backups and settings are written to disk completely before they replace the old ones.
+- **Helper stops more safely.** Stopping or replacing the helper waits for a game launch it is in the middle of; a failed payload send can no longer leave the PS5 running a cut-off file; and the USB network adapter's helper is stopped before it is started again. Not tested on a PS5 yet.
+- **App fixes.** After switching consoles, **Install from USB** and **Cheats** no longer show the previous PS5's items; **Install and restart** and **Upload now** can't run twice from a double click; the QR scanner always turns the camera off; **Refresh** no longer loses package titles.
+
+---
+
+## 13.1.15
+
 - **Room codes on a self-hosted join page (#1150).** With your own hub, friends can type a room's code on your own join page, as on the website, instead of needing a full invite link. The hub built into the engine needs nothing new; with a standalone hub, put a small `hub.json` beside the pages (see SELF_HOSTING.md). The website and the public hub work as before. Tested on this computer with the built-in hub; not with a friend over the internet yet.
 
 ## 13.1.14
