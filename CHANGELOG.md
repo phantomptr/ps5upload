@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.15
 
 - **Room codes on a self-hosted join page (#1150).** With your own hub, friends can type a room's code on your own join page, as on the website, instead of needing a full invite link. The hub built into the engine needs nothing new; with a standalone hub, put a small `hub.json` beside the pages (see SELF_HOSTING.md). The website and the public hub work as before. Tested on this computer with the built-in hub; not with a friend over the internet yet.
 
