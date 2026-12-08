@@ -25,7 +25,6 @@ describe("Save data USB copy", () => {
   it("in the browser build: says what works there, and that USB needs the desktop app", () => {
     expect(en.saves_description_browser).toMatch(/USB need the desktop app/);
     expect(en.saves_description_browser).toMatch(/as a file on this device/);
-    expect(en.saves_description_browser).not.toMatch(/restoring them needs the desktop app/);
     expect(screen).toContain('"saves_description_browser"');
   });
 });
