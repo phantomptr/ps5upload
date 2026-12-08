@@ -38,6 +38,7 @@
 #include "ava1_glue.h"
 #include "archive_extract.h"
 #include "console_convert.h"
+#include "life_port.h"
 #include "takeover_flag.h"
 #include "start_dedupe.h"
 #include "ava1_stop.h"
@@ -807,6 +808,8 @@ int main(void) {
         return 1;
     }
     startup_trace("WRITE_OWNERSHIP_DONE");
+    /* Open until this process is gone; the app waits for it before sending a new helper (#903). */
+    life_port_start();
     runtime_start_watchers();
     startup_trace("WATCHERS_STARTED");
 

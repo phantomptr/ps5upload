@@ -60,9 +60,23 @@ const HELPER_PORT: u16 = 9120;
 /// How long to wait for a helper that agreed to stop to close its port (#903). Its stop takes up to
 /// about 5 s; one that is wedged is left to the new helper's takeover after this.
 const EXIT_WAIT: Duration = Duration::from_secs(20);
-/// After its port closes, the old helper still finishes its last system calls and removes its
-/// record: a new one must not start Sony calls or mount changes meanwhile (#903).
-const EXIT_SETTLE: Duration = Duration::from_secs(3);
+/// The helper's "still running" port (13.1.17+): open until its process is gone; only the end of
+/// the process closes it. Port 9120 closes when the stop begins, seconds before that (#903: a new
+/// helper sent 3 s after 9120 closed met the old one still exiting, and a Pro went down).
+const LIFE_PORT: u16 = 9121;
+/// The longest the life port is waited for: the old helper's exit watchdog allows up to 60 s while
+/// a Sony call runs.
+const LIFE_WAIT: Duration = Duration::from_secs(75);
+/// After the life port closes, the kernel's last clean-up of the process.
+const LIFE_SETTLE: Duration = Duration::from_secs(1);
+/// A helper without the life port (before 13.1.17): its exit is not visible, so the new one waits a
+/// fixed time after 9120 closes. Its stop took 4-5 s on a Pro, plus the exit barrier.
+const NO_LIFE_SETTLE: Duration = Duration::from_secs(15);
+
+/// Whether the helper on `host` has the "still running" port. Asked before it is told to stop.
+fn has_life_port(host: &str) -> bool {
+    port_is_open(&join_host_port(host, LIFE_PORT), Duration::from_millis(800))
+}
 
 /// Waits until `port` on `host` stops accepting connections, at most `limit`. True when it did.
 fn wait_port_closed(host: &str, port: u16, limit: Duration, poll: Duration) -> bool {
@@ -79,22 +93,36 @@ fn wait_port_closed(host: &str, port: u16, limit: Duration, poll: Duration) -> b
 }
 
 /// After a helper agreed to stop: wait until it has really gone before the new one is streamed.
-/// Two helpers doing Sony calls or mount changes at once can crash the console (#903), and an
-/// older helper deletes its record before it has finished exiting, so the new one cannot tell.
-fn wait_old_helper_gone(host: &str) {
+/// Two helpers at once, or the loader starting a new one while the old is still exiting, can crash
+/// the console (#903). `life`: the old helper had the "still running" port before it was stopped.
+fn wait_old_helper_gone(host: &str, life: bool) {
     let gone = wait_port_closed(host, HELPER_PORT, EXIT_WAIT, Duration::from_millis(250));
-    crate::clog!(
-        Info,
-        "payload",
-        "old helper on {host}: port {}; waiting {}s more before sending the new one",
-        if gone {
-            "closed"
-        } else {
-            "still open after 20 s"
-        },
-        EXIT_SETTLE.as_secs()
-    );
-    std::thread::sleep(EXIT_SETTLE);
+    let port = if gone {
+        "closed"
+    } else {
+        "still open after 20 s"
+    };
+    if life {
+        let started = std::time::Instant::now();
+        let ended = wait_port_closed(host, LIFE_PORT, LIFE_WAIT, Duration::from_millis(250));
+        crate::clog!(
+            Info,
+            "payload",
+            "old helper on {host}: port {port}; process {} after {:.1} s; waiting {}s more before sending the new one",
+            if ended { "gone" } else { "still there after 75 s" },
+            started.elapsed().as_secs_f32(),
+            LIFE_SETTLE.as_secs()
+        );
+        std::thread::sleep(LIFE_SETTLE);
+    } else {
+        crate::clog!(
+            Info,
+            "payload",
+            "old helper on {host}: port {port}; it can't say when it is gone (older helper), so waiting {}s before sending the new one",
+            NO_LIFE_SETTLE.as_secs()
+        );
+        std::thread::sleep(NO_LIFE_SETTLE);
+    }
 }
 
 /// Why a `dpi-ensure` failed, in a form a UI can branch on. Prose is a bad
@@ -467,6 +495,7 @@ fn connect_evict_stream(
 /// waiting), then [`EVICT_GRACE`] for the port to free. An answer that comes later changes
 /// nothing: a new helper that finds an old one alive takes over by itself.
 fn evict_running_helper(host: String) {
+    let life = has_life_port(&host);
     let (tx, rx) = std::sync::mpsc::channel();
     let h = host.clone();
     std::thread::spawn(move || {
@@ -475,7 +504,7 @@ fn evict_running_helper(host: String) {
     let answered = rx.recv_timeout(EVICT_BUDGET);
     std::thread::sleep(EVICT_GRACE);
     if answered.is_ok() {
-        wait_old_helper_gone(&host);
+        wait_old_helper_gone(&host, life);
     }
 }
 
@@ -792,6 +821,7 @@ fn evict_running_helper_with(host: &str, evict: Evict) -> Result<(), String> {
         evict_running_helper(host.to_string());
         return Ok(());
     }
+    let life = has_life_port(host);
     let (tx, rx) = std::sync::mpsc::channel();
     let h = host.to_string();
     std::thread::spawn(move || {
@@ -803,7 +833,7 @@ fn evict_running_helper_with(host: &str, evict: Evict) -> Result<(), String> {
     }
     std::thread::sleep(EVICT_GRACE);
     if matches!(outcome, Ok(ShutdownOutcome::Acked)) {
-        wait_old_helper_gone(host);
+        wait_old_helper_gone(host, life);
     }
     Ok(())
 }
