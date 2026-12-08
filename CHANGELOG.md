@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.20
 
 - **A game's Add-ons and Updates tabs follow the install.** After **Install** on a package from your computer or the PS5's drive, the row kept its **Install** button while the package installed, and stayed under **Not installed** afterwards until the page was reloaded. The row now says **Queued**, then **Installing…**, whichever screen started the install, and when it is done the tab reads the PS5 again, so the add-on moves to **Installed on this PS5** (and an update shows as installed). Checked in unit tests only. Not tested on a PS5 yet.
 - **Name on the PS5 for games on a network share (#1140).** On the Minion page, **Install** from the **Library** for a fake PS5 package on a network share now lets you change the name the game shows on the PS5, as it already could for packages on the console. The console installs the game with the new name; the package file on the share is not changed. If the new name can't be used, the game installs with its own name and the queue says why. Not tested on a PS5 yet.
