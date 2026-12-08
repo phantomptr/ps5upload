@@ -6,7 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
-- **PS5Upload Play on the PS4 closes without an error after a room.** Closing Play from the PS4's menu after joining a room showed error CE-34878-0. Play now tells the PS4 regularly that its graphics work is done, which the PS4 expects from an app that decoded video. Not tested on a PS4 yet.
+- **PS5Upload Play on the PS4 closes without an error after a room.** Closing Play from the PS4's menu after joining a room showed error CE-34878-0. Play now tells the PS4 regularly that its graphics work is done, which the PS4 expects from an app that decoded video. Tested on a PS4 Pro: closing mid-stream is clean now.
 - **Leave room ends the stream right away.** The video decoder stayed busy and the menu sounds stayed off after **Leave room** until the host closed the room. PS4 and PS5.
 - **Friends playing over the internet keep their sound in time.** One lost sound packet could push a friend's sound timing far ahead. Late sound is now dropped instead.
 - **Copying from the PS5 to a network share no longer loses a file whose name differs only in capital letters.** Two files like `Data.bin` and `data.bin` used to end up as one on shares that ignore case; the copy now stops first and says which two names clash.
