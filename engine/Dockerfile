@@ -71,8 +71,10 @@ COPY AUTOMATION.md API.md MCP.md ./
 # so this always works; ps5upload.elf appears only if you ran
 # `make payload` first (it needs the PS5 payload SDK).
 COPY payload payload
-# The built-in Play Together hub serves the website's Share page (src/builtin_hub.rs).
+# The built-in Play Together hub serves the website's Share and Rooms pages (src/builtin_hub.rs).
 COPY site/share/index.html site/share/index.html
+COPY site/rooms/index.html site/rooms/manifest.webmanifest site/rooms/
+COPY site/rooms/lang site/rooms/lang
 # Thanks & Support's names and links (GET /api/support, src/support_api.rs).
 COPY client/src/data/supporters.json client/src/data/support.json client/src/data/
 WORKDIR /build/engine

@@ -5,6 +5,7 @@ import { RoomsBrowserCore, Sheet } from "../components/RoomsBrowserCore";
 import { usePageNotice } from "../join/PageNotice";
 import { roomFragment } from "../join/roomFragment";
 import { DEFAULT_HUB, SITE } from "../join/ps5Handoff";
+import { hubHttpBase } from "../join/hubConfig";
 import { formatCode } from "../lib/joinProtocol";
 import { CodeBox } from "../join/CodeBox";
 import { ownRegion } from "../lib/room/regions";
@@ -51,22 +52,28 @@ function CodeSheet({ source, onRoom, onClose }: { source: { base: string; viaEng
   );
 }
 
+/** The folder above this page (`https://x/rooms/` → `https://x`): the join page is beside it. */
+export function pagesBase(href: string): string {
+  return new URL("..", href).href.replace(/\/$/, "");
+}
+
 /**
  * The website's Rooms page: the list (RoomsBrowserCore); a room opens on the join page, whose
- * first screen asks how to play.
+ * first screen asks how to play. Self-hosted (#1166): the hub its `hub.json` names (rooms/main.tsx),
+ * the join page beside it, and no links into the website's own pages.
  */
-export function RoomsPage() {
+export function RoomsPage({ hub = DEFAULT_HUB }: { hub?: string }) {
   const tr = useTr();
   const notice = usePageNotice();
   const [codeOpen, setCodeOpen] = useState(false);
   const me = useMemo(() => ownRegion(), []);
-  const hub = DEFAULT_HUB;
+  const own = typeof location !== "undefined" && location.origin !== SITE;
   // One object for the page's life: a new one each draw read the list again on every draw of
   // this page (opening the notice, picking a room).
-  const source = useMemo(() => ({ base: `https://${hub}`, viaEngine: false }), [hub]);
+  const source = useMemo(() => ({ base: hubHttpBase(hub, location), viaEngine: false }), [hub]);
   // A room opens on the join page, which asks how to play (join/JoinChooser): the app, this
   // browser, the friend's own PS5 / PS4, or watching.
-  const openRoom = (card: PickedRoom, watch: boolean) => location.assign(joinUrl(card, hub, location.origin, watch));
+  const openRoom = (card: PickedRoom, watch: boolean) => location.assign(joinUrl(card, hub, pagesBase(location.href), watch));
   const ps5 = typeof navigator !== "undefined" && onPs5Browser(navigator.userAgent);
   const [first, setFirst] = useState(() => {
     try {
@@ -86,8 +93,13 @@ export function RoomsPage() {
           {/* The logo and the name: whose page this is, and the way back to the site (it is
               reached from its menu, "Find a room", or from a shared link). */}
           <div className="flex items-center justify-between gap-3">
-            <a href="../" className="flex min-h-11 shrink-0 items-center gap-2.5 text-base font-semibold tracking-[-0.02em]" data-testid="rooms-home">
-              <img src="../assets/logo.png" alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-lg" />
+            <a
+              href={own ? "../join/" : "../"}
+              className="flex min-h-11 shrink-0 items-center gap-2.5 text-base font-semibold tracking-[-0.02em]"
+              data-testid="rooms-home"
+            >
+              {/* A self-hosted page has the Home Screen icons beside it, not the website's logo. */}
+              <img src={own ? "../app-icon/icon-192.png" : "../assets/logo.png"} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-lg" />
               <span className="whitespace-nowrap">PS5Upload</span>
             </a>
             {/* Every language the apps have; the site's own choice is used when one was made there. */}
@@ -151,7 +163,7 @@ export function RoomsPage() {
             onJoin={(card, k) => openRoom(card, k.watch)}
             onCode={() => setCodeOpen(true)}
             emptyExtra={
-              <a href="../#download" className="rounded-full bg-white px-2.5 py-1 text-xs text-black" data-testid="rooms-host-own">
+              <a href={own ? `${SITE}/#download` : "../#download"} className="rounded-full bg-white px-2.5 py-1 text-xs text-black" data-testid="rooms-host-own">
                 {tr("rooms_host_own", undefined, "Want to host? Get PS5Upload")}
               </a>
             }
