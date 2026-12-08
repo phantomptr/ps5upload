@@ -149,7 +149,6 @@ const NATIVE_ONLY: Record<string, string> = {
   // Direct TCP to the console — need an engine route before they can work
   payload_probe: "direct-socket: probes the console's mgmt port",
   payload_send_check: "direct-socket: asks before payload_send (the browser's own send is checked by the engine)",
-  title_meta_fetch: "native: fetches artwork over https from the client",
 };
 
 function tauriCommands(): string[] {

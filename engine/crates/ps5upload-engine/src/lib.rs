@@ -43,6 +43,7 @@ mod console_automation_api;
 mod console_backup;
 mod console_cleanup_api;
 mod console_download;
+mod console_file_get;
 mod console_files_api;
 mod console_move;
 mod console_pad;
@@ -86,6 +87,7 @@ mod helper_silence;
 mod helper_stop;
 mod home_restart_api;
 mod host_guard;
+mod host_helper;
 mod https_serve;
 mod hub_status;
 mod icon_cache;
@@ -182,6 +184,7 @@ pub(crate) mod tailnet_engine;
 mod tailnet_guest;
 pub(crate) mod tailnet_system;
 mod telemetry;
+mod title_meta_api;
 mod title_restore_api;
 mod together_guard;
 mod trophy_fix_routes;
@@ -14214,6 +14217,8 @@ fn build_app_and_mcp(
     let cleanup_installs = pkg_state.clone();
     // Files' folder sizes (#974): the measuring worker sleeps until something is queued.
     folder_sizes::start(pkg_state.clone());
+    // The helper sends the engine starts itself (PS5Upload Play's Host, host_helper.rs).
+    helper_send::set_installs(pkg_state.clone());
     let app = Router::new()
         .route("/", get(ui_handler))
         .route(
@@ -14659,6 +14664,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/fs/unpack", post(ps5_fs_unpack))
         .route("/api/ps5/fs/extract", post(ps5_fs_extract))
         .route("/api/ps5/fs/download-url", post(console_download::handler))
+        .route("/api/ps5/fs/get", get(console_file_get::handler))
         .route("/api/ps5/dump", post(app_dump_api::dump))
         .route("/api/ps5/fs/copy", post(ps5_fs_copy))
         .route("/api/ps5/fs/op-status", get(ps5_fs_op_status))
@@ -15312,6 +15318,7 @@ fn build_app_and_mcp(
         .route("/api/jobs/{id}/summary", get(telemetry::summary_handler))
         .route("/api/metrics", get(telemetry::metrics_handler))
         .route("/api/bug-report/bundle", post(bug_report_bundle_handler))
+        .route("/api/title-meta/fetch", post(title_meta_api::fetch_handler))
         .route(
             "/api/jobs/{id}",
             get({

@@ -28,6 +28,7 @@
  *
  * JSON (cq_json): {"paused":bool,"reason":"..","items":[{"id":N,"kind":"copy","state":"pending",
  * "replace":bool,"src":"..","dest":"..","name":"..","key":"..","job":"..","error":"..","wait":"..","step":0,
+ * "rename":"..","rename_all":bool,"note":"..",
  * "added":T,"started":T,"ended":T,"elapsed_s":N,"bytes_done":N,"bytes_total":N}]} in run order:
  * finished first (oldest first), then the running one, then the pending ones. Times are unix
  * seconds on the console's clock. */
@@ -43,6 +44,7 @@
 #define CQ_KEY_MAX 1024u
 #define CQ_JOB_MAX 48u
 #define CQ_ERR_MAX 64u
+#define CQ_NOTE_MAX 320u
 #define CQ_FILE "/data/ps5upload/console-queue.json"
 
 enum { CQ_COPY = 1, CQ_INSTALL = 2, CQ_EXTRACT = 3 };
@@ -69,6 +71,12 @@ typedef struct {
     uint64_t bytes_done, bytes_total;
     /* Waiting (pending): not tried again before this (monotonic ms). */
     uint64_t retry_at_ms;
+    /* Name on the PS5 (#1140) for an install from a share: the name it installs with ("" none),
+     * changed in what the console reads (or in the staged copy), never in the file on the share. */
+    char rename[CQ_NAME_MAX];
+    uint8_t rename_all;
+    /* What the page shows beside a finished item: why its name could not be changed ("" none). */
+    char note[CQ_NOTE_MAX];
 } cq_item_t;
 
 /* Add an item; its id (> 0). The same kind and src already pending or running: that one's id (a
@@ -76,6 +84,13 @@ typedef struct {
  * items (the oldest finished one makes room otherwise), -1 for a bad request (kind, src, a copy
  * without dest). `replace` counts for an install only. */
 long cq_add(int kind, const char *src, const char *dest, const char *name, const char *key, int replace, int64_t now);
+
+/* Name on the PS5 for pending install `id` from a share (#1140): `name` ("" none) in every language
+ * when `all`. The last ask counts. 1 set, 0 not a pending install from a share. */
+int cq_set_rename(uint32_t id, const char *name, int all);
+
+/* Item `id`'s note (the page shows it beside the item; "" none). */
+void cq_set_note(uint32_t id, const char *note);
 
 /* Cancel item `id`: 1 a pending one was cancelled; 2 the running one is asked to stop (its job,
  * when it has one, copied to `job`: the caller cancels it); 0 not found; -1 it had ended; -2 it is
@@ -133,7 +148,7 @@ int cq_install_waits(const char *err);
 
 /* The body of the install call (POST /api/pkg/install) for install item `it`: its package on the
  * share (`stream`), its staged copy (removed once installed), or where it is; with "replace":true
- * when the item replaces. Its length, or -1 when it does not fit. */
+ * when the item replaces, and its rename ("rename_name", "rename_all") when it is from a share. Its length, or -1 when it does not fit. */
 int cq_install_body(const cq_item_t *it, int stream, char *out, size_t cap);
 
 /* 1 when an install's failure cause means "streaming could not start: copy it instead". */

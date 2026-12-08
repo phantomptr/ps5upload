@@ -16,13 +16,14 @@ import { joinTries, raceTransport } from "./pathRace";
 import { fpOf, parsePs5Fragment } from "../lib/joinProtocol";
 import { DEFAULT_HUB, SITE, freshTarget, saveInvite, saveTarget } from "./ps5Handoff";
 import { CodeBox } from "./CodeBox";
-import { readHubConfig } from "./hubConfig";
+import { hubHttpBase, readHubConfig } from "./hubConfig";
 import type { FoundRoom } from "../lib/room/roomCode";
 import { Ps5Page } from "./Ps5Page";
 import { installArrowNav } from "../lib/tvNav";
 import { parseRoomFragment, roomFragment, type RoomFragment } from "./roomFragment";
 import { friendKeys } from "../lib/room/played";
 import { langReady } from "./joinLang";
+import { useTr } from "../state/lang";
 
 // A TV's remote (#926): the arrows move from button to button, OK presses one.
 installArrowNav();
@@ -93,9 +94,21 @@ function showCodeBox(hub: string) {
   show(
     <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 text-white" data-join-ui="">
       <div className="w-full max-w-sm">
-        <CodeBox source={{ base: hub === location.host ? location.origin : `https://${hub}`, viaEngine: false }} onRoom={join} />
+        <CodeBox source={{ base: hubHttpBase(hub, location), viaEngine: false }} onRoom={join} />
+        {/* A self-hosted page: its own Rooms page beside it (#1166). The website's has its menu. */}
+        {location.origin !== SITE && <RoomsLink />}
       </div>
     </div>,
+  );
+}
+
+/** To the public rooms of this page's hub (`../rooms/`, served beside it). */
+function RoomsLink() {
+  const tr = useTr();
+  return (
+    <a href="../rooms/" className="mt-4 block text-center text-sm text-white/70 underline" data-testid="join-rooms-link">
+      {tr("rooms_title", undefined, "Rooms")}
+    </a>
   );
 }
 

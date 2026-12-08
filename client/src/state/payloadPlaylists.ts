@@ -3,6 +3,7 @@ import { withLocalCopy } from "../lib/materialize";
 
 import { hostOf } from "../lib/addr";
 import { isTauriEnv } from "../lib/tauriEnv";
+import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { randomHexId } from "../lib/randomId";
 import {
   payloadPlaylistsLoad,
@@ -77,7 +78,7 @@ const REPO_RESOLVE_DEPS = {
  * global (they're reusable scripts); only the live run state is per-console.
  */
 
-interface PlaylistDocument {
+export interface PlaylistDocument {
   playlists: Playlist[];
   /** Persisted alongside the playlists in the same JSON file — it's a
    *  property OF the playlist set (which one auto-runs), so co-locating it
@@ -160,6 +161,26 @@ function newId(): string {
 /** The saved document being read (see `hydrate`). */
 let hydrating: Promise<void> | null = null;
 
+/** Where the web UI keeps its playlists and auto-run choice: this browser's storage, not shared
+ *  with other browsers, so the auto-run playlist runs only from a browser it was turned on in. */
+export const BROWSER_PLAYLISTS_KEY = "ps5upload.payload_playlists.v1";
+
+/** The saved document, or an empty one for nothing saved or something unreadable. */
+export function browserPlaylistDocument(raw: string | null): Partial<PlaylistDocument> {
+  if (!raw) return {};
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!v || typeof v !== "object") return {};
+    const doc = v as Partial<PlaylistDocument>;
+    return {
+      playlists: Array.isArray(doc.playlists) ? doc.playlists : undefined,
+      autoLoader: doc.autoLoader && typeof doc.autoLoader === "object" ? doc.autoLoader : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
 export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
   // Per-console generation counters (shared lib/runGen). Lazily created per
   // host key the first time a console runs, so each console's run() and
@@ -188,13 +209,16 @@ export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
     }));
 
   const scheduleSave = () => {
-    // The file is the desktop app's; a browser keeps playlists for the page (see hydrate).
-    if (!isTauriEnv()) return;
     if (saveTimer !== null) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
       const { playlists, autoLoader } = get();
       const doc: PlaylistDocument = { playlists, autoLoader };
+      // The file is the desktop app's; the web UI keeps the same document in this browser.
+      if (!isTauriEnv()) {
+        safeSetItem(BROWSER_PLAYLISTS_KEY, JSON.stringify(doc));
+        return;
+      }
       void payloadPlaylistsSave(doc).catch((e) => {
         // Same rationale as upload-queue: log so it lands in the
         // dev console + Windows engine.log; a UI toast is future
@@ -216,7 +240,15 @@ export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
       // tab doesn't fill with "invoke undefined" errors during dev/test.
       const w = window as unknown as { isTauri?: boolean; __TAURI_INTERNALS__?: unknown };
       if (!w.isTauri && !w.__TAURI_INTERNALS__) {
-        set({ loaded: true });
+        // The web UI: the playlists this browser saved (see scheduleSave). Read once, like the
+        // file: a later read would put back what an edit since then changed.
+        if (get().loaded) return;
+        const doc = browserPlaylistDocument(safeGetItem(BROWSER_PLAYLISTS_KEY));
+        set({
+          playlists: doc.playlists ?? [],
+          autoLoader: { ...DEFAULT_AUTO_LOADER, ...(doc.autoLoader ?? {}) },
+          loaded: true,
+        });
         return;
       }
       // Once: the app loads it at startup and Payloads › Send asks again when it opens, and a

@@ -246,3 +246,10 @@ export async function importLocalCheat(
     );
   return { path: b.path };
 }
+
+/** The engine link that serves one console file as a download (GET /api/ps5/fs/get): the web UI
+ *  hands it to the browser, which saves the file on the device it runs on. Read-only. */
+export function consoleFileGetUrl(host: string, path: string): string {
+  const q = new URLSearchParams({ addr: consoleAddr(host), path });
+  return `${getEngineUrl()}/api/ps5/fs/get?${q}`;
+}

@@ -45,7 +45,7 @@ static uint8_t *slurp(const char *path, size_t *n) {
     }
     *n = (size_t)st.st_size;
     b = malloc(*n ? *n : 1);
-    if (b && rd(fd, 0, b, *n) != 0) {
+    if (b && rd_fd(fd, 0, b, *n) != 0) {
         free(b);
         b = NULL;
     }
@@ -122,9 +122,11 @@ static char *manifest_of(const char *path) {
     si_t si;
     char err[200];
     char *x = NULL;
+    pkg_name_src_t src;
     fstat(fd, &st);
-    if (si_read(fd, (uint64_t)st.st_size, &si, err, sizeof err) == 1 && si.xml.ok) {
-        uint8_t *b = read_alloc(fd, (uint64_t)st.st_size, si.xml.offset, si.xml.size);
+    CHECK(fd_src(&fd, &src) == 0);
+    if (si_read(&src, (uint64_t)st.st_size, &si, err, sizeof err) == 1 && si.xml.ok) {
+        uint8_t *b = read_alloc(&src, (uint64_t)st.st_size, si.xml.offset, si.xml.size);
         if (b) {
             CHECK(pkg_name_crc32(0, b, (size_t)si.xml.size) == si.xml.crc);
             x = malloc((size_t)si.xml.size + 1);
@@ -141,10 +143,12 @@ static void preview_title(const char *path, char *out, size_t cap) {
     int fd = open(path, O_RDONLY);
     struct stat st;
     pkg_info_t info;
+    pkg_name_src_t src;
     fstat(fd, &st);
     memset(&info, 0, sizeof info);
     out[0] = '\0';
-    if (!pkg_info_read(fd_read_cb, &fd, (uint64_t)st.st_size, &info)) snprintf(out, cap, "%s", info.title);
+    if (fd_src(&fd, &src) == 0 && !pkg_info_read(src_read_cb, &src, (uint64_t)st.st_size, &info))
+        snprintf(out, cap, "%s", info.title);
     close(fd);
 }
 
@@ -326,6 +330,143 @@ static void test_manifest(void) {
 }
 
 /* ---- a real package ---- */
+
+/* ---- a package on a share: renamed in what is read (#1140) ---- */
+
+typedef struct {
+    const uint8_t *b;
+    size_t n;
+    int fail_at; /* the read that fails (1-based), or 0 */
+    int reads;
+} mem_t;
+
+static int mem_read(void *ctx, uint64_t off, void *buf, size_t len) {
+    mem_t *m = ctx;
+    m->reads++;
+    if (m->fail_at && m->reads >= m->fail_at) return -1;
+    if (off > m->n || len > m->n - off) return -1;
+    memcpy(buf, m->b + off, len);
+    return 0;
+}
+
+/* The package as served: read in `chunk`-sized pieces from the original, each with the patches laid
+ * over it, as the SMB daemon's blocks are. */
+static uint8_t *served(const uint8_t *pkg, size_t n, const pkg_name_plan_t *p, size_t chunk) {
+    uint8_t *out = malloc(n ? n : 1);
+    size_t at;
+    for (at = 0; at < n; at += chunk) {
+        size_t k = n - at < chunk ? n - at : chunk;
+        memcpy(out + at, pkg + at, k);
+        pkg_name_overlay(p, at, out + at, k);
+    }
+    return out;
+}
+
+/* The same change made in a file (pkg_name_apply) and in a stream (pkg_name_plan_stream): the
+ * served bytes are the file's, whatever the read size. */
+static void stream_equals_file(const uint8_t *pkg, size_t n, const pkg_name_change_t *c, const char *label) {
+    mem_t m = { pkg, n, 0, 0 };
+    pkg_name_src_t src = { mem_read, &m, n };
+    pkg_name_plan_t ps, pf;
+    char err[600], ferr[600], warn[200];
+    const char *path = fresh(pkg, n, "stream.pkg");
+    int rs = pkg_name_plan_stream(&src, c, &ps, err, sizeof err);
+    int rf = pkg_name_apply(path, c, &pf, warn, sizeof warn, ferr, sizeof ferr);
+    CHECK(rs == rf);
+    if (rs != rf) fprintf(stderr, "%s: stream %d (%s), file %d (%s)\n", label, rs, err, rf, ferr);
+    if (rs == 0 && rf == 0) {
+        static const size_t chunks[] = { 1u << 20, 65536, 4093, 7 };
+        size_t fn, i;
+        uint8_t *file = slurp(path, &fn);
+        CHECK(fn == n && ps.npatches == pf.npatches && ps.len == n);
+        CHECK(!strcmp(ps.name, pf.name) && !strcmp(ps.previous, pf.previous) && ps.changed == pf.changed);
+        for (i = 0; i < sizeof chunks / sizeof chunks[0]; i++) {
+            uint8_t *out;
+            if (chunks[i] < 4093 && n > (64u << 20)) continue;
+            out = served(pkg, n, &ps, chunks[i]);
+            CHECK(fn == n && memcmp(out, file, n) == 0);
+            if (fn != n || memcmp(out, file, n) != 0) fprintf(stderr, "%s: served bytes differ (chunk %zu)\n", label, chunks[i]);
+            free(out);
+        }
+        free(file);
+    }
+    if (rs == 0) pkg_name_plan_free(&ps);
+    if (rf == 0) pkg_name_plan_free(&pf);
+}
+
+static void test_stream(const uint8_t *pkg, size_t n) {
+    pkg_name_change_t c;
+    const char *keys[2] = { "ja-JP", "fr-FR" }, *vals[2] = { "テスト2", "Exemple" };
+    pkg_name_plan_t p;
+    char err[600];
+
+    c = one("Rise of the Example", 0);
+    stream_equals_file(pkg, n, &c, "shorter");
+    c = one(MARKED "d", 0);
+    stream_equals_file(pkg, n, &c, "longer");
+    c = one("Un autre nom", 1);
+    stream_equals_file(pkg, n, &c, "every language");
+    memset(&c, 0, sizeof c);
+    c.n = 2;
+    c.keys = keys;
+    c.names = vals;
+    stream_equals_file(pkg, n, &c, "per language");
+    c = one(MARKED, 0);
+    stream_equals_file(pkg, n, &c, "the same name");
+    c = one("名前が長すぎる名前が長すぎる名前が長すぎる名前が長すぎる名前が長すぎる名前が長すぎる名前が長すぎる名前が長すぎる", 0);
+    stream_equals_file(pkg, n, &c, "too long");
+
+    /* the same name: nothing to lay over */
+    {
+        mem_t m = { pkg, n, 0, 0 };
+        pkg_name_src_t src = { mem_read, &m, n };
+        c = one(MARKED, 0);
+        CHECK(pkg_name_plan_stream(&src, &c, &p, err, sizeof err) == 0 && p.npatches == 0 && p.changed == 0);
+        pkg_name_plan_free(&p);
+    }
+    /* a share that stops answering at any read: an error with nothing planned (nothing to free), or,
+     * when the read was one the check can do without, the same plan as with every read */
+    {
+        int at, total, want;
+        mem_t m = { pkg, n, 0, 0 };
+        pkg_name_src_t src = { mem_read, &m, n };
+        c = one("Rise of the Example", 0);
+        CHECK(pkg_name_plan_stream(&src, &c, &p, err, sizeof err) == 0);
+        want = p.npatches;
+        pkg_name_plan_free(&p);
+        total = m.reads;
+        CHECK(total > 2 && want > 0);
+        for (at = 1; at <= total; at++) {
+            int rc;
+            m.reads = 0;
+            m.fail_at = at;
+            rc = pkg_name_plan_stream(&src, &c, &p, err, sizeof err);
+            if (rc != 0) CHECK(p.npatches == 0 && p.patches == NULL);
+            else {
+                uint8_t *a, *b;
+                m.fail_at = 0;
+                a = served(pkg, n, &p, 1u << 20);
+                {
+                    pkg_name_plan_t q;
+                    CHECK(pkg_name_plan_stream(&src, &c, &q, err, sizeof err) == 0);
+                    b = served(pkg, n, &q, 1u << 20);
+                    pkg_name_plan_free(&q);
+                }
+                CHECK(p.npatches == want && memcmp(a, b, n) == 0);
+                free(a);
+                free(b);
+                pkg_name_plan_free(&p);
+            }
+        }
+    }
+    /* a package the share holds shorter than it says: refused, not served wrong */
+    {
+        mem_t m = { pkg, n - 1, 0, 0 };
+        pkg_name_src_t src = { mem_read, &m, n };
+        c = one("Rise of the Example", 0);
+        CHECK(pkg_name_plan_stream(&src, &c, &p, err, sizeof err) != 0);
+    }
+}
 
 static void test_package(const uint8_t *pkg, size_t n) {
     pkg_names_t *nm = calloc(1, sizeof *nm);
@@ -528,10 +669,11 @@ static void test_package(const uint8_t *pkg, size_t n) {
         uint64_t cnt = le64(pkg + 0x58);
         loaded_t L;
         uint64_t param_at = 0;
+        pkg_name_src_t fsrc;
         int fd;
         path = fresh(pkg, n, "damaged.pkg");
         fd = open(path, O_RDONLY);
-        if (load(fd, &L, err, sizeof err) == 0) {
+        if (fd_src(&fd, &fsrc) == 0 && load(&fsrc, &L, err, sizeof err) == 0) {
             const ent_t *e = cnt_entry(&L.cnt, ID_PARAM_JSON);
             param_at = e ? cnt + e->off + 10 : 0;
             loaded_free(&L);
@@ -560,7 +702,7 @@ static void test_package(const uint8_t *pkg, size_t n) {
             memcpy(b, pkg, n);
             path = fresh(b, n, "crc.pkg");
             fd = open(path, O_RDONLY);
-            rc = si_read(fd, n, &si, err, sizeof err);
+            rc = fd_src(&fd, &fsrc) == 0 ? si_read(&fsrc, n, &si, err, sizeof err) : -1;
             close(fd);
             CHECK(rc == 1 && si.crc.ok);
             if (rc == 1 && si.crc.ok) {
@@ -708,6 +850,7 @@ int main(int argc, char **argv) {
     snprintf(g_dir, sizeof g_dir, "%s.d", argv[1]);
     mkdir(g_dir, 0755);
     test_package(pkg, n);
+    test_stream(pkg, n);
     free(pkg);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

@@ -2050,8 +2050,8 @@ namespace
 {
 bool hosting_busy(const CompanionView::Hosting &h) noexcept
 {
-    return !std::strcmp(h.stage, "asked") || !std::strcmp(h.stage, "starting") || !std::strcmp(h.stage, "passcode") ||
-           !std::strcmp(h.stage, "room");
+    return !std::strcmp(h.stage, "asked") || !std::strcmp(h.stage, "helper") || !std::strcmp(h.stage, "starting") ||
+           !std::strcmp(h.stage, "passcode") || !std::strcmp(h.stage, "room");
 }
 
 // Why a start did not go, in words (`err`: the engine's, play_app.rs `host`).
@@ -2072,6 +2072,11 @@ void hs_error_text(const char *err, const char *engine, char *buf, std::size_t c
         {"public_needs_anywhere", S::hs_err_anywhere, false},
         {"password_short", S::pw_short, false},         {"timeout", S::hs_err_timeout, true},
         {"old_helper", S::hs_err_helper, false},        {"unreachable", S::hs_err_helper, false},
+        // starting the helper first (13.1.20, play_app.rs `host` with start_helper)
+        {"helper_no_loader", S::hs_err_helper_no_loader, false},
+        {"helper_refused", S::hs_err_helper_refused, true},
+        {"helper_failed", S::hs_err_helper_failed, false},
+        {"helper_timeout", S::hs_err_helper_timeout, true},
     };
     for (const Word &w : words)
         if (!std::strcmp(err, w.err))
@@ -2351,7 +2356,9 @@ void App::draw_host_start(Canvas &c) noexcept
     const auto &hs = v.hosting;
     buf[0] = 0;
     bool warn = false;
-    if (!std::strcmp(hs.stage, "asked") || !std::strcmp(hs.stage, "starting"))
+    if (!std::strcmp(hs.stage, "helper"))
+        std::snprintf(buf, sizeof buf, "%s", tr(S::hs_helper));
+    else if (!std::strcmp(hs.stage, "asked") || !std::strcmp(hs.stage, "starting"))
         std::snprintf(buf, sizeof buf, tr(d.playing ? S::hs_opening : S::hs_starting), engine);
     else if (!std::strcmp(hs.stage, "passcode"))
         std::snprintf(buf, sizeof buf, tr(S::hs_passcode), engine);

@@ -231,7 +231,8 @@ struct CompanionView
     char last_error[32] = {}; // the last intent's error
     std::uint64_t last_error_us = 0; // when it came (the TV says it for a few seconds)
     // Hosting from the couch (the `host` intent): how far it got. `stage`: "" nothing asked,
-    // "asked" (sent), "starting" (Remote Play), "passcode" (the PS5 user's passcode, typed in
+    // "asked" (sent), "helper" (13.1.20: the PS5 had no helper, PS5Upload starts it first),
+    // "starting" (Remote Play), "passcode" (the PS5 user's passcode, typed in
     // PS5Upload), "room" (opening it), "open", or "failed" with `error` (the engine's word).
     struct Hosting
     {

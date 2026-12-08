@@ -235,7 +235,7 @@ fn loader_settled(host: &str, wait: Duration) -> bool {
 
 /// A console reached through Tailscale now: a loader port is not on its tailnet allow-list, so a
 /// send would only time out. Blocking (the router may probe home once).
-fn away_refusal(host: &str) -> Option<String> {
+pub(crate) fn away_refusal(host: &str) -> Option<String> {
     ps5upload_core::route::via(host)
         .is_tailnet()
         .then(|| ps5upload_core::route::home_only("Sending a payload"))

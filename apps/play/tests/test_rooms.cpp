@@ -2883,7 +2883,7 @@ void test_host_start()
     CHECK(p.vis == 0 && p.players == 2 && p.viewers == 0 && p.pw == 0 && !p.user[0]);
     char b[420];
     CHECK(host_start::intent(b, sizeof b, p, false) &&
-          !std::strcmp(b, R"("host":{"set":{"visibility":"private","size":3,"viewers":0}})"));
+          !std::strcmp(b, R"("host":{"set":{"visibility":"private","size":3,"viewers":0},"start_helper":true})"));
     // private, a password, two may watch, another user: all in one intent (the password escaped)
     p.vis = 0;
     p.players = 1;
@@ -2892,7 +2892,7 @@ void test_host_start()
     std::snprintf(p.password, sizeof p.password, "a\"b\\cd");
     std::snprintf(p.user, sizeof p.user, "Bea");
     CHECK(host_start::intent(b, sizeof b, p, false) &&
-          !std::strcmp(b, R"("host":{"set":{"visibility":"private","size":2,"viewers":2,"password":"a\"b\\cd"},"user":"Bea"})"));
+          !std::strcmp(b, R"("host":{"set":{"visibility":"private","size":2,"viewers":2,"password":"a\"b\\cd"},"user":"Bea","start_helper":true})"));
     // no password: the room's old one is cleared only when it has one
     p.pw = 2;
     p.user[0] = 0;

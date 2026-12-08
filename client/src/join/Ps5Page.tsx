@@ -88,12 +88,16 @@ export function ConsoleStep({
   hub = DEFAULT_HUB,
   onBack,
   tone = "dark",
+  qr = true,
 }: {
   invite: SavedInvite;
   source?: RoomsSource;
   hub?: string;
   onBack?: () => void;
   tone?: keyof typeof TONES;
+  /** "Or scan the QR code": the QR code opens the website's page, which has the invite only when
+   *  it was opened there (not on a self-hosted page, #1166). */
+  qr?: boolean;
 }) {
   const tr = useTr();
   const t = TONES[tone];
@@ -154,9 +158,11 @@ export function ConsoleStep({
           {note}
         </p>
       )}
-      <p className={tone === "dark" ? "text-xs text-white/50" : "text-xs text-[var(--color-muted)]"} data-testid="console-scan">
-        {tr("join_console_scan", undefined, "Or scan the QR code on your TV with this phone's camera.")}
-      </p>
+      {qr && (
+        <p className={tone === "dark" ? "text-xs text-white/50" : "text-xs text-[var(--color-muted)]"} data-testid="console-scan">
+          {tr("join_console_scan", undefined, "Or scan the QR code on your TV with this phone's camera.")}
+        </p>
+      )}
       {onBack && (
         <button type="button" onClick={onBack} className={t.back} data-testid="console-back">
           {tr("navigation_back", undefined, "Back")}

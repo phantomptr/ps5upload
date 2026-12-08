@@ -1021,17 +1021,7 @@ async fn payload_restore_handler(
     // running job, the cooldown and the unattended limits, a refused :9021 tried again for a few
     // seconds, and Payload Manager when the loader does not answer at all.
     let res = tokio::task::spawn_blocking(move || {
-        let image = crate::bundled_payload::image_bytes(crate::bundled_payload::Image::Payload)
-            .map_err(crate::helper_send::GateError::Failed)?;
-        crate::helper_send::send_helper(
-            &state,
-            &ps5_ip,
-            "ps5upload.elf",
-            &image,
-            &opts,
-            &mut |b: &mut Vec<u8>| *b = crate::ava1_api::stamped_helper(b),
-        )
-        .map(|s| s.bytes)
+        crate::helper_send::send_bundled_helper(&state, &ps5_ip, &opts).map(|s| s.bytes)
     })
     .await;
     match res {

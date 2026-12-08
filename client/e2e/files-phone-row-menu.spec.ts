@@ -65,7 +65,9 @@ test("phone width: row names show, ⋮ opens the row's actions, the selection ba
   const menu = page.getByTestId("fs-row-menu");
   await expect(menu).toBeVisible();
   const items = menu.getByRole("menuitem");
-  await expect(items.first()).toHaveText("Rename");
+  // Download leads (as on the desktop), then Rename.
+  await expect(items.first()).toHaveText("Download");
+  await expect(items.nth(1)).toHaveText("Rename");
   await expect(menu.getByRole("menuitem", { name: "Properties & permissions" })).toBeVisible();
   await expect(items.last()).toHaveText("Delete");
   await expect(menu.getByRole("menuitem", { name: "Install" })).toBeVisible();

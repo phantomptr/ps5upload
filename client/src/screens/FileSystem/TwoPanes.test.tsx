@@ -5,7 +5,7 @@ vi.mock("../../state/lang", () => ({
   useTr: () => (key: string, a?: unknown, b?: string) => (typeof a === "string" ? a : b) ?? key,
 }));
 
-import { OtherPane, type OtherPaneState } from "./TwoPanes";
+import { OtherPane, otherPanePayload, type OtherPaneState } from "./TwoPanes";
 
 function pane(over: Partial<OtherPaneState>): OtherPaneState {
   const noop = () => {};
@@ -55,5 +55,26 @@ describe("OtherPane: going back highlights the folder come out of", () => {
     expect(none).not.toContain("fs-reveal");
     const file = renderToStaticMarkup(<OtherPane pane={pane({ revealed: "notes.txt" })} servers={[]} consoles={[]} />);
     expect(file).not.toContain("fs-reveal");
+  });
+});
+
+describe("otherPanePayload: a double-click on a payload in the second pane (#1173)", () => {
+  const elf = { name: "kstuff.elf", path: "/data/kstuff.elf", is_dir: false };
+  it("runs a .elf or .bin on another console", () => {
+    expect(otherPanePayload({ kind: "console", host: "192.168.0.6" }, elf)).toEqual({
+      host: "192.168.0.6",
+      path: "/data/kstuff.elf",
+      name: "kstuff.elf",
+    });
+    expect(
+      otherPanePayload({ kind: "console", host: "192.168.0.6" }, { ...elf, name: "x.BIN", path: "/data/x.BIN" }),
+    ).not.toBeNull();
+  });
+  it("runs nothing on this computer, a server, a folder or another file", () => {
+    expect(otherPanePayload({ kind: "computer" }, elf)).toBeNull();
+    expect(otherPanePayload({ kind: "server", id: "nas" }, elf)).toBeNull();
+    expect(otherPanePayload(null, elf)).toBeNull();
+    expect(otherPanePayload({ kind: "console", host: "h" }, { ...elf, is_dir: true })).toBeNull();
+    expect(otherPanePayload({ kind: "console", host: "h" }, { ...elf, name: "a.pkg" })).toBeNull();
   });
 });

@@ -970,10 +970,28 @@ static int share_refused(const char *err) {
            !strcmp(err, "not_found") || !strcmp(err, "is_dir");
 }
 
+/* Name on the PS5 (#1140) for an install the page asked to rename: the job's result says how it
+ * went, {"renamed":"<name>"} or {"name_kept":"<why>"} (the queue shows the second beside the item). */
+static void name_outcome(ava1_op_ctx_t *c, const char *renamed, const char *kept) {
+    char body[64 + 2 * 400];
+    size_t at;
+    const char *v = renamed ? renamed : kept;
+    at = (size_t)snprintf(body, sizeof body, "{\"%s\":\"", renamed ? "renamed" : "name_kept");
+    at += webui_json_escape(body + at, sizeof body - at - 3, v, strlen(v));
+    if (at + 3 > sizeof body) at = sizeof body - 3;
+    memcpy(body + at, "\"}", 3);
+    (void)ava1_op_set_result(c, body, at + 2);
+    if (kept) fprintf(stderr, "[pkg] the name could not be changed (%s); it installs with its own\n", kept);
+}
+
 /* The install of a package on a share, served from it to Sony's installer. Anything that fails
  * before Sony has the package ends with "pkg_install_stream_unavailable: <why>": the queue then
- * copies it in and installs that (cq_stream_falls_back). The caller holds g_installing. */
-static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, int *locked) {
+ * copies it in and installs that (cq_stream_falls_back). The caller holds g_installing. `rename`
+ * (NULL: none): Name on the PS5, made in what Sony reads (the SMB daemon lays the renamed bytes
+ * over the share's, smbd_serve.h); when it can't be, the package installs with its own name and
+ * the result says why (name_outcome). */
+static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, const char *rename, int rename_all,
+                          int *locked) {
     char err[64], session[24] = "", name[48] = "", url[160], job[64] = "";
     char *rep;
     pkg_info_t *info = calloc(1, sizeof *info);
@@ -986,7 +1004,7 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, int *l
         return AVA1_ERR_INTERNAL;
     }
     ava1_op_message(c, "pkg_install_stream_opening");
-    rep = webui_smb_serve_start(src, err, sizeof err);
+    rep = webui_smb_serve_start(src, rename, rename_all, err, sizeof err);
     if (!rep) {
         if (share_refused(err)) ava1_op_message(c, "%s", !strcmp(err, "not_a_pkg") ? "pkg_bad_header" : err);
         else ava1_op_message(c, "pkg_install_stream_unavailable: %s", err);
@@ -1004,6 +1022,18 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, int *l
         (void)webui_json_str(rep, rl, "title", info->title, sizeof info->title);
         (void)webui_json_str(rep, rl, "version", info->app_ver, sizeof info->app_ver);
         (void)webui_json_str(rep, rl, "category", info->category, sizeof info->category);
+        if (rename && rename[0]) {
+            char *got = malloc(PKG_NAME_TEXT_CAP), *why = malloc(400);
+            if (got && why && webui_json_str(rep, rl, "renamed", got, PKG_NAME_TEXT_CAP) == 1) {
+                name_outcome(c, got, NULL);
+            } else if (got && why) {
+                if (webui_json_str(rep, rl, "rename_error", why, 400) != 1 || !why[0])
+                    snprintf(why, 400, "the console's network-share reader is older than this helper");
+                name_outcome(c, NULL, why);
+            }
+            free(got);
+            free(why);
+        }
     }
     free(rep);
     if (!session[0] || !port || port > 65535 || !size || !name[0]) {
@@ -1074,12 +1104,33 @@ stop:
     return status;
 }
 
+/* Name on the PS5 in the queue's staged copy of a package from a share (#1140): changed in place as
+ * /api/pkg/rename changes a package (journal, check, put back on failure). info's title follows. */
+static void rename_staged(ava1_op_ctx_t *c, const char *path, const char *want, int all, pkg_info_t *info) {
+    pkg_name_change_t chg;
+    pkg_name_plan_t plan;
+    char *why = malloc(400), warn[200];
+    if (!why) return;
+    memset(&chg, 0, sizeof chg);
+    chg.name = want;
+    chg.all_languages = all;
+    if (pkg_name_apply(path, &chg, &plan, warn, sizeof warn, why, 400) == 0) {
+        snprintf(info->title, sizeof info->title, "%s", plan.name);
+        name_outcome(c, plan.name, NULL);
+        pkg_name_plan_free(&plan);
+    } else {
+        name_outcome(c, NULL, why);
+    }
+    free(why);
+}
+
 static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
     char *src = malloc(1024), *norm = malloc(1024), *staged = malloc(1024), *job = malloc(64);
     pkg_info_t info;
-    uint64_t size = 0, replace = 0, remove_after = 0;
+    uint64_t size = 0, replace = 0, remove_after = 0, rename_all = 0;
     const char *cause = NULL;
     const char *install_path;
+    char *rename = NULL;
     int st, status = AVA1_ERR_IO, delivered = 0, took = 0, rc, keep_copy = 0, smb = 0, locked = 0, announced = 0;
     int cancelled_on_console = 0;
     (void)arg;
@@ -1100,6 +1151,10 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     }
     (void)fsj_json_u64((const char *)args, "replace", &replace);
     (void)fsj_json_u64((const char *)args, "remove_after", &remove_after);
+    /* Name on the PS5 for a package on a share (#1140, r_pkg_install cleaned it) */
+    rename = malloc(PKG_NAME_TEXT_CAP);
+    if (rename && !fsj_json_str((const char *)args, "rename_name", rename, PKG_NAME_TEXT_CAP)) rename[0] = '\0';
+    (void)fsj_json_u64((const char *)args, "rename_all", &rename_all);
     smb = !strncmp(src, "smb://", 6);
     if (!smb) {
         st = read_pkg(src, norm, 1024, &info, &size, NULL, &cause);
@@ -1135,10 +1190,13 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
         goto out;
     }
     if (smb) {
-        status = stream_install(c, src, replace != 0, &locked);
+        status = stream_install(c, src, replace != 0, rename && rename[0] ? rename : NULL, rename_all != 0, &locked);
         if (status == AVA1_STATUS_OK) delivered = 1;
         goto out;
     }
+    /* The queue's own copy of a package from a share, streaming having been impossible (#1140): the
+     * name the page asked for is changed in that copy, which is ours to change, before it installs. */
+    if (staged[0] && rename && rename[0]) rename_staged(c, norm, rename, rename_all != 0, &info);
     if (install_guard(&info, replace != 0, &cause) != 200) {
         ava1_op_message(c, "%s", cause);
         status = AVA1_ERR_EXISTS;
@@ -1224,6 +1282,7 @@ out:
     free(norm);
     free(staged);
     free(job);
+    free(rename);
     return status;
 }
 
@@ -1267,12 +1326,65 @@ static int settle_first(const char *norm, const char **cause, char *detail, size
     return 200;
 }
 
+/* The names of a package on a share (#1140), read by the SMB daemon over the share. The file there
+ * is not changed: Install makes the change in what the console reads (stream_install), so the page
+ * may offer it ("on_share":true). */
+/* A daemon or share token as a string that lives on (*cause is never a buffer of the caller's). */
+static const char *share_token(const char *t) {
+    static const char *const known[] = { "unknown_share", "bad_path", "not_found", "is_dir", "smb_auth",
+                                         "access_denied", "smb_no_share", "smb_unreachable", "smb_timeout",
+                                         "smb_disconnected", "tls_failed", "busy", "smb_daemon_unavailable",
+                                         "smb_not_supported", "host_key_unknown", "host_key_changed", "out_of_memory" };
+    size_t i;
+    for (i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (!strcmp(t, known[i])) return known[i];
+    return "io_error";
+}
+
+static int share_names_json(const char *path, char *out, size_t cap, const char **cause, char *detail, size_t dcap) {
+    char err[48], *r;
+    size_t rl;
+    int k;
+    if (!pkg_ends_with_ci(path, ".pkg")) {
+        *cause = "pkg_not_pkg";
+        return 400;
+    }
+    r = webui_smb_pkg_names(path, err, sizeof err);
+    if (!r) {
+        *cause = share_token(err[0] ? err : "smb_daemon_unavailable");
+        return webui_smb_http_status(*cause);
+    }
+    rl = strlen(r);
+    if (webui_json_str(r, rl, "error", err, sizeof err) == 1 && err[0]) {
+        if (!strcmp(err, "not_a_pkg")) {
+            if (detail && dcap) (void)webui_json_str(r, rl, "detail", detail, dcap);
+            *cause = "pkg_name_unreadable";
+            free(r);
+            return 400;
+        }
+        *cause = share_token(err);
+        free(r);
+        return webui_smb_http_status(*cause);
+    }
+    k = (int)rl;
+    if (k < 2 || r[k - 1] != '}' || (size_t)k + 40 > cap) {
+        free(r);
+        *cause = "internal";
+        return 500;
+    }
+    memcpy(out, r, (size_t)k - 1);
+    snprintf(out + k - 1, cap - (size_t)k + 1, ",\"writable\":true,\"on_share\":true}");
+    free(r);
+    return 200;
+}
+
 int webui_pkg_name_json(const char *path, char *out, size_t cap, const char **cause, char *detail, size_t dcap) {
     char norm[1024];
     struct stat st;
     pkg_names_t *names;
     int http = 0, fd, st_code, k, writable;
     if (detail && dcap) detail[0] = '\0';
+    if (!strncmp(path, "smb://", 6)) return share_names_json(path, out, cap, cause, detail, dcap);
     st_code = name_path(path, norm, sizeof norm, cause);
     if (st_code != 200) return st_code;
     st_code = settle_first(norm, cause, detail, dcap);

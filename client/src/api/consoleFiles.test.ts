@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchConsoleStat, importLocalCheat, minionSet, putAmprEmu } from "./consoleFiles";
+import { consoleFileGetUrl, fetchConsoleStat, importLocalCheat, minionSet, putAmprEmu } from "./consoleFiles";
 vi.mock("../state/engine", () => ({ getEngineUrl: () => "http://engine" }));
 afterEach(() => vi.unstubAllGlobals());
 function reply(body: object, status = 200) {
@@ -127,5 +127,14 @@ describe("paired console controls", () => {
     await expect(putAmprEmu("ps5-test")).rejects.toThrow("could not be had");
     reply({ version: 1 });
     await expect(putAmprEmu("ps5-test")).rejects.toThrow("Invalid AMPR emulator reply");
+  });
+});
+
+describe("consoleFileGetUrl", () => {
+  it("names the console and the path, escaped", () => {
+    const url = new URL(consoleFileGetUrl("192.168.1.5", "/data/My Game & co/a#1.pkg"));
+    expect(url.origin + url.pathname).toBe("http://engine/api/ps5/fs/get");
+    expect(url.searchParams.get("addr")).toBe("192.168.1.5");
+    expect(url.searchParams.get("path")).toBe("/data/My Game & co/a#1.pkg");
   });
 });

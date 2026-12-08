@@ -1580,14 +1580,16 @@ static void r_pkg_icon(const char *b, size_t n, uint8_t *out, int fd) {
     free(png);
 }
 
-/* {"path"[,"replace":true][,"remove_after":true]}: checked here first (a full game already installed
- * answers 409 pkg_install_already_installed, so the page can ask before Sony removes it), then the
- * job. remove_after (the Library's copy of a package from a share, in WEBUI_PKG_STAGE_DIR) has the
- * job remove the package like its own staging copy. */
+/* {"path"[,"replace":true][,"remove_after":true][,"rename_name":"..",["rename_all":true]]}: checked
+ * here first (a full game already installed answers 409 pkg_install_already_installed, so the page
+ * can ask before Sony removes it), then the job. remove_after (the Library's copy of a package from a
+ * share, in WEBUI_PKG_STAGE_DIR) has the job remove the package like its own staging copy.
+ * rename_name (#1140): Name on the PS5 for a package on a share, made in what the console reads
+ * (webui_pkg.c), or in the job's own staged copy of it. */
 static void r_pkg_install(const char *b, size_t n, uint8_t *out, int fd) {
-    char path[API_PATH], tail[48], who[64];
+    char path[API_PATH], tail[96 + 2 * PKG_NAME_TEXT_CAP], who[64], raw[PKG_NAME_TEXT_CAP], clean[PKG_NAME_TEXT_CAP];
     const char *cause = "internal";
-    int replace = 0, remove_after = 0, st;
+    int replace = 0, remove_after = 0, rename_all = 0, st, k;
     if (need_path(fd, b, n, "path", path, sizeof path) != 0) return;
     if (webui_json_bool(b, n, "replace", &replace) < 0) {
         send_bad(fd, "bad_replace");
@@ -1596,6 +1598,19 @@ static void r_pkg_install(const char *b, size_t n, uint8_t *out, int fd) {
     if (webui_json_bool(b, n, "remove_after", &remove_after) < 0) {
         send_bad(fd, "bad_remove_after");
         return;
+    }
+    clean[0] = '\0';
+    k = webui_json_str(b, n, "rename_name", raw, sizeof raw);
+    if (k < 0 || webui_json_bool(b, n, "rename_all", &rename_all) < 0) {
+        send_bad(fd, "bad_rename_name");
+        return;
+    }
+    if (k == 1) {
+        char detail[160];
+        if (pkg_name_clean(raw, clean, sizeof clean, NULL, detail, sizeof detail) != 0) {
+            send_error_detail(fd, 400, "pkg_name_refused", detail);
+            return;
+        }
     }
     st = webui_pkg_install_check(path, replace, &cause, who, sizeof who);
     if (st != 200) {
@@ -1612,7 +1627,13 @@ static void r_pkg_install(const char *b, size_t n, uint8_t *out, int fd) {
         }
         return;
     }
-    snprintf(tail, sizeof tail, "%s%s", replace ? ",\"replace\":true" : "", remove_after ? ",\"remove_after\":1" : "");
+    k = snprintf(tail, sizeof tail, "%s%s", replace ? ",\"replace\":true" : "", remove_after ? ",\"remove_after\":1" : "");
+    if (clean[0]) {
+        size_t at = (size_t)k;
+        at += (size_t)snprintf(tail + at, sizeof tail - at, ",\"rename_name\":\"");
+        at += webui_json_escape(tail + at, sizeof tail - at - 24, clean, strlen(clean));
+        snprintf(tail + at, sizeof tail - at, "\"%s", rename_all ? ",\"rename_all\":1" : "");
+    }
     start_path_job(fd, out, AVA1_JOB_OP_PKG_INSTALL, path, NULL, tail);
 }
 

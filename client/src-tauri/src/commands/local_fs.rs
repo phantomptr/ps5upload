@@ -233,8 +233,61 @@ pub async fn local_storage_roots() -> Result<Vec<String>, String> {
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))
             .unwrap_or_else(|_| "/".to_string());
-        Ok(vec![home])
+        // Windows: home plus every drive letter that can be read (D:, a USB drive, a mapped
+        // share), so the browser is not stuck on C:. Probing a drive can block for a moment, so
+        // it runs off the async runtime. macOS and Linux keep the home folder alone.
+        #[cfg(windows)]
+        {
+            let drives = tokio::task::spawn_blocking(readable_windows_drives)
+                .await
+                .unwrap_or_default();
+            Ok(home_then_drives(home, drives))
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(vec![home])
+        }
     }
+}
+
+/// Every drive letter C: to Z: whose root can be listed. Each is tried on its own thread and
+/// one that does not answer within 2 s (a mapped drive that is offline) is left out.
+#[cfg(windows)]
+fn readable_windows_drives() -> Vec<String> {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let (tx, rx) = mpsc::channel();
+    let all: Vec<String> = (b'C'..=b'Z').map(|c| format!("{}:\\", c as char)).collect();
+    for d in &all {
+        let (tx, d) = (tx.clone(), d.clone());
+        std::thread::spawn(move || {
+            if std::fs::read_dir(&d).is_ok() {
+                let _ = tx.send(d);
+            }
+        });
+    }
+    drop(tx);
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut ok = Vec::new();
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(d) => ok.push(d),
+            Err(_) => break,
+        }
+    }
+    all.into_iter().filter(|d| ok.contains(d)).collect()
+}
+
+/// `home` first, then each of `drives` not already in the list.
+#[cfg(any(windows, test))]
+fn home_then_drives(home: String, drives: Vec<String>) -> Vec<String> {
+    let mut roots = vec![home];
+    for d in drives {
+        if !roots.contains(&d) {
+            roots.push(d);
+        }
+    }
+    roots
 }
 
 /// Whether the app may read shared storage. Android 11+: `Environment.isExternalStorageManager()`.
@@ -503,6 +556,29 @@ mod tests {
         assert!(!roots.is_empty(), "expected at least the home dir");
         assert!(storage_access_granted().await.unwrap());
         assert!(request_storage_access().await.is_ok());
+    }
+
+    #[test]
+    fn home_then_drives_keeps_home_first_and_drops_repeats() {
+        let roots = home_then_drives(
+            "C:\\Users\\me".into(),
+            vec!["C:\\".into(), "D:\\".into(), "C:\\".into(), "E:\\".into()],
+        );
+        assert_eq!(roots, ["C:\\Users\\me", "C:\\", "D:\\", "E:\\"]);
+    }
+
+    /// The real list on Windows: the system drive is always there besides home (#1173).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_roots_list_the_system_drive() {
+        let roots = local_storage_roots().await.unwrap();
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        assert!(
+            roots
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(&format!("{system}\\"))),
+            "{roots:?}"
+        );
     }
 }
 

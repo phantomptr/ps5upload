@@ -6,6 +6,21 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A game's Add-ons and Updates tabs follow the install.** After **Install** on a package from your computer or the PS5's drive, the row kept its **Install** button while the package installed, and stayed under **Not installed** afterwards until the page was reloaded. The row now says **Queued**, then **Installing…**, whichever screen started the install, and when it is done the tab reads the PS5 again, so the add-on moves to **Installed on this PS5** (and an update shows as installed). Checked in unit tests only. Not tested on a PS5 yet.
+- **Name on the PS5 for games on a network share (#1140).** On the Minion page, **Install** from the **Library** for a fake PS5 package on a network share now lets you change the name the game shows on the PS5, as it already could for packages on the console. The console installs the game with the new name; the package file on the share is not changed. If the new name can't be used, the game installs with its own name and the queue says why. Not tested on a PS5 yet.
+- **Your own Play Rooms address has a Rooms page and Play on my PS5 / PS4 (#1166).** If you run your own hub, `/rooms/` on its address now lists your hub's public rooms and opens them on your own join page. **Play on my PS5 / PS4** on your own join page now finds the console and sends the room through your hub, without the website, when the console's PS5Upload Play uses your hub too (SELF_HOSTING.md). Not tested with two consoles yet.
+- **Host a room in PS5Upload Play without starting the helper first (#1168).** When you press Host and the PS5Upload helper isn't running, PS5Upload now starts it for you (the screen says "Starting the PS5Upload helper…") and then opens the room. It only does this when the PS5 clearly has no helper and its payload loader answers, tries once, and never replaces a helper that is running; otherwise you get a plain message saying what to do. Not tested on a PS5 yet.
+- **Download files from the PS5 in the web page.** In Files, the web page (for example the Docker engine) now has **Download** on each file: your browser saves it on the device you are using, with its own progress and resume. Not tested with a PS5 yet.
+- **Checksums in Files in the web page.** **CRC32 checksum** and **Verify (BLAKE3)** are now on files in the web page too; the PS5 works them out, as in the desktop app.
+- **Upload & install in the web page.** Install Package in the web page now has **Upload & install**: pick one or more packages on the server (the computer the engine runs on) and they are copied to the PS5 and installed, as in the desktop app. Not tested with a PS5 yet.
+- **Game names and covers in the web page.** Game details, the upload queue and other places that look a game up online now show its name and cover in the web page too, not only in the desktop app.
+- **Save Data in the web page says what works there.** It said backups need the desktop app; it now says you can save a game's saves as a file on your device or load one back with **Copy to…**, and that only USB backups need the desktop app.
+- **Payload playlists in the web page.** Payloads › Send payload in the web page now has playlists, as in the desktop app: steps are payload files on the server, and the playlists and the auto-run choice are kept in your browser. Not tested with a PS5 yet.
+- **Files can open your other drives on Windows (#1173).** In the two-window view, the computer side now has a **Storage** list with every drive Windows can read (D:, USB drives, mapped drives), not only C:. The app on Mac and Linux is unchanged. Not tested on a Windows PC yet.
+- **Double-click a payload in Files to run it (#1173).** Double-clicking a .elf or .bin on the PS5 asks first, then sends it to the PS5's payload loader, like **Load payload**. The PS5Upload helper is never sent this way: use Connection for it. Not tested on a PS5 yet.
+
+## 13.1.19
+
 - **Close room in PS5Upload Play works with friends still in, and ends Remote Play (#1169).** On the PS5, **Close room** did nothing while friends were connected; after you confirm, it now closes the room for everyone. Remote Play that PS5Upload Play started for the room now ends with it (a stream someone watches in the app keeps running). Not tested on a PS5 yet.
 
 ## 13.1.18

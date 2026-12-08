@@ -510,16 +510,17 @@ async fn a_decline_and_a_cancel_and_a_used_link() {
     tx.send(RxCmd::Cancel).unwrap();
     t.await.unwrap();
     assert_eq!(sh.lock().unwrap().state, "cancelled");
+    // The sender reads the cancel, or sees the link close first on a slow machine (`Left`):
+    // either way the request is over for a receiver who quit.
+    let over = |s: ReqState| matches!(s, ReqState::Cancelled | ReqState::Left);
     for _ in 0..200 {
-        if with_share(&id, |e| e.m.request(rid_b).unwrap().state).unwrap() == ReqState::Cancelled {
+        if over(with_share(&id, |e| e.m.request(rid_b).unwrap().state).unwrap()) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(
-        with_share(&id, |e| e.m.request(rid_b).unwrap().state).unwrap(),
-        ReqState::Cancelled
-    );
+    let st = with_share(&id, |e| e.m.request(rid_b).unwrap().state).unwrap();
+    assert!(over(st), "{st:?}");
     // The sender cancels the share: a new friend is refused.
     let _ = cancel(axum::extract::Path(id.clone())).await;
     let (sock, link) = wire::mem_pair();

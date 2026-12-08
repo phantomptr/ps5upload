@@ -1226,7 +1226,7 @@ export default function SavesScreen() {
             : tr(
                 "saves_description_browser",
                 undefined,
-                "Save data on the PS5, one entry per game. Backing saves up to a .zip and restoring them needs the desktop app; here you can see them and open their folders.",
+                "Save data on the PS5, one entry per game. With Copy to…, save a game's saves as a file on this device or load one back; the engine can also back them up for you, below. Backups to USB need the desktop app.",
               )
         }
         right={

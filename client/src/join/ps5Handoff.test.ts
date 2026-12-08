@@ -312,6 +312,8 @@ describe("sending a room code to the PS5", () => {
 
   it("only to the default hub, and only a real code", async () => {
     await expect(sendCodeToPs5({ ...TARGET, hub: "hub.example.net" }, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
+    // A hub the page trusts by itself (#1166) is not one a QR code names for it.
+    await expect(sendCodeToPs5({ ...TARGET, hub: "evil.example" }, "K7M2QX", "", { WebSocketImpl: WS, trusted: "hub.example.net" })).resolves.toBe("hint");
     await expect(sendCodeToPs5(TARGET, "K7M2Q", "", { WebSocketImpl: WS })).resolves.toBe("hint");
     await expect(sendCodeToPs5(null, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
     expect(FakeWs.made).toEqual([]);
@@ -436,6 +438,24 @@ describe("sending by the console's code", () => {
     expect(await openSealed((ws.sent[1] as { data: { sealed: string } }).data.sealed, ROOM, sk)).toEqual({ code: { code: "K7M2QX" }, cc: "7KM29P" });
     ws.hub({ t: "signal", from: "host", data: { invite_ok: false, why: "link" } });
     await expect(done).resolves.toBe("update");
+  });
+
+  it("on a self-hosted page, the console and the room code on that page's own hub (#1166)", async () => {
+    const { pk, sk } = await consoleKey();
+    const src = { base: "https://play.example.com", viaEngine: false };
+    const find = vi.fn(async (_s: unknown, hub: string) => ({ kind: "found" as const, target: { room: ROOM, t: "", hub, k: pk } }));
+    const done = sendByConsoleCode(src, "play.example.com", "7KM29P", { roomCode: "K7M2QX" }, "", { WebSocketImpl: WS, find });
+    await until(() => !!FakeWs.last);
+    const ws = FakeWs.last!;
+    // Never the public hub: the console's waiting room is on this one, and it finds the code here.
+    expect(ws.url).toBe("wss://play.example.com/ws");
+    expect(FakeWs.made).toEqual(["wss://play.example.com/ws"]);
+    expect(find).toHaveBeenCalledWith(src, "play.example.com", "7KM29P");
+    ws.open();
+    ws.hub({ t: "joined", gid: "g" });
+    expect(await openSealed((ws.sent[1] as { data: { sealed: string } }).data.sealed, ROOM, sk)).toEqual({ code: { code: "K7M2QX" }, cc: "7KM29P" });
+    ws.hub({ t: "signal", from: "host", data: { invite_ok: true } });
+    await expect(done).resolves.toBe("ok");
   });
 
   it("each way it can go wrong, with its next step", async () => {

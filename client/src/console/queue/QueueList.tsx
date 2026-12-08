@@ -156,6 +156,11 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
               <RateLine id={i.job ? `q:${i.job}` : `q:${i.id}`} done={i.bytes_done} total={i.bytes_total} elapsedS={i.elapsed_s} />
             </div>
           ) : null}
+          {i.state === "done" && i.note ? (
+            <div className="cw-task-sub cw-field-error" data-queue-note="">
+              {t("cw_pkg_name_kept", { reason: i.note })}
+            </div>
+          ) : null}
           {installTaken(i) && !i.cancel && !q.consoleStop ? (
             <div className="cw-task-sub cw-dim" data-queue-unstoppable="">
               {t("cw_queue_install_unstoppable")}

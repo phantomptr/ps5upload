@@ -90,6 +90,11 @@ pub async fn load_handler(
     }
     let mgmt = crate::pkg_install::normalize_mgmt_addr(&host);
     let r = tokio::task::spawn_blocking(move || -> Result<u64, String> {
+        // Reached through Tailscale now: the loader port is not carried there, so a send would
+        // only time out (the same refusal `POST /api/payload/send` gives).
+        if ps5upload_core::route::via(&host).is_tailnet() {
+            return Err("tailnet_away".into());
+        }
         let bytes = read_console_file(&mgmt, &path)?;
         if let Some(why) = refusal(&bytes) {
             return Err(why.to_string());
@@ -122,7 +127,7 @@ pub async fn load_handler(
             let status = match e.as_str() {
                 "payload_not_elf" => StatusCode::BAD_REQUEST,
                 "payload_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
-                "payload_is_helper" => StatusCode::CONFLICT,
+                "payload_is_helper" | "tailnet_away" => StatusCode::CONFLICT,
                 "loader_unreachable" => StatusCode::BAD_GATEWAY,
                 _ => StatusCode::BAD_GATEWAY,
             };

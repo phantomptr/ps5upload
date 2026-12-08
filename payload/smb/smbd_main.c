@@ -59,6 +59,7 @@
 #include "smbd_proto.h"
 #include "smbd_serve.h"
 #include "pkg_info.h"
+#include "pkg_name.h"
 
 #define CONN_STACK (256u * 1024u)
 #define CONNS_MAX 8
@@ -715,21 +716,122 @@ static void serve_tag(const rconn_t *c, char *out, size_t cap) {
     snprintf(out, cap, "%s|%u|%s", c->host, (unsigned)c->port, c->share);
 }
 
-static void op_serve(const char *r, size_t n, sj_buf_t *b) {
-    rconn_t c;
-    char path[SMBP_PATH_MAX], detail[160], name[SERVE_NAME_MAX], tag[SERVE_TAG_MAX], tid[10];
-    pkg_info_t *info = NULL;
-    const char *bad = NULL;
-    serve_info_t si;
-    xstat_t st;
-    serve_hdr_t h;
-    xfs_t fs;
+/* A rename served instead of written (#1140, pkg_name.h): the plan's patches laid over every block. */
+static void rename_overlay(void *ctx, uint64_t off, void *buf, size_t len) { pkg_name_overlay(ctx, off, buf, len); }
+
+static void rename_free(void *ctx) {
+    pkg_name_plan_free(ctx);
+    free(ctx);
+}
+
+/* The rename the helper asked for ("rename_name", "rename_all"), planned over the open package and
+ * checked as read back through it: the plan (heap) to serve with, or NULL with the reason in err
+ * (the package is then served as it is, under its own name). A plan with nothing to change is
+ * NULL with err "". */
+static pkg_name_plan_t *rename_plan(serve_hdr_t *h, uint64_t size, const char *want, int all, char *err, size_t cap) {
+    pkg_name_src_t src;
+    pkg_name_change_t chg;
+    pkg_name_plan_t *plan = calloc(1, sizeof *plan);
     int rc;
+    err[0] = '\0';
+    if (!plan) {
+        snprintf(err, cap, "out of memory");
+        return NULL;
+    }
+    memset(&chg, 0, sizeof chg);
+    chg.name = want;
+    chg.all_languages = all;
+    src.read = serve_hdr_read;
+    src.ctx = h;
+    src.len = size;
+    rc = pkg_name_plan_stream(&src, &chg, plan, err, cap);
+    h->err = 0; /* a read the rename met is the rename's failure, said in err */
+    if (rc != 0 || plan->npatches == 0) {
+        if (rc != 0 && !err[0]) snprintf(err, cap, "the package's name could not be read");
+        if (rc == 0) pkg_name_plan_free(plan);
+        free(plan);
+        return NULL;
+    }
+    return plan;
+}
+
+/* The names a package on a share holds (pkg_name_read over the share): pkg_name_names_json's
+ * object, or {"error":"not_a_pkg","detail"} when it is not one this can read. */
+static void op_pkg_name(const char *r, size_t n, sj_buf_t *b) {
+    rconn_t c;
+    char path[SMBP_PATH_MAX], detail[400];
+    pkg_names_t *names = NULL;
+    char *js = NULL;
+    rfs_cert_t ct;
+    serve_hdr_t h;
+    xstat_t st;
+    xfs_t fs;
+    int rc, k = -1;
     if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0 || !path[0]) {
         rconn_clear(&c);
         reply_err(b, rc ? rc : XE_BAD_REQUEST, NULL);
         return;
     }
+    c.timeout_s = 20;
+    rc = rfs_open(&fs, &c, detail, sizeof detail, &ct);
+    rconn_clear(&c);
+    if (rc != 0) {
+        reply_open_err(b, rc, detail, &ct, c.proto);
+        return;
+    }
+    h.fs = &fs;
+    h.fh = NULL;
+    h.err = 0;
+    rc = fs.ops->stat(&fs, path, &st);
+    if (rc == 0 && st.kind != XK_FILE) rc = XE_IS_DIR;
+    if (rc == 0) rc = fs.ops->open_read(&fs, path, &h.fh);
+    if (rc == 0) {
+        pkg_name_src_t src;
+        int pr;
+        src.read = serve_hdr_read;
+        src.ctx = &h;
+        src.len = st.size;
+        names = calloc(1, sizeof *names);
+        js = malloc(1u << 17);
+        detail[0] = '\0';
+        pr = names && js ? pkg_name_read_src(&src, names, detail, sizeof detail) : PKG_NAME_ERR_READ;
+        if (pr == 0) k = pkg_name_names_json(names, js, 1u << 17);
+        else if (h.err) rc = h.err; /* the share's answer, not the package's */
+        if (fs.ops->close_read) fs.ops->close_read(&fs, h.fh);
+        else fs.ops->close(&fs, h.fh);
+    }
+    rfs_close(&fs);
+    if (rc != 0) reply_err(b, rc, NULL);
+    else if (k < 0) {
+        sj_raw(b, "{\"error\":\"not_a_pkg\"");
+        sj_kv_str(b, 1, "detail", detail[0] ? detail : "the package's names could not be read");
+        sj_raw(b, "}");
+    } else
+        sj_raw(b, js);
+    free(names);
+    free(js);
+}
+
+static void op_serve(const char *r, size_t n, sj_buf_t *b) {
+    rconn_t c;
+    char path[SMBP_PATH_MAX], detail[160], name[SERVE_NAME_MAX], tag[SERVE_TAG_MAX], tid[10];
+    char want[PKG_NAME_TEXT_CAP], rename_err[400] = "";
+    pkg_info_t *info = NULL;
+    pkg_name_plan_t *plan = NULL;
+    const char *bad = NULL;
+    serve_info_t si;
+    xstat_t st;
+    serve_hdr_t h;
+    xfs_t fs;
+    int rc, renaming, rename_all = 0;
+    if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0 || !path[0]) {
+        rconn_clear(&c);
+        reply_err(b, rc ? rc : XE_BAD_REQUEST, NULL);
+        return;
+    }
+    /* Name on the PS5 (#1140): the package is served renamed, the file on the share stays as it is */
+    renaming = sj_str(r, n, "rename_name", want, sizeof want) == 1 && want[0];
+    if (renaming) (void)sj_bool(r, n, "rename_all", &rename_all);
     /* Every kind of server streams (SMB, FTP, FTPS, WebDAV, SFTP: each reads at an offset). One that
      * cannot read from the middle (no FTP REST, no HTTP Range) fails serve_start's read of the end,
      * and the page's queue copies the package in instead (cq_stream_falls_back). */
@@ -754,6 +856,10 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     if (rc == 0) rc = fs.ops->open_read(&fs, path, &h.fh);
     if (rc == 0) {
         bad = pkg_info_read(serve_hdr_read, &h, st.size, info);
+        if (!bad && renaming) {
+            plan = rename_plan(&h, st.size, want, rename_all, rename_err, sizeof rename_err);
+            if (!plan && rename_err[0]) smbd_log("serve: %s keeps its name: %s", path, rename_err);
+        }
         if (fs.ops->close_read) fs.ops->close_read(&fs, h.fh);
         else fs.ops->close(&fs, h.fh);
     }
@@ -784,6 +890,15 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
         int read_ahead = 0;
         memset(&so, 0, sizeof so);
         if (sj_bool(r, n, "read_ahead", &read_ahead) > 0 && read_ahead) so.window = SERVE_WINDOW;
+        if (plan) {
+            /* the session owns the plan from here, also when it does not start */
+            so.overlay = rename_overlay;
+            so.overlay_ctx = plan;
+            so.overlay_free = rename_free;
+            snprintf(want, sizeof want, "%s", plan->name);
+            smbd_log("serve: %s renamed \"%s\" -> \"%s\" in what is served (%d change(s))", path, plan->previous,
+                     plan->name, plan->npatches);
+        }
         rc = serve_start(&fs, rfs_close, path, name, tag, &so, &si);
     }
     if (rc != 0) {
@@ -797,7 +912,11 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     sj_kv_str(b, 1, "name", name);
     sj_kv_str(b, 1, "title_id", info->title_id);
     sj_kv_str(b, 1, "content_id", info->content_id);
-    sj_kv_str(b, 1, "title", info->title);
+    sj_kv_str(b, 1, "title", plan ? want : info->title);
+    /* the rename asked for: "renamed" (the name served), or "rename_error" (served under its own) */
+    if (plan) sj_kv_str(b, 1, "renamed", want);
+    else if (renaming && rename_err[0]) sj_kv_str(b, 1, "rename_error", rename_err);
+    else if (renaming) sj_kv_str(b, 1, "renamed", info->title); /* it has that name already */
     sj_kv_str(b, 1, "version", info->app_ver);
     sj_kv_str(b, 1, "category", info->category);
     sj_kv_str(b, 1, "kind", pkg_info_kind(info));
@@ -846,6 +965,8 @@ static void handle(const char *r, size_t n, sj_buf_t *b) {
         op_scan(r, n, b);
     } else if (strcmp(op, "serve") == 0) {
         op_serve(r, n, b);
+    } else if (strcmp(op, "pkg_name") == 0) {
+        op_pkg_name(r, n, b);
     } else if (strcmp(op, "serve_status") == 0 || strcmp(op, "serve_stop") == 0) {
         char sid[24];
         int rc;

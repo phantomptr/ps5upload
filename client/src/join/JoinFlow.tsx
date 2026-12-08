@@ -12,7 +12,8 @@ import { defaultName, lastName, rememberName } from "./guestName";
 import { OpenOnWifi, useHubDown } from "./OpenOnWifi";
 import { ConsoleStep } from "./Ps5Page";
 import { JoinChooser, choiceNeeded } from "./JoinChooser";
-import { SITE, playOnPs5Url, saveInvite } from "./ps5Handoff";
+import { SITE, handoffLink, playOnPs5Url, saveInvite } from "./ps5Handoff";
+import { hubHttpBase, readHubConfig, selfHostedHandoffHub } from "./hubConfig";
 import { sidewaysNow } from "../lib/pageFill";
 import { fetchStatus } from "../lib/room/hubRooms";
 import { knockPlan } from "../lib/room/knock";
@@ -115,6 +116,9 @@ export function JoinFlow({
   const [step, setStep] = useState<"choose" | "ps5" | "name">(() =>
     (invite || room) && !hasPlace(invite) && choiceNeeded() ? "choose" : "name",
   );
+  // "Play on my PS5 / PS4" on a self-hosted page with its own hub (#1166): the console is found
+  // and handed the invite there. Null: the website's own page does it.
+  const [ownHub, setOwnHub] = useState<string | null>(null);
   useEffect(() => {
     if (room || internet !== false) return;
     let alive = true;
@@ -371,9 +375,20 @@ export function JoinFlow({
         onChoose={(c) => {
           if (c === "ps5") {
             // The hub and the sealing need the website's own page: a page on the home network
-            // (http, another origin) hands the link over to it.
+            // (http, another origin) hands the link over to it. A self-hosted page whose
+            // hub.json names the room's hub does it itself (#1166).
             if (location.origin !== SITE) {
-              location.href = playOnPs5Url(location.href);
+              const link = handoffLink(location.href);
+              const linkHub = link?.net?.hub ?? link?.room?.hub;
+              const toSite = () => void (location.href = playOnPs5Url(location.href));
+              if (!linkHub || !window.isSecureContext) return toSite();
+              void readHubConfig(location.host).then((h) => {
+                const own = selfHostedHandoffHub(h, linkHub, window.isSecureContext);
+                if (!own) return toSite();
+                saveInvite(location.href);
+                setOwnHub(own);
+                setStep("ps5");
+              });
               return;
             }
             saveInvite(location.href);
@@ -392,7 +407,13 @@ export function JoinFlow({
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 py-6 text-white" data-testid="join-ps5-step" data-join-ui="">
         <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-neutral-900 p-6">
-          {inv && <ConsoleStep invite={inv} onBack={() => setStep("choose")} />}
+          {inv && (
+            <ConsoleStep
+              invite={inv}
+              onBack={() => setStep("choose")}
+              {...(ownHub ? { hub: ownHub, source: { base: hubHttpBase(ownHub, location), viaEngine: false }, qr: false } : {})}
+            />
+          )}
         </div>
       </div>
     );

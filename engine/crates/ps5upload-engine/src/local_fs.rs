@@ -146,7 +146,7 @@ const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(300)
 /// The disks this machine has mounted, as browse roots: local disks that can be read (each tried
 /// on its own thread, at once, for [`PROBE_TIMEOUT`]); network shares unprobed (reading a share
 /// whose server is gone can hang for minutes, and listing it later says what is wrong).
-fn mounted_disks() -> Vec<String> {
+pub(crate) fn mounted_disks() -> Vec<String> {
     let found: Vec<(String, bool)> = if cfg!(target_os = "linux") {
         std::fs::read_to_string("/proc/self/mountinfo")
             .map(|t| linux_disk_mounts_kinds(&t))

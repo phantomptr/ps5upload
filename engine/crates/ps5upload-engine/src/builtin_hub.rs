@@ -5,8 +5,8 @@
 //!
 //! * `PS5UPLOAD_HUB_LISTEN`: where it listens (`0.0.0.0:19115`, a bare port, or `on` for that
 //!   default). A listener of its own, apart from the engine API: it serves `/ws` (the hub),
-//!   `/join/`, `/pad/` and `/share/` (the guest pages this engine was built with, so they always
-//!   match it), `/health`, and nothing else (404). The engine API must never be on the internet;
+//!   `/join/`, `/pad/`, `/share/` and `/rooms/` (the guest pages and the public Rooms list this
+//!   engine was built with, so they always match it), `/health`, and nothing else (404). The engine API must never be on the internet;
 //!   this listener is the one a reverse proxy may publish.
 //! * `PS5UPLOAD_HUB_PUBLIC_URL`: its public address (`https://play.example.com`, no path). The
 //!   invites' hub (`wss://play.example.com/ws`) and page base (`https://play.example.com/`) follow
@@ -196,6 +196,51 @@ fn config(
 
 /// The share page is hand-written in the website's folder (the image builds copy it in).
 const SHARE_HTML: &str = include_str!("../../../../site/share/index.html");
+/// The website's Rooms page (#1166), built by `npm run build:rooms` into the website's folder (the
+/// image builds copy it in): here it lists this hub's public rooms (its `hub.json` below) and
+/// opens them on the join page beside it.
+const ROOMS_HTML: &str = include_str!("../../../../site/rooms/index.html");
+/// Its Home Screen manifest (icons from `/app-icon/`, served here too).
+const ROOMS_MANIFEST: &str = include_str!("../../../../site/rooms/manifest.webmanifest");
+
+macro_rules! rooms_langs {
+    ($($code:literal),* $(,)?) => {
+        /// The Rooms page's other languages, beside it (`/rooms/lang/<code>.json`), as the join
+        /// page's (join_lang.rs): (file name, its texts by key).
+        const ROOMS_LANG: &[(&str, &str)] = &[
+            $((concat!($code, ".json"), include_str!(concat!("../../../../site/rooms/lang/", $code, ".json"))),)*
+        ];
+    };
+}
+
+rooms_langs!(
+    "ar", "bn", "de", "es", "fa", "fr", "hi", "hu", "id", "it", "ja", "ko", "pl", "pt-BR", "ru",
+    "th", "tr", "vi", "zh-CN", "zh-TW",
+);
+
+async fn rooms_lang(axum::extract::Path(name): axum::extract::Path<String>) -> Response {
+    match ROOMS_LANG.iter().find(|(n, _)| *n == name) {
+        Some((_, texts)) => (
+            [
+                (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            *texts,
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "no such language").into_response(),
+    }
+}
+
+/// Which hub holds a page's rooms (#1150, #1166): this address (`null`), since the hub and the
+/// pages are served together here.
+async fn this_hub() -> Response {
+    (
+        [(header::CACHE_CONTROL, "no-cache")],
+        axum::Json(serde_json::json!({ "hub": null })),
+    )
+        .into_response()
+}
 
 struct Page {
     raw: &'static str,
@@ -219,14 +264,15 @@ impl Page {
     }
 }
 
-/// The three pages, compressed once (on first use).
-fn pages() -> &'static [Page; 3] {
-    static P: OnceLock<[Page; 3]> = OnceLock::new();
+/// The four pages, compressed once (on first use).
+fn pages() -> &'static [Page; 4] {
+    static P: OnceLock<[Page; 4]> = OnceLock::new();
     P.get_or_init(|| {
         [
             Page::new(crate::join::PAGE_HTML),
             Page::new(crate::pad_link::PAGE_HTML),
             Page::new(SHARE_HTML),
+            Page::new(ROOMS_HTML),
         ]
     })
 }
@@ -309,21 +355,31 @@ fn pages_router() -> axum::Router {
             "/share/",
             get(|h: HeaderMap| async move { serve_page(&pages()[2], &h) }),
         )
+        // The public Rooms list (#1166). `/rooms` without the slash stays the hub's JSON list.
+        .route(
+            "/rooms/",
+            get(|h: HeaderMap| async move { serve_page(&pages()[3], &h) }),
+        )
+        .route("/rooms/lang/{name}", get(rooms_lang))
+        .route("/rooms/hub.json", get(this_hub))
+        .route(
+            "/rooms/manifest.webmanifest",
+            get(|| async {
+                (
+                    [
+                        (header::CONTENT_TYPE, "application/manifest+json"),
+                        (header::CACHE_CONTROL, "no-cache"),
+                    ],
+                    ROOMS_MANIFEST,
+                )
+            }),
+        )
         // A phone's Home Screen icon and manifest for these pages (app_icon.rs).
         .route("/app-icon/{name}", get(crate::app_icon::file))
         // The guest page's other languages, beside it (join_lang.rs).
         .route("/join/lang/{name}", get(crate::join_lang::file))
-        // The join page asks which hub holds its rooms, to look room codes up there (#1150):
-        // this address (`null`), since the hub and the page are served together here.
-        .route(
-            "/join/hub.json",
-            get(|| async {
-                (
-                    [(axum::http::header::CACHE_CONTROL, "no-cache")],
-                    axum::Json(serde_json::json!({ "hub": null })),
-                )
-            }),
-        )
+        // The join page asks which hub holds its rooms, to look room codes up there (#1150).
+        .route("/join/hub.json", get(this_hub))
         // The address without its slash (a link typed by hand); the #fragment stays.
         .route("/join", get(|| async { Redirect::permanent("/join/") }))
         .route("/pad", get(|| async { Redirect::permanent("/pad/") }))
@@ -707,6 +763,7 @@ mod tests {
             ("/join/", crate::join::PAGE_HTML),
             ("/pad/", crate::pad_link::PAGE_HTML),
             ("/share/", SHARE_HTML),
+            ("/rooms/", ROOMS_HTML),
         ] {
             let (head, body) = http(addr, "GET", path, "accept-encoding: gzip, br\r\n").await;
             assert!(head.starts_with("http/1.1 200"), "{path}: {head}");
@@ -772,6 +829,28 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
             serde_json::json!({ "hub": null })
         );
+        // The Rooms page (#1166): this hub's rooms, its languages and manifest beside it, while
+        // `/rooms` (no slash) stays the hub's JSON list.
+        let (head, body) = http(addr, "GET", "/rooms/hub.json", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "hub": null })
+        );
+        let (head, body) = http(addr, "GET", "/rooms/lang/de.json", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|v| v.is_object()));
+        let (head, _) = http(addr, "GET", "/rooms/lang/xx.json", "").await;
+        assert!(head.starts_with("http/1.1 404"), "{head}");
+        let (head, _) = http(addr, "GET", "/rooms/manifest.webmanifest", "").await;
+        assert!(
+            head.starts_with("http/1.1 200") && head.contains("application/manifest+json"),
+            "{head}"
+        );
+        let (head, body) = http(addr, "GET", "/rooms", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(head.contains("content-type: application/json"), "{head}");
+        assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok());
         // And the code lookup is there too, as on the public hub (no such room: its own JSON
         // answer, not the hub's plain 404 for an unknown path).
         let (head, _) = http(addr, "GET", "/rooms/find?k=0", "").await;

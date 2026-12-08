@@ -31,7 +31,12 @@ vi.mock("./connections", () => {
 
 import { loadKernelSends, rememberKernelSend, type AutoRunContext } from "../lib/autoLoaderGuard";
 import type { Playlist, PlaylistStep } from "../lib/playlistOps";
-import { runStatusForHost, usePayloadPlaylistsStore } from "./payloadPlaylists";
+import {
+  BROWSER_PLAYLISTS_KEY,
+  browserPlaylistDocument,
+  runStatusForHost,
+  usePayloadPlaylistsStore,
+} from "./payloadPlaylists";
 
 const HOST = "10.0.0.7";
 const playlist = (steps: PlaylistStep[], continueOnFailure = true): Playlist => ({
@@ -217,5 +222,48 @@ describe("reading the saved playlists", () => {
     expect(load).toHaveBeenCalledTimes(1);
     expect(usePayloadPlaylistsStore.getState().playlists).toEqual([]);
     vi.unstubAllGlobals();
+  });
+});
+
+// The web UI keeps its playlists in this browser (the desktop app in its file).
+describe("playlists in the web UI", () => {
+  it("reads what this browser saved, once", async () => {
+    vi.stubGlobal("window", {});
+    store.set(
+      BROWSER_PLAYLISTS_KEY,
+      JSON.stringify({ playlists: [playlist([step("/srv/a.elf")])], autoLoader: { enabled: true, playlistId: "p1" } }),
+    );
+    usePayloadPlaylistsStore.setState({ loaded: false, playlists: [] });
+    await usePayloadPlaylistsStore.getState().hydrate();
+    const s = usePayloadPlaylistsStore.getState();
+    expect(s.loaded).toBe(true);
+    expect(s.playlists.map((p) => p.id)).toEqual(["p1"]);
+    expect(s.autoLoader).toMatchObject({ enabled: true, playlistId: "p1" });
+    // Asked again: what is in memory stands.
+    usePayloadPlaylistsStore.setState({ playlists: [] });
+    await usePayloadPlaylistsStore.getState().hydrate();
+    expect(usePayloadPlaylistsStore.getState().playlists).toEqual([]);
+    vi.unstubAllGlobals();
+    store.delete(BROWSER_PLAYLISTS_KEY);
+  });
+
+  it("saves a change to this browser", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    usePayloadPlaylistsStore.setState({ loaded: true, playlists: [] });
+    const id = usePayloadPlaylistsStore.getState().createPlaylist("boot");
+    await vi.runAllTimersAsync();
+    const saved = browserPlaylistDocument(store.get(BROWSER_PLAYLISTS_KEY) ?? null);
+    expect(saved.playlists?.map((p) => p.id)).toEqual([id]);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    store.delete(BROWSER_PLAYLISTS_KEY);
+  });
+
+  it("takes nothing saved or something unreadable as no playlists", () => {
+    expect(browserPlaylistDocument(null)).toEqual({});
+    expect(browserPlaylistDocument("{oops")).toEqual({});
+    expect(browserPlaylistDocument("[1]")).toEqual({ playlists: undefined, autoLoader: undefined });
+    expect(browserPlaylistDocument('{"playlists":"x"}').playlists).toBeUndefined();
   });
 });

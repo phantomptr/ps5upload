@@ -156,6 +156,8 @@ export interface RowActionsContext {
   installingPkgName: string | null;
   viewable: (name: string, isDir: boolean) => boolean;
   download: (e: RowEntry, asZip?: boolean) => void;
+  /** The web UI: the browser downloads a file to the device it runs on (absent: not offered). */
+  downloadToDevice?: (e: RowEntry) => void;
   rename: (e: RowEntry) => void;
   /** Rename a game from its title (absent: not offered). */
   renameFromTitle?: (e: RowEntry) => void;
@@ -188,6 +190,20 @@ export interface RowActionsContext {
 /** A file offered to the console's payload loader (:9021): .elf or .bin. */
 export function isConsolePayloadName(name: string): boolean {
   return /\.(elf|bin)$/i.test(name);
+}
+
+/** The app's own helper, told by its name (ps5upload*.elf or .bin; the installer daemon and the
+ *  loader are not it, as the engine's `is_ps5upload_payload` says). It never goes to the loader as
+ *  a plain payload: a raw send over a running helper can power the console off, so Connection's
+ *  guarded helper send is the one way it goes. */
+export function isHelperPayloadName(name: string): boolean {
+  const base = (name.split(/[\\/]/).pop() ?? name).trim().toLowerCase();
+  return (
+    isConsolePayloadName(base) &&
+    base.startsWith("ps5upload") &&
+    !base.includes("installer") &&
+    !base.includes("elfldr")
+  );
 }
 
 /** A row's actions, in the order the desktop row draws them as buttons and
@@ -224,7 +240,18 @@ export function buildRowActions(e: RowEntry, ctx: RowActionsContext): RowAction[
         disabled: ctx.downloadActive,
       },
     );
-  }
+  } else if (!isDir && ctx.downloadToDevice && ctx.hasHost)
+    actions.push({
+      id: "download",
+      icon: Download,
+      label: tr("fs_menu_download", undefined, "Download"),
+      title: tr(
+        "fs_download_device_tooltip",
+        undefined,
+        "Save a copy of this file to the device you are browsing on",
+      ),
+      run: () => ctx.downloadToDevice?.(e),
+    });
   // An archive's main action, so it leads the row rather than hiding in the menu.
   if (!isDir && ctx.extract && ctx.hasHost && isExtractableArchive(e.name))
     actions.push({
@@ -306,9 +333,8 @@ export function buildRowActions(e: RowEntry, ctx: RowActionsContext): RowAction[
       ),
       run: () => ctx.preview(e),
     });
-  // crc32_file_get / fs_blake3_hash are desktop-only commands (no engine
-  // route): the browser build has nothing to run them with.
-  if (!isDir && ctx.desktopApp)
+  // Hashed on the console (engine POST /api/ps5/fs/hash), so the web UI has them too.
+  if (!isDir)
     actions.push(
       {
         id: "crc32",

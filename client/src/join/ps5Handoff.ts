@@ -150,16 +150,17 @@ function inviteData(invite: SavedInvite, t: string, role: "viewer" | undefined, 
 }
 
 /** Sends a room code (6 characters, no dash) and the room's password when one was typed; the app
- *  on the console finds the room on the hub itself. Only to the default hub: no link vouches for
- *  another one. */
+ *  on the console finds the room on the hub itself. Only to the default hub, or `trusted`: the hub
+ *  this page or app asked for the console itself (#1166); no link vouches for another one. */
 export function sendCodeToPs5(
   target: Ps5Target | null,
   code: string,
   password: string,
-  o: HandoffOptions & { cc?: string } = {},
+  o: HandoffOptions & { cc?: string; trusted?: string } = {},
 ): Promise<HandoffResult> {
   const c = roomCodeOf(code);
-  if (!target || !c || target.hub.toLowerCase() !== DEFAULT_HUB) return Promise.resolve("hint");
+  const hub = target?.hub.toLowerCase();
+  if (!target || !c || (hub !== DEFAULT_HUB && hub !== o.trusted?.toLowerCase())) return Promise.resolve("hint");
   // An app from before codes can't read one: it answers `why: "link"`.
   return handoff(target, { code: { code: c, ...(password ? { password } : {}), ...(target.t ? { t: target.t } : {}) } }, o, true, o.cc);
 }
@@ -349,7 +350,9 @@ export async function sendByConsoleCode(
   if (f.kind === "none") return "stale";
   if (f.kind === "busy") return "busy";
   if (f.kind !== "found") return "unreachable";
-  if ("roomCode" in what) return sendCodeToPs5({ ...f.target, hub: DEFAULT_HUB }, what.roomCode, password, { ...o, cc });
+  // The console was found on `hub`, the hub its waiting room is on: the code goes there, where the
+  // console looks it up too (a self-hosted page's own hub, #1166, or the app's).
+  if ("roomCode" in what) return sendCodeToPs5(f.target, what.roomCode, password, { ...o, cc, trusted: hub });
   return handoff(f.target, inviteData(what.invite, "", undefined, password), o, false, cc);
 }
 
