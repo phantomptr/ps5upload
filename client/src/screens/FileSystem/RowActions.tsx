@@ -333,9 +333,8 @@ export function buildRowActions(e: RowEntry, ctx: RowActionsContext): RowAction[
       ),
       run: () => ctx.preview(e),
     });
-  // crc32_file_get / fs_blake3_hash are desktop-only commands (no engine
-  // route): the browser build has nothing to run them with.
-  if (!isDir && ctx.desktopApp)
+  // Hashed on the console (engine POST /api/ps5/fs/hash), so the web UI has them too.
+  if (!isDir)
     actions.push(
       {
         id: "crc32",

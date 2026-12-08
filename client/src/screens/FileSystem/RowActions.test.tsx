@@ -182,11 +182,14 @@ describe("buildRowActions: what a Files row offers", () => {
     expect(actions.map((a) => a.id)).toEqual(["rename", "delete"]);
   });
 
-  it("a file in the browser build offers no checksum actions (desktop-only commands)", () => {
+  it("a file in the browser build offers the checksums too (hashed on the console)", () => {
     const c = { ...ctx(), desktopApp: false };
     const ids = buildRowActions({ name: "game.pkg", kind: "file", size: 9e8 }, c).map((a) => a.id);
-    expect(ids).not.toContain("crc32");
-    expect(ids).not.toContain("verify");
+    expect(ids).toContain("crc32");
+    expect(ids).toContain("verify");
+    // A folder has none.
+    const dir = buildRowActions({ name: "PS4", kind: "dir", size: 0 }, c).map((a) => a.id);
+    expect(dir).not.toContain("crc32");
   });
 
   it("a file in the browser build downloads to this device; a folder does not", () => {
@@ -494,6 +497,8 @@ describe("selectionMoreItems: More in the phone's bar of selection actions (#936
       "Cut",
       "Properties & permissions",
       "Replace file",
+      "CRC32 checksum",
+      "Verify (BLAKE3)",
       "Install",
       "Snapshot…",
     ]);
