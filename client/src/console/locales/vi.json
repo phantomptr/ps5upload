@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "Sao chép vào PS5",
   "cw_lib_copy_to": "Sao chép vào {drive}",
   "cw_lib_copy_where": "Sao chép vào ổ nào?",
+  "cw_lib_dismiss": "Bỏ qua",
   "cw_lib_err_installed_v": "Trò chơi này đã được cài (phiên bản {version}). Chỉ gói có phiên bản cao hơn mới có thể thay thế nó.",
   "cw_lib_extract": "Giải nén…",
   "cw_lib_fake": "Gói fake",

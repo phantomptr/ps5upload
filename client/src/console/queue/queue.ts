@@ -175,6 +175,12 @@ export async function moveToTop(id: number): Promise<void> {
   queueChanged();
 }
 
+/** Remove one ended item (#1096: an old failure dismissed where it shows). */
+export async function dismissQueued(id: number): Promise<void> {
+  await call("/api/queue/dismiss", { id });
+  queueChanged();
+}
+
 export async function clearFinished(): Promise<void> {
   await call("/api/queue/clear", {});
   queueChanged();

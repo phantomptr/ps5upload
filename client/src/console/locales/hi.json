@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "PS5 पर कॉपी करें",
   "cw_lib_copy_to": "{drive} पर कॉपी करें",
   "cw_lib_copy_where": "किस ड्राइव पर कॉपी करें?",
+  "cw_lib_dismiss": "हटाएँ",
   "cw_lib_err_installed_v": "यह गेम पहले से इंस्टॉल है (संस्करण {version})। केवल ऊँचे संस्करण वाला पैकेज ही इसकी जगह ले सकता है।",
   "cw_lib_extract": "एक्सट्रैक्ट करें…",
   "cw_lib_fake": "fake पैकेज",

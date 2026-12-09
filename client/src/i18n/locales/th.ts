@@ -6063,6 +6063,7 @@ c2c_test_deep_bad: "การส่งทดสอบ 4 KiB ไปไม่ถ�
 "cw_lib_install_all_dlc": "ติดตั้ง DLC ทั้งหมด ({n})",
 "cw_lib_backport_updates": "นับแบ็กพอร์ตเป็นการอัปเดต",
 "cw_lib_install": "ติดตั้ง",
+"cw_lib_dismiss": "ปิด",
 "cw_lib_install_game_update": "ติดตั้งเกม + อัปเดต",
 "cw_lib_install_update": "ติดตั้งอัปเดต",
 "cw_lib_reinstall_version": "ติดตั้งใหม่ด้วยเวอร์ชัน {version}",

@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "复制到 PS5",
   "cw_lib_copy_to": "复制到 {drive}",
   "cw_lib_copy_where": "复制到哪个驱动器?",
+  "cw_lib_dismiss": "忽略",
   "cw_lib_err_installed_v": "此游戏已安装（版本 {version}）。只有版本更高的安装包才能替换它。",
   "cw_lib_extract": "解压…",
   "cw_lib_fake": "fake 包",

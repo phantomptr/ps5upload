@@ -4,6 +4,7 @@ import {
   appName,
   assemble,
   filterGames,
+  installedAddonLabels,
   loadInstalled,
   parseDbPage,
   parseHidden,
@@ -202,6 +203,18 @@ describe("games model", () => {
     };
     return { fn, calls };
   }
+
+  it("reads a game's installed add-ons on every drive, by their folder names (#1096)", async () => {
+    const h = helperCalls({
+      appmeta: [],
+      appFolders: { "/user/addcont/PPSA01650": ["DLC0000000000001"], "/mnt/ext1/user/addcont/PPSA01650": ["dlc0000000000002"] },
+    });
+    expect(Array.from(await installedAddonLabels("PPSA01650", h.fn)).sort()).toEqual(["DLC0000000000001", "DLC0000000000002"]);
+    // the drive without the folder (404) is passed over; a bad id is never asked about
+    expect(h.calls.filter((c) => c === "/api/fs/list")).toHaveLength(3);
+    expect((await installedAddonLabels("../x", h.fn)).size).toBe(0);
+    expect(h.calls).toHaveLength(3);
+  });
 
   it("loads the whole list with details", async () => {
     const h = helperCalls({ appmeta: ["PPSA01650"], appFolders: { "/user/app": ["PPSA01650"] } });

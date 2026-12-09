@@ -4325,6 +4325,7 @@ static const struct {
     { "/api/queue/cancel", webui_queue_cancel },
     { "/api/queue/top", webui_queue_top },
     { "/api/queue/clear", webui_queue_clear },
+    { "/api/queue/dismiss", webui_queue_dismiss },
     { "/api/queue/pause", webui_queue_pause },
     { "/api/smb/cancel", webui_smb_cancel },
     { "/api/smb/jobs", webui_smb_jobs },

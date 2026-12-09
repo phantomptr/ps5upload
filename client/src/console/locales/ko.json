@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "PS5로 복사",
   "cw_lib_copy_to": "{drive}(으)로 복사",
   "cw_lib_copy_where": "어느 드라이브에 복사할까요?",
+  "cw_lib_dismiss": "닫기",
   "cw_lib_err_installed_v": "이 게임은 이미 설치되어 있습니다(버전 {version}). 더 높은 버전의 패키지만 이를 대체할 수 있습니다.",
   "cw_lib_extract": "압축 풀기…",
   "cw_lib_fake": "fake 패키지",

@@ -6056,6 +6056,7 @@ c2c_test_deep_bad: "4 KiB-এর পরীক্ষামূলক পাঠা�
 "cw_lib_install_all_dlc": "সব DLC ইনস্টল করুন ({n})",
 "cw_lib_backport_updates": "ব্যাকপোর্টকে আপডেট হিসেবে ধরুন",
 "cw_lib_install": "ইনস্টল করুন",
+"cw_lib_dismiss": "সরান",
 "cw_lib_install_game_update": "গেম + আপডেট ইনস্টল",
 "cw_lib_install_update": "আপডেট ইনস্টল",
 "cw_lib_reinstall_version": "সংস্করণ {version} দিয়ে আবার ইনস্টল করুন",

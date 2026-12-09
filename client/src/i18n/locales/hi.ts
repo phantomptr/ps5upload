@@ -6070,6 +6070,7 @@ c2c_test_deep_bad: "4 KiB का परीक्षण नहीं पहुँ
 "cw_lib_install_all_dlc": "सभी DLC इंस्टॉल करें ({n})",
 "cw_lib_backport_updates": "बैकपोर्ट को अपडेट मानें",
 "cw_lib_install": "इंस्टॉल करें",
+"cw_lib_dismiss": "हटाएँ",
 "cw_lib_install_game_update": "गेम + अपडेट इंस्टॉल करें",
 "cw_lib_install_update": "अपडेट इंस्टॉल करें",
 "cw_lib_reinstall_version": "संस्करण {version} के साथ फिर से इंस्टॉल करें",

@@ -194,6 +194,22 @@ int cq_clear_finished(void) {
     return n;
 }
 
+int cq_dismiss(uint32_t id) {
+    cq_item_t *it;
+    int rc;
+    pthread_mutex_lock(&g_mu);
+    it = find_locked(id);
+    if (!it) rc = 0;
+    else if (!finished(it)) rc = -1;
+    else {
+        memset(it, 0, sizeof *it);
+        g_dirty = 1;
+        rc = 1;
+    }
+    pthread_mutex_unlock(&g_mu);
+    return rc;
+}
+
 void cq_set_paused(int paused, const char *reason) {
     pthread_mutex_lock(&g_mu);
     g_paused = paused ? 1 : 0;

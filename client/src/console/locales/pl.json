@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "Kopiuj na PS5",
   "cw_lib_copy_to": "Kopiuj na {drive}",
   "cw_lib_copy_where": "Na który dysk skopiować?",
+  "cw_lib_dismiss": "Odrzuć",
   "cw_lib_err_installed_v": "Ta gra jest już zainstalowana (wersja {version}). Zastąpić ją może tylko pakiet w wyższej wersji.",
   "cw_lib_extract": "Rozpakuj…",
   "cw_lib_fake": "Pakiet fake",

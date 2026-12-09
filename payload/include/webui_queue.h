@@ -6,7 +6,7 @@
  * Routes (POST, JSON): /api/queue -> the queue (console_queue.h cq_json);
  * /api/queue/add {kind:"copy"|"install", src, dest?, name?, key?, replace?} -> {id} (replace: an
  *   install over the installed game, #1073);
- * /api/queue/cancel {id}; /api/queue/top {id}; /api/queue/clear; /api/queue/pause {paused}. */
+ * /api/queue/cancel {id}; /api/queue/top {id}; /api/queue/clear; /api/queue/dismiss {id} (one ended item); /api/queue/pause {paused}. */
 #ifndef PS5UPLOAD_WEBUI_QUEUE_H
 #define PS5UPLOAD_WEBUI_QUEUE_H
 
@@ -21,6 +21,7 @@ void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd);
 void webui_queue_cancel(const char *b, size_t n, uint8_t *out, int fd);
 void webui_queue_top(const char *b, size_t n, uint8_t *out, int fd);
 void webui_queue_clear(const char *b, size_t n, uint8_t *out, int fd);
+void webui_queue_dismiss(const char *b, size_t n, uint8_t *out, int fd);
 void webui_queue_pause(const char *b, size_t n, uint8_t *out, int fd);
 
 /* The queue's JSON for the apps (console tasks); its length, or -1. */

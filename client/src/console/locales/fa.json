@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "کپی در PS5",
   "cw_lib_copy_to": "کپی در {drive}",
   "cw_lib_copy_where": "در کدام درایو کپی شود؟",
+  "cw_lib_dismiss": "بستن",
   "cw_lib_err_installed_v": "این بازی از قبل نصب شده است (نسخهٔ {version}). فقط بسته‌ای با نسخهٔ بالاتر می‌تواند جایگزین آن شود.",
   "cw_lib_extract": "استخراج…",
   "cw_lib_fake": "بسته fake",

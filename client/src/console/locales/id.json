@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "Salin ke PS5",
   "cw_lib_copy_to": "Salin ke {drive}",
   "cw_lib_copy_where": "Salin ke drive mana?",
+  "cw_lib_dismiss": "Tutup",
   "cw_lib_err_installed_v": "Game ini sudah terpasang (versi {version}). Hanya paket dengan versi lebih tinggi yang bisa menggantikannya.",
   "cw_lib_extract": "Ekstrak…",
   "cw_lib_fake": "Paket fake",

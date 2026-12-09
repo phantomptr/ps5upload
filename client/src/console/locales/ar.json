@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "نسخ إلى PS5",
   "cw_lib_copy_to": "نسخ إلى {drive}",
   "cw_lib_copy_where": "النسخ إلى أي محرك؟",
+  "cw_lib_dismiss": "إخفاء",
   "cw_lib_err_installed_v": "هذه اللعبة مثبّتة بالفعل (الإصدار {version}). لا يمكن أن تحل محلها إلا حزمة بإصدار أعلى.",
   "cw_lib_extract": "استخراج…",
   "cw_lib_fake": "حزمة fake",

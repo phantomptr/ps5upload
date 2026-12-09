@@ -6075,6 +6075,7 @@ c2c_test_deep_bad: "4 KiB のテスト送信が届きませんでした: {detail
 "cw_lib_install_all_dlc": "DLC をすべてインストール ({n})",
 "cw_lib_backport_updates": "バックポートを更新として扱う",
 "cw_lib_install": "インストール",
+"cw_lib_dismiss": "閉じる",
 "cw_lib_install_game_update": "ゲーム + アップデートをインストール",
 "cw_lib_install_update": "アップデートをインストール",
 "cw_lib_reinstall_version": "バージョン {version} で再インストール",

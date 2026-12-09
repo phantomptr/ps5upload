@@ -1094,6 +1094,7 @@
   "cw_lib_copy_here": "คัดลอกไปยัง PS5",
   "cw_lib_copy_to": "คัดลอกไปที่ {drive}",
   "cw_lib_copy_where": "คัดลอกไปยังไดรฟ์ใด?",
+  "cw_lib_dismiss": "ปิด",
   "cw_lib_err_installed_v": "เกมนี้ติดตั้งอยู่แล้ว (เวอร์ชัน {version}) มีเพียงแพ็กเกจที่มีเวอร์ชันสูงกว่าเท่านั้นที่แทนที่ได้",
   "cw_lib_extract": "แตกไฟล์…",
   "cw_lib_fake": "แพ็กเกจ fake",
