@@ -331,9 +331,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "ava1"
-version = "1.0.15"
+version = "1.0.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c469345a97da27b1fcc6a79fc13d5d38ba59184e50f4e949b18287c39f42caba"
+checksum = "49d91864638785c6c3f67853fff71ae5fe080c30d01f96e2ca9a58acb5436e54"
 dependencies = [
  "blake2",
  "blake3",
@@ -1250,7 +1250,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.3",
 ]
 
 [[package]]
