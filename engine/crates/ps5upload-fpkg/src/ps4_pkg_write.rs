@@ -12,7 +12,8 @@
 //! - a container header (`\x7FCNT`, signed under `PkgPublicKeys[3]`), its entries from 0x2000:
 //!   the keys, the image key wrapped under the fake key, digests, names, the PlayGo files, a
 //!   debug licence, `param.sfo` (its `PUBTOOLINFO` and `PUBTOOLVER` rewritten), and every file
-//!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...);
+//!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...),
+//!   and each `sce_sys/trophy/trophyNN.trp` (also kept in the image);
 //! - from the next 512 KiB on, an outer PFS of 64 KiB blocks, signed and encrypted (AES-XTS per
 //!   4 KiB sector) with keys from the content ID and the all-zero passcode, its seed all zeros;
 //! - its one file, `pfs_image.dat`: a version-6 PFSC whose blocks are stored, around an
@@ -22,8 +23,10 @@
 //! spill into another block (LibOrbisPkg moves an entry that would end in a block's last 280
 //! bytes to the next block, but sizes the folder by the entries alone) is sized to hold them;
 //! only the top `sce_sys` gives entries (LibOrbisPkg also leaves out of the image entry-named
-//! files of any folder named `sce_sys`); the licence a game already has is kept (Alembic's
-//! choice). Where neither applies, the package is LibOrbisPkg's byte for byte (tests).
+//! files of any folder named `sce_sys`), and its `trophy` folder, which LibOrbisPkg leaves out
+//! of the entries (a game without its trophy entry fails at start with NP-103284-8); the
+//! licence a game already has is kept (Alembic's choice). Where none applies, the package is
+//! LibOrbisPkg's byte for byte (tests).
 //!
 //! Only a game (CATEGORY `gd`). An update (`gp`) is refused: LibOrbisPkg's own project check
 //! refuses one, Alembic writes none, and real updates differ (another content type, PlayGo
@@ -2107,6 +2110,19 @@ pub fn write(
                     continue;
                 }
             }
+            // A trophy file (`sce_sys/trophy/trophyNN.trp`) is a container entry too: the
+            // console registers the game's trophies from that entry, and a package without it
+            // installs but the game stops at start with NP-103284-8 (trophy registration failed).
+            // The file stays in the image as well, as in a package built with the trophy entry
+            // added to LibOrbisPkg's PkgBuilder (tested on a PS5 Pro, FW 13.60).
+            if let Some(r) = rel.filter(|r| r.starts_with("trophy/")) {
+                let sys_rel = format!("{r}{name}");
+                if let Some(id) =
+                    entry_id_for_path(&sys_rel).filter(|id| (0x1400..0x1500).contains(id))
+                {
+                    w.entries.push((id, sys_rel, src.clone()));
+                }
+            }
             w.fs.add_file(FsFile {
                 name: name.clone(),
                 parent: dir,
@@ -2126,6 +2142,9 @@ pub fn write(
         empty_dirs: Vec::new(),
     };
     add(&mut w, &root, 0, None, "");
+    // The trophy entries after the other sce_sys ones, as the tested package has them.
+    w.entries
+        .sort_by_key(|(id, _, _)| (0x1400..0x1500).contains(id));
     let Some(sce_sys) = w.sce_sys else {
         return format_err("the game has no sce_sys folder");
     };
@@ -2580,10 +2599,15 @@ pub fn write(
             (_, Some(n)) if e.id >= 0x400 => n.clone(),
             _ => continue,
         };
+        let path = format!("sce_sys/{name}");
+        // A trophy entry is also a file of the image; the package reads back as that one.
+        if files.iter().any(|f| f.path.eq_ignore_ascii_case(&path)) {
+            continue;
+        }
         let mut data = e.data.clone();
         data.resize(e.size as usize, 0);
         files.push(Expected {
-            path: format!("sce_sys/{name}"),
+            path,
             size: data.len() as u64,
             sha256: sha256(&data),
         });
@@ -3170,6 +3194,35 @@ mod tests {
         let mut tree = crate::source::FolderSource::open(&game).unwrap();
         let path = dir.join("s.pkg");
         let w = build(&mut tree, Some(0), &path).unwrap();
+        read_back(&path, &w, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A trophy file in `sce_sys/trophy` becomes a container entry (0x1400 + NN) and stays in
+    /// the image, read back once: without the entry the game stops at start with NP-103284-8.
+    #[test]
+    fn a_trophy_file_becomes_an_entry() {
+        let dir = scratch("trophy");
+        let game = dir.join("game");
+        game_folder(&game);
+        std::fs::create_dir_all(game.join("sce_sys/trophy")).unwrap();
+        std::fs::write(game.join("sce_sys/trophy/trophy00.trp"), b"TROPHY TEST").unwrap();
+        let mut tree = crate::source::FolderSource::open(&game).unwrap();
+        let path = dir.join("t.pkg");
+        let w = build(&mut tree, Some(1_600_000_000), &path).unwrap();
+        let pkg = std::fs::read(&path).unwrap();
+        let count = crate::be32(&pkg, 0x10) as usize;
+        let table = crate::be32(&pkg, 0x18) as usize;
+        let ids: Vec<u32> = (0..count)
+            .map(|i| crate::be32(&pkg, table + i * 32))
+            .collect();
+        assert!(ids.contains(&0x1400), "{ids:x?}");
+        let trophies = w
+            .files
+            .iter()
+            .filter(|f| f.path == "sce_sys/trophy/trophy00.trp")
+            .count();
+        assert_eq!(trophies, 1);
         read_back(&path, &w, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }
