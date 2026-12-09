@@ -2143,7 +2143,8 @@ pub fn write(
     };
     add(&mut w, &root, 0, None, "");
     // The trophy entries after the other sce_sys ones, as the tested package has them.
-    w.entries.sort_by_key(|(id, _, _)| (0x1400..0x1500).contains(id));
+    w.entries
+        .sort_by_key(|(id, _, _)| (0x1400..0x1500).contains(id));
     let Some(sce_sys) = w.sce_sys else {
         return format_err("the game has no sce_sys folder");
     };
@@ -3212,7 +3213,9 @@ mod tests {
         let pkg = std::fs::read(&path).unwrap();
         let count = crate::be32(&pkg, 0x10) as usize;
         let table = crate::be32(&pkg, 0x18) as usize;
-        let ids: Vec<u32> = (0..count).map(|i| crate::be32(&pkg, table + i * 32)).collect();
+        let ids: Vec<u32> = (0..count)
+            .map(|i| crate::be32(&pkg, table + i * 32))
+            .collect();
         assert!(ids.contains(&0x1400), "{ids:x?}");
         let trophies = w
             .files
