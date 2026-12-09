@@ -1467,7 +1467,10 @@ impl crate::save_backup_pass::Records for LocalRecords {
         }
         let mut done = self.0.lock().unwrap_or_else(|e| e.into_inner());
         done.insert(key.to_string(), seen);
-        let _ = save(DONE_FILE, &*done);
+        if let Err(e) = save(DONE_FILE, &*done) {
+            // Unrecorded, every save backed up would be backed up again at each pass.
+            crate::log_warn!("save backup: the record of what was backed up was not kept: {e}");
+        }
     }
 }
 
@@ -1611,7 +1614,6 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>, why: &str) -> Result
             dests.push(d);
         }
         let mut on_verified = |host: &str, entry: &SaveEntry, place: Place| {
-            records.mark(place, &done_key(host, &entry.path), Seen::of(entry));
             // And a decrypted copy, when asked for; never a reason the backup failed.
             if place == Place::Local && wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
                 let r = export_decrypted_local(host, entry, &s.dir, s.game_names, Some(s.keep));
@@ -1631,6 +1633,7 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>, why: &str) -> Result
             arrange: s.arrange(),
             dests,
             streak: BTreeMap::new(),
+            records: &records,
             on_verified: &mut on_verified,
         };
         // The switch may be turned off part-way through a long pass.
