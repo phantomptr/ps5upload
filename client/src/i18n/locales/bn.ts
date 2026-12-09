@@ -8393,6 +8393,7 @@ helper_copies_failed_body: "এখনও পুরোনো হেল্পা�
   "saves_server_mode_off": "বন্ধ",
   "saves_server_mode_interval": "কয়েক ঘণ্টা পরপর",
   "saves_server_mode_closed": "গেম বন্ধ করার পরে",
+  "saves_server_close_notice": "ব্যাকআপ যাচাই শেষ হলে PS5-এ একটি বিজ্ঞপ্তি দেখান",
   "saves_server_hours": "প্রতি (ঘণ্টা)",
   "saves_server_consoles": "কনসোল",
   "saves_server_users": "ব্যবহারকারী",

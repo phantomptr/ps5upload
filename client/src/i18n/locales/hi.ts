@@ -8407,6 +8407,7 @@ helper_copies_failed_body: "अब भी पुराना हेल्पर:
   "saves_server_mode_off": "बंद",
   "saves_server_mode_interval": "हर कुछ घंटों में",
   "saves_server_mode_closed": "गेम बंद होने के बाद",
+  "saves_server_close_notice": "बैकअप जाँच पूरी होने पर PS5 पर एक सूचना दिखाएँ",
   "saves_server_hours": "हर (घंटे)",
   "saves_server_consoles": "कंसोल",
   "saves_server_users": "उपयोगकर्ता",

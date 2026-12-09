@@ -8347,6 +8347,7 @@ helper_copies_failed_body: "仍是舊助手：{list}。PS5 每次重新啟動後
   "saves_server_mode_off": "關閉",
   "saves_server_mode_interval": "每隔幾小時",
   "saves_server_mode_closed": "關閉遊戲後",
+  "saves_server_close_notice": "備份檢查完成後在 PS5 上顯示通知",
   "saves_server_hours": "間隔(小時)",
   "saves_server_consoles": "主機",
   "saves_server_users": "使用者",

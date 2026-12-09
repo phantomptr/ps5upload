@@ -8347,6 +8347,7 @@ helper_copies_failed_body: "По-прежнему старый помощник:
   "saves_server_mode_off": "Выкл.",
   "saves_server_mode_interval": "Каждые несколько часов",
   "saves_server_mode_closed": "После закрытия игры",
+  "saves_server_close_notice": "Показывать уведомление на PS5, когда проверка резервной копии завершится",
   "saves_server_hours": "Каждые (часов)",
   "saves_server_consoles": "Консоли",
   "saves_server_users": "Пользователи",

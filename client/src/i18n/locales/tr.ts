@@ -8400,6 +8400,7 @@ helper_copies_failed_body: "Hâlâ eski yardımcı: {list}. PS5 her yeniden baş
   "saves_server_mode_off": "Kapalı",
   "saves_server_mode_interval": "Birkaç saatte bir",
   "saves_server_mode_closed": "Bir oyun kapatıldıktan sonra",
+  "saves_server_close_notice": "Bir yedekleme denetimi bittiğinde PS5'te bildirim göster",
   "saves_server_hours": "Her (saat)",
   "saves_server_consoles": "Konsollar",
   "saves_server_users": "Kullanıcılar",

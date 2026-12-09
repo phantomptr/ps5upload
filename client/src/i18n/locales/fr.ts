@@ -8409,6 +8409,7 @@ helper_copies_failed_body: "Toujours l'ancien assistant : {list}. La PS5 le rela
   "saves_server_mode_off": "Désactivé",
   "saves_server_mode_interval": "Toutes les quelques heures",
   "saves_server_mode_closed": "Après la fermeture d'un jeu",
+  "saves_server_close_notice": "Afficher une notification sur la PS5 quand une vérification de sauvegarde se termine",
   "saves_server_hours": "Toutes les (heures)",
   "saves_server_consoles": "Consoles",
   "saves_server_users": "Utilisateurs",

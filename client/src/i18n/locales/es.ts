@@ -8347,6 +8347,7 @@ helper_copies_failed_body: "Sigue siendo el ayudante antiguo: {list}. La PS5 lo 
   "saves_server_mode_off": "Desactivado",
   "saves_server_mode_interval": "Cada pocas horas",
   "saves_server_mode_closed": "Al cerrar un juego",
+  "saves_server_close_notice": "Mostrar un aviso en la PS5 cuando termine una comprobación de copia de seguridad",
   "saves_server_hours": "Cada (horas)",
   "saves_server_consoles": "Consolas",
   "saves_server_users": "Usuarios",

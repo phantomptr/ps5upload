@@ -8671,6 +8671,7 @@ helper_copies_failed_body: "هنوز کمک‌یار قدیمی است: {list}. 
   "saves_server_mode_off": "خاموش",
   "saves_server_mode_interval": "هر چند ساعت",
   "saves_server_mode_closed": "پس از بستن بازی",
+  "saves_server_close_notice": "وقتی بررسی پشتیبان‌گیری تمام شد، اعلانی روی PS5 نشان بده",
   "saves_server_hours": "هر (ساعت)",
   "saves_server_consoles": "کنسول‌ها",
   "saves_server_users": "کاربران",

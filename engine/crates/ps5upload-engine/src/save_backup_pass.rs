@@ -1295,6 +1295,16 @@ pub(crate) struct ShareOut {
     pub copies: Option<crate::save_backup_console::CopyStatus>,
     /// The newest backup verified on the share.
     pub last_verified: Option<crate::save_backup_server::Verified>,
+    /// Console → its saves (not console folders) verified and failed in the run, for the notice
+    /// after a game is closed (#1187).
+    pub saves: BTreeMap<String, SaveCount>,
+}
+
+/// A console's saves in a run: verified everywhere they went, and failed somewhere.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SaveCount {
+    pub verified: u32,
+    pub failed: u32,
 }
 
 /// The chosen console folders of `host` that changed since `main`'s record (#899), as run items;
@@ -1527,6 +1537,7 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
         execute(&mut ctx, &todo, p.keep_going)
     };
     let mut missing: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut saves: BTreeMap<String, SaveCount> = BTreeMap::new();
     for i in 0..run.count() {
         let Some(it) = run.item(i) else { continue };
         // A console folder has no game to wait for: it is looked at again in every pass (its
@@ -1534,6 +1545,11 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
         // where it went as a game with no title.
         if it.kind == "folder" {
             continue;
+        }
+        match it.outcome() {
+            journal::Outcome::Verified => saves.entry(it.host.clone()).or_default().verified += 1,
+            journal::Outcome::Failed => saves.entry(it.host.clone()).or_default().failed += 1,
+            _ => {}
         }
         let on_share = it
             .dests
@@ -1553,6 +1569,7 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
         missing,
         copies: drive.map(|d| d.copies.status).filter(|c| c.at > 0),
         last_verified: share.last,
+        saves,
     }
 }
 

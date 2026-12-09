@@ -8412,6 +8412,7 @@ helper_copies_failed_body: "古いヘルパーのままです: {list}。PS5 は�
   "saves_server_mode_off": "オフ",
   "saves_server_mode_interval": "数時間ごと",
   "saves_server_mode_closed": "ゲームを閉じた後",
+  "saves_server_close_notice": "バックアップの確認が終わったら PS5 に通知を表示する",
   "saves_server_hours": "間隔(時間)",
   "saves_server_consoles": "本体",
   "saves_server_users": "ユーザー",

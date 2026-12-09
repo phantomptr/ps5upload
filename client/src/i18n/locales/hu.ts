@@ -8685,6 +8685,7 @@ helper_copies_failed_body: "Még mindig a régi segédprogram: {list}. A PS5 min
   "saves_server_mode_off": "Ki",
   "saves_server_mode_interval": "Néhány óránként",
   "saves_server_mode_closed": "Egy játék bezárása után",
+  "saves_server_close_notice": "Értesítés megjelenítése a PS5-ön, amikor egy mentésellenőrzés befejeződik",
   "saves_server_hours": "Óránként (óra)",
   "saves_server_consoles": "Konzolok",
   "saves_server_users": "Felhasználók",

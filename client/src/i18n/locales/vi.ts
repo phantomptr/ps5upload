@@ -8395,6 +8395,7 @@ helper_copies_failed_body: "Vẫn là trình trợ giúp cũ: {list}. PS5 sẽ c
   "saves_server_mode_off": "Tắt",
   "saves_server_mode_interval": "Vài giờ một lần",
   "saves_server_mode_closed": "Sau khi đóng trò chơi",
+  "saves_server_close_notice": "Hiện thông báo trên PS5 khi kiểm tra sao lưu xong",
   "saves_server_hours": "Mỗi (giờ)",
   "saves_server_consoles": "Máy chơi game",
   "saves_server_users": "Người dùng",

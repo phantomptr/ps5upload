@@ -8408,6 +8408,7 @@ helper_copies_failed_body: "Ainda é o auxiliar antigo: {list}. O PS5 o inicia d
   "saves_server_mode_off": "Desligado",
   "saves_server_mode_interval": "A cada poucas horas",
   "saves_server_mode_closed": "Depois de fechar um jogo",
+  "saves_server_close_notice": "Mostrar um aviso no PS5 quando uma verificação de backup terminar",
   "saves_server_hours": "A cada (horas)",
   "saves_server_consoles": "Consoles",
   "saves_server_users": "Usuários",

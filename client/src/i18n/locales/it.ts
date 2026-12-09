@@ -8347,6 +8347,7 @@ helper_copies_failed_body: "Ancora il vecchio helper: {list}. La PS5 lo riavvia 
   "saves_server_mode_off": "Disattivato",
   "saves_server_mode_interval": "Ogni poche ore",
   "saves_server_mode_closed": "Dopo la chiusura di un gioco",
+  "saves_server_close_notice": "Mostra un avviso sulla PS5 quando termina un controllo del backup",
   "saves_server_hours": "Ogni (ore)",
   "saves_server_consoles": "Console",
   "saves_server_users": "Utenti",

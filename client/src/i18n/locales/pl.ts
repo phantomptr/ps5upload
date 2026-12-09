@@ -8630,6 +8630,7 @@ helper_copies_failed_body: "Nadal stary pomocnik: {list}. PS5 uruchamia go ponow
   "saves_server_mode_off": "Wyłączone",
   "saves_server_mode_interval": "Co kilka godzin",
   "saves_server_mode_closed": "Po zamknięciu gry",
+  "saves_server_close_notice": "Pokaż powiadomienie na PS5 po zakończeniu sprawdzania kopii zapasowej",
   "saves_server_hours": "Co (godzin)",
   "saves_server_consoles": "Konsole",
   "saves_server_users": "Użytkownicy",

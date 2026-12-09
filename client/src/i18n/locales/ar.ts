@@ -8393,6 +8393,7 @@ helper_copies_failed_body: "لا يزال المساعد القديم: {list}. �
   "saves_server_mode_off": "متوقف",
   "saves_server_mode_interval": "كل بضع ساعات",
   "saves_server_mode_closed": "بعد إغلاق لعبة",
+  "saves_server_close_notice": "إظهار إشعار على PS5 عند انتهاء فحص النسخ الاحتياطي",
   "saves_server_hours": "كل (ساعات)",
   "saves_server_consoles": "الأجهزة",
   "saves_server_users": "المستخدمون",

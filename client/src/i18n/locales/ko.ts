@@ -8410,6 +8410,7 @@ helper_copies_failed_body: "여전히 이전 헬퍼입니다: {list}. PS5는 재
   "saves_server_mode_off": "끔",
   "saves_server_mode_interval": "몇 시간마다",
   "saves_server_mode_closed": "게임을 닫은 후",
+  "saves_server_close_notice": "백업 확인이 끝나면 PS5에 알림 표시",
   "saves_server_hours": "간격(시간)",
   "saves_server_consoles": "콘솔",
   "saves_server_users": "사용자",

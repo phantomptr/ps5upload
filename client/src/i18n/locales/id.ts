@@ -8402,6 +8402,7 @@ helper_copies_failed_body: "Masih helper lama: {list}. PS5 menjalankannya lagi s
   "saves_server_mode_off": "Mati",
   "saves_server_mode_interval": "Setiap beberapa jam",
   "saves_server_mode_closed": "Setelah game ditutup",
+  "saves_server_close_notice": "Tampilkan pemberitahuan di PS5 saat pemeriksaan cadangan selesai",
   "saves_server_hours": "Setiap (jam)",
   "saves_server_consoles": "Konsol",
   "saves_server_users": "Pengguna",

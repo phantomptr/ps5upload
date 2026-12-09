@@ -8807,6 +8807,7 @@ helper_copies_failed_body: "Still the old helper: {list}. The PS5 starts it agai
   "saves_server_mode_interval": "Every few hours",
   "saves_server_mode_schedule": "On a schedule",
   "saves_server_mode_closed": "After a game is closed",
+  "saves_server_close_notice": "Show a notice on the PS5 when a backup check finishes",
   "saves_server_hours": "Every (hours)",
   "saves_server_consoles": "Consoles",
   "saves_server_users": "Users",

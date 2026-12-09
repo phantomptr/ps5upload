@@ -8400,6 +8400,7 @@ helper_copies_failed_body: "ยังเป็นตัวช่วยเก่�
   "saves_server_mode_off": "ปิด",
   "saves_server_mode_interval": "ทุกไม่กี่ชั่วโมง",
   "saves_server_mode_closed": "หลังปิดเกม",
+  "saves_server_close_notice": "แสดงการแจ้งเตือนบน PS5 เมื่อการตรวจสอบการสำรองข้อมูลเสร็จสิ้น",
   "saves_server_hours": "ทุก (ชั่วโมง)",
   "saves_server_consoles": "คอนโซล",
   "saves_server_users": "ผู้ใช้",

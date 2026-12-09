@@ -8401,6 +8401,7 @@ helper_copies_failed_body: "Weiterhin der alte Helfer: {list}. Die PS5 startet i
   "saves_server_mode_off": "Aus",
   "saves_server_mode_interval": "Alle paar Stunden",
   "saves_server_mode_closed": "Nachdem ein Spiel geschlossen wurde",
+  "saves_server_close_notice": "Eine Meldung auf der PS5 anzeigen, wenn eine Sicherungsprüfung fertig ist",
   "saves_server_hours": "Alle (Stunden)",
   "saves_server_consoles": "Konsolen",
   "saves_server_users": "Benutzer",

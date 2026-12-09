@@ -11,6 +11,7 @@ import ServerBackupCard from "./ServerBackupCard";
 import { ConsoleCopyChoice } from "./AutoBackupCard";
 import {
   driveKeep,
+  serverCloseNoticeSupported,
   serverConsoleCopySupported,
   serverIntervalChoices,
   serverIntervalMinutes,
@@ -120,5 +121,25 @@ describe("network-share backups: how often", () => {
     const html = renderToStaticMarkup(<ServerBackupCard owners={[]} />);
     expect(html).toContain("Every (hours)");
     expect(html).not.toContain(">10 min</option>");
+  });
+});
+
+describe("network-share backups: a notice on the PS5 after a game is closed (#1187)", () => {
+  afterEach(() => useServerBackupStore.setState({ settings: null, status: null, error: null }));
+
+  it("is offered after a game is closed, off until chosen, by an engine that has it", () => {
+    expect(serverCloseNoticeSupported({ close_notice: false })).toBe(true);
+    expect(serverCloseNoticeSupported({})).toBe(false);
+    useServerBackupStore.setState({ settings: { ...base, close_notice: false } });
+    const html = renderToStaticMarkup(<ServerBackupCard owners={[]} />);
+    expect(html).toContain("server-save-backup-notice");
+    expect(html).toContain("Show a notice on the PS5 when a backup check finishes");
+    expect(html).not.toMatch(/server-save-backup-notice[\s\S]*?checked=""/);
+    // On a schedule: no notice (it follows a game's close only).
+    useServerBackupStore.setState({ settings: { ...base, mode: "interval", close_notice: true } });
+    expect(renderToStaticMarkup(<ServerBackupCard owners={[]} />)).not.toContain("server-save-backup-notice");
+    // An older engine: nothing that would snap back.
+    useServerBackupStore.setState({ settings: base });
+    expect(renderToStaticMarkup(<ServerBackupCard owners={[]} />)).not.toContain("server-save-backup-notice");
   });
 });

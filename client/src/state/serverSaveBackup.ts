@@ -117,6 +117,13 @@ export function serverIntervalChoices(current: number): number[] {
 
 /** Whether the engine can also keep a copy of each network-share backup on a PS5 drive (#885):
  *  an engine before 12.6.16 leaves `console_drive` out of its settings. */
+/** Whether the engine knows the PS5 notice after a game is closed (#1187). */
+export function serverCloseNoticeSupported(
+  settings: Pick<ServerBackupSettings, "close_notice"> | null,
+): boolean {
+  return typeof settings?.close_notice === "boolean";
+}
+
 export function serverConsoleCopySupported(
   settings: Pick<ServerBackupSettings, "console_drive"> | null,
 ): boolean {

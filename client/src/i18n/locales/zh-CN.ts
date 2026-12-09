@@ -8353,6 +8353,7 @@ helper_copies_failed_body: "仍是旧助手：{list}。PS5 每次重启后都会
   "saves_server_mode_off": "关闭",
   "saves_server_mode_interval": "每隔几小时",
   "saves_server_mode_closed": "关闭游戏后",
+  "saves_server_close_notice": "备份检查完成后在 PS5 上显示通知",
   "saves_server_hours": "间隔(小时)",
   "saves_server_consoles": "主机",
   "saves_server_users": "用户",
