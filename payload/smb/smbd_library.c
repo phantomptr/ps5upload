@@ -790,10 +790,26 @@ static int read_dir(scan_t *s, const char *path, lent_t **out, size_t *count) {
     return 0;
 }
 
+/* 1 when `full` is one of the '\n'-separated folders of `skip` (exactly: a folder below one is never
+ * reached). #1096: a list, so the console scan also passes over <ext drive>/user, where the console
+ * keeps its installed games (an installed game's app.pkg was listed as a second copy). */
+static int skipped(const char *skip, const char *full) {
+    size_t fl = strlen(full);
+    const char *at = skip;
+    while (at && *at) {
+        const char *nl = strchr(at, '\n');
+        size_t l = nl ? (size_t)(nl - at) : strlen(at);
+        if (l == fl && strncmp(at, full, l) == 0) return 1;
+        if (!nl) break;
+        at = nl + 1;
+    }
+    return 0;
+}
+
 /* 1 when the walk goes into folder `e` (its path `full`) of a folder `depth` down. */
 static int walked_into(const scan_t *s, const lent_t *e, const char *full, unsigned depth) {
     if (e->kind != XK_DIR || e->name[0] == '.' || skip_folder(e->name) || strcmp(e->name, "sce_sys") == 0) return 0;
-    if (s->skip && strcmp(full, s->skip) == 0) return 0;
+    if (skipped(s->skip, full)) return 0;
     return depth + 1 <= s->lim.depth_max;
 }
 
@@ -901,7 +917,7 @@ static void walk(scan_t *s, const char *path, unsigned depth) {
         if (smbp_join(path, e->name, full, SMBP_PATH_MAX) != 0) continue;
         if (!walked_into(s, e, full, depth)) {
             /* passed over for its depth alone: said once */
-            if (!skip_folder(e->name) && strcmp(e->name, "sce_sys") != 0 && !(s->skip && strcmp(full, s->skip) == 0) &&
+            if (!skip_folder(e->name) && strcmp(e->name, "sce_sys") != 0 && !skipped(s->skip, full) &&
                 !s->deep++)
                 smbd_log("library: %s: too deep, not looked into (and any other this deep)", full);
             continue;

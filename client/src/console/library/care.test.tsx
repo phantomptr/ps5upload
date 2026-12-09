@@ -79,6 +79,21 @@ describe("duplicates: the app's rule (one set per release, never an update or DL
     expect(d.identical).toBe(false);
   });
 
+  it("an installed game's own app.pkg on the M.2 drive is not a second copy (#1096)", () => {
+    // what an older helper's scan listed: the installed game on /mnt/ext1, and the package on a share
+    const { g } = game(
+      [item({ path: "/mnt/ext1/user/app/PPSA01650/app.pkg", name: "app.pkg", size: 900 })],
+      [item({ path: "games/astro.pkg", name: "astro.pkg", size: 900 })],
+    );
+    expect(g.parts.map((p) => p.entry.name)).toEqual(["astro.pkg"]);
+    const d = duplicatesOf(g, sizeOf);
+    expect(d.extra).toEqual([]);
+    expect(d.sets).toEqual([]);
+    // a copy kept elsewhere on the M.2 drive still counts, and a share's "user" folder is the user's own
+    const other = game([item({ path: "/mnt/ext1/homebrew/astro.pkg", name: "astro.pkg", size: 900 })], [item({ path: "/mnt/ext1/user/app/x.pkg", name: "x.pkg", size: 900 })]);
+    expect(duplicatesOf(other.g, sizeOf).sets.length).toBe(1);
+  });
+
   it("keeps one by itself only when every copy is the same bytes (#1096)", () => {
     const { g } = game([
       item({ path: "/data/homebrew/a.pkg", name: "a.pkg", size: 500 }),

@@ -277,6 +277,8 @@ static void build_tree(void) {
     put("$RECYCLE.BIN/bin.exfat", "b", 1);
     put("@eaDir/thumb.exfat", "t", 1);
     put("skipme/inner.exfat", "s", 1);
+    /* #1096: an extended drive's installed game (<drive>/user/app/<id>/app.pkg) is the game itself */
+    put_pkg("user/app/PPSA21567/app.pkg");
     put("d1/d2/d3/d4/d5/d6/ok.exfat", "o", 1);
 }
 
@@ -348,7 +350,7 @@ static void title_ids(void) {
 }
 
 int main(void) {
-    char tmpl[] = "/tmp/ps5u-lib-XXXXXX", *base, roots[1200], skip[600], json_path[700];
+    char tmpl[] = "/tmp/ps5u-lib-XXXXXX", *base, roots[1200], skip[1200], json_path[700];
     char *j;
     xfs_t fs;
     copy_progress_t pr;
@@ -363,7 +365,8 @@ int main(void) {
     build_tree();
     localfs_init(&fs);
     snprintf(roots, sizeof roots, "%s\n%s/not-there", g_root, base);
-    snprintf(skip, sizeof skip, "%s/skipme", g_root);
+    /* a list: the helper's own folder, and the console's installed games on an extended drive */
+    snprintf(skip, sizeof skip, "%s/skipme\n%s/user", g_root, g_root);
     snprintf(json_path, sizeof json_path, "%s/console.json", g_out);
 
     /* the full scan */
@@ -394,7 +397,7 @@ int main(void) {
         CHECK(strstr(g_all_not_listed, "Games/tiny.pkg: not listed (pkg_not_pkg, 5 bytes)") != NULL);
         CHECK(strstr(g_left_out, "console: 0 folders too deep, 2 packages not read") != NULL);
         CHECK(!strstr(j, "never.pkg") && !strstr(j, "broken") && !strstr(j, "tiny") && !strstr(j, "._Jak") && !strstr(j, "hid.exfat") &&
-              !strstr(j, "bin.exfat") && !strstr(j, "thumb.exfat") && !strstr(j, "inner.exfat") &&
+              !strstr(j, "bin.exfat") && !strstr(j, "thumb.exfat") && !strstr(j, "inner.exfat") && !strstr(j, "app.pkg") &&
               !strstr(j, "readme"));
         free(j);
     }
@@ -623,7 +626,7 @@ int main(void) {
                   strstr(before, "\"title_id\":\"PPSA01234\""));
         }
         icons = count_icons("share1-");
-        CHECK(icons == 2);
+        CHECK(icons == 3); /* a share has no skip list: the user/app package is walked there too */
 
         /* the share drops while a folder is listed: the scan is abandoned with the cause and the
          * last result and its covers stay, instead of a partial listing written as complete */

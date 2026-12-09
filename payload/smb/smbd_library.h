@@ -89,7 +89,8 @@ int lib_source_ok(const char *source);
 /* Walks `roots` ('\n'-separated paths on `fs`; a root that is not there is skipped) and writes
  * `out_dir`/<source>.json and its covers. Progress: pr->files_done counts entries looked at,
  * pr->files_total items found, pr->current the folder being read; pr->cancel stops it (nothing is
- * written then). `skip_prefix` (may be NULL) is a path never walked into (the helper's own data).
+ * written then). `skip_prefix` (may be NULL) is a '\n'-separated list of folders never walked into
+ * (the helper's own data, the console's installed games on an extended drive).
  * `lim` NULL = the LIB_* defaults. 0, or a negative xerr_t. */
 int lib_scan(xfs_t *fs, const char *source, const char *roots, const char *skip_prefix, const char *out_dir,
              const lib_limits_t *lim, copy_progress_t *pr);
