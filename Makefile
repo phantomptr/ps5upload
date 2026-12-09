@@ -1649,7 +1649,7 @@ test-payload: payload
 		-o $(SELFTEST_DIR)/ps5upload-drive-id-selftest \
 		$(PAYLOAD_DIR)/tests/drive_id_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-drive-id-selftest
-	@echo "✓ a drive is named by its own serial / superblock id and size, never by its mount path; one that can't be told gets no id"
+	@echo "✓ a drive is named by its disk serial, else its file system serial, else the marker file naming writes; never by its mount path, and each failed step says why"
 	@echo "Checking per-console isolation..."
 	@./scripts/check-per-console-isolation.sh
 	@echo "✓ one console's data cannot be shown under another's name"
