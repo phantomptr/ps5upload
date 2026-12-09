@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { consoleFileGetUrl, fetchConsoleStat, importLocalCheat, minionSet, putAmprEmu } from "./consoleFiles";
+import {
+  consoleFileGetUrl,
+  fetchConsoleStat,
+  folderRebindSet,
+  importLocalCheat,
+  minionSet,
+  putAmprEmu,
+} from "./consoleFiles";
 vi.mock("../state/engine", () => ({ getEngineUrl: () => "http://engine" }));
 afterEach(() => vi.unstubAllGlobals());
 function reply(body: object, status = 200) {
@@ -13,6 +20,22 @@ function reply(body: object, status = 200) {
   return fetcher;
 }
 describe("paired console controls", () => {
+  it("reads and sets the folder game re-bind setting (#1184)", async () => {
+    const fetcher = reply({ supported: true, enabled: false, mounter: "kraken" });
+    expect(await folderRebindSet("10.0.0.2", false)).toEqual({
+      supported: true,
+      enabled: false,
+      mounter: "kraken",
+    });
+    expect(fetcher.mock.calls[0][0]).toBe("http://engine/api/ps5/folder-rebind");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ addr: "10.0.0.2", enabled: false });
+    await folderRebindSet("10.0.0.2");
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ addr: "10.0.0.2" });
+    reply({ supported: false });
+    expect(await folderRebindSet("10.0.0.2")).toEqual({ supported: false });
+    reply({ supported: true });
+    await expect(folderRebindSet("10.0.0.2")).rejects.toThrow();
+  });
   it("reads and sets Minion without changing LAN access", async () => {
     const fetcher = reply({
       supported: true,

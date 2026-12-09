@@ -332,6 +332,26 @@ mod tests {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct FolderRebindReq {
+    #[serde(alias = "console", alias = "host")]
+    addr: Option<String>,
+    enabled: Option<bool>,
+}
+
+/// POST /api/ps5/folder-rebind `{addr, enabled?}` (#1184): reads, or with `enabled` sets, whether
+/// the helper mounts registered folder games again after the PS5 restarts. Answers
+/// `{"supported":true,"enabled":B,"mounter":S}` or `{"supported":false}` (an older helper).
+pub(crate) async fn folder_rebind_handler(
+    Json(req): Json<FolderRebindReq>,
+) -> axum::response::Response {
+    let Some(addr) = required_console_addr(req.addr) else {
+        return crate::missing_console_addr();
+    };
+    let enabled = req.enabled;
+    answer(move || cf::folder_rebind(&addr, enabled)).await
+}
+
+#[derive(Deserialize)]
 pub(crate) struct MinionTileReq {
     #[serde(alias = "console", alias = "host")]
     addr: Option<String>,

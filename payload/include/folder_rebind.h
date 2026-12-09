@@ -16,11 +16,18 @@
  *   - a tracker ShadowMount+ wrote for a disk image (unregister_tracker_owner): its mounts are its own;
  *   - every title while a mount payload runs (ShadowMount+, Kraken Mount, HyperHEN's automount): it
  *     attaches a registered folder itself when the game starts, and ShadowMount+ releases a bind of
- *     ours within seconds (it treats any mount.lnk as its own on-demand title);
+ *     ours within seconds (it treats any mount.lnk as its own on-demand title). Kraken Mount is
+ *     found by its process name or, sent through a loader that names every payload alike
+ *     ("payload.elf", #1184), by its folder plus a socket on its API port
+ *     (folder_rebind_kraken_running);
  *   - a title something is mounted on already (our bind, or the console's own mount);
  *   - a title whose folder is not there (a USB drive not mounted yet): kept, and bound on a later
  *     pass once the folder is back;
  *   - after FOLDER_REBIND_MAX_FAILURES failed binds with the folder there: until the next start.
+ * The pass never takes a mount off: a title something got attached to between the check and the bind
+ * is left as it is (register_rebind_folder_title binds without the register's pre-clean).
+ * Settings -> "Mount registered folder games again after a restart" (#1184): on by default; off is
+ * FOLDER_REBIND_OFF_PATH, and then the pass does nothing at all (folder_rebind_pass_plan).
  * The helper's tile (PSUP00001) is webui_tile.c's.
  *
  * Header-only and libc-only so the host self-test can include it. */
@@ -33,8 +40,26 @@
 
 #define FOLDER_REBIND_MAX_FAILURES 3
 
+/* The setting (#1184): this file exists while it is off. A file of its own, so no other settings file
+ * changes shape and a helper from before the setting simply binds as it always did. */
+#ifndef FOLDER_REBIND_OFF_PATH
+#define FOLDER_REBIND_OFF_PATH "/data/ps5upload/folder-rebind.off"
+#endif
+/* Kraken Mount's folder and its web page / API port (TCP, every address). */
+#define FOLDER_REBIND_KRAKEN_DIR "/data/krakenmount"
+#define FOLDER_REBIND_KRAKEN_PORT 8097
+
 /* Starts the pass thread (folder_rebind.c): a first pass now, then one a minute. */
 void folder_rebind_start(void);
+
+/* The setting: 1 on (no FOLDER_REBIND_OFF_PATH), 0 off. */
+int folder_rebind_enabled(void);
+/* Saves the setting: 0, or -1 (errno set) when the file could not be written or removed. */
+int folder_rebind_set_enabled(int on);
+/* The FOLDER_REBIND management call: body {"enabled":true|false} changes the setting, {} reads it.
+ * Answer {"ok":true,"enabled":B,"mounter":"<what runs>"|""}; a bad body answers ok:false. Returns
+ * the answer's length, or -1 when `cap` is too small. */
+int folder_rebind_call(const char *body, size_t n, char *out, size_t cap);
 
 typedef enum {
     FOLDER_REBIND_NOT_OURS = 0,    /* no mount.lnk, or ShadowMount+'s image tracker */
@@ -121,6 +146,28 @@ static inline int folder_rebind_is_mounter_process(const char *name) {
     if (strstr(low, "kraken-mount") || strstr(low, "kraken_mount") || strstr(low, "krakenmount")) return 1;
     return strcmp(low, "hyperhen_mount") == 0 || strcmp(low, "hyperhen_mount.elf") == 0 ||
            strcmp(low, "hyperhen_automount") == 0 || strcmp(low, "hyperhen_automount.elf") == 0;
+}
+
+/* Kraken Mount runs (#1184): its folder is there and something holds its API port. Either alone
+ * is not enough: the folder stays after Kraken Mount is gone, and another payload may use the port. */
+static inline int folder_rebind_kraken_running(int kraken_dir, int port_held) {
+    return kraken_dir && port_held;
+}
+
+typedef enum {
+    FOLDER_REBIND_PASS_RUN = 0, /* look at every title (folder_rebind_decide) */
+    FOLDER_REBIND_PASS_OFF,     /* the setting is off: bind nothing, take nothing off */
+    FOLDER_REBIND_PASS_WAIT,    /* not yet: Kraken Mount may still be starting */
+} folder_rebind_pass_t;
+
+/* Whether a pass runs. The first pass after the helper starts waits a minute when Kraken Mount is on
+ * this console but its port is not up yet: a jailbreak starts both at once, and Kraken Mount mounts
+ * the same /system_ex/app/<id> during its first scan (#1184). A later pass runs either way, and a
+ * running Kraken Mount is then a mounter (every title left alone). */
+static inline folder_rebind_pass_t folder_rebind_pass_plan(int enabled, int first, int kraken_dir, int port_held) {
+    if (!enabled) return FOLDER_REBIND_PASS_OFF;
+    if (first && kraken_dir && !port_held) return FOLDER_REBIND_PASS_WAIT;
+    return FOLDER_REBIND_PASS_RUN;
 }
 
 /* Whether the pass logs this outcome: a change from the last pass's, and every bind (done or

@@ -996,8 +996,9 @@ static int remount_rw(const char *mnt) {
 /* Bind-mount `src_path` at `/system_ex/app/<title_id>/` via nullfs.
  * If something is already mounted at the target, we force-unmount it
  * first ("reset the stack" behaviour) so the new bind sees a
- * clean mountpoint. */
-static int mount_title_nullfs(const char *title_id, const char *src_path,
+ * clean mountpoint. `keep_existing` (the folder re-bind pass, #1184): never take a mount off;
+ * one found at the target fails with register_target_attached instead. */
+static int mount_title_nullfs(const char *title_id, const char *src_path, int keep_existing,
                               const char **err_out) {
     char dst[REG_MAX_PATH];
     int n = snprintf(dst, sizeof(dst), "%s/%s", REG_SYSTEM_EX_APP, title_id);
@@ -1046,6 +1047,10 @@ static int mount_title_nullfs(const char *title_id, const char *src_path,
      * if the system truly cannot unmount, fail fast so we do not layer
      * ourselves on top of stale state. */
     struct statfs dst_stat;
+    if (keep_existing && statfs(dst, &dst_stat) == 0 && strcmp(dst_stat.f_mntonname, dst) == 0) {
+        if (err_out) *err_out = "register_target_attached";
+        return -1;
+    }
     if (statfs(dst, &dst_stat) == 0 &&
         strcmp(dst_stat.f_mntonname, dst) == 0) {
         if (start_trace_unmount(dst, 0, "register_preclean") != 0 && errno != EINVAL && errno != ENOENT) {
@@ -1087,8 +1092,14 @@ static int mount_title_nullfs(const char *title_id, const char *src_path,
         && !path_exists(dst_eboot)) {
         /* Roll back -- the mount succeeded structurally but the bind
          * did not surface our eboot.bin. Leaving the mount in place
-         * would cause later launch failures with no clear cause. */
-        (void)start_trace_unmount(dst, MNT_FORCE, "register_rollback");
+         * would cause later launch failures with no clear cause. With
+         * keep_existing only when the top mount is still the one we just
+         * made (a mount payload may have stacked its own on it). */
+        struct statfs top;
+        if (!keep_existing ||
+            (statfs(dst, &top) == 0 && strcmp(top.f_mntonname, dst) == 0 &&
+             strcmp(top.f_mntfromname, src_path) == 0))
+            (void)start_trace_unmount(dst, MNT_FORCE, "register_rollback");
         if (err_out) *err_out = "register_nullfs_post_no_eboot";
         return -1;
     }
@@ -1124,8 +1135,8 @@ static int unmount_title_nullfs(const char *title_id) {
     return -1;
 }
 
-int register_remount_nullfs(const char *title_id, const char *src_path,
-                           const char **err_reason_out) {
+static int remount_nullfs_checked(const char *title_id, const char *src_path, int keep_existing,
+                                  const char **err_reason_out) {
     if (!title_id || !src_path || !is_safe_component(title_id)) {
         if (err_reason_out) *err_reason_out = "register_args_invalid";
         return -1;
@@ -1146,7 +1157,12 @@ int register_remount_nullfs(const char *title_id, const char *src_path,
             return -1;
         }
     }
-    return mount_title_nullfs(title_id, src_path, err_reason_out);
+    return mount_title_nullfs(title_id, src_path, keep_existing, err_reason_out);
+}
+
+int register_remount_nullfs(const char *title_id, const char *src_path,
+                           const char **err_reason_out) {
+    return remount_nullfs_checked(title_id, src_path, 0, err_reason_out);
 }
 
 /* -- sqlite-backed snd0info patch + list_registered -------------------- */
@@ -1484,7 +1500,7 @@ int register_title_from_path(const char *src_path,
 
     /* 4 -- nullfs bind */
     const char *mnt_err = NULL;
-    if (mount_title_nullfs(title_id, src_path, &mnt_err) != 0) {
+    if (mount_title_nullfs(title_id, src_path, 0, &mnt_err) != 0) {
         if (err_reason_out) *err_reason_out = mnt_err ? mnt_err : "register_nullfs_failed";
         return -1;
     }
@@ -1700,7 +1716,8 @@ folder_rebind_action_t register_rebind_folder_title(const char *title_id, int mo
     if (a == FOLDER_REBIND_DO) {
         start_tracef("FOLDER_REBIND_BEGIN %s", title_id);
         const char *err = NULL;
-        a = register_remount_nullfs(title_id, src, &err) == 0 ? FOLDER_REBIND_DONE : FOLDER_REBIND_FAILED;
+        /* Never over a mount that appeared since the check (a mount payload's): #1184. */
+        a = remount_nullfs_checked(title_id, src, 1, &err) == 0 ? FOLDER_REBIND_DONE : FOLDER_REBIND_FAILED;
         start_tracef("FOLDER_REBIND_END %s %s%s%s", title_id, folder_rebind_action_name(a),
                      err ? " " : "", err ? err : "");
         if (err_out) *err_out = err;

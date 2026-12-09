@@ -61,6 +61,17 @@ int main(void) {
     net_ports_scan(body, strlen(body), udp_port, udp_port, resp, sizeof resp);
     expect(resp, udp_port, "udp", "console");
 
+    /* The single-port check the folder re-bind asks for Kraken Mount's port (#1184): a listener on
+     * loopback only or on every address both hold it. */
+    if (net_ports_tcp_held(lo_port) != 1 || net_ports_tcp_held(any_port) != 1) {
+        printf("FAIL: tcp_held missed a listener\n");
+        fails++;
+    }
+    if (net_ports_tcp_held(0) != -1 || net_ports_tcp_held(65536) != -1) {
+        printf("FAIL: tcp_held took a port out of range\n");
+        fails++;
+    }
+
     /* Closed: no longer listed (the UDP socket may share the number, so only tcp counts). */
     close(lo);
     net_ports_scan(body, strlen(body), lo_port, lo_port, resp, sizeof resp);

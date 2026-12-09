@@ -658,6 +658,11 @@ value = 213
 name = "METHOD_ADDON_UNINSTALL"
 ty = "u16"
 value = 214
+# The folder re-bind setting and which mount payload the helper sees, #1184 (payload/src/folder_rebind.c)
+[[const]]
+name = "METHOD_FOLDER_REBIND"
+ty = "u16"
+value = 215
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"

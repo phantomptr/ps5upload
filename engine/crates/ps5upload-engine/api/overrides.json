@@ -982,6 +982,9 @@
   "POST /api/ps5/files/prefs/set": {
    "summary": "Pin, unpin or note a visit to a folder"
   },
+  "POST /api/ps5/folder-rebind": {
+   "summary": "Read or set whether the helper mounts registered folder games again after a restart"
+  },
   "POST /api/ps5/folder-sizes/cancel": {
    "summary": "Stop measuring folders"
   },

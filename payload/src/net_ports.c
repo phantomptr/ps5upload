@@ -53,6 +53,11 @@ static int held(int type, uint32_t addr, int port) {
     return e == EADDRINUSE ? 1 : -1;
 }
 
+int net_ports_tcp_held(int port) {
+    if (port < 1 || port > 65535) return -1;
+    return held(SOCK_STREAM, htonl(INADDR_ANY), port);
+}
+
 static const char *scope_of(int type, int port, uint32_t lan) {
     int lo = held(type, htonl(INADDR_LOOPBACK), port), on_lan;
     if (lan == 0) return "busy";

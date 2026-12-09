@@ -126,6 +126,38 @@ pub fn minion_tile(addr: &str, change: MinionChange) -> Result<serde_json::Value
     }
 }
 
+/// Settings › This PS5 › "Mount registered folder games again after a restart" (#1184): the
+/// helper's own setting, kept on the console. `enabled: None` only reads it. The answer is the
+/// helper's `{"ok":true,"enabled":B,"mounter":"<kind>"|""}` plus `"supported":true`
+/// (`mounter`: the mount payload the helper sees now, "" for none), or `{"supported":false}` from
+/// a helper that predates the setting.
+pub fn folder_rebind(addr: &str, enabled: Option<bool>) -> Result<serde_json::Value> {
+    let body = match enabled {
+        Some(on) => serde_json::json!({ "enabled": on }),
+        None => serde_json::json!({}),
+    };
+    match mgmt::call(addr, m::FOLDER_REBIND, &serde_json::to_vec(&body)?) {
+        Err(e) if is_unsupported(&e) => Ok(serde_json::json!({"supported":false})),
+        Err(e) => Err(e),
+        Ok(b) => {
+            let mut v: serde_json::Value = serde_json::from_slice(&b)?;
+            let ok = v.get("ok").and_then(|x| x.as_bool()) == Some(true);
+            let now = v.get("enabled").and_then(|x| x.as_bool());
+            anyhow::ensure!(
+                ok && now.is_some(),
+                "Folder game setting: {}",
+                v.get("err").unwrap_or(&v)
+            );
+            anyhow::ensure!(
+                enabled.is_none() || now == enabled,
+                "The helper did not save the folder game setting"
+            );
+            v["supported"] = true.into();
+            Ok(v)
+        }
+    }
+}
+
 /// Reads the prefs, keeping only absolute paths (the console page's own rule).
 fn parse_prefs(body: &[u8]) -> Result<FilesPrefs> {
     let mut p: FilesPrefs = serde_json::from_slice(body)?;
@@ -327,6 +359,33 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn folder_rebind_reads_sets_and_detects_older_helpers() {
+        let f = fake(|_| Ok(br#"{"ok":true,"enabled":false,"mounter":"kraken"}"#.to_vec()));
+        let _g = mgmt::scoped_transport(f.clone());
+        let v = folder_rebind("h", Some(false)).unwrap();
+        assert_eq!(v["supported"], true);
+        assert_eq!(v["enabled"], false);
+        assert_eq!(v["mounter"], "kraken");
+        assert_eq!(
+            f.seen.lock().unwrap()[0],
+            (215, r#"{"enabled":false}"#.into())
+        );
+        // A read sends an empty object.
+        assert_eq!(folder_rebind("h", None).unwrap()["enabled"], false);
+        assert_eq!(f.seen.lock().unwrap()[1], (215, "{}".into()));
+        // An answer that says it is on after turning it off did not save it.
+        assert!(folder_rebind("h", Some(true)).is_err());
+        drop(_g);
+        let _g = mgmt::scoped_transport(fake(|_| Err(ERR_UNKNOWN_METHOD)));
+        assert_eq!(folder_rebind("h", Some(false)).unwrap()["supported"], false);
+        drop(_g);
+        let _g = mgmt::scoped_transport(fake(|_| {
+            Ok(br#"{"ok":false,"err":"save_failed","errno":30}"#.to_vec())
+        }));
+        assert!(folder_rebind("h", Some(false)).is_err());
     }
 
     #[test]
