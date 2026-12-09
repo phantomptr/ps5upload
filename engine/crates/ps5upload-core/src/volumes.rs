@@ -119,12 +119,20 @@ pub struct Volume {
     /// for the app; a payload never sends it.
     #[serde(default)]
     pub likely_fits_bytes: u64,
-    /// The drive's own id, read by the payload from the file system (exFAT/FAT volume serial or
-    /// the UFS superblock id, with the size): the same drive keeps it wherever it is mounted, so
-    /// `/mnt/usb0` and `/mnt/usb1` swapping does not swap their names (#1161). "internal" for
-    /// internal storage. Empty when the drive can't be told apart, and from older payloads.
+    /// The drive's own id, found by the payload: the disk serial ("disk-…"), else the file
+    /// system's serial with its size ("exfat-…", "fat32-…", "ufs-…"), else the marker file the
+    /// engine writes when the user names a drive neither identifies ("mark-…"). The same drive
+    /// keeps it wherever it is mounted, so `/mnt/usb0` and `/mnt/usb1` swapping does not swap
+    /// their names (#1161). "internal" for internal storage. Empty when the drive can't be told
+    /// apart, and from older payloads.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub drive_id: String,
+    /// For a drive slot (`/mnt/usbN`, `/mnt/extN`), what each step of the id lookup gave
+    /// ("ident /dev/da1p1: open errno 1; boot /dev/da1p1: ok"), for diagnosing a drive without
+    /// an id. Its presence also says the payload reads marker files. Empty elsewhere and from
+    /// older payloads.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub drive_id_why: String,
     /// The name the user gave this drive. Filled in by the engine for the app (only when
     /// `drive_id` names one drive among those mounted); a payload never sends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -351,6 +359,7 @@ mod tests {
                     allocatable_bytes: 0,
                     likely_fits_bytes: 0,
                     drive_id: String::new(),
+                    drive_id_why: String::new(),
                     drive_name: None,
                 },
                 Volume {
@@ -366,6 +375,7 @@ mod tests {
                     allocatable_bytes: 0,
                     likely_fits_bytes: 0,
                     drive_id: String::new(),
+                    drive_id_why: String::new(),
                     drive_name: None,
                 },
                 Volume {
@@ -381,6 +391,7 @@ mod tests {
                     allocatable_bytes: 0,
                     likely_fits_bytes: 0,
                     drive_id: String::new(),
+                    drive_id_why: String::new(),
                     drive_name: None,
                 },
             ],
