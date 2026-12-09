@@ -800,6 +800,9 @@ function useTabFetch<T>(
   setData: (data: T) => void;
   /** Ask again (the answer changed: an install finished). The data on hand stays shown. */
   reload: () => void;
+  /** When the data on hand was asked for (ms), or set by `setData`: what changed on the
+   *  console after it is not in it. 0 while there is none. */
+  askedAt: number;
 } {
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
   const [asks, setAsks] = useState(0);
@@ -807,6 +810,7 @@ function useTabFetch<T>(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dataFor, setDataFor] = useState<string | null>(null);
+  const [askedAt, setAskedAt] = useState(0);
   const asked = JSON.stringify([host, ...deps]);
 
   useEffect(() => {
@@ -817,6 +821,7 @@ function useTabFetch<T>(
       return;
     }
     let cancelled = false;
+    const startedAt = Date.now();
     setLoading(true);
     setError(null);
     fetcher(transferAddr(host.trim()))
@@ -824,6 +829,7 @@ function useTabFetch<T>(
         if (cancelled) return;
         setData(res);
         setDataFor(asked);
+        setAskedAt(startedAt);
       })
       .catch((e) => {
         if (!cancelled) setError(humanizeCaught(e));
@@ -840,13 +846,18 @@ function useTabFetch<T>(
   }, [host, payloadStatus, asks, ...deps]);
 
   const reload = useCallback(() => setAsks((n) => n + 1), []);
+  const setDataNow = useCallback((d: T) => {
+    setData(d);
+    setAskedAt(Date.now());
+  }, []);
   return {
     data,
     loading,
     refreshing: loading && data !== null && dataFor === asked,
     error,
-    setData,
+    setData: setDataNow,
     reload,
+    askedAt,
   };
 }
 
@@ -1226,6 +1237,7 @@ function PackagesTab({
             kind="addons"
             installed={installed}
             inventoryReady={inventory.data !== null || !!inventory.error}
+            readSince={inventory.askedAt}
             onUninstalled={(a) =>
               inventory.setData(
                 (inventory.data ?? []).filter(

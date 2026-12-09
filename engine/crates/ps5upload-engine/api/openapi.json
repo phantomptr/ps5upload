@@ -49328,7 +49328,7 @@
     },
     "/api/ps5/pkg/scan-external": {
       "get": {
-        "description": "GET /api/ps5/pkg/scan-external?addr=IP:PORT — list `.pkg` files found on\nconnected external/USB drives, parsed for platform + content id. These\ninstall in place (no upload) via the normal install-from-path cascade.",
+        "description": "GET /api/ps5/pkg/scan-external?addr=IP:PORT[&for_title=PPSA01234] — list `.pkg` files found\non connected external/USB drives, parsed for platform + content id. These install in place\n(no upload) via the normal install-from-path cascade. With `for_title`, only that game's\npackages, and the scan skips hidden folders and game folders (a game page's Add-ons tab).",
         "parameters": [
           {
             "in": "query",
@@ -49344,6 +49344,18 @@
               "console",
               "host"
             ]
+          },
+          {
+            "description": "A title id (`PPSA01234`): list only that game's packages, and do not go into hidden or\ngame folders. Absent: every package, every folder.",
+            "in": "query",
+            "name": "for_title",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {

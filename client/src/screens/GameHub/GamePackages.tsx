@@ -37,13 +37,29 @@ import {
 import { installOffers } from "./collectionInstall";
 import { installStagedPkg, stagedPkgAction } from "./installStaged";
 import type { InstalledAddon } from "./installedAddons";
+import { verifiedInstallKeys, versionWithVerified, withVerifiedAddons } from "./verifiedInstalls";
 
 type Tr = ReturnType<typeof useTr>;
 
+/** The last drive scan for each game on each console this session (`host\u0000titleId`). A
+ *  scan walks the USB / extended drives folder by folder on the console, so opening the tab
+ *  again uses it; `scan()` scans again. */
+const driveScans = new Map<string, ExternalPkg[]>();
+const scanKey = (host: string, titleId: string) =>
+  `${hostOf(host)}\u0000${titleId.toUpperCase()}`;
+
+function ofTitle(all: ExternalPkg[], titleId: string): ExternalPkg[] {
+  const id = titleId.toUpperCase();
+  // The scan's title id comes from the file name; a file named otherwise is read below only
+  // when it has none, so a package of this game under any name still counts.
+  return all.filter((p) => !p.titleId || p.titleId.toUpperCase() === id);
+}
+
 /**
  * The `.pkg` files on the console's USB / extended drives that belong to `titleId`, with their
- * headers read. Scans when the page opens only while "scan drives automatically" is on (the same
- * setting Upload & Install follows); otherwise it waits for `scan()`.
+ * headers read. The first time the tab opens for a game this session it scans, only while "scan
+ * drives automatically" is on (the same setting Upload & Install follows); after that it uses
+ * that scan until `scan()`.
  */
 function useDrivePackages(host: string | null, titleId: string) {
   const autoScan = useInstallSettingsStore((s) => s.autoScanExternal);
@@ -58,11 +74,11 @@ function useDrivePackages(host: string | null, titleId: string) {
     if (!host?.trim()) return;
     setScanning(true);
     try {
-      const all = await pkgScanExternal(transferAddr(host));
-      const id = titleId.toUpperCase();
-      // The scan's title id comes from the file name; a file named otherwise is read below only
-      // when it has none, so a package of this game under any name still counts.
-      setPkgs(all.filter((p) => !p.titleId || p.titleId.toUpperCase() === id));
+      // This game's packages only: the engine skips hidden folders and game folders, which
+      // hold none (the whole scan, Upload & Install's, still goes everywhere).
+      const all = await pkgScanExternal(transferAddr(host), titleId);
+      driveScans.set(scanKey(host, titleId), all);
+      setPkgs(ofTitle(all, titleId));
       setError(null);
     } catch (e) {
       setPkgs([]);
@@ -78,7 +94,12 @@ function useDrivePackages(host: string | null, titleId: string) {
     setMeta({});
     setScanned(false);
     read.current = new Set();
-    if (autoScan && host?.trim()) void scan();
+    if (!host?.trim()) return;
+    const before = driveScans.get(scanKey(host, titleId));
+    if (before) {
+      setPkgs(ofTitle(before, titleId));
+      setScanned(true);
+    } else if (autoScan) void scan();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host, titleId, autoScan]);
 
@@ -162,6 +183,7 @@ export function GamePackages({
   inventoryReady,
   onUninstalled,
   onInstallsDone,
+  readSince,
 }: {
   titleId: string;
   title: string;
@@ -177,6 +199,9 @@ export function GamePackages({
   /** An install of one of this tab's packages left the console queue (installed or failed):
    *  read the console again, or the row keeps saying what it said before the install. */
   onInstallsDone?: () => void;
+  /** When `installed` (or, for Updates, the page's view) was read (ms): an install the engine
+   *  confirmed after it counts as installed until a read shows it. */
+  readSince?: number;
 }) {
   const tr = useTr();
   const drives = useDrivePackages(host, titleId);
@@ -210,7 +235,9 @@ export function GamePackages({
       }),
     [titleId, drives.pkgs, drives.meta, library, view?.copies],
   );
-  const addons = useMemo(() => addonRows(installed, found), [installed, found]);
+  // The tab was opened at: the page's view is no older than this.
+  const [openedAt] = useState(() => Date.now());
+  const since = readSince || openedAt;
   // Each package file's install in the console queue, however it was started (this tab, the
   // Overview, Upload & Install). A string, so a progress tick does not re-render the tab.
   const mine = useMemo(
@@ -241,7 +268,28 @@ export function GamePackages({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued]);
   const queueState = (s: PackageSource) => queued.get(installKey(sourceRequest(s)));
-  const consoleVersion = consoleEntry?.installed ? (consoleEntry.version ?? null) : null;
+  // This tab's installs the engine confirmed on the console after the last read: the engine
+  // checked the console at the end of the install, so the row says Installed at once rather
+  // than Install again until the read under way comes back (17-25 s on a busy PS5).
+  const verifiedKey = useUploadQueueStore((s) =>
+    [...verifiedInstallKeys(s.items, host, since)]
+      .filter((k) => mine.has(k))
+      .sort()
+      .join("\n"),
+  );
+  const verified = useMemo(
+    () => new Set(verifiedKey ? verifiedKey.split("\n") : []),
+    [verifiedKey],
+  );
+  const addons = useMemo(
+    () => addonRows(withVerifiedAddons(installed, found, verified), found),
+    [installed, found, verified],
+  );
+  const consoleVersion = versionWithVerified(
+    consoleEntry?.installed ? (consoleEntry.version ?? null) : null,
+    found,
+    verified,
+  );
   // Cheap enough to work out on each render (a handful of rows).
   const updates = updateRows(found, consoleVersion);
 

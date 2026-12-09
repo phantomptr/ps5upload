@@ -4564,6 +4564,9 @@ export interface ExternalPkg {
  *  so they need no upload from the desktop. */
 export async function pkgScanExternal(
   transferAddr: string,
+  /** A game's title id: only its packages, and the scan skips hidden and game folders (a game
+   *  page). Absent: every package in every folder (Upload & Install). */
+  forTitle?: string,
 ): Promise<ExternalPkg[]> {
   const addr = toMgmtAddr(transferAddr);
   const res = await invoke<{
@@ -4576,7 +4579,7 @@ export async function pkgScanExternal(
       title_id?: string;
       platform?: string;
     }>;
-  }>("pkg_scan_external", { addr });
+  }>("pkg_scan_external", forTitle ? { addr, forTitle } : { addr });
   return (res?.packages ?? [])
     .filter((p): p is { path: string } & typeof p => !!p.path)
     .map((p) => ({

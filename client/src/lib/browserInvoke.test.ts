@@ -889,3 +889,25 @@ describe("engine errors", () => {
     await expect(browserInvoke("inspect_folder", { path: "/x" })).rejects.toThrow("engine HTTP 500");
   });
 });
+
+describe("the drive scan in the web UI", () => {
+  const fetchMock = vi.fn();
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const url = (i: number) =>
+    (fetchMock.mock.calls[i] as [string])[0].replace("http://engine.test:19113", "");
+
+  it("asks for one game's packages only when a game page asks", async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ packages: [] })));
+    await browserInvoke("pkg_scan_external", { addr: "10.0.0.2:9114" });
+    await browserInvoke("pkg_scan_external", { addr: "10.0.0.2:9114", forTitle: "PPSA01234" });
+    // Upload & Install: the whole scan, the same request as before.
+    expect(url(0)).toBe("/api/ps5/pkg/scan-external?addr=10.0.0.2%3A9114");
+    expect(url(1)).toBe(
+      "/api/ps5/pkg/scan-external?addr=10.0.0.2%3A9114&for_title=PPSA01234",
+    );
+  });
+});

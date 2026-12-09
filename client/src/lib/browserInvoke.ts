@@ -1146,7 +1146,12 @@ export async function browserInvoke<T>(
     // ── Packages ────────────────────────────────────────────────────────────
 
     case "pkg_scan_external":
-      return getJson<T>(addrUrl("/api/ps5/pkg/scan-external", args["addr"]));
+      return getJson<T>(
+        qs("/api/ps5/pkg/scan-external", {
+          addr: args["addr"] as string | undefined,
+          for_title: args["forTitle"] as string | undefined,
+        }),
+      );
 
     case "pkg_metadata_console": {
       const { addr, path, size } = args as {
