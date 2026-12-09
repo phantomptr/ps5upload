@@ -7379,6 +7379,8 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "cw_cheats_applied_late_unseen": "在游戏启动之后才应用——如果没有效果，请保持开启并重新启动游戏。",
 "cheats_import_hint_xml": "也可以使用 PS-Game-Patch .xml 格式的游戏补丁。用游戏 ID 命名，例如 PPSA01339.xml。",
 "cw_cheats_other_version": "适用于其他游戏版本",
+"cheats_version_locked": "适用于版本 {made}；这台 PS5 上是 {have}。此作弊文件中的内容都不会生效。",
+"cw_cheats_version_locked": "适用于版本 {made}；这台 PS5 上是 {have}",
 "cw_cheats_err_version": "此补丁不适用于你的游戏版本。请选择适用于你的版本的补丁。",
 "cw_saves_place": "备份位置：",
 "cw_saves_where_usb": "保存在 USB 驱动器的 {path}",

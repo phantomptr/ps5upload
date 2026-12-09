@@ -109,6 +109,7 @@
   "cw_cheats_switching": "切り替え中…",
   "cw_cheats_title": "チート",
   "cw_cheats_truncated": "すべてのチートはここに表示しきれません。PC の PS5Upload アプリですべて確認できます。",
+  "cw_cheats_version_locked": "バージョン {made} 用です。この PS5 は {have} です",
   "cw_check_cancelled": "チェックを中止しました。",
   "cw_check_console_note": "PS5 上でチェックしました。PC アプリでは、パッケージのデータをそのダイジェストと照合してチェックすることもできます。",
   "cw_check_failed": "チェックできませんでした: {why}",

@@ -139,7 +139,8 @@ static int applied(cheats_session_t *s, cheats_entry_t *e, int reapply, uint64_t
     }
     if (!e->ever_applied) {
         e->ever_applied = 1;
-        if (!e->quiet) {
+        /* A "_silent" cheat (#1175) applies without a notice; a failure is still told. */
+        if (!e->quiet && !e->item.silent) {
             if (s->announce == 0) s->announce_since = now;
             s->announce++;
             first = 1;

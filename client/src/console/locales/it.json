@@ -109,6 +109,7 @@
   "cw_cheats_switching": "Cambio in corso…",
   "cw_cheats_title": "Cheat",
   "cw_cheats_truncated": "Non tutti i cheat entrano qui. L'app PS5Upload sul tuo PC li mostra tutti.",
+  "cw_cheats_version_locked": "Creato per la versione {made}; questa PS5 ha la {have}",
   "cw_check_cancelled": "Controllo interrotto.",
   "cw_check_console_note": "Controllato sulla PS5. L'app per PC può anche confrontare i dati di un pacchetto con i suoi digest.",
   "cw_check_failed": "Impossibile controllare: {why}",

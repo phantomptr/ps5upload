@@ -7421,6 +7421,8 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "cw_cheats_applied_late_unseen": "Đã áp dụng khi trò chơi đã chạy — nếu không có tác dụng, hãy để bật và khởi động lại trò chơi.",
 "cheats_import_hint_xml": "Bản vá game định dạng .xml của PS-Game-Patch cũng dùng được. Đặt tên theo mã game, ví dụ PPSA01339.xml.",
 "cw_cheats_other_version": "Dành cho phiên bản game khác",
+"cheats_version_locked": "Dành cho phiên bản {made}; PS5 này có {have}. Không có gì trong tệp cheat này được áp dụng.",
+"cw_cheats_version_locked": "Dành cho phiên bản {made}; PS5 này có {have}",
 "cw_cheats_err_version": "Bản vá này không dành cho phiên bản game của bạn. Hãy chọn bản dành cho phiên bản của bạn.",
 "cw_saves_place": "Bản sao lưu trên:",
 "cw_saves_where_usb": "Lưu trên ổ USB tại {path}",

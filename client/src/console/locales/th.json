@@ -109,6 +109,7 @@
   "cw_cheats_switching": "กำลังสลับ…",
   "cw_cheats_title": "โกง",
   "cw_cheats_truncated": "แสดงสูตรโกงได้ไม่ครบที่นี่ แอป PS5Upload บนพีซีของคุณแสดงได้ทั้งหมด",
+  "cw_cheats_version_locked": "สร้างสำหรับเวอร์ชัน {made}; PS5 เครื่องนี้มี {have}",
   "cw_check_cancelled": "หยุดการตรวจแล้ว",
   "cw_check_console_note": "ตรวจบน PS5 แล้ว แอป PC ยังตรวจข้อมูลของแพ็กเกจเทียบกับไดเจสต์ของแพ็กเกจเองได้ด้วย",
   "cw_check_failed": "ตรวจไม่ได้: {why}",

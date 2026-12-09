@@ -7436,6 +7436,8 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "cw_cheats_applied_late_unseen": "게임이 이미 시작된 뒤에 적용됨 — 효과가 없으면 켜 둔 채로 게임을 다시 시작하세요.",
 "cheats_import_hint_xml": "PS-Game-Patch .xml 형식의 게임 패치도 쓸 수 있습니다. 타이틀 ID로 이름을 지정하세요(예: PPSA01339.xml).",
 "cw_cheats_other_version": "다른 게임 버전용",
+"cheats_version_locked": "버전 {made}용입니다. 이 PS5는 {have}입니다. 이 치트 파일의 어떤 것도 적용되지 않습니다.",
+"cw_cheats_version_locked": "버전 {made}용입니다. 이 PS5는 {have}입니다",
 "cw_cheats_err_version": "이 패치는 가지고 있는 게임 버전용이 아닙니다. 사용 중인 버전용 패치를 고르세요.",
 "cw_saves_place": "백업 위치:",
 "cw_saves_where_usb": "USB 드라이브의 {path}에 보관",

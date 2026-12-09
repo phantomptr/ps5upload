@@ -109,6 +109,7 @@
   "cw_cheats_switching": "Changement…",
   "cw_cheats_title": "Codes",
   "cw_cheats_truncated": "Tous les cheats ne tiennent pas ici. L'app PS5Upload sur votre PC les affiche tous.",
+  "cw_cheats_version_locked": "Conçu pour la version {made} ; cette PS5 a la {have}",
   "cw_check_cancelled": "Vérification arrêtée.",
   "cw_check_console_note": "Vérifié sur la PS5. L'app PC peut aussi vérifier les données d'un paquet avec ses propres empreintes.",
   "cw_check_failed": "Vérification impossible : {why}",

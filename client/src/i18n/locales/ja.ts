@@ -7438,6 +7438,8 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "cw_cheats_applied_late_unseen": "ゲームの開始後に適用 — 効果がない場合は、オンのままゲームを再起動してください。",
 "cheats_import_hint_xml": "PS-Game-Patch の .xml 形式のゲームパッチも使えます。ファイル名はタイトルID にしてください（例：PPSA01339.xml）。",
 "cw_cheats_other_version": "別のゲームバージョン用",
+"cheats_version_locked": "バージョン {made} 用です。この PS5 は {have} です。このチートファイルは何も適用されません。",
+"cw_cheats_version_locked": "バージョン {made} 用です。この PS5 は {have} です",
 "cw_cheats_err_version": "このパッチはお持ちのゲームバージョン用ではありません。お使いのバージョン用のものを選んでください。",
 "cw_saves_place": "バックアップ先：",
 "cw_saves_where_usb": "USB ドライブの {path} に保存",

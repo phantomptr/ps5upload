@@ -7419,6 +7419,8 @@ library_compressed_hint: "تحتاج الصور المضغوطة إلى ShadowMo
 "cw_cheats_applied_late_unseen": "طُبِّق بعد أن كانت اللعبة قد بدأت — إن لم يكن له أثر، اتركه مفعّلًا وأعد تشغيل اللعبة.",
 "cheats_import_hint_xml": "يمكن أيضًا استخدام تصحيح لعبة بتنسيق ‎.xml‎ الخاص بـ PS-Game-Patch. سمِّه باسم معرّف العنوان، مثل PPSA01339.xml.",
 "cw_cheats_other_version": "مصمَّم لإصدار آخر من اللعبة",
+"cheats_version_locked": "مصنوع للإصدار {made}؛ وعلى جهاز PS5 هذا الإصدار {have}. لا يُطبَّق أي شيء من ملف الغش هذا.",
+"cw_cheats_version_locked": "مصنوع للإصدار {made}؛ وعلى جهاز PS5 هذا الإصدار {have}",
 "cw_cheats_err_version": "هذا التصحيح ليس لإصدار اللعبة الذي لديك. اختر تصحيحًا مصممًا لإصدارك.",
 "cw_saves_place": "النسخ الاحتياطية على:",
 "cw_saves_where_usb": "محفوظة على وحدة USB في {path}",

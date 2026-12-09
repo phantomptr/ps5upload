@@ -65,6 +65,9 @@ function CheatRow({
   else tag = t(mod.on ? (applied ? "cw_cheats_on" : "cw_cheats_saved") : "cw_cheats_off");
   // What actually happened in the game (#627), only while switched-on cheats are being applied.
   const status = applied ? appliedText(mod) : null;
+  // Its file is locked to another game version (#1175): it cannot go on (off still saves).
+  const lock = mod.versionLock;
+  const locked = !!lock && !mod.on;
   return (
     <li className="cw-cheat-item">
       <button
@@ -72,15 +75,22 @@ function CheatRow({
         role={mod.button ? undefined : "switch"}
         aria-checked={mod.button ? undefined : mod.on}
         aria-busy={busy || undefined}
-        aria-disabled={disabled || undefined}
+        aria-disabled={disabled || locked || undefined}
         className={`cw-focusable cw-button cw-cheat${mod.on && !mod.button ? " is-on" : ""}`}
         data-cheat-index={mod.index}
-        onClick={() => onToggle(mod)}
+        onClick={() => {
+          if (!locked) onToggle(mod);
+        }}
       >
         <span className="cw-cheat-text">
           <span className="cw-cheat-name">{mod.name}</span>
           {mod.desc ? <span className="cw-dim cw-cheat-desc">{mod.desc}</span> : null}
           {mod.otherVersion ? <span className="cw-dim cw-cheat-desc">{t("cw_cheats_other_version")}</span> : null}
+          {lock ? (
+            <span className="cw-dim cw-cheat-desc" data-version-locked="">
+              {t("cw_cheats_version_locked", { made: lock.madeFor || "?", have: lock.game || "?" })}
+            </span>
+          ) : null}
           {status ? (
             <span
               className={`cw-cheat-desc cw-cheat-applied is-${mod.appliedLate ? "late" : mod.applied}`}

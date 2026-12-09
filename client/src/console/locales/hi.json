@@ -109,6 +109,7 @@
   "cw_cheats_switching": "बदला जा रहा है…",
   "cw_cheats_title": "चीट",
   "cw_cheats_truncated": "सभी चीट यहाँ नहीं समाते। आपके PC पर PS5Upload ऐप सभी दिखाता है।",
+  "cw_cheats_version_locked": "संस्करण {made} के लिए बना है; इस PS5 पर {have} है",
   "cw_check_cancelled": "जाँच रोक दी गई।",
   "cw_check_console_note": "PS5 पर जाँची गई। PC ऐप किसी पैकेज के डेटा को उसके अपने डाइजेस्ट से भी जाँच सकता है।",
   "cw_check_failed": "जाँची नहीं जा सकी: {why}",

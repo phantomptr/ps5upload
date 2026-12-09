@@ -109,6 +109,7 @@
   "cw_cheats_switching": "Cambiando…",
   "cw_cheats_title": "Trucos",
   "cw_cheats_truncated": "No caben todos los trucos aquí. La app PS5Upload en tu PC los muestra todos.",
+  "cw_cheats_version_locked": "Hecho para la versión {made}; esta PS5 tiene la {have}",
   "cw_check_cancelled": "Comprobación detenida.",
   "cw_check_console_note": "Comprobada en la PS5. La app de PC también puede comprobar los datos de un paquete con sus propios resúmenes.",
   "cw_check_failed": "No se pudo comprobar: {why}",

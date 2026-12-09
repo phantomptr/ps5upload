@@ -7433,6 +7433,8 @@ library_compressed_hint: "संपीड़ित इमेज चलाने 
 "cw_cheats_applied_late_unseen": "गेम पहले से चलने के बाद लागू हुआ — अगर असर न हो, तो इसे चालू रखकर गेम फिर से शुरू करें।",
 "cheats_import_hint_xml": "PS-Game-Patch .xml फ़ॉर्मैट का गेम पैच भी चलता है। उसका नाम टाइटल आईडी रखें, जैसे PPSA01339.xml।",
 "cw_cheats_other_version": "दूसरे गेम संस्करण के लिए बना",
+"cheats_version_locked": "संस्करण {made} के लिए बना है; इस PS5 पर {have} है। इस चीट फ़ाइल से कुछ भी लागू नहीं होता।",
+"cw_cheats_version_locked": "संस्करण {made} के लिए बना है; इस PS5 पर {have} है",
 "cw_cheats_err_version": "यह पैच आपके गेम संस्करण के लिए नहीं है। अपने संस्करण के लिए बना पैच चुनें।",
 "cw_saves_place": "बैकअप यहाँ:",
 "cw_saves_where_usb": "USB ड्राइव पर {path} में रखा गया",

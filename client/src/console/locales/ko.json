@@ -109,6 +109,7 @@
   "cw_cheats_switching": "전환 중…",
   "cw_cheats_title": "치트",
   "cw_cheats_truncated": "모든 치트를 여기에 표시할 수 없습니다. PC의 PS5Upload 앱에서 모두 볼 수 있습니다.",
+  "cw_cheats_version_locked": "버전 {made}용입니다. 이 PS5는 {have}입니다",
   "cw_check_cancelled": "검사를 중지했습니다.",
   "cw_check_console_note": "PS5에서 검사했습니다. PC 앱에서는 패키지 데이터를 패키지 자체의 다이제스트와 대조해 검사할 수도 있습니다.",
   "cw_check_failed": "검사할 수 없음: {why}",

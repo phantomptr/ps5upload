@@ -7435,6 +7435,8 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "cw_cheats_applied_late_unseen": "Appliqué alors que le jeu était déjà lancé — s'il n'a aucun effet, laissez-le activé et relancez le jeu.",
 "cheats_import_hint_xml": "Un patch de jeu au format .xml de PS-Game-Patch fonctionne aussi. Nommez-le d’après son ID de titre, par exemple PPSA01339.xml.",
 "cw_cheats_other_version": "Prévu pour une autre version du jeu",
+"cheats_version_locked": "Conçu pour la version {made} ; cette PS5 a la {have}. Rien de ce fichier de triche n'est appliqué.",
+"cw_cheats_version_locked": "Conçu pour la version {made} ; cette PS5 a la {have}",
 "cw_cheats_err_version": "Ce patch n’est pas pour votre version du jeu. Choisissez-en un prévu pour votre version.",
 "cw_saves_place": "Sauvegardes sur :",
 "cw_saves_where_usb": "Conservées sur la clé USB dans {path}",

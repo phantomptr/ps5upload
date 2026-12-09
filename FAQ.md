@@ -3432,6 +3432,30 @@ happening (more than 5 times in 2 minutes) it stops and says so. The TV shows on
 a game's cheats are applied, and one for each cheat that couldn't be applied or that the game
 changed.
 
+**Q: Can a JSON cheat file keep to one game version, or switch a cheat without a notice?**
+Yes, from 13.1.21, with two optional keys (#1175). A file without them works as before.
+
+```json
+{
+  "name": "Game", "id": "PPSA01234", "version": "01.004.000",
+  "_version_lock": true,
+  "mods": [
+    { "name": "Infinite ammo", "type": "checkbox", "_silent": true,
+      "memory": [{ "offset": "0x1A2B3C", "on": "90 90", "off": "89 07" }] }
+  ]
+}
+```
+
+- **`"_version_lock": true`** (on the file): its cheats apply only when the installed game's version
+  is exactly the file's `"version"`: a PS5 game's content version (`01.004.000`) or a PS4 game's
+  version (`01.32`). On any other version nothing in the file is written, its switches can't be
+  turned on, and Cheats, Play's Game panel and Minion › Cheats say "Made for version X; this PS5
+  has Y". A cheat that was already on can still be switched off. A locked file with no `"version"`,
+  or a game whose version can't be read, never applies.
+- **`"_silent": true`** (on a cheat): switching it on or off, and applying it when the game starts,
+  shows no notification on the TV, and it isn't counted in "N cheats applied". A notice that it
+  couldn't be applied, or that the game changed it, is still shown.
+
 **Q: What is Play? Where did Remote Play go?**
 From 10.0.0, Remote Play is called **Play** and sits right under Home in the sidebar (and in the phone tab bar). It is the same thing: your PS5's screen streamed into the app, played with a controller, the keyboard or touch, and it wakes the console from rest mode on its own. Home shows a **Play** card (Play, or Continue the last game); a game's page has **Play** (start the game and stream it here) next to **Launch on PS5** (start it on the TV only); search has "Play {game}". Everything else in the app works without it, and the Home card can be hidden (Play › Set up brings it back). "Remote Play" is still the name of the console's own feature underneath, so the PS5's setting keeps that name.
 

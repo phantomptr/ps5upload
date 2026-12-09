@@ -2012,8 +2012,22 @@
               "null"
             ]
           },
+          "game_version": {
+            "description": "With `version_locked`: the installed game's version (\"\" when it cannot be read).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "index": {
             "type": "integer"
+          },
+          "made_for": {
+            "description": "With `version_locked`: the game version the file is made for (\"\" when it names none).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -2027,6 +2041,10 @@
           },
           "type": {
             "type": "string"
+          },
+          "version_locked": {
+            "description": "Its cheat file says `\"_version_lock\": true` and names another game version than the\ninstalled one (#1175): nothing of it is applied, and switching it on is refused.",
+            "type": "boolean"
           }
         },
         "required": [

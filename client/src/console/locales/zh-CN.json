@@ -109,6 +109,7 @@
   "cw_cheats_switching": "正在切换…",
   "cw_cheats_title": "金手指",
   "cw_cheats_truncated": "此处无法显示全部金手指。电脑上的 PS5Upload 应用可显示全部。",
+  "cw_cheats_version_locked": "适用于版本 {made}；这台 PS5 上是 {have}",
   "cw_check_cancelled": "检查已停止。",
   "cw_check_console_note": "已在 PS5 上检查。PC 应用还可以用软件包自身的摘要校验其数据。",
   "cw_check_failed": "无法检查：{why}",

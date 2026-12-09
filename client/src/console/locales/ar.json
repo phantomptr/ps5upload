@@ -109,6 +109,7 @@
   "cw_cheats_switching": "جارٍ التبديل…",
   "cw_cheats_title": "الشفرات",
   "cw_cheats_truncated": "لا تتسع هذه الصفحة لكل الشفرات. يعرضها تطبيق PS5Upload على حاسوبك كلها.",
+  "cw_cheats_version_locked": "مصنوع للإصدار {made}؛ وعلى جهاز PS5 هذا الإصدار {have}",
   "cw_check_cancelled": "توقف الفحص.",
   "cw_check_console_note": "تم الفحص على PS5. يمكن لتطبيق الكمبيوتر أيضًا فحص بيانات الحزمة مقابل البصمات الخاصة بها.",
   "cw_check_failed": "تعذّر الفحص: {why}",

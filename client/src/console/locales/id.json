@@ -109,6 +109,7 @@
   "cw_cheats_switching": "Mengalihkan…",
   "cw_cheats_title": "Cheat",
   "cw_cheats_truncated": "Tidak semua cheat muat di sini. Aplikasi PS5Upload di PC Anda menampilkan semuanya.",
+  "cw_cheats_version_locked": "Dibuat untuk versi {made}; PS5 ini punya {have}",
   "cw_check_cancelled": "Pemeriksaan dihentikan.",
   "cw_check_console_note": "Diperiksa di PS5. Aplikasi PC juga bisa memeriksa data paket terhadap digest miliknya sendiri.",
   "cw_check_failed": "Tidak bisa diperiksa: {why}",

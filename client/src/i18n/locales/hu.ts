@@ -7711,6 +7711,8 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "cw_cheats_applied_late_unseen": "Alkalmazva, amikor a játék már futott — ha nincs hatása, hagyd bekapcsolva, és indítsd újra a játékot.",
 "cheats_import_hint_xml": "PS-Game-Patch .xml formátumú játékjavítás is használható. Nevezd el a címazonosítója szerint, például PPSA01339.xml.",
 "cw_cheats_other_version": "Másik játékverzióhoz készült",
+"cheats_version_locked": "A(z) {made} verzióhoz készült; ezen a PS5-ön {have} van. Ebből a csalásfájlból semmi sem lesz alkalmazva.",
+"cw_cheats_version_locked": "A(z) {made} verzióhoz készült; ezen a PS5-ön {have} van",
 "cw_cheats_err_version": "Ez a javítás nem a te játékverziódhoz készült. Válassz egyet, ami a te verziódhoz való.",
 "cw_saves_place": "Mentések helye:",
 "cw_saves_where_usb": "Az USB-meghajtón: {path}",

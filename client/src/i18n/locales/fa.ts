@@ -7697,6 +7697,8 @@ library_compressed_hint: "برای اجرای ایمیج فشرده به ShadowM
 "cw_cheats_applied_late_unseen": "پس از شروع بازی اعمال شد — اگر اثری ندارد، روشن بگذارید و بازی را دوباره اجرا کنید.",
 "cheats_import_hint_xml": "پچ بازی با قالب ‎.xml‎ مخزن PS-Game-Patch هم کار می‌کند. نامش را شناسهٔ عنوان بگذارید، مثلاً PPSA01339.xml.",
 "cw_cheats_other_version": "برای نسخهٔ دیگری از بازی",
+"cheats_version_locked": "ساخته‌شده برای نسخهٔ {made}؛ این PS5 نسخهٔ {have} را دارد. هیچ‌چیز از این فایل تقلب اعمال نمی‌شود.",
+"cw_cheats_version_locked": "ساخته‌شده برای نسخهٔ {made}؛ این PS5 نسخهٔ {have} را دارد",
 "cw_cheats_err_version": "این پچ برای نسخهٔ بازی شما نیست. پچی را انتخاب کنید که برای نسخهٔ شما ساخته شده است.",
 "cw_saves_place": "پشتیبان‌ها روی:",
 "cw_saves_where_usb": "روی درایو USB در {path} نگه داشته می‌شود",

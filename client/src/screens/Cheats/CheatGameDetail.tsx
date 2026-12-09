@@ -30,6 +30,7 @@ import { useTr } from "../../state/lang";
 import { afterToggle, anyWaiting } from "./cheatApplied";
 import { CheatAppliedLine } from "./CheatAppliedLine";
 import { useWaitingPoll } from "./waitingPoll";
+import { lockedOff, versionLocks } from "./versionLock";
 import { beginTask } from "../../state/trackTask";
 import { useToast } from "../../state/toasts";
 
@@ -208,6 +209,7 @@ export function CheatGameDetail({
   }
 
   const onCount = mods.filter((m) => m.on).length;
+  const locks = versionLocks(mods);
   const facts: [string, string | null][] = [
     [tr("cheats_fact_version", undefined, "Version"), version],
     [tr("cheats_fact_size", undefined, "Size"), details?.sizeBytes ? formatBytes(details.sizeBytes) : null],
@@ -318,6 +320,21 @@ export function CheatGameDetail({
             </Callout>
           )}
 
+          {/* A cheat file locked to its game version, and this game is another (#1175). */}
+          {!modsLoading && locks.length > 0 && (
+            <Callout tone="warn" className="mb-3" title={tr("cheats_version_mismatch_title", undefined, "Made for a different version")}>
+              {locks.map((l) => (
+                <p key={`${l.made}/${l.have}`}>
+                  {tr(
+                    "cheats_version_locked",
+                    { made: l.made, have: l.have },
+                    `Made for version ${l.made}; this PS5 has ${l.have}. Nothing in this cheat file is applied.`,
+                  )}
+                </p>
+              ))}
+            </Callout>
+          )}
+
           {modsLoading ? (
             <div className="flex justify-center py-6">
               <Spinner size={20} />
@@ -338,14 +355,14 @@ export function CheatGameDetail({
                   <div className="min-w-0 flex-1">
                     <Toggle
                       checked={m.on}
-                      disabled={toggling.has(m.index) || !game.running}
+                      disabled={toggling.has(m.index) || !game.running || lockedOff(m)}
                       onChange={() => void toggle(m)}
                       label={m.name || tr("cheats_unnamed_mod", { index: m.index }, "Cheat #{index}")}
                       hint={m.desc || undefined}
                     />
                     {game.running && <CheatAppliedLine mod={m} className="mt-0.5" />}
                   </div>
-                  {m.other_version && (
+                  {(m.other_version || m.version_locked) && (
                     <span className="shrink-0 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
                       {tr("cheats_other_version", undefined, "Other game version")}
                     </span>

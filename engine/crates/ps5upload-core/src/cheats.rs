@@ -65,6 +65,16 @@ pub struct CheatMod {
     /// An XML game patch entry made for another game version than the installed one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub other_version: bool,
+    /// Its cheat file says `"_version_lock": true` and names another game version than the
+    /// installed one (#1175): nothing of it is applied, and switching it on is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub version_locked: bool,
+    /// With `version_locked`: the game version the file is made for ("" when it names none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_for: Option<String>,
+    /// With `version_locked`: the installed game's version ("" when it cannot be read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_version: Option<String>,
     /// What happened to this switched-on cheat in the running game (#627): "applied",
     /// "waiting" (the game is not ready yet), "failed" or "changed" (the game changed it, so it
     /// was left alone). Absent when the game is not running or the cheat is off, and from helpers
@@ -1843,6 +1853,24 @@ mod tests {
         assert_eq!(format_from_index("shn.txt"), "shn");
         assert_eq!(format_from_index("mc4.txt"), "mc4");
         assert_eq!(format_from_index("unknown"), "json");
+    }
+
+    #[test]
+    fn a_version_locked_cheat_keeps_both_versions_and_others_stay_as_before() {
+        let r: CheatsGetResponse = serde_json::from_slice(
+            br#"{"mods":[{"index":0,"name":"A","on":false,"version_locked":true,"made_for":"01.004.000","game_version":"01.005.000"},{"index":1,"name":"B","on":true}]}"#,
+        )
+        .unwrap();
+        assert!(r.mods[0].version_locked);
+        assert_eq!(r.mods[0].made_for.as_deref(), Some("01.004.000"));
+        assert_eq!(r.mods[0].game_version.as_deref(), Some("01.005.000"));
+        assert!(!r.mods[1].version_locked);
+        // A cheat without the lock is sent to the apps without the new fields.
+        let v = serde_json::to_value(&r.mods[1]).unwrap();
+        assert!(v.get("version_locked").is_none() && v.get("made_for").is_none());
+        let v = serde_json::to_value(&r.mods[0]).unwrap();
+        assert_eq!(v["version_locked"], true);
+        assert_eq!(v["game_version"], "01.005.000");
     }
 
     #[test]

@@ -7373,6 +7373,8 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "cw_cheats_applied_late_unseen": "在遊戲啟動之後才套用——若沒有效果，請保持開啟並重新啟動遊戲。",
 "cheats_import_hint_xml": "也可以使用 PS-Game-Patch .xml 格式的遊戲修補檔。以遊戲 ID 命名，例如 PPSA01339.xml。",
 "cw_cheats_other_version": "適用於其他遊戲版本",
+"cheats_version_locked": "適用於版本 {made}；這台 PS5 上是 {have}。此作弊檔案中的內容都不會套用。",
+"cw_cheats_version_locked": "適用於版本 {made}；這台 PS5 上是 {have}",
 "cw_cheats_err_version": "此修補檔不適用於你的遊戲版本。請選擇適用於你的版本的修補檔。",
 "cw_saves_place": "備份位置：",
 "cw_saves_where_usb": "保存在 USB 磁碟的 {path}",

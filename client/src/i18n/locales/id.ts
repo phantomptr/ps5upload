@@ -7428,6 +7428,8 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "cw_cheats_applied_late_unseen": "Diterapkan saat game sudah berjalan — jika tidak berpengaruh, biarkan aktif dan mulai ulang game.",
 "cheats_import_hint_xml": "Patch game format .xml PS-Game-Patch juga bisa. Beri nama sesuai ID judulnya, misalnya PPSA01339.xml.",
 "cw_cheats_other_version": "Dibuat untuk versi game lain",
+"cheats_version_locked": "Dibuat untuk versi {made}; PS5 ini punya {have}. Tidak ada isi file cheat ini yang diterapkan.",
+"cw_cheats_version_locked": "Dibuat untuk versi {made}; PS5 ini punya {have}",
 "cw_cheats_err_version": "Patch ini bukan untuk versi game Anda. Pilih yang dibuat untuk versi Anda.",
 "cw_saves_place": "Cadangan di:",
 "cw_saves_where_usb": "Disimpan di drive USB di {path}",

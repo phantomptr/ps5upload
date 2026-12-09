@@ -31,6 +31,9 @@ export interface CheatMod {
   on: boolean;
   /** An XML game patch made for another game version than the installed one. */
   otherVersion?: boolean;
+  /** Its cheat file is locked to another game version (#1175): the version it is made for and
+   *  the game's ("" when unknown). Nothing of it is applied; it cannot be switched on. */
+  versionLock?: { madeFor: string; game: string };
   /** What happened to this switched-on cheat in the running game (#627); absent when unknown. */
   applied?: CheatApplied;
   /** Why, for waiting / failed / changed (the helper's own words). */
@@ -170,6 +173,7 @@ export function readList(title: string, r: unknown): CheatList {
         button: m.button === true,
         on: m.on === true,
         ...(m.other_version === true ? { otherVersion: true } : {}),
+        ...(m.version_locked === true ? { versionLock: { madeFor: str(m.made_for), game: str(m.game_version) } } : {}),
         ...(typeof m.applied === "string" && APPLIED.includes(m.applied)
           ? { applied: m.applied as CheatApplied, ...(str(m.applied_reason) ? { appliedReason: str(m.applied_reason) } : {}) }
           : {}),

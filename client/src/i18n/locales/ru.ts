@@ -7373,6 +7373,8 @@ library_compressed_hint: "Для запуска сжатых образов ну
 "cw_cheats_applied_late_unseen": "Применено, когда игра уже была запущена — если не действует, оставьте включённым и перезапустите игру.",
 "cheats_import_hint_xml": "Подойдёт и патч игры в формате .xml из PS-Game-Patch. Назовите его по ID игры, например PPSA01339.xml.",
 "cw_cheats_other_version": "Для другой версии игры",
+"cheats_version_locked": "Сделано для версии {made}; на этой PS5 версия {have}. Ничего из этого файла читов не применяется.",
+"cw_cheats_version_locked": "Сделано для версии {made}; на этой PS5 версия {have}",
 "cw_cheats_err_version": "Этот патч не для вашей версии игры. Выберите патч для своей версии.",
 "cw_saves_place": "Копии на:",
 "cw_saves_where_usb": "Хранятся на USB-накопителе в {path}",

@@ -109,6 +109,7 @@
   "cw_cheats_switching": "Przełączanie…",
   "cw_cheats_title": "Kody",
   "cw_cheats_truncated": "Nie wszystkie kody się tu mieszczą. Aplikacja PS5Upload na komputerze pokazuje wszystkie.",
+  "cw_cheats_version_locked": "Przygotowano dla wersji {made}; ta PS5 ma {have}",
   "cw_check_cancelled": "Sprawdzanie zatrzymane.",
   "cw_check_console_note": "Sprawdzono na PS5. Aplikacja na PC może też sprawdzić dane pakietu z jego własnymi skrótami.",
   "cw_check_failed": "Nie udało się sprawdzić: {why}",

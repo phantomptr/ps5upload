@@ -1013,6 +1013,15 @@ static void cheats_mods(void) {
     CHECK(webui_cheats_mods_to_json(j, strlen(j), out, sizeof out, err, sizeof err) == 1);
     CHECK(json_valid(out));
     CHECK(strstr(out, "\"button\":false,\"other_version\":true,\"on\":false}") != NULL);
+    /* a cheat of a file locked to another game version keeps its mark and both versions (#1175) */
+    j = "{\"title_id\":\"PPSA01234\",\"mods\":[{\"index\":0,\"name\":\"A\",\"desc\":\"\",\"type\":\"checkbox\","
+        "\"on\":false,\"version_locked\":true,\"made_for\":\"01.004.000\",\"game_version\":\"01.005.000\"},"
+        "{\"index\":1,\"name\":\"B\",\"desc\":\"\",\"type\":\"checkbox\",\"on\":false}]}";
+    CHECK(webui_cheats_mods_to_json(j, strlen(j), out, sizeof out, err, sizeof err) == 2);
+    CHECK(json_valid(out));
+    CHECK(strstr(out, "\"button\":false,\"version_locked\":true,\"made_for\":\"01.004.000\","
+                      "\"game_version\":\"01.005.000\",\"on\":false}") != NULL);
+    CHECK(strstr(out, "\"name\":\"B\",\"desc\":\"\",\"button\":false,\"on\":false}") != NULL);
     /* what happened to it in the running game is passed on (#627); an unknown word is not */
     j = "{\"title_id\":\"CUSA04402\",\"mods\":[{\"index\":8,\"name\":\"60 FPS (01.18)\",\"desc\":\"\","
         "\"type\":\"checkbox\",\"on\":true,\"format\":\"xml\",\"applied\":\"failed\","

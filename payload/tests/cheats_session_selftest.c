@@ -29,6 +29,8 @@ typedef struct {
     int scan_partial; /* until loaded: its pattern is not in the readable part of the module */
     int moved;        /* its module moved since it was applied: a re-apply must not write */
     uint64_t ready_at; /* its code is not loaded before this time (0: by passes only) */
+    int silent;       /* its file marks it "_silent" (#1175) */
+    int locked;       /* its file is locked to another game version (#1175): cheats.c says GONE */
 } fake_cheat_t;
 
 typedef struct {
@@ -61,6 +63,7 @@ static int f_list(void *ctx, const char *title, cheats_item_t *items, int max, c
         items[k].key = 1000 + (uint64_t)i;
         items[k].flat = i;
         items[k].slot = i;
+        items[k].silent = f->c[i].silent;
         snprintf(items[k].name, sizeof items[k].name, "Cheat %d", i);
         k++;
     }
@@ -73,7 +76,7 @@ static int f_apply(void *ctx, cheats_session_t *s, const cheats_item_t *it, int 
     fake_cheat_t *c = &f->c[it->slot];
     (void)reapply;
     f->applies++;
-    if (!c->on || !f->engine) return CHEATS_OUT_GONE;
+    if (!c->on || !f->engine || c->locked) return CHEATS_OUT_GONE;
     if (f->passes < c->load_after || (c->ready_at && now_ms < c->ready_at)) {
         if (c->scan_partial) {
             snprintf(why, cap, "line 1: its pattern is not in the readable part of the game yet");
@@ -197,6 +200,50 @@ static void test_wrong_version(void) {
     CHECK(strstr(F.last_note, "Cheat 0: couldn't apply") == F.last_note);
     for (int i = 0; i < 30; i++) pass();
     CHECK(F.applies == 1 && F.notes == 1 && F.guard_calls == 0 && F.marker_sets == 0);
+}
+
+/* "_silent" cheats (#1175): applied without a notice and left out of the count; a failure is
+ * still told. A file without the key announces as before (test_waits_then_applies). */
+static void test_silent(void) {
+    setup(3);
+    F.c[1].silent = 1;
+    CHECK(pass() == 2);
+    CHECK(status(0) == CHEATS_ST_APPLIED && status(1) == CHEATS_ST_APPLIED && status(2) == CHEATS_ST_APPLIED);
+    CHECK(F.notes == 1 && strcmp(F.last_note, "2 cheats applied to Shadow of War") == 0);
+
+    setup(1);
+    F.c[0].silent = 1;
+    CHECK(pass() == 0);
+    CHECK(status(0) == CHEATS_ST_APPLIED && F.writes == 1);
+    for (int i = 0; i < 5; i++) pass();
+    CHECK(F.notes == 0);
+
+    setup(1);
+    F.c[0].silent = 1;
+    F.c[0].bytes = B_OTHER;
+    pass();
+    CHECK(status(0) == CHEATS_ST_FAILED && F.warn_notes == 1);
+}
+
+/* A cheat of a file locked to another game version (#1175): nothing written, nothing said, no
+ * status, every pass; the start-up window does not wait for it. */
+static void test_version_locked(void) {
+    setup(2);
+    F.c[0].locked = 1;
+    CHECK(pass() == 1);
+    CHECK(status(0) == CHEATS_ST_NONE && status(1) == CHEATS_ST_APPLIED);
+    CHECK(F.writes == 1 && F.notes == 1 && strcmp(F.last_note, "1 cheat applied to Shadow of War") == 0);
+    for (int i = 0; i < 5; i++) pass();
+    CHECK(F.writes == 1 && F.notes == 1 && F.warn_notes == 0 && status(0) == CHEATS_ST_NONE);
+
+    setup(1);
+    F.c[0].locked = 1;
+    cheats_session_launch(&S, 106, "CUSA04402", now_ms, 1, 1, now_ms);
+    CHECK(cheats_session_fast(&S, now_ms) == 1); /* not listed yet */
+    CHECK(pass() == 0);
+    CHECK(cheats_session_fast(&S, now_ms) == 0);
+    for (int i = 0; i < 4; i++) CHECK(pass() == 0);
+    CHECK(F.writes == 0 && F.notes == 0 && F.marker_sets == 0 && F.guard_calls == 0);
 }
 
 /* Applied, then the game reloads its code: put back, without a second announcement or guard. */
@@ -779,6 +826,8 @@ int main(void) {
     test_sched_idle();
     test_waits_then_applies();
     test_wrong_version();
+    test_silent();
+    test_version_locked();
     test_reverted_is_reapplied();
     test_reverts_bounded();
     test_changed_left_alone();

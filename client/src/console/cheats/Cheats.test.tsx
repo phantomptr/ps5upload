@@ -199,6 +199,22 @@ describe("cheats section", () => {
     expect(html).not.toContain("data-applied");
   });
 
+  it("a_cheat_of_a_version_locked_file_says_why_and_cannot_be_switched_on", () => {
+    // #1175: the helper sends both versions; a cheat without the lock is as before.
+    const list = readList(GAME, {
+      mods: [
+        { index: 0, name: "A", on: false, version_locked: true, made_for: "01.004.000", game_version: "01.005.000" },
+        { index: 1, name: "B", on: false },
+      ],
+    });
+    expect(list.mods[0].versionLock).toEqual({ madeFor: "01.004.000", game: "01.005.000" });
+    expect(list.mods[1].versionLock).toBeUndefined();
+    const html = view({ status: { engine: true, game: { title_id: GAME } }, list });
+    expect(html).toContain(t("cw_cheats_version_locked", { made: "01.004.000", have: "01.005.000" }));
+    expect(html).toContain("Made for version 01.004.000; this PS5 has 01.005.000");
+    expect(html.match(/aria-disabled="true"/g)?.length).toBe(1);
+  });
+
   it("an_applied_cheat_says_when_it_may_have_come_too_late", () => {
     // #627: a patch the game reads only at start, applied seconds in or with the start not seen.
     const list = readList(GAME, {

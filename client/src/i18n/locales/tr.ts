@@ -7426,6 +7426,8 @@ library_compressed_hint: "Sıkıştırılmış kalıpları oynatmak için Shadow
 "cw_cheats_applied_late_unseen": "Oyun zaten başlamışken uygulandı — etkisi yoksa açık bırakıp oyunu yeniden başlatın.",
 "cheats_import_hint_xml": "PS-Game-Patch .xml biçimindeki bir oyun yaması da olur. Adını başlık kimliği yap, örneğin PPSA01339.xml.",
 "cw_cheats_other_version": "Başka bir oyun sürümü için",
+"cheats_version_locked": "{made} sürümü için yapıldı; bu PS5'te {have} var. Bu hile dosyasındaki hiçbir şey uygulanmaz.",
+"cw_cheats_version_locked": "{made} sürümü için yapıldı; bu PS5'te {have} var",
 "cw_cheats_err_version": "Bu yama sendeki oyun sürümü için değil. Kendi sürümün için yapılmış birini seç.",
 "cw_saves_place": "Yedeklerin yeri:",
 "cw_saves_where_usb": "USB sürücüde {path} içinde",

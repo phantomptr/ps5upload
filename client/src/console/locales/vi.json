@@ -109,6 +109,7 @@
   "cw_cheats_switching": "Đang chuyển…",
   "cw_cheats_title": "Cheat",
   "cw_cheats_truncated": "Không thể hiển thị hết cheat ở đây. Ứng dụng PS5Upload trên PC hiển thị tất cả.",
+  "cw_cheats_version_locked": "Dành cho phiên bản {made}; PS5 này có {have}",
   "cw_check_cancelled": "Đã dừng kiểm tra.",
   "cw_check_console_note": "Đã kiểm tra trên PS5. Ứng dụng PC còn có thể đối chiếu dữ liệu của gói với mã băm của chính nó.",
   "cw_check_failed": "Không kiểm tra được: {why}",

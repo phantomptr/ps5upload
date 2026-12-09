@@ -6489,6 +6489,12 @@ export interface CheatMod {
   /** An XML game patch made for another game version than the installed one; the console
    *  refuses to turn it on. */
   other_version?: boolean;
+  /** Its cheat file says `"_version_lock": true` and is made for another game version than the
+   *  installed one (#1175): nothing of it is applied, and the console refuses to switch it on. */
+  version_locked?: boolean;
+  /** With version_locked: the version the file is made for, and the game's ("" when unknown). */
+  made_for?: string;
+  game_version?: string;
   /** What happened to this switched-on cheat in the running game (#627): applied, waiting for
    *  the game to load, failed (see applied_reason) or changed by the game (left alone). Absent
    *  when the cheat is off, the game is not running, or the helper is older than 10.7.2. */

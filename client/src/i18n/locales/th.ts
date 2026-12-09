@@ -7426,6 +7426,8 @@ library_compressed_hint: "อิมเมจที่บีบอัดต้อ
 "cw_cheats_applied_late_unseen": "ใช้หลังจากเกมเริ่มไปแล้ว — หากไม่มีผล ให้เปิดไว้แล้วเริ่มเกมใหม่",
 "cheats_import_hint_xml": "แพตช์เกมรูปแบบ .xml ของ PS-Game-Patch ก็ใช้ได้ ตั้งชื่อไฟล์ตามรหัสเกม เช่น PPSA01339.xml",
 "cw_cheats_other_version": "ทำมาสำหรับเกมเวอร์ชันอื่น",
+"cheats_version_locked": "สร้างสำหรับเวอร์ชัน {made}; PS5 เครื่องนี้มี {have} จะไม่มีสิ่งใดจากไฟล์โกงนี้ถูกนำไปใช้",
+"cw_cheats_version_locked": "สร้างสำหรับเวอร์ชัน {made}; PS5 เครื่องนี้มี {have}",
 "cw_cheats_err_version": "แพตช์นี้ไม่ใช่สำหรับเวอร์ชันเกมที่คุณมี เลือกแพตช์ที่ทำมาสำหรับเวอร์ชันของคุณ",
 "cw_saves_place": "เก็บข้อมูลสำรองที่:",
 "cw_saves_where_usb": "เก็บไว้ในไดรฟ์ USB ที่ {path}",

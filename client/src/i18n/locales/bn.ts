@@ -7419,6 +7419,8 @@ library_compressed_hint: "সংকুচিত ইমেজ চালাতে 
 "cw_cheats_applied_late_unseen": "গেম আগেই চালু হওয়ার পরে প্রয়োগ হয়েছে — কাজ না করলে চালু রেখে গেমটি আবার শুরু করুন।",
 "cheats_import_hint_xml": "PS-Game-Patch .xml ফরম্যাটের গেম প্যাচও চলে। টাইটেল আইডি দিয়ে নাম দিন, যেমন PPSA01339.xml।",
 "cw_cheats_other_version": "অন্য গেম সংস্করণের জন্য তৈরি",
+"cheats_version_locked": "সংস্করণ {made}-এর জন্য তৈরি; এই PS5-এ আছে {have}। এই চিট ফাইলের কিছুই প্রয়োগ করা হয় না।",
+"cw_cheats_version_locked": "সংস্করণ {made}-এর জন্য তৈরি; এই PS5-এ আছে {have}",
 "cw_cheats_err_version": "এই প্যাচ আপনার গেম সংস্করণের জন্য নয়। আপনার সংস্করণের জন্য তৈরি একটি বেছে নিন।",
 "cw_saves_place": "ব্যাকআপ রাখার জায়গা:",
 "cw_saves_where_usb": "USB ড্রাইভে {path}-এ রাখা",
