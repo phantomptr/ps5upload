@@ -3,7 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../state/engine", () => ({ getEngineUrl: () => "http://engine" }));
 
 import type { Volume } from "../api/ps5";
-import { canNameDrive, driveLabel, driveNameFor, namedDriveOf, setDriveName, volumeHolding } from "./driveNames";
+import {
+  canNameDrive,
+  driveLabel,
+  driveNameFor,
+  namedDriveOf,
+  needsDriveMarker,
+  setDriveName,
+  volumeHolding,
+} from "./driveNames";
 
 const vol = (path: string, over: Partial<Volume> = {}): Volume => ({
   path,
@@ -55,6 +63,20 @@ describe("drive names (#1161)", () => {
     expect(canNameDrive(vol("/mnt/usb0"))).toBe(false);
     expect(canNameDrive(vol("/mnt/usb0", { drive_id: "" }))).toBe(false);
   });
+
+  it("offers a marker file only for a writable USB / M.2 drive the new helper couldn't identify", () => {
+    const why = "ident /dev/da1p1: open errno 1; mark: none";
+    const unknown = vol("/mnt/usb0", { drive_id: "", drive_id_why: why });
+    expect(needsDriveMarker(unknown)).toBe(true);
+    expect(canNameDrive(unknown)).toBe(true);
+    expect(needsDriveMarker(vol("/mnt/ext1", { fs_type: "bfs", drive_id_why: why }))).toBe(true);
+    // Identified already, an older helper (no why), read-only, or not a drive slot: no marker.
+    expect(needsDriveMarker(games)).toBe(false);
+    expect(needsDriveMarker(vol("/mnt/usb0"))).toBe(false);
+    expect(needsDriveMarker(vol("/mnt/usb0", { drive_id_why: why, writable: false }))).toBe(false);
+    expect(needsDriveMarker(vol("/mnt/ps5upload/x", { drive_id_why: why }))).toBe(false);
+    expect(needsDriveMarker(vol("/data", { drive_id_why: why }))).toBe(false);
+  });
 });
 
 describe("setDriveName", () => {
@@ -68,6 +90,16 @@ describe("setDriveName", () => {
     expect(url).toBe("http://engine/api/ps5/drive-name");
     expect(init.method).toBe("PUT");
     expect(JSON.parse(String(init.body))).toEqual({ addr: "192.0.2.5", drive_id: "exfat-2222bbbb-100", name: " Backup HDD " });
+  });
+
+  it("sends the path of a drive without an id, so the engine can mark it", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ drive_id: "mark-x", name: "USB" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    await setDriveName("h", "", "USB", "/mnt/usb0");
+    await setDriveName("h", "disk-abcd1234-p1", "USB", "/mnt/usb0");
+    const bodies = fetch.mock.calls.map((c) => JSON.parse(String((c as unknown as [string, RequestInit])[1].body)));
+    expect(bodies[0]).toEqual({ addr: "h", drive_id: "", name: "USB", path: "/mnt/usb0" });
+    expect(bodies[1]).toEqual({ addr: "h", drive_id: "disk-abcd1234-p1", name: "USB" });
   });
 
   it("passes on the engine's refusal", async () => {

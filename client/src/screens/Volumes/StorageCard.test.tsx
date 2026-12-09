@@ -148,6 +148,20 @@ describe("StorageCard — drive names (#1161)", () => {
     expect(out).not.toContain("volumes-drive-name");
   });
 
+  it("says on the path how the helper identified the drive, or why it couldn't", () => {
+    const why = "ident /dev/da1p1: open errno 1; boot /dev/da1p1: open errno 1; mark: none";
+    const out = renderToStaticMarkup(
+      <StorageCard
+        volume={vol("/mnt/usb0", { drive_id_why: why })}
+        packageDrive={null}
+        onUseForPackages={() => {}}
+        onRename={rename}
+      />,
+    );
+    expect(out).toContain(`title="${why}"`);
+    expect(out).toContain("Name this drive");
+  });
+
   it("offers nothing for a drive that can't be identified", () => {
     const out = html(vol("/mnt/usb0"), null);
     expect(out).not.toContain("Name this drive");

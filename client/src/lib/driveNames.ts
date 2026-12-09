@@ -45,17 +45,33 @@ export function namedDriveOf(path: string, volumes: readonly Volume[] | null | u
   return v?.drive_name?.trim() ? driveLabel(v) : null;
 }
 
-/** Whether a drive can be named: the helper sent an id for it. */
-export function canNameDrive(volume: Volume): boolean {
-  return !!volume.drive_id?.trim();
+const DRIVE_SLOT = /^\/mnt\/(usb|ext)\d+$/;
+
+/** A USB or M.2 drive the helper could not identify, which naming would mark with a small file
+ *  at its root (the helper reads it back; older helpers don't, and send no `drive_id_why`). */
+export function needsDriveMarker(volume: Volume): boolean {
+  return (
+    !volume.drive_id?.trim() &&
+    !!volume.drive_id_why?.trim() &&
+    volume.writable &&
+    DRIVE_SLOT.test(trimSlash(volume.path))
+  );
 }
 
-/** Names the drive (an empty name forgets it). Resolves with the name as the engine kept it. */
-export async function setDriveName(addr: string, driveId: string, name: string): Promise<string> {
+/** Whether a drive can be named: the helper sent an id for it, or it can take a marker file. */
+export function canNameDrive(volume: Volume): boolean {
+  return !!volume.drive_id?.trim() || needsDriveMarker(volume);
+}
+
+/** Names the drive (an empty name forgets it). Resolves with the name as the engine kept it. A
+ *  drive without an id is sent by its `path`: the engine writes the marker file there. */
+export async function setDriveName(addr: string, driveId: string, name: string, path?: string): Promise<string> {
+  const body: Record<string, string> = { addr, drive_id: driveId, name };
+  if (!driveId.trim() && path) body.path = path;
   const res = await engineFetch(`${getEngineUrl()}/api/ps5/drive-name`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ addr, drive_id: driveId, name }),
+    body: JSON.stringify(body),
   });
   const text = await res.text();
   let parsed: { name?: string; error?: string } | null;

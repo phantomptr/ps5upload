@@ -32,7 +32,7 @@ import { saveFsLastPath } from "../../lib/fsLastPath";
 import { canEjectUsb, useUsbEject } from "../../lib/useUsbEject";
 import { refreshVolumesAfterChange, useConsoleVolumes } from "../../state/volumes";
 import { KeptByApp } from "./KeptByApp";
-import { canNameDrive, DRIVE_NAME_MAX, setDriveName } from "../../lib/driveNames";
+import { canNameDrive, DRIVE_NAME_MAX, needsDriveMarker, setDriveName } from "../../lib/driveNames";
 
 /** Path prefix for volumes our FS_MOUNT creates. Showing an Unmount
  *  button only for these keeps us from accidentally offering to
@@ -307,9 +307,9 @@ export default function VolumesScreen() {
                   onRename={
                     canNameDrive(v)
                       ? async (name) => {
-                          if (!host?.trim() || !v.drive_id) return;
+                          if (!host?.trim()) return;
                           const probe = guard.capture();
-                          await setDriveName(transferAddr(probe.host), v.drive_id, name);
+                          await setDriveName(transferAddr(probe.host), v.drive_id ?? "", name, v.path);
                           if (!probe.isStale()) await refresh();
                         }
                       : undefined
@@ -516,7 +516,13 @@ export function StorageCard({
               {v.drive_name}
             </div>
           )}
-          <div className={`truncate font-mono ${v.drive_name ? "text-xs" : "text-sm"}`}>{v.path}</div>
+          {/* Hovering the path shows how the helper identified the drive (or why it couldn't). */}
+          <div
+            className={`truncate font-mono ${v.drive_name ? "text-xs" : "text-sm"}`}
+            title={v.drive_id_why || undefined}
+          >
+            {v.path}
+          </div>
           <div className="mt-0.5 text-xs text-[var(--color-muted)]">
             {v.mount_from ? `${v.mount_from} · ` : ""}
             {v.fs_type}
@@ -609,11 +615,19 @@ export function StorageCard({
               placeholder={tr("volumes_drive_name_placeholder", undefined, "e.g. Games SSD")}
               onChange={(e) => setNaming(e.target.value)}
               error={nameError ?? undefined}
-              hint={tr(
-                "volumes_drive_name_hint",
-                undefined,
-                "The name stays with this drive even when it is mounted at another path. Leave it empty to remove the name.",
-              )}
+              hint={
+                needsDriveMarker(v)
+                  ? tr(
+                      "volumes_drive_name_marker_hint",
+                      undefined,
+                      "This drive has no serial the PS5 can read, so naming it saves a small hidden file, .ps5upload-drive-id, at the top of the drive. The name stays with the drive as long as that file is there.",
+                    )
+                  : tr(
+                      "volumes_drive_name_hint",
+                      undefined,
+                      "The name stays with this drive even when it is mounted at another path. Leave it empty to remove the name.",
+                    )
+              }
             />
           </div>
           <Button type="submit" variant="primary" size="sm" loading={nameSaving} disabled={nameSaving}>
