@@ -47,7 +47,7 @@ const SCANS = new Map<string, LibScan | null>([
       item({ path: "Jak.pkg", name: "Jak.pkg", title: "Jak X", title_id: "CUSA07842", platform: "ps4" }),
       // the scan could not tell: the title id does
       item({ kind: "image", path: "CUSA00001 Old.exfat", name: "CUSA00001 Old.exfat", title: "Old Game", title_id: "CUSA00001" }),
-      // neither says: shown under "all" only
+      // neither says: shown under every filter (#1096)
       item({ kind: "image", path: "Mystery.exfat", name: "Mystery.exfat" }),
     ]),
   ],
@@ -132,8 +132,8 @@ describe("Library places (#1003)", () => {
     expect(platformOf({ platform: "ps3", titleId: "NPUB00001" })).toBe("");
     const all = groupEntries(ENTRIES);
     expect(filterPlatform(all, "all").length).toBe(5);
-    expect(filterPlatform(all, "ps4").map((g) => g.title)).toEqual(["Jak X", "Old Game"]);
-    expect(filterPlatform(all, "ps5").map((g) => g.title)).toEqual(["Astro Bot", "Venus"]);
+    expect(filterPlatform(all, "ps4").map((g) => g.title)).toEqual(["Jak X", "Mystery", "Old Game"]);
+    expect(filterPlatform(all, "ps5").map((g) => g.title)).toEqual(["Astro Bot", "Mystery", "Venus"]);
   });
 });
 
@@ -157,8 +157,9 @@ describe("Library place and platform controls (#1003)", () => {
   });
 
   it("narrows to a platform inside the place", () => {
-    expect(names(html({ platform: "ps4" }))).toEqual(["Jak X", "Old Game"]);
-    expect(names(html({ platform: "ps5" }))).toEqual(["Astro Bot", "Venus"]);
+    // Mystery says neither: under both (#1096)
+    expect(names(html({ platform: "ps4" }))).toEqual(["Jak X", "Mystery", "Old Game"]);
+    expect(names(html({ platform: "ps5" }))).toEqual(["Astro Bot", "Mystery", "Venus"]);
     expect(names(html({ place: "console", platform: "ps5" }))).toEqual(["Astro Bot"]);
   });
 

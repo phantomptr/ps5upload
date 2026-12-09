@@ -7,7 +7,7 @@
  */
 import { compareVersions } from "../../lib/versionNumbers";
 import type { Queue, QueueItem } from "../queue/queue";
-import { ALL_PLACES, platformOf, type GameGroup, type Part } from "./group";
+import { ALL_PLACES, platformKept, platformOf, type GameGroup, type Part } from "./group";
 
 /** What this console has of a title. `name` is the console's own name for it ("" when unknown). */
 export interface InstalledTitle {
@@ -207,9 +207,10 @@ export function searchStore(list: readonly StoreGame[], query: string): StoreGam
   });
 }
 
-/** By platform (an installed title by its id). */
+/** By platform (an installed title by its id). A homebrew app's id (ALEM00001) says neither PS4 nor
+ *  PS5: its card stays under both, it no longer disappears (#1096). */
 export function filterStorePlatform(list: readonly StoreGame[], platform: "all" | "ps4" | "ps5"): StoreGame[] {
-  return platform === "all" ? [...list] : list.filter((s) => s.platform === platform);
+  return list.filter((s) => platformKept(s.platform === "ps4" || s.platform === "ps5" ? s.platform : "", platform));
 }
 
 /** How many cards are drawn at once; "Show more" adds this many. */

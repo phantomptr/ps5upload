@@ -13,6 +13,7 @@ import {
   badgeOf,
   cardVersion,
   filterShow,
+  filterStorePlatform,
   installPlan,
   lockedBy,
   mergeStore,
@@ -124,6 +125,18 @@ describe("Games grid model (#1073)", () => {
     expect(mergeStore(GROUPS, installed, "nas00001").some((s) => s.titleId === "PPSA00002")).toBe(false);
     // not read yet: nothing joined, nothing added
     expect(mergeStore(GROUPS, null).every((s) => s.installed === null)).toBe(true);
+  });
+
+  it("an installed homebrew app whose id names no platform stays under PS4 and PS5 (#1096)", () => {
+    const installed = new Map<string, InstalledTitle>([
+      ["ALEM00001", { version: null, name: "Alembic" }],
+      ["PPSA00002", { version: "01.00", name: "Only Installed" }],
+    ]);
+    const list = mergeStore(GROUPS, installed);
+    const titles = (p: "all" | "ps4" | "ps5") => filterStorePlatform(list, p).map((s) => s.title);
+    expect(titles("ps5")).toEqual(["Alembic", "Astro Bot", "Only Installed", "Venus"]);
+    expect(titles("ps4")).toEqual(["Alembic", "Jak X"]);
+    expect(titles("all")).toEqual(["Alembic", "Astro Bot", "Jak X", "Only Installed", "Venus"]);
   });
 
   it("badges Installed, Update available, Not installed, Installing and Queued", () => {
