@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.21
 
 - **PS4 games with trophies made with Workshop › PS4 fake package start again.** They installed but stopped at start with NP-103284-8; the package now carries the game's trophy files where the console looks for them. Tested on a PS5 Pro (FW 13.60) by the contributor. Thanks to Casaca87 for the fix, and to kh-mitya for the faster Add-ons tab (#1183).
 - **Uploads of 1 GiB or more to an exFAT USB drive no longer fail after a few seconds (#1178).** A failed reopen of the new file no longer stops the upload, and a failed try no longer leaves a full-size file behind that blocks the next one. If it still fails, the log says exactly why. Tested on a PS5 Pro (FW 13.60) with a 1.5 GiB upload to an exFAT USB drive.
