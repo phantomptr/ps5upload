@@ -4915,7 +4915,8 @@ async fn ps5_save_open(Json(req): Json<SaveOpenReq>) -> impl IntoResponse {
         } else {
             Some(save_backup::try_save_op(&addr).ok_or(SaveJobRunning)?)
         };
-        save_open_now(&addr, &image)
+        // Save Data's Open: the person may edit the files, so the close writes them back.
+        save_open_now(&addr, &image, false)
     })
     .await
     .map_err(anyhow::Error::from)
@@ -4950,17 +4951,23 @@ fn save_route_reply(
 /// Opens the save image `image` on the helper (an empty one only reports what is open), refused
 /// while its game runs: the open copy is written back over the real image on close, so a game
 /// writing the save meanwhile would lose what it wrote. For the route above and for the engine's
-/// own save operations, which hold the console's save themselves.
+/// own save operations, which hold the console's save themselves. `read_only`: the save is only
+/// read, and the helper's close writes nothing back (#1186).
 pub(crate) fn save_open_now(
     addr: &str,
     image: &str,
+    read_only: bool,
 ) -> anyhow::Result<ps5upload_core::saves::OpenSave> {
     if let Some(title) = save_backup::title_of_save_image(image) {
         if save_backup::title_running(addr, title).map_err(anyhow::Error::msg)? {
             anyhow::bail!("{title} is running on the PS5. Close the game, then open its save.");
         }
     }
-    ps5upload_core::saves::save_open(addr, image)
+    if read_only {
+        ps5upload_core::saves::save_open_read_only(addr, image)
+    } else {
+        ps5upload_core::saves::save_open(addr, image)
+    }
 }
 
 #[derive(serde::Deserialize)]

@@ -112,6 +112,7 @@
 #include "tailnet_node.h"
 #include "usbnet.h"
 #include "save_owner.h"
+#include "save_readonly.h"
 #include "trophy_fix.h"
 #include "title_restore.h"
 #include "game_fps.h"
@@ -7870,6 +7871,9 @@ static char g_save_image[1024];      /* the real image, under /user/home */
 static char g_save_copy[1024];       /* the copy that is mounted */
 static char g_save_copy_key[1024];   /* PS4: the copied .bin, "" for PS5 */
 static int g_save_is_ps4 = 0;
+/* Opened only to be read (save.mount {"read_only":"1"}, #1186): closing deletes the copy and
+ * writes nothing back, so the real save folder is never touched (save_readonly.h). */
+static int g_save_read_only = 0;
 /* The mounted copy's mtime and size right after mounting: unchanged at unmount means the
  * save was only looked at, and the real image is left as it was. */
 static time_t g_save_copy_mtime;
@@ -7956,6 +7960,7 @@ static void save_clear_state(void) {
     g_save_mounted = 0;
     g_save_unmounted = 0;
     g_save_wb_failures = 0;
+    g_save_read_only = 0;
     g_save_image[0] = g_save_copy[0] = g_save_copy_key[0] = 0;
 }
 
@@ -7965,9 +7970,12 @@ static void save_clear_state(void) {
  * -3 the write-back failed a second time: the save is closed so the person is not stuck, and
  * the edited copy is kept beside the others as `<copy>.unsaved` (its path in `kept`).
  * -4 the real image changed since the open (the game saved, or the save was restored): writing
- * back would undo that, so it stays, the save is closed and the copy is kept the same way. */
-static int save_do_unmount(int *written_back, char *kept, size_t kept_sz) {
+ * back would undo that, so it stays, the save is closed and the copy is kept the same way.
+ * A save opened read-only is closed by deleting its copy (`*discarded` 1): nothing is compared or
+ * written, and nothing in the real save folder is opened, stat'ed or replaced. */
+static int save_do_unmount(int *written_back, int *discarded, char *kept, size_t kept_sz) {
     *written_back = 0;
+    *discarded = 0;
     if (kept_sz) kept[0] = 0;
     if (!g_save_mounted) return 0;
     if (!g_save_unmounted) {
@@ -7990,6 +7998,15 @@ static int save_do_unmount(int *written_back, char *kept, size_t kept_sz) {
             return -1;
         }
         g_save_unmounted = 1;
+    }
+    if (g_save_read_only) {
+        if (save_ro_discard(SAVE_COPY_DIR, g_save_copy, g_save_copy_key) != 0)
+            fprintf(stderr, "[payload2] save: the read-only copy %s could not be deleted: %s (the save "
+                            "itself is untouched)\n", g_save_copy, strerror(errno));
+        sync();
+        save_clear_state();
+        *discarded = 1;
+        return 0;
     }
     if (g_save_copy[0] && g_save_image[0]) {
         struct stat cst;
@@ -8102,7 +8119,11 @@ static int save_release_orphan(void) {
     return 0;
 }
 
-static int save_do_mount(const char *image, char *err, size_t err_sz, int *is_ps4_out) {
+/* Mounts a copy of `image` (made in SAVE_COPY_DIR; the save folder is only read: the image and,
+ * for a PS4 save, its key file beside it). `read_only`: closing it deletes the copy instead of
+ * writing it back. */
+static int save_do_mount(const char *image, int read_only, char *err, size_t err_sz,
+                         int *is_ps4_out) {
     const char *bname = strrchr(image, '/');
     bname = bname ? bname + 1 : image;
     if (strncmp(image, "/user/home/", 11) != 0 || strstr(image, "/../") != NULL ||
@@ -8211,6 +8232,7 @@ static int save_do_mount(const char *image, char *err, size_t err_sz, int *is_ps
     g_save_unmounted = 0;
     g_save_wb_failures = 0;
     g_save_is_ps4 = is_ps4;
+    g_save_read_only = read_only ? 1 : 0;
     g_save_image_mtime = st.st_mtime;
     g_save_image_size = st.st_size;
     {
@@ -8240,32 +8262,40 @@ static int save_status_json(char *resp, size_t sz, const char *extra) {
     json_escape_into(g_save_image, esc, sizeof esc);
     return snprintf(resp, sz,
                     "{\"ok\":true,\"err\":null,\"mounted\":%s,\"image\":\"%s\","
-                    "\"mount_point\":\"%s\",\"kind\":\"%s\"%s}",
+                    "\"mount_point\":\"%s\",\"kind\":\"%s\",\"read_only\":%s%s}",
                     open_now ? "true" : "false", open_now ? esc : "",
                     open_now ? SAVE_MOUNT_POINT : "",
                     open_now ? (g_save_is_ps4 ? "ps4" : "ps5") : "",
-                    extra ? extra : "");
+                    open_now && g_save_read_only ? "true" : "false", extra ? extra : "");
 }
 
-/* save.mount {image}: opens the save, replacing one already open (which is closed and
- * written back first). An empty `image` only reports what is open. */
+/* save.mount {image, read_only}: opens the save, replacing one already open (which is closed and
+ * written back first). An empty `image` only reports what is open. `read_only` "1": the save is
+ * only read, and closing it writes nothing back (#1186); every answer says `read_only`, which an
+ * older helper leaves out (it writes back on close as before). */
 static int handle_save_mount(runtime_state_t *state, const char *body, uint64_t body_len) {
     if (!state) return -1;
     char image[1024] = {0};
     char resp[2600];
     int n;
+    char ro[8] = {0};
     (void)parse_json_string_field_local(body, body_len, "image", image, sizeof(image));
+    (void)parse_json_string_field_local(body, body_len, "read_only", ro, sizeof(ro));
+    int want_ro = strcmp(ro, "1") == 0 || strcmp(ro, "true") == 0;
     pthread_mutex_lock(&g_save_mtx);
     if (image[0] == 0) {
         n = save_status_json(resp, sizeof resp, NULL);
     } else if (save_is_open() && strcmp(image, g_save_image) == 0) {
-        /* (With the write-back still owed it falls through: written back, then opened again.) */
+        /* (With the write-back still owed it falls through: written back, then opened again.)
+         * Open to edit wins: a read-only open keeps an edit's write-back, and an open to edit of
+         * a save open read-only gets one. */
+        g_save_read_only = save_ro_after_open(1, g_save_read_only, want_ro);
         n = save_status_json(resp, sizeof resp, NULL);
     } else {
         char err[512] = {0};
         char kept[1100];
-        int wb = 0;
-        int urc = g_save_mounted ? save_do_unmount(&wb, kept, sizeof kept) : 0;
+        int wb = 0, dropped = 0;
+        int urc = g_save_mounted ? save_do_unmount(&wb, &dropped, kept, sizeof kept) : 0;
         if (urc == -4) {
             char kesc[1200];
             json_escape_into(kept, kesc, sizeof kesc);
@@ -8290,7 +8320,7 @@ static int handle_save_mount(runtime_state_t *state, const char *body, uint64_t 
                          "{\"ok\":false,\"err\":\"save_unmount_failed: the open save could not be closed\"}");
         } else {
             int is_ps4 = 0;
-            if (save_do_mount(image, err, sizeof err, &is_ps4) != 0) {
+            if (save_do_mount(image, save_ro_after_open(0, 0, want_ro), err, sizeof err, &is_ps4) != 0) {
                 char eesc[1100];
                 json_escape_into(err, eesc, sizeof eesc);
                 n = snprintf(resp, sizeof resp, "{\"ok\":false,\"err\":\"%s\"}", eesc);
@@ -8307,7 +8337,8 @@ static int handle_save_mount(runtime_state_t *state, const char *body, uint64_t 
     return rc;
 }
 
-/* save.unmount {}: closes the open save and writes the image back. */
+/* save.unmount {}: closes the open save and writes the image back when it changed; a save opened
+ * read-only is closed with its copy deleted and nothing written (`discarded` true). */
 static int handle_save_unmount(runtime_state_t *state, const char *body, uint64_t body_len) {
     (void)body;
     (void)body_len;
@@ -8315,10 +8346,10 @@ static int handle_save_unmount(runtime_state_t *state, const char *body, uint64_
     char resp[2600];
     int n;
     pthread_mutex_lock(&g_save_mtx);
-    int wb = 0;
+    int wb = 0, dropped = 0;
     int was = g_save_mounted;
     char kept[1100];
-    int urc = save_do_unmount(&wb, kept, sizeof kept);
+    int urc = save_do_unmount(&wb, &dropped, kept, sizeof kept);
     if (urc == -4) {
         char kesc[1200];
         json_escape_into(kept, kesc, sizeof kesc);
@@ -8342,9 +8373,9 @@ static int handle_save_unmount(runtime_state_t *state, const char *body, uint64_
         n = snprintf(resp, sizeof resp,
                      "{\"ok\":false,\"err\":\"save_unmount_failed: the save is still in use (a game open?)\"}");
     } else {
-        char extra[64];
-        snprintf(extra, sizeof extra, ",\"was_open\":%s,\"written_back\":%s", was ? "true" : "false",
-                 wb ? "true" : "false");
+        char extra[96];
+        snprintf(extra, sizeof extra, ",\"was_open\":%s,\"written_back\":%s,\"discarded\":%s",
+                 was ? "true" : "false", wb ? "true" : "false", dropped ? "true" : "false");
         n = save_status_json(resp, sizeof resp, extra);
     }
     pthread_mutex_unlock(&g_save_mtx);
@@ -9345,7 +9376,8 @@ static int handle_save_owner(runtime_state_t *state, const char *body, uint64_t 
         if (want_mount) {
             char err[512] = {0};
             int is_ps4 = 0;
-            if (save_do_mount(image, err, sizeof err, &is_ps4) != 0) {
+            /* Only looked at (deep info): read-only, so the close writes nothing back (#1186). */
+            if (save_do_mount(image, !set, err, sizeof err, &is_ps4) != 0) {
                 snprintf(failbuf, sizeof failbuf, "%s", err);
                 fail = failbuf;
                 break;
@@ -9372,9 +9404,9 @@ static int handle_save_owner(runtime_state_t *state, const char *body, uint64_t 
                     /* prc != 0: this copy lacks the fields; the block carries them (checked above). */
                 }
             }
-            int wb = 0;
+            int wb = 0, dropped = 0;
             char kept[1100];
-            int urc = save_do_unmount(&wb, kept, sizeof kept);
+            int urc = save_do_unmount(&wb, &dropped, kept, sizeof kept);
             if (urc != 0) {
                 snprintf(failbuf, sizeof failbuf,
                          "save_unmount_failed: the save could not be closed and written back (%d); close "
