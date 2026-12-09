@@ -51,7 +51,14 @@ fn list_dir_hiding(path: &str, hidden: Option<&std::path::Path>) -> Result<Vec<L
     let rd = std::fs::read_dir(path).with_context(|| format!("read_dir {path}"))?;
     // Compared by real path, so a link or a `..` in either spelling still matches; looked up only
     // for an entry with the hidden folder's own name.
-    let hidden = hidden.and_then(|h| Some((h.file_name()?.to_owned(), h.canonicalize().ok()?)));
+    // Only a dot folder (Docker's `/data/.ps5upload`): a data folder set to a plain folder such as
+    // `/data` or `/games` is where the user's files are, and stays listed.
+    let hidden = hidden
+        .filter(|h| {
+            h.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
+        .and_then(|h| Some((h.file_name()?.to_owned(), h.canonicalize().ok()?)));
     let mut out: Vec<LocalEntry> = Vec::new();
     for ent in rd.flatten() {
         if let Some((name, real)) = &hidden {
@@ -443,6 +450,12 @@ mod tests {
         assert_eq!(names(None), vec![".other", ".ps5upload", "games"]);
         assert_eq!(
             names(Some(&root.join("missing").join(".ps5upload"))),
+            vec![".other", ".ps5upload", "games"]
+        );
+        // A data folder set to a plain folder (PS5UPLOAD_DATA_DIR=/games) holds the user's own
+        // files: it stays listed.
+        assert_eq!(
+            names(Some(&root.join("games"))),
             vec![".other", ".ps5upload", "games"]
         );
         let _ = std::fs::remove_dir_all(&base);

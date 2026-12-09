@@ -802,7 +802,9 @@ static int parse_json_file(const char *json, size_t json_len,
      * "version" names. A file without it is as before. */
     char file_ver[32] = "";
     cj_top_str(json, "version", file_ver, sizeof file_ver);
-    int ver_lock = cj_top_bool(json, "_version_lock") == 1;
+    /* Present and anything but a literal false locks (a "true" string or a 1 must not quietly
+     * leave the file unlocked: unknown means locked). */
+    int ver_lock = cj_top_value(json, "_version_lock") != NULL && cj_top_bool(json, "_version_lock") != 0;
 
     /* Find "mods":[ */
     const char *p = strstr(json, "\"mods\"");

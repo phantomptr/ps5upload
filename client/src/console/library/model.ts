@@ -139,7 +139,7 @@ export function displayName(i: Pick<LibItem, "title" | "name" | "title_id">): st
 
 /** Where the console keeps an installed game on an extended drive (<drive>/user/app/<id>/app.pkg): the
  *  game itself, not a copy of it (#1096). Newer helpers never list it; a scan an older one made may. */
-export const INSTALLED_AREA = /^\/mnt\/ext\d+\/user\//;
+export const INSTALLED_AREA = /^\/mnt\/ext\d+\/user\/app\//;
 
 export function entriesOf(sources: LibSource[], scans: ReadonlyMap<string, LibScan | null>): Entry[] {
   const out: Entry[] = [];

@@ -1230,6 +1230,7 @@ function PackagesTab({
             </p>
           ) : null}
           <GamePackages
+            key={`${host ?? ""}\u0000${titleId}`}
             titleId={titleId}
             title={title}
             host={host ?? ""}
@@ -1253,6 +1254,7 @@ function PackagesTab({
         </section>
       ) : (
         <GamePackages
+          key={`${host ?? ""}\u0000${titleId}`}
           titleId={titleId}
           title={title}
           host={host ?? ""}

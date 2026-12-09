@@ -74,9 +74,10 @@ void clean_name(const char *in, char *out, std::size_t cap) noexcept
         std::size_t len = *p < 0x80 ? 1 : *p >= 0xf0 ? 4 : *p >= 0xe0 ? 3 : *p >= 0xc0 ? 2 : 1;
         if (chars >= List::kNameMax || n + len >= cap)
             break;
-        for (std::size_t k = 0; k < len && p[k]; ++k)
+        std::size_t k = 0;
+        for (; k < len && p[k]; ++k)
             out[n++] = static_cast<char>(p[k]);
-        p += len;
+        p += k; // a character cut short by the end of the text: never step past its NUL
         ++chars;
     }
     while (n && out[n - 1] == ' ')

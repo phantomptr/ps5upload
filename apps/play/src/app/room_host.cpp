@@ -1049,7 +1049,7 @@ void App::input_confirm(std::uint32_t p) noexcept
             const hubs::List::Add a = hubs_.add("", url);
             if (a == hubs::List::Add::added)
                 save_hubs();
-            log("hubs: an invite's hub %s", a == hubs::List::Add::added ? "saved" : "not saved (the list is full)");
+            log("hubs: an invite's hub %s", a == hubs::List::Add::added ? "saved" : a == hubs::List::Add::full ? "not saved (the list is full)" : "not saved");
         }
         else
             log("hubs: an invite's hub, used this once");
