@@ -301,6 +301,30 @@ pub fn playgo_scenario_extra(language: Option<&str>, game: &GameLanguages) -> Ex
     }
 }
 
+/// The PlayGo scenario entry of a game whose own play modes a package keeps (see
+/// [`crate::playgo::OwnLayout`]): the game's own `playgo-scenario.json` (`own`), byte for byte
+/// when the build declares the game's own languages. A build told which languages to declare
+/// (`language`, see [`declared_languages`]) gets the same document with only its language
+/// list and default languages changed.
+pub fn own_scenario_extra(own: &[u8], language: Option<&str>, game: &GameLanguages) -> ExtraEntry {
+    let data = match (language, crate::source::parse_param_json(own)) {
+        (Some(_), Some(serde_json::Value::Object(mut doc))) => {
+            let (supported, default) = declared_languages(language, game);
+            doc.insert("chunkSupportedLanguages".into(), supported.into());
+            doc.insert("chunkDefaultLanguage".into(), default.into());
+            doc.insert("scenarioDefaultLanguage".into(), default.into());
+            serde_json::to_vec(&doc).unwrap_or_else(|_| own.to_vec())
+        }
+        _ => own.to_vec(),
+    };
+    ExtraEntry {
+        id: crate::cnt::ids::PLAYGO_SCENARIO_JSON,
+        name: "playgo-scenario.json",
+        data,
+        key_index: None,
+    }
+}
+
 /// The debug license entries for `content_id`: `license.dat` (0x0400, key 3) and
 /// `license.info` (0x0401, key 4), as in Sony's and LibProsperoPkg's packages.
 pub fn license_extras(content_id: &str) -> Vec<ExtraEntry> {
@@ -1053,6 +1077,24 @@ mod tests {
         assert_eq!(v["scenarios"][0]["type"], "playmode");
         assert_eq!(v["chunkSupportedLanguages"].as_array().unwrap().len(), 31);
         assert_eq!(v["scenarios"][0]["en-US"]["title"], "Scenario #0");
+    }
+
+    /// A game keeping its own play modes keeps its own scenario document: byte for byte with its
+    /// own languages, and with only the language fields changed when one is chosen (#1122).
+    #[test]
+    fn a_game_with_two_play_modes_keeps_its_scenario_document() {
+        let own = br#"{"scenarioCount":2,"scenarioDefaultId":0,"scenarioDefaultLanguage":"en-US","scenarios":[{"id":0,"type":"playmode","en-US":{"title":"A"}},{"id":1,"type":"playmode","en-US":{"title":"B"}}],"chunkDefaultLanguage":"en-US","chunkSupportedLanguages":["en-US","fr-FR"]}"#;
+        let game = game_languages(own, b"", b"{}");
+        let kept = own_scenario_extra(own, None, &game);
+        assert_eq!(kept.id, crate::cnt::ids::PLAYGO_SCENARIO_JSON);
+        assert_eq!(kept.data, own.to_vec());
+        let v: serde_json::Value =
+            serde_json::from_slice(&own_scenario_extra(own, Some("fr-FR"), &game).data).unwrap();
+        assert_eq!(v["chunkSupportedLanguages"], serde_json::json!(["fr-FR"]));
+        assert_eq!(v["chunkDefaultLanguage"], "fr-FR");
+        assert_eq!(v["scenarioDefaultLanguage"], "fr-FR");
+        assert_eq!(v["scenarioCount"], 2);
+        assert_eq!(v["scenarios"][1]["en-US"]["title"], "B");
     }
 
     /// A chosen language narrows the package to it, the shape Sony's own scenarios take (Spider-Man

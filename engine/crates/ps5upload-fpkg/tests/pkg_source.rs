@@ -318,6 +318,155 @@ fn a_game_without_a_chunk_table_gets_a_hundred_chunks_with_placeholders() {
         .all(|b| *b == 0));
 }
 
+/// A game's own chunk table with `n` chunks and two play modes, as Uncharted: Legacy of Thieves
+/// declares them (scenario 0 chunks `0..split`, scenario 1 chunk 0 and `split..n`, the second
+/// one the default), with mchunks of its own image.
+fn two_mode_chunk_table(n: u16, split: u16) -> Vec<u8> {
+    let chunks: Vec<Vec<u32>> = (0..u32::from(n)).map(|k| vec![k]).collect();
+    let mchunks: Vec<(u64, u64)> = (0..u64::from(n)).map(|k| (k << 22, 1 << 22)).collect();
+    let mut d = ps5upload_fpkg::playgo::chunk_dat(CONTENT_ID, &chunks, &mchunks, true);
+    let put =
+        |d: &mut Vec<u8>, at: usize, bytes: &[u8]| d[at..at + bytes.len()].copy_from_slice(bytes);
+    let scenarios_at = u32::from_le_bytes(d[0xE0..0xE4].try_into().unwrap()) as usize;
+    d.truncate(scenarios_at);
+    let first: Vec<u16> = (0..split).collect();
+    let second: Vec<u16> = std::iter::once(0).chain(split..n).collect();
+    let mut attrs = vec![0u8; 0x40];
+    for (i, (len, at, label)) in [
+        (first.len(), 0u32, 0u32),
+        (second.len(), first.len() as u32 * 2, 7),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        attrs[i * 0x20] = 0x21;
+        put(&mut attrs, i * 0x20 + 0x14, &1u16.to_le_bytes());
+        put(&mut attrs, i * 0x20 + 0x16, &(len as u16).to_le_bytes());
+        put(&mut attrs, i * 0x20 + 0x18, &at.to_le_bytes());
+        put(&mut attrs, i * 0x20 + 0x1C, &label.to_le_bytes());
+    }
+    let ids: Vec<u8> = first
+        .iter()
+        .chain(&second)
+        .flat_map(|k| k.to_le_bytes())
+        .collect();
+    for (i, part) in [&attrs[..], &ids[..], &b"Main\0\0\0Bonus\0"[..]]
+        .iter()
+        .enumerate()
+    {
+        let at = d.len() as u32;
+        put(&mut d, 0xC0 + (4 + i) * 8, &at.to_le_bytes());
+        put(
+            &mut d,
+            0xC4 + (4 + i) * 8,
+            &(part.len() as u32).to_le_bytes(),
+        );
+        d.extend_from_slice(part);
+        d.resize(d.len().next_multiple_of(16), 0);
+    }
+    put(&mut d, 0x0E, &2u16.to_le_bytes());
+    put(&mut d, 0x14, &1u16.to_le_bytes());
+    let total = d.len() as u32;
+    put(&mut d, 0x10, &total.to_le_bytes());
+    d
+}
+
+/// The package's own PlayGo scenario document.
+fn packaged_scenario(pkg: &Path) -> Vec<u8> {
+    use ps5upload_fpkg::{cnt, fih, PkgFile};
+    let mut file = PkgFile::open(pkg).unwrap();
+    let head = file.read_at(0, fih::HEADER_LEN).unwrap();
+    let container = cnt::read(&mut file, fih::parse(&head).unwrap().cnt_offset).unwrap();
+    let entry = container.entry(cnt::ids::PLAYGO_SCENARIO_JSON).unwrap();
+    container.payload(entry).to_vec()
+}
+
+/// A game with two play modes (Uncharted 4 and The Lost Legacy, #1122) keeps its own
+/// `playgo-scenario.json` and its own chunks and scenarios, a placeholder in each chunk past 0,
+/// in both writers. Without its chunk table it gets the generated layout, and says why.
+#[test]
+fn a_game_with_two_play_modes_keeps_its_own_playgo_layout() {
+    use ps5upload_fpkg::playgo::{self, OwnLayout, AUTO_CHUNKS, PLACEHOLDER_LEN};
+    const SCENARIO: &str = r#"{"scenarioCount":2,"scenarioDefaultId":1,"scenarioDefaultLanguage":"en-US","scenarios":[{"id":0,"type":"playmode","en-US":{"title":"Main"}},{"id":1,"type":"playmode","en-US":{"title":"Bonus"}}],"chunkDefaultLanguage":"en-US","chunkSupportedLanguages":["en-US"]}"#;
+    let src = TempDir::new("modes-src");
+    write_game(src.path(), 300 * 1024);
+    let own_table = two_mode_chunk_table(7, 4);
+    std::fs::write(src.path().join("sce_sys/playgo-chunk.dat"), &own_table).unwrap();
+    std::fs::write(src.path().join("sce_sys/playgo-scenario.json"), SCENARIO).unwrap();
+    let own = OwnLayout::parse(&own_table).unwrap();
+
+    for kraken in [true, false] {
+        let out = TempDir::new(&format!("modes-out-{kraken}"));
+        let mut req = request(src.path(), out.path());
+        req.playgo_chunks = AUTO_CHUNKS;
+        req.kraken = kraken;
+        let mut lines = Vec::new();
+        let report = build::build_in_memory(&req, &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(report.verify.ok(), "{}", report.verify);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("keeping the game's own 2 play modes and 7 chunks")),
+            "{lines:?}"
+        );
+        let pkg = report.path;
+        assert_eq!(packaged_scenario(&pkg), SCENARIO.as_bytes());
+        let d = packaged_chunk_table(&pkg);
+        let kept = OwnLayout::parse(&d).unwrap();
+        assert_eq!(kept.scenarios, own.scenarios);
+        assert_eq!(kept.default_scenario(), 1);
+        assert_eq!(playgo::source_chunk_count(&d), Some(7));
+        // Each chunk past 0 is its placeholder, after the game's data.
+        let u32_at = |at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap()) as usize;
+        let u64_at = |at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+        let game_len = u64_at(u32_at(0xD8) + 8);
+        for k in 1..7 {
+            assert_eq!(
+                u64_at(u32_at(0xD8) + k * 16 + 8),
+                PLACEHOLDER_LEN,
+                "chunk {k}"
+            );
+            assert_eq!(
+                u64_at(u32_at(0xD8) + k * 16),
+                game_len + (k as u64 - 1) * PLACEHOLDER_LEN
+            );
+        }
+        let mut tree = source::open(&pkg).unwrap();
+        let held: Vec<String> = tree
+            .files()
+            .iter()
+            .filter(|f| playgo::is_placeholder(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+        assert_eq!(held.len(), 6);
+        assert!(tree
+            .read("playgo-chunks/006.bin")
+            .unwrap()
+            .iter()
+            .all(|b| *b == 0));
+    }
+
+    // No chunk table: the generated layout (one play mode, 100 chunks), with the reason.
+    std::fs::remove_file(src.path().join("sce_sys/playgo-chunk.dat")).unwrap();
+    let out = TempDir::new("modes-fallback");
+    let mut req = request(src.path(), out.path());
+    req.playgo_chunks = AUTO_CHUNKS;
+    let mut lines = Vec::new();
+    let report = build::build(&req, &mut |l| lines.push(l.to_string())).unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("no sce_sys/playgo-chunk.dat; packaging one play mode")),
+        "{lines:?}"
+    );
+    assert_eq!(
+        playgo::source_chunk_count(&packaged_chunk_table(&report.path)),
+        Some(100)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&packaged_scenario(&report.path)).unwrap();
+    assert_eq!(v["scenarioCount"], 1);
+}
+
 #[test]
 fn a_kraken_package_at_each_level_reads_back_as_its_folder() {
     for level in [Level::Fast, Level::Balanced, Level::Smallest] {
@@ -702,6 +851,7 @@ fn packages_with_os_junk_convert_with_the_same_visible_tree() {
             icon_dds: Vec::new(),
             extras: Vec::new(),
             playgo_chunks: 1,
+            playgo_own: None,
             kraken_spool: kraken.then_some(KrakenSpool::InPlace),
             level: Level::Fast,
             metadata_codec: MetaCodec::Stored,

@@ -629,8 +629,9 @@ fn build_mode(
     // The debug license the console's launch checks need (see `license`), generated for this
     // content id. A dump's own license files are never used: they belong to another console.
     extras.extend(cnt_write::license_extras(&content_id));
-    // The game's own languages. Its dump's PlayGo scenario and chunk table are left out above as
-    // stale copies, but what they say about languages is the game's. Packages used to declare
+    // The game's own languages. Its dump's PlayGo scenario and chunk table are left out of the
+    // image above, but what they say about languages is the game's (and, for a game with more
+    // than one play mode, its scenarios and chunks: see `own_layout` below). Packages used to declare
     // all 31 languages for a game that has neither file, and the console then listed a language
     // pack for each one (#939).
     let mut own = |name: &str| {
@@ -643,24 +644,62 @@ fn build_mode(
         request.language.as_deref(),
         &game_languages,
     ));
-    extras.push(cnt_write::playgo_scenario_extra(
-        request.language.as_deref(),
-        &game_languages,
-    ));
-    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`), and
-    // a game declares at least `playgo::GAME_MIN_CHUNKS` (#1122).
-    let playgo_chunks = crate::playgo::chunks_for_request(
-        request.playgo_chunks,
+    // A game with more than one play mode keeps its own scenarios and chunks (see
+    // `playgo::OwnLayout`): with the one scenario the generated layout declares, its second
+    // mode black-screens or closes (#1122).
+    let own_layout = match crate::playgo::own_play_modes(
+        &own_scenario,
         &own_chunks,
         files.iter().map(|f| f.path.as_str()),
-    );
+    ) {
+        Ok(Some(mut own)) => {
+            if request.language.is_some() {
+                let (declared, _) =
+                    cnt_write::declared_languages(request.language.as_deref(), &game_languages);
+                own.declare_languages(&declared);
+            }
+            progress(&format!(
+                "PlayGo: keeping the game's own {} play modes and {} chunks",
+                own.scenarios.len(),
+                own.chunk_count()
+            ));
+            Some(own)
+        }
+        Ok(None) => None,
+        Err(why) => {
+            progress(&format!("PlayGo: {why}; packaging one play mode"));
+            None
+        }
+    };
+    extras.push(match &own_layout {
+        Some(_) => cnt_write::own_scenario_extra(
+            &own_scenario,
+            request.language.as_deref(),
+            &game_languages,
+        ),
+        None => cnt_write::playgo_scenario_extra(request.language.as_deref(), &game_languages),
+    });
+    // Every PlayGo chunk the game may ask about has to exist (see `playgo::chunks_for_game`), and
+    // a game declares at least `playgo::GAME_MIN_CHUNKS` (#1122). A game keeping its own layout
+    // declares exactly its own chunks: every chunk its play modes name is one of them.
+    let playgo_chunks = match &own_layout {
+        Some(own) => own.chunk_count(),
+        None => crate::playgo::chunks_for_request(
+            request.playgo_chunks,
+            &own_chunks,
+            files.iter().map(|f| f.path.as_str()),
+        ),
+    };
     // A 1 MiB placeholder of zeros per chunk past 0 (see `playgo::placeholders`): the console
     // treats a chunk with no data as not installed. Their bytes are generated, never read from
     // the source; a source's own files of those names (an earlier build's) give way to them.
     let mut placeholder_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
     if playgo_chunks > 1 {
-        let (declared, _) =
-            cnt_write::declared_languages(request.language.as_deref(), &game_languages);
+        // The game's own chunks carry their own languages; the placeholders then name none.
+        let (declared, _) = match &own_layout {
+            Some(_) => (Vec::new(), ""),
+            None => cnt_write::declared_languages(request.language.as_deref(), &game_languages),
+        };
         let before = files.len();
         files.retain(|f| !crate::playgo::is_placeholder(&f.path));
         if files.len() != before {
@@ -890,6 +929,7 @@ fn build_mode(
                 icon_dds,
                 extras,
                 playgo_chunks,
+                playgo_own: own_layout.clone(),
                 kraken_spool: request.kraken.then(|| spool_for(&partial)),
                 level: request.level,
                 metadata_codec: request.metadata_codec,
@@ -980,8 +1020,13 @@ fn build_mode(
 
             progress("writing the container");
             let outer_size = outer.image.len() as u64;
-            let playgo =
-                crate::playgo::build(&content_id, &plan.mount_files(), cnt_offset, playgo_chunks)?;
+            let playgo = crate::playgo::build_with(
+                &content_id,
+                &plan.mount_files(),
+                cnt_offset,
+                playgo_chunks,
+                own_layout.as_ref(),
+            )?;
             let cnt = cnt_write::write(&CntParams {
                 content_id: &content_id,
                 param_json: &param_json,

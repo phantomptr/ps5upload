@@ -44,6 +44,9 @@ pub struct StreamRequest<'a> {
     pub extras: Vec<cnt_write::ExtraEntry>,
     /// PlayGo chunks; see [`crate::playgo`].
     pub playgo_chunks: u16,
+    /// The game's own PlayGo play modes and chunks, when the package keeps them; see
+    /// [`crate::playgo::OwnLayout`].
+    pub playgo_own: Option<crate::playgo::OwnLayout>,
     /// Compress the inner image with Kraken (see [`crate::kraken_image`]), spooling it where
     /// this says. `None` stores it uncompressed.
     pub kraken_spool: Option<KrakenSpool>,
@@ -412,11 +415,12 @@ pub fn write_package(
         }
         None => plan.mount_files(),
     };
-    let playgo = crate::playgo::build(
+    let playgo = crate::playgo::build_with(
         request.content_id,
         &mount_files,
         cnt_offset,
         request.playgo_chunks,
+        request.playgo_own.as_ref(),
     )?;
     let cnt = cnt_write::write(&CntParams {
         content_id: request.content_id,

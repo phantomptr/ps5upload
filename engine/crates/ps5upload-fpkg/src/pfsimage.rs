@@ -349,18 +349,53 @@ pub fn build(p: &ManifestParams) -> Vec<u8> {
     );
     let _ = writeln!(xml, "    <contentid>{}</contentid>", escape(p.content_id));
     xml.push_str("    <languages default=\"1\">0xffffffffffffffff</languages>\n");
-    xml.push_str("    <scenarios num=\"1\" default=\"0\" groups=\"0\">\n");
-    let _ = writeln!(
-        xml,
-        "      <scenario id=\"0\" type=\"{scenario_type}\" name=\"\">"
-    );
-    for tag in ["overall", "default"] {
-        let _ = writeln!(
-            xml,
-            "        <{tag} initials=\"1\" num=\"{n}\" init-size=\"{initial}\" total=\"{total}\">{all_chunks}</{tag}>"
-        );
+    match &pg.scenarios {
+        None => {
+            xml.push_str("    <scenarios num=\"1\" default=\"0\" groups=\"0\">\n");
+            let _ = writeln!(
+                xml,
+                "      <scenario id=\"0\" type=\"{scenario_type}\" name=\"\">"
+            );
+            for tag in ["overall", "default"] {
+                let _ = writeln!(
+                    xml,
+                    "        <{tag} initials=\"1\" num=\"{n}\" init-size=\"{initial}\" total=\"{total}\">{all_chunks}</{tag}>"
+                );
+            }
+            xml.push_str("      </scenario>\n");
+        }
+        // The game's own play modes (see `playgo::OwnLayout`), each with its own chunks.
+        Some(scenarios) => {
+            let _ = writeln!(
+                xml,
+                "    <scenarios num=\"{}\" default=\"{}\" groups=\"0\">",
+                scenarios.len(),
+                pg.default_scenario
+            );
+            for (id, sc) in scenarios.iter().enumerate() {
+                let _ = writeln!(
+                    xml,
+                    "      <scenario id=\"{id}\" type=\"{scenario_type}\" name=\"\">"
+                );
+                let size = |list: &[u16]| -> u64 {
+                    list.iter().map(|&k| pg.chunk_size(usize::from(k))).sum()
+                };
+                let init = &sc.chunks[..usize::from(sc.initial).min(sc.chunks.len())];
+                let list = ids(&mut sc.chunks.iter().map(|&k| u64::from(k)));
+                for tag in ["overall", "default"] {
+                    let _ = writeln!(
+                        xml,
+                        "        <{tag} initials=\"{}\" num=\"{}\" init-size=\"{}\" total=\"{}\">{list}</{tag}>",
+                        sc.initial,
+                        sc.chunks.len(),
+                        size(init),
+                        size(&sc.chunks)
+                    );
+                }
+                xml.push_str("      </scenario>\n");
+            }
+        }
     }
-    xml.push_str("      </scenario>\n");
     xml.push_str("    </scenarios>\n");
     let _ = writeln!(
         xml,
