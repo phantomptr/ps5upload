@@ -292,7 +292,7 @@ export default function VolumesScreen() {
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {storageDrives.map((v) => (
                 <StorageCard
-                  key={v.path}
+                  key={`${v.path}\u0000${v.drive_id ?? ""}`}
                   volume={v}
                   packageDrive={packageDrive}
                   consoleKeptBytes={isInternalVolume(v.path) ? consoleKept : null}

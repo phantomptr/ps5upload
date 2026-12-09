@@ -1288,8 +1288,11 @@ export default function FileSystemScreen() {
 
   /** "On Backup HDD (/mnt/usb0)." ahead of a delete question, when the drive holding `dir` has a
    *  name (#1161): which of two look-alike drives the files are on. Nothing for an unnamed one. */
-  const onDriveLine = (dir: string): string => {
-    const drive = namedDriveOf(dir, volumes);
+  const onDriveLine = async (dir: string): Promise<string> => {
+    // Read the drives again (or use a read from the last 2 s): a drive swapped on the same
+    // mount point must never be named in a delete question. A failed read names no drive.
+    const fresh = host ? await refreshVolumes(host, { maxAgeMs: 2000 }) : null;
+    const drive = fresh ? namedDriveOf(dir, fresh) : null;
     return drive ? `${tr("fs_delete_on_drive", { drive }, "On {drive}.")}\n\n` : "";
   };
 
@@ -1299,7 +1302,7 @@ export default function FileSystemScreen() {
     const ok = await confirmDialog({
       title: tr("fs_delete_confirm_title", { name }, `Delete "${name}"?`),
       message:
-        onDriveLine(path) +
+        (await onDriveLine(path)) +
         tr(
           "fs_delete_confirm_body",
           undefined,
@@ -1921,7 +1924,7 @@ export default function FileSystemScreen() {
         `Delete ${names.length} item${names.length === 1 ? "" : "s"}?`,
       ),
       message:
-        onDriveLine(path) +
+        (await onDriveLine(path)) +
         tr(
           "fs_bulk_delete_confirm_body",
           { path },
