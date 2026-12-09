@@ -115,7 +115,9 @@ static int rebind_pass(int first, int may_wait) {
     int enabled = folder_rebind_enabled();
     const char *who = enabled ? mounter_running(&kdir, &kport) : "";
     int mounter = who[0] != '\0';
-    switch (folder_rebind_pass_plan(enabled, first && may_wait, kdir, kport)) {
+    /* No wait when another mount payload already runs: the pass leaves every title alone anyway
+     * (seen on a PS5 Pro with a leftover /data/krakenmount and ShadowMount+ running). */
+    switch (folder_rebind_pass_plan(enabled, first && may_wait && !mounter, kdir, kport)) {
     case FOLDER_REBIND_PASS_OFF:
         if (first) fprintf(stderr, "[rebind] off in Settings: registered folder games are left as they are\n");
         return 1;
