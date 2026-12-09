@@ -213,12 +213,17 @@ int main(void) {
         }
     }
     {
-        const char *body = fn_body("int register_remount_nullfs(const char *title_id, const char *src_path,");
+        /* #1184: the checks live in remount_nullfs_checked, which register_remount_nullfs and the
+         * folder re-bind pass both go through. */
+        const char *body = fn_body("static int remount_nullfs_checked(const char *title_id, const char *src_path,");
         long guard = pos_in(body, "register_title_installed_by_console(");
         long bind = pos_in(body, "mount_title_nullfs(");
         long id_rule = pos_in(body, "install_guard_register_id_refusal(");
         assert(guard >= 0 && bind > guard);
         assert(id_rule >= 0 && id_rule < bind);
+        const char *pub = fn_body("int register_remount_nullfs(const char *title_id, const char *src_path,");
+        assert(pos_in(pub, "remount_nullfs_checked(") >= 0 && "register_remount_nullfs skips the checks");
+        assert(pos_in(pub, "mount_title_nullfs(") < 0 && "register_remount_nullfs mounts without the checks");
     }
     {
         const char *body = fn_body("int unregister_title_ex(const char *title_id, int registration_only,");

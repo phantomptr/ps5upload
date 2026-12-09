@@ -971,7 +971,7 @@ int webui_cheats_status_to_json(const char *json, size_t n, char *out, size_t ca
 
 int webui_cheats_mods_to_json(const char *json, size_t n, char *out, size_t cap, char *err, size_t err_cap) {
     const char *e = json + n, *p, *q;
-    char msg[160], name[512], desc[512], type[32], st[16], why[160];
+    char msg[160], name[512], desc[512], type[32], st[16], why[160], made[32], have[32];
     size_t pos;
     int written = 0, truncated = 0;
     if (cap) out[0] = '\0';
@@ -994,7 +994,7 @@ int webui_cheats_mods_to_json(const char *json, size_t n, char *out, size_t cap,
         const char *el, *end;
         size_t l;
         uint64_t idx, after = 0;
-        int on = 0, other = 0, late = 0, timed = 0;
+        int on = 0, other = 0, late = 0, timed = 0, locked = 0;
         q = ws(q, e);
         if (q >= e) {
             truncated = 1; /* cut before the closing ']' */
@@ -1017,6 +1017,10 @@ int webui_cheats_mods_to_json(const char *json, size_t n, char *out, size_t cap,
             if (webui_json_str(el, l, "type", type, sizeof type) != 1) type[0] = '\0';
             if (webui_json_bool(el, l, "on", &on) != 1) on = 0;
             if (webui_json_bool(el, l, "other_version", &other) != 1) other = 0; /* XML patch (#527) */
+            /* its file is locked to another game version (#1175): which, and what the game is */
+            if (webui_json_bool(el, l, "version_locked", &locked) != 1) locked = 0;
+            if (!locked || webui_json_str(el, l, "made_for", made, sizeof made) != 1) made[0] = '\0';
+            if (!locked || webui_json_str(el, l, "game_version", have, sizeof have) != 1) have[0] = '\0';
             /* what happened to it in the running game (#627): one of four words, and why */
             if (webui_json_str(el, l, "applied", st, sizeof st) != 1 ||
                 (strcmp(st, "applied") != 0 && strcmp(st, "waiting") != 0 && strcmp(st, "failed") != 0 &&
@@ -1038,6 +1042,13 @@ int webui_cheats_mods_to_json(const char *json, size_t n, char *out, size_t cap,
             esc(&w, desc, strlen(desc));
             put(&w, strcmp(type, "button") == 0 ? "\",\"button\":true" : "\",\"button\":false", strcmp(type, "button") == 0 ? 15 : 16);
             if (other) put(&w, ",\"other_version\":true", 21);
+            if (locked) {
+                put(&w, ",\"version_locked\":true,\"made_for\":\"", 35);
+                esc(&w, made, strlen(made));
+                put(&w, "\",\"game_version\":\"", 18);
+                esc(&w, have, strlen(have));
+                put(&w, "\"", 1);
+            }
             if (st[0]) {
                 put(&w, ",\"applied\":\"", 12);
                 put(&w, st, strlen(st));

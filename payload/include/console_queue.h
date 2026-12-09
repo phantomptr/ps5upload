@@ -118,6 +118,9 @@ int cq_top(uint32_t id);
 
 /* Remove every finished, failed and cancelled item; how many. */
 int cq_clear_finished(void);
+/* Remove one finished, failed or cancelled item (#1096: an old failure dismissed on its card): 1
+ * removed, 0 not found, -1 it has not ended. */
+int cq_dismiss(uint32_t id);
 
 /* Pause (with a reason token, "" for the user's own) or resume. A pause never stops what runs. */
 void cq_set_paused(int paused, const char *reason);

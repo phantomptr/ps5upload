@@ -69,6 +69,9 @@ class RoomsNet
     };
 
     void init(const char *hub_ws_url) noexcept;
+    // Another hub chosen in Settings (#1166): what came from the last one is dropped, and the
+    // list is asked again from this one (when the Join list is up).
+    void set_hub(const char *hub_ws_url) noexcept;
     // While the Join list is up. None of these waits for a request in progress (a hub request
     // may take 6 s): stop() only says so, and the thread ends by itself; pump() (each frame)
     // reaps it and starts one again when the list is wanted.
@@ -122,9 +125,10 @@ class RoomsNet
     {
         return rev_.load();
     }
+    // The hub's https base (the main thread's copy: set by init() and set_hub()).
     const char *base() const noexcept
     {
-        return base_;
+        return shown_base_;
     }
 
   private:
@@ -142,7 +146,9 @@ class RoomsNet
     int hub_get(const char *path, std::uint64_t &next_ok, int *status, bool server = true) noexcept;
 
     net::HubLink http_;
-    char base_[128] = {};
+    char base_[128] = {};       // under lock_ (the thread reads it per request)
+    char shown_base_[128] = {}; // the main thread's
+    bool hub_reset_ = false;    // set_hub: the thread's own waits start over (under lock_)
     char body_[48 * 1024];
     Worker work_;
     pthread_mutex_t lock_ = PTHREAD_MUTEX_INITIALIZER;

@@ -425,7 +425,8 @@ export function entriesIn(entries: Entry[], place: string): Entry[] {
 /**
  * "ps4" or "ps5" for a game: what the scan read from the package or folder (a PS5 package's own
  * header, else the title id it carries), and for a game the scan could not tell, its title id
- * (CUSA is a PS4 title, PPSA a PS5 one). "" when neither says: such a game shows under "all" only.
+ * (CUSA is a PS4 title, PPSA a PS5 one). "" when neither says (homebrew ids like ALEM00001, an
+ * image the scan could not read): such a game shows under every filter, never under none (#1096).
  */
 export function platformOf(g: Pick<GameGroup, "platform" | "titleId">): "ps4" | "ps5" | "" {
   if (g.platform === "ps4" || g.platform === "ps5") return g.platform;
@@ -434,8 +435,13 @@ export function platformOf(g: Pick<GameGroup, "platform" | "titleId">): "ps4" | 
   return "";
 }
 
+/** A filter keeps a game of its platform, and a game whose platform is not known (#1096). */
+export function platformKept(of: "ps4" | "ps5" | "", platform: PlatformFilter): boolean {
+  return platform === "all" || of === "" || of === platform;
+}
+
 export function filterPlatform(list: GameGroup[], platform: PlatformFilter): GameGroup[] {
-  return platform === "all" ? list : list.filter((g) => platformOf(g) === platform);
+  return list.filter((g) => platformKept(platformOf(g), platform));
 }
 
 /** The game's DLC packages for "Install all DLC" (#1096): every .pkg add-on, one copy per add-on

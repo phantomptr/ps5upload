@@ -26,9 +26,12 @@
 #ifndef SMBD_LIB_DIR
 #define SMBD_LIB_DIR "/data/ps5upload/library"
 #endif
-/* What a scan of the console's own drives walks, and the folder it never walks into. */
+/* What a scan of the console's own drives walks, and the folders it never walks into: the helper's
+ * own data, and on an extended drive the console's installed games (<drive>/user/app/<id>/app.pkg
+ * is the installed game itself, not a copy: #1096) and the helper's restore folder. */
 #define SMBD_LIB_CONSOLE_ROOTS "/data\n/mnt/usb0\n/mnt/usb1\n/mnt/usb2\n/mnt/usb3\n/mnt/ext0\n/mnt/ext1"
-#define SMBD_LIB_CONSOLE_SKIP "/data/ps5upload"
+#define SMBD_LIB_CONSOLE_SKIP \
+    "/data/ps5upload\n/mnt/ext0/user\n/mnt/ext1/user\n/mnt/ext0/ps5upload/restore\n/mnt/ext1/ps5upload/restore"
 /* The daemon's log sits beside the helper's own logs, outside SMBD_DIR: that folder holds the key and
  * the saved shares and no route may read it, so a bug report could never collect a log kept there
  * (#1001, #1017). The log never holds a password. */

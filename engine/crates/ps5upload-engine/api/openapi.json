@@ -2012,8 +2012,22 @@
               "null"
             ]
           },
+          "game_version": {
+            "description": "With `version_locked`: the installed game's version (\"\" when it cannot be read).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "index": {
             "type": "integer"
+          },
+          "made_for": {
+            "description": "With `version_locked`: the game version the file is made for (\"\" when it names none).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -2027,6 +2041,10 @@
           },
           "type": {
             "type": "string"
+          },
+          "version_locked": {
+            "description": "Its cheat file says `\"_version_lock\": true` and names another game version than the\ninstalled one (#1175): nothing of it is applied, and switching it on is refused.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5663,6 +5681,27 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "FolderRebindReq": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -43962,6 +44001,64 @@
             "required": false
           },
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/folder-rebind": {
+      "post": {
+        "description": "POST /api/ps5/folder-rebind `{addr, enabled?}` (#1184): reads, or with `enabled` sets, whether\nthe helper mounts registered folder games again after the PS5 restarts. Answers\n`{\"supported\":true,\"enabled\":B,\"mounter\":S}` or `{\"supported\":false}` (an older helper).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderRebindReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Read or set whether the helper mounts registered folder games again after a restart",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
         }
       }
     },

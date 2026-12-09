@@ -27,8 +27,44 @@ std::uint64_t jitter_us(std::uint64_t base_us) noexcept
 
 void RoomsNet::init(const char *hub_ws_url) noexcept
 {
+    pthread_mutex_lock(&lock_);
     if (!net::http_base_of(hub_ws_url, base_, sizeof base_))
         std::snprintf(base_, sizeof base_, "%s", "https://hub.phantomptr.com");
+    std::snprintf(shown_base_, sizeof shown_base_, "%s", base_);
+    pthread_mutex_unlock(&lock_);
+}
+
+void RoomsNet::set_hub(const char *hub_ws_url) noexcept
+{
+    char b[128];
+    if (!net::http_base_of(hub_ws_url, b, sizeof b))
+        return;
+    pthread_mutex_lock(&lock_);
+    if (std::strcmp(b, base_) != 0)
+    {
+        std::snprintf(base_, sizeof base_, "%s", b);
+        std::snprintf(shown_base_, sizeof shown_base_, "%s", b);
+        // nothing from the last hub stays on show: its rooms, its count, its status
+        v_.state = State::idle;
+        v_.list = rooms::List{};
+        v_.n_friends = 0;
+        v_.friends_known = false;
+        v_.open_now = -1;
+        v_.server = rooms::Server::checking;
+        v_.server_ms = -1;
+        v_.detail = Detail::none;
+        v_.detail_key[0] = 0;
+        want_detail_ = false;
+        want_list_ = true;
+        want_more_ = false;
+        pages_ = 0;
+        next_auto_ = 0;
+        next_count_ = 0;
+        next_friends_ = 0;
+        hub_reset_ = true;
+        rev_.fetch_add(1);
+    }
+    pthread_mutex_unlock(&lock_);
 }
 
 void RoomsNet::start() noexcept
@@ -245,7 +281,9 @@ bool RoomsNet::wait_turn(std::uint64_t &next_ok) noexcept
 int RoomsNet::hub_get(const char *path, std::uint64_t &next_ok, int *status, bool server) noexcept
 {
     char url[400];
+    pthread_mutex_lock(&lock_);
     std::snprintf(url, sizeof url, "%s%s", base_, path);
+    pthread_mutex_unlock(&lock_);
     int retry = 0;
     const std::uint64_t asked = net::now_us();
     const int st = http_.get(url, body_, sizeof body_, kTimeoutMs, &retry);
@@ -469,6 +507,13 @@ void RoomsNet::main() noexcept
     while (work_.keep())
     {
         pthread_mutex_lock(&lock_);
+        if (hub_reset_)
+        {
+            // another hub: the last one's waits (a 429, a backoff) are not this one's
+            hub_reset_ = false;
+            next_list_ = next_status_ = next_preview_ = next_find_ = 0;
+            fails_ = 0;
+        }
         const bool list = want_list_, more = want_more_, detail = want_detail_, find = want_find_;
         want_find_ = false;
         const bool friends = n_lobbies_ > 0 && net::now_us() >= next_friends_;

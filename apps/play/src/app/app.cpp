@@ -147,16 +147,10 @@ void App::load_settings() noexcept
     platform::music(settings_.music, settings_.music_volume);
     platform::sounds(settings_.sounds);
     apply_language();
+    load_hubs();
     easy_init();
     load_device();
-    char hub[160] = {};
-    std::snprintf(hub, sizeof hub, "%s/hub.txt", platform::data_dir());
-    char url[128] = {};
-    const long hl = platform::read_file(hub, url, sizeof url - 1);
-    for (long i = 0; i < hl; ++i)
-        if (url[i] == '\n' || url[i] == '\r')
-            url[i] = 0;
-    rooms_net_->init(hl > 0 ? url : WaitingRoom::kHubUrl);
+    rooms_net_->init(hubs_.current().url);
     load_resume();
     // Every time the app opens: the controls first (✕ "Got it"), then the first run's three short
     // pages (Settings › How it works shows them again) or what the app was opened for.
@@ -663,7 +657,7 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
     // The controls, as the app opens: ✕ goes on (nothing else leaves it)
     if (help_landing_ && screen_ == Screen::help)
         return input_help(p);
-    if ((p & pad::kOptions) && screen_ != Screen::playing && screen_ != Screen::settings &&
+    if ((p & pad::kOptions) && screen_ != Screen::playing && screen_ != Screen::settings && screen_ != Screen::hubs &&
         screen_ != Screen::keyboard && screen_ != Screen::notice && screen_ != Screen::confirm &&
         screen_ != Screen::host_chat)
     {
@@ -722,6 +716,7 @@ void App::on_input(std::uint32_t p, std::uint32_t held, std::uint64_t now) noexc
         break;
     case Screen::host: input_host(p); break;
     case Screen::settings: input_settings(p); break;
+    case Screen::hubs: input_hubs(p); break;
     case Screen::rooms: input_rooms(p); break;
     case Screen::details: input_details(p); break;
     case Screen::filter: input_filter(p); break;
@@ -1129,7 +1124,7 @@ void App::input_joining(std::uint32_t p) noexcept
 
 void App::input_settings(std::uint32_t p) noexcept
 {
-    constexpr int kRows = 10;
+    constexpr int kRows = 11;
     if (p & (pad::kCircle | pad::kOptions))
     {
         save();
@@ -1161,6 +1156,14 @@ void App::input_settings(std::uint32_t p) noexcept
     case 5:
         if (cross)
         {
+            go(Screen::hubs);
+            sel_ = hubs_.selected();
+            platform::blip(platform::Blip::choose);
+        }
+        return;
+    case 6:
+        if (cross)
+        {
             // said in words first: every computer, pairing and Play again pass goes
             confirm_ = Confirm{};
             confirm_.act = Confirm::forget_all;
@@ -1170,22 +1173,22 @@ void App::input_settings(std::uint32_t p) noexcept
             go(Screen::confirm);
         }
         return;
-    case 6:
+    case 7:
         if (cross)
             go(Screen::thanks);
         return;
-    case 7:
+    case 8:
         if (cross)
         {
             welcome_page_ = 0;
             go(Screen::welcome);
         }
         return;
-    case 8:
+    case 9:
         if (cross)
             go(Screen::help);
         return;
-    case 9:
+    case 10:
         if (cross)
         {
             pending_ = Pending::none;
@@ -1197,6 +1200,108 @@ void App::input_settings(std::uint32_t p) noexcept
     platform::sounds(settings_.sounds);
     platform::blip(platform::Blip::choose);
     save();
+}
+
+// ---- Settings › Rooms hub (#1166) -----------------------------------------------------------
+void App::load_hubs() noexcept
+{
+    char path[160], text[4096];
+    std::snprintf(path, sizeof path, "%s/hubs.json", platform::data_dir());
+    const long n = platform::read_file(path, text, sizeof text - 1);
+    if (n > 0)
+    {
+        text[n] = 0;
+        if (!hubs_.parse(text, static_cast<std::size_t>(n)))
+            log("hubs: %s is not readable; the PS5Upload hub only", path);
+    }
+    // An older way to use one's own hub (one line in hub.txt, then a restart): taken into the list
+    // once per address it names, and used. Choosing another hub in Settings afterwards sticks.
+    char txt[256];
+    std::snprintf(path, sizeof path, "%s/hub.txt", platform::data_dir());
+    const long tl = platform::read_file(path, txt, sizeof txt - 1);
+    if (tl > 0)
+    {
+        txt[tl] = 0;
+        if (hubs_.take_hub_txt(txt, static_cast<std::size_t>(tl)))
+        {
+            log("hubs: took hub.txt's hub into the list");
+            save_hubs();
+        }
+    }
+    char host[72] = {};
+    hubs::host_of(hubs_.current().url, host, sizeof host);
+    log("hubs: %d known, using %s", hubs_.count(), host);
+}
+
+void App::save_hubs() noexcept
+{
+    char path[160], text[4096];
+    std::snprintf(path, sizeof path, "%s/hubs.json", platform::data_dir());
+    const std::size_t n = hubs_.write(text, sizeof text);
+    if (!n || !platform::write_file(path, text, n))
+        log("hubs: could not save %s", path);
+}
+
+void App::apply_hub() noexcept
+{
+    const char *url = hubs_.current().url;
+    rooms_net_->set_hub(url);
+    room_.set_hub(url);
+    rv_ = rooms_net_->view();
+    dirty_ = true;
+}
+
+void App::use_hub(int i) noexcept
+{
+    if (!hubs_.select(i))
+        return;
+    save_hubs();
+    apply_hub();
+    std::snprintf(note_, sizeof note_, tr(S::hubs_using), hubs_.name(i));
+    note_until_ = net::now_us() + 3000000;
+}
+
+void App::input_hubs(std::uint32_t p) noexcept
+{
+    const int rows = hubs_.count() + 1; // the hubs, then "Add a hub"
+    if (p & (pad::kCircle | pad::kOptions))
+        return back();
+    sel_ = clampi(sel_, 0, rows - 1);
+    if (p & kUp)
+        sel_ = (sel_ + rows - 1) % rows, platform::blip(platform::Blip::move);
+    if (p & kDown)
+        sel_ = (sel_ + 1) % rows, platform::blip(platform::Blip::move);
+    if ((p & pad::kTriangle) && sel_ > 0 && sel_ < hubs_.count())
+    {
+        // said in words first; the official hub has no △
+        confirm_ = Confirm{};
+        confirm_.act = Confirm::remove_hub;
+        confirm_.hub = sel_;
+        confirm_.sel = 1; // Cancel first
+        std::snprintf(confirm_.title, sizeof confirm_.title, tr(S::hubs_remove_q), hubs_.name(sel_));
+        platform::blip(platform::Blip::choose);
+        go(Screen::confirm);
+        return;
+    }
+    if (!(p & pad::kCross))
+        return;
+    if (sel_ == hubs_.count())
+    {
+        if (hubs_.count() >= hubs::List::kMax)
+        {
+            std::snprintf(note_, sizeof note_, "%s", tr(S::hubs_full));
+            note_until_ = net::now_us() + 4000000;
+            platform::blip(platform::Blip::bad);
+            return;
+        }
+        hub_new_name_[0] = 0;
+        platform::blip(platform::Blip::choose);
+        open_keyboard(Kb::hub_name, tr(S::kb_title_hub_name), "", hubs::List::kNameMax, false);
+        return;
+    }
+    platform::blip(platform::Blip::choose);
+    if (sel_ != hubs_.selected())
+        use_hub(sel_);
 }
 
 // ---- the frame ----------------------------------------------------------------------------
@@ -1667,6 +1772,7 @@ void App::draw(std::uint32_t *ui_px, std::uint32_t *layer, std::uint64_t now, bo
     case Screen::joining: draw_joining(c, guest_view()); break;
     case Screen::host: draw_host(c, host_view()); break;
     case Screen::settings: draw_settings(c); break;
+    case Screen::hubs: draw_hubs(c); break;
     case Screen::rooms: draw_rooms(c); break;
     case Screen::details: draw_details(c); break;
     case Screen::filter: draw_filter(c); break;
@@ -2491,12 +2597,15 @@ void App::draw_settings(Canvas &c) noexcept
     char vol[16];
     std::snprintf(vol, sizeof vol, "%d%%", settings_.music_volume);
     const char *lang = ui::i18n::find(settings_.language) < 0 ? tr(S::lang_auto) : ui::i18n::name(language_);
-    const char *labels[10] = {tr(S::set_music), tr(S::set_volume), tr(S::set_sounds), tr(S::set_hints), tr(S::set_language),
-                              tr(S::set_forget), tr(S::set_thanks), tr(S::set_how), tr(S::help_title), tr(S::set_rules)};
-    const char *values[10] = {tr(settings_.music ? S::on : S::off), vol, tr(settings_.sounds ? S::on : S::off),
-                              tr(settings_.hints ? S::on : S::off), lang, nullptr, nullptr, nullptr, nullptr, nullptr};
-    for (int i = 0; i < 10; ++i)
-        draw_row(c, kLeft, kContent - 40 + i * 74, 1100, 64, sel_ == i, labels[i], nullptr, values[i]);
+    constexpr int kRows = 11;
+    const char *labels[kRows] = {tr(S::set_music),  tr(S::set_volume), tr(S::set_sounds), tr(S::set_hints),
+                                 tr(S::set_language), tr(S::set_hub),  tr(S::set_forget), tr(S::set_thanks),
+                                 tr(S::set_how),    tr(S::help_title), tr(S::set_rules)};
+    const char *values[kRows] = {tr(settings_.music ? S::on : S::off), vol, tr(settings_.sounds ? S::on : S::off),
+                                 tr(settings_.hints ? S::on : S::off), lang, hubs_.name(hubs_.selected()),
+                                 nullptr, nullptr, nullptr, nullptr, nullptr};
+    for (int i = 0; i < kRows; ++i)
+        draw_row(c, kLeft, kContent - 40 + i * 70, 1100, 62, sel_ == i, labels[i], nullptr, values[i]);
     // About, on the right
     const int ax = 1320, aw = 520;
     int y = kContent;
@@ -2513,5 +2622,36 @@ void App::draw_settings(Canvas &c) noexcept
     const int g[] = {G_CROSS, G_CIRCLE};
     const S l[] = {S::hint_change, S::hint_back};
     draw_hints(c, g, l, 2);
+}
+void App::draw_hubs(Canvas &c) noexcept
+{
+    draw_frame(c, tr(S::hubs_title));
+    const int n = hubs_.count();
+    sel_ = clampi(sel_, 0, n);
+    char addr[160];
+    for (int i = 0; i < n; ++i)
+    {
+        hubs::shown_address(hubs_.at(i).url, addr, sizeof addr);
+        draw_row(c, kLeft, kContent - 40 + i * 84, 1100, 76, sel_ == i, hubs_.name(i), addr,
+                 i == hubs_.selected() ? tr(S::hubs_in_use) : nullptr);
+    }
+    draw_row(c, kLeft, kContent - 40 + n * 84, 1100, 76, sel_ == n, tr(S::hubs_add),
+             n >= hubs::List::kMax ? tr(S::hubs_full) : nullptr, nullptr);
+    // What a hub is, on the right
+    const int ax = 1320, aw = 520;
+    int y = kContent;
+    y += c.text_wrap(Font::small, ax, y, aw, tr(S::hubs_intro), col::muted, 4) + 20;
+    c.text_wrap(Font::small, ax, y, aw, tr(S::hubs_trust), col::muted, 4);
+    const bool removable = sel_ > 0 && sel_ < n;
+    const int g[] = {G_CROSS, G_TRIANGLE, G_CIRCLE};
+    const S l[] = {S::hint_choose, S::hint_remove, S::hint_back};
+    if (removable)
+        draw_hints(c, g, l, 3);
+    else
+    {
+        const int g2[] = {G_CROSS, G_CIRCLE};
+        const S l2[] = {S::hint_choose, S::hint_back};
+        draw_hints(c, g2, l2, 2);
+    }
 }
 } // namespace play

@@ -137,12 +137,17 @@ export function displayName(i: Pick<LibItem, "title" | "name" | "title_id">): st
   return base || i.title_id || "?";
 }
 
+/** Where the console keeps an installed game on an extended drive (<drive>/user/app/<id>/app.pkg): the
+ *  game itself, not a copy of it (#1096). Newer helpers never list it; a scan an older one made may. */
+export const INSTALLED_AREA = /^\/mnt\/ext\d+\/user\/app\//;
+
 export function entriesOf(sources: LibSource[], scans: ReadonlyMap<string, LibScan | null>): Entry[] {
   const out: Entry[] = [];
   for (const s of sources) {
     const scan = scans.get(s.id);
     if (!scan) continue;
-    for (const it of scan.items)
+    for (const it of scan.items) {
+      if (s.id === CONSOLE_SOURCE && INSTALLED_AREA.test(it.path)) continue;
       out.push({
         ...it,
         key: `${s.id}:${it.path}`,
@@ -150,6 +155,7 @@ export function entriesOf(sources: LibSource[], scans: ReadonlyMap<string, LibSc
         sourceName: s.name,
         at: s.id === CONSOLE_SOURCE ? it.path : `smb://${s.id}/${it.path}`,
       });
+    }
   }
   return out.sort((a, b) => displayName(a).localeCompare(displayName(b)));
 }

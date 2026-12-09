@@ -220,6 +220,7 @@ methods! {
     (INSTALLER_ENSURE, 212, "INSTALLER_ENSURE"),
     (INSTALL_CANCEL, 213, "INSTALL_CANCEL"),
     (ADDON_UNINSTALL, 214, "ADDON_UNINSTALL"),
+    (FOLDER_REBIND, 215, "FOLDER_REBIND"),
 }
 
 /// A management call the payload refused.

@@ -30,6 +30,9 @@ changes, change it here, in both readers, and add a case.
 - Never walked: names starting with `.`; names starting with `$`; `System Volume Information`,
   `@eaDir`, `#recycle`, `#snapshot`, `lost+found`, `Thumbs`. A game deleted into a NAS recycle
   bin is not another copy.
+- On the console's own drives (PS5 page): the helper's `/data/ps5upload`, and on an extended drive
+  `<drive>/user` and `<drive>/ps5upload/restore`. `/mnt/ext1/user/app/<id>/app.pkg` is the
+  installed game itself, not a copy (#1096).
 - A folder dump is game data: its folders (`sce_sys/`, `fakelib/`, …) are not walked. The files
   directly beside its `sce_sys/` **are** listed when they are packages, images or archives (#1001: a
   backport folder holds the overlay and the backported update package next to it).

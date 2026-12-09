@@ -25,4 +25,8 @@
 size_t net_ports_scan(const char *body, size_t body_len, int first, int last, char *resp,
                       size_t cap);
 
+/* Whether something holds TCP `port` on any address: the same passive bind as the scan (nothing is
+ * connected, sent or held). 1 held, 0 free, -1 the bind failed for another reason. */
+int net_ports_tcp_held(int port);
+
 #endif

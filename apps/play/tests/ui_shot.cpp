@@ -390,6 +390,23 @@ int main(int argc, char **argv)
     f.pin.seconds_left = 271;
     shot("host-helper", App::Screen::host, f);
     shot("settings", App::Screen::settings, f);
+    {
+        // Settings › Rooms hub (#1166): the official hub, two of one's own, one in use
+        hubs::List hl;
+        hl.add("Sam's hub", "https://play.example.com");
+        hl.add("", "https://hub.friends.example:8443");
+        hl.select(1);
+        app.fake(App::Screen::hubs, f);
+        app.fake_hubs(hl, 2);
+        snap("hubs");
+        // an invite for a room on a hub not in the list: asked first
+        app.fake(App::Screen::home, f);
+        app.fake_hubs(hubs::List{}, 0);
+        invite::Invite inv;
+        invite::add_link("https://play.other.example/join/#lobby=AAAAAAAAAAAAAAAAAAAAAh&hub=play.other.example&n=Sam", inv);
+        app.fake_hub_ask(inv);
+        snap("hub-ask");
+    }
 
     // ---- Play Rooms (docs/ROOMS.md) ----
     App::Fake r;

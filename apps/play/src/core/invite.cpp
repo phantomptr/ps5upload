@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "invite.hpp"
 
+#include "hubs.hpp"
 #include "json.hpp"
 #include "proto.hpp"
 
@@ -334,6 +335,14 @@ bool private_v4(const char *addr, bool *tailnet) noexcept
     return ts || o[0] == 10 || (o[0] == 172 && (o[1] & 0xf0) == 16) || (o[0] == 192 && o[1] == 168);
 }
 
+// The link's `hub=` (a host, with a port maybe), when it is one (#1166).
+static void take_hub(const char *frag, Invite &inv) noexcept
+{
+    char h[80];
+    if (!inv.hub[0] && frag_get(frag, "hub", h, sizeof h) && hubs::host_ok(h))
+        std::snprintf(inv.hub, sizeof inv.hub, "%s", h);
+}
+
 bool add_link(const char *link, Invite &inv) noexcept
 {
     while (*link == ' ')
@@ -362,6 +371,7 @@ bool add_link(const char *link, Invite &inv) noexcept
         inv.internet = true;
         if (frag_get(u.frag, "n", v, sizeof v))
             put_name(inv.name, sizeof inv.name, v);
+        take_hub(u.frag, inv);
         return true;
     }
     if (frag_get(u.frag, "room", v, sizeof v))
@@ -377,6 +387,7 @@ bool add_link(const char *link, Invite &inv) noexcept
             std::snprintf(inv.room, sizeof inv.room, "%s", v);
             std::snprintf(inv.fp, sizeof inv.fp, "%s", fp);
         }
+        take_hub(u.frag, inv);
         if (frag_get(u.frag, "lan", v, sizeof v))
             add_route(v, inv);
         if (frag_get(u.frag, "ts", v, sizeof v))

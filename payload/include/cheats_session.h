@@ -98,6 +98,7 @@ typedef struct {
     uint64_t key;                          /* stable across passes: file + entry */
     int      flat;                         /* its index in the mod list; -1 for a patch */
     int      slot;                         /* cheats.c's own handle, passed back to it */
+    int      silent;                       /* its file says "_silent": not in the announcement */
     char     name[CHEATS_SESSION_NAME_MAX];
 } cheats_item_t;
 

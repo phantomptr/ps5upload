@@ -640,6 +640,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/ps5/files/prefs"),
     ("POST", "/api/ps5/files/prefs/set"),
     ("GET", "/api/ps5/focus"),
+    ("POST", "/api/ps5/folder-rebind"),
     ("GET", "/api/ps5/folder-sizes"),
     ("POST", "/api/ps5/folder-sizes/cancel"),
     ("POST", "/api/ps5/folder-sizes/measure"),

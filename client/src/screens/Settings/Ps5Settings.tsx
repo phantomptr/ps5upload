@@ -11,6 +11,7 @@ import type { KeepPs5AwakeMode } from "../../state/uploadSettings";
 import TailnetPanel from "../Connection/TailnetPanel";
 import { payloadCardLink } from "../Payloads/payloadTabs";
 import { AutoBringUpToggle, BringUpPlaylistSelect } from "./ConsoleBringUp";
+import { FolderRebindSettings } from "./FolderRebindSettings";
 import { MinionConsoleSettings } from "./MinionSettings";
 import { PlayAppInstall } from "../Play/PlayAppInstall";
 import { RemovePs5Upload } from "./RemovePs5Upload";
@@ -250,6 +251,10 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
             "A last resort for a package that is already on this PS5, when it refuses the package from its own storage and cannot fetch it from this computer either. Only used for a base game that is not installed, so it cannot remove anything. Unproven: it has worked on firmware 11.20 and is refused on 13.60, so it is set for each PS5. If you try it, please report whether it worked.",
           )}
         />
+      </Section>
+
+      <Section title={tr("settings_card_folder_games", undefined, "Folder games")} full>
+        <FolderRebindSettings host={host} />
       </Section>
 
       <GroupHeading>{tr("settings_group_ps5_elsewhere", undefined, "More for this PS5")}</GroupHeading>

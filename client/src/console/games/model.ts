@@ -86,6 +86,24 @@ export async function listDirs(callFn: CallFn, path: string): Promise<{ names: s
   }
 }
 
+/** Where the console keeps installed add-ons: <root>/user/addcont/<title id>/<label>. */
+export const ADDON_ROOTS = ["/user/addcont", "/mnt/ext0/user/addcont", "/mnt/ext1/user/addcont"] as const;
+
+/** The labels of `titleId`'s installed add-ons (their folder names, upper case), on any drive (#1096).
+ *  A drive or folder that is not there has none. Never throws. */
+export async function installedAddonLabels(titleId: string, callFn: CallFn = call): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!TITLE_ID_RE.test(titleId)) return out;
+  for (const root of ADDON_ROOTS) {
+    try {
+      for (const n of (await listDirs(callFn, `${root}/${titleId}`)).names) out.add(n.toUpperCase());
+    } catch {
+      // not on this drive
+    }
+  }
+  return out;
+}
+
 export interface Registered {
   titleId: string;
   name: string;

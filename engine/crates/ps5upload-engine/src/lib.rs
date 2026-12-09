@@ -15268,6 +15268,10 @@ fn build_app_and_mcp(
             "/api/ps5/minion/tile",
             post(console_files_api::minion_tile_handler),
         )
+        .route(
+            "/api/ps5/folder-rebind",
+            post(console_files_api::folder_rebind_handler),
+        )
         .route("/api/ps5/fs/stat", post(console_files_api::stat_handler))
         .route("/api/ps5/fs/chmod", post(ps5_fs_chmod))
         .route("/api/ps5/fs/mkdir", post(ps5_fs_mkdir))

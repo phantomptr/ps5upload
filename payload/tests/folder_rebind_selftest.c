@@ -116,6 +116,32 @@ int main(void) {
     assert(!folder_rebind_is_mounter_process(""));
     assert(!folder_rebind_is_mounter_process(NULL));
 
+    /* Kraken Mount sent through a loader is listed as "payload.elf" (#1184): not by name... */
+    assert(!folder_rebind_is_mounter_process("payload.elf"));
+    /* ...but by its folder plus its API port. Either alone is not enough: the folder stays after it
+     * is gone, and another payload may hold the port. */
+    assert(folder_rebind_kraken_running(1, 1));
+    assert(!folder_rebind_kraken_running(1, 0));
+    assert(!folder_rebind_kraken_running(0, 1));
+    assert(!folder_rebind_kraken_running(0, 0));
+    /* Found that way it is a mounter like any other: every title left alone, nothing bound. */
+    f = base();
+    f.mounter_running = folder_rebind_kraken_running(1, 1);
+    assert(folder_rebind_decide(&f) == FOLDER_REBIND_MOUNTER);
+
+    /* The pass: the setting off binds and unbinds nothing, whatever else is true. */
+    for (int first = 0; first <= 1; first++)
+        for (int kd = 0; kd <= 1; kd++)
+            for (int kp = 0; kp <= 1; kp++)
+                assert(folder_rebind_pass_plan(0, first, kd, kp) == FOLDER_REBIND_PASS_OFF);
+    /* On (the default): as before, unless Kraken Mount is on the console but not up at the first
+     * pass after a start: that pass waits (the helper's loop lets it wait once). */
+    assert(folder_rebind_pass_plan(1, 1, 0, 0) == FOLDER_REBIND_PASS_RUN);
+    assert(folder_rebind_pass_plan(1, 1, 1, 0) == FOLDER_REBIND_PASS_WAIT);
+    assert(folder_rebind_pass_plan(1, 1, 1, 1) == FOLDER_REBIND_PASS_RUN); /* runs, finds the mounter */
+    assert(folder_rebind_pass_plan(1, 0, 1, 0) == FOLDER_REBIND_PASS_RUN);
+    assert(folder_rebind_pass_plan(1, 0, 0, 0) == FOLDER_REBIND_PASS_RUN);
+
     /* Logged: a change, and every bind; a quiet minute-by-minute pass otherwise. */
     assert(folder_rebind_worth_logging(FOLDER_REBIND_NOT_OURS, FOLDER_REBIND_NO_SOURCE));
     assert(!folder_rebind_worth_logging(FOLDER_REBIND_NO_SOURCE, FOLDER_REBIND_NO_SOURCE));

@@ -1019,15 +1019,46 @@ void App::draw_menu(Canvas &c) noexcept
 void App::input_confirm(std::uint32_t p) noexcept
 {
     const bool remove = confirm_.act == Confirm::remove;
-    const int n = remove ? 4 : 2;
+    const bool hub_ask = confirm_.act == Confirm::hub_invite;
+    const int n = remove ? 4 : hub_ask ? 3 : 2;
     if (p & pad::kCircle)
+    {
+        if (hub_ask)
+            hub_inv_ = invite::Invite{}; // not used: gone (it may hold a password)
         return back();
+    }
     if (p & kUp)
         confirm_.sel = (confirm_.sel + n - 1) % n, platform::blip(platform::Blip::move);
     if (p & kDown)
         confirm_.sel = (confirm_.sel + 1) % n, platform::blip(platform::Blip::move);
     if (!(p & pad::kCross))
         return;
+    if (hub_ask)
+    {
+        // An invite for a room on a hub not in the list: this once, saved and used, or nothing.
+        invite::Invite inv = hub_inv_;
+        hub_inv_ = invite::Invite{};
+        char url[128];
+        if (confirm_.sel == 2 || !hubs::normalize(inv.hub, url, sizeof url))
+        {
+            std::memset(inv.password, 0, sizeof inv.password);
+            return back();
+        }
+        if (confirm_.sel == 1)
+        {
+            const hubs::List::Add a = hubs_.add("", url);
+            if (a == hubs::List::Add::added)
+                save_hubs();
+            log("hubs: an invite's hub %s", a == hubs::List::Add::added ? "saved" : a == hubs::List::Add::full ? "not saved (the list is full)" : "not saved");
+        }
+        else
+            log("hubs: an invite's hub, used this once");
+        platform::blip(platform::Blip::choose);
+        back();
+        join_invite_at(inv, url);
+        std::memset(inv.password, 0, sizeof inv.password);
+        return;
+    }
     const int go_row = remove ? 2 : 0, cancel_row = remove ? 3 : 1;
     if (remove && confirm_.sel == 0)
     {
@@ -1107,6 +1138,21 @@ void App::input_confirm(std::uint32_t p) noexcept
         note_until_ = net::now_us() + 3000000;
         sent = true;
         break;
+    case Confirm::remove_hub:
+    {
+        const bool was_used = confirm_.hub == hubs_.selected();
+        sent = hubs_.remove(confirm_.hub);
+        if (sent)
+        {
+            save_hubs();
+            if (was_used)
+                apply_hub(); // the official hub now
+            std::snprintf(note_, sizeof note_, "%s", tr(S::hubs_removed));
+            note_until_ = net::now_us() + 3000000;
+        }
+        break;
+    }
+    case Confirm::hub_invite: break; // above
     case Confirm::forget_host:
         if (const Host *h = settings_.find(confirm_.host_addr, confirm_.host_port))
         {
@@ -1144,6 +1190,18 @@ void App::draw_confirm(Canvas &c) noexcept
         go_label = S::take_all_go, cancel_label = S::cancel;
     else if (confirm_.act == Confirm::forget_all || confirm_.act == Confirm::forget_host)
         go_label = S::hint_forget, cancel_label = S::cancel;
+    else if (confirm_.act == Confirm::remove_hub)
+        go_label = S::hint_remove, cancel_label = S::cancel;
+    else if (confirm_.act == Confirm::hub_invite)
+    {
+        draw_row(c, kLeft, y, 800, 96, confirm_.sel == 0, tr(S::hub_once), nullptr);
+        draw_row(c, kLeft, y + 112, 800, 96, confirm_.sel == 1, tr(S::hub_save), nullptr);
+        draw_row(c, kLeft, y + 224, 800, 96, confirm_.sel == 2, tr(S::cancel), nullptr);
+        const int g[] = {G_CROSS, G_CIRCLE};
+        const S l[] = {S::hint_choose, S::hint_back};
+        draw_hints(c, g, l, 2);
+        return;
+    }
     else if (confirm_.act == Confirm::unblock)
     {
         std::snprintf(unblock, sizeof unblock, tr(S::room_unblock), confirm_.who);

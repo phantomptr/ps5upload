@@ -747,7 +747,25 @@ namespace play::ui
     X(hs_err_helper_timeout, "The PS5Upload helper was sent but didn't start in time. Look at PS5Upload on %s.") \
     X(hs_err_other, "That didn't work (%s). Try again, or look at PS5Upload on %s.") \
     X(hv_voice_note, "Talk to the room from here. Voice stops if a game starts on this PS5: the PS5 closes this app.") \
-    X(hv_mic_moved, "Your mic is on in PS5Upload on the computer now. Turn it on here to talk from the TV.")
+    X(hv_mic_moved, "Your mic is on in PS5Upload on the computer now. Turn it on here to talk from the TV.") \
+    X(set_hub, "Rooms hub") \
+    X(hubs_title, "Rooms hub") \
+    X(hubs_intro, "Rooms, room codes and the phone code use one hub at a time. The PS5Upload hub is always here. Add your own or a friend's hub, then press ✕ on it to use it.") \
+    X(hubs_trust, "Only add hubs you trust. An invite for a room on a hub that isn't in this list asks you first.") \
+    X(hubs_in_use, "In use") \
+    X(hubs_add, "Add a hub") \
+    X(hubs_added, "Hub added. Press ✕ on it to use it.") \
+    X(hubs_exists, "That hub is in the list already.") \
+    X(hubs_bad, "That isn't an https address. Type it like https://play.example.com") \
+    X(hubs_full, "The list is full. Remove a hub first.") \
+    X(hubs_using, "Rooms now uses %s.") \
+    X(hubs_remove_q, "Remove %s from your hubs?") \
+    X(hubs_removed, "Removed.") \
+    X(kb_title_hub_name, "A name for this hub") \
+    X(kb_title_hub_addr, "The hub's address (https://…)") \
+    X(hub_ask_q, "This invite is for a room on another hub, %s, that isn't in your list. Only use hubs you trust. Use it?") \
+    X(hub_once, "Use it this time") \
+    X(hub_save, "Save it and use it")
 
 enum class S : int
 {

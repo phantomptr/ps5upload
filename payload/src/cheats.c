@@ -660,6 +660,9 @@ typedef struct {
     char        xml_path[MAX_CHEAT_FILEPATH];
     int         xml_entry;
     char        xml_ver[32];    /* the entry's AppVer */
+    int         silent;         /* "_silent": no notice on the console when it is switched (#1175) */
+    int         ver_lock;       /* its file's "_version_lock": only for the game version ... */
+    char        lock_ver[32];   /* ... its file's "version" names (#1175) */
     mem_entry_t *mem;           /* heap, mem_cap long (cheat_mod_clear frees it) */
     int         mem_count;
     int         mem_cap;
@@ -795,6 +798,13 @@ static int parse_json_file(const char *json, size_t json_len,
     cj_top_str(json, "id", cf->title_id, sizeof(cf->title_id));
     cj_top_str(json, "name", cf->game_name, sizeof(cf->game_name));
     cj_top_str(json, "process", cf->process, sizeof(cf->process));
+    /* Optional (#1175): "_version_lock":true keeps the whole file to the game version its
+     * "version" names. A file without it is as before. */
+    char file_ver[32] = "";
+    cj_top_str(json, "version", file_ver, sizeof file_ver);
+    /* Present and anything but a literal false locks (a "true" string or a 1 must not quietly
+     * leave the file unlocked: unknown means locked). */
+    int ver_lock = cj_top_value(json, "_version_lock") != NULL && cj_top_bool(json, "_version_lock") != 0;
 
     /* Find "mods":[ */
     const char *p = strstr(json, "\"mods\"");
@@ -835,6 +845,9 @@ static int parse_json_file(const char *json, size_t json_len,
         if (json_bool(mod_buf, "_sonic_enabled", &bval) == 0) {
             m->enabled = bval;
         }
+        m->silent = cj_bool_before(mod_buf, NULL, "_silent") == 1;
+        m->ver_lock = ver_lock;
+        snprintf(m->lock_ver, sizeof m->lock_ver, "%s", file_ver);
 
         /* Parse memory array */
         const char *mp = strstr(mod_buf, "\"memory\"");
@@ -1617,6 +1630,28 @@ static void game_versions_of(pid_t pid, const char *title, game_ver_t *v) {
     g_gv_cache.pid = pid;
     snprintf(g_gv_cache.title, sizeof g_gv_cache.title, "%s", title);
     g_gv_cache.v = *v;
+}
+
+/* The version shown for the game: a PS5 game's content version, else a PS4 game's. */
+static const char *gv_shown(const game_ver_t *v) { return v->content[0] ? v->content : v->app; }
+
+/* A cheat of a version-locked file that is not for this game version (#1175): 1, and nothing of
+ * it may be written. */
+static int mod_locked_out(const cheat_mod_t *m, const game_ver_t *v) {
+    return m->ver_lock && !cj_version_lock_ok(1, m->lock_ver, v->content, v->app);
+}
+
+/* Why a locked-out cheat cannot go on, for the apps. */
+static void locked_out_err(const cheat_mod_t *m, const game_ver_t *v, char *err, size_t err_cap) {
+    if (!err) return;
+    if (!m->lock_ver[0])
+        snprintf(err, err_cap, "this cheat file is locked to its game version but does not name one");
+    else if (gv_shown(v)[0])
+        snprintf(err, err_cap, "this cheat file is made for game version %s; the game is %s",
+                 m->lock_ver, gv_shown(v));
+    else
+        snprintf(err, err_cap, "this cheat file is made for game version %s; the game's version "
+                 "cannot be read", m->lock_ver);
 }
 
 /* What an applied entry wrote, so it can be put back: an entry's pattern lines cannot be found
@@ -2549,6 +2584,7 @@ static int sess_list(void *ctx, const char *title, cheats_item_t *items, int max
         items[k].key = g_slots[i].key;
         items[k].flat = g_slots[i].flat;
         items[k].slot = i;
+        items[k].silent = g_slots[i].mod->silent;
         snprintf(items[k].name, sizeof items[k].name, "%s",
                  g_slots[i].mod->name[0] ? g_slots[i].mod->name : "Cheat");
     }
@@ -2593,6 +2629,17 @@ static int sess_apply(void *vctx, cheats_session_t *s, const cheats_item_t *it, 
     if ((!c->force && !atomic_load(&g_engine_enabled)) || !still_on_pass(c, sl)) {
         pthread_mutex_unlock(&g_apply_lock);
         return CHEATS_OUT_GONE;
+    }
+    /* Its file is locked to another game version (#1175): left out without a word, every
+     * launch; the apps show why. Checked here, against this process, not when the files were
+     * read: the game can be updated while they stay the same. */
+    if (mod->ver_lock) {
+        game_ver_t gv;
+        game_versions_of(c->pid, c->title, &gv);
+        if (mod_locked_out(mod, &gv)) {
+            pthread_mutex_unlock(&g_apply_lock);
+            return CHEATS_OUT_GONE;
+        }
     }
     if (mod->xml_path[0]) {
         rc = reapply ? xml_reapply_locked(c->pid, mod, &hk, why, why_cap)
@@ -3356,6 +3403,16 @@ int cheats_list_mods(const char *title_id, char *buf, size_t cap,
                 }
                 other = (gv.content[0] || gv.app[0]) && !gp_version_ok(m->xml_ver, gv.content, gv.app);
             }
+            /* Its file is locked to another game version (#1175): the apps say which and keep
+             * the switch off. */
+            int locked = 0;
+            if (m->ver_lock) {
+                if (!have_gv) {
+                    game_versions(title_id, &gv);
+                    have_gv = 1;
+                }
+                locked = mod_locked_out(m, &gv);
+            }
             /* The type is the file's own text too: escaped like the name. */
             jb_raw(&jb, "\",\"type\":\"");
             jb_str(&jb, m->type);
@@ -3363,6 +3420,13 @@ int cheats_list_mods(const char *title_id, char *buf, size_t cap,
                       m->enabled ? "true" : "false",
                       m->xml_path[0] ? ",\"format\":\"xml\"" : "",
                       other ? ",\"other_version\":true" : "");
+            if (locked) {
+                jb_raw(&jb, ",\"version_locked\":true,\"made_for\":\"");
+                jb_str(&jb, m->lock_ver);
+                jb_raw(&jb, "\",\"game_version\":\"");
+                jb_str(&jb, gv_shown(&gv));
+                jb_raw(&jb, "\"");
+            }
             const char *stn = NULL;
             for (int k = 0; m->enabled && k < n_snap && !stn; k++) {
                 if (snap[k].flat != flat) continue;
@@ -3603,8 +3667,21 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
     cheat_range_t *keep = NULL;
     int n_keep = 0;
     int rc = 0;
+    int is_button = strcmp(mod->type, "button") == 0;
     pthread_mutex_lock(&g_apply_lock);
-    if (!turn_on) {
+    /* Its file is locked to another game version (#1175): nothing of it is written. On is
+     * refused; off only saves the switch (it was never applied to this version). */
+    int locked_out = 0;
+    if (mod->ver_lock) {
+        game_ver_t gv;
+        game_versions_of(pid, title_id, &gv);
+        locked_out = mod_locked_out(mod, &gv);
+        if (locked_out && (turn_on || is_button)) {
+            locked_out_err(mod, &gv, err, err_cap);
+            rc = -1;
+        }
+    }
+    if (rc == 0 && !turn_on && !locked_out) {
         keep = (cheat_range_t *)calloc(KEEP_RANGES_MAX, sizeof(cheat_range_t));
         n_keep = keep ? collect_enabled_ranges(pid, base, title_id, mod_index, keep,
                                                KEEP_RANGES_MAX)
@@ -3616,7 +3693,8 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
             rc = -1;
         }
     }
-    if (rc == 0) rc = apply_mod_locked(pid, mod_base, mod, turn_on, keep, n_keep, NULL, err, err_cap);
+    if (rc == 0 && !locked_out)
+        rc = apply_mod_locked(pid, mod_base, mod, turn_on, keep, n_keep, NULL, err, err_cap);
     int save_failed = 0;
     if (rc == 0 && strcmp(mod->type, "button") != 0) {
         /* Update persisted state (only for checkbox type). Off is saved as an explicit false
@@ -3655,7 +3733,8 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
          * one place the player is looking at the TV rather than the app.
          * Naming the cheat matters more than naming the game here: the
          * player already knows what they are playing, and what they need
-         * confirmed is WHICH cheat took. */
+         * confirmed is WHICH cheat took. A cheat its file marks "_silent" (#1175) is switched
+         * without it, and so is a locked-out one only saved as off. */
         char msg[256];
         const char *label = mod->name[0] ? mod->name : "Cheat";
         if (strcmp(mod->type, "button") == 0) {
@@ -3663,7 +3742,7 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
         } else {
             snprintf(msg, sizeof(msg), "%s %s", label, turn_on ? "on" : "off");
         }
-        notif_send_serialised(msg, NOTIF_LEVEL_INFO);
+        if (!mod->silent && !locked_out) notif_send_serialised(msg, NOTIF_LEVEL_INFO);
     }
     /* Turned off in the game, but not saved: say so (the app shows it). It stays off while the
      * game runs; the next launch would apply it again. */

@@ -1548,6 +1548,9 @@ button {
 }
 .cw-libpart {
   display: flex;
+  /* #1096: many buttons beside a long name or path go to the next line; kept on one line they took
+     all the width and the text wrapped one letter per line */
+  flex-wrap: wrap;
   align-items: center;
   margin-bottom: 0.5rem;
   padding: 0.6rem 0.9rem;
@@ -1556,8 +1559,8 @@ button {
   border: 1px solid var(--color-border);
 }
 .cw-libpart-text {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 16rem;
+  min-width: min(16rem, 100%);
 }
 .cw-libpart-tags .cw-tag {
   margin: 0;
@@ -1577,7 +1580,8 @@ button {
   overflow-wrap: anywhere;
 }
 .cw-libpart-actions {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;

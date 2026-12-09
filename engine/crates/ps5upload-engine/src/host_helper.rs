@@ -4,7 +4,10 @@
 //! Sending a helper while one runs has powered consoles off, so this sends only when the console
 //! itself proved there is none, the way the status check says it ([`seen_of`]): the helper's port
 //! refused the connection outright **and** the payload loader took one (the engine's
-//! `HELPER_DOWN_LOADER_UP` verdict). Anything else (an answer of any kind, a slow or silent
+//! `HELPER_DOWN_LOADER_UP` verdict), or the helper's port and the loader's both refused it but
+//! Payload Manager answers on :8084 (the send's own fallback when the loader does not answer, the
+//! way the Connection screen's Send helper and `POST /api/pkg/payload-restore` reach it). Anything
+//! else (an answer of any kind, a slow or silent
 //! console, rest mode, a helper just sent and still starting, a pairing question, no status at
 //! all) leaves hosting exactly as it was before this existed: no send.
 //!
@@ -34,7 +37,9 @@ pub(crate) enum Seen {
     Up,
     /// Nothing on the helper's port (the connection refused) and the loader took a connection.
     DownLoaderUp,
-    /// Nothing on the helper's port nor on the loader's.
+    /// Nothing on the helper's port nor on the loader's, but Payload Manager answers (:8084).
+    DownPmUp,
+    /// Nothing on the helper's port nor on the loader's, nor Payload Manager.
     DownLoaderDown,
     /// Anything else: slow, silent, asleep, starting, wants pairing, answered oddly, not asked.
     Unknown,
@@ -88,8 +93,10 @@ pub(crate) fn plan(seen: Seen, sent_ago: Option<Duration>, can_send: bool) -> Pl
     match seen {
         Seen::Up | Seen::Unknown => Plan::AsBefore,
         Seen::DownLoaderDown => Plan::Fail("helper_no_loader"),
-        Seen::DownLoaderUp if !can_send => Plan::AsBefore,
-        Seen::DownLoaderUp => {
+        Seen::DownLoaderUp | Seen::DownPmUp if !can_send => Plan::AsBefore,
+        // The gate sends through the loader, and through Payload Manager when the loader does not
+        // answer (payload_lifecycle::send_payload_image_with): the same rules either way.
+        Seen::DownLoaderUp | Seen::DownPmUp => {
             if crate::helper_send::cooldown_refusal(sent_ago, crate::helper_send::Mode::Auto, false)
                 .is_some()
             {
@@ -98,6 +105,16 @@ pub(crate) fn plan(seen: Seen, sent_ago: Option<Duration>, can_send: bool) -> Pl
                 Plan::Send
             }
         }
+    }
+}
+
+/// #1168: with nothing on the helper's port nor the loader's, Payload Manager can still take the
+/// helper (the send falls back to it). `pm_answers` asks it (`GET /version` on :8084), only then.
+pub(crate) fn with_payload_manager(seen: Seen, pm_answers: impl FnOnce() -> bool) -> Seen {
+    if seen == Seen::DownLoaderDown && pm_answers() {
+        Seen::DownPmUp
+    } else {
+        seen
     }
 }
 
@@ -136,7 +153,9 @@ pub(crate) fn plan_for(console: &str) -> Plan {
             test_seam::can_send(),
         );
     }
-    let seen = seen_of(&status_now(console));
+    let seen = with_payload_manager(seen_of(&status_now(console)), || {
+        ps5upload_core::payload_manager::version(console).is_ok()
+    });
     let p = plan(
         seen,
         crate::helper_send::sent_ago(console),
@@ -429,13 +448,48 @@ mod tests {
             plan(Seen::DownLoaderUp, Some(Duration::from_secs(10)), true),
             Plan::Fail("helper_refused")
         );
-        // Absent with no loader to take it: said, nothing sent.
+        // Absent with no loader and no Payload Manager to take it: said, nothing sent.
         assert_eq!(
             plan(Seen::DownLoaderDown, None, true),
             Plan::Fail("helper_no_loader")
         );
+        // #1168: absent, no loader, but Payload Manager answers: sent the same guarded way.
+        assert_eq!(plan(Seen::DownPmUp, None, true), Plan::Send);
+        assert_eq!(
+            plan(Seen::DownPmUp, Some(Duration::from_secs(10)), true),
+            Plan::Fail("helper_refused")
+        );
+        assert_eq!(
+            plan(
+                Seen::DownPmUp,
+                Some(crate::helper_send::RESEND_COOLDOWN),
+                true
+            ),
+            Plan::Send
+        );
         // The engine does not know its installs: as before.
         assert_eq!(plan(Seen::DownLoaderUp, None, false), Plan::AsBefore);
+        assert_eq!(plan(Seen::DownPmUp, None, false), Plan::AsBefore);
+    }
+
+    #[test]
+    fn payload_manager_is_asked_only_when_neither_helper_nor_loader_answers() {
+        // Neither answers: Payload Manager decides.
+        assert_eq!(
+            with_payload_manager(Seen::DownLoaderDown, || true),
+            Seen::DownPmUp
+        );
+        assert_eq!(
+            with_payload_manager(Seen::DownLoaderDown, || false),
+            Seen::DownLoaderDown
+        );
+        // Anything else is kept, and Payload Manager is never asked.
+        for seen in [Seen::Up, Seen::Unknown, Seen::DownLoaderUp] {
+            assert_eq!(
+                with_payload_manager(seen, || panic!("not asked for {seen:?}")),
+                seen
+            );
+        }
     }
 
     #[test]

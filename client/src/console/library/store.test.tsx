@@ -13,9 +13,12 @@ import {
   badgeOf,
   cardVersion,
   filterShow,
+  filterStorePlatform,
   installPlan,
   lockedBy,
   mergeStore,
+  onConsole,
+  addonLabel,
   PAGE_SIZE,
   partOffer,
   searchStore,
@@ -124,6 +127,18 @@ describe("Games grid model (#1073)", () => {
     expect(mergeStore(GROUPS, installed, "nas00001").some((s) => s.titleId === "PPSA00002")).toBe(false);
     // not read yet: nothing joined, nothing added
     expect(mergeStore(GROUPS, null).every((s) => s.installed === null)).toBe(true);
+  });
+
+  it("an installed homebrew app whose id names no platform stays under PS4 and PS5 (#1096)", () => {
+    const installed = new Map<string, InstalledTitle>([
+      ["ALEM00001", { version: null, name: "Alembic" }],
+      ["PPSA00002", { version: "01.00", name: "Only Installed" }],
+    ]);
+    const list = mergeStore(GROUPS, installed);
+    const titles = (p: "all" | "ps4" | "ps5") => filterStorePlatform(list, p).map((s) => s.title);
+    expect(titles("ps5")).toEqual(["Alembic", "Astro Bot", "Only Installed", "Venus"]);
+    expect(titles("ps4")).toEqual(["Alembic", "Jak X"]);
+    expect(titles("all")).toEqual(["Alembic", "Astro Bot", "Jak X", "Only Installed", "Venus"]);
   });
 
   it("badges Installed, Update available, Not installed, Installing and Queued", () => {
@@ -382,7 +397,9 @@ describe("a newer full copy over the installed game (#1073)", () => {
     const v2 = venus.parts.find((p) => p.entry.name === "Venus-2.pkg")!;
     const v10 = venus.parts.find((p) => p.entry.name === "Venus-10.pkg")!;
     expect(partOffer(v10, { version: "01.000.002" })).toEqual({ kind: "replace", from: "01.000.002", to: "01.000.010" });
-    expect(partOffer(v2, { version: "01.000.002" })).toEqual({ kind: "installed", version: "01.000.002" });
+    // the installed version itself: Reinstall (#1096), through the same replace as a newer one
+    expect(partOffer(v2, { version: "01.000.002" })).toEqual({ kind: "same", version: "01.000.002" });
+    expect(partOffer(v2, { version: "01.000.003" })).toEqual({ kind: "installed", version: "01.000.003" });
     expect(partOffer(v2, { version: "1.0.9" })).toEqual({ kind: "installed", version: "1.0.9" });
     expect(partOffer(v2, { version: null })).toEqual({ kind: "installed", version: null });
     expect(partOffer(v2, null)).toEqual({ kind: "install" });
@@ -413,12 +430,79 @@ describe("a newer full copy over the installed game (#1073)", () => {
     expect(h).toContain(t("cw_lib_reinstall_version", { version: "01.000.010" }));
     expect(h).toContain(t("cw_lib_badge_update_available", { from: "01.000.002", to: "01.000.010" }));
     expect(h).toContain('data-action="lib-reinstall-part"');
-    // the installed version's own copy keeps Install (refused when pressed)
-    expect(h).toContain('data-action="lib-install-part"');
+    // the installed version's own copy says Reinstall (#1096)
+    expect(h).toContain(`<span>${t("cw_pkg_reinstall")}</span>`);
+    expect(h).not.toContain('data-action="lib-install-part"');
     const current = html({ scans: SCANS2, open: venusKey, installed: new Map([["PPSA09999", { version: "01.000.010" }]]) });
     expect(current).not.toContain('data-action="lib-reinstall-version"');
-    expect(current).not.toContain('data-action="lib-reinstall-part"');
+    // #1096: the installed version's own copy says Reinstall, the older one keeps Install
+    expect(current.match(/data-action="lib-reinstall-part"/g)?.length).toBe(1);
+    expect(current).toContain(t("cw_pkg_reinstall"));
     expect(current).not.toContain('data-upgrade=');
+  });
+});
+
+describe("what the console has of a part (#1096)", () => {
+  const S3 = new Map<string, LibScan | null>([
+    [
+      "nas00001",
+      scan([
+        item({ path: "A.pkg", name: "A.pkg", title: "Astro Bot", title_id: "PPSA01650", content_id: "UP9000-PPSA01650_00-ASTROBOT0000000", version: "01.019.000" }),
+        item({ path: "A-p.pkg", name: "A-p.pkg", title: "Astro Bot", title_id: "PPSA01650", content_id: "UP9000-PPSA01650_00-ASTROBOT0000000", version: "01.019.001", type: "patch" }),
+        item({ path: "A-d1.pkg", name: "A-d1.pkg", title: "Suit", title_id: "PPSA01650", content_id: "UP9000-PPSA01650_00-DLC0000000000001", type: "dlc" }),
+        item({ path: "A-d2.pkg", name: "A-d2.pkg", title: "Hat", title_id: "PPSA01650", content_id: "UP9000-PPSA01650_00-DLC0000000000002", type: "dlc" }),
+      ]),
+    ],
+  ]);
+  const g = groupEntries(entriesOf(SOURCES, S3))[0];
+  const part = (name: string) => g.parts.find((p) => p.entry.name === name)!;
+  const addons = new Set(["DLC0000000000001"]);
+
+  it("says the exact version is there, a newer one is, or nothing", () => {
+    expect(addonLabel("UP9000-PPSA01650_00-dlc0000000000001")).toBe("DLC0000000000001");
+    expect(addonLabel("")).toBe("");
+    const inst = { version: "01.019.001" };
+    expect(onConsole(part("A-p.pkg"), inst, addons)).toBe("same");
+    expect(onConsole(part("A.pkg"), inst, addons)).toBe("newer");
+    expect(onConsole(part("A-p.pkg"), { version: "01.019.000" }, addons)).toBeNull();
+    expect(onConsole(part("A-p.pkg"), null, addons)).toBeNull();
+    expect(onConsole(part("A-d1.pkg"), null, addons)).toBe("same");
+    expect(onConsole(part("A-d2.pkg"), null, addons)).toBeNull();
+    expect(onConsole(part("A-d1.pkg"), null, null)).toBeNull();
+  });
+
+  const view = (over: Partial<LibraryViewProps>) =>
+    html({ scans: S3, open: g.key, installed: new Map([["PPSA01650", { version: "01.019.001" }]]), addons: { titleId: "PPSA01650", labels: addons }, ...over });
+  const partHtml = (h: string, name: string) => {
+    const at = h.indexOf(name);
+    const start = h.lastIndexOf('<li class="cw-libpart"', at);
+    return h.slice(start, h.indexOf("</li>", at));
+  };
+
+  it("the update and add-on on the console say Reinstall, the others Install", () => {
+    const h = view({});
+    expect(partHtml(h, "A-p.pkg")).toContain(t("cw_pkg_reinstall"));
+    expect(partHtml(h, "A-d1.pkg")).toContain(t("cw_pkg_reinstall"));
+    expect(partHtml(h, "A-d2.pkg")).toContain(`<span>${t("cw_lib_install")}</span>`);
+    // another game's add-ons are never taken for this one's
+    const other = view({ addons: { titleId: "PPSA00001", labels: addons } });
+    expect(partHtml(other, "A-d1.pkg")).not.toContain(t("cw_pkg_reinstall"));
+  });
+
+  it("an old failed install leaves the part once the console has it, and can be dismissed", () => {
+    const failed = (key: string, id: number) => qItem({ id, state: "failed", error: "pkg_install_stalled", key: `nas00001:${key}` });
+    const queue: Queue = { ...EMPTY_Q, items: [failed("A-p.pkg", 7), failed("A-d2.pkg", 8)] };
+    const onDismiss = vi.fn();
+    const h = view({ queue, onDismissQueued: onDismiss });
+    // the update installed after all (its version is the console's): no red line, no Dismiss
+    expect(partHtml(h, "A-p.pkg")).not.toContain('data-queue-state="failed"');
+    expect(partHtml(h, "A-p.pkg")).not.toContain('data-action="queue-dismiss"');
+    // the add-on is not there: the failure stays, with Dismiss
+    expect(partHtml(h, "A-d2.pkg")).toContain('data-queue-state="failed"');
+    expect(partHtml(h, "A-d2.pkg")).toContain('data-action="queue-dismiss"');
+    expect(partHtml(h, "A-d2.pkg")).toContain(t("cw_lib_dismiss"));
+    // with an older version installed the update's failure still shows
+    expect(partHtml(view({ queue, installed: new Map([["PPSA01650", { version: "01.019.000" }]]) }), "A-p.pkg")).toContain('data-queue-state="failed"');
   });
 });
 

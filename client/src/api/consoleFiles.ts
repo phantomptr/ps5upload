@@ -187,6 +187,35 @@ export async function minionSet(
   };
 }
 
+/** Settings › This PS5 › "Mount registered folder games again after a restart" (#1184). */
+export type FolderRebindState =
+  | { supported: false }
+  | {
+      supported: true;
+      /** On (the default): the helper binds registered folder games again after a restart. */
+      enabled: boolean;
+      /** The mount payload the helper sees running now ("" for none): it then leaves every
+       *  folder game to that payload. */
+      mounter: string;
+    };
+
+/** Reads the setting, or sets it when `enabled` is given. An older helper answers
+ *  `{ supported: false }`. */
+export async function folderRebindSet(host: string, enabled?: boolean): Promise<FolderRebindState> {
+  const b = await post("/api/ps5/folder-rebind", {
+    addr: consoleAddr(host),
+    ...(enabled === undefined ? {} : { enabled }),
+  });
+  if (b.supported === false) return { supported: false };
+  if (b.supported !== true || typeof b.enabled !== "boolean")
+    throw new Error("Invalid folder game setting reply");
+  return {
+    supported: true,
+    enabled: b.enabled,
+    mounter: typeof b.mounter === "string" ? b.mounter : "",
+  };
+}
+
 /** What the console holds after "Put the zstd runtime on this PS5". */
 export interface ZstdRuntimeOnConsole {
   version: string;

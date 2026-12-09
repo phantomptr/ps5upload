@@ -7,7 +7,7 @@
  */
 import { compareVersions } from "../../lib/versionNumbers";
 import type { Queue, QueueItem } from "../queue/queue";
-import { ALL_PLACES, platformOf, type GameGroup, type Part } from "./group";
+import { ALL_PLACES, platformKept, platformOf, type GameGroup, type Part } from "./group";
 
 /** What this console has of a title. `name` is the console's own name for it ("" when unknown). */
 export interface InstalledTitle {
@@ -149,13 +149,49 @@ export function upgradeOf(s: Pick<StoreGame, "group" | "installed">): Upgrade | 
  * the same or a lower version, or one whose versions are not known: `version` the installed one).
  * Updates and add-ons always install; so does anything while the console's list is not read.
  */
-export type PartOffer = { kind: "install" } | { kind: "replace"; from: string; to: string } | { kind: "installed"; version: string | null };
+export type PartOffer =
+  | { kind: "install" }
+  | { kind: "replace"; from: string; to: string }
+  /** #1096: the installed version itself: Reinstall (the installed copy is removed first, as for a newer one) */
+  | { kind: "same"; version: string }
+  | { kind: "installed"; version: string | null };
 
 export function partOffer(part: Part, installed: InstalledTitle | null): PartOffer {
   if (part.role !== "base" || part.entry.kind !== "pkg" || !installed) return { kind: "install" };
   const have = installed.version;
-  if (have && part.entry.version && compareVersions(part.entry.version, have) > 0) return { kind: "replace", from: have, to: part.entry.version };
+  if (have && part.entry.version) {
+    const c = compareVersions(part.entry.version, have);
+    if (c > 0) return { kind: "replace", from: have, to: part.entry.version };
+    if (c === 0) return { kind: "same", version: have };
+  }
   return { kind: "installed", version: have };
+}
+
+/** An add-on's label, the end of its content id (`UP9000-PPSA01650_00-DLC0000000000001` ->
+ *  `DLC0000000000001`), upper case; "" without one. The console's add-on folders are named by it. */
+export function addonLabel(contentId: string): string {
+  const i = contentId.lastIndexOf("-");
+  return i >= 0 ? contentId.slice(i + 1).trim().toUpperCase() : "";
+}
+
+/**
+ * Whether the console has this package already (#1096): "same" when it is the installed version (a
+ * full copy, or an update at the installed version) or an add-on whose folder is on the console;
+ * "newer" when a higher version is installed; null when it is not there or nothing says.
+ * `addons`: the labels of the game's installed add-ons, null when not read.
+ */
+export function onConsole(part: Part, installed: InstalledTitle | null, addons: ReadonlySet<string> | null): "same" | "newer" | null {
+  const e = part.entry;
+  if (e.kind !== "pkg") return null;
+  if (e.type === "dlc") {
+    const label = addonLabel(e.content_id);
+    return label && addons?.has(label) ? "same" : null;
+  }
+  if (e.type !== "game" && e.type !== "patch" && e.type !== "app") return null;
+  const have = installed?.version;
+  if (!have || !e.version) return null;
+  const c = compareVersions(e.version, have);
+  return c === 0 ? "same" : c < 0 ? "newer" : null;
 }
 
 /**
@@ -207,9 +243,10 @@ export function searchStore(list: readonly StoreGame[], query: string): StoreGam
   });
 }
 
-/** By platform (an installed title by its id). */
+/** By platform (an installed title by its id). A homebrew app's id (ALEM00001) says neither PS4 nor
+ *  PS5: its card stays under both, it no longer disappears (#1096). */
 export function filterStorePlatform(list: readonly StoreGame[], platform: "all" | "ps4" | "ps5"): StoreGame[] {
-  return platform === "all" ? [...list] : list.filter((s) => s.platform === platform);
+  return list.filter((s) => platformKept(s.platform === "ps4" || s.platform === "ps5" ? s.platform : "", platform));
 }
 
 /** How many cards are drawn at once; "Show more" adds this many. */

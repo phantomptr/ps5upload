@@ -662,7 +662,10 @@ pub(crate) struct Ctx<'a, 'b> {
     pub dests: Vec<&'a mut dyn Dest>,
     /// Saves in a row each place failed every try for: past two, one try per save.
     pub streak: BTreeMap<Place, u32>,
-    /// Called once a place has verified a save: records it.
+    /// Where each place's record of what it holds is kept.
+    pub records: &'a dyn Records,
+    /// Called once a place has verified a save, after its record is written: anything more to
+    /// do with it there (a decrypted copy).
     pub on_verified: &'a mut dyn FnMut(&str, &SaveEntry, Place),
 }
 
@@ -833,7 +836,15 @@ impl Ctx<'_, '_> {
             None => What::Save(self.console.owner(host, entry, self.arrange)),
         };
         let scratch = tmp.join("readback.zip");
+        let key = done_key(host, &entry.path);
+        // What the save is now, once the places that do not go over the console have it: the
+        // PS5 drive (last, and slow) is recorded with it too.
+        let mut after: Option<SaveEntry> = None;
+        let mut verified: Vec<Place> = Vec::new();
         for place in due {
+            if *place == Place::Drive && after.is_none() {
+                after = Some(self.as_it_is_now(host, entry, &verified));
+            }
             if let Some(end) = self.send_to(i, host, &what, *place, &zip, &scratch) {
                 return end;
             }
@@ -842,10 +853,67 @@ impl Ctx<'_, '_> {
                 .and_then(|it| it.dests.get(place).map(|d| d.step))
                 == Some(Step::Verified)
             {
+                let seen = after.as_ref().unwrap_or(entry);
+                self.records.mark(*place, &key, Seen::of(seen));
                 (self.on_verified)(host, entry, *place);
+                verified.push(*place);
             }
         }
+        if after.is_none() {
+            self.as_it_is_now(host, entry, &verified);
+        }
         End::Done
+    }
+
+    /// The save `entry` (as it was listed when the run was planned) as the console lists it now,
+    /// right after it was backed up to `verified`; their records are moved to it when it differs
+    /// (#1186). Reading a save, or opening it for a decrypted copy, can leave the console listing
+    /// it with another time or size though no game wrote it: recorded as it was before, it looked
+    /// changed at every pass and was backed up again and again. A game that runs now may have
+    /// written it since it was read: then the records stay as they were, and it is due again once
+    /// the game is closed. So does a save that can't be looked up now. Not for a console folder
+    /// (#899), whose record is its files' own signature.
+    fn as_it_is_now(&mut self, host: &str, entry: &SaveEntry, verified: &[Place]) -> SaveEntry {
+        if verified.is_empty() || entry.kind == "folder" {
+            return entry.clone();
+        }
+        let now = match self.console.list_saves(host) {
+            Ok(list) => list.into_iter().find(|e| e.path == entry.path),
+            Err(e) => {
+                crate::log_warn!(
+                    "save backup: {} on {host} could not be looked at again after its backup: {e}",
+                    entry.title_id
+                );
+                None
+            }
+        };
+        let Some(now) = now.filter(|n| Seen::of(n) != Seen::of(entry)) else {
+            return entry.clone();
+        };
+        let idle = self
+            .console
+            .running(host)
+            .is_ok_and(|titles| writer_running(&now, &titles).is_none());
+        if !idle {
+            crate::log_info!(
+                "save backup: {} on {host} changed while it was backed up and its game may be running: due again",
+                entry.title_id
+            );
+            return entry.clone();
+        }
+        crate::log_info!(
+            "save backup: {} on {host} is listed with time {} and size {} after its backup (before: {} and {}); recorded as it is now",
+            entry.title_id,
+            now.mtime,
+            now.size,
+            entry.mtime,
+            entry.size
+        );
+        let key = done_key(host, &entry.path);
+        for place in verified {
+            self.records.mark(*place, &key, Seen::of(&now));
+        }
+        now
     }
 
     /// Sends the backup `zip` to `place`, trying again after a pause. Some when the run ends.
@@ -1442,7 +1510,6 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
             dests.push(d);
         }
         let mut on_verified = |host: &str, e: &SaveEntry, place: Place| {
-            p.records.mark(place, &done_key(host, &e.path), Seen::of(e));
             if place == Place::Share {
                 (p.after_share)(host, e);
             }
@@ -1454,6 +1521,7 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
             arrange: p.s.arrange(),
             dests,
             streak: BTreeMap::new(),
+            records: p.records,
             on_verified: &mut on_verified,
         };
         execute(&mut ctx, &todo, p.keep_going)
@@ -1614,6 +1682,21 @@ mod tests {
         pub running: RefCell<Result<BTreeSet<String>, String>>,
         /// A game the player starts while the first save is read (it then runs).
         pub starts_on_read: RefCell<Option<String>>,
+        /// Whether reading a save leaves the console listing it with a later time (#1186).
+        pub read_touches: Cell<bool>,
+        /// Save path → how much later the console lists its time than `saves` says.
+        pub touched: RefCell<BTreeMap<String, i64>>,
+    }
+
+    impl FakeConsole {
+        /// The save `path` gets a later time, as when it is written or opened.
+        fn touch(&self, path: &str) {
+            *self
+                .touched
+                .borrow_mut()
+                .entry(path.to_string())
+                .or_default() += 60;
+        }
     }
 
     const GONE: &str =
@@ -1659,7 +1742,15 @@ mod tests {
             if self.crashed() {
                 return Err(GONE.into());
             }
-            Ok(self.saves.clone())
+            let touched = self.touched.borrow();
+            Ok(self
+                .saves
+                .iter()
+                .map(|e| SaveEntry {
+                    mtime: e.mtime + touched.get(&e.path).copied().unwrap_or(0),
+                    ..e.clone()
+                })
+                .collect())
         }
         fn running(&self, _host: &str) -> Result<BTreeSet<String>, String> {
             self.running.borrow().clone()
@@ -1673,6 +1764,9 @@ mod tests {
                 return Err(GONE.into());
             }
             self.reads.set(self.reads.get() + 1);
+            if self.read_touches.get() {
+                self.touch(&e.path);
+            }
             if let Some(game) = self.starts_on_read.borrow_mut().take() {
                 if let Ok(running) = self.running.borrow_mut().as_mut() {
                     running.insert(game);
@@ -1788,6 +1882,8 @@ mod tests {
             folder_err: RefCell::default(),
             running: RefCell::new(Ok(BTreeSet::new())),
             starts_on_read: RefCell::default(),
+            read_touches: Cell::new(false),
+            touched: RefCell::default(),
         }
     }
 
@@ -2075,9 +2171,7 @@ mod tests {
                 console: &c,
                 layout: s.layout,
             };
-            let mut on_verified = |h: &str, e: &SaveEntry, place: Place| {
-                records.mark(place, &done_key(h, &e.path), Seen::of(e));
-            };
+            let mut on_verified = |_: &str, _: &SaveEntry, _: Place| {};
             let mut ctx = Ctx {
                 console: &c,
                 run: &run,
@@ -2085,6 +2179,7 @@ mod tests {
                 arrange: s.arrange(),
                 dests: vec![&mut share, &mut drive],
                 streak: BTreeMap::new(),
+                records: &records,
                 on_verified: &mut on_verified,
             };
             for (i, h, e) in &todo[..10] {
@@ -2812,5 +2907,102 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1100));
         assert_eq!(backed_up(&c, &fs, &records), 1);
         assert_eq!(backed_up(&c, &fs, &records), 0);
+    }
+
+    // ── #1186: a save the backup itself touched ─────────────────────────
+
+    /// One pass over `c` to the share and the PS5 drive; `touch_after`: making the decrypted copy
+    /// beside a backup leaves the console listing the save with a later time (it opens the save).
+    fn pass_touching(
+        c: &FakeConsole,
+        fs: &MemFs,
+        records: &MemRecords,
+        touch_after: bool,
+    ) -> ShareOut {
+        let s = settings();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server: Arc<dyn RemoteFs> = Arc::new(fs.share());
+        let open = || Ok((Arc::clone(&server), "/b".to_string()));
+        let forget = || {};
+        let keep_going = || true;
+        let after = |_: &str, e: &SaveEntry| {
+            if touch_after {
+                c.touch(&e.path);
+            }
+        };
+        let p = SharePass {
+            s: &s,
+            console: c,
+            records,
+            retry: &Retry::instant(),
+            rt: rt.handle().clone(),
+            open: &open,
+            forget: &forget,
+            keep_going: &keep_going,
+            after_share: &after,
+        };
+        let journal = Journal::open(None);
+        let run = journal.begin(Which::Share, "auto").unwrap();
+        let hosts = all_hosts();
+        let out = share_pass(&p, run, Work::Hosts(&hosts, false));
+        assert_eq!(out.summary.verified, out.summary.total);
+        out
+    }
+
+    /// #1186: the automatic backup copied the same two saves at every pass (every 12 minutes)
+    /// though no game was played. Backing a save up (reading it, or opening it for a decrypted
+    /// copy) left the console listing it with a later time, and the record kept the time from
+    /// before the backup: at the next pass the save looked changed. Two passes with nothing
+    /// changed in between: the second has nothing to do, in either place.
+    #[test]
+    fn issue_1186_a_save_the_backup_touched_is_not_backed_up_again() {
+        for touch_after in [false, true] {
+            let mut c = small_console(Some(PS5_ID));
+            c.read_touches.set(!touch_after);
+            let (fs, records) = (MemFs::new(&[]), MemRecords::default());
+            let first = pass_touching(&c, &fs, &records, touch_after);
+            assert_eq!(first.summary.total, 2, "touch_after {touch_after}");
+            assert_eq!(on_share(&fs).len(), 2);
+            assert_eq!(on_drive(&c).len(), 2);
+            for _ in 0..3 {
+                let again = pass_touching(&c, &fs, &records, touch_after);
+                assert_eq!(again.summary.total, 0, "touch_after {touch_after}");
+            }
+            // A save really played is still backed up, once.
+            std::thread::sleep(Duration::from_millis(1100));
+            let next = c.saves[0].mtime + 3600;
+            play(&mut c, 0, next, 9);
+            assert_eq!(
+                pass_touching(&c, &fs, &records, touch_after).summary.total,
+                1
+            );
+            assert_eq!(
+                pass_touching(&c, &fs, &records, touch_after).summary.total,
+                0
+            );
+        }
+    }
+
+    /// The other way round: a game started while its save was read, and saved. What the console
+    /// lists after the backup is not what was copied, so the record is not moved to it: the save
+    /// is backed up again once the game is closed.
+    #[test]
+    fn issue_1186_a_save_written_while_it_was_backed_up_is_backed_up_again() {
+        let c = small_console(Some(PS5_ID));
+        let game = c.saves[0].title_id.to_ascii_uppercase();
+        // The game starts as its save is read (the first read), and writes it.
+        *c.starts_on_read.borrow_mut() = Some(game);
+        c.read_touches.set(true);
+        let (fs, records) = (MemFs::new(&[]), MemRecords::default());
+        assert_eq!(pass_touching(&c, &fs, &records, false).summary.total, 2);
+        c.read_touches.set(false);
+        // While it runs its save is left alone.
+        assert_eq!(pass_touching(&c, &fs, &records, false).summary.total, 0);
+        // Closed: backed up again, then quiet.
+        *c.running.borrow_mut() = Ok(BTreeSet::new());
+        std::thread::sleep(Duration::from_millis(1100));
+        let out = pass_touching(&c, &fs, &records, false);
+        assert_eq!(out.summary.total, 1);
+        assert_eq!(pass_touching(&c, &fs, &records, false).summary.total, 0);
     }
 }

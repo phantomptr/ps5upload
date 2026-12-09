@@ -129,7 +129,47 @@ static void any_depth_for_a_mods_own_fields(void) {
     CHECK(strcmp(out, "y") == 0);
 }
 
+/* The two optional keys (#1175): "_version_lock" on the file, "_silent" on a cheat. */
+static void version_lock_and_silent_keys(void) {
+    const char *locked =
+        "{\"name\":\"Game\",\"id\":\"PPSA01234\",\"version\":\"01.004.000\",\"_version_lock\":true,"
+        "\"mods\":[{\"name\":\"A\",\"_silent\":true,\"memory\":[]},{\"name\":\"B\",\"memory\":[]}]}";
+    CHECK(cj_top_bool(locked, "_version_lock") == 1);
+    CHECK(top_is(locked, "version", "01.004.000"));
+    /* Key order does not matter, and a lock after the mods is still the file's. */
+    CHECK(cj_top_bool("{\"mods\":[],\"_version_lock\" : true}", "_version_lock") == 1);
+    CHECK(cj_top_bool("{\"_version_lock\":false,\"mods\":[]}", "_version_lock") == 0);
+    /* Not a boolean, or only inside a cheat: not the file's lock. */
+    CHECK(cj_top_bool("{\"_version_lock\":\"yes\",\"mods\":[]}", "_version_lock") == -1);
+    CHECK(cj_top_bool("{\"mods\":[{\"_version_lock\":true}]}", "_version_lock") == -1);
+
+    /* A cheat's own flag, read from its object. */
+    CHECK(cj_bool_before("{\"name\":\"A\",\"_silent\":true}", NULL, "_silent") == 1);
+    CHECK(cj_bool_before("{\"name\":\"A\",\"_silent\": false}", NULL, "_silent") == 0);
+    CHECK(cj_bool_before("{\"name\":\"A\"}", NULL, "_silent") == -1);
+    CHECK(cj_bool_before("{\"not_silent\":true}", NULL, "_silent") == -1);
+
+    /* A file without either key: no lock, no silent cheat. */
+    const char *plain = "{\"name\":\"Game\",\"id\":\"PPSA01234\",\"version\":\"01.004.000\","
+                        "\"mods\":[{\"name\":\"A\",\"memory\":[]}]}";
+    CHECK(cj_top_bool(plain, "_version_lock") == -1);
+    CHECK(cj_bool_before(plain, NULL, "_silent") == -1);
+    CHECK(cj_version_lock_ok(0, "01.004.000", "01.005.000", "") == 1);
+    CHECK(cj_version_lock_ok(0, "", "", "") == 1);
+
+    /* Locked: only the version it names, as either version the console reports. */
+    CHECK(cj_version_lock_ok(1, "01.004.000", "01.004.000", "") == 1);
+    CHECK(cj_version_lock_ok(1, "01.004.000", "01.005.000", "") == 0);
+    CHECK(cj_version_lock_ok(1, "01.32", "", "01.32") == 1);
+    CHECK(cj_version_lock_ok(1, "01.32", "", "01.33") == 0);
+    /* No version in the file, or none read from the console: never. */
+    CHECK(cj_version_lock_ok(1, "", "01.004.000", "") == 0);
+    CHECK(cj_version_lock_ok(1, "01.004.000", "", "") == 0);
+    CHECK(cj_version_lock_ok(1, NULL, NULL, NULL) == 0);
+}
+
 int main(void) {
+    version_lock_and_silent_keys();
     game_name_is_the_files_own();
     slips_do_not_lose_it();
     escapes_decode();

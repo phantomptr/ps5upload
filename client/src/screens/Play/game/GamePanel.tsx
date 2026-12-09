@@ -21,6 +21,7 @@ import { useStreamGame } from "./useStreamGame";
 import { ConsoleTab } from "./ConsoleTab";
 import { ControlsTab } from "./ControlsTab";
 import { CheatAppliedLine } from "../../Cheats/CheatAppliedLine";
+import { lockedOff, versionLocks } from "../../Cheats/versionLock";
 
 export type GameTab = "game" | "cheats" | "console" | "controls";
 
@@ -456,6 +457,17 @@ function CheatsTabBody({
           {game.message}
         </p>
       )}
+      {/* A cheat file locked to its game version, and this game is another (#1175). */}
+      {game.mods !== null &&
+        versionLocks(game.mods).map((l) => (
+          <p key={`${l.made}/${l.have}`} className="text-xs text-amber-300" data-testid="rp-game-cheats-locked">
+            {tr(
+              "cheats_version_locked",
+              { made: l.made, have: l.have },
+              `Made for version ${l.made}; this PS5 has ${l.have}. Nothing in this cheat file is applied.`,
+            )}
+          </p>
+        ))}
       {game.mods === null ? (
         game.modsError ? (
           <p className="text-xs text-amber-300">{game.modsError}</p>
@@ -482,7 +494,7 @@ function CheatsTabBody({
               <div className="min-w-0 flex-1">
                 <Toggle
                   checked={m.on}
-                  disabled={game.busy !== null || (!!m.other_version && !m.on)}
+                  disabled={game.busy !== null || (!!m.other_version && !m.on) || lockedOff(m)}
                   onChange={() => void toggle(m)}
                   label={m.name || `#${m.index}`}
                   hint={m.desc || undefined}
@@ -491,7 +503,7 @@ function CheatsTabBody({
                   <CheatAppliedLine mod={m} className="mt-0.5" />
                 )}
               </div>
-              {m.other_version && (
+              {(m.other_version || m.version_locked) && (
                 <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-white/70">
                   {tr("cheats_other_version", undefined, "Other game version")}
                 </span>

@@ -185,4 +185,54 @@ static inline int cj_top_str(const char *json, const char *key, char *out, size_
     return cj_str_before(json, strstr(json, "\"mods\""), key, out, cap);
 }
 
+/* v at a value: 1 true, 0 false, -1 anything else. */
+static inline int cj_bool_at(const char *v) {
+    if (!v) return -1;
+    if (strncmp(v, "true", 4) == 0) return 1;
+    if (strncmp(v, "false", 5) == 0) return 0;
+    return -1;
+}
+
+/* The first `"key"` followed by a colon and true/false, before `limit` (NULL: anywhere): 1, 0, or
+ * -1 not found or not a boolean. A mod's own flags ("_silent") are read this way. */
+static inline int cj_bool_before(const char *json, const char *limit, const char *key) {
+    if (!json || !key) return -1;
+    size_t klen = strlen(key);
+    const char *p = json;
+    while ((p = strstr(p, key)) && (!limit || p < limit)) {
+        const char *q = p + klen;
+        if (p > json && p[-1] == '"' && q[0] == '"' && (q[1] == ':' || q[1] == ' ' || q[1] == '\t')) {
+            p = q + 1;
+            while (*p && *p != ':') p++;
+            if (*p != ':') return -1;
+            p++;
+            while (*p == ' ' || *p == '\t') p++;
+            return cj_bool_at(p);
+        }
+        p += klen;
+    }
+    return -1;
+}
+
+/* A boolean field of the file itself, found like cj_top_str: 1, 0, or -1 (absent or not a boolean). */
+static inline int cj_top_bool(const char *json, const char *key) {
+    if (!json || !key) return -1;
+    const char *v = cj_top_value(json, key);
+    if (v) return cj_bool_at(v);
+    return cj_bool_before(json, strstr(json, "\"mods\""), key);
+}
+
+/* A file's "_version_lock" (#1175): with it on, its cheats apply only to the game version its
+ * "version" names, compared as written with either version the console reports (a PS5 game's
+ * "01.004.000", a PS4 game's "01.32"). A locked file without a version, or a game whose version
+ * cannot be read, never matches: the lock is the file's own ask to be safe. 1 may apply, 0 not. */
+static inline int cj_version_lock_ok(int lock, const char *file_ver, const char *content_ver,
+                                     const char *app_ver) {
+    if (!lock) return 1;
+    if (!file_ver || !file_ver[0]) return 0;
+    if (content_ver && content_ver[0] && strcmp(file_ver, content_ver) == 0) return 1;
+    if (app_ver && app_ver[0] && strcmp(file_ver, app_ver) == 0) return 1;
+    return 0;
+}
+
 #endif /* PS5UPLOAD_CHEATS_JSON_H */

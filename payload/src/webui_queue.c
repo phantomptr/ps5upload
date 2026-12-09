@@ -656,6 +656,23 @@ void webui_queue_clear(const char *b, size_t n, uint8_t *out, int fd) {
     save();
 }
 
+void webui_queue_dismiss(const char *b, size_t n, uint8_t *out, int fd) {
+    uint32_t id;
+    int rc;
+    (void)out;
+    if (id_of(b, n, &id) != 0) {
+        send_err(fd, 400, "bad_id");
+        return;
+    }
+    rc = cq_dismiss(id);
+    if (rc == 0) send_err(fd, 404, "unknown_item");
+    else if (rc < 0) send_err(fd, 409, "not_ended");
+    else {
+        webui_send_json(fd, 200, "{}");
+        save();
+    }
+}
+
 void webui_queue_pause(const char *b, size_t n, uint8_t *out, int fd) {
     int paused = 0;
     (void)out;

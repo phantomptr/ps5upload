@@ -58,6 +58,30 @@ static void test_order_and_failures_go_on(void) {
     CHECK(strstr(json, "\"name\":\"B\"") == NULL);
 }
 
+/* #1096: one ended item is removed on its own (an old failure dismissed on its card); a pending or
+ * running one is not, and the others stay */
+static void test_dismiss(void) {
+    long a, b, c;
+    cq_reset();
+    a = cq_add(CQ_INSTALL, "/data/pkg/A.pkg", NULL, "A", "k:A", 0, 1);
+    b = cq_add(CQ_INSTALL, "/data/pkg/B.pkg", NULL, "B", "k:B", 0, 2);
+    c = cq_add(CQ_INSTALL, "/data/pkg/C.pkg", NULL, "C", "k:C", 0, 3);
+    CHECK((long)next_id() == a);
+    cq_finish((uint32_t)a, CQ_FAILED, "pkg_stalled", 10);
+    CHECK((long)next_id() == b);
+    cq_finish((uint32_t)b, CQ_DONE, NULL, 20);
+    CHECK((long)next_id() == c);
+    CHECK(cq_dismiss((uint32_t)c) == -1); /* running */
+    CHECK(cq_dismiss(999) == 0);
+    cq_saved();
+    CHECK(cq_dismiss((uint32_t)a) == 1);
+    CHECK(cq_dirty());
+    CHECK(cq_dismiss((uint32_t)a) == 0);
+    CHECK(cq_json(json, sizeof json, 30) > 0);
+    CHECK(strstr(json, "\"name\":\"A\"") == NULL && strstr(json, "pkg_stalled") == NULL);
+    CHECK(strstr(json, "\"name\":\"B\"") != NULL && strstr(json, "\"name\":\"C\"") != NULL);
+}
+
 static void test_cancel_and_top(void) {
     long a, b, c;
     char job[CQ_JOB_MAX];
@@ -463,6 +487,7 @@ int main(void) {
     test_extract();
     test_order_and_failures_go_on();
     test_cancel_and_top();
+    test_dismiss();
     test_waits_for_the_console();
     test_install_unstoppable();
     test_console_stop();
