@@ -1,6 +1,6 @@
 [package]
 name = "ps5upload-desktop"
-version = "13.1.20"
+version = "13.1.21"
 description = "The all-in-one PS5 companion app."
 license = "GPL-3.0-or-later"
 edition = "2021"
