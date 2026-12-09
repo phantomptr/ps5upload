@@ -11635,6 +11635,13 @@
       "OpenSave": {
         "description": "What the helper has open (`save.mount` / `save.unmount`).",
         "properties": {
+          "discarded": {
+            "description": "The close deleted a read-only save's copy instead of writing it back.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "image": {
             "description": "The real image under /user/home (\"\" when nothing is open).",
             "type": "string"
@@ -11647,6 +11654,13 @@
           },
           "mounted": {
             "type": "boolean"
+          },
+          "read_only": {
+            "description": "Opened only to be read: closing it writes nothing back (#1186). None: a helper from\nbefore read-only opens, which writes back on close whatever was asked.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "was_open": {
             "type": [
@@ -11667,7 +11681,9 @@
           "mount_point",
           "kind",
           "was_open",
-          "written_back"
+          "written_back",
+          "read_only",
+          "discarded"
         ],
         "type": "object"
       },
