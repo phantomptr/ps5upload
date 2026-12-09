@@ -79,6 +79,10 @@ struct Card
     char addr[64] = {};   // a nearby game's engine
     std::uint16_t port = 0;
     char from[40] = {};   // Shared with you: who sent it
+    // The hub this room is on when it isn't the one in use (#1166: a room handed over from a link
+    // that names another hub the person keeps or said yes to): its socket address, wss://…. ""
+    // for every room the app's own lists show (they come from the hub in use).
+    char hub[128] = {};
 };
 
 // A private or Friends room as the list shows it to everyone (`"locked": true`, asked for with

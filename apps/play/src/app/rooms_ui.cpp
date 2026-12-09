@@ -872,6 +872,8 @@ void App::join_card(const rooms::Card &k, const char *password, bool watch) noex
         return;
     }
     JoinExtras x = default_extras();
+    if (k.hub[0])
+        std::snprintf(x.hub, sizeof x.hub, "%s", k.hub); // a handed room on another hub (#1166)
     x.viewer = watch;
     std::snprintf(x.device, sizeof x.device, "%s", device_);
     // only what was typed for this card (done_keyboard): the keyboard's last text may be an
@@ -2005,6 +2007,35 @@ void App::done_keyboard() noexcept
         std::snprintf(hs_.password, sizeof hs_.password, "%s", t);
         hs_.pw = 1;
         kb_.reset("", 1, true);
+        return;
+    }
+    case Kb::hub_name:
+        // Settings › Rooms hub › Add a hub: the name (may be left empty: its address shows), then
+        // its address on the same keyboard
+        std::snprintf(hub_new_name_, sizeof hub_new_name_, "%s", t);
+        open_keyboard(Kb::hub_addr, tr(S::kb_title_hub_addr), "https://", 100, false);
+        return;
+    case Kb::hub_addr:
+    {
+        int at = -1;
+        const hubs::List::Add a = hubs_.add(hub_new_name_, t, &at);
+        hub_new_name_[0] = 0;
+        S said = S::hubs_added;
+        if (a == hubs::List::Add::added)
+        {
+            save_hubs();
+            platform::blip(platform::Blip::choose);
+            log("hubs: added one (%d now)", hubs_.count());
+        }
+        else
+        {
+            said = a == hubs::List::Add::exists ? S::hubs_exists : a == hubs::List::Add::full ? S::hubs_full : S::hubs_bad;
+            platform::blip(platform::Blip::bad);
+        }
+        if (at >= 0)
+            sel_ = at; // on the hub: ✕ uses it
+        std::snprintf(note_, sizeof note_, "%s", tr(said));
+        note_until_ = net::now_us() + 5000000;
         return;
     }
     }

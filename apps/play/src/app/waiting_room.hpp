@@ -65,6 +65,9 @@ class WaitingRoom
     WaitingRoom &operator=(const WaitingRoom &) = delete;
     // secret_path: where the room's secret is kept (made on first use). hub_url: "" for kHubUrl.
     void init(const char *secret_path, const char *hub_url) noexcept;
+    // Another hub chosen in Settings (#1166): the room leaves the last hub and opens on this one
+    // (when it is armed); the same room id and console code go with it. Main thread only.
+    void set_hub(const char *hub_url) noexcept;
     // Opens the room (now, for kOpenForUs, with a new console code) / closes it. Armed already:
     // renews its stretch (the home screen calls it each frame while it shows).
     void arm() noexcept;
@@ -137,7 +140,10 @@ class WaitingRoom
     int ccode_pending_ = 0;  // `ccode` sent, not answered yet
     std::atomic<std::uint64_t> armed_until_{0};
     std::atomic<unsigned> quiet_ms_{kQuietMs};
+    std::atomic<unsigned> hub_gen_{0}; // set_hub: the session on the last hub ends
     View view_;
+    // url_ and hub_host_: written by the main thread under lock_ (set_hub), read there freely and
+    // by the room's thread under lock_.
     char url_[128] = {};
     char secret_[48] = {};
     char room_[23] = {};

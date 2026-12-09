@@ -144,11 +144,30 @@ console and sends the room there itself; nothing goes through the website or the
 page must be HTTPS (it seals the hand-off to the console).
 
 PS5Upload Play looks for the console and the room on the hub it uses, so the friend's console has
-to use your hub too: put one line with your hub's address, `wss://play.example.com/ws`, in
-`/data/ps5upload-play/hub.txt` on that console and restart PS5Upload Play. Without it, the page
-can't find the console's code. Scanning the QR code on the TV opens the website's page, which
-only works with the public hub; type the code instead. Pages without a `hub.json` (and invites
-for a room on another hub) hand over to the website as before.
+to use your hub too (see [Your hub in PS5Upload Play](#your-hub-in-ps5upload-play) below).
+Without it, the page can't find the console's code. Scanning the QR code on the TV opens the
+website's page, which only works with the public hub; type the code instead. Pages without a
+`hub.json` (and invites for a room on another hub) hand over to the website as before.
+
+### Your hub in PS5Upload Play
+
+PS5Upload Play keeps a list of hubs in **Settings › Rooms hub**. The PS5Upload hub is always in
+it and can't be removed. To add yours on a console: **Add a hub**, type a name, then its address
+(`https://play.example.com`; the app talks to `wss://play.example.com/ws`). Press ✕ on a hub to
+use it. Rooms, room codes, the phone code on the home screen and the app's own internet way all
+use the hub in use, one at a time; switching takes effect at once, without a restart. △ removes
+a hub you added (the PS5Upload hub is used again if it was the one in use).
+
+- The list is kept in `/data/ps5upload-play/hubs.json` on the console.
+- `/data/ps5upload-play/hub.txt` (one line, `wss://…/ws`) still works: when the app opens, a new
+  address in it is added to the list once and used. Choosing another hub in Settings afterwards
+  sticks; change hub.txt to a new address to make it take over again.
+- An invite whose link names a hub that isn't in the list (for example a room on a friend's hub)
+  never uses it silently: the app asks **Use it this time**, **Save it and use it** or
+  **Cancel**. A hub already in the list is used for that invite without asking. Room codes only
+  go to the hub in use.
+- The hub the PS5Upload engine is set to (Settings › Play Room › Advanced) is not added to the
+  console's list by itself; add it on the console if you want to use it there.
 
 ### Check it
 

@@ -5,6 +5,7 @@
 #include "../src/core/chord.hpp"
 #include "../src/core/friends.hpp"
 #include "../src/core/hdr.hpp"
+#include "../src/core/hubs.hpp"
 #include "../src/core/invite.hpp"
 #include "../src/core/jitter.hpp"
 #include "../src/core/json.hpp"
@@ -1176,8 +1177,141 @@ void test_room_menu_last_row()
     CHECK(stay::resolve(c, leave, base, ids, 2, 2, 0, &lost) == leave - 1); // the old count
 }
 
+// The hubs list (#1166): the official hub first and kept, added hubs, the one in use, hubs.json,
+// hub.txt taken once, and a link's hub= read but never added by itself.
+void test_hubs()
+{
+    char u[128];
+    CHECK(hubs::normalize("https://play.example.com", u, sizeof u) && !std::strcmp(u, "wss://play.example.com/ws"));
+    CHECK(hubs::normalize("  HTTPS://Play.Example.com:8443/ ", u, sizeof u) &&
+          !std::strcmp(u, "wss://play.example.com:8443/ws"));
+    CHECK(hubs::normalize("play.example.com", u, sizeof u) && !std::strcmp(u, "wss://play.example.com/ws"));
+    CHECK(hubs::normalize("wss://hub.example.com/ws", u, sizeof u) && !std::strcmp(u, "wss://hub.example.com/ws"));
+    CHECK(hubs::normalize("https://x.example/hub/ws/", u, sizeof u) && !std::strcmp(u, "wss://x.example/hub/ws"));
+    // typed addresses must be https; hub.txt's test hubs may be plain
+    CHECK(!hubs::normalize("http://play.example.com", u, sizeof u));
+    CHECK(!hubs::normalize("ws://127.0.0.1:9000/ws", u, sizeof u));
+    CHECK(hubs::normalize("ws://127.0.0.1:9000/ws", u, sizeof u, true) && !std::strcmp(u, "ws://127.0.0.1:9000/ws"));
+    CHECK(hubs::normalize("http://127.0.0.1:9000", u, sizeof u, true) && !std::strcmp(u, "ws://127.0.0.1:9000/ws"));
+    // not addresses
+    CHECK(!hubs::normalize("", u, sizeof u) && !u[0]);
+    CHECK(!hubs::normalize("ftp://x.example", u, sizeof u));
+    CHECK(!hubs::normalize("https://", u, sizeof u));
+    CHECK(!hubs::normalize("https://bad host.example", u, sizeof u));
+    CHECK(!hubs::normalize("https://x.example:0", u, sizeof u));
+    CHECK(!hubs::normalize("https://x.example:70000", u, sizeof u));
+    CHECK(!hubs::normalize("https://user@x.example", u, sizeof u));
+    CHECK(!hubs::normalize("https://x.example/a?b", u, sizeof u));
+    CHECK(hubs::host_ok("hub.example.com") && hubs::host_ok("hub.example.com:8443"));
+    CHECK(!hubs::host_ok("") && !hubs::host_ok("a b") && !hubs::host_ok("x:") && !hubs::host_ok("x:99999") &&
+          !hubs::host_ok(".x") && !hubs::host_ok("x/y"));
+    char h[72];
+    CHECK(hubs::host_of("wss://hub.example:444/ws", h, sizeof h) && !std::strcmp(h, "hub.example:444"));
+    hubs::shown_address("wss://hub.example/ws", h, sizeof h);
+    CHECK(!std::strcmp(h, "https://hub.example"));
+
+    // A new list: only the official hub, in use, not removable.
+    hubs::List l;
+    CHECK(l.count() == 1 && l.selected() == 0 && !std::strcmp(l.current().url, hubs::kOfficialUrl));
+    CHECK(!std::strcmp(l.name(0), hubs::kOfficialName) && l.official(0));
+    CHECK(!l.remove(0) && l.count() == 1);
+    CHECK(l.find_host("hub.phantomptr.com") == 0 && l.find_host("HUB.phantomptr.com:443") == 0);
+    CHECK(l.find_host("play.example.com") == -1 && l.find_host("") == -1);
+    // Adding: a name and an https address; the same address twice is one hub.
+    int at = -1;
+    CHECK(l.add("My hub", "https://play.example.com", &at) == hubs::List::Add::added && at == 1);
+    CHECK(l.add("Again", "https://PLAY.example.com/", &at) == hubs::List::Add::exists && at == 1);
+    CHECK(l.add("Official", "https://hub.phantomptr.com", &at) == hubs::List::Add::exists && at == 0);
+    CHECK(l.add("x", "http://plain.example") == hubs::List::Add::bad);
+    CHECK(l.add("", "https://other.example:8443", &at) == hubs::List::Add::added && at == 2);
+    CHECK(!std::strcmp(l.name(2), "other.example:8443")); // no name: its host
+    CHECK(l.add("  \x01Tab\tname  ", "https://named.example", &at) == hubs::List::Add::added &&
+          !std::strcmp(l.name(at), "Tabname"));
+    CHECK(l.count() == 4 && l.selected() == 0);
+    CHECK(l.find_host("play.example.com") == 1 && l.find_host("other.example:8443") == 2);
+    CHECK(l.find_host("other.example") == -1); // another port is another hub
+    // Choosing the hub in use; removing it goes back to the official one.
+    CHECK(l.select(2) && !std::strcmp(l.current().url, "wss://other.example:8443/ws"));
+    CHECK(!l.select(9) && l.selected() == 2);
+    CHECK(l.remove(1) && l.selected() == 1 && !std::strcmp(l.current().url, "wss://other.example:8443/ws"));
+    CHECK(l.remove(1) && l.selected() == 0 && l.count() == 2);
+    // Full: 8 at most.
+    for (int i = 0; i < 10; ++i)
+    {
+        char a[64];
+        std::snprintf(a, sizeof a, "https://h%d.example", i);
+        l.add("", a);
+    }
+    CHECK(l.count() == hubs::List::kMax);
+    CHECK(l.add("", "https://one-more.example") == hubs::List::Add::full);
+
+    // hubs.json round trip: names (with quotes), the one in use.
+    hubs::List w;
+    w.add("Sam's \"hub\"", "https://play.example.com");
+    w.add("Test", "ws://127.0.0.1:9000/ws", nullptr, true);
+    w.select(1);
+    char text[2048];
+    const std::size_t n = w.write(text, sizeof text);
+    CHECK(n > 0 && std::strstr(text, "\"selected\":\"wss://play.example.com/ws\""));
+    CHECK(!std::strstr(text, "hub.phantomptr.com")); // the official hub is not written: it is always there
+    hubs::List r;
+    CHECK(r.parse(text, n) && r.count() == 3 && r.selected() == 1);
+    CHECK(!std::strcmp(r.name(1), "Sam's \"hub\"") && !std::strcmp(r.at(2).url, "ws://127.0.0.1:9000/ws"));
+    // A file that names the official hub, repeats, bad addresses and an unknown selected one.
+    const char *odd = "{\"v\":1,\"selected\":\"wss://gone.example/ws\",\"hubs\":[{\"name\":\"O\",\"url\":"
+                      "\"wss://hub.phantomptr.com/ws\"},{\"name\":\"A\",\"url\":\"https://a.example\"},"
+                      "{\"name\":\"A2\",\"url\":\"wss://a.example/ws\"},{\"name\":\"B\",\"url\":\"ftp://b\"},"
+                      "{\"url\":7},\"x\"]}";
+    hubs::List o;
+    CHECK(o.parse(odd, std::strlen(odd)) && o.count() == 2 && o.selected() == 0 && !std::strcmp(o.name(1), "A"));
+    // Not a hubs file: nothing changes.
+    hubs::List keep;
+    keep.add("K", "https://k.example");
+    keep.select(1);
+    CHECK(!keep.parse("nope", 4) && keep.count() == 2 && keep.selected() == 1);
+    CHECK(!keep.parse(nullptr, 0) && keep.count() == 2);
+
+    // hub.txt: taken once per address, and used; the person's later choice stays.
+    hubs::List t;
+    const char *txt = "wss://play.example.com/ws\r\n";
+    CHECK(t.take_hub_txt(txt, std::strlen(txt)) && t.count() == 2 && t.selected() == 1);
+    CHECK(!std::strcmp(t.name(1), "play.example.com"));
+    t.select(0); // picked the official hub in Settings
+    CHECK(!t.take_hub_txt(txt, std::strlen(txt)) && t.selected() == 0);
+    // ... and survives a save (hub_txt is remembered)
+    char tt[1024];
+    const std::size_t tn = t.write(tt, sizeof tt);
+    hubs::List t2;
+    CHECK(t2.parse(tt, tn) && !t2.take_hub_txt(txt, std::strlen(txt)) && t2.selected() == 0);
+    // a new address in hub.txt is taken (and a test hub may be plain ws://)
+    const char *txt2 = "ws://192.168.1.9:9000/ws";
+    CHECK(t2.take_hub_txt(txt2, std::strlen(txt2)) && t2.count() == 3 && t2.selected() == 2);
+    // an address already in the list is used, not added again
+    hubs::List t3;
+    t3.add("Mine", "https://play.example.com");
+    CHECK(t3.take_hub_txt(txt, std::strlen(txt)) && t3.count() == 2 && t3.selected() == 1 &&
+          !std::strcmp(t3.name(1), "Mine"));
+    CHECK(!t3.take_hub_txt("", 0) && !t3.take_hub_txt("garbage here", 12));
+
+    // A link's hub= is read (only a host), never added to any list by itself.
+    invite::Invite inv;
+    CHECK(invite::add_link("https://play.example.com/join/#lobby=AAAAAAAAAAAAAAAAAAAAAh&hub=play.example.com&n=Sam", inv));
+    CHECK(!std::strcmp(inv.lobby, "AAAAAAAAAAAAAAAAAAAAAh") && !std::strcmp(inv.hub, "play.example.com"));
+    inv = invite::Invite{};
+    CHECK(invite::add_link("https://ps5upload.phantomptr.com/join/#room=AbCdEfGhIjKlMnOpQrStUh&k=KEY12345678&fp=AA"
+                           "&hub=hub.example.com:8443",
+                           inv));
+    CHECK(!std::strcmp(inv.hub, "hub.example.com:8443"));
+    inv = invite::Invite{};
+    CHECK(invite::add_link("https://x.example/join/#lobby=AAAAAAAAAAAAAAAAAAAAAh&hub=evil%20host", inv));
+    CHECK(inv.lobby[0] && !inv.hub[0]); // not a host: as if it named none
+    inv = invite::Invite{};
+    CHECK(invite::add_link("http://192.168.1.20:19113/join/#i=abcdefgh123", inv) && !inv.hub[0]);
+}
+
 int main()
 {
+    test_hubs();
     test_room_menu_last_row();
     test_overlay_bands();
     test_room_codes();

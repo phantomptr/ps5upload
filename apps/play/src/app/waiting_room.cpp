@@ -96,6 +96,20 @@ void WaitingRoom::init(const char *secret_path, const char *hub_url) noexcept
     }
 }
 
+void WaitingRoom::set_hub(const char *hub_url) noexcept
+{
+    char u[sizeof url_], h[sizeof hub_host_];
+    std::snprintf(u, sizeof u, "%s", hub_url && *hub_url ? hub_url : kHubUrl);
+    if (!invite::hub_host(u, h, sizeof h) || !std::strcmp(u, url_))
+        return;
+    pthread_mutex_lock(&lock_);
+    std::snprintf(url_, sizeof url_, "%s", u);
+    std::snprintf(hub_host_, sizeof hub_host_, "%s", h);
+    pthread_mutex_unlock(&lock_);
+    hub_gen_.fetch_add(1);
+    log("room: the hub is now %s", h);
+}
+
 void WaitingRoom::arm() noexcept
 {
     if (!room_[0])
@@ -268,14 +282,22 @@ void WaitingRoom::run() noexcept
             continue;
         }
         const std::uint64_t t0 = net::now_us();
+        const unsigned gen = hub_gen_.load();
         session();
         show_code(false); // the link is gone: its code no longer finds this console
         if (!run_.load() || armed_until_.load() <= net::now_us())
             continue;
+        if (hub_gen_.load() != gen)
+        {
+            backoff_ms = 2000; // another hub: opened there at once
+            continue;
+        }
         // It dropped while wanted: again after a while (longer each time, at most 30 s).
         if (net::now_us() - t0 > 60000000)
             backoff_ms = 2000;
-        for (unsigned i = 0; i < backoff_ms / 100 && run_.load() && armed_until_.load() > net::now_us(); ++i)
+        for (unsigned i = 0; i < backoff_ms / 100 && run_.load() && armed_until_.load() > net::now_us() &&
+                             hub_gen_.load() == gen;
+             ++i)
             net::sleep_ms(100);
         backoff_ms = backoff_ms * 2 > 30000 ? 30000 : backoff_ms * 2;
     }
@@ -283,7 +305,10 @@ void WaitingRoom::run() noexcept
 
 void WaitingRoom::session() noexcept
 {
+    const unsigned gen = hub_gen_.load();
+    char url[sizeof url_];
     pthread_mutex_lock(&lock_);
+    std::snprintf(url, sizeof url, "%s", url_);
     view_.state = View::connecting;
     std::snprintf(view_.room, sizeof view_.room, "%s", room_);
     std::snprintf(view_.hub_host, sizeof view_.hub_host, "%s", hub_host_);
@@ -302,7 +327,7 @@ void WaitingRoom::session() noexcept
         view_.state = s;
         pthread_mutex_unlock(&lock_);
     };
-    if (!link.open(url_, 6000))
+    if (!link.open(url, 6000))
     {
         log("room: the hub can't be reached (%s)", link.error());
         set(View::offline);
@@ -314,7 +339,7 @@ void WaitingRoom::session() noexcept
     bool hosted = false;
     Quiet quiet;
     quiet.start(link.bytes_in, net::now_us());
-    while (run_.load() && armed_until_.load() > net::now_us())
+    while (run_.load() && armed_until_.load() > net::now_us() && hub_gen_.load() == gen)
     {
         const auto got = link.next(500);
         if (got == net::HubLink::Got::closed)

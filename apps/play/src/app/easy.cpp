@@ -39,17 +39,8 @@ void App::easy_init() noexcept
     const long n = platform::read_file(path, text, sizeof text - 1);
     if (n > 0)
         friends_.parse(text, static_cast<std::size_t>(n));
-    // A hub of one's own for tests (`hub.txt`: one line, ws:// or wss://), else the public one.
-    char hub[128] = {};
-    std::snprintf(path, sizeof path, "%s/hub.txt", platform::data_dir());
-    const long hl = platform::read_file(path, hub, sizeof hub - 1);
-    if (hl > 0)
-    {
-        hub[hl] = 0;
-        for (long i = 0; i < hl; ++i)
-            if (hub[i] == '\n' || hub[i] == '\r')
-                hub[i] = 0;
-    }
+    // The hub in use (Settings › Rooms hub, #1166; an older hub.txt was taken into the list).
+    const char *hub = hubs_.selected() ? hubs_.current().url : "";
     char secret[160];
     std::snprintf(secret, sizeof secret, "%s/room.txt", platform::data_dir());
     const Friend *known[Friends::kMax];
@@ -212,6 +203,34 @@ void App::start_join_how(const char *code, const JoinExtras &x, const route::Can
 
 void App::join_invite(const invite::Invite &inv) noexcept
 {
+    // The hub its link names (#1166): the one in use, or one in the list (the person added it),
+    // is used as it is; any other is never trusted by itself: the person is asked first (this
+    // once, save it, or not at all). A room code always goes to the hub in use.
+    if (inv.code[0] || !inv.hub[0])
+        return join_invite_at(inv, "");
+    const int at = hubs_.find_host(inv.hub);
+    if (at == hubs_.selected())
+        return join_invite_at(inv, "");
+    if (at >= 0)
+    {
+        log("hubs: an invite for a room on another hub in the list");
+        return join_invite_at(inv, hubs_.at(at).url);
+    }
+    char url[128];
+    if (!hubs::normalize(inv.hub, url, sizeof url))
+        return join_invite_at(inv, ""); // add_link keeps only hosts: not reached
+    hub_inv_ = inv;
+    confirm_ = Confirm{};
+    confirm_.act = Confirm::hub_invite;
+    confirm_.sel = 2; // Cancel first
+    std::snprintf(confirm_.title, sizeof confirm_.title, tr(S::hub_ask_q), inv.hub);
+    platform::blip(platform::Blip::choose);
+    log("hubs: an invite names a hub not in the list; asking");
+    go(Screen::confirm);
+}
+
+void App::join_invite_at(const invite::Invite &inv, const char *hub_url) noexcept
+{
     if (inv.code[0])
     {
         // A room code typed on the phone (13.1.13): exactly as the Join list's "Enter a room
@@ -247,6 +266,8 @@ void App::join_invite(const invite::Invite &inv) noexcept
         std::snprintf(handed_pw_, sizeof handed_pw_, "%s", inv.password);
         std::snprintf(handed_pw_room_, sizeof handed_pw_room_, "%s", inv.password[0] ? inv.lobby : "");
         k.proto = rooms::kProto;
+        // the room's hub when it isn't the one in use (join_card knocks there)
+        std::snprintf(k.hub, sizeof k.hub, "%s", hub_url ? hub_url : "");
         k.cap_ps5app = true; // the link came from a page that plays rooms with this app
         k.cap_knock = true;
         // "Watch on my PS5": only for a room whose card said it takes viewers (the link's `watch`);
@@ -283,6 +304,8 @@ void App::join_invite(const invite::Invite &inv) noexcept
     const int n = invite_ways(inv, can_bridge ? own : nullptr, own_port, ways, route::Selector::kMax);
     target_ = JoinTarget{};
     JoinExtras x = default_extras();
+    if (hub_url && *hub_url)
+        std::snprintf(x.hub, sizeof x.hub, "%s", hub_url); // the room is on that hub
     std::snprintf(x.invite, sizeof x.invite, "%s", inv.key);
     // "Watch on my PS5" with an invite: asks to watch (an engine from before viewers seats a
     // player; the guest then leaves and says so, guest.cpp).

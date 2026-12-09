@@ -63,6 +63,10 @@ struct Invite
     // takes it only from a sealed hand-off): 6 characters, no dash; "-" when it said something that
     // is not a code (never the console's). Empty when it said none.
     char cc[8] = {};
+    // The hub the link names (`hub=<host>[:port]`, #1166): where its room or lobby is. Empty when
+    // it names none (then: the hub this app uses). The app uses it only when it is in its list of
+    // hubs, or after asking the person (App::join_invite); never by itself.
+    char hub[64] = {};
 };
 
 // A Play Together link: `http://<engine>:<port>[/prefix]/join[/]#i=<key>[&n=<name>]`, or the one

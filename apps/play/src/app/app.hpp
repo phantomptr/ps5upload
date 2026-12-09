@@ -3,6 +3,7 @@
 #pragma once
 #include "../core/chat.hpp"
 #include "../core/friends.hpp"
+#include "../core/hubs.hpp"
 #include "../core/invite.hpp"
 #include "../core/resume.hpp"
 #include "../core/rooms.hpp"
@@ -57,6 +58,7 @@ class App
         host_start, // "Host a room": the room's settings, then Remote Play and the room in one go
         assign,     // "Choose a user": the host gives a waiting player one of the PS5's users
         host_chat,  // the room's chat as its host (My room's Chat, chat_panel.cpp)
+        hubs,       // Settings › Rooms hub: the hubs this app knows, the one in use (#1166)
     };
 
     App(const char *version, ui::Image bg, ui::Image logo) noexcept;
@@ -130,6 +132,17 @@ class App
     // For screenshots: the keyboard, the confirm dialog, the welcome page, the host's tab.
     void fake_keyboard(const char *title, const char *text, bool secret) noexcept;
     void fake_confirm_close() noexcept;
+    // For screenshots: the hubs list (Settings › Rooms hub), and the ask for an invite's hub.
+    void fake_hubs(const hubs::List &l, int sel) noexcept
+    {
+        hubs_ = l;
+        sel_ = sel;
+    }
+    void fake_hub_ask(const invite::Invite &inv) noexcept
+    {
+        join_invite(inv);
+        depth_ = 0;
+    }
     // For screenshots: another controller on this PS5 (state 0 idle, 1 asking, 2 playing, 3 away).
     void fake_seat(int user, const char *name, int state, int player) noexcept
     {
@@ -228,6 +241,7 @@ class App
     void input_joining(std::uint32_t p) noexcept;
     void input_host(std::uint32_t p) noexcept;
     void input_settings(std::uint32_t p) noexcept;
+    void input_hubs(std::uint32_t p) noexcept;
 
     // Actions
     void start_join(const char *code) noexcept;
@@ -351,6 +365,8 @@ class App
         room_name,
         room_pw,
         host_pw, // "Host a room"'s password (kept in the plan until Start)
+        hub_name, // Settings › Rooms hub › Add a hub: its name, then
+        hub_addr, // its address (https://…)
     };
     void open_keyboard(Kb why, const char *title, const char *text, int max_chars, bool secret) noexcept;
     void done_keyboard() noexcept;
@@ -443,6 +459,7 @@ class App
     int draw_playing_layer(ui::Canvas &c, const GuestView &v, std::uint64_t now, int *top) noexcept;
     void draw_host(ui::Canvas &c, const CompanionView &v) noexcept;
     void draw_settings(ui::Canvas &c) noexcept;
+    void draw_hubs(ui::Canvas &c) noexcept;
     const char *guest_message(const GuestView &v, char *buf, std::size_t cap) const noexcept;
 
     GuestView guest_view() noexcept;
@@ -502,6 +519,16 @@ class App
     const char *version_;
     ui::Image bg_, logo_;
     Settings settings_;
+    // The hubs this app knows and the one in use (#1166; hubs.json, hub.txt taken in once).
+    hubs::List hubs_;
+    char hub_new_name_[48] = {}; // Add a hub: the name typed, while its address is typed
+    // An invite for a room on a hub not in the list, while the person is asked (wiped after).
+    invite::Invite hub_inv_;
+    void load_hubs() noexcept;
+    void save_hubs() noexcept;
+    // Uses hub i for Rooms, room codes, the phone code and this app's own internet way, now.
+    void use_hub(int i) noexcept;
+    void apply_hub() noexcept;
     Guest *guest_ = nullptr;
     Companion *host_ = nullptr;
     Screen screen_ = Screen::home;
@@ -580,7 +607,10 @@ class App
             unblock,     // the blocked list: let someone ask again
             host_public, // "Host a room" as Public, the first time: then Start
             take_all,    // "Take back all controllers"
+            remove_hub,  // Settings › Rooms hub: a hub the person added (confirm_.hub)
+            hub_invite,  // an invite for a room on a hub not in the list: once / save / cancel
         } act = close_room;
+        int hub = -1; // remove_hub: the hub's place in the list
         long long guest = 0; // remove: the guest's id (their seat is looked up when ✕ is pressed)
         bool viewer = false; // remove: they watch (named by id; looked up among the viewers)
         char tag[8] = {};    // unblock: the blocked device's tag
@@ -825,7 +855,10 @@ class App
     // This home's PS5Upload for an internet invite (docs/ROUTES.md §6), from discovery.
     bool own_ps5upload(char *addr, std::size_t cap, std::uint16_t *port, char *name = nullptr,
                        std::size_t name_cap = 0) noexcept;
+    // An invite: the hub its link names is used only when it is in the list (or the person says
+    // so: Confirm::hub_invite); then join_invite_at with that hub ("" the one in use).
     void join_invite(const invite::Invite &inv) noexcept;
+    void join_invite_at(const invite::Invite &inv, const char *hub_url) noexcept;
     void join_again(const Friend &f) noexcept;
     Friends friends_;
     WaitingRoom room_;

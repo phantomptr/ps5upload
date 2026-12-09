@@ -14,6 +14,7 @@ What's new in ps5upload, written for humans.
 - **Minion says Reinstall for what is already installed (#1096).** In a game's library page, a game, update or add-on package whose exact version is already on the PS5 now says **Reinstall** instead of **Install**. For the game itself this reinstalls it as a newer version would: the installed copy is removed first, saves are kept. Not tested on a PS5 yet.
 - **Homebrew apps stay in the Minion library with the PS4 or PS5 filter on (#1096).** A homebrew app whose title id is not a usual PS4 or PS5 one (for example ALEM00001) disappeared from the library as soon as PS4 or PS5 was picked. Such apps, and anything else whose platform is not known, now show under both. Not tested on a PS5 yet.
 - **Minion no longer sees an M.2 game twice (#1096).** For a game installed on the M.2 drive, the PS5 page listed the installed game itself as a second copy and offered to delete one. The scan of the PS5's drives now passes over the folders where the PS5 keeps installed games. Not tested on a PS5 yet.
+- **Choose your Rooms hub in PS5Upload Play (#1166).** **Settings › Rooms hub** now keeps a list of hubs: the PS5Upload hub is always there, and you can add your own or a friend's hub (a name and an https address), remove it, and pick which one Rooms, room codes and the phone code use, with no file to edit and no restart. An existing `hub.txt` is added to the list once. An invite for a room on a hub that isn't in your list asks before it is used (this time, or saved). Not tested on a PS5 yet.
 
 ## 13.1.20
 
