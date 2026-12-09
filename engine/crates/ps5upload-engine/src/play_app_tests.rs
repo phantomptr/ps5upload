@@ -1501,6 +1501,22 @@ async fn hosting_starts_a_missing_helper_once_then_goes_on() {
     assert!(crate::rp_stream_api::live_session(console).is_none());
     hosting_given_back().await;
 
+    // #1168: no helper, no loader, but Payload Manager answers: the gate is tried, once.
+    test_seam::script(console, Seen::DownPmUp, |_| {
+        Err(crate::helper_send::GateError::Failed(
+            "loader closed".into(),
+        ))
+    });
+    send(&mut app, json!({"host": {"start_helper": true}, "req": 27})).await;
+    let (r, steps) = answer_and_steps(&mut app, 27, 1).await;
+    assert_eq!((&r["ok"], &r["stage"]), (&true.into(), &"helper".into()));
+    assert_eq!(
+        steps[0],
+        json!({"stage": "failed", "error": "helper_failed", "why": "loader closed", "req": 27})
+    );
+    assert_eq!(test_seam::sends(console), 1);
+    hosting_given_back().await;
+
     // Absent: sent once; once it serves Play Together, Remote Play and the room as always.
     test_seam::script(console, Seen::DownLoaderUp, |c| {
         helper_here(c, true);

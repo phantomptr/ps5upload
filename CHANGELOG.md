@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **An add-on moves to Installed as soon as it installs, and a game's Add-ons tab finds its packages faster.** After an install the row went back to **Install** for 20-40 s, until the tab's own read of the PS5 came back. It now moves to **Installed on this PS5** as soon as the install is confirmed on the console (an update shows as installed the same way). The Add-ons and Updates tabs now look on the PS5's drives for that game's packages only, and skip hidden folders (`.Trashes`, `.Spotlight-V100`) and game folders, which hold none; the scan in **Upload & Install** still goes into every folder. A tab scans the first time it opens for a game; after that it uses that scan, and **Check the PS5's drives** scans again. Not tested on a PS5 yet.
+- **Host in PS5Upload Play starts the helper through Payload Manager too (#1168).** When the PS5Upload helper isn't running and the payload loader doesn't answer, but Payload Manager does, **Host** now starts the helper through Payload Manager, as **Send helper** on the Connection screen already did. The same safety rules apply: once per press, never right after another send, never over a running helper. You only see "no payload loader answers" when neither answers. Not tested on a PS5 yet.
 
 ## 13.1.20
 

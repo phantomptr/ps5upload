@@ -57,7 +57,8 @@
 //!   "passcode" | "room" | "open" | "failed", "error"?}}` as it goes (see [`host`]).
 //!   **No helper on the PS5** (13.1.20, #1168): with `"start_helper": true` in the intent (apps
 //!   from 13.1.20; older ones never send it and see only the stages above), a PS5 that proves it
-//!   has no helper (its port refuses, its payload loader answers) gets this engine's helper once,
+//!   has no helper (its port refuses, its payload loader answers, or 13.1.21: Payload Manager
+//!   does when the loader does not) gets this engine's helper once,
 //!   through the same gate as every helper send (host_helper.rs, helper_send.rs: the loader lock,
 //!   the cooldown, the unattended rules, never over a helper that answers). The answer's stage is
 //!   then `"helper"`, and once the helper serves Play Together a `hosting` step says `starting` or
@@ -1750,12 +1751,12 @@ const HOST_START_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else {
 /// (`old_helper`, `unreachable`, `not_playing`).
 ///
 /// `"start_helper": true` (13.1.20 apps, #1168): when the PS5 proves it has no helper (its port
-/// refuses, its loader answers), the engine sends it once through the helper gate and answers
+/// refuses, its loader answers, or Payload Manager does when the loader does not), the engine sends it once through the helper gate and answers
 /// `{"stage": "helper"}` at once; once the helper serves Play Together, a `hosting` step says
 /// `starting` or `room` and the rest goes as above. Errors of that step (`failed`, with `why`, the
 /// gate's word, for the log): `helper_refused` (not safe now: the cooldown, the loader in use, an
 /// install, the hourly limit, …), `helper_failed` (the loader did not take it), `helper_timeout`
-/// (sent, never came up in 2 minutes). `helper_no_loader` (no helper and no loader to take one)
+/// (sent, never came up in 2 minutes). `helper_no_loader` (no helper, no loader, no Payload Manager)
 /// is the intent's own answer. A helper that is up, or not known to be absent, changes nothing.
 async fn host(
     b: &Value,
