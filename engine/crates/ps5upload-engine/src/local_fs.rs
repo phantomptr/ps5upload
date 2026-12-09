@@ -37,10 +37,28 @@ pub struct LocalEntry {
 /// List a real local directory: directories first, then files, each
 /// alphabetical (case-insensitive). Unreadable entries are skipped rather
 /// than failing the whole listing.
+///
+/// The engine's own data folder (#1182: `/data/.ps5upload` in Docker, where `/data` is also where
+/// games are mounted) is left out: it holds settings and keys, not anything to upload. Only that
+/// folder, matched by its real path; other dot folders are listed as before.
 pub fn list_dir(path: &str) -> Result<Vec<LocalEntry>> {
+    let own = ps5upload_core::state_dir::state_dir();
+    list_dir_hiding(path, own.as_deref())
+}
+
+/// [`list_dir`] leaving out `hidden` (when it is a folder in `path`).
+fn list_dir_hiding(path: &str, hidden: Option<&std::path::Path>) -> Result<Vec<LocalEntry>> {
     let rd = std::fs::read_dir(path).with_context(|| format!("read_dir {path}"))?;
+    // Compared by real path, so a link or a `..` in either spelling still matches; looked up only
+    // for an entry with the hidden folder's own name.
+    let hidden = hidden.and_then(|h| Some((h.file_name()?.to_owned(), h.canonicalize().ok()?)));
     let mut out: Vec<LocalEntry> = Vec::new();
     for ent in rd.flatten() {
+        if let Some((name, real)) = &hidden {
+            if ent.file_name() == *name && ent.path().canonicalize().is_ok_and(|p| p == *real) {
+                continue;
+            }
+        }
         let md = match ent.metadata() {
             Ok(m) => m,
             Err(_) => continue,
@@ -391,6 +409,43 @@ mod tests {
         assert!(!btxt.is_dir);
         assert_eq!(btxt.size, 5);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_engines_own_data_folder_is_left_out_and_nothing_else() {
+        let base = crate::test_tmp::temp_path(format!("ps5_lf_own_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let data = root.join(".ps5upload");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(root.join(".other")).unwrap();
+        std::fs::create_dir(root.join("games")).unwrap();
+        let names = |hidden: Option<&std::path::Path>| -> Vec<String> {
+            list_dir_hiding(root.to_str().unwrap(), hidden)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.name)
+                .collect()
+        };
+        assert_eq!(names(Some(&data)), vec![".other", "games"]);
+        // Matched by its real path, however it is spelled.
+        let spelled = root.join("games").join("..").join(".ps5upload");
+        assert_eq!(names(Some(&spelled)), vec![".other", "games"]);
+        // A folder of the same name somewhere else is not the engine's: this one is listed.
+        let other_data = base.join("elsewhere").join(".ps5upload");
+        std::fs::create_dir_all(&other_data).unwrap();
+        assert_eq!(
+            names(Some(&other_data)),
+            vec![".other", ".ps5upload", "games"]
+        );
+        // No data folder, or one that does not exist: everything.
+        assert_eq!(names(None), vec![".other", ".ps5upload", "games"]);
+        assert_eq!(
+            names(Some(&root.join("missing").join(".ps5upload"))),
+            vec![".other", ".ps5upload", "games"]
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
