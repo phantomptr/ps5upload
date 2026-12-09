@@ -7398,7 +7398,60 @@ pub(crate) fn list_dir_whole(
     Ok((out, false))
 }
 
+/// Which folders the external scan goes into. `Everything` is the scan Upload & Install runs:
+/// every folder, game folders too. `ForTitle` is a game page looking for that game's add-ons and
+/// updates: it does not go into hidden folders (`.Trashes`, `.Spotlight-V100`, which a Mac leaves
+/// on a drive) or into a game folder (one with `eboot.bin` or `sce_sys/`; a dump has thousands of
+/// folders and no packages), and it lists only that game's packages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExternalScan {
+    Everything,
+    ForTitle(String),
+}
+
+/// The folders of `entries` (one folder's listing, at `depth` under `drive`) that `scan` goes
+/// into. Pure: the walk in `scan_external_pkgs_with` and its tests share it.
+fn external_scan_subdirs<'a>(
+    scan: &ExternalScan,
+    drive: &str,
+    depth: u32,
+    entries: &'a [ps5upload_core::fs_ops::DirEntry],
+) -> Vec<&'a str> {
+    let focused = matches!(scan, ExternalScan::ForTitle(_));
+    if focused
+        && entries.iter().any(|e| {
+            (e.kind == "file" && e.name.eq_ignore_ascii_case("eboot.bin"))
+                || (e.kind == "dir" && e.name.eq_ignore_ascii_case("sce_sys"))
+        })
+    {
+        return Vec::new();
+    }
+    entries
+        .iter()
+        .filter(|e| e.kind == "dir")
+        .filter(|e| !skip_in_external_scan(drive, depth, &e.name))
+        .filter(|e| !(focused && e.name.starts_with('.')))
+        .map(|e| e.name.as_str())
+        .collect()
+}
+
+/// Whether a package with title id `title_id` (from its name or header; empty when neither
+/// says) is kept by `scan`. A package with no title id is kept: it may be this game's.
+fn external_scan_keeps(scan: &ExternalScan, title_id: &str) -> bool {
+    match scan {
+        ExternalScan::Everything => true,
+        ExternalScan::ForTitle(t) => title_id.is_empty() || title_id.eq_ignore_ascii_case(t),
+    }
+}
+
 pub fn scan_external_pkgs(addr: &str) -> anyhow::Result<Vec<ExternalPkg>> {
+    scan_external_pkgs_with(addr, &ExternalScan::Everything)
+}
+
+pub fn scan_external_pkgs_with(
+    addr: &str,
+    scan: &ExternalScan,
+) -> anyhow::Result<Vec<ExternalPkg>> {
     const MAX_DEPTH: u32 = 5;
     const MAX_DIRS: usize = 600;
     const MAX_PKGS: usize = 256;
@@ -7427,16 +7480,16 @@ pub fn scan_external_pkgs(addr: &str) -> anyhow::Result<Vec<ExternalPkg>> {
                 Ok((entries, _)) => entries,
                 Err(_) => continue,
             };
+            if depth + 1 < MAX_DEPTH {
+                for name in external_scan_subdirs(scan, &v.path, depth, &entries) {
+                    stack.push((join(&dir, name), depth + 1));
+                }
+            }
             for e in entries {
                 let lower = e.name.to_ascii_lowercase();
                 let is_package = lower.ends_with(".pkg") || lower.ends_with(".fpkg");
                 if e.kind == "dir" {
-                    if skip_in_external_scan(&v.path, depth, &e.name) {
-                        continue;
-                    }
-                    if depth + 1 < MAX_DEPTH {
-                        stack.push((join(&dir, &e.name), depth + 1));
-                    }
+                    continue;
                 } else if is_package {
                     if out.len() >= MAX_PKGS {
                         break;
@@ -7466,6 +7519,9 @@ pub fn scan_external_pkgs(addr: &str) -> anyhow::Result<Vec<ExternalPkg>> {
                                 Err(_) => (String::new(), String::new(), String::new()),
                             },
                         };
+                    if !external_scan_keeps(scan, &title_id) {
+                        continue;
+                    }
                     out.push(ExternalPkg {
                         path,
                         drive: v.path.clone(),
@@ -7484,16 +7540,30 @@ pub fn scan_external_pkgs(addr: &str) -> anyhow::Result<Vec<ExternalPkg>> {
     Ok(out)
 }
 
-/// GET /api/ps5/pkg/scan-external?addr=IP:PORT — list `.pkg` files found on
-/// connected external/USB drives, parsed for platform + content id. These
-/// install in place (no upload) via the normal install-from-path cascade.
+#[derive(Deserialize)]
+struct ScanExternalQuery {
+    #[serde(alias = "console", alias = "host")]
+    addr: Option<String>,
+    /// A title id (`PPSA01234`): list only that game's packages, and do not go into hidden or
+    /// game folders. Absent: every package, every folder.
+    for_title: Option<String>,
+}
+
+/// GET /api/ps5/pkg/scan-external?addr=IP:PORT[&for_title=PPSA01234] — list `.pkg` files found
+/// on connected external/USB drives, parsed for platform + content id. These install in place
+/// (no upload) via the normal install-from-path cascade. With `for_title`, only that game's
+/// packages, and the scan skips hidden folders and game folders (a game page's Add-ons tab).
 async fn ps5_pkg_scan_external(
     State(state): State<AppState>,
-    Query(q): Query<AddrQuery>,
+    Query(q): Query<ScanExternalQuery>,
 ) -> impl IntoResponse {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
+    let scan = match q.for_title.map(|t| t.trim().to_string()) {
+        Some(t) if !t.is_empty() => ExternalScan::ForTitle(t),
+        _ => ExternalScan::Everything,
+    };
     let result: Result<Vec<ExternalPkg>, anyhow::Error> =
-        tokio::task::spawn_blocking(move || scan_external_pkgs(&addr))
+        tokio::task::spawn_blocking(move || scan_external_pkgs_with(&addr, &scan))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|inner| inner);
@@ -15837,7 +15907,94 @@ mod list_dir_status_tests {
 
 #[cfg(test)]
 mod external_scan_tests {
-    use super::skip_in_external_scan;
+    use super::{external_scan_keeps, external_scan_subdirs, skip_in_external_scan, ExternalScan};
+    use ps5upload_core::fs_ops::DirEntry;
+
+    fn e(name: &str, kind: &str) -> DirEntry {
+        DirEntry {
+            name: name.into(),
+            kind: kind.into(),
+            size: 0,
+            mtime: 0,
+        }
+    }
+
+    fn one_game() -> ExternalScan {
+        ExternalScan::ForTitle("PPSA01234".into())
+    }
+
+    #[test]
+    fn the_whole_scan_goes_into_every_folder_as_before() {
+        // A USB drive root: hidden folders a Mac left, and a games folder.
+        let root = [
+            e(".Spotlight-V100", "dir"),
+            e(".Trashes", "dir"),
+            e("games", "dir"),
+            e("ps5upload", "dir"),
+            e("notes.txt", "file"),
+        ];
+        assert_eq!(
+            external_scan_subdirs(&ExternalScan::Everything, "/mnt/usb1", 0, &root),
+            [".Spotlight-V100", ".Trashes", "games"]
+        );
+        let dump = [
+            e("eboot.bin", "file"),
+            e("sce_sys", "dir"),
+            e("data", "dir"),
+        ];
+        assert_eq!(
+            external_scan_subdirs(&ExternalScan::Everything, "/mnt/usb1", 2, &dump),
+            ["sce_sys", "data"]
+        );
+        assert!(external_scan_keeps(&ExternalScan::Everything, "PPSA05678"));
+    }
+
+    #[test]
+    fn a_game_page_scan_skips_hidden_and_game_folders() {
+        let root = [
+            e(".Spotlight-V100", "dir"),
+            e(".Trashes", "dir"),
+            e("games", "dir"),
+            e("ps5upload", "dir"),
+        ];
+        assert_eq!(
+            external_scan_subdirs(&one_game(), "/mnt/usb1", 0, &root),
+            ["games"]
+        );
+        assert!(
+            external_scan_subdirs(&one_game(), "/mnt/usb1", 3, &[e(".fseventsd", "dir")])
+                .is_empty()
+        );
+        // A dumped game: thousands of folders, no packages.
+        let dump = [
+            e("eboot.bin", "file"),
+            e("sce_sys", "dir"),
+            e("data", "dir"),
+        ];
+        assert!(external_scan_subdirs(&one_game(), "/mnt/usb1", 2, &dump).is_empty());
+        // An app folder with no eboot at its root still has sce_sys.
+        assert!(external_scan_subdirs(
+            &one_game(),
+            "/mnt/usb1",
+            2,
+            &[e("SCE_SYS", "dir"), e("bin", "dir")]
+        )
+        .is_empty());
+        // A folder of packages is walked; a file named sce_sys does not make a game.
+        let pkgs = [e("DLC", "dir"), e("sce_sys", "file"), e("x.pkg", "file")];
+        assert_eq!(
+            external_scan_subdirs(&one_game(), "/mnt/usb1", 1, &pkgs),
+            ["DLC"]
+        );
+    }
+
+    #[test]
+    fn a_game_page_scan_keeps_its_game_and_packages_it_cannot_tell() {
+        assert!(external_scan_keeps(&one_game(), "PPSA01234"));
+        assert!(external_scan_keeps(&one_game(), "ppsa01234"));
+        assert!(external_scan_keeps(&one_game(), ""));
+        assert!(!external_scan_keeps(&one_game(), "PPSA05678"));
+    }
 
     #[test]
     fn the_scan_skips_our_own_package_library_on_a_drive() {

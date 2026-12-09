@@ -485,8 +485,18 @@ pub async fn ps5_volumes(addr: Option<String>) -> Result<JsonValue, String> {
 /// parsed for platform + content id). They install in place via an on-console
 /// copy to /user/data + the normal install cascade — no upload.
 #[tauri::command]
-pub async fn pkg_scan_external(addr: Option<String>) -> Result<JsonValue, String> {
-    get_json(&addr_url("/api/ps5/pkg/scan-external", addr.as_deref())).await
+pub async fn pkg_scan_external(
+    addr: Option<String>,
+    for_title: Option<String>,
+) -> Result<JsonValue, String> {
+    get_json(&engine_url(
+        "/api/ps5/pkg/scan-external",
+        &[
+            ("addr", addr.as_deref()),
+            ("for_title", for_title.as_deref()),
+        ],
+    ))
+    .await
 }
 
 /// Parse one on-console pkg's content id + PARAM.SFO (title, category,
