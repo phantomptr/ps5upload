@@ -1217,6 +1217,8 @@ payload_role_shadowmountplus: "게임 백업을 스스로 마운트하고 등록
 payload_desc_shadowmountplus: "/mnt/usb*, /mnt/ext*, /data/homebrew, /mnt/shadowmnt, /data/shadowmount/manual.lst에서 게임 폴더와 .ffpkg, .exfat, .ffpfs, .ffpfsc 이미지를 찾습니다. 마운트하고 메타데이터와 트로피 데이터를 복사한 뒤 명령 없이 홈 화면에 추가합니다. fakelib 백포트도 적용합니다. 먼저 kstuff-lite 1.07 이상을 로드해야 합니다.",
 payload_role_etahen: "홈브루 활성화 도구 겸 탈옥 도우미",
 payload_desc_etahen: "계속 실행되는 홈브루 활성화 도구로 도구 모음 기능이 있습니다. 앱 탈옥이 더 빠르고, 많은 홈브루 앱이 기대하는 명령 서비스를 포트 9028에서 제공합니다.",
+payload_role_nexhen: "도구 상자가 있는 홈브루 활성화 도구",
+payload_desc_nexhen: "PS5에 도구 상자(설정 > nexHEN Toolbox)를 추가하는 홈브루 활성화 도구입니다. 페이로드와 플러그인 자동 로드, 치트, 패키지 설치 기능, 시스템 도구가 있습니다. 자체 페이로드 로더, FTP 서버, 커널 로그를 시작하고, 실행 중인 kstuff가 없으면 직접 kstuff를 불러옵니다. kstuff는 이보다 먼저 보내거나 아예 보내지 말고, 절대 나중에 보내지 마세요. 페이로드 로더가 실행된 뒤에 보내고, 다른 페이로드(PS5Upload 도우미 포함)는 약 15초 뒤에 보내세요. 이 도구의 Fan Target 설정과 PS5Upload의 팬 커브는 둘 다 팬을 조절하니 하나만 쓰세요.",
 payload_role_ps5_mvfg: "PS5 게임용 프레임 생성",
 payload_desc_ps5_mvfg: "PS5 게임에 프레임 생성을 추가합니다. 30→60 fps, 120 Hz 화면에서는 40→120이며 게임 내 메뉴(L1 + R1 + 터치패드)가 있습니다. 재시작할 때마다 한 번 보내면 게임을 실행할 때마다 작동합니다. /data/ps5-lsfg/에 Lossless Scaling 앱의 본인 Lossless.dll이 필요합니다. 실행 중인 게임을 바꾸므로, 사용하는 동안 PS5Upload의 치트를 끄세요.",
 payloads_cheats_clash_title: "이 PS5에서 치트가 켜져 있습니다",

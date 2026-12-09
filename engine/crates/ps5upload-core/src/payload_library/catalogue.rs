@@ -196,6 +196,32 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         homepage: "https://github.com/etaHEN/etaHEN",
     },
     CatalogueEntry {
+        // ItsJokerZz/nexHEN (GPL-3, v1.00 2026-12-08). The release ships nexHEN-PS4.elf and
+        // nexHEN-PS5.elf; the hint picks the PS5 one. Read from its source (2026-12-09): the
+        // release file only unpacks its bootstrapper and sends it to an elfldr on :9021 (one must
+        // listen), which then replaces that elfldr with its own, loads its bundled kstuff-ng
+        // unless a kstuff is already active, and starts "nexHEN Daemon" (control :9028, package
+        // installer :9090, FTP :2121 and klog :3232 by default). Sending kstuff after it would
+        // load a second one: kstuff goes first or not at all. 9021 is unsettled for a few
+        // seconds while its loader takes over, hence the long delay before what follows. Marker:
+        // its daemon's log (/data/nexHEN/logs/daemon.txt, from its README), a file it writes, so
+        // it never reads as "installed"; not checked on a PS5.
+        id: "nexhen",
+        display_name: "nexHEN",
+        role: "Homebrew enabler + toolbox",
+        description: "Homebrew enabler with a toolbox on the PS5 (Settings > nexHEN Toolbox): payload and plugin autoload, cheats, a package installer and system tools. It starts its own payload loader, FTP server and kernel log, and loads kstuff by itself when none runs: send kstuff before it or not at all, never after it. Send it once a payload loader runs, and send other payloads (PS5Upload's helper too) about 15 seconds after it. Its Fan Target setting and PS5Upload's fan curve both set the fan: use one of them.",
+        repo_host: "github.com",
+        repo_owner: "ItsJokerZz",
+        repo_name: "nexHEN",
+        asset_name_hint: "nexHEN-PS5",
+        on_console_marker_path: Some("/data/nexHEN/logs/daemon.txt"),
+        process_name_hint: Some("nexHEN Daemon"),
+        ports: &[9028, 9090],
+        autoload_priority: 2,
+        autoload_delay_ms: 15000,
+        homepage: "https://github.com/ItsJokerZz/nexHEN",
+    },
+    CatalogueEntry {
         // aydencharles/onionHEN (GPL-3). Since v1.0 it needs a kstuff loaded first and does not
         // start while another homebrew enabler runs. Own loader :9020, control :9048. Marker and
         // process name read from its source (config path, daemon name), not checked on a PS5.

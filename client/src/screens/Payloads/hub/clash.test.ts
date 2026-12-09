@@ -18,12 +18,18 @@ const entry = (id: string, display_name: string, process_name_hint: string): Pay
   homepage: "",
 });
 
-const catalog = [entry("etahen", "etaHEN", "etaHEN"), entry("onionhen", "OnionHEN", "onion_daemon")];
+const catalog = [
+  entry("etahen", "etaHEN", "etaHEN"),
+  entry("onionhen", "OnionHEN", "onion_daemon"),
+  entry("nexhen", "nexHEN", "nexHEN Daemon"),
+];
 
 describe("runningClashes", () => {
   it("names a running payload that clashes, matched by process or thread name, .elf or not", () => {
     expect(runningClashes("onionhen", catalog, [{ name: "main", comm: "etaHEN.elf" }])).toEqual(["etaHEN"]);
     expect(runningClashes("etahen", catalog, [{ name: "onion_daemon", comm: "x" }])).toEqual(["OnionHEN"]);
+    expect(runningClashes("etahen", catalog, [{ name: "nexHEN Daemon", comm: "x" }])).toEqual(["nexHEN"]);
+    expect(runningClashes("nexhen", catalog, [{ name: "x", comm: "etaHEN.elf" }])).toEqual(["etaHEN"]);
   });
 
   it("says nothing when the other is not running, or the payload has no known clash", () => {

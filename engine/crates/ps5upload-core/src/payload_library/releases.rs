@@ -664,6 +664,27 @@ mod tests {
     }
 
     #[test]
+    fn nexhen_entry_picks_the_ps5_elf_never_a_ps4_file() {
+        // ItsJokerZz/nexHEN v1.00 ships these three; the PS4 ones are listed first here so the
+        // pick can't be an accident of order.
+        let e = row("nexhen");
+        assert_eq!(e.process_name_hint, Some("nexHEN Daemon"));
+        let r = release_with(
+            "v1.00",
+            vec![
+                asset("nexHEN-PS4.bin", "https://example/ps4bin", 1),
+                asset("nexHEN-PS4.elf", "https://example/ps4elf", 1),
+                asset("nexHEN-PS5.elf", "https://example/ps5elf", 1),
+            ],
+        );
+        let (n, u, _) = pick_asset(&r, e.asset_name_hint);
+        assert_eq!(
+            (n.as_str(), u.as_str()),
+            ("nexHEN-PS5.elf", "https://example/ps5elf")
+        );
+    }
+
+    #[test]
     fn ps5debug_ng_entry_picks_the_versioned_release_elf() {
         let e = row("ps5debug-ng");
         assert_eq!(e.ports, &[744]);

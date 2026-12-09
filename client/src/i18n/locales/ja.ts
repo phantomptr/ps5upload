@@ -1217,6 +1217,8 @@ payload_role_shadowmountplus: "ゲームバックアップを自動でマウン�
 payload_desc_shadowmountplus: "/mnt/usb*、/mnt/ext*、/data/homebrew、/mnt/shadowmnt、/data/shadowmount/manual.lst を監視し、ゲームフォルダーと .ffpkg、.exfat、.ffpfs、.ffpfsc イメージを探します。マウントし、メタデータとトロフィーデータをコピーして、コマンドなしでホーム画面に追加します。fakelib バックポートも適用します。先に kstuff-lite 1.07 以降の読み込みが必要です。",
 payload_role_etahen: "自作ソフト有効化ツール兼ジェイルブレイク補助",
 payload_desc_etahen: "常駐する自作ソフト有効化ツールで、ツールボックス機能があります。アプリのジェイルブレイクが速く、多くの自作アプリが必要とするコマンドサービスをポート 9028 で提供します。",
+payload_role_nexhen: "ツールボックス付きの自作ソフト有効化ツール",
+payload_desc_nexhen: "PS5 上のツールボックス（設定 > nexHEN Toolbox）を備えた自作ソフト有効化ツールです。ペイロードとプラグインの自動読み込み、チート、パッケージのインストーラー、システムツールがあります。独自のペイロードローダー、FTP サーバー、カーネルログを起動し、kstuff が動いていなければ自分で読み込みます。kstuff はこれより先に送るか、送らないでください。後から送ってはいけません。ペイロードローダーが動いてから送信し、ほかのペイロード（PS5Upload のヘルパーも）はその約 15 秒後に送ってください。Fan Target 設定と PS5Upload のファンカーブはどちらもファンを制御します。どちらか一方だけを使ってください。",
 payload_role_ps5_mvfg: "PS5 ゲーム向けフレーム生成",
 payload_desc_ps5_mvfg: "PS5 ゲームにフレーム生成を追加します。30→60 fps、120 Hz の画面なら 40→120 で、ゲーム内メニュー（L1 + R1 + タッチパッド）付きです。再起動のたびに一度送信すると、ゲームを起動するたびに有効になります。/data/ps5-lsfg/ に Lossless Scaling アプリのご自身の Lossless.dll が必要です。実行中のゲームを書き換えるため、使用中は PS5Upload のチートをオフにしてください。",
 payloads_cheats_clash_title: "この PS5 でチートがオンになっています",
