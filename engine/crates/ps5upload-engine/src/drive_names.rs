@@ -248,6 +248,22 @@ pub(crate) fn mark_drive(io: &dyn MarkerIo, path: &str) -> Result<String, String
     if v.drive_id_why.is_empty() {
         return Err("update the PS5Upload helper on the PS5 to name this drive".into());
     }
+    // Only once the helper has finished looking and found no id: a lookup still running (or
+    // hung), no room to look, or a mount that is no drive (an image, a view) gets no marker.
+    let why = v.drive_id_why.trim();
+    if [
+        "still looking",
+        "no room",
+        "not a drive",
+        "the drive did not answer",
+    ]
+    .iter()
+    .any(|p| why.starts_with(p))
+    {
+        return Err(format!(
+            "the PS5 hasn't finished identifying {path} ({why}); try again in a moment"
+        ));
+    }
     if !v.writable {
         return Err(format!("{path} is read-only, so it can't be named"));
     }
@@ -547,6 +563,22 @@ mod tests {
             .unwrap_err()
             .contains("read-only"));
         assert!(io.created.borrow().is_empty());
+    }
+
+    #[test]
+    fn no_marker_while_the_helper_is_still_looking_or_for_a_mount_that_is_no_drive() {
+        for why in [
+            "still looking (over 300 ms)",
+            "no room to look it up",
+            "not a drive: nullfs from /data/x.img",
+            "the drive did not answer the lookup (over 5 s)",
+        ] {
+            let mut v = vol("/mnt/usb0", "");
+            v.drive_id_why = why.into();
+            let io = fake(vec![v], None);
+            assert!(mark_drive(&io, "/mnt/usb0").is_err(), "{why}");
+            assert!(io.created.borrow().is_empty(), "{why}");
+        }
     }
 
     #[test]

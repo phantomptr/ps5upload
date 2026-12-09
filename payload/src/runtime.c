@@ -2107,6 +2107,17 @@ static int mount_is_disk_image(const char *path) {
 
 enum { DRIVE_ID_EMPTY = 0, DRIVE_ID_PENDING = 1, DRIVE_ID_DONE = 2 };
 
+/* A lookup still running after this long is taken as hung (a dying disk can block in open or
+ * read for good): no listing waits on it again, and it says so. */
+#define DRIVE_ID_HUNG_MS 5000
+
+static uint64_t drive_id_now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+
 typedef struct {
     int state;
     unsigned gen;      /* the listing that last saw this mount */
@@ -2119,7 +2130,12 @@ typedef struct {
     char id[DRIVE_ID_MAX];
     char why_dev[DRIVE_ID_WHY_MAX];  /* steps 1 and 2 */
     char why_mark[96];               /* step 3, as last looked at */
+    uint64_t started_ms;             /* when its lookup started (monotonic) */
 } drive_id_slot_t;
+
+static int drive_id_hung(const drive_id_slot_t *s, uint64_t now) {
+    return s->state == DRIVE_ID_PENDING && now - s->started_ms >= DRIVE_ID_HUNG_MS;
+}
 
 static drive_id_slot_t g_drive_ids[DRIVE_ID_SLOTS];
 static pthread_mutex_t g_drive_ids_mtx = PTHREAD_MUTEX_INITIALIZER;
@@ -2276,6 +2292,7 @@ static void drive_id_dispatch(int slot, int marker_only) {
     }
     s->token = ++g_drive_ids_token;
     s->state = DRIVE_ID_PENDING;
+    s->started_ms = drive_id_now_ms();
     job->slot = slot;
     job->token = s->token;
     job->kind = s->kind;
@@ -2350,12 +2367,21 @@ static void drive_ids_for(const struct statfs *mnts, int nmnts, char (*ids)[DRIV
     pthread_mutex_lock(&g_drive_ids_mtx);
     gen = ++g_drive_ids_gen;
     for (int i = 0; i < nmnts; i++) slots[i] = drive_id_begin(&mnts[i], gen);
+    /* A mount this listing no longer has is forgotten at once: another drive plugged into the
+     * same port can look the same (same device, fsid and size: two sticks of one model) and must
+     * never get the old drive's id. A lookup still running for it finds its slot taken (token). */
+    for (int i = 0; i < DRIVE_ID_SLOTS; i++)
+        if (g_drive_ids[i].state != DRIVE_ID_EMPTY && g_drive_ids[i].gen != gen)
+            memset(&g_drive_ids[i], 0, sizeof g_drive_ids[i]);
     pthread_mutex_unlock(&g_drive_ids_mtx);
     for (int waited = 0;; waited += 10) {
         int pending = 0;
+        const uint64_t now = drive_id_now_ms();
         pthread_mutex_lock(&g_drive_ids_mtx);
         for (int i = 0; i < nmnts; i++)
-            if (slots[i] >= 0 && g_drive_ids[slots[i]].state == DRIVE_ID_PENDING) pending = 1;
+            if (slots[i] >= 0 && g_drive_ids[slots[i]].state == DRIVE_ID_PENDING &&
+                !drive_id_hung(&g_drive_ids[slots[i]], now))
+                pending = 1;
         if (!pending || waited >= DRIVE_ID_WAIT_MS) {
             for (int i = 0; i < nmnts; i++) {
                 const drive_id_slot_t *s;
@@ -2375,6 +2401,9 @@ static void drive_ids_for(const struct statfs *mnts, int nmnts, char (*ids)[DRIV
                     snprintf(ids[i], DRIVE_ID_MAX, "%s", s->id);
                     snprintf(whys[i], DRIVE_ID_WHY_MAX, "%s%s%s", s->why_dev,
                              s->why_dev[0] && s->why_mark[0] ? "; " : "", s->why_mark);
+                } else if (drive_id_hung(s, now) && !s->why_dev[0]) {
+                    snprintf(whys[i], DRIVE_ID_WHY_MAX, "the drive did not answer the lookup (over %d s)",
+                             DRIVE_ID_HUNG_MS / 1000);
                 } else if (s->why_dev[0]) {
                     /* Looking at the marker file again: the last answer stands meanwhile. */
                     snprintf(whys[i], DRIVE_ID_WHY_MAX, "%s%s%s", s->why_dev, s->why_mark[0] ? "; " : "",
