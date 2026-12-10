@@ -15,7 +15,17 @@ import { DriveRows, FpkgKstuffTip } from "./DriveRow";
  * comes from (a registered image, or one mounted with the game inside), one row each with
  * every action a row offers. Hidden when the drives hold none of it.
  */
-export function Ps5DrivesCard({ host, titleId }: { host: string; titleId: string }) {
+export function Ps5DrivesCard({
+  host,
+  titleId,
+  onChanged,
+}: {
+  host: string;
+  titleId: string;
+  /** A row changed the console (deleted, registered, taken off the home screen): the page reads
+   *  it again. */
+  onChanged?: () => void;
+}) {
   const tr = useTr();
   const slot = useLibraryStore((s) => libraryForHost(s, host));
   const rows = useMemo(() => {
@@ -48,7 +58,7 @@ export function Ps5DrivesCard({ host, titleId }: { host: string; titleId: string
         </>
       )}
       <div data-testid="game-ps5-drives">
-        <DriveRows entries={rows} host={host} />
+        <DriveRows entries={rows} host={host} onChanged={onChanged} />
       </div>
     </Card>
   );

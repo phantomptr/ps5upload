@@ -14,6 +14,7 @@ import {
 import { isRemotePath } from "../../lib/remotePath";
 import { PackagePanel } from "../../components/PackagePanel";
 import { QueuePanel, queueItemsForHost } from "../Upload/QueuePanel";
+import { UnfinishedUploads } from "../Upload/UnfinishedUploads";
 import { volumeOfPkgPath } from "../../lib/pkgStorage";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { gamePath, hasTitleId } from "../../lib/gamePage";
@@ -2013,6 +2014,8 @@ export default function InstallPackageScreen({
           </FoldSection>
         )}
         <QueuePanel host={hostReady ? host : undefined} />
+        {/* Uploads that stopped part-way and left the queue: by the queue they came from. */}
+        <UnfinishedUploads host={hostReady ? host : undefined} />
         {helperUp && (
           <FoldSection
             id="send-on-ps5"

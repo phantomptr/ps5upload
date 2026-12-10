@@ -304,9 +304,15 @@ function ConsoleRow({
         // opens Play's setup. Nothing needs Play.
         if (playBlocked) {
           return (
-            <Button key="play" size="sm" variant="primary" leftIcon={<Play size={13} />} disabled title={playBlocked}>
-              {tr("installed_needs_smp", undefined, "Needs SMP")}
-            </Button>
+            // The reason as text beside the button: a title alone is never seen on a phone.
+            <span key="play" className="flex min-w-0 flex-wrap items-center gap-2">
+              <Button size="sm" variant="primary" leftIcon={<Play size={13} />} disabled title={playBlocked}>
+                {tr("game_play_here", undefined, "Play")}
+              </Button>
+              <span className="min-w-0 text-xs text-[var(--color-muted)]" data-testid="game-play-blocked">
+                {playBlocked}
+              </span>
+            </span>
           );
         }
         return [

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   cleanConsoleAddress,
   hostOf,
+  isConsoleAddress,
   mgmtAddr,
   PS5_LOADER_PORT,
   PS5_AVA1_PORT,
@@ -132,5 +133,52 @@ describe("cleanConsoleAddress", () => {
     ["", ""],
   ])("%s -> %s", (raw, want) => {
     expect(cleanConsoleAddress(raw)).toBe(want);
+  });
+});
+
+describe("isConsoleAddress", () => {
+  it("accepts IPv4, IPv6 and host names, with an optional port, scheme or path", () => {
+    for (const ok of [
+      "192.168.1.50",
+      " 192.168.1.50 ",
+      "192.168.1.50:9021",
+      "192.168.1.50:9113:9114",
+      "http://192.168.1.50/",
+      "100.64.0.7",
+      "fe80::1",
+      "fe80::1%en0",
+      "2001:db8::5",
+      "[2001:db8::5]",
+      "[2001:db8::5]:9120",
+      "::ffff:192.168.1.5",
+      "ps5",
+      "ps5.local",
+      "my-ps5.tail1234.ts.net",
+      "ps5.local:9120",
+    ]) {
+      expect(isConsoleAddress(ok), ok).toBe(true);
+    }
+  });
+
+  it("refuses what can't be an address", () => {
+    for (const bad of [
+      "",
+      "   ",
+      "my ps5",
+      "192.168.1",
+      "192.168.1.999",
+      "192.168.1.50.3",
+      "192.168..50",
+      "192.168.1.50:abc",
+      "ps5!",
+      "-ps5",
+      "ps5..local",
+      "[fe80::1",
+      "fe80:::1",
+      "1::2::3",
+      "http://",
+    ]) {
+      expect(isConsoleAddress(bad), bad).toBe(false);
+    }
   });
 });

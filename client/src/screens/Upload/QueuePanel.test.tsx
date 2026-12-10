@@ -4,7 +4,15 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-import { FinishedRowNotes, QueueRow, queueItemsForHost, queueRowIcon, queueRowName, queueSections } from "./QueuePanel";
+import {
+  FinishedRowNotes,
+  QueueRow,
+  queueItemsForHost,
+  queueRowIcon,
+  queueRowName,
+  queueSections,
+  rowLosesSentData,
+} from "./QueuePanel";
 import en from "../../i18n/locales/en";
 import type { QueueItem } from "../../state/uploadQueue";
 
@@ -349,5 +357,57 @@ describe("Queue panel", () => {
       expect(queueRowName(offer, undefined, sourceArt.title, "/pc/g-patch.pkg")).toBe("Game · Update 1.02");
       expect(queueRowName(item({ sourceKind: "pkg", displayName: "x.pkg" }), undefined, "T", "/x.pkg")).toBe("T");
     });
+  });
+});
+
+describe("Cancel and Remove on a row that has sent data", () => {
+  const upload = (over: Record<string, unknown>) =>
+    item({
+      id: "u",
+      sourceKind: "folder",
+      sourcePath: "/g/Game",
+      displayName: "Game",
+      addr: "10.0.0.2:9113",
+      resolvedDest: "/data/homebrew/Game",
+      totalBytes: 1000,
+      ...over,
+    });
+
+  it("asks before deleting what the PS5 has: running, paused and failed rows with bytes sent", () => {
+    expect(rowLosesSentData(upload({ status: "running", bytesSent: 400, startedAt: 5 }))).toBe(true);
+    expect(rowLosesSentData(upload({ status: "pending", bytesSent: 400, interrupted: true }))).toBe(true);
+    expect(rowLosesSentData(upload({ status: "failed", bytesSent: 400, error: "x" }))).toBe(true);
+  });
+
+  it("does not ask when there is nothing on the PS5 to lose", () => {
+    // Waiting, never ran.
+    expect(rowLosesSentData(upload({ status: "pending" }))).toBe(false);
+    // Running, nothing sent yet.
+    expect(rowLosesSentData(upload({ status: "running", startedAt: 5 }))).toBe(false);
+    // Finished: removing the row keeps the game.
+    expect(rowLosesSentData(upload({ status: "done", bytesSent: 1000, startedAt: 5 }))).toBe(false);
+    expect(rowLosesSentData(upload({ status: "running", bytesSent: 1000, startedAt: 5, uploadDone: true }))).toBe(false);
+    // An install sends a package the PS5 keeps or drops itself.
+    expect(
+      rowLosesSentData(upload({ status: "running", sourceKind: "install", bytesSent: 400, startedAt: 5 })),
+    ).toBe(false);
+  });
+
+  it("names the Cancel button for screen readers", () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <QueueRow
+          item={upload({ status: "running", bytesSent: 400, startedAt: 5 })}
+          onMoveUp={() => {}}
+          onMoveDown={() => {}}
+          onRemove={() => {}}
+          onCancel={() => {}}
+          onRetry={() => {}}
+          onRetryViaUpload={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    expect(html).toMatch(/data-testid="queue-cancel"[^>]*aria-label="Cancel this upload/);
+    expect(en.queue_sent_deleted_body).toContain("deleted from the PS5");
   });
 });

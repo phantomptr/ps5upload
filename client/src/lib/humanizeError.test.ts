@@ -623,3 +623,13 @@ describe("humanizeUninstallError", () => {
     );
   });
 });
+
+describe("a game that is running", () => {
+  it("says to close it first, as the disabled buttons do", () => {
+    for (const raw of ["game_running", "payload rejected APP_UNREGISTER: game_running", "uninstall failed (game_running)"]) {
+      expect(humanizePs5Error(raw), raw).toBe("This game is running. Close it first.");
+    }
+    // Part of a longer word is another error.
+    expect(humanizePs5Error("no_game_running")).not.toBe("This game is running. Close it first.");
+  });
+});

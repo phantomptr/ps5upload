@@ -625,7 +625,7 @@ export default function GameHubScreen() {
               </SectionErrorBoundary>
             )}
             {connectedHost && (
-              <Ps5DrivesCard host={connectedHost} titleId={game.titleId} />
+              <Ps5DrivesCard host={connectedHost} titleId={game.titleId} onChanged={onConsoleChanged} />
             )}
           </div>
           <div className="grid min-w-0 gap-4">
