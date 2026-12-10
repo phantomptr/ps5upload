@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.22
 
 - **Uploads with "Check files on the PS5 after writing" are faster.** The check now reads each file back from the PS5's drive in a few large pieces, well behind the writing, instead of thousands of small reads mixed in with the writes; on fast links (2.5 GbE) to the internal storage those slowed the upload by about 10% and made the speed jump around (#986). It still reads every byte back from the drive and compares it. Tested on a PS5 Pro (FW 13.60) over 1 GbE: a 2 GiB upload read back in 40 large pieces instead of about 660 small ones; not tested on a 2.5 GbE link yet.
 - **Name your drives (#1161).** In **Volumes**, give a USB or M.2 drive a name like "Games SSD" or "Backup HDD". The name stays with the drive even when /mnt/usb0 and /mnt/usb1 swap after you plug the drives in in another order, and it shows next to the path in Files, in **Move to…** and when you delete something ("On Backup HDD (/mnt/usb0)."). The app knows a drive by its serial number; if the PS5 can't read one, naming the drive saves a small hidden file, .ps5upload-drive-id, at the top of it, and nothing is written to a drive you don't name. Needs the helper from this version. Tested on a PS5 Pro (FW 13.60): a USB drive is known by its serial number; an M.2 drive the PS5 won't let us identify gets the small hidden file when you name it.
