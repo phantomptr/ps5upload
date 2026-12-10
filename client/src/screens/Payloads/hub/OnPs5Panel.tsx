@@ -672,7 +672,7 @@ function OnPs5Body() {
                 {tr("payloads_tab_library", undefined, "Library")}
               </Button>
               <Button size="sm" leftIcon={<Rocket size={14} />} onClick={() => navigate("/payloads?tab=send")}>
-                {tr("payloads_tab_send_file", undefined, "Send a file")}
+                {tr("payloads_tab_send", undefined, "Send payload")}
               </Button>
             </div>
           }

@@ -277,14 +277,7 @@ export default function CatalogPanel() {
       pushNotification(
         "success",
         withConsolePrefix(h, tr("payloads_pm_stored_title", { name: filename }, `Stored ${filename} in Payload Manager`)),
-        {
-          body: tr(
-            "payloads_pm_stored_body_v2",
-            { folder: r.folder },
-            `It is in Payload Manager's "${r.folder}" folder. Payload Manager on the On your PS5 tab launches it or loads it at boot.`,
-          ),
-          link: payloadCardLink("payload-manager"),
-        },
+        { link: payloadCardLink("payload-manager") },
       );
     } catch (e) {
       setErrors((prev) => ({ ...prev, [id]: String(e) }));

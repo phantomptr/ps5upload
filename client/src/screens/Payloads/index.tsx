@@ -28,7 +28,7 @@ import {
  *   - **ps5** ("On the PS5"): what Payload Manager keeps and what runs, each with its own panel
  *     (ShadowMount+, nanoDNS, Payload Manager, Hush). Every process and the ports in use fold up
  *     at its end.
- *   - **send** ("Send a file"): a file of your own, playlists and recent sends.
+ *   - **send** ("Send payload"): a file of your own, playlists and recent sends.
  *
  * Retired tabs (`?tab=manager|shadowmount|nanodns|running|processes|ports`) and /processes open
  * the part that replaced them (payloadTabs.ts).
@@ -75,8 +75,8 @@ export default function PayloadsScreen() {
     {
       id: "send",
       icon: Rocket,
-      key: "payloads_tab_send_file",
-      fallback: "Send a file",
+      key: "payloads_tab_send",
+      fallback: "Send payload",
       description: !native ? tr("browserPayload.hint", "Send an ELF payload from this device through the server to the selected PS5. Start the ELF loader first. Sending bytes does not confirm that the payload started.") : tr(
         "payloads_description_send_v2",
         undefined,

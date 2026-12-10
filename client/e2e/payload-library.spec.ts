@@ -139,7 +139,7 @@ for (const [name, size] of [["desktop", { width: 1280, height: 900 }], ["phone",
 
     test("downloads, updates and keeps payloads", async ({ page }) => {
       const calls = await open(page);
-      await expect(root(page).getByRole("tab")).toHaveText([/Library/, /On the PS5/, /Send a file/]);
+      await expect(root(page).getByRole("tab")).toHaveText([/Library/, /On the PS5/, /Send payload/]);
       await expect(row(page, "shadowmountplus").getByText("In Payload Manager, loads at boot")).toBeVisible();
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/library-${name}.png`, fullPage: false });
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
