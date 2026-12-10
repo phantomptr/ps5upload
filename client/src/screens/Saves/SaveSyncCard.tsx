@@ -2,6 +2,7 @@
 // Check now, and send the saves that changed, or turn a game on to have it kept in step by the
 // engine (save_sync_auto.rs). The save that gets replaced is always backed up first.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useOnChange } from "../../lib/useOnChange";
 import { ArrowLeftRight, RefreshCw, Trash2 } from "lucide-react";
 
 import { Badge, Button, Checkbox, Select } from "../../components";
@@ -627,7 +628,10 @@ function PairSetup({
         setHereUsers(p.users);
         // The user at the console, else the first.
         const atConsole = p.users.find((u) => u.uid >>> 0 === p.uid >>> 0) ?? p.users[0];
-        setHere(atConsole ? String(atConsole.uid >>> 0) : "");
+        // Read again each time the screen is shown: a user picked by hand stays picked.
+        setHere((cur) =>
+          p.users.some((u) => String(u.uid >>> 0) === cur) ? cur : atConsole ? String(atConsole.uid >>> 0) : "",
+        );
       })
       .catch((e) => live && setError(humanizeCaught(e)));
     return () => {
@@ -635,18 +639,22 @@ function PairSetup({
     };
   }, [host]);
 
-  useEffect(() => {
-    if (!other) return;
-    let live = true;
+  useOnChange(other, () => {
     setThereUsers(null);
     // The user picked on the console before is not one on this console.
     setThere("");
+  });
+  useEffect(() => {
+    if (!other) return;
+    let live = true;
     setOtherDown(false);
     profileInfo(consoleAddr(other))
       .then((p) => {
         if (!live) return;
         setThereUsers(p.users);
-        setThere(String((p.users[0]?.uid ?? p.uid) >>> 0));
+        setThere((cur) =>
+          p.users.some((u) => String(u.uid >>> 0) === cur) ? cur : String((p.users[0]?.uid ?? p.uid) >>> 0),
+        );
       })
       .catch(() => {
         if (!live) return;
