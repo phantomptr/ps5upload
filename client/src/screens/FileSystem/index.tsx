@@ -25,7 +25,8 @@ import {
   isConsolePayloadName,
   isHelperPayloadName,
   RowActionButtons,
-  RowActionsMenu,
+  buildRowActions,
+  rowActionMenuItems,
   RowActionsTrigger,
   RowMenu,
   SelectionMoreMenu,
@@ -209,6 +210,11 @@ import {
   otherActiveDownloadHost,
   fsDownloadOpHandle,
 } from "../../state/fsBulkOp";
+import {
+  archiveOpsForHost,
+  fsArchiveOpHandle,
+  useFsArchiveOpStore,
+} from "../../state/fsArchiveOp";
 import { pollFsDownload } from "../../state/fsDownloadPoll";
 import { useElapsed } from "../../lib/useElapsed";
 import {
@@ -298,6 +304,7 @@ import {
   withConsolePrefix,
 } from "../../state/roster";
 import { useStaleHostGuard } from "../../lib/staleHostGuard";
+import { rememberRoute } from "../../lib/consoleRoutes";
 import { labelEngineJob } from "../../lib/bgWork";
 import { canEjectUsb, useUsbEject } from "../../lib/useUsbEject";
 import { useMeshDriveShortcuts } from "./useMeshDriveShortcuts";
@@ -363,6 +370,14 @@ export function loadPayloadErrorText(tr: (key: string, vars?: Record<string, str
 export function viewableEntry(name: string, isDir: boolean): boolean {
   if (isDir) return /^[A-Z]{4}\d{5}/.test(name);
   return isViewablePackage(name) || /\.(exfat|ffpkg|ffpfsc)$/i.test(name);
+}
+
+/** A link that opens `path` in Files on the console at `host` (a notification's link). It names
+ *  the console, so it opens there whichever console is selected when it is followed. */
+export function filesLink(host: string | null | undefined, path: string): string {
+  const q = new URLSearchParams({ path });
+  if (host?.trim()) q.set("console", hostOf(host));
+  return `/files?${q.toString()}`;
 }
 
 function joinPath(dir: string, name: string): string {
@@ -529,6 +544,13 @@ export default function FileSystemScreen() {
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A failed action (delete, rename, paste, …) has its own card: the folder was read fine, so
+  // it is not "Couldn't read this folder", and Retry there only lists again. Shown in the
+  // folder on screen when it failed; opening another folder leaves it behind.
+  const [actionFailure, setActionFailure] = useState<{ text: string; at: string } | null>(null);
+  const setActionError = (text: string | null) =>
+    setActionFailure(text ? { text, at: placeRef.current.path } : null);
+  const actionError = actionFailure && actionFailure.at === path ? actionFailure.text : null;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [mkdirDraft, setMkdirDraft] = useState<string | null>(null);
@@ -540,7 +562,7 @@ export default function FileSystemScreen() {
   const [selectMode, setSelectMode] = useState(false);
   const [localBusy, setBusyEntry] = useState<{
     name: string;
-    op: "rename" | "mkdir";
+    op: "rename" | "mkdir" | "delete";
   } | null>(null);
   // An "Add files" / drag-in upload belongs to the console, not this screen (see
   // state/fsUpload): it keeps running, and stays visible here, across navigation. Narrow
@@ -567,7 +589,7 @@ export default function FileSystemScreen() {
     done: uploadStopped?.doneCount ?? 0,
     count: uploadStopped?.count ?? 0,
   };
-  const busyEntry: { name: string; op: "rename" | "mkdir" | "upload" } | null =
+  const busyEntry: { name: string; op: "rename" | "mkdir" | "delete" | "upload" } | null =
     localBusy ??
     (uploadName !== null ? { name: uploadName, op: "upload" } : null);
   // Lifted into Zustand so the in-flight bulk op survives navigation.
@@ -653,7 +675,7 @@ export default function FileSystemScreen() {
       void refreshVolumesAfterChange(ejectedOn);
       setPath((p) => (p === mountPoint || p.startsWith(`${mountPoint}/`) ? "/data" : p));
     },
-    onError: setError,
+    onError: setActionError,
   });
   const { alert: alertDialog, dialog: alertDialogNode } = useAlert();
   const { prompt: promptDialog, dialog: promptDialogNode } = usePrompt();
@@ -839,15 +861,41 @@ export default function FileSystemScreen() {
   // session's "Open files" button hits, since its banner also renders here.
   // The param is consumed and stripped so a later reload or Back doesn't
   // re-pin the user to a folder they have since navigated away from.
+  //
+  // `&console=<host>` (filesLink) says which PS5 the folder is on. When that is not this one,
+  // this console stays where it is and the link opens on the other: the address is stripped
+  // here first, then that console is selected with the folder as where it was "left".
+  const linkSwitchRef = useRef<{ id: string; host: string; path: string } | null>(null);
   useEffect(() => {
     const want = searchParams.get("path");
-    if (!want) return;
-    setPath(want);
-    saveFsLastPath(host, want);
+    const wantConsole = searchParams.get("console");
+    if (!want && !wantConsole) {
+      const go = linkSwitchRef.current;
+      if (!go) return;
+      linkSwitchRef.current = null;
+      rememberRoute(go.host, filesLink(null, go.path));
+      useRosterStore.getState().setActive(go.id);
+      return;
+    }
     const next = new URLSearchParams(searchParams);
     next.delete("path");
+    next.delete("console");
+    if (want && wantConsole && hostOf(wantConsole) !== hostOf(host ?? "")) {
+      const there = useRosterStore
+        .getState()
+        .profiles.find((p) => hostOf(p.host) === hostOf(wantConsole));
+      if (there) linkSwitchRef.current = { id: there.id, host: there.host, path: want };
+      else
+        setActionFailure({
+          text: tr("fs_link_console_gone", undefined, "That link is for a PS5 that is no longer in your list."),
+          at: placeRef.current.path,
+        });
+    } else if (want) {
+      setPath(want);
+      saveFsLastPath(host, want);
+    }
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams, host]);
+  }, [searchParams, setSearchParams, host, tr]);
 
   // The views Files opens over the listing (filesViews.ts): the all-drives search,
   // "What takes space?" and the console snapshots. The view is in the URL, so Back
@@ -1282,7 +1330,7 @@ export default function FileSystemScreen() {
   const refusedByLease = async (paths: string[]): Promise<boolean> => {
     if (!host) return false;
     const why = await consoleChangeRefusal(host, paths, (k, v) => tr(k, v));
-    if (why) setError(why);
+    if (why) setActionError(why);
     return !!why;
   };
 
@@ -1312,8 +1360,8 @@ export default function FileSystemScreen() {
       destructive: true,
     });
     if (!ok) return;
-    setBusyEntry({ name, op: "rename" }); // cheap reuse of spinner
-    setError(null);
+    setBusyEntry({ name, op: "delete" });
+    setActionError(null);
     // Track in the global activity log so the ActivityBar shows
     // "Deleting <name>" while it's in flight. Single-item deletes on
     // a directory tree (a 100 GB game folder) can take minutes — the
@@ -1346,7 +1394,7 @@ export default function FileSystemScreen() {
       okOutcome = false;
       errMsg = e instanceof Error ? e.message : String(e);
       errMsg = leaseRefusalText(errMsg, (k, v) => tr(k, v)) ?? errMsg;
-      setError(errMsg);
+      setActionError(errMsg);
       pushNotification(
         "error",
         withConsolePrefix(
@@ -1375,7 +1423,7 @@ export default function FileSystemScreen() {
       return;
     }
     if (!isSinglePathName(newName)) {
-      setError(
+      setActionError(
         tr(
           "fs_name_invalid",
           undefined,
@@ -1402,7 +1450,7 @@ export default function FileSystemScreen() {
     // Say so before asking the console, which would refuse an existing name anyway
     // (`fs_move_exists`). The Move modal guards this too.
     if ((entries ?? []).some((en) => en.name === newName)) {
-      setError(
+      setActionError(
         tr(
           "fs_rename_target_exists",
           { name: newName },
@@ -1413,7 +1461,7 @@ export default function FileSystemScreen() {
     }
     if (await refusedByLease([joinPath(path, oldName)])) return;
     setBusyEntry({ name: oldName, op: "rename" });
-    setError(null);
+    setActionError(null);
     try {
       await fsMove(
         consoleAddr(host),
@@ -1425,7 +1473,7 @@ export default function FileSystemScreen() {
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       const human = moveErrorText(tr, raw, newName);
-      setError(human);
+      setActionError(human);
       pushNotification(
         "error",
         withConsolePrefix(
@@ -1576,7 +1624,7 @@ export default function FileSystemScreen() {
       confirmLabel: tr("fs_bulk_rename_apply", undefined, "Rename"),
     });
     if (!ok) return;
-    setError(null);
+    setActionError(null);
     let okCount = 0;
     const failures: string[] = [];
     for (const r of renames) {
@@ -1598,7 +1646,7 @@ export default function FileSystemScreen() {
         { error: failures[0] },
         "First failure: {error}",
       );
-      setError(firstFailure);
+      setActionError(firstFailure);
       pushNotification(
         "error",
         withConsolePrefix(
@@ -1638,7 +1686,7 @@ export default function FileSystemScreen() {
       return;
     }
     if (!isSinglePathName(name)) {
-      setError(
+      setActionError(
         tr(
           "fs_name_invalid",
           undefined,
@@ -1648,7 +1696,7 @@ export default function FileSystemScreen() {
       return;
     }
     setBusyEntry({ name, op: "mkdir" });
-    setError(null);
+    setActionError(null);
     try {
       await fsMkdir(consoleAddr(host), joinPath(path, name));
       setMkdirDraft(null);
@@ -1656,7 +1704,7 @@ export default function FileSystemScreen() {
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       const human = humanizePs5Error(raw) || raw;
-      setError(human);
+      setActionError(human);
       pushNotification(
         "error",
         withConsolePrefix(
@@ -1684,7 +1732,7 @@ export default function FileSystemScreen() {
    *  payload writes a packed shard's records serially anyway. */
   const runUpload = async (srcPaths: string[], replaceRemoteName?: string) => {
     if (srcPaths.length === 0) return;
-    setError(null);
+    setActionError(null);
     // The run reports its own end through the store (see the effects below), so it is
     // handled the same whether this screen is still mounted or was left and reopened.
     await runFsUpload(
@@ -1761,12 +1809,12 @@ export default function FileSystemScreen() {
         tr("fs_device_empty_folder", undefined, "Empty folders aren't sent from a browser"),
       );
     if (sendable.length === 0) return;
-    setError(null);
+    setActionError(null);
     let paths: string[];
     try {
       paths = await stagePicksWithTask(sendable);
     } catch (e) {
-      if (!isStagingCancelled(e)) setError(humanizeCaught(e));
+      if (!isStagingCancelled(e)) setActionError(humanizeCaught(e));
       return;
     }
     const kind = sendable.every((p) => p.kind === "file")
@@ -1810,7 +1858,7 @@ export default function FileSystemScreen() {
             try {
               picks = await picksFromDrop(items);
             } catch (e) {
-              setError(humanizeCaught(e));
+              setActionError(humanizeCaught(e));
               return;
             }
             await addFromDevice(picks);
@@ -1834,7 +1882,7 @@ export default function FileSystemScreen() {
     known?: FsPickedItem[],
   ) => {
     if (picked.length === 0) return;
-    setError(null);
+    setActionError(null);
     // The console can change while this waits on the listing or on the user: the plan is
     // then for another console's folder, so it is dropped (an open question answers Cancel).
     const probe = guard.capture();
@@ -1849,7 +1897,7 @@ export default function FileSystemScreen() {
       // without asking.
       if (probe.isStale()) return;
       const raw = e instanceof Error ? e.message : String(e);
-      setError(humanizePs5Error(raw) || raw);
+      setActionError(humanizePs5Error(raw) || raw);
       return;
     }
     if (probe.isStale()) return;
@@ -1936,7 +1984,7 @@ export default function FileSystemScreen() {
     if (!ok) return;
     // Asked again: a move dropped on a folder may have started while the question was up.
     if (fsBulk.op !== null) return;
-    setError(null);
+    setActionError(null);
     fsBulk.begin({
       op: "delete",
       total: names.length,
@@ -2066,7 +2114,7 @@ export default function FileSystemScreen() {
         );
       }
     }
-    if (result.firstError) setError(result.firstError);
+    if (result.firstError) setActionError(result.firstError);
     await refresh();
   };
 
@@ -2266,15 +2314,21 @@ export default function FileSystemScreen() {
   const [chmodBusy, setChmodBusy] = useState(false);
 
   // Decompressing a .ffpfsc on the console (#453): one at a time, followed by its op id.
-  const [unpackOp, setUnpackOp] = useState<{
-    name: string;
-    opId: number;
-    done: number;
-    total: number;
-    stopping: boolean;
-  } | null>(null);
+  // The run lives in a store for the console (state/fsArchiveOp), so the banner and Stop are
+  // here again after leaving Files and coming back.
+  const unpackOp = useFsArchiveOpStore((s) => archiveOpsForHost(s, host).unpack);
+  const extractOp = useFsArchiveOpStore((s) => archiveOpsForHost(s, host).extract);
+  const fsArchive = fsArchiveOpHandle(host);
+  // A run that ended while this screen was away (or hidden) changed the folder: list it again.
+  const archiveChanged = useFsArchiveOpStore((s) => archiveOpsForHost(s, host).changed);
+  const archiveSeenRef = useRef(archiveChanged);
+  useEffect(() => {
+    if (archiveSeenRef.current === archiveChanged) return;
+    archiveSeenRef.current = archiveChanged;
+    void refresh();
+  }, [archiveChanged, refresh]);
   const runUnpack = async (entry: DirEntry) => {
-    if (!host?.trim() || unpackOp) return;
+    if (!host?.trim() || fsArchive.current("unpack")) return;
     const src = joinPath(path, entry.name);
     const ok = await confirmDialog({
       title: tr("fs_unpack_confirm_title", { name: entry.name }, `Decompress "${entry.name}"?`),
@@ -2287,8 +2341,8 @@ export default function FileSystemScreen() {
     });
     if (!ok) return;
     const addr = consoleAddr(host);
-    const opId = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
-    setUnpackOp({ name: entry.name, opId, done: 0, total: 0, stopping: false });
+    const opId = fsArchive.begin("unpack", entry.name);
+    if (opId === null) return;
     const task = beginTask({
       kind: "fs-unpack",
       origin: "files",
@@ -2301,9 +2355,7 @@ export default function FileSystemScreen() {
         try {
           const snap = await fsOpStatus(addr, opId);
           if (snap.total_bytes > 0) {
-            setUnpackOp((o) =>
-              o && o.opId === opId ? { ...o, done: snap.bytes_copied, total: snap.total_bytes } : o,
-            );
+            fsArchive.setProgress("unpack", opId, snap.bytes_copied, snap.total_bytes);
             task.report({
               progress: { current: snap.bytes_copied, total: snap.total_bytes, unit: "bytes" },
             });
@@ -2322,7 +2374,7 @@ export default function FileSystemScreen() {
         withConsolePrefix(host, tr("fs_unpack_done", { name: entry.name }, `Decompressed ${entry.name}`)),
         { body: out.path },
       );
-      void refresh();
+      fsArchive.touch();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes("cancelled")) {
@@ -2338,12 +2390,12 @@ export default function FileSystemScreen() {
     } finally {
       stopped = true;
       await poller;
-      setUnpackOp(null);
+      fsArchive.end("unpack", opId);
     }
   };
   const stopUnpack = async () => {
     if (!unpackOp || !host?.trim()) return;
-    setUnpackOp((o) => (o ? { ...o, stopping: true } : o));
+    fsArchive.setStopping("unpack");
     try {
       await fsOpCancel(consoleAddr(host), unpackOp.opId);
     } catch {
@@ -2353,13 +2405,6 @@ export default function FileSystemScreen() {
   // Extracting an archive on the console (the helper's extractor payload): one at a time,
   // followed by its op id like a decompress. The dialog asks where and how; a password-protected
   // archive reopens it for the password and runs again with the same choice.
-  const [extractOp, setExtractOp] = useState<{
-    name: string;
-    opId: number;
-    done: number;
-    total: number;
-    stopping: boolean;
-  } | null>(null);
   const [extractAsk, setExtractAsk] = useState<{
     entry: DirEntry;
     dir: string;
@@ -2380,12 +2425,12 @@ export default function FileSystemScreen() {
     choice: ExtractChoice,
     after: ExtractAfter = { deleteArchive: false },
   ) => {
-    if (!host?.trim() || extractOp) return;
+    if (!host?.trim() || fsArchive.current("extract")) return;
     const src = joinPath(dir, entry.name);
     const dest = extractDest(choice);
     const addr = consoleAddr(host);
-    const opId = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
-    setExtractOp({ name: entry.name, opId, done: 0, total: 0, stopping: false });
+    const opId = fsArchive.begin("extract", entry.name);
+    if (opId === null) return;
     const task = beginTask({
       kind: "fs-extract",
       origin: "files",
@@ -2398,9 +2443,7 @@ export default function FileSystemScreen() {
         try {
           const snap = await fsOpStatus(addr, opId);
           if (snap.total_bytes > 0) {
-            setExtractOp((o) =>
-              o && o.opId === opId ? { ...o, done: snap.bytes_copied, total: snap.total_bytes } : o,
-            );
+            fsArchive.setProgress("extract", opId, snap.bytes_copied, snap.total_bytes);
             task.report({
               progress: { current: snap.bytes_copied, total: snap.total_bytes, unit: "bytes" },
             });
@@ -2470,10 +2513,10 @@ export default function FileSystemScreen() {
             tr("fs_extract_done_body", { n: out.files, path: into }, `${out.files} files into ${into}`),
             ...extra,
           ].join(" "),
-          link: `/files?path=${encodeURIComponent(into)}`,
+          link: filesLink(host, into),
         },
       );
-      void refresh();
+      fsArchive.touch();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       // Part of the archive is gone (it was deleted as it unpacked): never a quiet stop, and the
@@ -2481,7 +2524,7 @@ export default function FileSystemScreen() {
       const gone = partlyFreed(msg);
       if (msg.includes("cancelled") && !gone) {
         task.done();
-        void refresh();
+        fsArchive.touch();
       } else if (needsPassword(msg)) {
         // Not a failure yet: ask for the password and run again with the same choice.
         task.done();
@@ -2499,20 +2542,20 @@ export default function FileSystemScreen() {
           withConsolePrefix(host, tr("fs_extract_failed", { name: entry.name }, `Couldn't extract ${entry.name}`)),
           {
             body: humanizePs5Error(msg) || msg,
-            ...(gone ? { link: `/files?path=${encodeURIComponent(gone.folder)}` } : {}),
+            ...(gone ? { link: filesLink(host, gone.folder) } : {}),
           },
         );
-        void refresh();
+        fsArchive.touch();
       }
     } finally {
       stopped = true;
       await poller;
-      setExtractOp(null);
+      fsArchive.end("extract", opId);
     }
   };
   const stopExtract = async () => {
     if (!extractOp || !host?.trim()) return;
-    setExtractOp((o) => (o ? { ...o, stopping: true } : o));
+    fsArchive.setStopping("extract");
     try {
       await fsOpCancel(consoleAddr(host), extractOp.opId);
     } catch {
@@ -2522,7 +2565,7 @@ export default function FileSystemScreen() {
   const runChmod777 = async (list: DirEntry[] = selectedEntries) => {
     if (list.length === 0 || chmodBusy) return;
     setChmodBusy(true);
-    setError(null);
+    setActionError(null);
     const failed: string[] = [];
     for (const e of list) {
       try {
@@ -2533,7 +2576,7 @@ export default function FileSystemScreen() {
     }
     setChmodBusy(false);
     if (failed.length > 0) {
-      setError(failed.join(" · "));
+      setActionError(failed.join(" · "));
       pushNotification(
         "error",
         withConsolePrefix(host, tr("fs_chmod_failed", undefined, "Couldn't set permissions")),
@@ -2580,7 +2623,7 @@ export default function FileSystemScreen() {
   const copyEntryPath = async (e: DirEntry) => {
     const ok = await writeClipboard(joinPath(path, e.name));
     if (!ok)
-      setError(
+      setActionError(
         tr(
           "fs_copy_path_failed",
           undefined,
@@ -2647,7 +2690,7 @@ export default function FileSystemScreen() {
       ),
     ];
     if (items.length === 0) {
-      setError(refused.join(" · "));
+      setActionError(refused.join(" · "));
       return;
     }
     // A move changes its sources: none may be in use elsewhere.
@@ -2699,7 +2742,7 @@ export default function FileSystemScreen() {
     // listing) both passed the first check, and two loops on one console share one progress
     // state, so the first to finish hid the banner and Stop of the other.
     if (fsBulk.op !== null) return;
-    setError(null);
+    setActionError(null);
     fsBulk.begin({
       op: op === "cut" ? "paste-move" : "paste-copy",
       total: items.length,
@@ -2884,7 +2927,7 @@ export default function FileSystemScreen() {
     }
     const problemMsgs = [...duplicated, ...errors];
     if (problemMsgs.length > 0) {
-      setError(problemMsgs.join(" · "));
+      setActionError(problemMsgs.join(" · "));
     }
     // What went through leaves the clipboard, a copy as well as a cut (#936): the bar used to
     // stay after a copy had finished, as if there were still something to do. What failed, was
@@ -2970,6 +3013,26 @@ export default function FileSystemScreen() {
     }
   };
 
+  // Verify and CRC32 read the whole file on the console, which takes a while for a big one:
+  // the row and a banner say so meanwhile, and a second start on the same file does nothing.
+  const [hashing, setHashing] = useState<Record<string, string>>({});
+  const hashingRef = useRef(new Set<string>());
+  const whileHashing = async <T,>(
+    entry: DirEntry,
+    work: (remote: string) => Promise<T>,
+  ): Promise<{ value: T } | null> => {
+    const remote = joinPath(path, entry.name);
+    if (hashingRef.current.has(remote)) return null;
+    hashingRef.current.add(remote);
+    setHashing((h) => ({ ...h, [remote]: entry.name }));
+    try {
+      return { value: await work(remote) };
+    } finally {
+      hashingRef.current.delete(remote);
+      setHashing((h) => Object.fromEntries(Object.entries(h).filter(([k]) => k !== remote)));
+    }
+  };
+
   /** BLAKE3 hash + CRC32 of a single file, side-by-side. Slow but
    *  thorough — call this when you suspect bit-rot or want crypto
    *  strength integrity. */
@@ -2977,29 +3040,31 @@ export default function FileSystemScreen() {
     if (entry.kind !== "file") return;
     try {
       const { fsBlake3Hash, crc32File } = await import("../../api/ps5");
-      const remote = joinPath(path, entry.name);
       const addr = toMgmtAddr(host);
       // Fire both in parallel — BLAKE3 is the slow one (~3s/GiB)
       // and CRC32 should overlap with it.
-      const [blake, crc] = await Promise.allSettled([
-        fsBlake3Hash(addr, remote),
-        crc32File(addr, remote),
-      ]);
-      const lines: string[] = [`Verifying ${entry.name}`, ""];
+      const ran = await whileHashing(entry, (remote) =>
+        Promise.allSettled([fsBlake3Hash(addr, remote), crc32File(addr, remote)]),
+      );
+      if (!ran) return;
+      const [blake, crc] = ran.value;
+      const failed = (what: string, reason: unknown) =>
+        tr("fs_verify_part_failed", { what, error: humanizeCaught(reason) }, `${what}: failed (${humanizeCaught(reason)})`);
+      const lines: string[] = [entry.name, ""];
       if (blake.status === "fulfilled") {
         lines.push(`BLAKE3: ${blake.value.hash}`);
-        lines.push(`Size:   ${blake.value.size} bytes`);
+        lines.push(tr("fs_verify_size", { n: blake.value.size }, `Size: ${blake.value.size} bytes`));
       } else {
-        lines.push(`BLAKE3: failed — ${blake.reason}`);
+        lines.push(failed("BLAKE3", blake.reason));
       }
       if (crc.status === "fulfilled") {
         const hex = (crc.value.crc32 ?? 0)
           .toString(16)
           .padStart(8, "0")
           .toUpperCase();
-        lines.push(`CRC32:  0x${hex}`);
+        lines.push(`CRC32: 0x${hex}`);
       } else {
-        lines.push(`CRC32: failed — ${crc.reason}`);
+        lines.push(failed("CRC32", crc.reason));
       }
       await alertDialog({
         title: tr("fs_verify_result", undefined, "Verify result"),
@@ -3020,8 +3085,9 @@ export default function FileSystemScreen() {
     if (entry.kind !== "file") return;
     try {
       const { crc32File } = await import("../../api/ps5");
-      const remote = joinPath(path, entry.name);
-      const r = await crc32File(toMgmtAddr(host), remote);
+      const ran = await whileHashing(entry, (remote) => crc32File(toMgmtAddr(host), remote));
+      if (!ran) return;
+      const r = ran.value;
       if (r.err) {
         await alertDialog({
           title: tr("fs_crc32_failed", undefined, "CRC32 failed"),
@@ -3057,7 +3123,11 @@ export default function FileSystemScreen() {
         } else if (!isNaN(candidate)) {
           await alertDialog({
             title: tr("fs_crc32_mismatch", undefined, "✗ CRC32 mismatch"),
-            message: `got 0x${hex}, expected 0x${candidate.toString(16).padStart(8, "0").toUpperCase()}`,
+            message: tr(
+              "fs_crc32_mismatch_body",
+              { got: `0x${hex}`, expected: `0x${candidate.toString(16).padStart(8, "0").toUpperCase()}` },
+              "This file: {got}. Expected: {expected}.",
+            ),
           });
         }
       }
@@ -3145,7 +3215,7 @@ export default function FileSystemScreen() {
       start = () =>
         startTransferDownload(remote, picked, addr, kind, systemFileRead, !!to?.move);
     }
-    setError(null);
+    setActionError(null);
     let jobId: string;
     try {
       jobId = await start();
@@ -3156,7 +3226,7 @@ export default function FileSystemScreen() {
         { error: msg },
         "Couldn't start the download: {error}",
       );
-      setError(friendly);
+      setActionError(friendly);
       pushNotification(
         "error",
         withConsolePrefix(
@@ -3186,7 +3256,7 @@ export default function FileSystemScreen() {
     // next check.
     const isLive = () => fsDownload.runId === myRunId;
     const fail = (friendly: string) => {
-      setError(friendly);
+      setActionError(friendly);
       pushNotification(
         "error",
         withConsolePrefix(
@@ -4015,11 +4085,40 @@ export default function FileSystemScreen() {
         />
       )}
       {actionsMenu && actionsMenuEntry && (
-        <RowActionsMenu
+        <RowMoreMenu
           entry={actionsMenuEntry}
           ctx={rowActionsCtx}
           anchor={actionsMenu.anchor}
           onClose={() => setActionsMenu(null)}
+          // Three actions the right-click menu has and the row's buttons do not. A phone has
+          // no right-click, so the row's ⋮ lists them too.
+          extra={[
+            ...(actionsMenuEntry.kind === "dir" && clipboard.items.length > 0
+              ? [
+                  {
+                    icon: ClipboardPaste,
+                    label: tr("fs_menu_paste_into", undefined, "Paste into this folder"),
+                    run: () => void runPaste(joinPath(path, actionsMenuEntry.name)),
+                    disabled: fsBulk.op !== null,
+                  },
+                ]
+              : []),
+            ...(actionsMenuEntry.kind === "file" && /\.ffpfsc$/i.test(actionsMenuEntry.name)
+              ? [
+                  {
+                    icon: FileArchive,
+                    label: tr("fs_unpack_action", undefined, "Decompress to .exfat…"),
+                    run: () => void runUnpack(actionsMenuEntry),
+                    disabled: unpackOp !== null,
+                  },
+                ]
+              : []),
+            {
+              icon: Link2,
+              label: tr("fs_menu_copy_path", undefined, "Copy path"),
+              run: () => void copyEntryPath(actionsMenuEntry),
+            },
+          ]}
         />
       )}
       {titleRename && (
@@ -4955,6 +5054,8 @@ export default function FileSystemScreen() {
               <span className="font-medium">
                 {busyEntry.op === "rename"
                   ? tr("fs_busy_renaming", undefined, "Renaming")
+                  : busyEntry.op === "delete"
+                    ? tr("fs_busy_deleting", undefined, "Deleting")
                   : busyEntry.op === "upload"
                     ? tr("fs_busy_uploading", undefined, "Copying to PS5")
                     : tr("fs_busy_creating_folder", undefined, "Creating folder")}
@@ -4972,6 +5073,20 @@ export default function FileSystemScreen() {
               )}
             </div>
           )}
+
+          {Object.entries(hashing).map(([remote, name]) => (
+            <div
+              key={remote}
+              className="mb-3 flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-sm"
+              data-testid="fs-hash"
+              role="status"
+            >
+              <Spinner size={14} />
+              <span className="min-w-0 flex-1 truncate">
+                {tr("fs_hash_running", { name }, `Checking ${name}`)}
+              </span>
+            </div>
+          ))}
 
           {unpackOp && (
             <div className="mb-3 flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-sm" data-testid="fs-unpack">
@@ -5015,6 +5130,20 @@ export default function FileSystemScreen() {
               destDir={downloadOp.destDir}
               startedAtMs={downloadOp.startedAtMs}
             />
+          )}
+
+          {actionError && (
+            <div className="mb-3" data-testid="fs-action-error">
+              <ErrorCard
+                title={tr("fs_action_failed_title", undefined, "That didn't work")}
+                detail={actionError}
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => setActionFailure(null)}>
+                    {tr("dismiss", undefined, "Dismiss")}
+                  </Button>
+                }
+              />
+            </div>
           )}
 
           {error && (
@@ -5396,6 +5525,11 @@ export default function FileSystemScreen() {
                           <bdi>{e.name}</bdi>
                         </button>
                         <div className="flex items-center gap-2 roomy:contents" data-testid="fs-row-meta">
+                          {!isDir && hashing[joinPath(path, e.name)] !== undefined && (
+                            <span className="shrink-0" data-testid="fs-row-hashing">
+                              <Spinner size={12} tone="accent" />
+                            </span>
+                          )}
                           {(() => {
                             const tag = gameFormatTag(e.name, isDir);
                             if (!tag) return null;
@@ -5622,6 +5756,34 @@ type UploadProgress = Pick<
 >;
 
 /** Time since `sinceMs`, ticking: a run that outlives the screen keeps its real age. */
+/** A row's ⋮ menu (the phone layout): the row's own actions, then `extra`, then Delete, which
+ *  stays last. */
+function RowMoreMenu({
+  entry,
+  ctx,
+  extra,
+  anchor,
+  onClose,
+}: {
+  entry: DirEntry;
+  ctx: RowActionsContext;
+  extra: RowMenuItem[];
+  anchor: { left: number; right: number; top: number; bottom: number };
+  onClose: () => void;
+}) {
+  const own = rowActionMenuItems(buildRowActions(entry, ctx));
+  const last = Math.max(0, own.length - 1);
+  return (
+    <RowMenu
+      x={anchor.right}
+      y={anchor.bottom}
+      anchor={anchor}
+      onClose={onClose}
+      items={[...own.slice(0, last), ...extra, ...own.slice(last)]}
+    />
+  );
+}
+
 function ElapsedSince({ sinceMs }: { sinceMs: number }) {
   const [now, setNow] = useState(sinceMs);
   useEffect(() => {
