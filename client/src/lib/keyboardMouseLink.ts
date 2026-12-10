@@ -37,6 +37,8 @@ export class KeyboardMouseLink {
       s.onclose = () => {
         if (gone || this.ws !== s) return;
         this.ws = null;
+        // The PS5 let go of everything with the socket: the next one starts with nothing held.
+        this.sender.releaseAll();
         onStatus(null);
         this.retry = window.setTimeout(open, RECONNECT_MS);
       };

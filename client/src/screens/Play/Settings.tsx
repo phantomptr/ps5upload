@@ -693,6 +693,13 @@ export function SettingsBody({ tab, running }: { tab: SettingsTab; running: bool
           </label>
         )}
         {prefs.touchControls !== "off" && (
+          <Toggle
+            checked={prefs.touchpadReverseScroll}
+            onChange={(v) => setPrefs({ touchpadReverseScroll: v })}
+            label={tr("rp_tp_reverse_scroll", undefined, "Reverse touchpad scrolling")}
+          />
+        )}
+        {prefs.touchControls !== "off" && (
           <div className="grid grid-cols-2 items-end gap-3">
             <Select
               label={tr("rp_touch_size", undefined, "Controller size")}

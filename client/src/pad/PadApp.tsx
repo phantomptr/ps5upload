@@ -4,8 +4,9 @@ import { Expand, RotateCw, Volume2 } from "lucide-react";
 import { askMotion, motionAvailable, startMotion } from "../lib/motion";
 import { PadClient, type PadLinkStage } from "../lib/padClient";
 import { TouchControls } from "../screens/Play/TouchControls";
-import { PhoneKeyboardButton, TouchModeToggle, TouchpadSurface } from "../screens/Play/TouchpadOverlay";
-import { KbmSender } from "../lib/kbmInput";
+import { PhoneKeyboardButton, TouchModeToggle, TouchpadSurface, TouchpadTips } from "../screens/Play/TouchpadOverlay";
+import { KBM_BLOCK_TEXT, KbmSender, kbmBlockReason } from "../lib/kbmInput";
+import { onAway } from "../lib/away";
 import { useTr } from "../state/lang";
 import {
   HomeScreenTip,
@@ -125,20 +126,20 @@ type KbmCapsMsg = { mouse: boolean; keyboard: boolean; reason: string | null };
 /** Why the touchpad can't be used with this console, in words (null: it can). */
 function touchpadBlocked(tr: Tr, caps: KbmCapsMsg | null): string | null {
   if (caps?.mouse) return null;
-  if (caps?.reason === "vinput_helper_old" || caps?.reason === "helper_old") return tr("rp_kbm_helper_old", undefined, "Update the PS5 helper to use a keyboard and mouse.");
-  if (caps?.reason === "vinput_needs_loader") return tr("rp_kbm_needs_loader", undefined, "Needs a payload loader on port 9021");
-  return tr("rp_kbm_unavailable", undefined, "Native keyboard & mouse isn't available on this console yet.");
+  const t = KBM_BLOCK_TEXT[kbmBlockReason(caps)];
+  return tr(t.key, undefined, t.en);
 }
 
 /** The Touchpad & keyboard tab: the screen is the PS5 mouse's touchpad and ⌨ types on its
  *  keyboard, sent through the link to the computer's page (which owns the PS5's devices). */
 function PadTouchpad({ client, caps }: { client: PadClient; caps: KbmCapsMsg }) {
-  const tr = useTr();
   const sender = useMemo(() => new KbmSender({ send: (m) => client.sendKbm(m) }), [client]);
   useEffect(() => {
     sender.setWant({ mouse: true, keyboard: caps.keyboard });
   }, [sender, caps.keyboard]);
   useEffect(() => () => sender.dispose(), [sender]);
+  // Hidden or out of focus: nothing stays held (PadClient lets go of the controller's the same).
+  useEffect(() => onAway(() => sender.releaseAll()), [sender]);
   const input = useMemo(
     () => ({
       move: (dx: number, dy: number) => sender.move(dx, dy),
@@ -151,13 +152,7 @@ function PadTouchpad({ client, caps }: { client: PadClient; caps: KbmCapsMsg }) 
   );
   return (
     <TouchpadSurface sink={input} speed={1.5} className="absolute inset-0 z-10" testId="pad-touchpad">
-      <p className="pointer-events-none absolute inset-x-6 top-1/2 -translate-y-1/2 text-center text-xs leading-5 text-white/50">
-        {tr(
-          "rp_tp_tips",
-          undefined,
-          "Drag to move. Tap to click. Two fingers: tap to right-click, drag to scroll. Tap, then touch and drag to select.",
-        )}
-      </p>
+      <TouchpadTips className="inset-x-6 text-white/50" />
       <div className="absolute" style={{ right: "max(12px, env(safe-area-inset-right))", bottom: "max(12px, env(safe-area-inset-bottom))" }}>
         <PhoneKeyboardButton sink={caps.keyboard ? input : null} />
       </div>
@@ -406,7 +401,7 @@ export function PadApp({
         />
       )}
 
-      {live && portrait && (
+      {live && portrait && !(control && tab === "touchpad" && kbmCaps?.mouse) && (
         <div className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center">
           <span className="flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5 text-xs text-white/85">
             <RotateCw size={14} />

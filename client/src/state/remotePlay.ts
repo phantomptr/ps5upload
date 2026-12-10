@@ -124,6 +124,10 @@ export interface RpPrefs {
   touchModeSwitchFull: boolean;
   /** How far the PS5's pointer moves for a finger's movement on the touchpad. */
   touchpadSpeed: number;
+  /** Two fingers on the touchpad scroll the other way (off: the content follows the fingers). */
+  touchpadReverseScroll: boolean;
+  /** The touchpad was last used with the keyboard open: it opens again with the first tap. */
+  touchpadKeyboard: boolean;
   /** On other screens of the app, the picture in a small floating window (layout/RemotePlayMini). */
   miniPlayer: boolean;
   /** Android app: leaving the app while playing keeps the picture floating over other apps
@@ -172,6 +176,8 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   touchMode: "controller",
   touchModeSwitchFull: true,
   touchpadSpeed: 1.5,
+  touchpadReverseScroll: false,
+  touchpadKeyboard: false,
   miniPlayer: true,
   systemPip: true,
   pipOnTop: true,
@@ -237,6 +243,8 @@ export function loadRpPrefs(): RpPrefs {
       touchMode,
       touchModeSwitchFull: p.touchModeSwitchFull !== false,
       touchpadSpeed,
+      touchpadReverseScroll: p.touchpadReverseScroll === true,
+      touchpadKeyboard: p.touchpadKeyboard === true,
       picture: readPicture(p.picture),
       buttonMap: readButtonMap(p.buttonMap),
       psCombo: p.psCombo === true,

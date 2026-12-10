@@ -112,6 +112,20 @@ async function shot(page: Page, name: string) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
+/** The stream bar, shown. It hides 2.5 s after the mouse last moved and hidden it takes no
+ *  pointer, so on a slow machine a plain hover() waits for ever for it to be on top: hover() only
+ *  moves the mouse once it is. */
+async function showBar(page: Page) {
+  const bar = page.getByTestId("rp-toolbar");
+  const stage = page.getByTestId("rp-stage").filter({ visible: true });
+  let n = 0;
+  await expect(async () => {
+    const box = (await stage.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2 + (n++ % 2), box.y + box.height / 2);
+    await bar.hover({ timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+}
+
 test.describe("desktop", () => {
   test.use({ userAgent: MAC_UA });
 
@@ -202,7 +216,7 @@ test.describe("desktop", () => {
     await expect(page.getByTestId("rp-kbm-card")).toHaveCount(0);
 
     // Settings › Controls › Shortcuts: the chip off.
-    await page.getByTestId("rp-toolbar").hover();
+    await showBar(page);
     await page.getByTestId("rp-settings-button").click();
     await page.getByTestId("rp-settings-tab-controls").click();
     await page.getByTestId("rp-shortcuts").getByRole("switch", { name: "Show the release key while playing" }).click();
@@ -219,7 +233,7 @@ test.describe("desktop", () => {
     const engine = await mockConsole(page);
     await start(page);
     await expect.poll(() => engine.kbm.length).toBeGreaterThan(0);
-    await page.getByTestId("rp-toolbar").hover();
+    await showBar(page);
     await page.getByTestId("rp-settings-button").click();
     await page.getByTestId("rp-settings-tab-controls").click();
     const release = page.getByTestId("rp-sc-release");
@@ -275,7 +289,7 @@ test.describe("desktop", () => {
     await expect(page.getByTestId("rp-capture-hint")).toBeVisible();
 
     // Reset brings the default back.
-    await page.getByTestId("rp-toolbar").hover();
+    await showBar(page);
     await page.getByTestId("rp-settings-button").click();
     await page.getByTestId("rp-settings-tab-controls").click();
     await release.getByTestId("rp-sc-release-reset").click();
@@ -379,6 +393,207 @@ test.describe("phone, nothing attached", () => {
     await expect(page.getByTestId("rp-touch")).toBeVisible();
     await expect(page.getByTestId("rp-touchpad")).toHaveCount(0);
   });
+
+  test("a drag taken away (cancel, a lost pointer, the app put away, the switch) leaves nothing held", async ({ page }) => {
+    const engine = await mockConsole(page);
+    await start(page);
+    await page.getByTestId("rp-touch-mode-touchpad").tap();
+    const pad = page.getByTestId("rp-touchpad");
+    await expect(pad).toBeVisible();
+    let id = 10;
+    /** Tap, then touch and drag: the left button is held. */
+    const hold = async () => {
+      await page.waitForTimeout(400); // not a double tap with the last one
+      engine.reports.length = 0;
+      id += 2;
+      await pad.evaluate((el, n) => {
+        const fire = (type: string, pid: number, x: number) =>
+          el.dispatchEvent(new PointerEvent(type, { pointerId: pid, pointerType: "touch", clientX: x, clientY: 200, bubbles: true, isPrimary: true }));
+        fire("pointerdown", n, 400);
+        fire("pointerup", n, 400);
+        fire("pointerdown", n + 1, 400);
+        fire("pointermove", n + 1, 460);
+      }, id);
+      await expect.poll(() => last(engine)?.[0]).toBe(1);
+    };
+    const released = () => expect.poll(() => last(engine)?.[0]).toBe(0);
+    const fire = (type: string) =>
+      pad.evaluate((el, [t, n]) => el.dispatchEvent(new PointerEvent(t as string, { pointerId: n as number, pointerType: "touch", bubbles: true })), [type, id + 1] as const);
+
+    await hold();
+    await fire("pointercancel");
+    await released();
+
+    await hold();
+    await fire("lostpointercapture");
+    await released();
+
+    await hold();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await released();
+    // …and no finger is left counted: one finger moves, it does not scroll.
+    engine.reports.length = 0;
+    await pad.evaluate((el) => {
+      for (const [t, x] of [["pointerdown", 100], ["pointermove", 140], ["pointermove", 180], ["pointerup", 180]] as const)
+        el.dispatchEvent(new PointerEvent(t, { pointerId: 99, pointerType: "touch", clientX: x, clientY: 200, bubbles: true }));
+    });
+    await expect.poll(() => engine.reports.some((r) => r[2] !== 0 && r[6] === 0)).toBe(true);
+
+    await hold();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await released();
+
+    await hold();
+    await page.getByTestId("rp-touch-mode-controller").tap();
+    await expect(pad).toHaveCount(0);
+    await released();
+  });
+
+  test("Paste types the clipboard; a held arrow repeats and stops; the keyboard is remembered", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const engine = await mockConsole(page);
+    await start(page);
+    await page.getByTestId("rp-touch-mode-touchpad").tap();
+    await page.getByTestId("rp-tp-keyboard").tap();
+    const extra = page.getByTestId("rp-tp-extra-keys");
+    await page.evaluate(() => navigator.clipboard.writeText("Ab é"));
+    engine.reports.length = 0;
+    await page.getByTestId("rp-tp-paste").tap();
+    const pressed = () => engine.reports.filter((r) => keysOf(r).length).map((r) => [r[1], keysOf(r)[0]]);
+    await expect.poll(pressed).toEqual([
+      [0x02, 0x04], // A
+      [0x00, 0x05], // b
+      [0x00, 0x2c], // space
+    ]);
+    await expect(page.getByTestId("rp-tp-untypeable")).toBeVisible();
+
+    // The app may not read the clipboard: a field to paste into.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "readText", { configurable: true, value: () => Promise.reject(new Error("no")) });
+    });
+    engine.reports.length = 0;
+    await page.getByTestId("rp-tp-paste").tap();
+    const box = page.getByTestId("rp-tp-paste-box");
+    await expect(box).toBeFocused();
+    await box.fill("hi");
+    await box.press("Enter");
+    await expect.poll(pressed).toEqual([
+      [0, 0x0b],
+      [0, 0x0c],
+    ]);
+    await expect(box).toHaveCount(0);
+    await expect(page.getByTestId("rp-tp-keyboard-input")).toBeFocused();
+
+    // A held arrow goes again and again, and stops with the finger.
+    engine.reports.length = 0;
+    const left = extra.getByRole("button", { name: "←" });
+    await left.dispatchEvent("pointerdown");
+    await expect.poll(() => pressed().length).toBeGreaterThan(2);
+    await left.dispatchEvent("pointercancel");
+    await page.waitForTimeout(100);
+    const n = engine.reports.length;
+    await page.waitForTimeout(300);
+    expect(engine.reports.length).toBe(n);
+    expect(last(engine)).toEqual(new Array(16).fill(0));
+
+    // A tap on the touchpad leaves the keyboard open; next time the first tap opens it.
+    await page.getByTestId("rp-touchpad").tap({ position: { x: 300, y: 250 } });
+    await expect(page.getByTestId("rp-tp-keyboard-input")).toBeFocused();
+    await page.getByTestId("rp-touch-mode-controller").dispatchEvent("click");
+    await expect(page.getByTestId("rp-touchpad")).toHaveCount(0);
+    await page.getByTestId("rp-touch-mode-touchpad").tap();
+    await expect(page.getByTestId("rp-tp-keyboard-input")).not.toBeFocused();
+    await page.getByTestId("rp-touchpad").tap({ position: { x: 300, y: 250 } });
+    await expect(page.getByTestId("rp-tp-keyboard-input")).toBeFocused();
+  });
+
+  for (const [w, h] of [
+    [360, 640],
+    [390, 844],
+    [844, 390],
+  ]) {
+    test(`with no stream (${w}x${h}): ready, what is wrong, a drop, settings (#1197)`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.addInitScript(() => {
+        const t = window as unknown as Record<string, unknown>;
+        let n = 0;
+        t.__TAURI_INTERNALS__ = {
+          invoke: async () => null,
+          transformCallback: () => ++n,
+          unregisterCallback: () => {},
+          convertFileSrc: (p: string) => p,
+          metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+          plugins: {},
+        };
+        t.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+      });
+      await mockConsole(page);
+      let err: string | null = "vinput_no_user";
+      let sockets = 0;
+      const reports: number[][] = [];
+      let drop = () => {};
+      await page.routeWebSocket(/\/api\/ps5\/vinput\/ws/, (ws) => {
+        sockets++;
+        drop = () => void ws.close();
+        ws.onMessage((m) => {
+          if (typeof m !== "string") return void reports.push([...new Uint8Array(m as Buffer)].slice(1));
+          const on = (JSON.parse(m) as { kbm: { on: boolean } }).kbm.on;
+          const up = on && !err;
+          ws.send(JSON.stringify({ kbm: { on, mouse: up, keyboard: up, err: on ? err : null, reason: null } }));
+        });
+      });
+      await page.goto("/play/keyboard", { waitUntil: "domcontentloaded" });
+      const status = page.getByTestId("keyboard-mouse-status");
+      await expect(status).toContainText("Nobody is signed in", { timeout: 30_000 });
+      await shot(page, `alone-problem-${w}`);
+      err = "unreachable";
+      await expect(status).toContainText("helper isn't running");
+      await expect(page.getByRole("button", { name: "Go to Connection" })).toBeVisible();
+      err = null;
+      await expect(status).toHaveCount(0);
+      await expect(page.getByText("The PS5's menus don't use a mouse")).toBeVisible();
+      await shot(page, `alone-ready-${w}`);
+
+      // A drag held when the socket drops: the button is up on the next one.
+      const pad = page.getByTestId("keyboard-mouse-pad");
+      await pad.evaluate((el) => {
+        const fire = (type: string, pid: number, x: number) =>
+          el.dispatchEvent(new PointerEvent(type, { pointerId: pid, pointerType: "touch", clientX: x, clientY: 120, bubbles: true, isPrimary: true }));
+        fire("pointerdown", 1, 100);
+        fire("pointerup", 1, 100);
+        fire("pointerdown", 2, 100);
+        fire("pointermove", 2, 140);
+      });
+      await expect.poll(() => reports[reports.length - 1]?.[0]).toBe(1);
+      reports.length = 0;
+      drop();
+      await expect(status).toBeVisible();
+      await expect.poll(() => sockets, { timeout: 10_000 }).toBe(2);
+      await expect(status).toHaveCount(0);
+      await page.waitForTimeout(400);
+      await pad.tap({ position: { x: 100, y: 100 } });
+      await expect.poll(() => reports.map((r) => r[0])).toEqual([1, 0]);
+
+      // The settings fit, and the choice is kept.
+      await page.getByTestId("keyboard-mouse-settings").tap();
+      const panel = page.getByTestId("keyboard-mouse-settings-panel");
+      const b = (await panel.boundingBox())!;
+      expect(b.x >= 0 && b.y >= 0 && b.x + b.width <= w && b.y + b.height <= h).toBe(true);
+      await panel.getByLabel("Reverse touchpad scrolling").check();
+      await shot(page, `alone-settings-${w}`);
+      expect(JSON.parse((await page.evaluate(() => localStorage.getItem("ps5upload.rp_prefs.v1")))!).touchpadReverseScroll).toBe(true);
+      await page.getByTestId("keyboard-mouse-settings").tap();
+      await page.getByTestId("rp-tp-keyboard").tap();
+      const row = (await page.getByTestId("rp-tp-extra-keys").boundingBox())!;
+      expect(row.height).toBeLessThan(60);
+      await shot(page, `alone-keys-${w}`);
+    });
+  }
 
   test("in a browser, the page with no stream says it needs the app (#1192)", async ({ page }) => {
     await mockConsole(page);
