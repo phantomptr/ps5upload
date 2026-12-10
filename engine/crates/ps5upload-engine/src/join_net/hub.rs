@@ -49,6 +49,40 @@ fn jitter(d: Duration) -> Duration {
     d.mul_f64(0.75 + f64::from(b[0]) / 255.0 * 0.5)
 }
 
+/// The longest `why` word kept from a hub (its own are under 20 characters).
+const WHY_MAX: usize = 32;
+
+/// A hub's `why` as the engine keeps it: a short word of ASCII letters, digits, `_` and `-`.
+/// A hub is someone else's server (any URL can be set): its text went into the log and onto the
+/// host's page as sent, up to a whole frame of it, new lines included.
+pub(crate) fn why_word(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .take(WHY_MAX)
+        .collect()
+}
+
+/// New room ids tried with no wait after `room_taken` (a real clash is one in 2^128).
+const RENAMES_AT_ONCE: u32 = 2;
+
+/// How long to wait before the next connection, and `None` to stop. A new room id after
+/// `room_taken` is tried at once only [`RENAMES_AT_ONCE`] times: a hub that answers every id
+/// with `room_taken` was otherwise connected to again and again with no wait at all.
+fn wait_after(end: End, backoff: &mut Duration, renames: &mut u32) -> Option<Duration> {
+    match end {
+        End::Stop => None,
+        End::Now if *renames < RENAMES_AT_ONCE => {
+            *renames += 1;
+            Some(Duration::ZERO)
+        }
+        End::Now | End::Again => {
+            let w = jitter(*backoff);
+            *backoff = (*backoff * 2).min(BACKOFF_MAX);
+            Some(w)
+        }
+    }
+}
+
 pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 pub(crate) type Ws = tokio_tungstenite::WebSocketStream<Box<dyn Io>>;
@@ -298,6 +332,7 @@ async fn run(shared: Arc<Shared>, wanted: Wanted, mut stop: watch::Receiver<()>)
     let mut room = shared.id();
     let _ = net.cmd.send(Cmd::RoomOpen(room.clone(), kind));
     let mut backoff = BACKOFF_FIRST;
+    let mut renames = 0u32;
     loop {
         if !wanted() {
             break;
@@ -311,18 +346,13 @@ async fn run(shared: Arc<Shared>, wanted: Wanted, mut stop: watch::Receiver<()>)
                 End::Again
             }
         };
-        let wait = match end {
-            End::Stop => break,
-            End::Now => Duration::ZERO,
-            End::Again => {
-                let w = jitter(backoff);
-                backoff = (backoff * 2).min(BACKOFF_MAX);
-                if shared.st.lock().unwrap_or_else(|e| e.into_inner()).state == "hosted" {
-                    shared.set("reconnecting", None);
-                }
-                w
-            }
+        let again = matches!(end, End::Again);
+        let Some(wait) = wait_after(end, &mut backoff, &mut renames) else {
+            break;
         };
+        if again && shared.st.lock().unwrap_or_else(|e| e.into_inner()).state == "hosted" {
+            shared.set("reconnecting", None);
+        }
         let id = shared.id();
         if id != room {
             let _ = net.cmd.send(Cmd::RoomClose(room));
@@ -419,7 +449,7 @@ async fn session(
                         crate::log_at!(Debug, "together", "join: a signal to a guest that left");
                     }
                     "error" => {
-                        let why = s("why");
+                        let why = why_word(&s("why"));
                         crate::log_at!(Debug, "together", "join: the hub says {why}");
                         crate::hub_status::note_frame_error(&shared.url, &why);
                         let hosted_once = shared.st.lock().unwrap_or_else(|e| e.into_inner()).hosted_once;
@@ -502,6 +532,43 @@ mod backoff_tests {
         }
         assert!(seen.len() > 10, "spread out");
         assert!(BACKOFF_MAX <= Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_hub_why_is_kept_as_a_short_plain_word() {
+        assert_eq!(why_word("room_taken"), "room_taken");
+        assert_eq!(why_word("rate-limited"), "rate-limited");
+        let long = format!(
+            "bad\n2026-01-01 [info] all fine <script>{}",
+            "x".repeat(16 * 1024)
+        );
+        let w = why_word(&long);
+        assert_eq!(w.len(), WHY_MAX);
+        assert!(
+            w.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+            "{w}"
+        );
+        assert_eq!(why_word("\u{1b}[2J \u{202e}"), "2J");
+    }
+
+    /// A hub that says `room_taken` to every id: two new ids at once, then the same growing wait
+    /// as any other failed connection.
+    #[test]
+    fn room_taken_every_time_backs_off() {
+        let (mut backoff, mut renames) = (BACKOFF_FIRST, 0u32);
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            waits.push(wait_after(End::Now, &mut backoff, &mut renames).unwrap());
+        }
+        assert_eq!(&waits[..2], &[Duration::ZERO, Duration::ZERO]);
+        assert!(
+            waits[2..].iter().all(|w| *w >= BACKOFF_FIRST.mul_f64(0.75)),
+            "{waits:?}"
+        );
+        assert_eq!(backoff, BACKOFF_MAX, "the wait grew to its cap");
+        assert!(*waits.last().unwrap() >= BACKOFF_MAX.mul_f64(0.75));
+        assert!(wait_after(End::Stop, &mut backoff, &mut renames).is_none());
     }
 
     /// The room id is made from the secret, so the hub opens it for this engine only; still the

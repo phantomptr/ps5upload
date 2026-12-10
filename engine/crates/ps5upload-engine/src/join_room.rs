@@ -465,23 +465,30 @@ pub(crate) fn room_name(raw: &str) -> Result<String, ps5upload_hub::names::NameE
     ps5upload_hub::names::clean_name(raw, 3, 32, &[])
 }
 
-/// A guest's name as the room keeps it: printable, 1–24 characters, the same rules as room names;
-/// a name that breaks them is kept only with its letters and digits (never refused: the host's
-/// app shows "Friend" for an empty one).
+/// A guest's name as the room keeps it: printable, 1–24 characters, the same rules as room names.
+/// A longer one is cut to its first 24 characters and then held to the same rules (a long name
+/// once skipped them all: its first 24 characters reached the host's prompt and the console's
+/// notice as typed). A name that breaks the rules is dropped (never refused: the host's app shows
+/// "Friend" for an empty one).
 pub(crate) fn guest_name(raw: &str) -> String {
+    use ps5upload_hub::names::{clean_name, NameError};
+    let max = crate::join_names::NAME_MAX;
     let raw: String = raw.chars().filter(|c| !c.is_control()).take(64).collect();
     if raw.trim().is_empty() {
         return String::new();
     }
-    match ps5upload_hub::names::clean_name(&raw, 1, crate::join_names::NAME_MAX, &[]) {
+    match clean_name(&raw, 1, max, &[]) {
         Ok(n) => n,
-        Err(ps5upload_hub::names::NameError::Length) => raw
-            .trim()
-            .chars()
-            .take(crate::join_names::NAME_MAX)
-            .collect::<String>()
-            .trim()
-            .to_string(),
+        Err(NameError::Length) => {
+            // Hidden marks do not count toward the 24, so they cannot push the rest out of it.
+            let cut: String = raw
+                .trim()
+                .chars()
+                .filter(|c| !crate::join_chat::invisible(*c))
+                .take(max)
+                .collect();
+            clean_name(&cut, 1, max, &[]).unwrap_or_default()
+        }
         // Rude words, links and codes: not a name in this room.
         Err(_) => String::new(),
     }
@@ -2255,7 +2262,20 @@ mod tests {
         assert_eq!(guest_name("Sam"), "Sam");
         assert_eq!(guest_name("  "), "");
         assert_eq!(guest_name("visit www site"), "");
-        assert_eq!(guest_name(&"x".repeat(40)).chars().count(), 24);
+        assert_eq!(guest_name(&"Sam ".repeat(10)).chars().count(), 23);
+        // A long name is held to the same rules as a short one.
+        let long = |head: &str| format!("{head}{}", " and some more words".repeat(2));
+        assert_eq!(guest_name(&long("visit www site")), "");
+        assert_eq!(guest_name(&long("see example.com")), "");
+        assert_eq!(guest_name(&long("<b>Host</b>")), "");
+        assert_eq!(
+            guest_name(&"x".repeat(40)),
+            "",
+            "one letter 24 times is spam"
+        );
+        let hidden = guest_name("Sam\u{202e}\u{200b} the very long named friend");
+        assert!(hidden.starts_with("Sam the very"), "{hidden}");
+        assert!(hidden.chars().count() <= 24 && !hidden.contains('\u{202e}'));
         assert_eq!(default_name(&"N".repeat(40)).chars().count(), 31);
     }
 

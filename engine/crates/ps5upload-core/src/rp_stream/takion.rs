@@ -70,6 +70,10 @@ fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }
 
+/// DATA chunks kept while an earlier one is still missing (a console sends a handful at a time;
+/// each is at most one packet).
+const DATA_EARLY_MAX: usize = 64;
+
 fn seq32_lt(a: u32, b: u32) -> bool {
     a != b && (a.wrapping_sub(b) as i32) < 0
 }
@@ -713,7 +717,7 @@ impl Takion {
         let want = gk.gmac(key_pos, pkt);
         pkt[ko..ko + 4].copy_from_slice(&saved);
         pkt[mo..mo + GMAC_SIZE].copy_from_slice(&got);
-        if want != got {
+        if !super::crypto::ct_eq(&want, &got) {
             return false;
         }
         self.key_state.commit(key_pos);
@@ -811,6 +815,24 @@ impl Takion {
                         // A resend of something already delivered: ack again.
                         self.send_data_ack(self.seq_remote_next.wrapping_sub(1))?;
                         return Ok(None);
+                    }
+                    // Chunks ahead of the next one wait here, a bounded number of them: before
+                    // the stream keys are set nothing is checked, so anything on the network
+                    // could have filled this without limit. One left out is not acknowledged,
+                    // so the console sends it again.
+                    if !self.data_early.contains_key(&seq)
+                        && self.data_early.len() >= DATA_EARLY_MAX
+                    {
+                        // Full: the nearer chunks are the ones kept.
+                        let next = self.seq_remote_next;
+                        let ahead = |s: u32| s.wrapping_sub(next);
+                        let far = self.data_early.keys().copied().max_by_key(|k| ahead(*k));
+                        match far {
+                            Some(far) if ahead(seq) < ahead(far) => {
+                                self.data_early.remove(&far);
+                            }
+                            _ => return Ok(None),
+                        }
                     }
                     self.data_early
                         .insert(seq, (data_type, payload[9..].to_vec()));
@@ -1203,6 +1225,33 @@ mod tests {
         p.extend_from_slice(&[0, 1, 0, 0, DATA_TYPE_PROTOBUF]);
         p.extend_from_slice(msg);
         p
+    }
+
+    /// Chunks ahead of the next one are kept only up to a limit (nothing checks them before the
+    /// stream keys are set), and the stream still goes on once the missing one comes.
+    #[test]
+    fn early_data_chunks_are_kept_only_up_to_a_limit() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut t = takion_to(&console);
+        for seq in 1..=10_000u32 {
+            let mut pkt = console_data(seq, &[7; 64]);
+            assert!(t.handle(&mut pkt).unwrap().is_none());
+        }
+        assert_eq!(t.data_early.len(), DATA_EARLY_MAX);
+        // Full of far ones, the nearer chunks still get in, and delivery goes on in order.
+        let mut t = takion_to(&console);
+        for seq in (5_000..5_200u32).chain(0..DATA_EARLY_MAX as u32) {
+            let mut pkt = console_data(seq, &seq.to_be_bytes());
+            t.handle(&mut pkt).unwrap();
+        }
+        assert_eq!(t.data_early.len(), DATA_EARLY_MAX);
+        let mut got = 0u32;
+        while let Some((_, d)) = t.pop_data().unwrap() {
+            assert_eq!(&d[..4], &got.to_be_bytes());
+            got += 1;
+        }
+        assert_eq!(got as usize, DATA_EARLY_MAX);
+        assert!(t.data_early.is_empty());
     }
 
     /// Our DATA chunk as the console reads it: sequence number and message.

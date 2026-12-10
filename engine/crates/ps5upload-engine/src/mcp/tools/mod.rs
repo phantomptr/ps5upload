@@ -913,7 +913,14 @@ mod tests {
         assert_eq!(hints("power_control"), (false, true));
         assert_eq!(hints("games_stop"), (false, true));
         assert_eq!(hints("files_mkdir"), (false, false));
-        assert_eq!(hints("rp_input"), (false, false));
+        // Presses and typing can do anything a controller or keyboard can: asked first.
+        for presses in ["rp_input", "rp_sequence", "rp_keyboard", "console_pad"] {
+            assert_eq!(hints(presses), (false, true), "{presses}");
+        }
+        // What copies or unpacks can overwrite what is there.
+        assert_eq!(hints("files_copy"), (false, true));
+        assert_eq!(hints("files_extract"), (false, true));
+        assert_eq!(hints("rp_input_release"), (false, false));
         assert_eq!(hints("api_request"), (false, true));
         assert_eq!(hints("api_catalog"), (true, false));
         assert_eq!(hints("upload_file"), (false, true));

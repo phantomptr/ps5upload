@@ -42,6 +42,17 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
 }
 
 /// `base + v` with `base` read as a little-endian 128-bit number.
+/// Whether two byte strings are the same, in a time that does not depend on where they first
+/// differ (a signature or a MAC compared with `==` stops at the first wrong byte, which tells
+/// someone guessing it how far they got).
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
+
 pub fn counter_add(base: &[u8; BLOCK], v: u64) -> [u8; BLOCK] {
     u128::from_le_bytes(*base)
         .wrapping_add(v as u128)
@@ -87,7 +98,7 @@ impl Ecdh {
         remote_sig: &[u8],
         handshake_key: &[u8; HANDSHAKE_KEY_SIZE],
     ) -> Result<[u8; 32]> {
-        if hmac_sha256(handshake_key, remote_pub).as_slice() != remote_sig {
+        if !ct_eq(&hmac_sha256(handshake_key, remote_pub), remote_sig) {
             bail!("the console's key exchange signature does not match the handshake key");
         }
         let remote = k256::PublicKey::from_sec1_bytes(remote_pub)
@@ -240,6 +251,16 @@ impl KeyState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ct_eq_matches_only_the_same_bytes() {
+        assert!(ct_eq(b"", b""));
+        assert!(ct_eq(&[1, 2, 3, 4], &[1, 2, 3, 4]));
+        assert!(!ct_eq(&[1, 2, 3, 4], &[1, 2, 3, 5]));
+        assert!(!ct_eq(&[9, 2, 3, 4], &[1, 2, 3, 4]));
+        assert!(!ct_eq(&[1, 2, 3], &[1, 2, 3, 4]));
+        assert!(!ct_eq(&[1, 2, 3, 4], &[]));
+    }
 
     #[test]
     fn counter_add_carries_little_endian() {
