@@ -1,4 +1,4 @@
-/* See include/pkg_name.h. A port of engine/crates/ps5upload-fpkg/src/pkg_name.rs (PS5 packages):
+/* See include/pkg_name.h. A port of engine/crates/ps5upload-fpkg/src/pkg_name.rs:
  * the same reads, the same checks in the same order, the same refusals, with the container read
  * through a small overlay instead of whole (a big game's container carries ~100 MiB of image
  * digests, which the helper must not hold). Runs on web workers (256 KiB stacks): every buffer of
@@ -39,6 +39,9 @@
 #define ID_GENERAL 0x0080u
 #define ID_METAS 0x0100u
 #define ID_PARAM_JSON 0x2000u
+#define ID_PARAM_SFO 0x1000u
+#define ID_PS4_CHUNK_SHA 0x1002u
+#define PS4_MOD_LEN 256u
 
 static void say(char *err, size_t cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 static void say(char *err, size_t cap, const char *fmt, ...) {
@@ -137,6 +140,141 @@ void pkg_name_sha3(const void *data, size_t n, uint8_t out[32]) {
     sha3_init(&h);
     sha3_update(&h, data, n);
     sha3_final(&h, out);
+}
+
+/* ---- SHA-256 (a PS4 package's digests) and HMAC ---- */
+
+typedef struct {
+    uint32_t s[8];
+    uint64_t total;
+    uint8_t b[64];
+    size_t n;
+} sha2_t;
+
+static void sha2_block(uint32_t st[8], const uint8_t *p) {
+    static const uint32_t k[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    };
+    uint32_t w[64], v[8], t1, t2;
+    int i;
+#define ROR32(x, y) (((x) >> (y)) | ((x) << (32 - (y))))
+    for (i = 0; i < 16; i++) w[i] = be32(p + 4 * i);
+    for (; i < 64; i++)
+        w[i] = w[i - 16] + w[i - 7] + (ROR32(w[i - 15], 7) ^ ROR32(w[i - 15], 18) ^ (w[i - 15] >> 3)) +
+               (ROR32(w[i - 2], 17) ^ ROR32(w[i - 2], 19) ^ (w[i - 2] >> 10));
+    memcpy(v, st, sizeof v);
+    for (i = 0; i < 64; i++) {
+        t1 = v[7] + (ROR32(v[4], 6) ^ ROR32(v[4], 11) ^ ROR32(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + k[i] + w[i];
+        t2 = (ROR32(v[0], 2) ^ ROR32(v[0], 13) ^ ROR32(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+        memmove(v + 1, v, 7 * sizeof v[0]);
+        v[4] += t1;
+        v[0] = t1 + t2;
+    }
+    for (i = 0; i < 8; i++) st[i] += v[i];
+#undef ROR32
+}
+
+static void sha2_init(sha2_t *h) {
+    static const uint32_t iv[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                                    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
+    memset(h, 0, sizeof *h);
+    memcpy(h->s, iv, sizeof iv);
+}
+
+static void sha2_update(sha2_t *h, const void *data, size_t n) {
+    const uint8_t *p = data;
+    h->total += n;
+    while (n) {
+        size_t k = 64 - h->n < n ? 64 - h->n : n;
+        memcpy(h->b + h->n, p, k);
+        h->n += k;
+        p += k;
+        n -= k;
+        if (h->n == 64) {
+            sha2_block(h->s, h->b);
+            h->n = 0;
+        }
+    }
+}
+
+static void put_be32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static void sha2_final(sha2_t *h, uint8_t out[32]) {
+    static const uint8_t pad[64] = { 0x80 };
+    uint64_t bits = h->total * 8;
+    uint8_t len[8];
+    int i;
+    put_be32(len, (uint32_t)(bits >> 32));
+    put_be32(len + 4, (uint32_t)bits);
+    sha2_update(h, pad, h->n < 56 ? 56 - h->n : 120 - h->n);
+    sha2_update(h, len, 8);
+    for (i = 0; i < 8; i++) put_be32(out + 4 * i, h->s[i]);
+}
+
+void pkg_name_sha256(const void *data, size_t n, uint8_t out[32]) {
+    sha2_t h;
+    sha2_init(&h);
+    sha2_update(&h, data, n);
+    sha2_final(&h, out);
+}
+
+/* HMAC-SHA256 under a 32-byte key, over two parts. out may be the key. */
+static void hmac2(const uint8_t key[32], const void *a, size_t an, const void *b, size_t bn, uint8_t out[32]) {
+    uint8_t inner[64], outer[64], d[32];
+    sha2_t h;
+    int i;
+    memset(inner, 0x36, sizeof inner);
+    memset(outer, 0x5C, sizeof outer);
+    for (i = 0; i < 32; i++) {
+        inner[i] ^= key[i];
+        outer[i] ^= key[i];
+    }
+    sha2_init(&h);
+    sha2_update(&h, inner, 64);
+    sha2_update(&h, a, an);
+    if (bn) sha2_update(&h, b, bn);
+    sha2_final(&h, d);
+    sha2_init(&h);
+    sha2_update(&h, outer, 64);
+    sha2_update(&h, d, 32);
+    sha2_final(&h, out);
+}
+
+/* A package's digest: SHA3-256 on PS5, SHA-256 on PS4. */
+typedef struct {
+    int ps4;
+    union {
+        sha3_t s3;
+        sha2_t s2;
+    } u;
+} hash_t;
+
+static void hash_init(hash_t *h, int ps4) {
+    h->ps4 = ps4;
+    if (ps4) sha2_init(&h->u.s2);
+    else sha3_init(&h->u.s3);
+}
+
+static void hash_update(hash_t *h, const void *data, size_t n) {
+    if (h->ps4) sha2_update(&h->u.s2, data, n);
+    else sha3_update(&h->u.s3, data, n);
+}
+
+static void hash_final(hash_t *h, uint8_t out[32]) {
+    if (h->ps4) sha2_final(&h->u.s2, out);
+    else sha3_final(&h->u.s3, out);
 }
 
 /* ---- CRC-32C (playgo-chunk.crc) and CRC-32 (the ZIP's) ---- */
@@ -253,32 +391,136 @@ static void limbs_mul_mod(uint32_t *out, const uint32_t *a, const uint32_t *b, c
     memcpy(out, acc, sizeof acc);
 }
 
-void pkg_name_rsa_metadata(const uint8_t *msg, size_t n, uint8_t out[384]) {
-    uint8_t block[MOD_LEN];
+/* block ^ 65537 mod modulus, all MOD_LEN bytes (a shorter modulus has zeros before it). */
+static void rsa_65537(const uint8_t block[MOD_LEN], const uint8_t modulus[MOD_LEN], uint8_t out[MOD_LEN]) {
     uint32_t m[LIMBS], nn[LIMBS], acc[LIMBS];
     const uint32_t e = 65537;
     int bit;
     size_t i;
-    if (n + 11 > MOD_LEN) n = MOD_LEN - 11;
-    memset(block, 0, sizeof block);
-    block[1] = 0x02;
-    for (i = 2; i < MOD_LEN - n - 1; i++) block[i] = 0xFF;
-    memcpy(block + MOD_LEN - n, msg, n);
     limbs_from_be(block, m);
-    limbs_from_be(METADATA_MODULUS, nn);
+    limbs_from_be(modulus, nn);
     memset(acc, 0, sizeof acc);
     acc[0] = 1;
     for (bit = 16; bit >= 0; bit--) {
         limbs_mul_mod(acc, acc, acc, nn);
         if ((e >> bit) & 1) limbs_mul_mod(acc, acc, m, nn);
     }
-    for (i = 0; i < LIMBS; i++) {
-        uint8_t *p = out + MOD_LEN - 4 * (i + 1);
-        p[0] = (uint8_t)(acc[i] >> 24);
-        p[1] = (uint8_t)(acc[i] >> 16);
-        p[2] = (uint8_t)(acc[i] >> 8);
-        p[3] = (uint8_t)acc[i];
+    for (i = 0; i < LIMBS; i++) put_be32(out + MOD_LEN - 4 * (i + 1), acc[i]);
+}
+
+void pkg_name_rsa_metadata(const uint8_t *msg, size_t n, uint8_t out[384]) {
+    uint8_t block[MOD_LEN];
+    size_t i;
+    if (n + 11 > MOD_LEN) n = MOD_LEN - 11;
+    memset(block, 0, sizeof block);
+    block[1] = 0x02;
+    for (i = 2; i < MOD_LEN - n - 1; i++) block[i] = 0xFF;
+    memcpy(block + MOD_LEN - n, msg, n);
+    rsa_65537(block, METADATA_MODULUS, out);
+}
+
+/* ---- the header signature of a PS4 fake package (fpkg ps4_pkg_write.rs mt_wrap) ---- */
+
+static const uint8_t PS4_MODULUS[PS4_MOD_LEN] = {
+    0xd2, 0x12, 0xfc, 0x33, 0x5f, 0x6d, 0xdb, 0x83, 0x16, 0x09, 0x62, 0x8b, 0x03, 0x56, 0x27, 0x37,
+    0x82, 0xd4, 0x77, 0x85, 0x35, 0x29, 0x39, 0x2d, 0x52, 0x6b, 0x8c, 0x4c, 0x8c, 0xfb, 0x06, 0xc1,
+    0x84, 0x5b, 0xe7, 0xd4, 0xf7, 0xbc, 0xd2, 0x4e, 0x62, 0x45, 0xcd, 0x2a, 0xbb, 0xd7, 0x77, 0x76,
+    0x45, 0x36, 0x55, 0x27, 0x3f, 0xb3, 0xf5, 0xf9, 0x8e, 0xda, 0x4b, 0xef, 0xaa, 0x59, 0xae, 0xb3,
+    0x9b, 0xea, 0x54, 0x98, 0xd2, 0x06, 0x32, 0x6a, 0x58, 0x31, 0x2a, 0xe0, 0xd4, 0x4f, 0x90, 0xb5,
+    0x0a, 0x7d, 0xec, 0xf4, 0x3a, 0x9c, 0x52, 0x67, 0x2d, 0x99, 0x31, 0x8e, 0x0c, 0x43, 0xe6, 0x82,
+    0xfe, 0x07, 0x46, 0xe1, 0x2e, 0x50, 0xd4, 0x1f, 0x2d, 0x2f, 0x7e, 0xd9, 0x08, 0xba, 0x06, 0xb3,
+    0xbf, 0x2e, 0x20, 0x3f, 0x4e, 0x3f, 0xfe, 0x44, 0xff, 0xaa, 0x50, 0x43, 0x57, 0x91, 0x69, 0x94,
+    0x49, 0x15, 0x82, 0x82, 0xe4, 0x0f, 0x4c, 0x8d, 0x9d, 0x2c, 0xc9, 0x5b, 0x1d, 0x64, 0xbf, 0x88,
+    0x8b, 0xd4, 0xc5, 0x94, 0xe7, 0x65, 0x47, 0x84, 0x1e, 0xe5, 0x79, 0x10, 0xfb, 0x98, 0x93, 0x47,
+    0xb9, 0x7d, 0x85, 0x12, 0xa6, 0x40, 0x98, 0x2c, 0xf7, 0x92, 0xbc, 0x95, 0x19, 0x32, 0xed, 0xe8,
+    0x90, 0x56, 0x0d, 0x65, 0xc1, 0xaa, 0x78, 0xc6, 0x2e, 0x54, 0xfd, 0x5f, 0x54, 0xa1, 0xf6, 0x7e,
+    0xe5, 0xe0, 0x5f, 0x61, 0xc1, 0x20, 0xb4, 0xb9, 0xb4, 0x33, 0x08, 0x70, 0xe4, 0xdf, 0x89, 0x56,
+    0xed, 0x01, 0x29, 0x46, 0x77, 0x5f, 0x8c, 0xb8, 0xa9, 0xf5, 0x1e, 0x2e, 0xb3, 0xb9, 0xbf, 0xe0,
+    0x09, 0xb7, 0x8d, 0x28, 0xd4, 0xa6, 0xc3, 0xb8, 0x1e, 0x1f, 0x07, 0xeb, 0xb4, 0x12, 0x0b, 0x95,
+    0xb8, 0x85, 0x30, 0xfd, 0xdc, 0x39, 0x13, 0xd0, 0x7c, 0xdc, 0x8f, 0xed, 0xf9, 0xc9, 0xa3, 0xc1,
+};
+
+#define MT_N 624
+#define MT_M 397
+
+typedef struct {
+    uint32_t mt[MT_N];
+    int i;
+} mt_t;
+
+static void mt_seed(mt_t *g, const uint32_t *seed, int n) {
+    uint32_t *mt = g->mt;
+    int i, j, k;
+    mt[0] = 19650218u;
+    for (i = 1; i < MT_N; i++) mt[i] = 1812433253u * (mt[i - 1] ^ (mt[i - 1] >> 30)) + (uint32_t)i;
+    i = 1;
+    j = 0;
+    for (k = 0; k < MT_N; k++) { /* the seed is shorter than MT_N */
+        mt[i] = (mt[i] ^ ((mt[i - 1] ^ (mt[i - 1] >> 30)) * 1664525u)) + seed[j] + (uint32_t)j;
+        if (++i >= MT_N) {
+            mt[0] = mt[MT_N - 1];
+            i = 1;
+        }
+        if (++j >= n) j = 0;
     }
+    for (k = 0; k < MT_N - 1; k++) {
+        mt[i] = (mt[i] ^ ((mt[i - 1] ^ (mt[i - 1] >> 30)) * 1566083941u)) - (uint32_t)i;
+        if (++i >= MT_N) {
+            mt[0] = mt[MT_N - 1];
+            i = 1;
+        }
+    }
+    mt[0] = 0x80000000u;
+    g->i = MT_N;
+}
+
+static uint32_t mt_next(mt_t *g) {
+    uint32_t x;
+    if (g->i >= MT_N) {
+        int k;
+        for (k = 0; k < MT_N; k++) {
+            uint32_t y = (g->mt[k] & 0x80000000u) | (g->mt[(k + 1) % MT_N] & 0x7FFFFFFFu);
+            g->mt[k] = g->mt[(k + MT_M) % MT_N] ^ (y >> 1) ^ (y & 1 ? 0x9908B0DFu : 0);
+        }
+        g->i = 0;
+    }
+    x = g->mt[g->i++];
+    x ^= x >> 11;
+    x ^= (x << 7) & 0x9D2C5680u;
+    x ^= (x << 15) & 0xEFC60000u;
+    return x ^ (x >> 18);
+}
+
+/* PKCS#1 v1.5 encryption of a digest, its non-zero padding from MT19937 seeded with
+ * SHA256(SHA256(modulus, digest)): the same digest always gives the same block. */
+static void ps4_wrap(const uint8_t digest[32], uint8_t out[PS4_MOD_LEN]) {
+    uint8_t block[MOD_LEN], modulus[MOD_LEN], full[MOD_LEN], d[32], w[48];
+    uint8_t *p = block + (MOD_LEN - PS4_MOD_LEN);
+    uint32_t seed[8];
+    size_t pos = 2, end = PS4_MOD_LEN - 32 - 1;
+    sha2_t h;
+    mt_t g;
+    int i;
+    memset(block, 0, sizeof block);
+    memset(modulus, 0, sizeof modulus);
+    memcpy(modulus + (MOD_LEN - PS4_MOD_LEN), PS4_MODULUS, PS4_MOD_LEN);
+    sha2_init(&h);
+    sha2_update(&h, PS4_MODULUS, PS4_MOD_LEN);
+    sha2_update(&h, digest, 32);
+    sha2_final(&h, d);
+    pkg_name_sha256(d, 32, d);
+    for (i = 0; i < 8; i++) seed[i] = be32(d + 4 * i);
+    mt_seed(&g, seed, 8);
+    p[1] = 2;
+    while (pos < end) {
+        for (i = 0; i < 12; i++) put_be32(w + 4 * i, mt_next(&g));
+        pkg_name_sha256(w, sizeof w, d);
+        for (i = 0; i < 32; i++)
+            if (d[i] && pos < end) p[pos++] = d[i];
+    }
+    memcpy(p + end + 1, digest, 32);
+    rsa_65537(block, modulus, full);
+    memcpy(out, full + (MOD_LEN - PS4_MOD_LEN), PS4_MOD_LEN);
 }
 
 /* ---- the file ---- */
@@ -347,6 +589,7 @@ typedef struct {
     uint32_t ne;
     uint64_t body_off, body_size;
     char content_id[40];
+    int ps4; /* its digests are SHA-256 */
     reg_t r[R_COUNT];
 } cnt_t;
 
@@ -387,14 +630,14 @@ static int cnt_read(const cnt_t *c, uint64_t off, void *buf, size_t len) {
     return 0;
 }
 
-static int cnt_hash(const cnt_t *c, sha3_t *h, uint64_t off, uint64_t len) {
+static int cnt_hash(const cnt_t *c, hash_t *h, uint64_t off, uint64_t len) {
     uint8_t *buf = malloc(HASH_CHUNK);
     int rc = 0;
     if (!buf) return -1;
     while (len && rc == 0) {
         size_t k = len < HASH_CHUNK ? (size_t)len : HASH_CHUNK;
         rc = cnt_read(c, off, buf, k);
-        if (rc == 0) sha3_update(h, buf, k);
+        if (rc == 0) hash_update(h, buf, k);
         off += k;
         len -= k;
     }
@@ -402,18 +645,18 @@ static int cnt_hash(const cnt_t *c, sha3_t *h, uint64_t off, uint64_t len) {
     return rc;
 }
 
-/* SHA3 of the container's [off, off+len): 0, or -1 when out of range. */
-static int cnt_sha3(const cnt_t *c, uint64_t off, uint64_t len, uint8_t out[32]) {
-    sha3_t h;
-    sha3_init(&h);
+/* The digest of the container's [off, off+len): 0, or -1 when out of range. */
+static int cnt_digest(const cnt_t *c, uint64_t off, uint64_t len, uint8_t out[32]) {
+    hash_t h;
+    hash_init(&h, c->ps4);
     if (off > c->end || len > c->end - off || cnt_hash(c, &h, off, len) != 0) return -1;
-    sha3_final(&h, out);
+    hash_final(&h, out);
     return 0;
 }
 
-static int entry_sha3(const cnt_t *c, uint32_t id, uint8_t out[32]) {
+static int entry_digest(const cnt_t *c, uint32_t id, uint8_t out[32]) {
     const ent_t *e = cnt_entry(c, id);
-    return e ? cnt_sha3(c, e->off, e->size, out) : -1;
+    return e ? cnt_digest(c, e->off, e->size, out) : -1;
 }
 
 /* An entry's slot in the digest table (container offset), or -1. */
@@ -454,7 +697,7 @@ static uint8_t *head(cnt_t *c) { return c->r[R_HEAD].b; }
 /* CNT+0x100's input: the region from the body's start that the header sizes at 0x1C. */
 static int ps5_rollup(const cnt_t *c, uint8_t out[32]) {
     const uint8_t *h = c->r[R_HEAD].b;
-    return cnt_sha3(c, be64(h + 0x20), be32(h + 0x1C), out);
+    return cnt_digest(c, be64(h + 0x20), be32(h + 0x1C), out);
 }
 
 /* CNT+0x120's input: the keys, the image key, the general digests and the first rows of the entry
@@ -464,15 +707,15 @@ static int second_rollup(const cnt_t *c, uint8_t out[32]) {
     const uint8_t *h = c->r[R_HEAD].b;
     uint64_t rows = (uint64_t)(h[0x14] << 8 | h[0x15]) * 32;
     const ent_t *m = cnt_entry(c, ID_METAS);
-    sha3_t s;
+    hash_t s;
     int i;
-    sha3_init(&s);
+    hash_init(&s, c->ps4);
     for (i = 0; i < 3; i++) {
         const ent_t *e = cnt_entry(c, ids[i]);
         if (!e || cnt_hash(c, &s, e->off, e->size) != 0) return -1;
     }
     if (!m || m->off > c->end || rows > c->end - m->off || cnt_hash(c, &s, m->off, rows) != 0) return -1;
-    sha3_final(&s, out);
+    hash_final(&s, out);
     return 0;
 }
 
@@ -481,16 +724,62 @@ static int second_rollup(const cnt_t *c, uint8_t out[32]) {
 static const char *ps5_holds(const cnt_t *c) {
     uint8_t param[32], general[32], d[32];
     const uint8_t *h = c->r[R_HEAD].b;
-    int have_param = entry_sha3(c, ID_PARAM_JSON, param) == 0;
-    int have_general = entry_sha3(c, ID_GENERAL, general) == 0;
+    int have_param = entry_digest(c, ID_PARAM_JSON, param) == 0;
+    int have_general = entry_digest(c, ID_GENERAL, general) == 0;
     if (!have_param || !slot_is(c, table_slot(c, ID_PARAM_JSON), param)) return "param.json's entry digest";
     if (!have_general || !slot_is(c, table_slot(c, ID_GENERAL), general)) return "the general digests' entry digest";
     if (!slot_is(c, ps5_param_slot(c), param)) return "the general digests' param slot";
     if (ps5_rollup(c, d) != 0 || memcmp(d, h + 0x100, 32) != 0) return "the header rollup digest";
     if (second_rollup(c, d) != 0 || memcmp(d, h + 0x120, 32) != 0) return "the second rollup digest";
-    if (entry_sha3(c, ID_DIGESTS, d) != 0 || memcmp(d, h + 0x140, 32) != 0) return "the digest table's digest";
-    if (cnt_sha3(c, c->body_off, c->body_size, d) != 0 || memcmp(d, h + 0x160, 32) != 0) return "the body digest";
-    if (cnt_sha3(c, 0, 0xFE0, d) != 0 || memcmp(d, h + 0xFE0, 32) != 0) return "the package digest";
+    if (entry_digest(c, ID_DIGESTS, d) != 0 || memcmp(d, h + 0x140, 32) != 0) return "the digest table's digest";
+    if (cnt_digest(c, c->body_off, c->body_size, d) != 0 || memcmp(d, h + 0x160, 32) != 0) return "the body digest";
+    if (cnt_digest(c, 0, 0xFE0, d) != 0 || memcmp(d, h + 0xFE0, 32) != 0) return "the package digest";
+    return NULL;
+}
+
+/* ---- a PS4 package's digests ---- */
+
+/* The general digests' param slot, or -1. */
+static int64_t ps4_param_slot(const cnt_t *c) {
+    const ent_t *g = cnt_entry(c, ID_GENERAL);
+    return g && g->size >= 0xE0 ? (int64_t)g->off + 0xC0 : -1;
+}
+
+/* CNT+0x100: the keys, the image key, the general digests, the entry table and the digest table. */
+static int ps4_rollup(const cnt_t *c, uint8_t out[32]) {
+    static const uint32_t ids[5] = { ID_ENTRY_KEYS, ID_IMAGE_KEY, ID_GENERAL, ID_METAS, ID_DIGESTS };
+    hash_t s;
+    int i;
+    hash_init(&s, 1);
+    for (i = 0; i < 5; i++) {
+        const ent_t *e = cnt_entry(c, ids[i]);
+        if (!e || cnt_hash(c, &s, e->off, e->size) != 0) return -1;
+    }
+    hash_final(&s, out);
+    return 0;
+}
+
+/* As ps5_holds; *general_holds: the general digests hold param.sfo's (some writers leave it 0). */
+static const char *ps4_holds(const cnt_t *c, int *general_holds) {
+    static const uint8_t zero[32];
+    uint8_t sfo[32], d[32], held[32];
+    const uint8_t *h = c->r[R_HEAD].b;
+    int64_t slot = ps4_param_slot(c);
+    *general_holds = 0;
+    if (entry_digest(c, ID_PARAM_SFO, sfo) != 0 || !slot_is(c, table_slot(c, ID_PARAM_SFO), sfo))
+        return "param.sfo's entry digest";
+    if (entry_digest(c, ID_GENERAL, d) != 0 || !slot_is(c, table_slot(c, ID_GENERAL), d))
+        return "the general digests' entry digest";
+    if (slot >= 0) {
+        if (cnt_read(c, (uint64_t)slot, held, 32) != 0) return "the general digests' param slot";
+        *general_holds = !memcmp(held, sfo, 32);
+        if (!*general_holds && memcmp(held, zero, 32) != 0) return "the general digests' param slot";
+    }
+    if (ps4_rollup(c, d) != 0 || memcmp(d, h + 0x100, 32) != 0) return "the first header digest";
+    if (second_rollup(c, d) != 0 || memcmp(d, h + 0x120, 32) != 0) return "the second header digest";
+    if (entry_digest(c, ID_DIGESTS, d) != 0 || memcmp(d, h + 0x140, 32) != 0) return "the digest table's digest";
+    if (cnt_digest(c, c->body_off, c->body_size, d) != 0 || memcmp(d, h + 0x160, 32) != 0) return "the body digest";
+    if (cnt_digest(c, 0, 0xFE0, d) != 0 || memcmp(d, h + 0xFE0, 32) != 0) return "the header digest";
     return NULL;
 }
 
@@ -1668,6 +1957,12 @@ typedef struct {
     cnt_t cnt;
     pdoc_t *doc;
     pkg_names_t *names;
+    int ps4; /* 1: a PS4 package read (perhaps with a refusal) */
+    int general_holds;
+    /* PS4: where each name is in param.sfo: its recorded length, its text, its room in bytes */
+    struct {
+        uint32_t len_at, data, room;
+    } sfo[PKG_NAME_MAX_ENTRIES];
 } loaded_t;
 
 static void loaded_free(loaded_t *L) {
@@ -1675,6 +1970,162 @@ static void loaded_free(loaded_t *L) {
     pdoc_free(L->doc);
     free(L->names);
     memset(L, 0, sizeof *L);
+}
+
+/* ---- a PS4 package ---- */
+
+/* The names of param.sfo (R_PARAM) into L. NULL, or what is wrong with it. */
+static const char *sfo_names(loaded_t *L) {
+    const uint8_t *b = L->cnt.r[R_PARAM].b;
+    size_t len = L->cnt.r[R_PARAM].len;
+    pkg_names_t *n = L->names;
+    uint32_t keys, data, count, i;
+    if (len < 0x14 || memcmp(b, "\0PSF", 4) != 0) return "the package's param.sfo does not read";
+    keys = le32(b + 8);
+    data = le32(b + 12);
+    count = le32(b + 16);
+    if (count > 256 || 0x14 + (size_t)count * 16 > len || keys > len) return "the package's param.sfo is out of range";
+    for (i = 0; i < count; i++) {
+        const uint8_t *e = b + 0x14 + (size_t)i * 16;
+        uint64_t key_at = (uint64_t)keys + le16(e), start = (uint64_t)data + le32(e + 12);
+        uint32_t used = le32(e + 4), room = le32(e + 8);
+        const char *key;
+        size_t kl, text;
+        if (key_at >= len) continue;
+        key = (const char *)b + key_at;
+        kl = strnlen(key, len - (size_t)key_at);
+        if (kl == len - (size_t)key_at) continue; /* it has no end */
+        if (strcmp(key, "TITLE") != 0 && !(kl == 8 && !memcmp(key, "TITLE_", 6) && key[6] >= '0' && key[6] <= '9' &&
+                                           key[7] >= '0' && key[7] <= '9'))
+            continue;
+        if (le16(e + 2) != 0x0204 || used > room || room > PKG_NAME_TEXT_CAP || start + room > len)
+            return "a name in the package's param.sfo is not plain text in its own room";
+        if (n->count == PKG_NAME_MAX_ENTRIES) return "the package's param.sfo holds too many names";
+        text = strnlen((const char *)b + start, used);
+        if (text >= PKG_NAME_TEXT_CAP || !utf8_ok(b + start, text)) return "a name in the package's param.sfo is not text";
+        snprintf(n->entries[n->count].key, sizeof n->entries[0].key, "%.8s", key);
+        memcpy(n->entries[n->count].name, b + start, text);
+        n->entries[n->count].name[text] = '\0';
+        if (kl == 5) n->default_index = n->count;
+        L->sfo[n->count].len_at = 0x14 + i * 16 + 4;
+        L->sfo[n->count].data = (uint32_t)start;
+        L->sfo[n->count].room = room;
+        n->count++;
+    }
+    return NULL;
+}
+
+/* Whether the package is a fake one: its image opens with the keys the all-zero passcode gives or,
+ * with no image to ask, its header carries the signature a fake-package writer makes. -1: unreadable. */
+static int ps4_fake(const pkg_name_src_t *src, const cnt_t *c) {
+    static const uint8_t two[4] = { 2, 0, 0, 0 };
+    uint8_t b[0x5A0], key[96], d[32], held[32], sig[PS4_MOD_LEN];
+    uint64_t flags, at, size;
+    if (rd(src, 0x400, b, 0x20) != 0) return -1;
+    flags = be64(b + 8);
+    at = be64(b + 0x10);
+    size = be64(b + 0x18);
+    if (be32(b) < 1 || size < BLOCK || at > src->len || size > src->len - at) {
+        if (cnt_digest(c, 0, SIG_AT, d) != 0) return -1;
+        ps4_wrap(d, sig);
+        return memcmp(sig, c->r[R_HEAD].b + SIG_AT, sizeof sig) == 0;
+    }
+    if (rd(src, at, b, sizeof b) != 0) return -1;
+    if (le64(b + 8) != 20130315u) return 0;
+    /* SHA256(SHA256(BE32(1)), SHA256(the content id in 48 bytes), the passcode) */
+    memset(key, 0, sizeof key);
+    put_be32(key, 1);
+    pkg_name_sha256(key, 4, held);
+    memset(key, 0, 48);
+    memcpy(key, c->content_id, strlen(c->content_id)); /* at most 36 */
+    pkg_name_sha256(key, 48, d);
+    memcpy(key, held, 32);
+    memcpy(key + 32, d, 32);
+    memset(key + 64, '0', 32);
+    pkg_name_sha256(key, 96, d);
+    if (flags & 0x2000000000000000ull) hmac2(d, b + 0x370, 16, NULL, 0, d);
+    hmac2(d, two, 4, b + 0x370, 16, d);
+    memcpy(held, b + 0x380, 32);
+    memset(b + 0x380, 0, 32);
+    hmac2(d, b, sizeof b, NULL, 0, d);
+    return memcmp(held, d, 32) == 0;
+}
+
+/* Whether the PlayGo chunk digests (4 bytes per 64 KiB) cover a block a rename changes: they sit in
+ * the body they would then change, so such a package is left alone. */
+static int ps4_chunks_cover(const cnt_t *c) {
+    const ent_t *e = cnt_entry(c, ID_PS4_CHUNK_SHA);
+    uint64_t from[5] = { 0, 0, 0, 0x100, 0xFE0 }, to[5] = { 1, 1, 1, 0x180, SIG_AT + PS4_MOD_LEN }, k;
+    int i;
+    if (!e) return 0;
+    for (i = 0; i < 3; i++) {
+        const reg_t *r = &c->r[R_PARAM + i];
+        if (!r->b || !r->len) continue;
+        from[i] = r->at;
+        to[i] = r->at + r->len;
+    }
+    for (i = 0; i < 5; i++)
+        for (k = from[i] / BLOCK; k <= (to[i] - 1) / BLOCK && k * 4 + 4 <= e->size; k++) {
+            uint8_t d[4];
+            if (cnt_read(c, e->off + k * 4, d, 4) != 0 || d[0] || d[1] || d[2] || d[3]) return 1;
+        }
+    return 0;
+}
+
+static int load_ps4(const pkg_name_src_t *src, loaded_t *L, char *err, size_t cap) {
+    pkg_names_t *n = L->names;
+    cnt_t *c = &L->cnt;
+    const ent_t *pe, *t, *g;
+    const char *why;
+    int fake, rc = cnt_load(src, L->flen, 0, c, err, cap);
+    if (rc != 0) {
+        loaded_free(L);
+        return rc;
+    }
+    c->ps4 = 1;
+    L->ps4 = 1;
+    snprintf(n->content_id, sizeof n->content_id, "%s", c->content_id);
+    pe = cnt_entry(c, ID_PARAM_SFO);
+    if (!pe) refuse(n, "no_name", "the package has no param.sfo");
+    else if (pe->flags1 & ENCRYPTED) refuse(n, "unsupported", "the package's param.sfo is encrypted");
+    else if (pe->size > MAX_PARAM) refuse(n, "unsupported", "the package's param.sfo is too large to rewrite");
+    else if (cnt_region(c, R_PARAM, pe->off, pe->size) != 0)
+        refuse(n, "unsupported", "the package's param.sfo sits where its header is");
+    else if ((why = sfo_names(L)) != NULL) refuse(n, "unsupported", "%s", why);
+    else if (n->default_index < 0) refuse(n, "no_name", "the package's param.sfo holds no name (TITLE)");
+    names_finish(n);
+    if (c->end < HDR_REGION) {
+        refuse(n, "unsupported", "the package's container is too short to hold its header");
+        return 0;
+    }
+    fake = ps4_fake(src, c);
+    if (fake < 0) {
+        say(err, cap, "the package can't be read");
+        loaded_free(L);
+        return PKG_NAME_ERR_READ;
+    }
+    if (!fake) {
+        refuse(n, "retail",
+               "this is not a fake package made with the usual all-zero passcode (an official package, or one made "
+               "another way): its name is under a signature that can't be made again here, so it can't be changed");
+        return 0;
+    }
+    if (n->refusal) return 0;
+    t = cnt_entry(c, ID_DIGESTS);
+    g = cnt_entry(c, ID_GENERAL);
+    if (!t || !g || t->size > MAX_TABLE || cnt_region(c, R_TABLE, t->off, t->size) != 0 || g->size > MAX_TABLE ||
+        cnt_region(c, R_GENERAL, g->off, g->size) != 0) {
+        refuse(n, "unsupported", "the package's digest tables are laid out in a way this helper does not know");
+    } else if ((why = ps4_holds(c, &L->general_holds)) != NULL) {
+        refuse(n, "unsupported",
+               "%s does not hold in this package, so its digests follow a rule this app does not know (or the "
+               "package is damaged)",
+               why);
+    } else if (ps4_chunks_cover(c)) {
+        refuse(n, "unsupported",
+               "this package keeps a digest of its own header blocks, which can't be brought up to date here");
+    }
+    return 0;
 }
 
 /* The package through src, as far as its names go (pkg_name.rs load + Ps5::load). */
@@ -1707,8 +2158,7 @@ static int load(const pkg_name_src_t *src, loaded_t *L, char *err, size_t cap) {
     }
     if (!memcmp(fih, "\x7F" "CNT", 4)) {
         snprintf(n->platform, sizeof n->platform, "ps4");
-        refuse(n, "ps4", "this is a PS4 package: its name can be changed in the PS5Upload app on a computer");
-        return 0;
+        return load_ps4(src, L, err, cap);
     }
     if (memcmp(fih, "\x7F" "FIH", 4) != 0) {
         say(err, cap, "this is not a PS4 or PS5 package");
@@ -1791,6 +2241,32 @@ static int targets(const pkg_names_t *n, int all, int *out) {
     return k;
 }
 
+/* A PS4 package: the smallest param.sfo string a new name would go into, less its zero byte. */
+static size_t sfo_room(const loaded_t *L, int all) {
+    int which[PKG_NAME_MAX_ENTRIES], k = targets(L->names, all, which), i;
+    size_t room = PKG_NAME_MAX_BYTES;
+    for (i = 0; i < k; i++) {
+        size_t r = L->sfo[which[i]].room ? L->sfo[which[i]].room - 1 : 0;
+        if (r < room) room = r;
+    }
+    return room;
+}
+
+static void ps4_with_room(loaded_t *L) {
+    pkg_names_t *n = L->names;
+    int i;
+    if (n->refusal) return;
+    n->room_default = sfo_room(L, 0);
+    n->room_all = sfo_room(L, 1);
+    for (i = 0; i < n->count; i++) {
+        size_t r = L->sfo[i].room ? L->sfo[i].room - 1 : 0;
+        snprintf(n->lang[i].key, sizeof n->lang[i].key, "%s", n->entries[i].key);
+        n->lang[i].used = strlen(n->entries[i].name);
+        n->lang[i].max = r < PKG_NAME_MAX_BYTES ? r : PKG_NAME_MAX_BYTES;
+    }
+    n->has_room = 1;
+}
+
 /* The room a new name has (Ps5::names_with_room). */
 static void with_room(const pkg_name_src_t *src, loaded_t *L) {
     pkg_names_t *n = L->names;
@@ -1834,6 +2310,7 @@ int pkg_name_read_src(const pkg_name_src_t *src, pkg_names_t *out, char *err, si
     int rc = load(src, &L, err, cap);
     if (rc != 0) return rc;
     if (L.ps5) with_room(src, &L);
+    else if (L.ps4) ps4_with_room(&L);
     memcpy(out, L.names, sizeof *out);
     loaded_free(&L);
     return 0;
@@ -2177,24 +2654,89 @@ static int recompute(cnt_t *c, uint8_t param_digest[32], uint8_t body_digest[32]
     uint8_t d[32], sig[MOD_LEN];
     uint8_t *h = head(c);
     const ent_t *pe = cnt_entry(c, ID_PARAM_JSON);
-    if (!pe || cnt_sha3(c, pe->off, pe->size, param_digest) != 0) return -1;
+    if (!pe || cnt_digest(c, pe->off, pe->size, param_digest) != 0) return -1;
     if (set_slot(c, table_slot(c, ID_PARAM_JSON), param_digest) != 0) return -1;
     if (set_slot(c, ps5_param_slot(c), param_digest) != 0) return -1;
-    if (entry_sha3(c, ID_GENERAL, d) != 0 || set_slot(c, table_slot(c, ID_GENERAL), d) != 0) return -1;
+    if (entry_digest(c, ID_GENERAL, d) != 0 || set_slot(c, table_slot(c, ID_GENERAL), d) != 0) return -1;
     if (ps5_rollup(c, d) != 0) return -1;
     memcpy(h + 0x100, d, 32);
     if (second_rollup(c, d) != 0) return -1;
     memcpy(h + 0x120, d, 32);
-    if (entry_sha3(c, ID_DIGESTS, d) != 0) return -1;
+    if (entry_digest(c, ID_DIGESTS, d) != 0) return -1;
     memcpy(h + 0x140, d, 32);
-    if (cnt_sha3(c, c->body_off, c->body_size, body_digest) != 0) return -1;
+    if (cnt_digest(c, c->body_off, c->body_size, body_digest) != 0) return -1;
     memcpy(h + 0x160, body_digest, 32);
-    if (cnt_sha3(c, 0, 0xFE0, package_digest) != 0) return -1;
+    if (cnt_digest(c, 0, 0xFE0, package_digest) != 0) return -1;
     memcpy(h + 0xFE0, package_digest, 32);
-    if (cnt_sha3(c, 0, SIG_AT, d) != 0) return -1;
+    if (cnt_digest(c, 0, SIG_AT, d) != 0) return -1;
     pkg_name_rsa_metadata(d, 32, sig);
     memcpy(h + SIG_AT, sig, MOD_LEN);
     return 0;
+}
+
+/* The change to a PS4 package, as patches (Ps4::plan): the names in param.sfo, then every digest over
+ * them, innermost first. 0, or an error class. */
+static int plan_ps4(loaded_t *L, const edit_t *ed, int ne, patches_t *ps, char *err, size_t cap) {
+    cnt_t *c = &L->cnt;
+    reg_t *pr = &c->r[R_PARAM];
+    uint8_t *saved[R_COUNT] = { 0 }, *h = head(c), d[32];
+    const char *why;
+    int i, held, rc = PKG_NAME_ERR_READ;
+    for (i = 0; i < ne; i++) {
+        size_t room = L->sfo[ed[i].i].room;
+        if (strlen(ed[i].name) + 1 > room) {
+            say(err, cap, "the new name is too long for this package: %s holds at most %zu bytes and the name is %zu",
+                L->names->entries[ed[i].i].key, room ? room - 1 : 0, strlen(ed[i].name));
+            return PKG_NAME_ERR_REFUSED;
+        }
+    }
+    say(err, cap, "out of memory");
+    for (i = 0; i < R_COUNT; i++) {
+        if (!c->r[i].b || c->r[i].len > MAX_TABLE) goto out; /* load_ps4 read all four */
+        saved[i] = malloc(c->r[i].len ? c->r[i].len : 1);
+        if (!saved[i]) goto out;
+        memcpy(saved[i], c->r[i].b, c->r[i].len);
+    }
+    for (i = 0; i < ne; i++) {
+        size_t len = strlen(ed[i].name);
+        memset(pr->b + L->sfo[ed[i].i].data, 0, L->sfo[ed[i].i].room);
+        memcpy(pr->b + L->sfo[ed[i].i].data, ed[i].name, len);
+        put_le32(pr->b + L->sfo[ed[i].i].len_at, (uint32_t)len + 1);
+    }
+    rc = PKG_NAME_ERR_REFUSED;
+    say(err, cap, "the container lost an entry while it was read");
+    if (entry_digest(c, ID_PARAM_SFO, d) != 0 || set_slot(c, table_slot(c, ID_PARAM_SFO), d) != 0) goto out;
+    if (L->general_holds && set_slot(c, ps4_param_slot(c), d) != 0) goto out;
+    if (entry_digest(c, ID_GENERAL, d) != 0 || set_slot(c, table_slot(c, ID_GENERAL), d) != 0) goto out;
+    if (ps4_rollup(c, d) != 0) goto out;
+    memcpy(h + 0x100, d, 32);
+    if (second_rollup(c, d) != 0) goto out;
+    memcpy(h + 0x120, d, 32);
+    if (entry_digest(c, ID_DIGESTS, d) != 0) goto out;
+    memcpy(h + 0x140, d, 32);
+    if (cnt_digest(c, c->body_off, c->body_size, d) != 0) goto out;
+    memcpy(h + 0x160, d, 32);
+    if (cnt_digest(c, 0, 0xFE0, d) != 0) goto out;
+    memcpy(h + 0xFE0, d, 32);
+    if (cnt_digest(c, 0, SIG_AT, d) != 0) goto out;
+    ps4_wrap(d, h + SIG_AT);
+    if ((why = ps4_holds(c, &held)) != NULL) {
+        say(err, cap, "the renamed container did not come out right (%s does not hold); nothing was changed", why);
+        goto out;
+    }
+    rc = PKG_NAME_ERR_READ;
+    say(err, cap, "out of memory");
+    for (i = R_PARAM; i < R_COUNT; i++)
+        if (changed(ps, 0, (size_t)c->r[i].at, saved[i], c->r[i].b, c->r[i].len)) goto out;
+    if (changed(ps, 0, 0x100, saved[R_HEAD] + 0x100, h + 0x100, 0x80) ||
+        changed(ps, 0, 0xFE0, saved[R_HEAD] + 0xFE0, h + 0xFE0, SIG_AT + PS4_MOD_LEN - 0xFE0))
+        goto out;
+    qsort(ps->p, (size_t)ps->n, sizeof *ps->p, patch_cmp);
+    say(err, cap, "%s", "");
+    rc = 0;
+out:
+    for (i = 0; i < R_COUNT; i++) free(saved[i]);
+    return rc;
 }
 
 int pkg_name_plan_src(const pkg_name_src_t *src, const pkg_name_change_t *chg, pkg_name_plan_t *plan, char *err, size_t cap) {
@@ -2234,8 +2776,13 @@ int pkg_name_plan_src(const pkg_name_src_t *src, const pkg_name_change_t *chg, p
     else snprintf(plan->name, sizeof plan->name, "%s", n->name);
     plan->changed = nr;
     plan->len = L.flen;
+    snprintf(plan->platform, sizeof plan->platform, "%s", n->platform);
     plan->reader_reads_name = reader_reads(src, L.flen, n->name);
     if (nr == 0) goto out;
+    if (L.ps4) {
+        rc = plan_ps4(&L, real, nr, &ps, err, cap);
+        goto out;
+    }
     {
         reg_t *pr = &L.cnt.r[R_PARAM];
         uint8_t *np = edit_param(pr->b, pr->len, L.doc, real, nr, err, cap);
@@ -2261,7 +2808,7 @@ int pkg_name_plan_src(const pkg_name_src_t *src, const pkg_name_change_t *chg, p
             }
             memcpy(saved[i], r->b, r->len);
         }
-        if (cnt_sha3(&L.cnt, pr->at, pr->len, dg[0].was) != 0) {
+        if (cnt_digest(&L.cnt, pr->at, pr->len, dg[0].was) != 0) {
             free(np);
             say(err, cap, "the container lost an entry while it was read");
             rc = PKG_NAME_ERR_REFUSED;
@@ -2352,9 +2899,10 @@ int pkg_name_check_src(const pkg_name_src_t *src, const pkg_name_plan_t *plan, c
     if (L.flen != plan->len) WRONG("its length changed");
     if (plan->changed > 0) {
         uint8_t d[32], sig[MOD_LEN];
-        if (cnt_sha3(&L.cnt, 0, SIG_AT, d) != 0) WRONG("its header does not read");
-        pkg_name_rsa_metadata(d, 32, sig);
-        if (memcmp(sig, head(&L.cnt) + SIG_AT, MOD_LEN) != 0) WRONG("its header signature is not the one written");
+        if (cnt_digest(&L.cnt, 0, SIG_AT, d) != 0) WRONG("its header does not read");
+        if (L.ps4) ps4_wrap(d, sig);
+        else pkg_name_rsa_metadata(d, 32, sig);
+        if (memcmp(sig, head(&L.cnt) + SIG_AT, L.ps4 ? PS4_MOD_LEN : MOD_LEN) != 0) WRONG("its header signature is not the one written");
     }
     if (plan->ncrc || plan->nzip) {
         si_t zip;
@@ -2805,8 +3353,11 @@ int pkg_name_names_json(const pkg_names_t *n, char *out, size_t cap) {
     } else jb_put(&j, "null");
     jb_put(&j, ",\"max_bytes\":%u,\"room\":", PKG_NAME_MAX_BYTES);
     if (n->has_room) {
-        jb_put(&j, "{\"default_name\":%zu,\"all_languages\":%zu,\"shared\":%zu,\"languages\":[", n->room_default,
-               n->room_all, n->room_shared);
+        jb_put(&j, "{\"default_name\":%zu,\"all_languages\":%zu,\"shared\":", n->room_default, n->room_all);
+        /* PS4: each name has a room of its own */
+        if (!strcmp(n->platform, "ps4")) jb_put(&j, "null");
+        else jb_put(&j, "%zu", n->room_shared);
+        jb_put(&j, ",\"languages\":[");
         for (i = 0; i < n->count; i++) {
             jb_put(&j, "%s{\"key\":", i ? "," : "");
             jb_str(&j, n->lang[i].key);
@@ -2823,7 +3374,9 @@ int pkg_name_plan_json(const pkg_name_plan_t *p, const char *warning, char *out,
     uint64_t bytes = 0;
     int i;
     for (i = 0; i < p->npatches; i++) bytes += p->patches[i].len;
-    jb_put(&j, "{\"platform\":\"ps5\",\"previous\":");
+    jb_put(&j, "{\"platform\":");
+    jb_str(&j, p->platform[0] ? p->platform : "ps5");
+    jb_put(&j, ",\"previous\":");
     jb_str(&j, p->previous);
     jb_put(&j, ",\"name\":");
     jb_str(&j, p->name);

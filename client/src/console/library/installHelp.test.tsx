@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
-import { InstallHelpChoices, InstallHelpLines, InstallHelpStatus } from "./InstallHelpViews";
-import { InstallConfirm } from "./Library";
+import { t } from "../strings";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { InstallHelpButtons, InstallHelpLines, InstallHelpNote, InstallHelpStatus, InstallHelpStopDialog } from "./InstallHelpViews";
+import { InstallConfirm, InstallNow } from "./Library";
 import {
   askBody,
   askErrorText,
@@ -16,6 +18,7 @@ import {
   type HelpRequest,
 } from "./installHelp";
 import type { Entry } from "./model";
+import type { QueueItem } from "../queue/queue";
 
 const NAS = { engine: "00112233445566778899aabbccddeeff", name: "My NAS", shares: ["3fa2c1d0"] };
 const REQ: HelpRequest = {
@@ -30,6 +33,9 @@ const REQ: HelpRequest = {
   reason: "",
   note: "",
   stopping: false,
+  bytesDone: 0,
+  bytesTotal: 0,
+  elapsedS: null,
 };
 const req = (over: Partial<HelpRequest>): HelpRequest => ({ ...REQ, ...over });
 
@@ -81,18 +87,33 @@ describe("Install through a computer (#1170)", () => {
     expect(html).toContain("A Game");
     expect(html).not.toContain("Install through");
     expect(html).not.toContain("data-install-help");
-    expect(renderToStaticMarkup(<InstallHelpChoices offers={[]} disabled={false} error={null} onPick={() => {}} />)).toBe("");
+    expect(html).not.toContain("has-lead");
+    expect(renderToStaticMarkup(<InstallHelpNote offers={[]} error={null} />)).toBe("");
     expect(renderToStaticMarkup(<InstallHelpStatus />)).toBe("");
   });
 
-  it("an offer is a second choice with what it means", () => {
-    const html = renderToStaticMarkup(<InstallHelpChoices offers={[NAS]} disabled={false} error={null} onPick={() => {}} />);
-    expect(html).toContain("Install through My NAS");
-    expect(html).toContain("2.5G USB network adapter");
-    expect(html).toContain("cw-focusable");
-    const refused = renderToStaticMarkup(
-      <InstallHelpChoices offers={[]} disabled={false} error={askErrorText(new ApiError(409, "not_offered"))} onPick={() => {}} />,
+  it("an offer is the first choice, with what it means", () => {
+    const buttons = (focusFirst: boolean) => (
+      <InstallHelpButtons offers={[NAS]} disabled={false} danger={false} focusFirst={focusFirst} onPick={() => {}} />
     );
+    const dialog = (focusLead: boolean) =>
+      renderToStaticMarkup(
+        <ConfirmDialog title={t("cw_lib_confirm_title")} confirmLabel="Let this PS5 install it" lead={buttons(focusLead)} leadKey="e" focusLead={focusLead} onConfirm={() => {}} onCancel={() => {}} />,
+      );
+    const order = dialog(true).split("<button").slice(1);
+    expect(order).toHaveLength(3);
+    expect(order[0]).toContain("Install through My NAS");
+    expect(order[0]).toContain("is-primary");
+    expect(order[0]).toContain("data-nav-default");
+    expect(order[1]).not.toContain("data-nav-default");
+    expect(order[2]).toContain("Let this PS5 install it");
+    expect(order[2]).not.toContain("is-primary");
+    // One that replaces the game: the dialog still starts on Cancel.
+    const careful = dialog(false).split("<button").slice(1);
+    expect(careful[0]).not.toContain("data-nav-default");
+    expect(careful[1]).toContain("data-nav-default");
+    expect(renderToStaticMarkup(<InstallHelpNote offers={[NAS]} error={null} />)).toContain("2.5G USB network adapter");
+    const refused = renderToStaticMarkup(<InstallHelpNote offers={[]} error={askErrorText(new ApiError(409, "not_offered"))} />);
     expect(refused).toContain("It did not answer.");
     expect(askErrorText(new ApiError(401, "token"))).toBeNull();
     expect(askErrorText(new ApiError(409, "busy"))).toContain("Another install is running");
@@ -115,6 +136,42 @@ describe("Install through a computer (#1170)", () => {
     expect(helpLine(req({ state: "failed", reason: "lost" })).text).not.toContain("You can still install it here");
     expect(helpLine(req({ state: "failed", reason: "base_missing" })).text).toContain("The game itself is not installed");
     expect(helpLine(req({ state: "failed", reason: "sony_refused" })).text).toContain("Open PS5Upload on it");
+  });
+
+  it("shows how far it is only where that is known (#1170)", () => {
+    const lines = (over: Partial<HelpRequest>) =>
+      renderToStaticMarkup(<InstallHelpLines requests={[req(over)]} onStop={() => {}} onDismiss={() => {}} />);
+    const known = lines({ bytesDone: 5 * 2 ** 30, bytesTotal: 12 * 2 ** 30, elapsedS: 65 });
+    expect(known).toContain('role="progressbar"');
+    expect(known).toContain("5.00 GiB of 12.0 GiB");
+    expect(known).toContain("1m 5s elapsed");
+    // An older computer or helper says no bytes: the percent alone, no bar and no invented speed.
+    expect(lines({})).not.toContain("progressbar");
+    expect(lines({})).toContain("41%");
+    expect(lines({ state: "done", bytesDone: 5, bytesTotal: 5 })).not.toContain("progressbar");
+    expect(parseInstallHelp({ requests: [{ ...REQ, bytes_done: 5, bytes_total: 8, elapsed_s: 3 }] }).requests[0]).toMatchObject({
+      bytesDone: 5,
+      bytesTotal: 8,
+      elapsedS: 3,
+    });
+  });
+
+  it("the PS5's own install shows its bytes and time too", () => {
+    const item = { id: 3, kind: "install", state: "running", step: 2, via: "stream", replace: false, src: "smb://3fa2c1d0/a.pkg", dest: "", name: "A Game", key: "k", job: "j", error: "", wait: "", elapsed_s: 125, bytes_done: 2 ** 30, bytes_total: 4 * 2 ** 30, cancel: false } as QueueItem;
+    const now = (i: QueueItem, keys?: string[]) => renderToStaticMarkup(<InstallNow queue={{ paused: false, reason: "", items: [i] }} keys={keys} />);
+    expect(now(item)).toContain("A Game");
+    expect(now(item)).toContain("25%");
+    expect(now(item)).toContain("2m 5s elapsed");
+    expect(now(item, ["other"])).toBe("");
+    expect(now({ ...item, state: "done" })).toBe("");
+    expect(now({ ...item, bytes_total: 0 })).not.toContain("progressbar");
+  });
+
+  it("Stop asks first", () => {
+    const html = renderToStaticMarkup(<InstallHelpStopDialog request={REQ} onClose={() => {}} />);
+    expect(html).toContain("Stop this install?");
+    expect(html).toContain("My NAS stops sending the game.");
+    expect(html).toMatch(/data-nav-default[^>]*>\s*<span>Cancel/);
   });
 
   it("shows what runs, and the end of what this page saw, until dismissed", () => {

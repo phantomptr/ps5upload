@@ -40,6 +40,11 @@ export interface HelpRequest {
   note: string;
   /** Stop was asked while it ran. */
   stopping: boolean;
+  /** What the console has read of the current package, and its size; 0 of 0: not known. */
+  bytesDone: number;
+  bytesTotal: number;
+  /** Since it began to run; null: not known. */
+  elapsedS: number | null;
 }
 
 export interface InstallHelp {
@@ -83,6 +88,9 @@ export function parseInstallHelp(raw: unknown): InstallHelp {
         reason: str(q.reason),
         note: str(q.note),
         stopping: q.stopping === true,
+        bytesDone: num(q.bytes_done),
+        bytesTotal: num(q.bytes_total),
+        elapsedS: typeof q.elapsed_s === "number" ? num(q.elapsed_s) : null,
       })),
   };
 }
@@ -242,6 +250,9 @@ function watch(fn: () => void, dialog: boolean): () => void {
     schedule();
   };
 }
+
+/** Reads it again now. */
+export const refreshInstallHelp = read;
 
 /** The offers and requests, kept fresh while shown. `dialog`: an install dialog, where an offer may
  *  appear or end while it is open. */

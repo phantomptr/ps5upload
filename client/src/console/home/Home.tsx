@@ -12,6 +12,7 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { pollWhileVisible } from "../ui/visiblePoll";
 import { TaskRow } from "./TaskRow";
 import { QueueSection } from "../queue/QueueList";
+import { InstallHelpStatus } from "../library/InstallHelpViews";
 import { LibraryRow } from "../library/LibraryRow";
 import { PlayAppCard } from "./PlayAppCard";
 import { RoomCard } from "../room/RoomCard";
@@ -624,7 +625,12 @@ export function Home({ ctx }: { ctx: SectionContext }) {
   return (
     <HomeView
       jobHolders={jobHolders}
-      queue={<QueueSection />}
+      queue={
+        <>
+          <InstallHelpStatus />
+          <QueueSection />
+        </>
+      }
       library={
         hasSection("games") ? (
           <LibraryRow

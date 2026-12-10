@@ -8,7 +8,7 @@
  * primitives against independent implementations; every rename is then read back by the reader,
  * by the package preview (pkg_info.c), and checked for bytes outside the plan.
  *
- *   pkg_name_selftest <fixture.pkg>            run the tests
+ *   pkg_name_selftest <fixture.pkg> <ps4.pkg>  run the tests
  *   pkg_name_selftest --names <file.pkg>       print what a package's names read as (JSON)
  *   pkg_name_selftest --rename <file.pkg> <n>  rename it in place (for a cross-check with the engine) */
 #include <fcntl.h>
@@ -801,10 +801,89 @@ static void test_package(const uint8_t *pkg, size_t n) {
         {
             uint8_t cnt[68] = { 0x7F, 'C', 'N', 'T' };
             path = fresh(cnt, sizeof cnt, "ps4.pkg");
-            CHECK(names_of(path, nm, err, sizeof err) == 0 && nm->refusal && !strcmp(nm->refusal, "ps4") &&
-                  !strcmp(nm->platform, "ps4"));
+            CHECK(names_of(path, nm, err, sizeof err) == PKG_NAME_ERR_READ && err[0]); /* only a start */
         }
     }
+    free(nm);
+}
+
+/* A PS4 package (#1170): the engine's own fixture, engine/crates/ps5upload-fpkg/tests/fixtures/ps4. */
+#define PS4_RENAMED "ce803d0ce39e2f6fbfd742adef4bb2a7b6711c3d9e89b0b508e21afae4116096"
+static void test_ps4(const uint8_t *pkg, size_t n) {
+    pkg_names_t *nm = calloc(1, sizeof *nm);
+    char err[600], warn[200], h[65], title[300];
+    uint8_t d[32], *after, *bad = malloc(n);
+    size_t an, sfo, i;
+    pkg_name_change_t c = one("Renamed \xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0", 0);
+    pkg_name_plan_t p;
+    pkg_name_src_t src;
+    mem_t m = { pkg, n, 0, 0 };
+    const char *path = fresh(pkg, n, "ps4.pkg");
+    src.read = mem_read;
+    src.ctx = &m;
+    src.len = n;
+    pkg_name_sha256("abc", 3, d);
+    hex(d, 32, h);
+    CHECK(!strcmp(h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    CHECK(names_of(path, nm, err, sizeof err) == 0 && !nm->refusal && !strcmp(nm->platform, "ps4") &&
+          !strcmp(nm->name, "Test PS4 Game") && nm->default_index == 0 && !strcmp(nm->entries[0].key, "TITLE"));
+    CHECK(nm->has_room && nm->room_default == 47 && nm->lang[0].used == 13 && nm->lang[0].max == 47);
+    /* The very bytes the engine writes (pkg_name/tests.rs the_helper_renames_a_ps4_package_alike). */
+    CHECK(pkg_name_apply(path, &c, &p, warn, sizeof warn, err, sizeof err) == 0 && p.changed == 1 &&
+          !strcmp(p.platform, "ps4"));
+    after = slurp(path, &an);
+    pkg_name_sha256(after, an, d);
+    hex(d, 32, h);
+    CHECK(!strcmp(h, PS4_RENAMED));
+    CHECK(only_the_patches(pkg, n, after, an, &p));
+    free(after);
+    preview_title(path, title, sizeof title);
+    CHECK(!strcmp(title, c.name));
+    CHECK(names_of(path, nm, err, sizeof err) == 0 && !nm->refusal && !strcmp(nm->name, c.name));
+    /* written in part, it does not check out */
+    for (i = 0; i < (size_t)p.npatches; i++) {
+        path = fresh(pkg, n, "ps4-part.pkg");
+        apply_plain(path, &p, (int)i);
+        CHECK(check_of(path, &p, err, sizeof err) != 0);
+    }
+    pkg_name_plan_free(&p);
+    /* as a share serves it */
+    CHECK(pkg_name_plan_stream(&src, &c, &p, err, sizeof err) == 0 && p.npatches > 0);
+    memcpy(bad, pkg, n);
+    pkg_name_overlay(&p, 0, bad, n);
+    pkg_name_sha256(bad, n, d);
+    hex(d, 32, h);
+    CHECK(!strcmp(h, PS4_RENAMED));
+    pkg_name_plan_free(&p);
+    /* too long for its string; the name it has */
+    c = one("123456789 123456789 123456789 123456789 12345678", 0);
+    CHECK(pkg_name_plan_src(&src, &c, &p, err, sizeof err) == PKG_NAME_ERR_REFUSED && strstr(err, "too long"));
+    c = one("Test PS4 Game", 0);
+    CHECK(pkg_name_plan_src(&src, &c, &p, err, sizeof err) == 0 && p.npatches == 0);
+    pkg_name_plan_free(&p);
+    /* an official one (its image does not open), and one whose digests do not hold */
+    m.b = bad;
+    memcpy(bad, pkg, n);
+    bad[be64(pkg + 0x410) + 0x380] ^= 1;
+    CHECK(pkg_name_read_src(&src, nm, err, sizeof err) == 0 && nm->refusal && !strcmp(nm->refusal, "retail") &&
+          !nm->has_room);
+    CHECK(pkg_name_plan_src(&src, &c, &p, err, sizeof err) == PKG_NAME_ERR_REFUSED && strstr(err, "not a fake package"));
+    memcpy(bad, pkg, n);
+    bad[0x160] ^= 1;
+    CHECK(pkg_name_read_src(&src, nm, err, sizeof err) == 0 && nm->refusal && !strcmp(nm->refusal, "unsupported") &&
+          strstr(nm->reason, "the body digest"));
+    /* a damaged param.sfo or entry table is refused or read, never read out of bounds */
+    for (sfo = 0x2000; sfo + 4 < n && memcmp(pkg + sfo, "\0PSF", 4); sfo++) {
+    }
+    CHECK(sfo + 4 < n);
+    memcpy(bad, pkg, n);
+    for (i = 0; i < 400; i++) {
+        size_t at = i < 200 ? sfo + i : 0x10 + (i * 37) % 0x400;
+        bad[at] ^= (uint8_t)(i % 2 ? 0xFF : 0x80);
+        (void)pkg_name_read_src(&src, nm, err, sizeof err);
+        bad[at] = pkg[at];
+    }
+    free(bad);
     free(nm);
 }
 
@@ -834,8 +913,8 @@ int main(int argc, char **argv) {
         printf("%s\n", js);
         return 0;
     }
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s <fixture.pkg> | --names <pkg> | --rename <pkg> <name>\n", argv[0]);
+    if (argc != 3) {
+        fprintf(stderr, "usage: %s <fixture.pkg> <ps4-fixture.pkg> | --names <pkg> | --rename <pkg> <name>\n", argv[0]);
         return 2;
     }
     test_vectors();
@@ -851,6 +930,13 @@ int main(int argc, char **argv) {
     mkdir(g_dir, 0755);
     test_package(pkg, n);
     test_stream(pkg, n);
+    free(pkg);
+    pkg = slurp(argv[2], &n);
+    if (!pkg) {
+        fprintf(stderr, "no fixture at %s\n", argv[2]);
+        return 2;
+    }
+    test_ps4(pkg, n);
     free(pkg);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

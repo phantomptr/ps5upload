@@ -73,7 +73,8 @@ import { loadLibView, saveLibView, type LibView } from "./view";
 import { careErrorText, loadBound, mountOf, unmountImage, type Bound, type SizeOf } from "./care";
 import { careActions, CheckDialog, DuplicatesBox, MountDialog, OrganizeSheet, TrashSheet } from "./CareViews";
 import { formatText } from "./formatText";
-import { InstallHelpChoice, InstallHelpStatus } from "./InstallHelpViews";
+import { InstallHelpButtons, InstallHelpNote, InstallHelpStatus, useInstallHelpChoice } from "./InstallHelpViews";
+import { cardSizeClass, type CardSize } from "../ui/cardSize";
 import { archiveFolderName } from "../../lib/archiveName";
 
 export type { InstalledTitle } from "./store";
@@ -148,6 +149,8 @@ export interface FolderSize {
 export interface LibraryViewProps {
   /** Games' Library / Installed switch, under the title. */
   switcher?: ReactNode;
+  /** How big the cards are. */
+  cards?: CardSize;
   /** Opens Files at its Network shares section (add, edit, remove: #994); hidden without Files. */
   onShares?: (() => void) | null;
   sources: LibSource[];
@@ -474,15 +477,17 @@ export interface ShareRename {
   all: boolean;
 }
 
-/** The package whose name Install offers to change (#1140): the first fake PS5 package that is not an update. */
+/** The package whose name Install offers to change (#1140): the first fake PS5 package, or PS4 one
+ *  (#1170: the package itself says whether its name can change), that is not an update. */
 export function nameEntry(entries: readonly Entry[]): Entry | null {
-  return entries.find((e) => e.kind === "pkg" && e.fake && e.platform === "ps5" && e.type !== "patch") ?? null;
+  return entries.find((e) => e.kind === "pkg" && (e.platform === "ps4" || (e.platform === "ps5" && e.fake)) && e.type !== "patch") ?? null;
 }
 
 /** The confirm before Install (#1073), with Name on the PS5 for a fake PS5 package (#1140): the name is
  *  changed in the package first, and when that fails the dialog stays, says why, and offers to
  *  install with the name it has. A computer that has the packages' share saved may offer to do the
- *  install instead (#1170). */
+ *  install instead: then that is the first choice, and the one focused, unless the install
+ *  replaces the game (#1170). */
 export function InstallConfirm({
   ask,
   onInstall,
@@ -497,17 +502,31 @@ export function InstallConfirm({
   const first = ask.entries[0];
   // without the name change: nothing carried; with it, a share's package carries its name to the queue
   const plain = () => onInstall(ask.entries, !!ask.replace);
-  const go = () => {
-    const r = named && field.shareRename ? { at: named.at, ...field.shareRename } : null;
-    onInstall(ask.entries, !!ask.replace, r);
-  };
+  const rename = named && field.shareRename ? { at: named.at, ...field.shareRename } : null;
+  const go = () => onInstall(ask.entries, !!ask.replace, rename);
+  const paths = ask.entries.map((e) => e.at);
+  const through = useInstallHelpChoice(paths, onCancel);
+  const waits = field.state.busy || (named != null && field.blocker != null);
+  const focusThrough = !ask.replace;
+  const own = ask.replace ? t("cw_lib_reinstall_version", { version: first.version || "?" }) : t("cw_lib_install");
   return (
     <ConfirmDialog
       title={ask.replace ? t("cw_pkg_reinstall_title", { name: displayName(first) }) : t("cw_lib_confirm_title")}
       body={ask.replace ? replaceConfirmText(first, ask.replace.from) : installConfirmText(ask.entries)}
-      confirmLabel={ask.replace ? t("cw_lib_reinstall_version", { version: first.version || "?" }) : t("cw_lib_install")}
+      confirmLabel={through.offers.length ? t("cw_ihelp_here_button") : own}
+      leadKey={through.offers.map((o) => o.engine).join(" ")}
+      focusLead={focusThrough}
+      lead={
+        <InstallHelpButtons
+          offers={through.offers}
+          disabled={waits || through.busy}
+          danger={!!ask.replace}
+          focusFirst={focusThrough}
+          onPick={(o) => through.pick(o, { paths, name: displayName(first), replace: !!ask.replace, rename })}
+        />
+      }
       danger={!!ask.replace}
-      busy={field.state.busy || (named != null && field.blocker != null)}
+      busy={waits || through.busy}
       altLabel={named && field.state.error && !field.state.busy ? t("cw_pkg_name_install_anyway") : undefined}
       onAlt={plain}
       onConfirm={() => {
@@ -518,16 +537,7 @@ export function InstallConfirm({
       onCancel={onCancel}
     >
       {named ? <PkgNameView path={named.at} field={field} /> : null}
-      <InstallHelpChoice
-        ask={{
-          paths: ask.entries.map((e) => e.at),
-          name: displayName(first),
-          replace: !!ask.replace,
-          rename: named && field.shareRename ? { at: named.at, ...field.shareRename } : null,
-        }}
-        disabled={field.state.busy || (named != null && field.blocker != null)}
-        onAsked={onCancel}
-      />
+      <InstallHelpNote offers={through.offers} error={through.error} />
     </ConfirmDialog>
   );
 }
@@ -658,6 +668,7 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
             </div>
           ) : null}
           <InstallHelpStatus />
+          <InstallNow queue={p.queue} keys={g.parts.map((x) => x.entry.key)} />
           {refused ? (
             <div className="cw-msg is-error" role="alert" data-install-refused>
               {refused}
@@ -824,6 +835,29 @@ export function badgeText(b: Badge): string {
   }
 }
 
+/** The install the PS5 itself does now, with how far it is, its speed and the time left (#1170): the
+ *  grid's cards only have room for a percent. Nothing while none runs. */
+export function InstallNow({ queue, keys }: { queue: Queue; keys?: readonly string[] }) {
+  const item = queue.items.find((i) => i.kind === "install" && i.state === "running" && (!keys || keys.includes(i.key)));
+  if (!item) return null;
+  const pct = item.bytes_total > 0 ? Math.min(100, Math.floor((item.bytes_done / item.bytes_total) * 100)) : null;
+  return (
+    <div className="cw-msg is-info" data-install-now={item.id}>
+      <span>
+        <span dir="auto">{item.name}</span> · {itemLine(queue, item)}
+      </span>
+      {pct != null && !item.cancel ? (
+        <div className="cw-ihelp-progress">
+          <div className="cw-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+            <div className="cw-bar-fill" style={{ width: `${pct}%` }} />
+          </div>
+          <RateLine id={item.job ? `q:${item.job}` : `q:${item.id}`} done={item.bytes_done} total={item.bytes_total} elapsedS={item.elapsed_s} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** One game of the grid: its cover, name, version and what this console has of it. */
 function GameCard({ s, p }: { s: StoreGame; p: LibraryViewProps }) {
   const g = s.group;
@@ -910,7 +944,7 @@ export function LibraryView(p: LibraryViewProps) {
   else
     body = (
       <>
-        <ul className="cw-games cw-libgrid" aria-label={t("cw_lib_title")}>
+        <ul className={`cw-games cw-libgrid${cardSizeClass(p.cards ?? "large")}`} aria-label={t("cw_lib_title")}>
           {shown.slice(0, limit).map((s) => (
             <GameCard key={s.key} s={s} p={p} />
           ))}
@@ -1037,6 +1071,7 @@ export function LibraryView(p: LibraryViewProps) {
         </div>
       ) : null}
       {open ? null : <InstallHelpStatus />}
+      {open ? null : <InstallNow queue={p.queue} />}
       {body}
       {open ? <Detail g={open} p={p} /> : null}
       {picking && !open ? <PlacePicker places={places} current={place.id} onPick={(id) => p.onPlace?.(id)} onClose={() => setPicking(false)} /> : null}
@@ -1340,8 +1375,9 @@ export function Library({
   scan = false,
   ctx,
   switcher,
+  cards,
   onOpenInstalled,
-}: { scan?: boolean; ctx?: SectionContext; switcher?: ReactNode; onOpenInstalled?: ((titleId: string) => void) | null } = {}) {
+}: { scan?: boolean; ctx?: SectionContext; switcher?: ReactNode; cards?: CardSize; onOpenInstalled?: ((titleId: string) => void) | null } = {}) {
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -1457,6 +1493,7 @@ export function Library({
     <div ref={root}>
       <LibraryView
         switcher={switcher}
+        cards={cards}
         onShares={ctx?.canOpen("files") ? () => ctx.openSection("files", { view: "shares" }) : null}
         sources={lib.sources}
         scans={lib.scans}
