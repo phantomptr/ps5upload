@@ -403,6 +403,17 @@ fn should_evict_running_payload(port: u16, image: LoaderImage) -> bool {
     port == PS5_LOADER_PORT && image == LoaderImage::Ps5Upload
 }
 
+/// Wait out a homebrew enabler that is starting on `host` before its loader is sent anything
+/// ([`crate::nexhen::settle_before_loader_send`]); true when a refused loader should be retried
+/// for longer than usual.
+fn settle_for_loader(host: &str) -> bool {
+    let s = crate::nexhen::settle_before_loader_send(host);
+    if let Some(note) = &s.note {
+        crate::clog!(Info, "payload", "loader {host}: {note}");
+    }
+    s.patient
+}
+
 /// Eviction is gated on `image` — see `LoaderImage` for why that is a
 /// declaration and not a guess.
 pub fn send_elf_to_loader(
@@ -422,6 +433,9 @@ pub fn send_elf_to_loader(
             "not an ELF image (first bytes {:02x?})",
             &bytes[..bytes.len().min(4)]
         ));
+    }
+    if port == PS5_LOADER_PORT {
+        settle_for_loader(ip);
     }
     let evict_host = should_evict_running_payload(port, image).then(|| ip.to_string());
     let sent = connect_evict_stream(ip, port, bytes, move || {
@@ -947,7 +961,12 @@ pub fn send_payload_image_with(
     } else {
         image
     };
-    let retry_refused = if port == PS5_LOADER_PORT {
+    // A homebrew enabler that replaces the loader may be starting: wait for it first, so this
+    // does not land on a loader about to be replaced (`nexhen`).
+    let patient = port == PS5_LOADER_PORT && settle_for_loader(host);
+    let retry_refused = if patient {
+        crate::nexhen::PATIENT_REFUSED_RETRY
+    } else if port == PS5_LOADER_PORT {
         LOADER_REFUSED_RETRY
     } else {
         Duration::ZERO

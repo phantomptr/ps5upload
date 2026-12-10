@@ -154,6 +154,10 @@ pub(crate) struct Book {
     /// console (two PS5s that swapped DHCP addresses) gets nothing unasked.
     #[serde(default)]
     pub host_id: Option<String>,
+    /// nexHEN's package installer has answered on this console: a send waits for it while it
+    /// starts (`ps5upload_core::nexhen`), across engine restarts too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nexhen: bool,
 }
 
 fn now_ms() -> u64 {
@@ -654,7 +658,19 @@ pub(crate) fn send_helper_on(
     } else {
         Evict::IfIdle
     };
+    // nexHEN, when it ran here, is waited for inside the send (`nexhen::settle_*`): it is
+    // remembered across engine restarts in the console's record.
+    if book_of(&console).nexhen {
+        ps5upload_core::nexhen::note_seen(&console);
+    }
     let sent = pl::send_payload_image_with(&console, loader_port, label, image, stamp, evict);
+    if ps5upload_core::nexhen::seen(&console) {
+        with_book(&console, |b| {
+            let changed = !b.nexhen;
+            b.nexhen = true;
+            ((), changed)
+        });
+    }
     let went = matches!(&sent, Ok(_) | Err(SendFailure::Broke(_)));
     if went {
         in_flight.reached_console(!matches!(&sent, Ok(s) if s.via_payload_manager));
