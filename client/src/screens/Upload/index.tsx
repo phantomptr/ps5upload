@@ -139,6 +139,7 @@ import { streamPackages } from "./streamPackages";
 import { resolveUploadDest } from "../../lib/uploadDest";
 import { QueuePanel } from "./QueuePanel";
 import { UnfinishedUploads } from "./UnfinishedUploads";
+import { addAllToQueue } from "./queueAdds";
 import { RunningEngineJobs } from "../../components/RunningEngineJobs";
 import { BottleneckLine, JobLiveNotes, UnsettledLine } from "./Bottleneck";
 import { WhySlowPanel } from "./WhySlow";
@@ -541,6 +542,14 @@ export default function UploadScreen({
     };
   };
 
+  // Another tab of this browser runs the queue: nothing was added. Said, with what was picked
+  // left as it is (a silent button, or a batch list emptied for nothing, otherwise).
+  const notQueued = () =>
+    pushNotification(
+      "warning",
+      tr("queue_other_tab", undefined, "The queue is running in another tab of this browser. Use that tab to change it."),
+    );
+
   /** Snapshot the current source + destination + options into a queue
    *  item. Captured at click time, so subsequent edits to the form
    *  don't bleed into the queued item. */
@@ -566,7 +575,12 @@ export default function UploadScreen({
           q.resolvedDest === item.resolvedDest,
       );
     if (same) return same.id;
-    return queueAdd(item);
+    const added = addAllToQueue(queueAdd, [item]);
+    if (!added) {
+      notQueued();
+      return null;
+    }
+    return added[0];
   };
 
   /** Queue every part of a multi-part archive set in one click.
@@ -585,6 +599,7 @@ export default function UploadScreen({
     // Nothing chosen yet: never unpack (or send) the set without the user's say.
     if (source?.kind === "archive" && !archiveExtractMode) return;
     const addr = consoleAddr(host);
+    const parts: Parameters<typeof queueAdd>[0][] = [];
     for (const partPath of paths) {
       // Sent as they are, the parts are plain files, each under its own name.
       const { dest } = resolveUploadDest(
@@ -599,7 +614,7 @@ export default function UploadScreen({
           .replace(/[\\/]+$/, "")
           .split(/[\\/]/)
           .pop() ?? partPath;
-      queueAdd({
+      parts.push({
         sourceKind: archiveAsIs ? "file" : "archive",
         sourcePath: partPath,
         displayName,
@@ -615,6 +630,7 @@ export default function UploadScreen({
         registerAfterUpload: false,
       });
     }
+    if (!addAllToQueue(queueAdd, parts)) notQueued();
   };
 
   const [pending, setPending] = useState<null | {
@@ -933,16 +949,12 @@ export default function UploadScreen({
     included.every((r) => r.status !== "inspecting");
   const addBatch = (startNow: boolean, now: number) => {
     if (!batchReady) return;
-    const ids: string[] = [];
-    toAdd.forEach((r, i) => {
-      const item = batchItemFor(
-        r,
-        i === 0,
-        `${r.id}${Math.random().toString(36).slice(2, 6)}`,
-        now,
-      );
-      if (item) ids.push(queueAdd(item));
-    });
+    const items = toAdd
+      .map((r, i) => batchItemFor(r, i === 0, `${r.id}${Math.random().toString(36).slice(2, 6)}`, now))
+      .filter((it): it is NonNullable<typeof it> => !!it);
+    const ids = addAllToQueue(queueAdd, items);
+    // Not added (another tab runs the queue): the list stays, to send from that tab or later.
+    if (!ids) return notQueued();
     batch.clear();
     // Start: the console's queue runs as every add does (#536). "Add to queue" only adds.
     if (startNow && host) queueStartAdded(hostOf(host), ids);
@@ -964,16 +976,11 @@ export default function UploadScreen({
     if (!canStreamBatch || !host) return;
     const pkgs = batchPkgs;
     const rest = batchRest;
-    const ids: string[] = [];
-    rest.forEach((r, i) => {
-      const item = batchItemFor(
-        r,
-        i === 0,
-        `${r.id}${Math.random().toString(36).slice(2, 6)}`,
-        now,
-      );
-      if (item) ids.push(queueAdd(item));
-    });
+    const restItems = rest
+      .map((r, i) => batchItemFor(r, i === 0, `${r.id}${Math.random().toString(36).slice(2, 6)}`, now))
+      .filter((it): it is NonNullable<typeof it> => !!it);
+    const ids = addAllToQueue(queueAdd, restItems);
+    if (!ids) return notQueued();
     batch.clear();
     if (start && ids.length) queueStartAdded(hostOf(host), ids);
     // Games, then updates, then DLC (as Install Package's picker did before 8.7.0), each in the
@@ -1207,6 +1214,8 @@ export default function UploadScreen({
 
       <RunningEngineJobs />
       {!embedded && <QueuePanel host={host?.trim() ? host : undefined} />}
+      {/* Embedded (Upload & Install), the queue and this list are shown once, by Install Package's
+          part of the page (screens/InstallPackage, beside its QueuePanel). */}
       {!embedded && <UnfinishedUploads host={host?.trim() ? host : undefined} />}
     </div>
   );

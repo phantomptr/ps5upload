@@ -98,3 +98,41 @@ export const mgmtAddr = consoleAddr;
 
 /** Alias of `consoleAddr` (see `mgmtAddr`). */
 export const transferAddr = consoleAddr;
+
+/** Whether what a person typed can be a console's address: an IPv4 address, an IPv6 address
+ *  (bare or in brackets) or a host name, each with an optional port, a scheme or a path
+ *  (`cleanConsoleAddress` drops those). Refuses what can't reach anything: spaces, an unfinished
+ *  IPv4 address (`192.168.1`), a number over 255, stray symbols. */
+export function isConsoleAddress(raw: string): boolean {
+  const t = raw.trim();
+  if (!t || /\s/.test(t)) return false;
+  const noScheme = t.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/?#]/, 1)[0];
+  if (noScheme.startsWith("[") && !noScheme.includes("]")) return false;
+  // The port, when one is given, is a number: `1.2.3.4:abc` is not an address.
+  const port = noScheme.startsWith("[")
+    ? noScheme.slice(noScheme.indexOf("]") + 1)
+    : isBareIpv6(noScheme) || !noScheme.includes(":")
+      ? ""
+      : noScheme.slice(noScheme.indexOf(":"));
+  if (port && !/^(:\d{1,5}){1,2}$/.test(port)) return false;
+  const host = cleanConsoleAddress(t);
+  if (!host || host.length > 253) return false;
+  if (host.includes(":")) {
+    // IPv6: hex groups, at most one `::`, an optional dotted tail or %zone.
+    const [ip, ...zone] = host.split("%");
+    if (zone.length > 1 || (zone.length === 1 && !/^[\w.-]+$/.test(zone[0]))) return false;
+    if (!/^[0-9a-f:.]+$/i.test(ip) || ip.includes(":::") || ip.split("::").length > 2) return false;
+    const groups = ip.split(":");
+    if (groups.length < 3 || groups.length > 8) return false;
+    if (!ip.includes("::") && groups.some((g) => g === "")) return false;
+    return groups.every((g, i) => g.length <= 4 || (i === groups.length - 1 && isIpv4(g)));
+  }
+  // Only digits and dots: an IPv4 address, whole.
+  if (/^[\d.]+$/.test(host)) return isIpv4(host);
+  return host.split(".").every((l) => /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(l));
+}
+
+function isIpv4(s: string): boolean {
+  const parts = s.split(".");
+  return parts.length === 4 && parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}

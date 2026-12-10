@@ -18,6 +18,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { hostOf } from "../../lib/addr";
 import { consoleLight, consoleLightColor, type HostPower } from "../../lib/consolePower";
 import { useScreenBack } from "../../lib/systemBack";
+import { askBeforeStop } from "../../lib/rpStopConfirm";
 import { canLeaveApp, leaveApp } from "../../lib/tvNav";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
@@ -216,13 +217,23 @@ export default function TvHome() {
     if (streamingProfile && streamingProfile.id !== profile?.id) setActive(streamingProfile.id);
     navigate("/play");
   };
+  // Stopping Play ends the Play Room for the friends in it: the question says so, and the yes
+  // goes with the stop (the engine keeps the session otherwise, with this page showing stopped).
   const stop = async () => {
-    const ok = await confirm({
-      title: tr("tv_stop_title", { name: playingName }, `Stop playing ${playingName}?`),
-      confirmLabel: tr("rp_stop", undefined, "Stop"),
-      cancelLabel: tr("tv_keep_playing", undefined, "Keep playing"),
-      destructive: true,
-    });
+    const ok = await askBeforeStop(
+      target?.host,
+      (n) =>
+        confirm({
+          title:
+            n > 0
+              ? tr("pt_confirm_stop", { n }, `Stopping Play ends the Play Room for ${n} friend(s). Continue?`)
+              : tr("tv_stop_title", { name: playingName }, `Stop playing ${playingName}?`),
+          confirmLabel: tr("rp_stop", undefined, "Stop"),
+          cancelLabel: tr("tv_keep_playing", undefined, "Keep playing"),
+          destructive: true,
+        }),
+      true,
+    );
     if (ok) useRemotePlayStore.getState().stop();
   };
   const fullApp = () => {
