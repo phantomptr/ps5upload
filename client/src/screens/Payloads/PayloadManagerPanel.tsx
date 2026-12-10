@@ -650,6 +650,20 @@ export default function PayloadManagerPanel({
       // runs, else Launch), the rest behind ⋯: the same on every screen.
       const stop = live?.canStop ? live : null;
       const more: OverflowMenuItem[] = [
+        // What runs, for telling it apart in the process list: nothing to press.
+        ...(live
+          ? [
+              {
+                label: tr(
+                  "hub_running_detail",
+                  { name: p.filename, pid: live.pid, mb: live.memoryMib.toFixed(1) },
+                  `${p.filename} · pid ${live.pid} · ${live.memoryMib.toFixed(1)} MB`,
+                ),
+                onSelect: () => undefined,
+                disabled: true,
+              },
+            ]
+          : []),
         ...(live?.webUrl
           ? [
               {
@@ -754,13 +768,8 @@ export default function PayloadManagerPanel({
                 {tr("pm_autoload_badge", { n: pos + 1 }, `boot #${pos + 1}`)}
               </Badge>
             )}
-            {live && (
+            {live && (live.variants.length > 1 || live.note) && (
               <div className="basis-full text-xs text-[var(--color-muted)]">
-                {tr(
-                  "hub_running_detail",
-                  { name: p.filename, pid: live.pid, mb: live.memoryMib.toFixed(1) },
-                  `${p.filename} · pid ${live.pid} · ${live.memoryMib.toFixed(1)} MB`,
-                )}
                 {live.variants.length > 1 && (
                   <div>
                     {tr(

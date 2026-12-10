@@ -440,29 +440,6 @@ export function RowActionButtons({
   return <RowActionButtonList actions={buildRowActions(entry, ctx)} />;
 }
 
-/** A row's ⋮ menu (the phone layout), against the ⋮ button's box. */
-export function RowActionsMenu({
-  entry,
-  ctx,
-  anchor,
-  onClose,
-}: {
-  entry: RowEntry;
-  ctx: RowActionsContext;
-  anchor: { left: number; right: number; top: number; bottom: number };
-  onClose: () => void;
-}) {
-  return (
-    <RowMenu
-      x={anchor.right}
-      y={anchor.bottom}
-      anchor={anchor}
-      onClose={onClose}
-      items={rowActionMenuItems(buildRowActions(entry, ctx))}
-    />
-  );
-}
-
 /** More in the phone's bar of selection actions, against that button's box (see
  *  selectionMoreItems). `sole` is the one selected row, or null for none or several. */
 export function SelectionMoreMenu({

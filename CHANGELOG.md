@@ -12,7 +12,7 @@ What's new in ps5upload, written for humans.
 - **Payloads:** a slow download no longer holds up rolling back or deleting another payload.
 - **Payloads:** choosing a release's other file no longer shows a false "Update available", and a project that replaces a file under the same version downloads correctly.
 - **Payloads › Library:** the ⋯ menu was cut off in short groups. Two quick **Load at boot** clicks no longer lose one, "loads at boot" no longer shows while boot loading is off, and turning it on asks first when the list already has other payloads.
-- **Payloads › On the PS5:** a running payload's row shows its process, memory and notes again, and links to **All processes and ports** land on it every time.
+- **Payloads › On the PS5:** a running payload's row shows its notes again, its process and memory are in its ⋯ menu, and links to **All processes and ports** land on it every time.
 - **Payloads:** with the app set to another computer's engine, downloads are no longer offered, since they landed on that computer and could not be sent from here.
 - **Settings › Install for the PS5 page:** an old error no longer stays on screen after it clears.
 - **Safer on the PS5:** the console's Tailscale keys, shared device settings and PSN sign-in backups can no longer be read through file browsing or downloads. Send the helper again to get this.
