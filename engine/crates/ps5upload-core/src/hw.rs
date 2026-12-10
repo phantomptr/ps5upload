@@ -71,6 +71,12 @@ pub struct HwTemps {
     /// doesn't send the field). Read on demand only.
     #[serde(default = "default_sensor_unavailable")]
     pub cpu_usage_pct: i32,
+    /// Where `cpu_usage_pct` came from: `"all"` (the system's usage call), `"idle"` (the idle
+    /// threads' run times over a short window), `"none"` (asked, nothing this time),
+    /// `"unsupported"` (the idle-thread read failed once, so the helper stopped trying until it
+    /// restarts), or `""` (not asked for, or an older helper).
+    #[serde(default)]
+    pub cpu_usage_src: String,
     /// Current fan duty, 0–100 % (approximate — the raw scale is
     /// firmware-dependent). `-1` = unavailable. Read on demand only.
     #[serde(default = "default_sensor_unavailable")]
@@ -386,14 +392,16 @@ pub fn hw_temps_basic_within(addr: &str, timeout: std::time::Duration) -> Result
 }
 
 /// The HW_TEMPS request body. "ufs" = usage + fan + shape (NOT power — see [`hw_temps`]); each
-/// is independently gated payload-side so this set is the verified-safe one. "c" adds the
-/// clocks; an older helper ignores the letter it does not know.
+/// is independently gated payload-side so this set is the verified-safe one. "i" lets the helper
+/// work CPU usage out from the idle threads when the usage call gives nothing (it switches that
+/// off by itself after a first failure). "c" adds the clocks; an older helper ignores the letter
+/// it does not know.
 fn hw_temps_selector(extended: bool, clocks: bool) -> &'static [u8] {
     match (extended, clocks) {
         (false, false) => b"",
-        (true, false) => b"ufs",
+        (true, false) => b"ufsi",
         (false, true) => b"c",
-        (true, true) => b"ufsc",
+        (true, true) => b"ufsic",
     }
 }
 
@@ -435,6 +443,10 @@ fn parse_hw_temps(body: &[u8]) -> HwTemps {
         fan_duty_pct: get("fan_duty_pct")
             .and_then(|v| v.parse().ok())
             .unwrap_or(-1),
+        cpu_usage_src: get("cpu_usage_src")
+            .filter(|v| matches!(*v, "all" | "idle" | "none" | "unsupported"))
+            .unwrap_or("")
+            .to_string(),
         product_shape: get("product_shape")
             .and_then(|v| v.parse().ok())
             .unwrap_or(-1),
@@ -710,6 +722,32 @@ pub struct DriveSensor {
         alias = "accessDenied"
     )]
     pub access_denied: bool,
+    /// Every mounted partition of the disk, in the console's mount-table order. The `fs_*` and
+    /// `mount_point` fields above are the first of them only, which is all a payload before this
+    /// list sent: a drive with a small first partition read as that partition's free space.
+    /// Empty from such a payload, and for a drive with nothing mounted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partitions: Vec<DrivePartition>,
+}
+
+/// One mounted partition of a [`DriveSensor`], as the console's mount table has it.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct DrivePartition {
+    /// Where it is mounted: `/mnt/usb1`.
+    pub mount_point: String,
+    /// The partition's device: `/dev/da1p2`.
+    #[serde(default)]
+    pub mount_from: String,
+    /// The filesystem as the console names it: `exfatfs`, `ufs`.
+    #[serde(default)]
+    pub fs_type: String,
+    #[serde(default)]
+    pub fs_total_bytes: u64,
+    #[serde(default)]
+    pub fs_used_bytes: u64,
+    /// What a writer can take (the system's held-back blocks not counted).
+    #[serde(default)]
+    pub fs_free_bytes: u64,
 }
 
 /// A fixed-storage partition entry (internal SSD, M.2) returned alongside
@@ -854,6 +892,44 @@ pub fn syslog_tail(addr: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drive with two partitions as the helper sends it: each partition comes through, and the
+    /// drive-level fields stay the first partition's.
+    #[test]
+    fn drive_sensors_list_every_partition() {
+        let body = br#"{"drives":[{"device":"/dev/da1","size_bytes":1000204886016,"temp_err":-1,
+            "fs_total_bytes":206472192,"fs_used_bytes":1536,"fs_free_bytes":206470656,
+            "mount_point":"/mnt/usb0","partitions":[
+            {"fs_total_bytes":206472192,"fs_used_bytes":1536,"fs_free_bytes":206470656,
+             "mount_point":"/mnt/usb0","mount_from":"/dev/da1p1","fs_type":"exfatfs"},
+            {"fs_total_bytes":999960870912,"fs_used_bytes":952259182592,"fs_free_bytes":47701688320,
+             "mount_point":"/mnt/usb1","mount_from":"/dev/da1p2","fs_type":"exfatfs"}]}],
+            "storage":[]}"#;
+        let list: DriveSensorList = serde_json::from_slice(body).unwrap();
+        let d = &list.drives[0];
+        assert_eq!(d.fs_free_bytes, Some(206_470_656));
+        assert_eq!(d.partitions.len(), 2);
+        assert_eq!(d.partitions[1].mount_point, "/mnt/usb1");
+        assert_eq!(d.partitions[1].mount_from, "/dev/da1p2");
+        assert_eq!(d.partitions[1].fs_type, "exfatfs");
+        assert_eq!(d.partitions[1].fs_total_bytes, 999_960_870_912);
+        assert_eq!(d.partitions[1].fs_free_bytes, 47_701_688_320);
+        let out = serde_json::to_value(&list).unwrap();
+        assert_eq!(out["drives"][0]["partitions"][1]["fs_type"], "exfatfs");
+    }
+
+    /// A helper from before the partitions list: the drive reads as before, with no list, and the
+    /// reply sent on to the client has no `partitions` key at all.
+    #[test]
+    fn drive_sensors_from_an_older_helper() {
+        let body = br#"{"drives":[{"device":"/dev/da1","size_bytes":1000,"fs_total_bytes":10,
+            "fs_used_bytes":1,"fs_free_bytes":9,"mount_point":"/mnt/usb0"}],"storage":[]}"#;
+        let list: DriveSensorList = serde_json::from_slice(body).unwrap();
+        assert!(list.drives[0].partitions.is_empty());
+        assert_eq!(list.drives[0].mount_point.as_deref(), Some("/mnt/usb0"));
+        let out = serde_json::to_value(&list).unwrap();
+        assert!(out["drives"][0].get("partitions").is_none());
+    }
 
     #[test]
     fn parse_hw_info_body() {
@@ -1023,6 +1099,29 @@ mod tests {
         assert_eq!(t.fan_duty_pct, 55);
         assert_eq!(t.product_shape, 2);
         assert_eq!(t.fan_pinned_c, 65, "pinned fan threshold passes through");
+    }
+
+    #[test]
+    fn parse_hw_temps_cpu_usage_source() {
+        // The lines exactly as payload/src/hw_info.c writes them for an 'i' read.
+        let t = sanitize_temps(parse_hw_temps(
+            b"cpu_temp=45\ncpu_usage_pct=23\nfan_duty_pct=19\nread_ms=3\nstale=0\ncpu_usage_src=idle\n",
+        ));
+        assert_eq!((t.cpu_usage_pct, t.cpu_usage_src.as_str()), (23, "idle"));
+        let t = sanitize_temps(parse_hw_temps(
+            b"cpu_usage_pct=-1\ncpu_usage_src=unsupported\n",
+        ));
+        assert_eq!(
+            (t.cpu_usage_pct, t.cpu_usage_src.as_str()),
+            (-1, "unsupported")
+        );
+        for src in ["all", "none"] {
+            let body = format!("cpu_usage_src={src}\n");
+            assert_eq!(parse_hw_temps(body.as_bytes()).cpu_usage_src, src);
+        }
+        // An unknown word, and an older helper that sends no line, read as "".
+        assert_eq!(parse_hw_temps(b"cpu_usage_src=<b>\n").cpu_usage_src, "");
+        assert_eq!(parse_hw_temps(b"cpu_temp=36\n").cpu_usage_src, "");
     }
 
     #[test]
@@ -1366,9 +1465,9 @@ mod tests {
     #[test]
     fn hw_temps_selector_sends_c_only_when_clocks_are_asked_for() {
         assert_eq!(hw_temps_selector(false, false), b"");
-        assert_eq!(hw_temps_selector(true, false), b"ufs");
+        assert_eq!(hw_temps_selector(true, false), b"ufsi");
         assert_eq!(hw_temps_selector(false, true), b"c");
-        assert_eq!(hw_temps_selector(true, true), b"ufsc");
+        assert_eq!(hw_temps_selector(true, true), b"ufsic");
         // Never the raw-words debug flag, never power.
         for (e, c) in [(false, false), (true, false), (false, true), (true, true)] {
             let s = hw_temps_selector(e, c);

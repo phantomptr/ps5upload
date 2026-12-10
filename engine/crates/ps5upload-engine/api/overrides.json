@@ -789,6 +789,9 @@
   "POST /api/ps5/activity/reset": {
    "summary": "Discard the helper's recorded play activity"
   },
+  "POST /api/ps5/app/hub": {
+   "summary": "Open a game's Game Hub on the console"
+  },
   "POST /api/ps5/app/launch": {
    "summary": "Launch a game or app"
   },

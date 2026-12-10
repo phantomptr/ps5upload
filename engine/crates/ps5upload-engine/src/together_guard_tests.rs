@@ -147,6 +147,9 @@ async fn power_kill_close_and_launch_ask_while_friends_play() {
     }
     let launch = json!({"addr": c, "title_id": "PPSA00001"});
     guarded(&app, c, "/api/ps5/app/launch", launch, ALL).await;
+    // The Game Hub takes the screen like a launch.
+    let hub = json!({"addr": c, "title_id": "PPSA00001"});
+    guarded(&app, c, "/api/ps5/app/hub", hub, ALL).await;
     guarded(&app, c, "/api/play/app/open", json!({"addr": c}), ALL).await;
     // Restarting the home screen can interrupt the game they play.
     guarded(&app, c, "/api/ps5/home/restart", json!({"addr": c}), ALL).await;

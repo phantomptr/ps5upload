@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "klog_relay.h"
 #include "file_compare.h"
 #include "app_dump.h"
 #include <stdlib.h>
@@ -63,6 +64,7 @@
 #include "remoteplay.h"
 #include "fan_curve.h"
 #include "notif.h"
+#include "launch_link.h"
 #include "cheats.h"
 #include "activity.h"
 #include "sdk_changer.h"
@@ -448,6 +450,9 @@
 /* the folder re-bind setting, #1184 (folder_rebind.c) */
 #define MGMT_FRAME_FOLDER_REBIND 402u
 #define MGMT_FRAME_FOLDER_REBIND_ACK 403u
+/* console links: a game's Game Hub, a notice with an Open button (launch_link.c) */
+#define MGMT_FRAME_APP_LINK 404u
+#define MGMT_FRAME_APP_LINK_ACK 405u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -4462,7 +4467,9 @@ static int handle_app_list_registered(runtime_state_t *state, const char *reques
 
 static int handle_hw_text_op(runtime_state_t *state, int (*getter)(char *, size_t, size_t *, const char **),
                               uint16_t ack_type, const char *default_err) {
-    char body[2048];
+    /* 8 KiB: drive sensors list every partition of every USB drive (about 170 bytes each), and
+     * 2 KiB dropped the drives after the first few. Handlers run on 512 KiB stacks. */
+    char body[8192];
     size_t written = 0;
     const char *err = NULL;
     if (!state) return -1;
@@ -4491,7 +4498,8 @@ static int handle_hw_temps(runtime_state_t *state, const char *request_body, uin
      * engine), or any subset of the chars p/u/f/s to read just those
      * getters — lets the desktop (or a probe) exclude a call that wedges a
      * given firmware. 'c' adds the /dev/mp1 GPU + per-core CPU clock read
-     * and 'd' its raw words; "1" never includes them. Empty body = basic. */
+     * and 'd' its raw words, 'i' CPU usage from the idle threads; "1" never includes
+     * those three. Empty body = basic. */
     int flags = 0;
     if (request_body && body_len >= 1) {
         if (request_body[0] == '1') {
@@ -4505,6 +4513,7 @@ static int handle_hw_temps(runtime_state_t *state, const char *request_body, uin
                     case 's': flags |= HW_EXT_SHAPE; break;
                     case 'c': flags |= HW_EXT_CLOCKS; break;
                     case 'd': flags |= HW_EXT_DEBUG; break;
+                    case 'i': flags |= HW_EXT_IDLE; break;
                     default: break;
                 }
             }
@@ -7414,19 +7423,27 @@ static int handle_klog_read(runtime_state_t *state, const char *body,
         }
     }
     int fd = open("/dev/klog", O_RDONLY | O_NONBLOCK);
-    if (fd < 0) {
+    /* Another process holds /dev/klog (a kernel log server): read its copy on 127.0.0.1:3232
+     * instead (klog_relay.h). */
+    if (fd < 0 && !klog_relay_available()) {
         const char *err = "open_klog_failed";
         return mgmt_reply(MGMT_FRAME_ERROR, err, strlen(err));
     }
     char *buf = malloc(max_bytes);
     if (!buf) {
-        close(fd);
+        if (fd >= 0) close(fd);
         const char *err = "klog_oom";
         return mgmt_reply(MGMT_FRAME_ERROR, err, strlen(err));
     }
-    ssize_t n = read(fd, buf, max_bytes);
-    close(fd);
-    if (n < 0) n = 0;
+    ssize_t n = 0;
+    if (fd >= 0) {
+        n = read(fd, buf, max_bytes);
+        close(fd);
+        if (n < 0) n = 0;
+    }
+    /* The relay only when our own read had nothing (it is asked lazily: a working /dev/klog never
+     * connects to a log server or starts the reader). */
+    n = (ssize_t)klog_read_result(fd < 0, (long)n, buf, max_bytes);
     int rc = mgmt_reply(MGMT_FRAME_KLOG_READ_ACK, buf, (uint64_t)n);
     free(buf);
     pthread_mutex_lock(&state->state_mtx);
@@ -10069,6 +10086,16 @@ static int handle_addon_uninstall(runtime_state_t *state, const char *body, uint
 static int sync_folder_rebind(const char *hex, const char *body, size_t n, char *out, size_t cap) {
     (void)hex;
     return folder_rebind_call(body, n, out, cap);
+}
+
+static int sync_app_link(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    (void)hex;
+    return launch_link_call(body, n, out, cap);
+}
+
+static int handle_app_link(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_APP_LINK_ACK, 256, sync_app_link, body, body_len);
 }
 
 static int handle_folder_rebind(runtime_state_t *state, const char *body, uint64_t body_len) {

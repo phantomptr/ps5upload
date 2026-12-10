@@ -118,7 +118,27 @@ impl Kind {
         self.page_on(&crate::join::settings().page_base)
     }
 }
-pub(crate) const DEFAULT_HUB: &str = "wss://hub.phantomptr.com/ws";
+
+/// The official PS5Upload hub's names: one hub (one service) that answers on each of them, so a
+/// link or hand-off naming any of them names the same hub. The first is the default.
+pub(crate) const OFFICIAL_HUB_HOSTS: [&str; 2] = ["hub.phantomptr.com", "ps5hub.phantomptr.com"];
+/// The official hub's name the apps use by default (one of [`OFFICIAL_HUB_HOSTS`]): the one place
+/// to change it.
+macro_rules! default_hub_host {
+    () => {
+        "hub.phantomptr.com"
+    };
+}
+pub(crate) const DEFAULT_HUB: &str = concat!("wss://", default_hub_host!(), "/ws");
+
+/// `host` (a host, or `host:443`, any case) is one of the official hub's names. Exact names only:
+/// `hub.phantomptr.com.evil.example` is not one.
+pub(crate) fn is_official_hub_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let h = h.strip_suffix(":443").unwrap_or(&h);
+    OFFICIAL_HUB_HOSTS.contains(&h)
+}
+
 /// Public STUN servers the engine (and the guest page) ask by default. The hub's own STUN at
 /// `hub.phantomptr.com:3478` is used only when the settings name it.
 pub(crate) const DEFAULT_STUN: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:19302"];

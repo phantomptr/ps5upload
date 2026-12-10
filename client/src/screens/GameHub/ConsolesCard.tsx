@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { Download, FolderOpen, Monitor, MonitorPlay, Play, RefreshCw, Search, Square, Upload } from "lucide-react";
+import { Download, FolderOpen, LayoutGrid, Monitor, MonitorPlay, Play, RefreshCw, Search, Square, Upload } from "lucide-react";
 
 import type { CollectionLocation } from "../../api/collection";
+import { openGameHub } from "../../api/consoleFiles";
 import type { ConsoleEntry, GameView } from "../../api/games";
 import { Badge, Button, Card, Spinner } from "../../components";
 import { bestSendable, packageUsable, sendKind } from "../../lib/collectionSend";
@@ -171,6 +172,7 @@ function ConsoleRow({
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [hubBusy, setHubBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
@@ -207,6 +209,39 @@ function ConsoleRow({
       setBusy(false);
     }
   };
+
+  // The game's Game Hub on the PS5's screen (a console link the helper hands to the system UI).
+  const openHub = async () => {
+    setHubBusy(true);
+    try {
+      if (!(await openGameHub(host, titleId))) {
+        pushNotification(
+          "info",
+          tr("game_open_hub_update", undefined, "Update the helper on this PS5 to open the Game Hub from here."),
+        );
+      }
+    } catch (e) {
+      pushNotification("error", tr("game_open_hub_failed", undefined, "Couldn't open the Game Hub"), {
+        body: humanizeCaught(e),
+      });
+    } finally {
+      setHubBusy(false);
+    }
+  };
+  const hubButton = connected && (
+    <Button
+      key="hub"
+      size="sm"
+      variant="ghost"
+      leftIcon={hubBusy ? <Spinner size={13} /> : <LayoutGrid size={13} />}
+      disabled={hubBusy}
+      onClick={() => void openHub()}
+      title={tr("game_open_hub_title", undefined, "Open this game's Game Hub page on the PS5's screen")}
+      data-testid="game-open-hub"
+    >
+      {tr("game_open_hub", undefined, "Game Hub on PS5")}
+    </Button>
+  );
 
   const install = async (kind: "install" | "update" | "dlc", chosen: NonNullable<ConsoleEntry["base"]>[]) => {
     // A saved state can be old: what the console has now decides what goes in. When it cannot
@@ -247,18 +282,21 @@ function ConsoleRow({
       case "play":
         if (running && onStop) {
           return (
-            <Button
-              key="play"
-              size="sm"
-              variant="danger"
-              leftIcon={stopping ? <Spinner size={13} /> : <Square size={13} />}
-              disabled={stopping}
-              onClick={onStop}
-            >
-              {stopping
-                ? tr("installed_stopping", undefined, "Closing…")
-                : tr("installed_stop", undefined, "Close game")}
-            </Button>
+            [
+              <Button
+                key="play"
+                size="sm"
+                variant="danger"
+                leftIcon={stopping ? <Spinner size={13} /> : <Square size={13} />}
+                disabled={stopping}
+                onClick={onStop}
+              >
+                {stopping
+                  ? tr("installed_stopping", undefined, "Closing…")
+                  : tr("installed_stop", undefined, "Close game")}
+              </Button>,
+              hubButton,
+            ]
           );
         }
         // Play (10.0.0): with the console paired, Play starts the game and streams it here, and
@@ -310,6 +348,7 @@ function ConsoleRow({
               {tr("game_play_here_setup", undefined, "Play here")}
             </Button>
           ),
+          hubButton,
         ];
       case "install":
         return (

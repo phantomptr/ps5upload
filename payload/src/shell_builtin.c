@@ -1,3 +1,4 @@
+#include "klog_relay.h"
 #include "indicator.h"
 #include "shell_builtin.h"
 
@@ -1271,23 +1272,29 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
             if (v > 0 && v <= 64 * 1024) n_bytes = (size_t)v;
         }
         int fd = open("/dev/klog", O_RDONLY | O_NONBLOCK);
-        if (fd < 0) {
+        int open_errno = errno;
+        /* Held by a kernel log server: read its copy on 127.0.0.1:3232 (klog_relay.h). */
+        if (fd < 0 && !klog_relay_available()) {
             len = shell_appendf(&out, &cap, len,
-                                 "klog: open /dev/klog: %s\n", strerror(errno));
+                                 "klog: open /dev/klog: %s\n", strerror(open_errno));
             *out_text = out;
             *out_exit = 1;
             return 0;
         }
         char *buf = malloc(n_bytes);
         if (!buf) {
-            close(fd);
+            if (fd >= 0) close(fd);
             *out_text = strdup_safe("klog: oom\n");
             *out_exit = 1;
             return 0;
         }
-        ssize_t r = read(fd, buf, n_bytes);
-        close(fd);
-        if (r < 0) r = 0;
+        ssize_t r = 0;
+        if (fd >= 0) {
+            r = read(fd, buf, n_bytes);
+            close(fd);
+            if (r < 0) r = 0;
+        }
+        r = (ssize_t)klog_read_result(fd < 0, (long)r, buf, n_bytes);
         len = shell_appendf(&out, &cap, len, "%.*s", (int)r, buf);
         if (r > 0 && buf[r - 1] != '\n') {
             len = shell_appendf(&out, &cap, len, "\n");

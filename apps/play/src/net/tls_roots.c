@@ -1,6 +1,6 @@
 /* PS5Upload Play - the TLS trust anchors: the Let's Encrypt (ISRG) roots the helper's tailnet
- * also uses (tailnet/src/isrg_roots.h, made with BearSSL's "brssl ta"). The hub's certificate
- * (hub.phantomptr.com) chains to one of them.
+ * also uses (tailnet/src/isrg_roots.h, made with BearSSL's "brssl ta"). The official hub's
+ * certificates (hub.phantomptr.com and ps5hub.phantomptr.com) chain to one of them.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "isrg_roots.h"
 

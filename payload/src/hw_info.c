@@ -48,6 +48,7 @@
 #include "mp1_clock.h"
 #include "power_phase.h"
 #include "cpu_measure.h"
+#include "cpu_usage.h"
 #include "config.h"
 
 /* ── Fault guard for Sony hardware getters ────────────────────────
@@ -246,6 +247,10 @@ typedef union {
 typedef int     (*sceKernelGetBasicProductShape_fn)(void *out);
 typedef int     (*sceKernelGetCpuUsageAll_fn)(int *per_core_pct, void *count_out);
 typedef int     (*sceKernelGetCurrentFanDuty_fn)(void *out_duty, void *scratch);
+/* Per-thread run times and thread names, for CPU usage from the idle threads (cpu_usage.h). The
+ * array and count are ours (sized with slack); the name buffer is a zeroed CPUU_NAME_BYTES. */
+typedef int     (*sceKernelGetCpuUsage_fn)(cpuu_thread_time_t *out, int *count);
+typedef int     (*sceKernelGetThreadName_fn)(uint32_t tid, char *name);
 
 #define HW_EXT_OUT_BYTES 256
 _Static_assert(sizeof(soc_power_sample_t) <= HW_EXT_OUT_BYTES, "the sample block fits the guarded buffer");
@@ -262,6 +267,8 @@ typedef struct {
     sceKernelGetBasicProductShape_fn     product_shape;
     sceKernelGetCpuUsageAll_fn           cpu_usage;
     sceKernelGetCurrentFanDuty_fn        fan_duty;
+    sceKernelGetCpuUsage_fn              thread_times;
+    sceKernelGetThreadName_fn            thread_name;
 } hw_syms_t;
 
 static hw_syms_t g_hw = {0};
@@ -283,6 +290,8 @@ static void hw_resolve_impl(void) {
     g_hw.product_shape = (sceKernelGetBasicProductShape_fn)  dlsym(RTLD_DEFAULT, "sceKernelGetBasicProductShape");
     g_hw.cpu_usage   = (sceKernelGetCpuUsageAll_fn)          dlsym(RTLD_DEFAULT, "sceKernelGetCpuUsageAll");
     g_hw.fan_duty    = (sceKernelGetCurrentFanDuty_fn)       dlsym(RTLD_DEFAULT, "sceKernelGetCurrentFanDuty");
+    g_hw.thread_times = (sceKernelGetCpuUsage_fn)            dlsym(RTLD_DEFAULT, "sceKernelGetCpuUsage");
+    g_hw.thread_name = (sceKernelGetThreadName_fn)           dlsym(RTLD_DEFAULT, "sceKernelGetThreadName");
     (void)dlerror();
     g_hw.resolved = 1;
 }
@@ -587,6 +596,40 @@ static const cpum_ops_t k_cpum_ops = {
     cpum_real_run, cpum_real_pin, cpum_real_core_now, cpum_real_chain_ns, mp1_real_now_ms, NULL,
 };
 
+/* CPU usage from the idle threads (cpu_usage.c): the real calls, each under the fault guard, on
+ * the request's thread (the Sony getters are only called from there; see the history note above
+ * temps_read_basic). A fault reads as a failure, and cpu_usage.c switches itself off after a
+ * first read that fails. */
+static int cpuu_real_sample(void *ctx, cpuu_thread_time_t *out, int cap, int *count) {
+    (void)ctx;
+    volatile int rc = -1;
+    *count = cap;
+    HW_GUARD("sceKernelGetCpuUsage", rc = g_hw.thread_times(out, count));
+    return rc;
+}
+static int cpuu_real_thread_name(void *ctx, uint32_t tid, char *name) {
+    (void)ctx;
+    volatile int rc = -1;
+    volatile int faulted = 1;
+    /* A fault jumps out before `faulted` is cleared: cpu_usage.c then stops the look-up at once. */
+    HW_GUARD("sceKernelGetThreadName", (rc = g_hw.thread_name(tid, name), faulted = 0));
+    if (faulted) return CPUU_NAME_FAULT;
+    return rc == CPUU_NAME_FAULT ? -1 : rc;
+}
+static int64_t cpuu_real_now_us(void *ctx) {
+    (void)ctx;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+static void cpuu_real_sleep_ms(void *ctx, int ms) {
+    (void)ctx;
+    usleep((useconds_t)ms * 1000u);
+}
+static const cpuu_ops_t k_cpuu_ops = {
+    cpuu_real_sample, cpuu_real_thread_name, cpuu_real_now_us, cpuu_real_sleep_ms, NULL,
+};
+
 /* The clocks, off the request's thread: see hw_bg_read.h. Each has its own thread, so one that does
  * not come back still leaves the other's answer. Idle they take about 90 ms together. */
 #define HW_CLOCKS_WAIT_MS 2000
@@ -849,6 +892,7 @@ int hw_temps_get_text_ex(int flags, char *out, size_t out_cap,
 
     uint32_t power_mw = 0;
     int cpu_usage_pct = -1, fan_duty_pct = -1, product_shape = -1;
+    const char *cpu_usage_src = NULL; /* the cpu_usage_src line: only when usage was asked for */
     /* The GPU (GFX) clock, reported as soc_clock_mhz; 0 = not read / unknown. */
     uint32_t gpu_clock_mhz = 0;
     mp1_clocks_t mp1;
@@ -935,6 +979,36 @@ int hw_temps_get_text_ex(int flags, char *out, size_t out_cap,
                 }
                 if (counted > 0) cpu_usage_pct = (int)(sum / counted);
             }
+            cpu_usage_src = cpu_usage_pct >= 0 ? "all" : "none";
+        }
+
+        /* CPU usage from the idle threads' run times, when the call above gave nothing (it never
+         * has on a console we measured). Two snapshots CPUU_WINDOW_MS apart; switched off for the
+         * session after a first read that fails: see cpu_usage.h. */
+        if ((flags & HW_EXT_IDLE) && cpu_usage_pct < 0) {
+            static _Atomic int said_state = 1; /* the last state logged; 1 = nothing logged yet */
+            cpuu_result_t cu;
+            if (g_hw.thread_times && g_hw.thread_name) {
+                cpu_usage_read(&k_cpuu_ops, &cu);
+            } else {
+                memset(&cu, 0, sizeof cu);
+                cu.state = CPUU_UNSUPPORTED;
+                cu.avg_pct = -1;
+            }
+            if (cu.state == CPUU_OK && cu.avg_pct >= 0 && cu.avg_pct <= 100) {
+                cpu_usage_pct = cu.avg_pct;
+                cpu_usage_src = "idle";
+            } else {
+                cpu_usage_src = cu.state == CPUU_UNSUPPORTED ? "unsupported" : "none";
+            }
+            if (cu.state != CPUU_BUSY && atomic_exchange(&said_state, cu.state) != cu.state) {
+                if (cu.state == CPUU_OK)
+                    fprintf(stderr, "[hw_info] CPU usage from %d idle threads: %d%%\n", cu.cpus, cu.avg_pct);
+                else
+                    fprintf(stderr, "[hw_info] CPU usage from idle threads: %s%s\n",
+                            cu.state == CPUU_UNSUPPORTED ? "off for this session" : "no answer this time",
+                            g_hw.thread_times && g_hw.thread_name ? "" : " (getters not exported)");
+            }
         }
 
         /* Current fan duty as a percentage. The controller reports it as
@@ -1006,10 +1080,12 @@ int hw_temps_get_text_ex(int flags, char *out, size_t out_cap,
         "cpu_temp_rc=%s\n"
         "soc_temp_rc=%s\n"
         "read_ms=%u\n"
-        "stale=%d\n",
+        "stale=%d\n"
+        "%s%s%s",
         temps.cpu_temp, temps.soc_temp, temps.m2_temp, temps.cpu_freq_mhz, (unsigned)gpu_clock_mhz, power_mw,
         cpu_usage_pct, fan_duty_pct, product_shape,
-        temps.cpu_temp_rc, temps.soc_temp_rc, (unsigned)temps.read_ms, temps_from == HW_TEMPS_STALE ? 1 : 0);
+        temps.cpu_temp_rc, temps.soc_temp_rc, (unsigned)temps.read_ms, temps_from == HW_TEMPS_STALE ? 1 : 0,
+        cpu_usage_src ? "cpu_usage_src=" : "", cpu_usage_src ? cpu_usage_src : "", cpu_usage_src ? "\n" : "");
     if (n < 0 || (size_t)n >= out_cap) {
         if (err_reason_out) *err_reason_out = "hw_temps_format_failed";
         return -1;

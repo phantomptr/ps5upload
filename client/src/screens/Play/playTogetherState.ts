@@ -11,6 +11,7 @@ import { readTier, slowEnough, tierOfMs, type Tier } from "../../join/routeTier"
 import { engineBody, readRoom, readRoomAsk, readRoomPlayer, readSavedRoom, roomApi, DEFAULT_ROOM, type RoomAsk, type RoomBody, type RoomInfo, type RoomPlayer, type SavedRoom } from "../../lib/room/room";
 import { readReason, type NetReason } from "../../lib/room/netWhy";
 import { useRoomDraft } from "../../state/roomDraft";
+import { isOfficialHubHost } from "../../lib/officialHub";
 
 export interface JoinGuest {
   id: number;
@@ -985,7 +986,7 @@ export interface NetSettingsBody {
 /** Where the guest pages are by default, and the hub that only takes those pages' origin
  *  (ps5upload-hub config.rs GUEST_PAGE_ORIGIN, beside the app's own). */
 export const DEFAULT_PAGE_BASE = "https://ps5upload.phantomptr.com/";
-export const DEFAULT_HUB_HOST = "hub.phantomptr.com";
+export { DEFAULT_HUB_HOST } from "../../lib/officialHub";
 
 /** A page base the engine takes (join_net::page_base), in its one form, or null: `https://` (or
  *  `http://` to this computer), a host, an optional port and path, no user, query or fragment. */
@@ -1025,7 +1026,7 @@ export function ownPagesNeedOwnHub(pageBase: string, hubUrl: string): boolean {
   const base = pageBaseOf(pageBase);
   if (!base || pageOrigin(base) === pageOrigin(DEFAULT_PAGE_BASE)) return false;
   try {
-    return new URL(hubUrl.trim()).hostname.toLowerCase() === DEFAULT_HUB_HOST;
+    return isOfficialHubHost(new URL(hubUrl.trim()).hostname);
   } catch {
     return false;
   }

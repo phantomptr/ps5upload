@@ -1217,11 +1217,26 @@ void test_hubs()
     CHECK(!l.remove(0) && l.count() == 1);
     CHECK(l.find_host("hub.phantomptr.com") == 0 && l.find_host("HUB.phantomptr.com:443") == 0);
     CHECK(l.find_host("play.example.com") == -1 && l.find_host("") == -1);
+    // The official hub's other name is the official hub: an invite naming it is never "a hub not in
+    // the list". Exact names only.
+    CHECK(l.find_host("ps5hub.phantomptr.com") == 0 && l.find_host("PS5HUB.phantomptr.com:443") == 0);
+    CHECK(l.find_host("ps5hub.phantomptr.com.evil.example") == -1 && l.find_host("hub.phantomptr.com.evil.example") == -1);
+    CHECK(l.find_host("x.ps5hub.phantomptr.com") == -1 && l.find_host("ps5hub.phantomptr.com:8443") == -1);
+    CHECK(l.find_host("phantomptr.com") == -1);
+    CHECK(l.find_url("wss://ps5hub.phantomptr.com/ws") == 0 && l.find_url("https://ps5hub.phantomptr.com") == 0);
+    CHECK(hubs::official_host("hub.phantomptr.com") && hubs::official_host("ps5hub.phantomptr.com"));
+    CHECK(!hubs::official_host("evilps5hub.phantomptr.com") && !hubs::official_host("") && !hubs::official_host(nullptr));
+    CHECK(hubs::official_url("wss://ps5hub.phantomptr.com/ws") && hubs::official_url(hubs::kOfficialUrl));
+    CHECK(!hubs::official_url("wss://ps5hub.phantomptr.com/other") && !hubs::official_url("wss://ps5hub.phantomptr.com:8443/ws"));
+    CHECK(!std::strcmp(hubs::kOfficialHost, hubs::kOfficialHosts[0]));
     // Adding: a name and an https address; the same address twice is one hub.
     int at = -1;
     CHECK(l.add("My hub", "https://play.example.com", &at) == hubs::List::Add::added && at == 1);
     CHECK(l.add("Again", "https://PLAY.example.com/", &at) == hubs::List::Add::exists && at == 1);
     CHECK(l.add("Official", "https://hub.phantomptr.com", &at) == hubs::List::Add::exists && at == 0);
+    CHECK(l.add("Official 2", "https://ps5hub.phantomptr.com", &at) == hubs::List::Add::exists && at == 0);
+    CHECK(l.add("Look-alike", "https://ps5hub.phantomptr.com.evil.example", &at) == hubs::List::Add::added && at == 2 &&
+          l.remove(2));
     CHECK(l.add("x", "http://plain.example") == hubs::List::Add::bad);
     CHECK(l.add("", "https://other.example:8443", &at) == hubs::List::Add::added && at == 2);
     CHECK(!std::strcmp(l.name(2), "other.example:8443")); // no name: its host

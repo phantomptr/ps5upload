@@ -36,6 +36,34 @@ static void clocks(void) {
     check(!pp_clocks_say_frozen(-3600, 5), "a clock set back is not a wake");
 }
 
+/* The decision rules (pp_classify_clocks): clock pairs in, rest / clock change / nothing out. */
+static void classify(void) {
+    check(pp_classify_clocks(5, 5, 0) == PP_CLK_STEADY, "an ordinary poll: steady");
+    check(pp_classify_clocks(14, 5, 1) == PP_CLK_STEADY, "9 s of drift, even while going down: steady");
+    check(pp_classify_clocks(45, 45, 0) == PP_CLK_STEADY, "a throttled thread (both clocks, under a minute): steady");
+
+    /* the monotonic clock is never set: it moving a minute is a freeze, whatever else came first */
+    check(pp_classify_clocks(411, 411, 0) == PP_CLK_REST, "both clocks moved 411 s (measured on the Pro): rest");
+    check(pp_classify_clocks(5, 284, 0) == PP_CLK_REST, "monotonic 284 s, wall reset on wake (measured): rest");
+    check(pp_classify_clocks(-30, 3600, 0) == PP_CLK_REST, "monotonic jumped and the wall clock went back: rest");
+    check(pp_classify_clocks(65, 58, 0) == PP_CLK_REST, "both clocks past a minute together: rest");
+
+    /* wall clock ahead of a stopped monotonic clock: a rest after a sign of one, else unsure */
+    check(pp_classify_clocks(3600, 5, 1) == PP_CLK_REST, "wall ran an hour ahead after a sign of rest: rest");
+    check(pp_classify_clocks(3600, 5, 0) == PP_CLK_REST_UNSURE,
+          "wall ran an hour ahead with no sign of rest: rest or a clock set forward (unsure)");
+    check(pp_classify_clocks(7196, 5, 0) == PP_CLK_REST_UNSURE, "#289's +2 h clock sync step: unsure, never sure");
+    check(pp_clk_is_wake(PP_CLK_REST_UNSURE), "unsure is handled as a wake (missing one is worse)");
+
+    /* a clock set back is never a wake */
+    check(pp_classify_clocks(-3600, 5, 0) == PP_CLK_WALL_SET, "clock set back an hour: a clock change");
+    check(pp_classify_clocks(-3600, 5, 1) == PP_CLK_WALL_SET, "set back while going down: still a clock change");
+    check(pp_classify_clocks(-6, 5, 0) == PP_CLK_WALL_SET, "set back 11 s: a clock change");
+    check(!pp_clk_is_wake(PP_CLK_WALL_SET) && !pp_clk_is_wake(PP_CLK_STEADY), "neither is a wake");
+
+    check(pp_rest_s(3600, 5) == 3600 && pp_rest_s(5, 284) == 284, "rest length: the clock that kept counting");
+}
+
 static void errnos(void) {
     check(pp_errno_means_down(PP_ERRNO_SONY_REST), "errno 163 means the network is going away");
     check(pp_errno_means_down(ENETDOWN) && pp_errno_means_down(ENETUNREACH), "ENETDOWN/ENETUNREACH too");
@@ -202,6 +230,7 @@ int main(void) {
     printf("power_phase_selftest\n");
     fresh();
     clocks();
+    classify();
     errnos();
     standby_cycle();
     outside_standby();

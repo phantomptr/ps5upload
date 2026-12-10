@@ -318,6 +318,11 @@ function hexCode(code: number): string {
   return `0x${(code >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+/** How a finished install through nexHEN's package installer is labelled. */
+function viaNexhenText(): string {
+  return trStatic("pkg.done_via_nexhen", "Installed through nexHEN's package installer.");
+}
+
 /** Not the engine's: what the client calls an install whose job the engine no longer knows. */
 const JOB_LOST = "job_lost";
 
@@ -450,6 +455,7 @@ export function statusToOutcome(st: InstallStatus): PkgInstallOutcome {
     installed,
     mayNotLaunch,
     errMessage,
+    ...(st.via === "nexhen" ? { viaNexhen: true } : {}),
     ...(!installed && st.retry_with_stream ? { retryWithStream: true } : {}),
     ...(!installed && st.reason === "staged_refused" ? { stagedRefused: true } : {}),
     ...(!installed && st.net_diag ? { netDiag: st.net_diag } : {}),
@@ -489,7 +495,14 @@ export function sampleFromStatus(st: InstallStatus): InstallSample {
     // (#942: "installing — 0%" for as long as the PS5 could not reach this computer).
     ...(st.phase === "verify"
       ? { note: trStatic("pkg.verifying", "Verifying the exact installed package on the PS5…") }
-      : waiting
+      : st.via === "nexhen"
+        ? {
+            note: trStatic(
+              "pkg.via_nexhen_running",
+              "PS5Upload's installer couldn't start, so nexHEN's package installer on the PS5 is installing it…",
+            ),
+          }
+        : waiting
         ? { note: waiting }
         : {}),
   };
@@ -1469,6 +1482,8 @@ export interface PkgInstallOutcome {
   unverified?: boolean;
   /** First error seen (empty when installed cleanly). */
   errMessage: string;
+  /** It went through nexHEN's package installer, not ours (ours could not start). */
+  viaNexhen?: boolean;
   /** The package_type the engine actually resolved the install to, from the
    *  staged pkg's own PARAM.SFO when the caller sent none. Authoritative over
    *  the caller's own `packageType` argument, which is frequently null (e.g.
@@ -2563,7 +2578,7 @@ export async function runPkgInstall(
         progress: latestProgress
           ? { ...latestProgress, current: latestProgress.total }
           : undefined,
-        detail: localPs5Path,
+        detail: result.viaNexhen ? `${localPs5Path} · ${viaNexhenText()}` : localPs5Path,
       });
       // Auto-Delete: the engine will NOT delete a `console_path` source — it
       // treats an on-console file as the user's own (see the engine's
@@ -4123,7 +4138,9 @@ const makePkgLibraryStore = () =>
           pushNotification("success", tx("pkg.notify_installed", { label }, "{label} installed"), {
             jobOutcome: true,
             ...(installedId ? { link: gamePath(installedId) } : {}),
-            body: remoteUrl
+            body: outcome.viaNexhen
+              ? viaNexhenText()
+              : remoteUrl
               ? trStatic("pkg.notify_link_body", "Link install complete. Nothing was copied to the PS5 first.")
               : trStatic("pkg.notify_stream_body", "Stream install complete. Nothing was copied to the PS5 first."),
           });

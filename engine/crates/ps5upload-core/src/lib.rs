@@ -42,6 +42,7 @@ pub mod mesh;
 pub mod mgmt;
 pub mod mgmt_proxy;
 pub mod net;
+pub mod nexhen;
 pub mod notif;
 pub mod patch_verify;
 pub mod payload_known;

@@ -205,6 +205,9 @@ fn same_hub(given: &str, url: &str) -> bool {
     let Some(want_host) = super::hub_host(url).map(|h| norm(&h, tls)) else {
         return false;
     };
+    // The official hub answers on more than one name: any of them names it (over TLS only).
+    let official = |h: &str| !h.contains(':') && super::is_official_hub_host(h);
+    let same = |g: &str| g == want_host || (tls && official(g) && official(&want_host));
     let given = given.trim();
     if given.contains("://") {
         let Ok(g) = given.parse::<axum::http::Uri>() else {
@@ -212,9 +215,10 @@ fn same_hub(given: &str, url: &str) -> bool {
         };
         let g_tls = g.scheme_str() == Some("wss");
         return g.scheme_str() == want.scheme_str()
-            && g.authority().map(|a| norm(a.as_str(), g_tls)) == Some(want_host);
+            && g.authority()
+                .is_some_and(|a| same(&norm(a.as_str(), g_tls)));
     }
-    norm(given, tls) == want_host
+    same(&norm(given, tls))
 }
 
 /// The SHA-256 fingerprint an SDP carries (`a=fingerprint:sha-256 <X>`), upper case; None when it
@@ -1513,10 +1517,14 @@ mod tests {
             want
         );
         // The link's hub (its host), the hub's URL, a default port, lower-case hex: all the same.
+        // The official hub's other name is the same hub.
         for hub in [
             "hub.phantomptr.com",
             "HUB.phantomptr.com:443",
             "wss://hub.phantomptr.com/ws",
+            "ps5hub.phantomptr.com",
+            "PS5HUB.phantomptr.com:443",
+            "wss://ps5hub.phantomptr.com/ws",
             "",
         ] {
             let got = ask(serde_json::json!({
@@ -1600,9 +1608,38 @@ mod tests {
             "wss://hub.example.com/ws",
             "ws://hub.phantomptr.com/ws",
             "wss://hub.phantomptr.com.evil.example/ws",
+            "ps5hub.phantomptr.com:8443",
+            "ws://ps5hub.phantomptr.com/ws",
+            "ps5hub.phantomptr.com.evil.example",
+            "wss://ps5hub.phantomptr.com.evil.example/ws",
+            "evilps5hub.phantomptr.com",
+            "x.ps5hub.phantomptr.com",
+            "phantomptr.com",
         ] {
             assert_eq!(with("hub", serde_json::json!(hub)), Err("hub"), "{hub}");
         }
+        // Under settings that name the other official name, the first one is the same hub too.
+        let named = |hub: &str, url: &str| {
+            let msg = serde_json::json!({"bridge": {"v": 1, "room": ROOM, "fp": fp(), "hub": hub}});
+            parse_ask(&msg.to_string(), url).map(|_| ())
+        };
+        assert_eq!(
+            named("hub.phantomptr.com", "wss://ps5hub.phantomptr.com/ws"),
+            Ok(())
+        );
+        assert_eq!(
+            named("hub.example.com", "wss://ps5hub.phantomptr.com/ws"),
+            Err("hub")
+        );
+        // A self-hosted hub stays itself: an official name is not it, nor it an official one.
+        assert_eq!(
+            named("hub.phantomptr.com", "wss://hub.example.com/ws"),
+            Err("hub")
+        );
+        assert_eq!(
+            named("ps5hub.phantomptr.com", "wss://hub.example.com/ws"),
+            Err("hub")
+        );
         assert_eq!(with("hub", serde_json::json!(7)), Err("bad"));
         // Settings with a hub no bridge may use (plain ws:// off this computer).
         let msg = serde_json::json!({ "bridge": ok }).to_string();

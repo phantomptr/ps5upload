@@ -120,6 +120,25 @@ fn missed_news(lost: bool, gap: bool, boot_before: u64, boot_now: u64) -> bool {
     lost || gap || (boot_before != 0 && boot_now != boot_before)
 }
 
+/// The log line for the helper's `power.woke` event (power_phase.h): `None` for any other kind.
+/// `sure: false` means no sign of rest came first, so the console's clock may only have been set
+/// forward.
+fn woke_line(addr: &str, e: &ls::ConsoleEvent) -> Option<String> {
+    if e.kind != "power.woke" {
+        return None;
+    }
+    let rest_s = e.data.get("rest_s").and_then(Value::as_i64).unwrap_or(0);
+    let sure = e.data.get("sure").and_then(Value::as_bool).unwrap_or(true);
+    Some(format!(
+        "PS5 {addr} woke from rest after {rest_s} s{}",
+        if sure {
+            ""
+        } else {
+            " (unsure: no sign of rest first, its clock may have been set forward)"
+        }
+    ))
+}
+
 /// One console's follower: a long-poll of the journal, re-published on the engine's bus.
 fn follow(addr: String) {
     let bus = crate::event_bus::bus();
@@ -127,6 +146,9 @@ fn follow(addr: String) {
     let mut fails = 0u32;
     // A read failed since the last answer: the next answer starts over (since 0).
     let mut lost = false;
+    // Where the journal was before the reads failed: a wake from rest happens while the console
+    // cannot be asked, so its power.woke is fetched from here once the console answers again.
+    let (mut lost_since, mut lost_boot) = (0u64, 0u64);
     if refresh_leases(&addr) == Some(false) {
         stop(&addr);
         return;
@@ -166,9 +188,26 @@ fn follow(addr: String) {
                     // before the loop and this answer has no event after it.
                     let _ = refresh_leases(&addr);
                 }
+                if lost && lost_since != 0 && lost_boot == r.boot {
+                    // Only the power events: everything else is re-read as a snapshot (resync).
+                    if let Ok(Some(p)) =
+                        ls::events_since(&addr, lost_since, lost_boot, 0, &["power."])
+                    {
+                        for e in &p.events {
+                            if let Some(line) = woke_line(&addr, e) {
+                                ps5upload_core::clog!(Info, "power", "{line}");
+                            }
+                            bus.publish_json("console", &json!({"console": addr, "event": e}));
+                        }
+                    }
+                }
                 lost = false;
+                lost_since = 0;
                 let mut leases_moved = false;
                 for e in &r.events {
+                    if let Some(line) = woke_line(&addr, e) {
+                        ps5upload_core::clog!(Info, "power", "{line}");
+                    }
                     leases_moved |= e.kind.starts_with("lease.");
                     if e.kind == "titles.changed" {
                         if let Some(rev) = e.data.get("rev").and_then(Value::as_u64) {
@@ -199,6 +238,9 @@ fn follow(addr: String) {
                 fails += 1;
                 // the console asleep or away: back off, the snapshot keeps its last picture
                 std::thread::sleep(Duration::from_secs(u64::from(fails.min(6)) * 5));
+                if since != 0 {
+                    (lost_since, lost_boot) = (since, boot);
+                }
                 since = 0;
                 lost = true;
             }
@@ -404,6 +446,32 @@ pub(crate) fn install_holder(addr: &str) -> Option<ls::LeaseHit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wake_from_rest_is_one_plain_log_line() {
+        let ev = |kind: &str, data: Value| ls::ConsoleEvent {
+            seq: 1,
+            at: 0,
+            kind: kind.into(),
+            data,
+        };
+        assert_eq!(
+            woke_line(
+                "10.0.0.2",
+                &ev(
+                    "power.woke",
+                    json!({"rest_s": 3600, "sure": true, "wakes": 1})
+                )
+            ),
+            Some("PS5 10.0.0.2 woke from rest after 3600 s".into())
+        );
+        let unsure = woke_line(
+            "10.0.0.2",
+            &ev("power.woke", json!({"rest_s": 7196, "sure": false})),
+        );
+        assert!(unsure.unwrap().contains("clock may have been set forward"));
+        assert_eq!(woke_line("10.0.0.2", &ev("task.ended", json!({}))), None);
+    }
 
     #[test]
     fn a_wanted_console_is_remembered_by_its_lower_case_name() {

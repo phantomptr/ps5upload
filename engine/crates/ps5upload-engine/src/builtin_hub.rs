@@ -714,6 +714,7 @@ mod tests {
         assert_eq!(public_hub, "wss://play.example.test/ws");
         assert_eq!(dial(&public_hub), Some(format!("ws://{addr}/ws")));
         assert_eq!(dial("wss://hub.phantomptr.com/ws"), None, "another hub");
+        assert_eq!(dial("wss://ps5hub.phantomptr.com/ws"), None, "another hub");
         assert_eq!(view()["port"], addr.port());
 
         // The engine hosts a room on the public address: it gets there over loopback, as the

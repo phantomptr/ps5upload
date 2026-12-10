@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rooms_net.hpp"
 
+#include "../core/hubs.hpp"
 #include "../net/net.hpp"
 #include "../core/invite.hpp"
 #include "../net/route_probe.hpp"
@@ -29,7 +30,7 @@ void RoomsNet::init(const char *hub_ws_url) noexcept
 {
     pthread_mutex_lock(&lock_);
     if (!net::http_base_of(hub_ws_url, base_, sizeof base_))
-        std::snprintf(base_, sizeof base_, "%s", "https://hub.phantomptr.com");
+        std::snprintf(base_, sizeof base_, "%s", hubs::kOfficialHttps);
     std::snprintf(shown_base_, sizeof shown_base_, "%s", base_);
     pthread_mutex_unlock(&lock_);
 }

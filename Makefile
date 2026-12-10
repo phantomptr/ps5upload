@@ -1074,6 +1074,13 @@ test-payload: payload
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-copy-check-selftest \
 		$(PAYLOAD_DIR)/tests/copy_check_selftest.c $(PAYLOAD_DIR)/src/copy_check.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-copy-check-selftest
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-klog-relay-selftest \
+		$(PAYLOAD_DIR)/tests/klog_relay_selftest.c $(PAYLOAD_DIR)/src/klog_relay.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-klog-relay-selftest
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-life-port-selftest \
+		$(PAYLOAD_DIR)/tests/life_port_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-life-port-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."
@@ -1195,6 +1202,12 @@ test-payload: payload
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-codec-selftest
 	@echo "✓ Unicode, quoted and very large folders survive the web UI's JSON both ways"
+	@echo "Running console link self-test (host build)..."
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-launch-link-selftest \
+		$(PAYLOAD_DIR)/tests/launch_link_selftest.c $(PAYLOAD_DIR)/src/webui_codec.c \
+		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-launch-link-selftest
 	@echo "Running webui file transfer self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-files-selftest \
@@ -1305,7 +1318,7 @@ test-payload: payload
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-include $(PAYLOAD_DIR)/tests/hostshim/nmount_shim.h \
 		-o $(SELFTEST_DIR)/ps5upload-shell-protected-selftest $(PAYLOAD_DIR)/tests/shell_protected_selftest.c \
-		$(PAYLOAD_DIR)/src/shell_builtin.c $(PAYLOAD_DIR)/src/path_policy.c
+		$(PAYLOAD_DIR)/src/shell_builtin.c $(PAYLOAD_DIR)/src/path_policy.c $(PAYLOAD_DIR)/src/klog_relay.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-shell-protected-selftest
 	@echo "✓ the shell cannot read, delete, move or lock the trust store either"
 	@echo "Running file index name-match self-test (host build)..."
@@ -1536,6 +1549,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/json_escape_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-json-escape-selftest
 	@echo "✓ a quote, a backslash or a control byte in a string cannot break a reply"
+	@echo "Running drive partitions self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-drive-partitions-selftest \
+		$(PAYLOAD_DIR)/tests/drive_partitions_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-drive-partitions-selftest
+	@echo "✓ every partition of a USB drive is listed with its own mount point, format and space"
 	@echo "Running UTF-8 cut self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-utf8-cut-selftest \
@@ -1697,6 +1716,13 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/cpu_measure_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cpu-measure-selftest
 	@echo "✓ each core measured once on a worker thread, best run wins, cached for 2 s, tried again when no CPU takes the pin"
+	@echo "Running CPU usage (idle threads) self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-cpu-usage-selftest \
+		$(PAYLOAD_DIR)/tests/cpu_usage_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cpu-usage-selftest
+	@echo "✓ CPU usage: idle threads found by name once, busy share per CPU, the getter never told more room than it has, off for the session after a first failure"
 	@echo "Running SIGPIPE guard self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-sigpipe-guard-selftest \

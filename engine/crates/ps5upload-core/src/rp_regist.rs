@@ -1087,6 +1087,40 @@ pub struct PairResult {
     pub user_name: String,
 }
 
+/// Pairing stopped before any change because Remote Play is off on the console: the system
+/// switch (`service_off`) or, on FW 10.00 and later, this user's permission (`user_off`). Turning
+/// it on is a setting change, so the app asks the user and pairs again with `turn_on`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemotePlayOff {
+    pub service_off: bool,
+    pub user_off: bool,
+}
+
+impl RemotePlayOff {
+    /// What is off, or None when the console can pair as it is.
+    pub fn of(r: &crate::remoteplay::RemotePlayReadiness) -> Option<Self> {
+        let off = Self {
+            service_off: !r.service_on(),
+            user_off: r.needs_per_user() && !r.user_on(),
+        };
+        (off.service_off || off.user_off).then_some(off)
+    }
+}
+
+impl std::fmt::Display for RemotePlayOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.service_off {
+            f.write_str(
+                "Remote Play is off on the PS5 (Settings › System › Remote Play › Enable Remote Play)",
+            )
+        } else {
+            f.write_str("the PS5 user is not allowed Remote Play (Settings › System › Remote Play)")
+        }
+    }
+}
+
+impl std::error::Error for RemotePlayOff {}
+
 /// The name of the console user `uid`, from the helper's user list. Empty when it can't be read:
 /// a name is only for showing, so its absence never fails a pairing.
 fn user_name_of(mgmt_addr: &str, uid: i64) -> String {
@@ -1115,7 +1149,11 @@ fn user_name_of(mgmt_addr: &str, uid: i64) -> String {
 ///
 /// `mgmt_addr` is the payload's management port; `host` is the console's
 /// address, which the registration and wake traffic use on their own ports.
-pub fn pair_with_console(mgmt_addr: &str, host: &str) -> Result<PairResult> {
+///
+/// `turn_on`: the user agreed to switch Remote Play on. Without it, a console with Remote Play
+/// off (or not allowed for the user) is not changed: the pairing stops with [`RemotePlayOff`],
+/// and the app asks first, then calls again with `turn_on`.
+pub fn pair_with_console(mgmt_addr: &str, host: &str, turn_on: bool) -> Result<PairResult> {
     let mut readiness = crate::remoteplay::remoteplay_readiness(mgmt_addr)
         .context("asking the console whether it can pair")?;
     crate::clog!(
@@ -1149,12 +1187,23 @@ pub fn pair_with_console(mgmt_addr: &str, host: &str) -> Result<PairResult> {
         );
     }
     // Remote Play has to be on before a pairing can happen. We can turn it
-    // on, and someone who started setup has already asked for exactly that,
-    // so do it instead of sending them into the console's menus and making
-    // them come back. Two scopes because FW 10.00 split the system-wide
-    // service from per-user permission; a console can have the service on
-    // while the account in use is not permitted, which pairs fine and then
-    // refuses every session.
+    // on, but it is a setting on the console: only when the user said yes
+    // (the app asks, then calls again with `turn_on`). Two scopes because
+    // FW 10.00 split the system-wide service from per-user permission; a
+    // console can have the service on while the account in use is not
+    // permitted, which pairs fine and then refuses every session.
+    if let Some(off) = RemotePlayOff::of(&readiness) {
+        if !turn_on {
+            crate::clog!(
+                Info,
+                "pairing",
+                "rp_regist: {host}: Remote Play is off (service {}, user {}): asking first",
+                !off.service_off,
+                !off.user_off
+            );
+            return Err(off.into());
+        }
+    }
     if !readiness.service_on() {
         crate::clog!(
             Debug,
@@ -1375,6 +1424,50 @@ pub fn pair_with_pin(host: &str, account_id_b64: &str, pin: &str) -> Result<Pair
         // The caller names the user, when it knows the name.
         user_name: String::new(),
     })
+}
+
+#[cfg(test)]
+mod remote_play_off_tests {
+    use super::RemotePlayOff;
+    use crate::remoteplay::RemotePlayReadiness;
+
+    fn readiness(service: u8, user: u8, per_user: u8) -> RemotePlayReadiness {
+        serde_json::from_value(serde_json::json!({
+            "service_enabled": service,
+            "user_enabled": user,
+            "has_per_user": per_user,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_console_with_remote_play_on_pairs_as_it_is() {
+        assert_eq!(RemotePlayOff::of(&readiness(1, 1, 1)), None);
+        // Before FW 10.00 there is no per-user permission to check.
+        assert_eq!(RemotePlayOff::of(&readiness(1, 0, 0)), None);
+    }
+
+    #[test]
+    fn the_switch_or_the_users_permission_off_is_asked_about_first() {
+        let off = RemotePlayOff::of(&readiness(0, 1, 1)).unwrap();
+        assert!(off.service_off && !off.user_off);
+        assert!(off.to_string().contains("Remote Play is off"));
+        let off = RemotePlayOff::of(&readiness(1, 0, 1)).unwrap();
+        assert!(!off.service_off && off.user_off);
+        assert!(off.to_string().contains("not allowed"));
+        let off = RemotePlayOff::of(&readiness(0, 0, 1)).unwrap();
+        assert!(off.service_off && off.user_off);
+    }
+
+    #[test]
+    fn the_error_can_be_told_apart_after_anyhow() {
+        let e: anyhow::Error = RemotePlayOff {
+            service_off: true,
+            user_off: false,
+        }
+        .into();
+        assert!(e.downcast_ref::<RemotePlayOff>().is_some());
+    }
 }
 
 #[cfg(test)]

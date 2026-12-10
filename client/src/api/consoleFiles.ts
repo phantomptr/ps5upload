@@ -282,3 +282,15 @@ export function consoleFileGetUrl(host: string, path: string): string {
   const q = new URLSearchParams({ addr: consoleAddr(host), path });
   return `${getEngineUrl()}/api/ps5/fs/get?${q}`;
 }
+
+/** Opens a game's Game Hub page on the PS5's screen. False: the helper on that PS5 is too old to
+ *  open console links. Throws with the reason when the PS5 refuses or its firmware cannot. */
+export async function openGameHub(host: string, titleId: string): Promise<boolean> {
+  try {
+    await post("/api/ps5/app/hub", { addr: consoleAddr(host), title_id: titleId });
+    return true;
+  } catch (e) {
+    if (e instanceof Error && e.message === "unsupported") return false;
+    throw e;
+  }
+}

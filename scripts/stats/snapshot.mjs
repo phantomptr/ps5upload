@@ -68,6 +68,7 @@ if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`bad --repo ${repo}`);
 const API = "https://api.github.com";
 const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "";
 const trafficToken = process.env.STATS_TRAFFIC_TOKEN || "";
+// The official hub (also ps5hub.phantomptr.com: the same hub, the same numbers).
 const HUB = process.env.STATS_HUB_URL || "https://hub.phantomptr.com";
 
 async function gh(url, { auth = token, raw = false } = {}) {

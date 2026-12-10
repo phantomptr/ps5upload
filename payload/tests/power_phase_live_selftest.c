@@ -34,6 +34,15 @@ int hw_fan_pinned_threshold(void) { return 0; }
 static int g_usb_paused;
 void usbnet_set_paused(int paused) { g_usb_paused = paused; }
 
+/* The console journal (console_events.h): the last event, for the power.woke checks. */
+static char g_ev_kind[32], g_ev_data[128];
+static int g_ev_count;
+void cev_emit(const char *kind, const char *data) {
+    snprintf(g_ev_kind, sizeof g_ev_kind, "%s", kind);
+    snprintf(g_ev_data, sizeof g_ev_data, "%s", data ? data : "");
+    g_ev_count++;
+}
+
 static int failures;
 static void check(int ok, const char *label) {
     printf("  %s %s\n", ok ? "PASS" : "FAIL", label);
@@ -51,9 +60,14 @@ int main(void) {
     check(g_usb_paused, "standby request: the USB adapter daemon stopped at once");
 
     /* the sony lock held across the standby call shows in the transition line (by eye) */
+    check(power_phase_wakes() == 0 && g_ev_count == 0, "no wake yet, no event");
     pthread_mutex_lock(&sony_api_lock);
     check(power_phase_poll(3600, 5) == PP_WAKING, "an hour of wall clock over 5 s of monotonic: woke");
     pthread_mutex_unlock(&sony_api_lock);
+    check(power_phase_wakes() == 1, "the wake count moved (listeners rebind on it)");
+    check(g_ev_count == 1 && strcmp(g_ev_kind, "power.woke") == 0 &&
+              strcmp(g_ev_data, "\"rest_s\":3600,\"sure\":true,\"wakes\":1") == 0,
+          "power.woke for the engine: rest 3600 s, sure (our standby request came first)");
     check(g_paused, "one healthy probe after the wake: tailnet still paused");
     power_phase_poll(5, 5);
     check(!g_paused && power_phase_quiet(), "two healthy probes: tailnet back, fan/kernel work still held");
@@ -77,6 +91,15 @@ int main(void) {
     check(power_phase_poll(5, 5) == PP_GOING_DOWN && g_paused, "healthy probes inside the hold: still paused");
     g_down_pending = 1;
     check(power_phase_poll(1800, 5) == PP_WAKING && g_paused, "closed, then frozen: woke, paused until the network is back");
+
+    check(power_phase_wakes() == 2 && strstr(g_ev_data, "\"rest_s\":1800,\"sure\":true") != NULL,
+          "the core closing itself on the same poll is the sign of rest: sure");
+
+    /* a clock set back while the helper runs: logged, never a wake, no event */
+    int evs = g_ev_count;
+    unsigned wakes = power_phase_wakes();
+    power_phase_poll(-3600, 5);
+    check(power_phase_wakes() == wakes && g_ev_count == evs, "a clock set back: no wake, no event");
 
     printf("power_phase_live_selftest: %s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;

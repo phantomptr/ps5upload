@@ -8,7 +8,8 @@ import { Button, Callout, PageHeader, Toggle } from "../../../components";
 import { mgmtAddr, transferAddr } from "../../../lib/addr";
 import { openExternalUrl } from "../../../lib/openExternalUrl";
 import { humanizePs5Error, isPairPending } from "../../../lib/humanizeError";
-import { pairConsole } from "../../../lib/pairConsole";
+import { PairingDeclinedError, pairConsole } from "../../../lib/pairConsole";
+import { useAskTurnOnRemotePlay } from "../../../lib/useAskTurnOnRemotePlay";
 import { rpUsersOf } from "../../../lib/rpUsers";
 import { useConnectionStore } from "../../../state/connection";
 import { useTr } from "../../../state/lang";
@@ -84,6 +85,9 @@ export default function PlaySetupScreen() {
   const open = opened === null ? s.next : opened === "none" ? null : opened;
   const addr = s.host ? mgmtAddr(s.host) : "";
 
+  // Pairing with Remote Play off asks before the PS5's setting is changed.
+  const { ask: askTurnOn, dialog: turnOnDialog } = useAskTurnOnRemotePlay();
+  const pairNow = () => pairConsole(s.host, s.profileId!, undefined, undefined, askTurnOn);
   const run = async (step: SetupKey, what: string, fn: () => Promise<unknown>) => {
     setBusy(what);
     setError(null);
@@ -92,6 +96,8 @@ export default function PlaySetupScreen() {
       if (step === "pair") setPinPair(false);
       await s.refresh();
     } catch (e) {
+      // "No" to turning Remote Play on: nothing changed, nothing failed.
+      if (e instanceof PairingDeclinedError) return;
       // The app's own words go as they are; a console's error is put in words.
       const raw = e instanceof Error ? e.message : String(e);
       const text = e instanceof SetupStepError ? e.message : humanizePs5Error(raw);
@@ -348,7 +354,7 @@ export default function PlaySetupScreen() {
           variant="primary"
           loading={busy === "pair"}
           disabled={busy !== null || !s.connected}
-          onClick={() => void run("pair", "pair", () => pairConsole(s.host, s.profileId!))}
+          onClick={() => void run("pair", "pair", pairNow)}
           data-testid="play-setup-pair"
         >
           {tr("play_setup_pair", undefined, "Pair")}
@@ -449,6 +455,7 @@ export default function PlaySetupScreen() {
   const { done, total } = s.progress;
   return (
     <div className="app-page space-y-4">
+      {turnOnDialog}
       <PageHeader
         icon={MonitorPlay}
         title={tr("play_setup_title", undefined, "Set up Play")}
@@ -594,7 +601,7 @@ export default function PlaySetupScreen() {
             userReady={(["user", "account", "signin", "service"] as const).every((k) => s.states[k] === "ok")}
             pairing={busy === "pair"}
             pairError={error?.step === "pair" ? error.text : null}
-            onPair={() => void run("pair", "pair", () => pairConsole(s.host, s.profileId!))}
+            onPair={() => void run("pair", "pair", pairNow)}
             onPin={() => {
               setOpened("pair");
               setPinPair(true);

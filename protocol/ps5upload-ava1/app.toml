@@ -663,6 +663,11 @@ value = 214
 name = "METHOD_FOLDER_REBIND"
 ty = "u16"
 value = 215
+# Console links: open a game's Game Hub, a notice with an Open button (payload/src/launch_link.c)
+[[const]]
+name = "METHOD_APP_LINK"
+ty = "u16"
+value = 216
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"

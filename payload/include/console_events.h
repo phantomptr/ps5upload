@@ -37,6 +37,9 @@
  *   install.started {"title_id","name","surface","device"}
  *   install.ended   {"title_id","ok"}
  *   helper.stopping {}
+ *   power.woke      {"rest_s","sure","wakes"}    the console woke from rest (power_phase.h); sure:
+ *                                                false when no sign of rest came first (the clock
+ *                                                may only have been set forward)
  *
  * Progress events are coalesced: a task's newest progress replaces its older one still in the
  * ring, so a busy upload cannot push the other events out.

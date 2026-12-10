@@ -15,6 +15,7 @@
 // bridge, this home's PS5Upload talks to the hub (docs/ROUTES.md §6).
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "../core/hubs.hpp"
 #include "../core/invite.hpp"
 #include "../core/quiet.hpp"
 #include "../net/hub.hpp"
@@ -30,7 +31,7 @@ class WaitingRoom
 {
   public:
     static constexpr std::uint64_t kOpenForUs = 30ull * 60 * 1000000; // per stretch (renewed while shown)
-    static constexpr const char *kHubUrl = "wss://hub.phantomptr.com/ws";
+    static constexpr const char *kHubUrl = hubs::kOfficialUrl;
     // The hub it uses (the app's own internet way signals through the same one).
     const char *url() const noexcept
     {

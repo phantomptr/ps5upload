@@ -17,6 +17,8 @@ pub mod relay;
 
 pub mod serve_log;
 
+pub(crate) mod open_notice;
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -113,6 +115,7 @@ impl JobStore {
                 active.remove(&cid);
                 // Once per job: a second finish finds the slot already released.
                 crate::activity::install_ended(&st);
+                open_notice::install_ended(&st);
             }
         }
     }
@@ -1774,6 +1777,161 @@ async fn ended_by_stop(
     true
 }
 
+/// What nexHEN's installer is handed for `source`: a package already on the console or a link.
+/// Nothing that would have to be uploaded through it.
+fn nexhen_target(source: &Source) -> Option<String> {
+    let t = match source {
+        Source::ConsolePath(p) => p.clone(),
+        Source::Url(u) => u.clone(),
+        Source::HostFile(_) | Source::Remote { .. } => return None,
+    };
+    ps5upload_core::nexhen::install_target_ok(&t).then_some(t)
+}
+
+/// How often nexHEN's queue is read while it installs.
+const NEXHEN_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Install `req` through nexHEN's package installer on `ip` when it answers there; false (and
+/// nothing done) when it does not, so the caller goes on with its own failure. `why` says why our
+/// own path could not be used, for the log. Ends the job (finalized) when it returns true.
+async fn install_through_nexhen(
+    state: &PkgInstallStateHandle,
+    job: &str,
+    req: &InstallRequest,
+    started: std::time::Instant,
+    ip: &str,
+    why: &str,
+) -> bool {
+    use ps5upload_core::nexhen::{self, FollowStep};
+    let Some(target) = nexhen_target(&req.source) else {
+        return false;
+    };
+    // Its queue before the hand-over: an entry already there for the same package (an earlier
+    // install) says nothing about this one.
+    let host = ip.to_string();
+    let before = tokio::task::spawn_blocking(move || nexhen::installer_state(&host))
+        .await
+        .ok()
+        .flatten();
+    let Some(before) = before.map(|b| nexhen::parse_queue(&b)) else {
+        return false;
+    };
+    let tag = correlation_tag(job);
+    crate::log_at!(
+        Info,
+        "install",
+        "{tag}: {why}; installing {target} through nexHEN's package installer on {ip}"
+    );
+    state.jobs.update(job, |s| {
+        s.via = Some("nexhen".into());
+        s.phase = Phase::Install;
+        s.hint = Some("Installing through nexHEN's package installer".into());
+        s.metrics.total_bytes = 100;
+        s.metrics.served_bytes = 0;
+    });
+    let (host, t) = (ip.to_string(), target.clone());
+    let queued = tokio::task::spawn_blocking(move || nexhen::submit_install(&host, &t))
+        .await
+        .unwrap_or_else(|e| Err(format!("install task failed: {e}")));
+    let fail = |hint: String| {
+        move |s: &mut InstallStatus| {
+            s.phase = Phase::Failed;
+            s.verdict = Some(Verdict::Failed);
+            s.hint = Some(hint);
+        }
+    };
+    let already_queued = match queued {
+        Ok(sub) => {
+            crate::log_at!(Info, "install", "{tag}: nexHEN: {}", sub.message);
+            sub.already_queued
+        }
+        Err(e) => {
+            crate::log_at!(Warn, "install", "{tag}: nexHEN refused the install: {e}");
+            state.jobs.update(job, fail(format!("Through nexHEN: {e}")));
+            finalize(state, job, req, started).await;
+            return true;
+        }
+    };
+    let mut follow =
+        nexhen::Follower::new(&target, before, already_queued, std::time::Instant::now());
+    let mut last_id = None;
+    loop {
+        if state.jobs.is_cancelled(job) {
+            // Stopped here: stop it there too. A stop that came before its entry was read (the
+            // hand-over can take seconds) looks the entry up once.
+            let (host, f) = (ip.to_string(), follow.clone());
+            let cancelled = tokio::task::spawn_blocking(move || {
+                nexhen::cancel_ours_on(&host, nexhen::INSTALLER_PORT, &f, last_id)
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("cancel task failed: {e}")));
+            match cancelled {
+                Ok(id) => crate::log_at!(
+                    Info,
+                    "install",
+                    "{tag}: stopped here; nexHEN's installer cancelled entry {id}"
+                ),
+                Err(e) => crate::log_at!(
+                    Warn,
+                    "install",
+                    "{tag}: stopped here, but nexHEN's installer was not told to cancel: {e}"
+                ),
+            }
+            ended_by_stop(state, job, req, started, None).await;
+            return true;
+        }
+        let host = ip.to_string();
+        let queue =
+            tokio::task::spawn_blocking(move || nexhen::queue_on(&host, nexhen::INSTALLER_PORT))
+                .await
+                .ok()
+                .flatten();
+        if let Some(id) = queue.as_deref().and_then(|q| follow.ours(q)).map(|i| i.id) {
+            last_id = Some(id);
+        }
+        match follow.observe(queue.as_deref(), std::time::Instant::now()) {
+            FollowStep::Pending => {}
+            FollowStep::Running(pct) => {
+                state.jobs.update(job, |s| {
+                    s.metrics.served_bytes = pct.round() as u64;
+                });
+            }
+            FollowStep::Done => {
+                state.jobs.update(job, |s| {
+                    s.phase = Phase::Done;
+                    s.verdict = Some(Verdict::Installed);
+                    s.metrics.served_bytes = s.metrics.total_bytes;
+                    s.hint = Some("Installed through nexHEN".into());
+                });
+                break;
+            }
+            FollowStep::Failed(msg) => {
+                state
+                    .jobs
+                    .update(job, fail(format!("Through nexHEN: {msg}")));
+                break;
+            }
+            FollowStep::LeftToIt(why) => {
+                state.jobs.update(job, |s| {
+                    s.phase = Phase::Done;
+                    s.verdict = Some(Verdict::Unverified);
+                    s.hint = Some(why);
+                });
+                break;
+            }
+        }
+        let _ = unless_stopped(state, job, tokio::time::sleep(NEXHEN_POLL)).await;
+    }
+    crate::log_at!(
+        Info,
+        "install",
+        "{tag}: through nexHEN: {:?}",
+        state.jobs.get(job).and_then(|s| s.verdict)
+    );
+    finalize(state, job, req, started).await;
+    true
+}
+
 /// The async state machine: resolve → deliver → install → verify → done/failed.
 /// Always clears the active-job guard and records history at the end. A stop ends it wherever it
 /// is: every wait goes through `unless_stopped` or checks the flag, and `ended_by_stop` follows.
@@ -2151,6 +2309,21 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         error: Some("ensure task failed".into()),
     });
     if !ens.listening {
+        // Our installer could not start: nexHEN's, when it runs, for a package on the console or
+        // a link. This is the only way an install goes through nexHEN (a fallback, never first).
+        if nexhen_target(&req.source).is_some()
+            && install_through_nexhen(
+                &state,
+                &job,
+                &req,
+                started,
+                &ip,
+                "our installer did not start",
+            )
+            .await
+        {
+            return;
+        }
         let mapped = status_from_ensure(&ens);
         state.jobs.update(&job, |s| {
             s.phase = Phase::Failed;
@@ -4666,6 +4839,26 @@ mod tests {
         assert_eq!(jobs.begin("ps5.LOCAL"), Err(first.clone()));
         jobs.finish(&first);
         assert!(!jobs.any_active());
+    }
+
+    #[test]
+    fn only_console_packages_and_links_go_through_nexhen() {
+        assert_eq!(
+            nexhen_target(&Source::ConsolePath("/data/pkg/a.pkg".into())).as_deref(),
+            Some("/data/pkg/a.pkg")
+        );
+        assert_eq!(
+            nexhen_target(&Source::Url("https://example.com/a.pkg".into())).as_deref(),
+            Some("https://example.com/a.pkg")
+        );
+        // Bytes that would have to be uploaded through it: never.
+        assert!(nexhen_target(&Source::HostFile("/home/u/a.pkg".into())).is_none());
+        assert!(nexhen_target(&Source::Remote {
+            connection: "nas".into(),
+            path: "/a.pkg".into()
+        })
+        .is_none());
+        assert!(nexhen_target(&Source::ConsolePath("/data/a.exfat".into())).is_none());
     }
 
     #[test]

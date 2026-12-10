@@ -590,6 +590,23 @@ pub fn http_request(
     exchange(addr, &head, &[], connect, io)
 }
 
+/// [`http_request`] with a body of `content_type` (no `Origin` header, like every request here).
+pub fn http_request_body(
+    addr: &str,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: &[u8],
+    connect: Duration,
+    io: Duration,
+) -> Result<(u16, Vec<u8>), String> {
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    exchange(addr, &head, body, connect, io)
+}
+
 /// The most of a Payload Manager reply that is read.
 const REPLY_MAX: u64 = 8 * 1024 * 1024;
 

@@ -2206,6 +2206,11 @@ export interface HwTemps {
    *  read, or the API isn't exported on this firmware). Populated only by
    *  an extended ("Read sensors") read. */
   cpu_usage_pct: number;
+  /** Where `cpu_usage_pct` came from: "all" (the system's usage call), "idle"
+   *  (the idle threads' run times over a short window), "none" (nothing this
+   *  time), "unsupported" (the helper stopped trying until it restarts). Absent
+   *  on a basic read or from an older engine/helper. */
+  cpu_usage_src?: "all" | "idle" | "none" | "unsupported" | "";
   /** Current fan duty, 0–100 (approximate). `-1` = unavailable. Extended
    *  read only. */
   fan_duty_pct: number;
@@ -2354,6 +2359,23 @@ export interface DriveSensor {
   fs_free_bytes?: number;
   mount_point?: string;
   access_denied?: boolean;
+  /** Every mounted partition of the disk. The `fs_*` and `mount_point` fields above are the first
+   *  of them only. Absent from a helper before this list, and for a drive with nothing mounted. */
+  partitions?: DrivePartition[];
+}
+
+/** One mounted partition of a `DriveSensor`, as the console's mount table has it. */
+export interface DrivePartition {
+  /** `/mnt/usb1` */
+  mount_point: string;
+  /** The partition's device: `/dev/da1p2`. */
+  mount_from: string;
+  /** The filesystem as the console names it: `exfatfs`. */
+  fs_type: string;
+  fs_total_bytes: number;
+  fs_used_bytes: number;
+  /** What a writer can take. */
+  fs_free_bytes: number;
 }
 
 /** A fixed-storage partition (internal SSD, M.2 expansion). */
@@ -2985,13 +3007,28 @@ export interface PairForWakeResult {
 
 /** Pair with a console so it can be woken later.
  *
- *  Nothing is asked of the user: the payload reads the PSN account id off the
- *  console and has Sony's own API mint the pairing PIN, and the engine runs
- *  the Remote Play registration handshake with them.
+ *  No PIN to type: the payload reads the PSN account id off the console and has
+ *  Sony's own API mint the pairing PIN, and the engine runs the Remote Play
+ *  registration handshake with them (the PIN never comes back here). Only when
+ *  Remote Play is off on the PS5 is the user asked (RemotePlayOffError).
  *
  *  The console must be AWAKE with the payload running — which is the opposite
  *  of when waking is useful, so this is a one-time setup step to be offered
  *  while the console is on. */
+/** The helper's pairing stopped before changing anything: Remote Play is off on the PS5
+ *  (`serviceOff`), or not allowed for the user (`userOff`, FW 10.00 and later). Switching it on is
+ *  a setting change, so the app asks first and pairs again with `turnOnRemotePlay`. */
+export class RemotePlayOffError extends Error {
+  serviceOff: boolean;
+  userOff: boolean;
+  constructor(message: string, serviceOff: boolean, userOff: boolean) {
+    super(message);
+    this.name = "RemotePlayOffError";
+    this.serviceOff = serviceOff;
+    this.userOff = userOff;
+  }
+}
+
 export async function pairForWake(
   host: string,
   addr?: string,
@@ -2999,6 +3036,9 @@ export async function pairForWake(
    *  the engine registers on its own, no helper needed. `accountIdB64`: the user's PSN account
    *  id, base64 of its 8 bytes. */
   manual?: { pin: string; accountIdB64: string; userName?: string },
+  /** The user agreed to switch Remote Play on (helper pairing only). Without it, a PS5 with
+   *  Remote Play off is not changed and this throws `RemotePlayOffError`. */
+  turnOnRemotePlay = false,
 ): Promise<PairForWakeResult> {
   const res = await engineFetch(`${getEngineUrl()}/api/ps5/power/pair`, {
     // Asks the helper, then registers with the console: it may take a while.
@@ -3008,12 +3048,18 @@ export async function pairForWake(
     body: JSON.stringify(
       manual
         ? { host, addr, pin: manual.pin, account_id: manual.accountIdB64, user_name: manual.userName || undefined }
-        : { host, addr },
+        : { host, addr, turn_on_remote_play: turnOnRemotePlay || undefined },
     ),
   });
   const body = (await res.json().catch(() => ({}))) as PairForWakeResult & {
     error?: string;
+    code?: string;
+    service_off?: boolean;
+    user_off?: boolean;
   };
+  if (res.status === 409 && body.code === "remote_play_off") {
+    throw new RemotePlayOffError(body.error || "Remote Play is off on the PS5", !!body.service_off, !!body.user_off);
+  }
   if (!res.ok) throw new Error(body.error || `pairing failed (${res.status})`);
   return body;
 }
@@ -6960,6 +7006,9 @@ export interface InstallStatus {
    *  whether it went on asking only for parts it already had, and whether an earlier try of the
    *  same package stopped at the same place. Absent from an older engine. */
   stopped?: InstallStopped | null;
+  /** `"nexhen"`: our installer did not start, and the package, already on the PS5 or a link,
+   *  went through nexHEN's package installer. Absent otherwise. */
+  via?: "nexhen" | null;
   started_at: number;
   updated_at: number;
 }

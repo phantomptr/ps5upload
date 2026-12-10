@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "power_phase.h"
+
 /*
  * Rest-mode wake watchdog.
  *
@@ -87,10 +89,13 @@ enum {
 };
 
 /* A jump worth a look at the ucred: either clock moved at least the threshold
- * across one poll (see WHICH CLOCK above). */
+ * across one poll (see WHICH CLOCK above), and the power phase's rules call it a
+ * wake (pp_classify_clocks, power_phase.h): a clock set back is a clock change and
+ * never earns a look, at any size. */
 #define WAKE_JUMP_THRESH_S 60
 static inline int wake_watchdog_should_look(int64_t realtime_elapsed, int64_t monotonic_elapsed) {
-    return realtime_elapsed >= WAKE_JUMP_THRESH_S || monotonic_elapsed >= WAKE_JUMP_THRESH_S;
+    return (realtime_elapsed >= WAKE_JUMP_THRESH_S || monotonic_elapsed >= WAKE_JUMP_THRESH_S) &&
+           pp_clocks_say_frozen(realtime_elapsed, monotonic_elapsed);
 }
 
 /* WAKE_UCRED_SAME / _CHANGED; _UNKNOWN when either side is missing. */

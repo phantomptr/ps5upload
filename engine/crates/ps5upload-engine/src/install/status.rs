@@ -184,6 +184,10 @@ pub struct InstallStatus {
     /// device, surface and what they do), so the app can name them in the user's language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_by: Option<ps5upload_core::leases::LeaseHit>,
+    /// `"nexhen"`: our own installer did not start, so the install went through nexHEN's package
+    /// installer on the console. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
     /// Epoch seconds (the engine has no date crate and stamps time this way
     /// everywhere, e.g. session `created_at_unix`); the client formats it.
     pub started_at: u64,
@@ -219,6 +223,7 @@ impl InstallStatus {
             waiting: None,
             stopped: None,
             held_by: None,
+            via: None,
             started_at: now,
             updated_at: now,
         }
@@ -282,6 +287,7 @@ mod tests {
             waiting: None,
             stopped: None,
             held_by: None,
+            via: None,
             started_at: 1_790_000_000,
             updated_at: 1_790_000_001,
         };

@@ -2,7 +2,8 @@
 
 What you get: one small machine (`shared-cpu-1x`, 256 MB) running the hub's container, stopped
 by Fly while nobody is connected and started again (about a second) by the next connection,
-HTTPS on `hub.phantomptr.com` with a certificate Fly renews, and nothing else. STUN is off
+HTTPS on `hub.phantomptr.com` and `ps5hub.phantomptr.com` (two names for the same hub, each with
+a certificate Fly renews), and nothing else. STUN is off
 (clients use stun.cloudflare.com and stun.l.google.com), so no UDP service and no dedicated IPv4
 are needed. Everything below runs on your computer.
 
@@ -70,6 +71,23 @@ Then check until the certificate is issued (a few minutes after DNS is in place)
 fly certs show hub.phantomptr.com
 curl https://hub.phantomptr.com/health          # prints ok
 ```
+
+### The second name, ps5hub.phantomptr.com
+
+The same app also answers as `ps5hub.phantomptr.com`: one hub, one machine, the same rooms under
+either name. The apps treat both names as the official hub (an invite or hand-off naming either
+works everywhere); they still use `hub.phantomptr.com` by default, and a later release switches
+that default to `ps5hub.phantomptr.com` before `hub` is retired. Its certificate is on the same
+Fly app:
+
+```sh
+fly certs add ps5hub.phantomptr.com    # then the DNS records it asks for, name ps5hub
+fly certs show ps5hub.phantomptr.com
+curl https://ps5hub.phantomptr.com/health       # prints ok
+```
+
+Add both an `A` and an `AAAA` record for `ps5hub` (the same addresses as `hub`, from
+`fly ips list`): a network with no IPv6 reaches the hub only through the `A` record.
 
 ## Logs
 

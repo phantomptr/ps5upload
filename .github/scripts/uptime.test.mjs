@@ -36,7 +36,7 @@ test("back up: comment and close the open issue, once", () => {
 
 test("each target on its own; a target not checked keeps its count", () => {
   const s = decide({ hub: 1, site: 1 }, { hub: down, "latest-json": up }, {});
-  assert.deepEqual(s.fails, { hub: 2, site: 1, "latest-json": 0 });
+  assert.deepEqual(s.fails, { hub: 2, site: 1, "latest-json": 0, ps5hub: 0 });
   assert.deepEqual(s.actions.map((a) => a.target.id), ["hub"]);
 });
 
