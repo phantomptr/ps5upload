@@ -137,6 +137,12 @@ describe("which hub a QR code may name", () => {
     expect(hubAllowed({ ...TARGET, hub: "hub.example.net" }, ROOM_LINK)).toBe(true);
     expect(hubAllowed({ ...TARGET, hub: "evil.example" }, ROOM_LINK)).toBe(false);
     expect(hubAllowed({ ...TARGET, hub: "hub.phantomptr.com:8443" }, LAN_LINK)).toBe(false);
+    // The official hub's other name is the official hub; look-alikes are not.
+    expect(hubAllowed({ ...TARGET, hub: "ps5hub.phantomptr.com" }, LAN_LINK)).toBe(true);
+    expect(hubAllowed({ ...TARGET, hub: "PS5HUB.phantomptr.com" }, NET_LINK)).toBe(true);
+    expect(hubAllowed({ ...TARGET, hub: "ps5hub.phantomptr.com.evil.example" }, LAN_LINK)).toBe(false);
+    expect(hubAllowed({ ...TARGET, hub: "hub.phantomptr.com.evil.example" }, LAN_LINK)).toBe(false);
+    expect(hubAllowed({ ...TARGET, hub: "x.ps5hub.phantomptr.com" }, LAN_LINK)).toBe(false);
   });
 });
 
@@ -314,6 +320,7 @@ describe("sending a room code to the PS5", () => {
     await expect(sendCodeToPs5({ ...TARGET, hub: "hub.example.net" }, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
     // A hub the page trusts by itself (#1166) is not one a QR code names for it.
     await expect(sendCodeToPs5({ ...TARGET, hub: "evil.example" }, "K7M2QX", "", { WebSocketImpl: WS, trusted: "hub.example.net" })).resolves.toBe("hint");
+    await expect(sendCodeToPs5({ ...TARGET, hub: "ps5hub.phantomptr.com.evil.example" }, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
     await expect(sendCodeToPs5(TARGET, "K7M2Q", "", { WebSocketImpl: WS })).resolves.toBe("hint");
     await expect(sendCodeToPs5(null, "K7M2QX", "", { WebSocketImpl: WS })).resolves.toBe("hint");
     expect(FakeWs.made).toEqual([]);

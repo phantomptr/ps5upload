@@ -22,6 +22,7 @@ import { deviceName, meshFor, nearbyJoins, useMeshStore } from "../../../state/m
 import { useTr } from "../../../state/lang";
 import { okToJoin } from "../JoinAFriend";
 import { DEFAULT_HUB_HOST, ownJoinWs } from "../playTogetherState";
+import { isOfficialHubHost } from "../../../lib/officialHub";
 import { useRoomNotice } from "./RoomNotice";
 
 /** Where the Rooms list comes from in the apps: the engine's proxy (GET /api/join/rooms, one
@@ -50,7 +51,7 @@ export function useRoomsSource(): { source: RoomsSource | null; hub: string } {
       const hub = typeof named === "string" && named ? named : DEFAULT_HUB_HOST;
       const old = !!r && (r.status === 404 || r.status === 405);
       // The hub itself only stands in for the default hub: a custom hub stays the engine's call.
-      const fallback = hub === DEFAULT_HUB_HOST ? direct : undefined;
+      const fallback = isOfficialHubHost(hub) ? direct : undefined;
       setSrc({ source: old ? direct : { base: engine, viaEngine: true, fallback }, hub });
     };
     void probe(3);

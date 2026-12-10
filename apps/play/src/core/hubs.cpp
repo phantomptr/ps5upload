@@ -210,6 +210,25 @@ void shown_address(const char *url, char *out, std::size_t cap) noexcept
     std::snprintf(out, cap, "%s://%s", !std::strncmp(url, "wss://", 6) ? "https" : "http", host);
 }
 
+bool official_host(const char *host) noexcept
+{
+    if (!host)
+        return false;
+    for (const char *o : kOfficialHosts)
+        if (same_host(host, o))
+            return true;
+    return false;
+}
+
+bool official_url(const char *url) noexcept
+{
+    char u[128], h[72];
+    if (!url || !normalize(url, u, sizeof u) || !host_of(u, h, sizeof h) || !official_host(h))
+        return false;
+    const char *path = std::strchr(u + 6, '/');
+    return path && !std::strcmp(path, "/ws");
+}
+
 List::List() noexcept
 {
     std::snprintf(hubs_[0].url, sizeof hubs_[0].url, "%s", kOfficialUrl);
@@ -234,6 +253,8 @@ int List::find_host(const char *host) const noexcept
 {
     if (!host || !*host)
         return -1;
+    if (official_host(host))
+        return 0;
     char h[72];
     for (int i = 0; i < n_; ++i)
     {
@@ -250,6 +271,8 @@ int List::find_url(const char *url) const noexcept
     char u[128];
     if (!normalize(url, u, sizeof u, true))
         return -1;
+    if (official_url(u))
+        return 0;
     for (int i = 0; i < n_; ++i)
         if (!std::strcmp(hubs_[i].url, u))
             return i;
@@ -261,6 +284,13 @@ List::Add List::add(const char *name, const char *address, int *index, bool plai
     char u[128];
     if (!normalize(address, u, sizeof u, plain))
         return Add::bad;
+    if (official_url(u))
+    {
+        // the official hub under another of its names: it is first already
+        if (index)
+            *index = 0;
+        return Add::exists;
+    }
     for (int i = 0; i < n_; ++i)
         if (!std::strcmp(hubs_[i].url, u))
         {

@@ -13,7 +13,8 @@
       ref = document.referrer ? new URL(document.referrer).hostname : "";
     } catch (e) {}
     var body = JSON.stringify({ p: location.pathname, r: ref });
-    // text/plain is a simple request: no preflight, and the hub answers 204.
+    // text/plain is a simple request: no preflight, and the hub answers 204. (The same hub also
+    // answers as ps5hub.phantomptr.com.)
     n.sendBeacon("https://hub.phantomptr.com/v", new Blob([body], { type: "text/plain" }));
   } catch (e) {}
 })();

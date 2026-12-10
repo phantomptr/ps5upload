@@ -2,7 +2,10 @@
 
 The hub only introduces a host's engine to a guest's browser (WebRTC signalling). Media goes
 peer to peer and never through it, and it keeps nothing on disk, so it needs very little: one
-small machine, one name (`hub.phantomptr.com`), HTTPS.
+small machine, HTTPS, and its name: `hub.phantomptr.com`, and the same hub also as
+`ps5hub.phantomptr.com` (the apps treat both as the official hub; on Fly each name has its own
+certificate on the one app, [FLY.md](FLY.md)). On a VPS, list both names in the Caddyfile's site
+line (`hub.phantomptr.com, ps5hub.phantomptr.com {`) and point both at the server.
 
 **Recommended: Fly.io.** See [FLY.md](FLY.md). No server to look after, HTTPS and the
 certificate are handled for you, and the hub needs no UDP or dedicated IPv4 there because STUN is

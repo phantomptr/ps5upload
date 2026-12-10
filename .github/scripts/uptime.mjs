@@ -1,5 +1,5 @@
-// Uptime checks for .github/workflows/uptime.yml: the Play Rooms hub, the website, and the
-// updater manifest (latest.json) on the latest release.
+// Uptime checks for .github/workflows/uptime.yml: the Play Rooms hub (under both its names), the
+// website, and the updater manifest (latest.json) on the latest release.
 //
 // A target is "down" after FAIL_THRESHOLD failed checks in a row (one every 30 minutes), so a
 // single blip never opens an issue. Down: one open issue titled "Down: <target>" with the
@@ -43,6 +43,13 @@ export const TARGETS = [
         return false;
       }
     },
+  },
+  // The same hub under its second name (its own certificate on the Fly app): the default later.
+  {
+    id: "ps5hub",
+    name: "ps5hub.phantomptr.com",
+    url: "https://ps5hub.phantomptr.com/health",
+    expect: (s, body) => s === 200 && body.trim() === "ok",
   },
 ];
 

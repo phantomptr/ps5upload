@@ -9,9 +9,17 @@
 #include <cstddef>
 #include <cstdint>
 
+// The official hub's name the app uses by default (one of kOfficialHosts).
+#define PLAY_OFFICIAL_HUB_HOST "hub.phantomptr.com"
+
 namespace play::hubs
 {
-constexpr const char *kOfficialUrl = "wss://hub.phantomptr.com/ws";
+// The official hub's names: one hub answering on each, so a link, invite or hand-off naming any of
+// them names the official hub (list index 0), never a hub to ask about. Exact names only.
+constexpr const char *kOfficialHosts[] = {"hub.phantomptr.com", "ps5hub.phantomptr.com"};
+constexpr const char *kOfficialHost = PLAY_OFFICIAL_HUB_HOST;
+constexpr const char *kOfficialUrl = "wss://" PLAY_OFFICIAL_HUB_HOST "/ws";
+constexpr const char *kOfficialHttps = "https://" PLAY_OFFICIAL_HUB_HOST;
 constexpr const char *kOfficialName = "PS5Upload";
 
 struct Hub
@@ -33,6 +41,13 @@ bool host_ok(const char *host) noexcept;
 // `plain` lets http:// and ws:// through (a test hub in hub.txt); typed addresses must be https.
 // False when it is not a usable address.
 bool normalize(const char *typed, char *out, std::size_t cap, bool plain = false) noexcept;
+
+// One of the official hub's names (any case, ":443" the same as none); false for anything else,
+// "hub.phantomptr.com.evil.example" included.
+bool official_host(const char *host) noexcept;
+
+// A socket address on one of the official hub's names: wss://<official name>[:443]/ws.
+bool official_url(const char *url) noexcept;
 
 // "wss://hub.example/ws" -> "hub.example" (with :port when it has one); false when unreadable.
 bool host_of(const char *url, char *out, std::size_t cap) noexcept;

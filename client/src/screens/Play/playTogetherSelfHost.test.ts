@@ -30,6 +30,8 @@ describe("the guest page address", () => {
 
   it("warns when the pages are the host's own but the hub is the default one", () => {
     expect(ownPagesNeedOwnHub("https://play.example.com/", "wss://hub.phantomptr.com/ws")).toBe(true);
+    expect(ownPagesNeedOwnHub("https://play.example.com/", "wss://ps5hub.phantomptr.com/ws")).toBe(true);
+    expect(ownPagesNeedOwnHub("https://play.example.com/", "wss://ps5hub.phantomptr.com.evil.example/ws")).toBe(false);
     expect(ownPagesNeedOwnHub("https://play.example.com/", "wss://play.example.com/ws")).toBe(false);
     expect(ownPagesNeedOwnHub("https://ps5upload.phantomptr.com/", "wss://hub.phantomptr.com/ws")).toBe(false);
     // The website's pages with the host's own hub work (a hub allows the website's origin by default).

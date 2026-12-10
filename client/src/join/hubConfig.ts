@@ -1,3 +1,5 @@
+import { sameHubHost } from "../lib/officialHub";
+
 /**
  * A self-hosted join page's hub (#1150): `hub.json` beside the page names the hub that holds its
  * rooms, so the page can look room codes up there. The hub built into the engine serves
@@ -57,5 +59,5 @@ export function roomsPageHub(origin: string, site: string, configured: string | 
  */
 export function selfHostedHandoffHub(configured: string | null, linkHub: string | null | undefined, secure: boolean): string | null {
   if (!configured || !linkHub || !secure) return null;
-  return configured.toLowerCase() === linkHub.toLowerCase() ? configured : null;
+  return sameHubHost(configured, linkHub) ? configured : null;
 }

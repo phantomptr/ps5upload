@@ -544,6 +544,7 @@ async function loadSupporters() {
 // the Private tab's totals, as the apps' "Rooms open now" line does; again every minute while the
 // page is in view (the hub caches the list for 5 s). No headers of our own, so no preflight. A
 // failed or odd answer, or no rooms at all, leaves the line hidden.
+// The official hub; it also answers as ps5hub.phantomptr.com (the same hub).
 const HUB = "https://hub.phantomptr.com";
 
 async function hubRooms(query) {

@@ -42,6 +42,9 @@ describe("the hub a self-hosted Rooms page and console step use (#1166)", () => 
     expect(selfHostedHandoffHub("play.example.com", "Play.Example.com", true)).toBe("play.example.com");
     // A room on another hub: the console would look for it on its own hub, not the link's.
     expect(selfHostedHandoffHub("play.example.com", "hub.phantomptr.com", true)).toBeNull();
+    expect(selfHostedHandoffHub("play.example.com", "ps5hub.phantomptr.com", true)).toBeNull();
+    // The official hub's two names are one hub.
+    expect(selfHostedHandoffHub("hub.phantomptr.com", "ps5hub.phantomptr.com", true)).toBe("hub.phantomptr.com");
     // No hub.json, no room hub in the link (a home network invite), or no WebCrypto (http).
     expect(selfHostedHandoffHub(null, "play.example.com", true)).toBeNull();
     expect(selfHostedHandoffHub("play.example.com", null, true)).toBeNull();

@@ -7,7 +7,9 @@ picture, the sound or the controls, and the link pins the engine's certificate, 
 listen in. There is no relay server.
 
 By default the pages are `https://ps5upload.phantomptr.com/` and the hub is
-`wss://hub.phantomptr.com/ws`. You don't need to change anything. Host them yourself only if you
+`wss://hub.phantomptr.com/ws`. The same official hub also answers at
+`wss://ps5hub.phantomptr.com/ws`: links and invites naming either name work the same. You don't
+need to change anything. Host them yourself only if you
 want invites to go through your own name.
 
 **The engine API has no password. Never put it on the internet.** Only the hub (below) may be

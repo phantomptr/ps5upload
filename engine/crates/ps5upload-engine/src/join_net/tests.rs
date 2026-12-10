@@ -582,6 +582,31 @@ fn links_and_hub_addresses() {
         super::hub_host("ws://127.0.0.1:9000/ws").as_deref(),
         Some("127.0.0.1:9000")
     );
+    // The official hub's names: exact, any case, the default port; nothing that only looks alike.
+    assert_eq!(super::DEFAULT_HUB, "wss://hub.phantomptr.com/ws");
+    assert!(super::OFFICIAL_HUB_HOSTS
+        .iter()
+        .any(|h| super::DEFAULT_HUB == format!("wss://{h}/ws")));
+    for h in [
+        "hub.phantomptr.com",
+        "ps5hub.phantomptr.com",
+        "PS5HUB.phantomptr.com",
+        "ps5hub.phantomptr.com:443",
+    ] {
+        assert!(super::is_official_hub_host(h), "{h}");
+    }
+    for h in [
+        "",
+        "phantomptr.com",
+        "hub.phantomptr.com.evil.example",
+        "ps5hub.phantomptr.com.evil.example",
+        "evilhub.phantomptr.com",
+        "x.ps5hub.phantomptr.com",
+        "ps5hub.phantomptr.com:8443",
+        "hub.example.com",
+    ] {
+        assert!(!super::is_official_hub_host(h), "{h}");
+    }
     let room = super::random_b64(16).unwrap();
     let secret = super::random_b64(32).unwrap();
     assert_eq!((room.len(), secret.len()), (22, 43));
