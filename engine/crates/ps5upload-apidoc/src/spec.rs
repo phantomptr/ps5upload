@@ -738,7 +738,21 @@ fn family_of(path: &str, families: &[(String, String)]) -> String {
     }
 }
 
+/// Reads the source on a thread with a large stack: the parser recurses into
+/// nested code and outgrows the 2 MB a test thread gets in a debug build.
 pub fn generate(crates: &Path) -> Result<Generated, String> {
+    const STACK: usize = 32 * 1024 * 1024;
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn_scoped(scope, || generate_here(crates))
+            .map_err(|e| format!("cannot start the reader: {e}"))?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn generate_here(crates: &Path) -> Result<Generated, String> {
     let index = Index::load(crates)?;
     let secrets = secret_paths(&index)?;
     let overrides_path = crates.join("ps5upload-engine/api/overrides.json");
