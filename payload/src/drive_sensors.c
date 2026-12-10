@@ -31,6 +31,7 @@
 #include <cam/scsi/scsi_pass.h>
 
 #include "drive_sensors.h"
+#include "drive_partitions.h"
 #include "shell_builtin.h" /* mntinfo_snapshot */
 #include "json_escape.h"
 
@@ -137,6 +138,39 @@ fs_usage_for_device(const char *devpath, uint64_t *total,
     return -1;
 }
 
+/* Append `,"partitions":[...]`: every mount of the disk, one per partition, with its mount point,
+   source and format. The drive-level fs_* fields stay the first mount's, as older engines and
+   clients read them. */
+static size_t
+append_partitions_json(char *buf, size_t cap, size_t pos, const char *devpath)
+{
+    struct statfs *mnt = NULL;
+    int n = mntinfo_snapshot(&mnt);
+    if (n <= 0 || !mnt) {
+        free(mnt);
+        return pos;
+    }
+    drive_mount_t *list = calloc((size_t)n, sizeof(*list));
+    if (list) {
+        for (int k = 0; k < n; k++) {
+            /* Free is what a writer can take (f_bavail), as fs_usage_for_device counts it. */
+            uint64_t bs  = (uint64_t)mnt[k].f_bsize;
+            uint64_t t   = (uint64_t)mnt[k].f_blocks * bs;
+            uint64_t all = (uint64_t)mnt[k].f_bfree * bs;
+            list[k].mount_point = mnt[k].f_mntonname;
+            list[k].mount_from  = mnt[k].f_mntfromname;
+            list[k].fs_type     = mnt[k].f_fstypename;
+            list[k].total       = t;
+            list[k].used        = (t > all) ? (t - all) : 0;
+            list[k].freeb       = mnt[k].f_bavail > 0 ? (uint64_t)mnt[k].f_bavail * bs : 0;
+        }
+        pos = drive_partitions_json(buf, cap, pos, list, n, devpath);
+        free(list);
+    }
+    free(mnt);
+    return pos;
+}
+
 /* Append a JSON object for one drive to the output buffer.
    Returns the new buffer position, or the original position if nothing
    was appended (not enough room).
@@ -205,6 +239,7 @@ append_drive_json(char *buf, size_t cap, size_t pos, int first,
             if ((size_t)n >= cap - pos) { pos = cap - 1; goto close_obj; }
             pos += (size_t)n;
         }
+        pos = append_partitions_json(buf, cap, pos, devpath);
     }
 
 close_obj:
@@ -301,15 +336,21 @@ drive_sensors_get_json(char *out, size_t out_cap, size_t *out_written,
     pos += snprintf(out + pos, out_cap - pos, "],\"storage\":[");
 
     /* Fixed PS5 storage: internal SSD + M.2 expansion. */
-    static const struct { const char *label; const char *path; } fixed[] = {
-        { "Internal SSD", "/user" },
-        { "M.2 Expansion", "/mnt/ext1" },
+    static const struct { const char *label; const char *path; int own_mount; } fixed[] = {
+        { "Internal SSD", "/user", 0 },
+        /* Only when /mnt/ext1 is a mount of its own: statvfs on a bare /mnt/ext1 folder (no M.2
+         * fitted) answers for /mnt's tmpfs, and the client shows this entry as the M.2 drive. */
+        { "M.2 Expansion", "/mnt/ext1", 1 },
     };
 
     int storage_count = 0;
     for (int j = 0; j < (int)(sizeof(fixed)/sizeof(fixed[0])); j++) {
         struct statvfs sv;
         if (statvfs(fixed[j].path, &sv) != 0 || sv.f_blocks == 0) continue;
+        if (fixed[j].own_mount) {
+            struct statfs sf;
+            if (statfs(fixed[j].path, &sf) != 0 || strcmp(sf.f_mntonname, fixed[j].path) != 0) continue;
+        }
         uint64_t total = (uint64_t)sv.f_blocks * sv.f_frsize;
         /* Free as the volume list and the storage check count it (f_bavail): the internal SSD
          * holds back about 150 GB for the system, which f_bfree counted as free. */

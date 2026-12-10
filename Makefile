@@ -1549,6 +1549,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/json_escape_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-json-escape-selftest
 	@echo "✓ a quote, a backslash or a control byte in a string cannot break a reply"
+	@echo "Running drive partitions self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-drive-partitions-selftest \
+		$(PAYLOAD_DIR)/tests/drive_partitions_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-drive-partitions-selftest
+	@echo "✓ every partition of a USB drive is listed with its own mount point, format and space"
 	@echo "Running UTF-8 cut self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-utf8-cut-selftest \

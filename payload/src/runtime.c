@@ -4467,7 +4467,9 @@ static int handle_app_list_registered(runtime_state_t *state, const char *reques
 
 static int handle_hw_text_op(runtime_state_t *state, int (*getter)(char *, size_t, size_t *, const char **),
                               uint16_t ack_type, const char *default_err) {
-    char body[2048];
+    /* 8 KiB: drive sensors list every partition of every USB drive (about 170 bytes each), and
+     * 2 KiB dropped the drives after the first few. Handlers run on 512 KiB stacks. */
+    char body[8192];
     size_t written = 0;
     const char *err = NULL;
     if (!state) return -1;

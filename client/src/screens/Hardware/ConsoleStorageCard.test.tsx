@@ -51,4 +51,53 @@ describe("the Console Storage card (#944)", () => {
     // The note sits outside the list of figures.
     expect(out).toMatch(/<\/dl><p[^>]*data-testid="hw-storage-note"/);
   });
+
+  it("has no M.2 block without an M.2", () => {
+    expect(out).not.toContain("hw-storage-m2");
+    expect(out).not.toContain("M.2");
+  });
+});
+
+describe("the Console Storage card with an M.2 SSD", () => {
+  const out = renderToStaticMarkup(
+    <ConsoleStorageCard
+      storage={{
+        total_bytes: 0,
+        free_bytes: 0,
+        used_bytes: 0,
+        reserved_bytes: 0,
+        user_total_bytes: 673865203712,
+        user_free_bytes: 31896174592,
+        user_reserved_bytes: 30651973632,
+        system_data_total_bytes: 0,
+        system_data_free_bytes: 0,
+        system_ex_total_bytes: 0,
+        system_ex_free_bytes: 0,
+      }}
+      m2={{
+        mountPoint: "/mnt/ext1",
+        fsType: "",
+        name: "",
+        totalBytes: 2000398934016,
+        freeBytes: 657129996288,
+        usedFraction: 0.6715,
+        usedPct: 67,
+      }}
+    />,
+  );
+
+  it("adds the M.2 under the internal figures, before the note", () => {
+    expect(out).toMatch(/<\/dl><div[^>]*data-testid="hw-storage-m2"/);
+    expect(out).toContain("M.2 SSD");
+    expect(out).toContain("1.82 TiB");
+    expect(out).toContain("/mnt/ext1");
+    expect(out).toContain("612 GiB free of 1.82 TiB");
+    expect(out).toContain("67% used");
+    expect(out.indexOf("hw-storage-m2")).toBeLessThan(
+      out.indexOf("hw-storage-note"),
+    );
+    // The internal figures stay as they were.
+    expect(out).toContain("628 GiB");
+    expect(out).toContain("29.7 GiB");
+  });
 });

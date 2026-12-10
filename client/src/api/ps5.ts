@@ -2359,6 +2359,23 @@ export interface DriveSensor {
   fs_free_bytes?: number;
   mount_point?: string;
   access_denied?: boolean;
+  /** Every mounted partition of the disk. The `fs_*` and `mount_point` fields above are the first
+   *  of them only. Absent from a helper before this list, and for a drive with nothing mounted. */
+  partitions?: DrivePartition[];
+}
+
+/** One mounted partition of a `DriveSensor`, as the console's mount table has it. */
+export interface DrivePartition {
+  /** `/mnt/usb1` */
+  mount_point: string;
+  /** The partition's device: `/dev/da1p2`. */
+  mount_from: string;
+  /** The filesystem as the console names it: `exfatfs`. */
+  fs_type: string;
+  fs_total_bytes: number;
+  fs_used_bytes: number;
+  /** What a writer can take. */
+  fs_free_bytes: number;
 }
 
 /** A fixed-storage partition (internal SSD, M.2 expansion). */
