@@ -1315,7 +1315,7 @@ test-payload: payload
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-include $(PAYLOAD_DIR)/tests/hostshim/nmount_shim.h \
 		-o $(SELFTEST_DIR)/ps5upload-shell-protected-selftest $(PAYLOAD_DIR)/tests/shell_protected_selftest.c \
-		$(PAYLOAD_DIR)/src/shell_builtin.c $(PAYLOAD_DIR)/src/path_policy.c
+		$(PAYLOAD_DIR)/src/shell_builtin.c $(PAYLOAD_DIR)/src/path_policy.c $(PAYLOAD_DIR)/src/klog_relay.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-shell-protected-selftest
 	@echo "✓ the shell cannot read, delete, move or lock the trust store either"
 	@echo "Running file index name-match self-test (host build)..."
