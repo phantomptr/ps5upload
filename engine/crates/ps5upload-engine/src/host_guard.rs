@@ -325,6 +325,10 @@ pub(crate) fn effective_peer(
         };
         // An IPv4 client through a dual-stack proxy is listed as ::ffff:a.b.c.d.
         let ip = ip.to_canonical();
+        // Another machine's proxy never saw this one's loopback: it passed on what the client wrote.
+        if ip.is_loopback() && !peer.is_loopback() {
+            return last;
+        }
         if !crate::allow_rules_contain(trusted, ip) {
             return ip;
         }
@@ -676,6 +680,12 @@ mod tests {
         assert_eq!(
             effective_peer(ip("127.0.0.1"), &[], &trusted),
             ip("127.0.0.1")
+        );
+        let remote = crate::parse_allow_ips("192.168.1.9, 127.0.0.1");
+        assert_eq!(
+            effective_peer(ip("192.168.1.9"), &["127.0.0.1"], &remote),
+            ip("192.168.1.9"),
+            "a forwarded loopback is never this computer"
         );
         assert_eq!(
             effective_peer(ip("127.0.0.1"), &["unknown"], &trusted),
