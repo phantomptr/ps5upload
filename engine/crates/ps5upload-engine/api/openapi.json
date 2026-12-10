@@ -4078,6 +4078,25 @@
         ],
         "type": "string"
       },
+      "DownloadBody": {
+        "properties": {
+          "file": {
+            "description": "The file of that release. Absent: the one the catalogue picks.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "description": "The release's tag. Absent: the newest stable release.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "DownloadCancelRequest": {
         "properties": {
           "id": {
@@ -8311,6 +8330,25 @@
         ],
         "type": "object"
       },
+      "InstallHelpSetReq": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "addr",
+          "on"
+        ],
+        "type": "object"
+      },
       "InstallOptions": {
         "properties": {
           "allow_destructive_reinstall": {
@@ -8334,6 +8372,17 @@
           "proxy_link": {
             "description": "For a link: this engine downloads it and serves it to the console (\"Stream through\nthis computer\"), instead of handing the console the link to fetch by itself. Without\nit the console is given the link first, and a link only this computer can reach (a\nprivate server, a VPN, localhost) simply failed with a network error.",
             "type": "boolean"
+          },
+          "rename": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenameOption"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a package on a saved server: the name it installs with (Name on the PS5). The package\nis served with it; the file on the server is not changed. A name that can't be given\n(`rename_error` in the status) leaves the package's own."
           },
           "usb_relay": {
             "description": "Stream & Install through the console's USB adapter (`relay`): None goes by the setting\n\"Use the USB adapter for Stream & Install\"; false never, true whenever the adapter carries\nthis console's transfers. `PS5UPLOAD_USB_STREAM_INSTALL=0` turns it off whatever this says.",
@@ -8623,6 +8672,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "rename_error": {
+            "description": "Why the new name asked for (`options.rename`) was not given: it installs with its own.",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "replaces": {
@@ -14772,6 +14828,22 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "RenameOption": {
+        "properties": {
+          "all_languages": {
+            "description": "Every language's name, not only those that hold the default one.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "At most 127 bytes of UTF-8.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -35193,7 +35265,7 @@
     },
     "/api/payloads/updates/apply": {
       "post": {
-        "description": "POST /api/payloads/updates/apply: refused (410 `payload_downloads_removed`). ps5upload no\nlonger downloads payloads; a check says what is newer, and the user gets it from the project\npage.",
+        "description": "POST /api/payloads/updates/apply: refused (410 `payload_downloads_removed`): a client downloads\neach payload it wants with `POST /api/payloads/{id}/download`.",
         "responses": {
           "200": {
             "description": "Success. The handler builds this answer in a way the generator cannot read."
@@ -35230,7 +35302,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Refused (410 `payload_downloads_removed`)",
+        "summary": "Refused (410 `payload_downloads_removed`): a client downloads each payload it wants with `POST /api/payloads/{id}/download`",
         "tags": [
           "payloads"
         ],
@@ -35300,8 +35372,8 @@
       }
     },
     "/api/payloads/{id}/download": {
-      "post": {
-        "description": "POST /api/payloads/{id}/download: refused (410 `payload_downloads_removed`). The app no\nlonger downloads payloads; the answer names the payload's project page.",
+      "delete": {
+        "description": "DELETE /api/payloads/{id}/download → {removed}: the payload's copies on this computer.",
         "parameters": [
           {
             "in": "path",
@@ -35320,35 +35392,55 @@
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
           },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "code": {},
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "{removed}: the payload's copies on this computer",
+        "tags": [
+          "payloads"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "none"
+        }
+      },
+      "post": {
+        "description": "POST /api/payloads/{id}/download {tag?, file?} → the copy on this computer, with the file's\nSHA-256: downloads a catalogue payload from its project's release (checked against its size and\nthe release's checksum file when there is one). The copy it replaces stays if anything fails,\nand is kept for a rollback otherwise.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadBody"
               }
-            },
-            "description": "Gone"
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The handler builds this answer in a way the generator cannot read."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
           },
           "default": {
             "$ref": "#/components/responses/Error",
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Refused (410 `payload_downloads_removed`)",
         "tags": [
           "payloads"
         ],
@@ -39925,7 +40017,7 @@
     },
     "/api/ps5/app/restore/candidates": {
       "get": {
-        "description": "`GET /api/ps5/app/restore/candidates?addr=`: every title with an app folder on the internal\ndrive, USB extended storage or M.2 that app.db does not list, with the helper's check of each\n(`check.state` `restorable` can be put back; `pending` has a restore to finish). Read-only.\napp.db must answer in full: a partial list could make a listed game look missing.",
+        "description": "`GET /api/ps5/app/restore/candidates?addr=`: every title with an app folder on the internal\ndrive, USB extended storage or M.2 that app.db does not list, with the helper's check of each\n(`check.state` `restorable` can be put back; `pending` has a restore to finish). Read-only.\napp.db must answer in full: a partial list could make a listed game look missing.\n\n`leftovers`: titles that still have their info folder (so the installed list shows them) with\nnothing of the game left: not in app.db, no package on any connected drive, not a folder game\n(#1165). Clean Up offers them.",
         "parameters": [
           {
             "in": "query",
@@ -39947,6 +40039,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "leftovers": {},
                     "ok": {
                       "type": "boolean"
                     },
@@ -48213,6 +48306,183 @@
             "required": false
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/install-help": {
+      "get": {
+        "description": "`GET /api/ps5/install-help?addr=`: whether this engine installs packages the PS5's own page\nasks for (off unless turned on): `{on}`, and while on `state` (what the last look at the\nconsole found: `ok`, `unsupported` for an older helper, `away` when it is reachable only over\nTailscale, `unreachable`, or \"\" before the first), `shares` (how many of the console's saved\nshares are saved on this engine too), `shares_total` (how many it has) and `installing`.\nAnswers from memory: nothing is sent to the console.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether this engine installs packages the PS5's own page asks for",
+        "tags": [
+          "install"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
+        }
+      },
+      "post": {
+        "description": "`POST /api/ps5/install-help {addr, on}`: turns it on or off for that console; kept in the\nengine's data folder. The same answer as the GET. An install under way goes on.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallHelpSetReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Turn installing for the PS5's own page on or off for a console",
+        "tags": [
+          "install"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
         }
       }
     },

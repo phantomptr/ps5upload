@@ -13,12 +13,12 @@ export interface PlaylistStep {
    *  playlist runs against (the engine reads it through the helper), and
    *  `remote://<share-id>/<path>` a file on a saved network share (copied here when it runs).
    *
-   *  For a REPO-SOURCED step (#129, from before the app stopped downloading
-   *  payloads) this may be empty at rest: the runner resolves `payloadId`
+   *  For a REPO-SOURCED step (#129, from before playlists stopped
+   *  downloading payloads) this may be empty at rest: the runner resolves `payloadId`
    *  to the copy saved in the app's payload library at send time. */
   path: string;
   /** Repo source for this step (#129). Such steps can no longer be added
-   *  (the app doesn't download payloads); old ones run from the copy saved
+   *  (a step never downloads); old ones run from the copy saved
    *  in the app's payload library, and fail with `RepoStepNotSaved` when
    *  there is none, so the user can pick the file instead (`stepFromFile`).
    *  A catalogue id ("kstuff-echostretch") or a custom repo id
@@ -142,8 +142,8 @@ export interface RepoResolveDeps {
   localInventory: () => Promise<{ payload_id: string; path: string; version: string }[]>;
 }
 
-/** A repo step whose payload has no saved copy in the app's library. The app doesn't download
- *  payloads, so the step can't run until the user picks the file. */
+/** A repo step whose payload has no saved copy in the app's library. A step never downloads, so it
+ *  can't run until the user downloads the payload in Payloads › Library or picks the file. */
 export class RepoStepNotSaved extends Error {
   readonly payloadId: string;
   readonly label: string;

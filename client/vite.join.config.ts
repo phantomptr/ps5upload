@@ -75,7 +75,9 @@ import { pageCss } from "./vite.pageCss";
 // 734 (730.9 measured, 13.1.13): "How do you want to play?" (join/JoinChooser) in place of the
 // "Open in the app?" question, and the console code step with the hand-off sealed to the
 // console (join/Ps5Page ConsoleStep, ps5Handoff findConsole, sealHandoff); about 5 KiB.
-const RAW_BUDGET = 734 * 1024;
+// 740 (738.1 measured): a friend's own DualSense or DualShock 4 touchpad (lib/padTouchpad.ts) and
+// keys that swipe it (lib/padSwipe.ts); about 5.5 KiB with their English.
+const RAW_BUDGET = 740 * 1024;
 /** One language's file: the largest (Hindi) is 29 KiB. */
 const LANG_BUDGET = 40 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));

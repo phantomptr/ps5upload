@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_BUTTON_MAP, isDefaultMap, readButtonMap, remapPad, setMapping } from "./rpButtonMap";
+import { DEFAULT_BUTTON_MAP, isDefaultMap, readButtonMap, remapPad, setMapping, swipesHeld } from "./rpButtonMap";
 import { IDLE_PAD, PadButton } from "./remotePlayStream";
 
 describe("controller button remap", () => {
@@ -49,6 +49,16 @@ describe("controller button remap", () => {
     expect(setMapping(m, "cross", "cross")).toEqual({});
     expect(isDefaultMap({})).toBe(true);
     expect(isDefaultMap(m)).toBe(false);
+  });
+
+  it("sends a swipe in place of the button, and keeps it when saved", () => {
+    const map = readButtonMap({ r3: "swipe_down", l2: "swipe_up", l3: "swipe_sideways" });
+    expect(map).toEqual({ r3: "swipe_down", l2: "swipe_up" });
+    const p = { ...IDLE_PAD, buttons: PadButton.R3 | PadButton.CROSS, l2: 60 };
+    expect(remapPad(p, map)).toMatchObject({ buttons: PadButton.CROSS, l2: 0 });
+    expect(swipesHeld(p, map)).toEqual(["down"]);
+    expect(swipesHeld({ ...p, l2: 255 }, map).sort()).toEqual(["down", "up"]);
+    expect(swipesHeld(IDLE_PAD, map)).toEqual([]);
   });
 
   it("reads a stored map safely", () => {

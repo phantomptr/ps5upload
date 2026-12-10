@@ -66,7 +66,7 @@ export function SmpNeededWarning({
   const mounter = useMounterFor(host);
   const [sending, setSending] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  // The copy saved in the app, else a file the user picks: the app doesn't download payloads.
+  // The copy saved in the app, else a file the user picks (Payloads › Library downloads it).
   const { copy, choose } = usePayloadCopy("shadowmountplus", {
     title: tr("installed_smp_pick_title", undefined, "Choose the ShadowMount+ file"),
     filters: [

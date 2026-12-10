@@ -247,8 +247,8 @@ export async function resumePaused(host: string, ids?: readonly string[]): Promi
         pushNotification(
           "warning",
           trStatic(
-            "rp_blocker_resume_no_copy",
-            "{name} is set to on again, but couldn't be started: there's no copy of it in ps5upload, and ps5upload doesn't download payloads. Send the {name} file to the PS5 to start it.",
+            "rp_blocker_resume_no_copy_v2",
+            "{name} is set to on again, but couldn't be started: there's no copy of it on this computer. Download it in Payloads › Library and send it to the PS5.",
           ).replace(/\{name\}/g, b.name),
         );
       } else if (outcome === "needs_send") {

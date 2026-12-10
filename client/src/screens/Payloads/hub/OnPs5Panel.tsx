@@ -662,14 +662,14 @@ function OnPs5Body() {
           icon={Boxes}
           title={tr("hub_empty_title", undefined, "Nothing found on this PS5")}
           message={tr(
-            "hub_empty_body_v2",
+            "hub_empty_body_v3",
             undefined,
-            "No payload from the catalogue is running or installed on this console. Catalog links to each one's project page, and Send payload sends a file you have.",
+            "No payload is running or saved on this PS5. Download one in the Library, or send a file you have.",
           )}
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <Button size="sm" leftIcon={<Boxes size={14} />} onClick={() => navigate("/payloads?tab=catalog")}>
-                {tr("payloads_tab_catalog", undefined, "Catalog")}
+                {tr("payloads_tab_library", undefined, "Library")}
               </Button>
               <Button size="sm" leftIcon={<Rocket size={14} />} onClick={() => navigate("/payloads?tab=send")}>
                 {tr("payloads_tab_send", undefined, "Send payload")}
@@ -700,7 +700,7 @@ function OnPs5Body() {
                     className="underline underline-offset-2 hover:text-[var(--color-text)]"
                     onClick={() => navigate(RUNNING_LINK)}
                   >
-                    {tr("hub_also_running_link", undefined, "Every process is on the Running tab.")}
+                    {tr("hub_also_running_link_v2", undefined, "See every process.")}
                   </button>
                 </p>
               </div>
@@ -815,6 +815,7 @@ function HubCardView({
   panel: ReactNode;
 }) {
   const tr = useTr();
+  const navigate = useNavigate();
   const running = card.state === "running";
   const link = running && webPort ? `http://${withPort(host.trim(), webPort)}/` : null;
   const proc = card.processes[0];
@@ -899,18 +900,8 @@ function HubCardView({
             </Button>
           )}
           {newer && newer.url && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<ExternalLink size={14} />}
-              onClick={() => void openExternalUrl(newer.url)}
-              title={tr(
-                "hub_newer_page_tooltip",
-                undefined,
-                "ps5upload doesn't download payloads. Get the newer file from its project page, then send it from Send payload.",
-              )}
-            >
-              {tr("pu_out_open_page", { version: newer.tag }, `${newer.tag} is out — open project page`)}
+            <Button variant="secondary" size="sm" leftIcon={<RefreshCw size={14} />} onClick={() => navigate("/payloads?tab=catalog")}>
+              {tr("hub_update_in_library", { version: newer.tag }, `${newer.tag} is out: update in Library`)}
             </Button>
           )}
           {canStop && (

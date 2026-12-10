@@ -6,6 +6,18 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Payloads, redesigned:** three tabs, one job each. **Library** lists every payload once, grouped by what it's for; **On the PS5** shows what's saved in Payload Manager and what's running; **Send payload** sends your own file. The separate updates list and the Running tab are gone.
+- **Payloads:** download a payload in the app, any version including pre-releases, and update it with one button. You choose what to download; the app checks each file before keeping it. You can go back to the version you had.
+- **Payloads:** add a downloaded payload, or a file of yours, to Payload Manager, and remove it, update it or load it at boot from the same place.
+- **PS5 page:** install a game from a network share through a computer or NAS running PS5Upload, so it can use a 2.5G USB adapter plugged into the PS5. Turn on **Install for the PS5 page** in **Settings › This PS5** on that computer, which needs the same share saved. If it can't, the PS5 installs the game itself as before. Not tested on a PS5 with an adapter yet (#1170).
+- **Games:** games you removed that still show as installed are now pointed out at the top of Games, and **Clean Up** can take them off the list. This happens when Rebuild Database and a formatted drive leave a game's folders behind. They are never ticked for you, in case the game is on a drive that isn't connected (#1165).
+- **Play:** touchpad swipes (up, down, left, right) can be set to any controller button or keyboard key, for games that ask for a swipe when your controller has no touchpad. **Settings › Controller buttons** and **Keyboard controls**.
+- **Play Together and phone controllers:** a friend's own DualSense or DualShock 4 touchpad now works, in the desktop app and in Chrome and Edge. A controller connected to a phone or computer used as a controller sends its touchpad too.
+- **Play:** in Chrome and Edge, a controller that disconnects no longer leaves its touchpad finger held down, and its touchpad works again when it reconnects.
+- **Play:** the controller settings now say when a Bluetooth connection can't send touchpad swipes and a USB cable is needed.
+
+## 13.1.23
+
 - **The helper stays findable after the PS5 wakes from rest.** After a wake the helper now reopens the port the app uses to see that it is still running, so the app no longer takes a running helper for a stopped one when it updates it. The helper also tells a clock change apart from a rest more carefully, and the app log now says "woke from rest after N s". Tested on a PS5 Pro (FW 13.60): after about 10 minutes in rest the same helper answered again.
 - **Open a game's Game Hub on the PS5 from the app.** A game's page now has **Game Hub on PS5** next to Launch on PS5 for the PS5 you are connected to: it opens that game's page on the TV. Needs the helper from this version. Tested on a PS5 Pro (FW 13.60).
 - **"Installed" notice on the TV with an Open button.** When a PS5 game or update you install from the app finishes, the PS5 shows "Installed: <title ID>" with an **Open** button that starts the game. If the PS5 does not take the button, you get the plain notice instead. Not tested on a PS5 yet.

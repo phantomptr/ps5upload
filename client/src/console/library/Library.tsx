@@ -73,6 +73,7 @@ import { loadLibView, saveLibView, type LibView } from "./view";
 import { careErrorText, loadBound, mountOf, unmountImage, type Bound, type SizeOf } from "./care";
 import { careActions, CheckDialog, DuplicatesBox, MountDialog, OrganizeSheet, TrashSheet } from "./CareViews";
 import { formatText } from "./formatText";
+import { InstallHelpChoice, InstallHelpStatus } from "./InstallHelpViews";
 import { archiveFolderName } from "../../lib/archiveName";
 
 export type { InstalledTitle } from "./store";
@@ -480,7 +481,8 @@ export function nameEntry(entries: readonly Entry[]): Entry | null {
 
 /** The confirm before Install (#1073), with Name on the PS5 for a fake PS5 package (#1140): the name is
  *  changed in the package first, and when that fails the dialog stays, says why, and offers to
- *  install with the name it has. */
+ *  install with the name it has. A computer that has the packages' share saved may offer to do the
+ *  install instead (#1170). */
 export function InstallConfirm({
   ask,
   onInstall,
@@ -516,6 +518,16 @@ export function InstallConfirm({
       onCancel={onCancel}
     >
       {named ? <PkgNameView path={named.at} field={field} /> : null}
+      <InstallHelpChoice
+        ask={{
+          paths: ask.entries.map((e) => e.at),
+          name: displayName(first),
+          replace: !!ask.replace,
+          rename: named && field.shareRename ? { at: named.at, ...field.shareRename } : null,
+        }}
+        disabled={field.state.busy || (named != null && field.blocker != null)}
+        onAsked={onCancel}
+      />
     </ConfirmDialog>
   );
 }
@@ -645,6 +657,7 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
               {p.message.text}
             </div>
           ) : null}
+          <InstallHelpStatus />
           {refused ? (
             <div className="cw-msg is-error" role="alert" data-install-refused>
               {refused}
@@ -1023,6 +1036,7 @@ export function LibraryView(p: LibraryViewProps) {
           {p.message.text}
         </div>
       ) : null}
+      {open ? null : <InstallHelpStatus />}
       {body}
       {open ? <Detail g={open} p={p} /> : null}
       {picking && !open ? <PlacePicker places={places} current={place.id} onPick={(id) => p.onPlace?.(id)} onClose={() => setPicking(false)} /> : null}

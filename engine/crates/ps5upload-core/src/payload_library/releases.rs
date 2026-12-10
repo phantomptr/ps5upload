@@ -71,6 +71,9 @@ pub struct ReleaseInfo {
     pub picked_asset_url: String,
     pub picked_asset_name: String,
     pub picked_asset_size: u64,
+    /// Every payload file of the release that can be downloaded (`.elf` and `.bin`, no PS4 build),
+    /// the picked one first.
+    pub files: Vec<ReleaseFile>,
     pub prerelease: bool,
     /// Cache age in seconds, so the UI can say how old this is.
     pub cached_age_secs: u64,
@@ -78,6 +81,32 @@ pub struct ReleaseInfo {
     /// live, or when there was no cache either (the call then fails).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_error: Option<String>,
+}
+
+/// One payload file of a release.
+#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+pub struct ReleaseFile {
+    pub name: String,
+    pub size: u64,
+}
+
+/// The release's files a payload download may take, the one `pick_asset` chose first.
+pub(super) fn payload_files(release: &GithubRelease, hint: &str) -> Vec<ReleaseFile> {
+    if release.assets.is_empty() {
+        return Vec::new();
+    }
+    let (picked, _, _) = pick_asset(release, hint);
+    let mut out: Vec<ReleaseFile> = release
+        .assets
+        .iter()
+        .filter(|a| super::user_sources::is_payload_file_name(&a.name) && !names_ps4(&a.name))
+        .map(|a| ReleaseFile {
+            name: a.name.clone(),
+            size: a.size,
+        })
+        .collect();
+    out.sort_by_key(|f| f.name != picked);
+    out
 }
 
 /// Extension priority for the asset picker: the executable shapes a loader accepts, `.elf` first.
@@ -185,6 +214,7 @@ fn release_to_info(
         picked_asset_url: url,
         picked_asset_name: name,
         picked_asset_size: size,
+        files: payload_files(release, &entry.asset_name_hint),
         prerelease: release.prerelease,
         cached_age_secs,
         refresh_error,
@@ -400,6 +430,23 @@ impl Library {
         // not turn a release that was fetched and read into an error.
         let _ = self.write_cache(&cache_path, &body);
         Ok(release_to_info(&entry, &release, 0, None))
+    }
+
+    /// The release [`Library::release`] answers with, as the host lists it.
+    pub(super) fn newest_release(&self, id: &str) -> Result<GithubRelease, LibraryError> {
+        let info = self.release(id, false)?;
+        read_cached::<GithubRelease>(&self.cache_path(id, "release.json"), false)
+            .map(|(r, _)| r)
+            .filter(|r| r.tag_name == info.tag)
+            .ok_or_else(|| LibraryError::new("io_failed", "the release could not be kept on disk"))
+    }
+
+    /// The releases [`Library::releases`] answers with, as the host lists them.
+    pub(super) fn release_list(&self, id: &str) -> Result<Vec<GithubRelease>, LibraryError> {
+        self.releases(id, false)?;
+        read_cached::<Vec<GithubRelease>>(&self.cache_path(id, "releases.json"), false)
+            .map(|(l, _)| l)
+            .ok_or_else(|| LibraryError::new("io_failed", "the releases could not be kept on disk"))
     }
 
     /// The latest release as last fetched, however old, without asking the network: what an

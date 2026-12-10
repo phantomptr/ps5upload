@@ -21,6 +21,7 @@ import {
   snapshot,
   type MapStep,
 } from "../lib/padProfiles";
+import { connectWebHidTouchpad, padTouchState, webHidTouchpadAvailable, webHidTouchpadConnected } from "../lib/padTouchpad";
 import { IDLE_PAD, PadButton, padFromGamepads, type PadState } from "../lib/remotePlayStream";
 import { EightBitDoHint } from "../screens/Play/PadHint";
 import { KeyRemap, type KeyRemapButton } from "../screens/Play/KeyRemap";
@@ -135,6 +136,7 @@ export function PadCheck({ onClose }: { onClose: () => void }) {
   const [saved, setSaved] = useState(loadProfiles);
   const [notice, setNotice] = useState<string | null>(null);
   const [current, setCurrent] = useState<Gamepad | null>(null);
+  const [touchpadOn, setTouchpadOn] = useState(webHidTouchpadConnected);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -185,6 +187,9 @@ export function PadCheck({ onClose }: { onClose: () => void }) {
       return;
     }
     const p = padFromGamepads([g], profileFor, deadzonesFor);
+    // The touchpad lights up too, pressed or touched (lib/padTouchpad.ts).
+    const pt = padTouchState();
+    if (pt.click || pt.touch) p.buttons |= PadButton.TOUCHPAD;
     setLive((old) =>
       old.buttons === p.buttons && old.l2 === p.l2 && old.r2 === p.r2 && old.lx === p.lx && old.ly === p.ly && old.rx === p.rx && old.ry === p.ry
         ? old
@@ -320,6 +325,21 @@ export function PadCheck({ onClose }: { onClose: () => void }) {
                   {tr("join_check_try", undefined, "Press buttons and move the sticks: what you press lights up.")}
                 </p>
                 <PadTest pad={live} />
+                {webHidTouchpadAvailable() && !touchpadOn && (
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => void connectWebHidTouchpad().then(setTouchpadOn)}
+                      className="rounded-full bg-white/15 px-3 py-1.5 text-xs hover:bg-white/25"
+                      data-testid="join-hid-touchpad"
+                    >
+                      {tr("rp_hid_touchpad", undefined, "Use the controller touchpad")}
+                    </button>
+                    <p className="text-xs text-white/60">
+                      {tr("rp_hid_touchpad_hint", undefined, "The browser asks which controller: pick your DualSense or DualShock 4.")}
+                    </p>
+                  </div>
+                )}
                 {notice && (
                   <p className="text-xs text-emerald-300" role="status">
                     {notice}

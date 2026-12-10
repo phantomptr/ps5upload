@@ -6,16 +6,11 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
-  ExternalLink,
   Play,
   Plus,
   RefreshCw,
   Search,
   Skull,
-  Trash2,
-  Upload,
 } from "lucide-react";
 
 import {
@@ -25,12 +20,10 @@ import {
   ErrorCard,
   Input,
   OverflowMenu,
-  Select,
   Spinner,
   Toggle,
 } from "../../components";
 import type { OverflowMenuItem } from "../../components";
-import { usePhoneLayout } from "../../lib/phoneLayout";
 import { useConfirm } from "../../components/ConfirmDialog";
 import {
   autoloadKey,
@@ -54,6 +47,7 @@ import {
   type PayloadLocalEntry,
   type PayloadReleaseInfo,
 } from "../../api/ps5";
+import { downloadPayload } from "../../api/payloadDownloads";
 import { hostOf } from "../../lib/addr";
 import { openExternalUrl } from "../../lib/openExternalUrl";
 import { defaultRelease } from "../../lib/payloadVersions";
@@ -65,9 +59,8 @@ import {
   pmUpdateFor,
   recordPmStore,
 } from "../../lib/pmUpdates";
-import { isTauriEnv } from "../../lib/tauriEnv";
 import { useConnectionStore } from "../../state/connection";
-import { useTr, type Translator } from "../../state/lang";
+import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
 import { withConsolePrefix } from "../../state/roster";
 import { humanizeCaught } from "../../lib/humanizeError";
@@ -158,41 +151,12 @@ export function filterSaved<
   });
 }
 
-/** A running saved row's origin line. `bootN`: its place in the boot list when that list is
- *  on (a list turned off starts nothing at boot, so no number is promised). */
-export function runningOrigin(
-  tr: Translator,
-  ours: boolean,
-  bootN: number | null,
-): string {
-  if (ours) return tr("hub_origin_ours", undefined, "PS5Upload's own helper");
-  if (bootN !== null) {
-    return tr(
-      "pm_origin_list_boot",
-      { n: bootN },
-      `From your Payload Manager list, starts at boot #${bootN}`,
-    );
-  }
-  return tr("pm_origin_list", undefined, "From your Payload Manager list");
-}
-
 /** The payloads stored in the console's Payload Manager (:8084): launch, delete, and the
  *  boot autoload list. Storing into it is on the Catalog tab's cards. `running` (by stored
  *  path) marks the ones running now, with their pid and Stop. `onChanged` runs after a
  *  change here (launch, delete, store, boot list), so what runs is read again. `part` picks the
  *  saved list or the settings (boot list, helper at boot, adding a payload). */
-/** The saved list on a computer or tablet: the rows share one column for their actions (as wide
- *  as the widest row's, up to a limit, its buttons wrapping inside it), so every row's name and
- *  path get the same width. Before, a row with more buttons (running, and in the boot list) had
- *  a narrower text column and cut its path earlier than the others. Where the browser has no
- *  subgrid (old WebKit), each row keeps its own flexible layout. */
-// Written out whole: Tailwind only makes the classes it finds spelled out in the source.
-const SAVED_LIST =
-  "grid gap-1.5 supports-[grid-template-columns:subgrid]:roomy:grid-cols-[minmax(0,1fr)_fit-content(28rem)]";
-const SAVED_ROW =
-  "supports-[grid-template-columns:subgrid]:roomy:col-span-2 supports-[grid-template-columns:subgrid]:roomy:grid supports-[grid-template-columns:subgrid]:roomy:grid-cols-subgrid";
-const SAVED_ACTIONS =
-  "supports-[grid-template-columns:subgrid]:roomy:justify-end";
+const SAVED_LIST = "grid gap-1.5";
 
 /** What the saved list shows before its first render: the overview "On your PS5" read. */
 function sharedView(part: PmPanelPart, host: string): PmOverview | null {
@@ -213,8 +177,6 @@ export default function PayloadManagerPanel({
   const tr = useTr();
   const host = useConnectionStore((s) => s.host);
   const { confirm, dialog } = useConfirm();
-  // A phone gets a compact row per saved payload (`row` below).
-  const phone = usePhoneLayout();
   // The saved list starts from the overview "On your PS5" already read for this console.
   const [view, setView] = useState<PmOverview | null>(() =>
     sharedView(part, host),
@@ -230,7 +192,6 @@ export default function PayloadManagerPanel({
   /** Catalogue payloads downloaded to this computer (native builds), to store or match. */
   const [inventory, setInventory] = useState<PayloadLocalEntry[]>([]);
   const [catalog, setCatalog] = useState<PayloadInfo[]>([]);
-  const [pick, setPick] = useState("");
   /** What the box above a long saved list holds. */
   const [query, setQuery] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -281,7 +242,7 @@ export default function PayloadManagerPanel({
 
   const present = !!view?.present;
   useEffect(() => {
-    if (!isTauriEnv() || !present) return;
+    if (!present) return;
     let live = true;
     payloadsLocalInventory()
       .then((v) => live && setInventory(v))
@@ -295,7 +256,7 @@ export default function PayloadManagerPanel({
   }, [present]);
 
   useEffect(() => {
-    if (!isTauriEnv() || !view?.present) return;
+    if (!view?.present) return;
     // Only what this app stored has a known version to compare. Each id is asked once per
     // console: the answers it fills are not what it waits on.
     const ids = new Set(
@@ -466,31 +427,26 @@ export default function PayloadManagerPanel({
       ),
     );
 
-  /** A catalogue payload already downloaded to this computer; remembered so updates are offered. */
-  const addCatalogue = (id: string) => {
-    const local = inventory.find((e) => e.payload_id === id);
-    if (!local) return;
-    const filename = local.path.split(/[\\/]/).pop() || `${id}.elf`;
-    return run(
-      "add:catalogue",
+  /** Downloads payload `id` (release `tag`, or the newest) and puts it in stored `p`'s place. */
+  const update = (p: PmStoredPayload, id: string, tag?: string) =>
+    run(
+      `update:${p.path}`,
       async () => {
+        const d = await downloadPayload(id, tag);
         const h = hostOf(host);
-        if (
-          await storeConfirmed(filename, (c) =>
-            pmStore(h, filename, local.path, c),
-          )
-        ) {
-          recordPmStore(h, filename, id, local.version);
-          setPick("");
-        }
+        const filename = d.path.split(/[\\/]/).pop() || p.filename;
+        // Its own folder: the copy it replaces is the one being updated.
+        const r = await pmStore(h, filename, d.path, true);
+        if (!r.stored) return;
+        if (filename !== p.filename) forgetPmStore(h, p.filename);
+        recordPmStore(h, filename, id, d.version);
+        pushNotification(
+          "success",
+          withConsolePrefix(host, tr("pm_updated", { name: nameOf(id), version: d.version }, `${nameOf(id)} is now ${d.version} in Payload Manager`)),
+        );
       },
-      tr(
-        "pm_add_failed",
-        { name: filename },
-        `Couldn't store ${filename} in Payload Manager`,
-      ),
+      tr("pm_update_failed", { name: p.name || p.filename }, `Couldn't update ${p.name || p.filename}`),
     );
-  };
 
   const setAutoload = (enabled: boolean, list: string[]) =>
     run(
@@ -615,9 +571,9 @@ export default function PayloadManagerPanel({
         )}
       >
         {tr(
-          "pm_absent_body_v2",
+          "pm_absent_body_v3",
           undefined,
-          "Payload Manager (itsPLK) keeps payloads on the console and can load them at boot. Get it from its project page (on the Catalog tab) and send it with Send payload, or start it on the PS5, then come back here.",
+          "Payload Manager (itsPLK) keeps payloads on the console and can load them at boot. Download it in the Library and send it, or start it on the PS5, then come back here.",
         )}
         <p className="mt-1">
           {tr(
@@ -654,7 +610,7 @@ export default function PayloadManagerPanel({
   const nameOf = (id: string) =>
     catalog.find((c) => c.id === id)?.display_name ?? id;
   /** What the tab says about a stored copy: a newer release of the catalogue payload this app
-   *  stored there (linked to its page: the app doesn't download payloads), or for one stored by
+   *  stored there (updated from Payloads › Library), or for one stored by
    *  hand, which catalogue payload it is (Payload Manager keeps no version for it). */
   const offerFor = (p: PmStoredPayload) => {
     const recorded = isRepoManaged(p) ? undefined : records[p.filename];
@@ -664,6 +620,8 @@ export default function PayloadManagerPanel({
   };
   const row = (p: PmStoredPayload) => {
     const { recorded, matchId, to } = offerFor(p);
+    // The catalogue payload this is, when the app stored it or its file name says so.
+    const updateId = recorded?.id ?? matchId;
     const listed = inList(p);
     // The entry that names it now (slot, file name or path), else the one to add.
     const key = listedEntry(autoload?.list, p) ?? autoloadKey(p);
@@ -687,10 +645,8 @@ export default function PayloadManagerPanel({
               : [...autoload.list, key],
           ));
     };
-    if (phone) {
-      // A phone: the name and its state on one line, the main action as one button (Stop for
-      // one that runs, else Launch), the rest behind ⋯. With every button on show, a row took
-      // two or three lines of buttons, and 20 payloads were a long scroll.
+      // The name and its state on one line, the main action as one button (Stop for one that
+      // runs, else Launch), the rest behind ⋯: the same on every screen.
       const stop = live?.canStop ? live : null;
       const more: OverflowMenuItem[] = [
         ...(live?.webUrl
@@ -734,15 +690,12 @@ export default function PayloadManagerPanel({
               },
             ]
           : []),
-        ...(to && recorded && to.html_url
+        ...(updateId && !to
           ? [
               {
-                label: tr(
-                  "pu_out_open_page",
-                  { version: to.tag },
-                  `${to.tag} is out — open project page`,
-                ),
-                onSelect: () => void openExternalUrl(to.html_url),
+                label: tr("pm_replace_newest", { name: nameOf(updateId) }, `Replace with the newest ${nameOf(updateId)}`),
+                onSelect: () => void update(p, updateId),
+                disabled: busy !== null,
               },
             ]
           : []),
@@ -758,7 +711,7 @@ export default function PayloadManagerPanel({
         ...(p.path.startsWith("/data/pldmgr/")
           ? [
               {
-                label: tr("delete", undefined, "Delete"),
+                label: tr("pm_remove", undefined, "Remove from Payload Manager"),
                 onSelect: () => void remove(p),
                 disabled: busy !== null || !!live?.busy,
                 destructive: true,
@@ -787,6 +740,9 @@ export default function PayloadManagerPanel({
             >
               <bdi>{p.name || p.filename}</bdi>
             </span>
+            {(p.version || recorded?.tag) && (
+              <span className="text-xs text-[var(--color-muted)]">{p.version || recorded?.tag}</span>
+            )}
             {live && (
               <Badge tone="good" dot>
                 {tr("hub_state_running", undefined, "Running")}
@@ -797,16 +753,20 @@ export default function PayloadManagerPanel({
                 {tr("pm_autoload_badge", { n: pos + 1 }, `boot #${pos + 1}`)}
               </Badge>
             )}
-            {to && recorded && (
-              <Badge tone="warn" variant="outline">
-                {tr(
-                  "pm_update_available",
-                  { tag: to.tag },
-                  `${to.tag} available`,
-                )}
-              </Badge>
-            )}
           </div>
+          {to && updateId && (
+            <Button
+              variant="primary"
+              size="sm"
+              className="shrink-0"
+              leftIcon={<RefreshCw size={12} />}
+              loading={busy === `update:${p.path}`}
+              disabled={busy !== null}
+              onClick={() => void update(p, updateId, to.tag)}
+            >
+              {tr("payloads_update_to", { version: to.tag }, `Update to ${to.tag}`)}
+            </Button>
+          )}
           {stop ? (
             <Button
               variant="secondary"
@@ -820,7 +780,7 @@ export default function PayloadManagerPanel({
             </Button>
           ) : (
             <Button
-              variant={live ? "secondary" : "primary"}
+              variant={live || to ? "secondary" : "primary"}
               size="sm"
               className="shrink-0"
               leftIcon={
@@ -847,235 +807,6 @@ export default function PayloadManagerPanel({
           />
         </li>
       );
-    }
-    return (
-      <li
-        key={p.path}
-        data-pm-card={live?.cardId}
-        className={`flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] px-3.5 py-2.5 text-sm ${SAVED_ROW}`}
-      >
-        <div
-          className="min-w-[min(100%,14rem)] flex-1"
-          data-testid="pm-row-text"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            {/* A long file name takes the lines it needs, and keeps its own order in a
-                right-to-left language. */}
-            <span
-              className="min-w-0 font-medium [overflow-wrap:anywhere]"
-              data-testid="pm-row-name"
-            >
-              <bdi>{p.name || p.filename}</bdi>
-            </span>
-            {p.version && (
-              <Badge tone="neutral" variant="outline">
-                {p.version}
-              </Badge>
-            )}
-            {to && recorded && (
-              <Badge tone="warn" variant="outline">
-                {tr(
-                  "pm_update_available",
-                  { tag: to.tag },
-                  `${to.tag} available`,
-                )}
-              </Badge>
-            )}
-            {!recorded && matchId && (
-              <Badge tone="neutral" variant="outline">
-                {tr(
-                  "pm_catalogue_match",
-                  { name: nameOf(matchId) },
-                  `Catalogue: ${nameOf(matchId)}`,
-                )}
-              </Badge>
-            )}
-            {listed && autoload && (
-              <Badge tone="good" variant="outline">
-                {tr("pm_autoload_badge", { n: pos + 1 }, `boot #${pos + 1}`)}
-              </Badge>
-            )}
-            {live && (
-              <Badge tone="good" dot>
-                {tr(
-                  "pm_running_badge",
-                  { pid: live.pid },
-                  `Running · PID ${live.pid}`,
-                )}
-              </Badge>
-            )}
-          </div>
-          {live && (
-            <div
-              className="mt-0.5 text-xs text-[var(--color-muted)]"
-              data-testid="pm-running-origin"
-            >
-              {runningOrigin(
-                tr,
-                live.ours,
-                listed && autoload?.enabled ? pos + 1 : null,
-              )}
-              {` · ${live.memoryMib.toFixed(1)} MB`}
-            </div>
-          )}
-          {live && live.variants.length > 1 && (
-            <div className="text-xs text-[var(--color-muted)]">
-              {tr(
-                "hub_variants",
-                { names: live.variants.join(", ") },
-                `One of: ${live.variants.join(", ")} — the console can't tell which.`,
-              )}
-            </div>
-          )}
-          {live?.note}
-          <div
-            className="mt-0.5 truncate font-mono text-xs text-[var(--color-muted)]"
-            title={p.path}
-          >
-            {p.path}
-          </div>
-          {p.source && (
-            <div className="text-xs text-[var(--color-muted)]">
-              {tr("pm_source", { source: p.source }, `from ${p.source}`)}
-            </div>
-          )}
-        </div>
-        <div
-          className={`flex flex-wrap items-center gap-2 ${SAVED_ACTIONS}`}
-          data-testid="pm-row-actions"
-        >
-          {live?.webUrl && (
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<ExternalLink size={12} />}
-              onClick={() => void openExternalUrl(live.webUrl!)}
-              title={live.webUrl}
-            >
-              {tr("hub_open_page", undefined, "Open web page")}
-            </Button>
-          )}
-          {autoload && (
-            <>
-              <Button
-                variant={listed ? "secondary" : "ghost"}
-                size="sm"
-                disabled={busy !== null}
-                onClick={toggleBoot}
-                title={tr(
-                  "pm_autoload_toggle_tooltip",
-                  undefined,
-                  "Payload Manager loads the listed payloads, in order, when the PS5 starts.",
-                )}
-              >
-                {listed
-                  ? tr("pm_autoload_remove", undefined, "Don't load at boot")
-                  : tr("pm_autoload_add", undefined, "Load at boot")}
-              </Button>
-              {listed && (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy !== null || pos <= 0}
-                    onClick={() =>
-                      void setAutoload(
-                        autoload.enabled,
-                        moveEntry(autoload.list, key, -1),
-                      )
-                    }
-                    title={tr("pm_autoload_earlier", undefined, "Load earlier")}
-                    aria-label={tr(
-                      "pm_autoload_earlier",
-                      undefined,
-                      "Load earlier",
-                    )}
-                  >
-                    <ArrowUp size={12} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy !== null || pos >= order.length - 1}
-                    onClick={() =>
-                      void setAutoload(
-                        autoload.enabled,
-                        moveEntry(autoload.list, key, 1),
-                      )
-                    }
-                    title={tr("pm_autoload_later", undefined, "Load later")}
-                    aria-label={tr(
-                      "pm_autoload_later",
-                      undefined,
-                      "Load later",
-                    )}
-                  >
-                    <ArrowDown size={12} />
-                  </Button>
-                </>
-              )}
-            </>
-          )}
-          {to && recorded && to.html_url && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<ExternalLink size={12} />}
-              onClick={() => void openExternalUrl(to.html_url)}
-              title={tr(
-                "pm_update_page_tooltip",
-                undefined,
-                "ps5upload doesn't download payloads. Get the newer file from its project page, then store it here.",
-              )}
-            >
-              {tr(
-                "pu_out_open_page",
-                { version: to.tag },
-                `${to.tag} is out — open project page`,
-              )}
-            </Button>
-          )}
-          {/* Running already: launching starts a second copy, so it is not the row's main action. */}
-          <Button
-            variant={live ? "ghost" : "primary"}
-            size="sm"
-            leftIcon={
-              busy === `launch:${p.path}` ? (
-                <Spinner size={12} tone="inherit" />
-              ) : (
-                <Play size={12} />
-              )
-            }
-            disabled={busy !== null || !!live?.busy}
-            onClick={() => void launch(p)}
-          >
-            {tr("pm_launch", undefined, "Launch")}
-          </Button>
-          {live?.canStop && (
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<Skull size={12} />}
-              disabled={live.busy}
-              onClick={live.onStop}
-            >
-              {tr("hub_stop", undefined, "Stop")}
-            </Button>
-          )}
-          {p.path.startsWith("/data/pldmgr/") && (
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<Trash2 size={12} />}
-              disabled={busy !== null || !!live?.busy}
-              onClick={() => void remove(p)}
-            >
-              {tr("delete", undefined, "Delete")}
-            </Button>
-          )}
-        </div>
-      </li>
-    );
   };
 
   if (part === "saved") {
@@ -1089,17 +820,41 @@ export default function PayloadManagerPanel({
     return (
       <section className="space-y-2" data-testid="pm-saved-list">
         {dialog}
-        <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-            {tr("pm_saved_header", { n: all }, `Your payloads · ${all}`)}
-          </h3>
-          <p className="mt-0.5 text-xs text-[var(--color-muted)]">
-            {tr(
-              "pm_saved_hint",
-              undefined,
-              "Kept in Payload Manager on the PS5. Its boot list and settings are under Manage on its card.",
-            )}
-          </p>
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+              {tr("pm_saved_header_v2", { n: all }, `Saved in Payload Manager · ${all}`)}
+            </h3>
+            <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+              {tr(
+                "pm_saved_hint_v2",
+                undefined,
+                "These stay on the PS5. Use a payload's ⋯ menu to remove it or load it at boot.",
+              )}
+            </p>
+          </div>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".elf,.bin"
+            className="hidden"
+            data-testid="pm-add-saved-file"
+            onChange={(e) => {
+              const f = e.currentTarget.files?.[0];
+              e.currentTarget.value = "";
+              if (f) void addLocal(f);
+            }}
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Plus size={12} />}
+            loading={busy === "add:local"}
+            disabled={busy !== null}
+            onClick={() => fileInput.current?.click()}
+          >
+            {tr("pm_add_file", undefined, "Add a file…")}
+          </Button>
         </div>
         {view.payloadsError ? (
           <ErrorCard
@@ -1113,9 +868,9 @@ export default function PayloadManagerPanel({
         ) : all === 0 ? (
           <p className="text-sm text-[var(--color-muted)]">
             {tr(
-              "pm_saved_empty",
+              "pm_saved_empty_v2",
               undefined,
-              "Nothing is stored in Payload Manager yet. Add a payload under Manage on its card.",
+              "Nothing is saved in Payload Manager yet. Add a file here, or a payload from the Library.",
             )}
           </p>
         ) : (
@@ -1321,106 +1076,6 @@ export default function PayloadManagerPanel({
             </p>
           )}
         </section>
-      )}
-
-      <section className="surface-panel space-y-3 p-4">
-        <header className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-          {tr("pm_add_header", undefined, "Add to Payload Manager")}
-        </header>
-        <div className="flex flex-wrap items-end gap-2">
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".elf,.bin"
-            className="hidden"
-            data-testid="pm-add-file"
-            onChange={(e) => {
-              const f = e.currentTarget.files?.[0];
-              e.currentTarget.value = "";
-              if (f) void addLocal(f);
-            }}
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            leftIcon={
-              busy === "add:local" ? (
-                <Spinner size={12} tone="inherit" />
-              ) : (
-                <Upload size={12} />
-              )
-            }
-            disabled={busy !== null}
-            onClick={() => fileInput.current?.click()}
-          >
-            {tr("pm_add_local", undefined, "From this computer…")}
-          </Button>
-          {inventory.length > 0 && (
-            <>
-              <div className="min-w-48">
-                <Select
-                  aria-label={tr(
-                    "pm_add_saved_label",
-                    undefined,
-                    "Saved catalogue payload",
-                  )}
-                  value={pick}
-                  onChange={(e) => setPick(e.currentTarget.value)}
-                  disabled={busy !== null}
-                  options={[
-                    {
-                      value: "",
-                      label: tr(
-                        "pm_add_catalogue_pick",
-                        undefined,
-                        "Catalogue payload…",
-                      ),
-                    },
-                    ...inventory.map((e) => ({
-                      value: e.payload_id,
-                      label: `${nameOf(e.payload_id)} ${e.version}`,
-                    })),
-                  ]}
-                />
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={
-                  busy === "add:catalogue" ? (
-                    <Spinner size={12} tone="inherit" />
-                  ) : (
-                    <Plus size={12} />
-                  )
-                }
-                disabled={busy !== null || !pick}
-                onClick={() => void addCatalogue(pick)}
-              >
-                {tr("payloads_pm_store", undefined, "Store in Payload Manager")}
-              </Button>
-            </>
-          )}
-        </div>
-        <p className="text-xs text-[var(--color-muted)]">
-          {tr(
-            "pm_add_hint",
-            undefined,
-            "Payload Manager keeps the file on the PS5, launches it from here or at boot, and lists it in its own menu. A payload stored from the catalogue is offered here when the catalogue has a newer release.",
-          )}
-        </p>
-      </section>
-
-      {view.payloads.length > 0 && (
-        <p
-          className="text-xs text-[var(--color-muted)]"
-          data-testid="pm-saved-elsewhere"
-        >
-          {tr(
-            "pm_saved_elsewhere",
-            undefined,
-            "The payloads it keeps are listed under Your payloads at the top of this tab.",
-          )}
-        </p>
       )}
 
       {autoload && unmatched.length > 0 && (

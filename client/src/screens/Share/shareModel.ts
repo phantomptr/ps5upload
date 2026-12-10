@@ -162,6 +162,7 @@ function readKeyAction(v: unknown): KeyAction | null {
   const hit = PAD_ACTIONS.find(({ action: a }) => {
     if ("button" in a) return v.button === a.button && v.stick === undefined && v.trigger === undefined;
     if ("stick" in a) return v.stick === a.stick && v.dir === a.dir && v.button === undefined && v.trigger === undefined;
+    if ("swipe" in a) return v.swipe === a.swipe && v.button === undefined && v.stick === undefined && v.trigger === undefined;
     return v.trigger === a.trigger && v.button === undefined && v.stick === undefined;
   });
   return hit ? hit.action : null;

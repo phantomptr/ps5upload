@@ -86,11 +86,12 @@ export function touchAt(fx: number, fy: number): [number, number] {
   return [Math.round(c(fx) * 1919), Math.round(c(fy) * 941)];
 }
 
-/** What a key does: a button, a stick direction, or a trigger. */
+/** What a key does: a button, a stick direction, a trigger, or a touchpad swipe (lib/padSwipe.ts). */
 export type KeyAction =
   | { button: number }
   | { stick: "lx" | "ly" | "rx" | "ry"; dir: -1 | 1 }
-  | { trigger: "l2" | "r2" };
+  | { trigger: "l2" | "r2" }
+  | { swipe: "up" | "down" | "left" | "right" };
 
 /** The default keyboard map (KeyboardEvent.code → action). */
 export const DEFAULT_KEYMAP: Record<string, KeyAction> = {
@@ -144,6 +145,10 @@ export const PAD_ACTIONS: ReadonlyArray<{ id: string; label: string; action: Key
   { id: "create", label: "Create", action: { button: PadButton.SHARE } },
   { id: "ps", label: "PS button", action: { button: PadButton.PS } },
   { id: "touchpad", label: "Touchpad press", action: { button: PadButton.TOUCHPAD } },
+  { id: "swipe_up", label: "Touchpad swipe up", action: { swipe: "up" } },
+  { id: "swipe_down", label: "Touchpad swipe down", action: { swipe: "down" } },
+  { id: "swipe_left", label: "Touchpad swipe left", action: { swipe: "left" } },
+  { id: "swipe_right", label: "Touchpad swipe right", action: { swipe: "right" } },
   { id: "ls_up", label: "Left stick up", action: { stick: "ly", dir: -1 } },
   { id: "ls_down", label: "Left stick down", action: { stick: "ly", dir: 1 } },
   { id: "ls_left", label: "Left stick left", action: { stick: "lx", dir: -1 } },
@@ -201,9 +206,23 @@ export function padFromKeys(held: Iterable<string>, keymap: Record<string, KeyAc
     if (!a) continue;
     if ("button" in a) p.buttons |= a.button;
     else if ("stick" in a) p[a.stick] = clampAxis(p[a.stick] + a.dir * 32767);
-    else p[a.trigger] = 255;
+    else if ("trigger" in a) p[a.trigger] = 255;
+    // A swipe takes time: swipesFromKeys.
   }
   return p;
+}
+
+/** The touchpad swipes the held keys ask for. */
+export function swipesFromKeys(
+  held: Iterable<string>,
+  keymap: Record<string, KeyAction> = DEFAULT_KEYMAP,
+): Array<"up" | "down" | "left" | "right"> {
+  const out: Array<"up" | "down" | "left" | "right"> = [];
+  for (const code of held) {
+    const a = keymap[code];
+    if (a && "swipe" in a) out.push(a.swipe);
+  }
+  return out;
 }
 
 /** Gamepad API "standard" mapping, button index → pad bit (6/7 are the analog triggers; 17 is

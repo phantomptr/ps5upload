@@ -18,6 +18,7 @@ import {
 } from "../lib/pageFill";
 import { setScreenWakeReason } from "../lib/androidScreenWake";
 import { setPadForwardReason } from "../lib/androidPadBridge";
+import { installPadTouchReceiver, setPadTouchpad } from "../lib/padTouchpad";
 import { rpInput } from "../state/rpInput";
 import { makeWatchPlayer, type MsePlayer, type WatchPlayer, type WatchProblem } from "./watchPlayer";
 import { OpenOnWifi, useHubDown } from "../join/OpenOnWifi";
@@ -220,9 +221,12 @@ export function PadApp({
   useEffect(() => {
     setScreenWakeReason("pad-remote", true);
     setPadForwardReason("pad-remote", true);
+    installPadTouchReceiver();
+    setPadTouchpad(true, undefined, "pad");
     return () => {
       setScreenWakeReason("pad-remote", false);
       setPadForwardReason("pad-remote", false);
+      setPadTouchpad(false, undefined, "pad");
     };
   }, []);
 

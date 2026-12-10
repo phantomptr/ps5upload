@@ -32,6 +32,7 @@ pub mod host_info;
 pub mod host_names;
 pub mod hw;
 pub mod install_cancel;
+pub mod install_help;
 pub mod installer_client;
 pub mod kraken;
 pub mod leases;

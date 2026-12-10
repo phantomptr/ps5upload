@@ -1,5 +1,5 @@
-import { Boxes, Gamepad2, Layers, Rocket } from "lucide-react";
-import { useState } from "react";
+import { Boxes, ChevronRight, Gamepad2, Rocket } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 
 import TabbedShell, { type TabbedShellTab } from "../../layout/TabbedShell";
@@ -21,22 +21,17 @@ import {
 } from "./payloadTabs";
 
 /**
- * Payloads — URL-routed tabs:
+ * Payloads: three URL-routed tabs, one job each.
  *
- *   - **catalog**: a guide to third-party homebrew: what each does and its project page
- *     (the app doesn't download payloads; the user sends the file they got).
- *   - **send**: arbitrary ELF/BIN/JS/LUA/JAR picker. Includes
- *     playlists and recent-sends history.
- *   - **ps5** ("On your PS5"): a card per payload running or installed on the
- *     console; ShadowMount+, nanoDNS, Payload Manager and Hush open
- *     their own panel from the card. Available in the browser and native apps.
- *   - **running**: every process running on the console (stop or restart one), then the
- *     ports in use (found by binding each port, so a port can't be tied to a pid; the two
- *     lists stay separate on the one tab).
+ *   - **catalog** ("Library"): every payload once: download it, update it, send it, keep it in
+ *     Payload Manager.
+ *   - **ps5** ("On the PS5"): what Payload Manager keeps and what runs, each with its own panel
+ *     (ShadowMount+, nanoDNS, Payload Manager, Hush). Every process and the ports in use fold up
+ *     at its end.
+ *   - **send** ("Send payload"): a file of your own, playlists and recent sends.
  *
- * The integrations used to be tabs of their own; `?tab=manager|shadowmount|
- * nanodns` now opens their card. Processes and Ports were their own screen
- * (/processes), then two tabs here; old links open Running.
+ * Retired tabs (`?tab=manager|shadowmount|nanodns|running|processes|ports`) and /processes open
+ * the part that replaced them (payloadTabs.ts).
  */
 
 type TabId = PayloadTabId;
@@ -44,7 +39,6 @@ type TabId = PayloadTabId;
 export default function PayloadsScreen() {
   const tr = useTr();
   const [params] = useSearchParams();
-  const [processCount, setProcessCount] = useState<number | undefined>(undefined);
   const host = useConnectionStore((s) => s.host);
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
   // "Connected" for picking the default tab: a console is set and not known to be down.
@@ -59,12 +53,23 @@ export default function PayloadsScreen() {
     {
       id: "catalog",
       icon: Boxes,
-      key: "payloads_tab_catalog",
-      fallback: "Catalog",
+      key: "payloads_tab_library",
+      fallback: "Library",
       description: tr(
-        "payloads_description_catalog_guide",
+        "payloads_description_library",
         undefined,
-        "Third-party PS5 homebrew payloads that work with ps5upload: what each one does and where its project page is. ps5upload doesn't download them: get a payload from its project page, then send the file with Send a file….",
+        "Download payloads, keep them up to date, and send them to your PS5. They are made by other people.",
+      ),
+    },
+    {
+      id: "ps5",
+      icon: Gamepad2,
+      key: "payloads_tab_on_ps5",
+      fallback: "On the PS5",
+      description: tr(
+        "payloads_description_on_ps5",
+        undefined,
+        "What's saved in Payload Manager and what's running now.",
       ),
     },
     {
@@ -78,46 +83,16 @@ export default function PayloadsScreen() {
         "Send any PS5 payload file — .elf, .bin, .js, .lua, or .jar (kstuff, custom homebrew loaders, browser-stage exploits, plugin scripts, BD-JB JARs) — to your PS5. Same flow as the Connection screen, just pointed at a file you choose. The port follows the file type (.elf/.bin 9021, .jar 9025, .lua 9026, .js 50000); change it only if your loader listens elsewhere.",
       ),
     },
-    {
-      id: "ps5",
-      icon: Gamepad2,
-      key: "payloads_tab_ps5",
-      fallback: "On your PS5",
-      description: tr(
-        "payloads_description_ps5_v2",
-        undefined,
-        "Your payloads: what's saved in Payload Manager and what's running, with their pages and settings.",
-      ),
-    },
-    {
-      id: "running",
-      icon: Layers,
-      key: "payloads_tab_running",
-      fallback: "Running",
-      description: tr(
-        "payloads_description_running_v2",
-        undefined,
-        "Every process on the PS5, for stopping one by hand, and the ports in use. Take care with system processes: stopping the wrong one can freeze the console.",
-      ),
-    },
   ];
   const tabs = allTabs.filter((t) => available.includes(t.id));
 
   const renderPanel = (id: TabId) => {
     if (id === "send") return native ? <SendPanel /> : <BrowserSendPanel />;
-    if (id === "ps5") return <OnPs5Panel />;
-    if (id === "running") {
+    if (id === "ps5") {
       return (
-        <div className="flex flex-col gap-8">
-          <ProcessesPanel onCount={setProcessCount} />
-          <section id="ports" aria-labelledby="payloads-ports-heading" className="flex flex-col gap-3">
-            <h2 id="payloads-ports-heading" className="text-base font-semibold">
-              {tr("payloads_ports_heading", undefined, "Ports in use")}
-            </h2>
-            <ConnectionGate require="payload">
-              <PortsPanel />
-            </ConnectionGate>
-          </section>
+        <div className="flex flex-col gap-6">
+          <OnPs5Panel />
+          <ProcessesSection open={params.get("open") === "processes"} />
         </div>
       );
     }
@@ -130,10 +105,53 @@ export default function PayloadsScreen() {
       titleIcon={Boxes}
       titleKey="payloads_title"
       titleFallback="Payloads"
-      count={params.get("tab") === "running" ? processCount : undefined}
       tabs={tabs}
       defaultTab={defaultPayloadTab(connected)}
       renderPanel={renderPanel}
     />
+  );
+}
+
+/** Every process on the PS5 and the ports in use, folded: most visits don't need them. Read only
+ *  while open. `open`: a link asked for it. */
+function ProcessesSection({ open: asked }: { open: boolean }) {
+  const tr = useTr();
+  const [open, setOpen] = useState(asked);
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!asked) return;
+    setOpen(true);
+    ref.current?.scrollIntoView({ block: "start" });
+  }, [asked]);
+  return (
+    <section ref={ref} id="processes" className="flex flex-col gap-3" data-testid="payloads-processes">
+      <button
+        type="button"
+        className="flex items-center gap-2 self-start text-sm font-semibold"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <ChevronRight size={14} aria-hidden className={open ? "rotate-90" : "rtl:rotate-180"} />
+        {tr("payloads_all_processes", undefined, "All processes and ports")}
+      </button>
+      {open && (
+        <>
+          <p className="text-xs text-[var(--color-muted)]">
+            {tr(
+              "payloads_description_running_v2",
+              undefined,
+              "Every process on the PS5, for stopping one by hand, and the ports in use. Take care with system processes: stopping the wrong one can freeze the console.",
+            )}
+          </p>
+          <ProcessesPanel />
+          <h3 id="payloads-ports-heading" className="text-base font-semibold">
+            {tr("payloads_ports_heading", undefined, "Ports in use")}
+          </h3>
+          <ConnectionGate require="payload">
+            <PortsPanel />
+          </ConnectionGate>
+        </>
+      )}
+    </section>
   );
 }

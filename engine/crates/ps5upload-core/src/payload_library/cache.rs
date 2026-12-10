@@ -1,5 +1,5 @@
-//! The local copies of payloads: files the user got earlier (older versions of the app downloaded
-//! them; the app no longer downloads payloads). A send uses a local copy or a file the user picks.
+//! The local copies of payloads: files the user downloaded (`downloads.rs`,
+//! `user_sources.rs`). A send uses a local copy or a file the user picks.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -172,7 +172,7 @@ impl Library {
         Err(LibraryError::new(
             NOT_ON_THIS_COMPUTER,
             format!(
-                "{what}. ps5upload no longer downloads payloads: get it from its project \
+                "{what}. Download it in Payloads › Library, or get it from its project \
                  page{page} and send the file."
             ),
         ))
@@ -294,7 +294,7 @@ mod tests {
         let e = lib.local_copy(KSTUFF_ID, Some("v2")).unwrap_err();
         assert_eq!(e.code, NOT_ON_THIS_COMPUTER);
         assert!(e.message.contains("v2 isn't on this computer (it has v1)"));
-        assert!(e.message.contains("no longer downloads payloads"));
+        assert!(e.message.contains("Download it in Payloads"));
         assert!(http.asked.lock().unwrap().is_empty());
     }
 

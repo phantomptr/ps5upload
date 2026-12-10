@@ -46,8 +46,8 @@ import {
   type PlaylistStep,
 } from "../lib/playlistOps";
 
-/** The payload library for `resolveRepoStepPath`. Only saved copies: the app never downloads
- *  payloads. */
+/** The payload library for `resolveRepoStepPath`. Only saved copies: a step never downloads
+ *  a payload itself (Payloads › Library does). */
 const REPO_RESOLVE_DEPS = {
   localInventory: () => payloadsLocalInventory(),
 };

@@ -23,6 +23,10 @@ function actionLabel(tr: Tr, id: string, l: string): string {
     case "create": return tr("rp_action_create", undefined, l);
     case "ps": return tr("rp_action_ps", undefined, l);
     case "touchpad": return tr("rp_action_touchpad", undefined, l);
+    case "swipe_up": return tr("rp_action_swipe_up", undefined, l);
+    case "swipe_down": return tr("rp_action_swipe_down", undefined, l);
+    case "swipe_left": return tr("rp_action_swipe_left", undefined, l);
+    case "swipe_right": return tr("rp_action_swipe_right", undefined, l);
     case "ls_up": return tr("rp_action_ls_up", undefined, l);
     case "ls_down": return tr("rp_action_ls_down", undefined, l);
     case "ls_left": return tr("rp_action_ls_left", undefined, l);

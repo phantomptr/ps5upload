@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define SCR_PKG_MAGIC 0x7F434E54u     /* "\x7FCNT" */
 #define SCR_PKG_MAGIC_FIH 0x7F464948u /* "\x7FFIH": the PS5 container */
@@ -494,4 +495,10 @@ int scr_kraken_mountable(const char *path, int is_dir) {
     size_t n = strlen(path);
     return n > 4 && path[n - 4] == '.' && (path[n - 3] | 0x20) == 'p' && (path[n - 2] | 0x20) == 'k' &&
            (path[n - 1] | 0x20) == 'g';
+}
+
+int scr_app_file_is_game(const char *name) {
+    size_t n = name ? strlen(name) : 0;
+    if (n > 4 && (strcasecmp(name + n - 4, ".pkg") == 0 || strcasecmp(name + n - 4, ".lnk") == 0)) return 1;
+    return n > 0 && strcasecmp(name, "eboot.bin") == 0;
 }

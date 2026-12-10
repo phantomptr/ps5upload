@@ -38,6 +38,7 @@
 #include "library_manifest.h"
 #include "config.h"
 #include "files_handoff.h"
+#include "install_help.h"
 #include "files_prefs.h"
 #include "console_tasks.h"
 #include "fs_jobs.h"
@@ -2774,6 +2775,26 @@ static void r_files_handoff_put(const char *b, size_t n, uint8_t *out, int fd) {
     else send_json(fd, 200, "{}", 2);
 }
 
+/* ---- "Install through <computer>" (install_help.c, #1170): a package on a share, installed by a
+ * PS5Upload elsewhere that has the share saved ---- */
+
+static void r_install_help(const char *b, size_t n, uint8_t *out, int fd) {
+    int st = install_help_list(files_handoff_now_ms(), (char *)out, API_OUT_MAX);
+    (void)b;
+    (void)n;
+    send_json(fd, st, (const char *)out, strlen((const char *)out));
+}
+
+static void r_install_help_request(const char *b, size_t n, uint8_t *out, int fd) {
+    int st = install_help_request(b, n, files_handoff_now_ms(), (char *)out, API_OUT_MAX);
+    send_json(fd, st, (const char *)out, strlen((const char *)out));
+}
+
+static void r_install_help_cancel(const char *b, size_t n, uint8_t *out, int fd) {
+    int st = install_help_cancel(b, n, files_handoff_now_ms(), (char *)out, API_OUT_MAX);
+    send_json(fd, st, (const char *)out, strlen((const char *)out));
+}
+
 /* ---- console clean-up (storage_cleanup.c): the same calls the PC app makes ---- */
 
 static void send_cleanup(int fd, int len, const uint8_t *out) {
@@ -4254,6 +4275,9 @@ static const struct {
     { "/api/files/prefs/set", r_files_prefs_set },
     { "/api/files/handoff/take", r_files_handoff_take },
     { "/api/files/handoff/put", r_files_handoff_put },
+    { "/api/install-help", r_install_help },
+    { "/api/install-help/request", r_install_help_request },
+    { "/api/install-help/cancel", r_install_help_cancel },
     { "/api/fs/list", r_fs_list },
     { "/api/fs/stat", r_fs_stat },
     { "/api/fs/mkdir", r_fs_mkdir },

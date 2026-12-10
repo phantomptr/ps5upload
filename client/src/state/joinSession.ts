@@ -12,6 +12,7 @@ import { bridgeSocket } from "../join/bridgeSocket";
 import { urlPath } from "../join/netPath";
 import { joinTries, raceTransport } from "../join/pathRace";
 import { holdWhileJoined, JoinSession } from "../join/session";
+import "../lib/padTouchpadNative";
 import { hubSocketUrl, rtcTransport, type JoinSocket } from "../join/rtcTransport";
 import { knockPlan } from "../lib/room/knock";
 import { myNetTier } from "../lib/room/myNet";

@@ -668,6 +668,11 @@ value = 215
 name = "METHOD_APP_LINK"
 ty = "u16"
 value = 216
+# "Install through <computer>": engines' offers, the console page's requests, #1170 (payload/src/install_help.c)
+[[const]]
+name = "METHOD_INSTALL_HELP"
+ty = "u16"
+value = 217
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"

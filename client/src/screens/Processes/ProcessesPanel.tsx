@@ -58,7 +58,7 @@ const RESTART_RELAUNCH_DELAY_MS = 1200;
 
 type SortKey = "memory" | "pid" | "name" | "threads";
 
-export function ProcessesPanel({ onCount }: { onCount: (n: number | undefined) => void }) {
+export function ProcessesPanel({ onCount }: { onCount?: (n: number | undefined) => void }) {
   const tr = useTr();
   const host = useConnectionStore((s) => s.host);
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
@@ -264,7 +264,7 @@ export function ProcessesPanel({ onCount }: { onCount: (n: number | undefined) =
 
   const systemCount = procs.filter((p) => p.kind === "system").length;
   useEffect(() => {
-    onCount(procs.length || undefined);
+    onCount?.(procs.length || undefined);
   }, [procs.length, onCount]);
 
   return (

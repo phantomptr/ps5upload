@@ -1,5 +1,5 @@
 import { Button, Select, Toggle } from "../../components";
-import { isDefaultMap, PAD_CONTROLS, setMapping, type PadControl } from "../../lib/rpButtonMap";
+import { isDefaultMap, PAD_CONTROLS, setMapping, type PadControl, type PadTarget } from "../../lib/rpButtonMap";
 import { useTr } from "../../state/lang";
 import { useRemotePlayStore } from "../../state/remotePlay";
 
@@ -17,6 +17,11 @@ export function ButtonRemap() {
   };
   const options = [
     ...PAD_CONTROLS.map((c) => ({ value: c.id, label: name(c.id) })),
+    // For a controller with no touchpad.
+    { value: "swipe_up", label: tr("rp_action_swipe_up", undefined, "Touchpad swipe up") },
+    { value: "swipe_down", label: tr("rp_action_swipe_down", undefined, "Touchpad swipe down") },
+    { value: "swipe_left", label: tr("rp_action_swipe_left", undefined, "Touchpad swipe left") },
+    { value: "swipe_right", label: tr("rp_action_swipe_right", undefined, "Touchpad swipe right") },
     { value: "none", label: tr("rp_buttons_none", undefined, "Nothing") },
   ];
   return (
@@ -38,7 +43,7 @@ export function ButtonRemap() {
               aria-label={name(c.id)}
               value={map[c.id] ?? c.id}
               onChange={(e) =>
-                setPrefs({ buttonMap: setMapping(map, c.id, e.target.value as PadControl | "none") })
+                setPrefs({ buttonMap: setMapping(map, c.id, e.target.value as PadTarget) })
               }
               data-testid={`rp-button-${c.id}`}
               options={options}

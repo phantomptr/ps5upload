@@ -166,6 +166,7 @@ pub const METHOD_INSTALL_CANCEL: u16 = 213;
 pub const METHOD_ADDON_UNINSTALL: u16 = 214;
 pub const METHOD_FOLDER_REBIND: u16 = 215;
 pub const METHOD_APP_LINK: u16 = 216;
+pub const METHOD_INSTALL_HELP: u16 = 217;
 pub const JOB_OP_DELETE: u8 = 1;
 pub const JOB_OP_CHMOD_R: u8 = 2;
 pub const JOB_OP_HASH: u8 = 3;

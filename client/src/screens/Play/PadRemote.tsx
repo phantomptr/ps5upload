@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { padDeviceId } from "../../lib/padClient";
+import "../../lib/padTouchpadNative";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 import { PadApp } from "../../pad/PadApp";
 import { Button } from "../../components";

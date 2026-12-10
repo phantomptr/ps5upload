@@ -101,10 +101,19 @@ export function restoreCheck(host: string, titleId: string): Promise<RestoreRepl
   return call<RestoreReply>("check", host, { title_id: titleId });
 }
 
-/** Every game the console has the package of but no home-screen record for. Read-only. */
-export async function restoreCandidates(host: string): Promise<RestoreCandidate[]> {
-  const r = await call<{ titles?: RestoreCandidate[] }>("candidates", host, {});
-  return r.titles ?? [];
+/** A removed game's leftover: still in the installed list, with nothing of the game left (#1165). */
+export interface LeftoverTitle {
+  title_id: string;
+  title_name: string;
+}
+
+/** Every game the console has the package of but no home-screen record for, and the removed games
+ *  still listed (none from an older engine). Read-only. */
+export async function restoreCandidatesAndLeftovers(
+  host: string,
+): Promise<{ titles: RestoreCandidate[]; leftovers: LeftoverTitle[] }> {
+  const r = await call<{ titles?: RestoreCandidate[]; leftovers?: LeftoverTitle[] }>("candidates", host, {});
+  return { titles: r.titles ?? [], leftovers: Array.isArray(r.leftovers) ? r.leftovers : [] };
 }
 
 /** Start restoring one or more titles (one install after the other). */

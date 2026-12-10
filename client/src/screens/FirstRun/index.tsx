@@ -41,9 +41,9 @@ import { humanizeCaught } from "../../lib/humanizeError";
  *
  * Goal: take a brand-new user from "I just opened the app" to
  * "kstuff + ShadowMount+ + ps5upload all loaded and verified" in
- * one screen. The app never downloads payloads: the user gets kstuff and
- * ShadowMount+ from their projects and picks the files here (a copy an older
- * version of the app downloaded into its library is used when none is picked).
+ * one screen. The user downloads kstuff and
+ * ShadowMount+ in Payloads › Library (or from their projects) and picks the files here (a copy
+ * saved in the app's library is used when none is picked).
  *
  * Sections (each gates the next):
  *   1. Connect       — ip + reachability (uses existing portCheck)
@@ -502,9 +502,9 @@ export default function FirstRunScreen() {
           >
             <p className="mb-3 text-xs text-[var(--color-muted)]">
               {tr(
-                "first_run_step3_hint_files",
+                "first_run_step3_hint_files_v2",
                 undefined,
-                "ps5upload doesn't download payloads. Get kstuff and ShadowMount+ (optional) from their project pages, choose the files here, and they are sent to your PS5 in the right order with the recommended waits, then ps5upload's helper.",
+                "Choose your kstuff and ShadowMount+ (optional) files here: download them in Payloads › Library or from their project pages. They are sent to your PS5 in the right order with the recommended waits, then ps5upload's helper.",
               )}
             </p>
             <ul className="mb-3 space-y-2">

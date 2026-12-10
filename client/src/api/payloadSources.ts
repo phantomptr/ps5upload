@@ -102,7 +102,7 @@ export class PayloadSourceError extends Error {
 /** A download can take a while on a slow line; the engine ends a stalled one itself. */
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
-async function call<T>(method: string, path: string, body?: unknown, timeoutMs = 45_000): Promise<T> {
+export async function payloadCall<T>(method: string, path: string, body?: unknown, timeoutMs = 45_000): Promise<T> {
   const res = await fetch(`${getEngineUrl()}${path}`, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
@@ -124,33 +124,33 @@ async function call<T>(method: string, path: string, body?: unknown, timeoutMs =
  *  without it nothing asks the network. */
 export async function listPayloadSources(check = false, force = false): Promise<PayloadSource[]> {
   const q = check ? `?check=1${force ? "&force=1" : ""}` : "";
-  const v = await call<{ sources?: PayloadSource[] }>("GET", `/api/payloads/repos${q}`, undefined, 120_000);
+  const v = await payloadCall<{ sources?: PayloadSource[] }>("GET", `/api/payloads/repos${q}`, undefined, 120_000);
   return Array.isArray(v.sources) ? v.sources : [];
 }
 
 /** A project's newest releases with payload files, for picking the file. Saves nothing. */
 export function previewPayloadSource(url: string): Promise<SourcePreview> {
-  return call("POST", "/api/payloads/repos/preview", { url });
+  return payloadCall("POST", "/api/payloads/repos/preview", { url });
 }
 
 /** Add a project with the picked file (adding one again changes its file). Asks no network. */
 export function addPayloadSource(url: string, fileName: string): Promise<PayloadSource> {
-  return call("POST", "/api/payloads/repos", { url, file_name: fileName });
+  return payloadCall("POST", "/api/payloads/repos", { url, file_name: fileName });
 }
 
 /** Change a source's file, or pick it for one added before 12.6.0. */
 export function setPayloadSourceFile(id: string, fileName: string): Promise<PayloadSource> {
-  return call("PUT", `/api/payloads/repos/${encodeURIComponent(id)}/file`, { file_name: fileName });
+  return payloadCall("PUT", `/api/payloads/repos/${encodeURIComponent(id)}/file`, { file_name: fileName });
 }
 
 /** Download the newest release's file into the payload folder (checked before it replaces the
  *  copy there). */
 export function downloadPayloadSource(id: string): Promise<PayloadSource> {
-  return call("POST", `/api/payloads/repos/${encodeURIComponent(id)}/download`, {}, DOWNLOAD_TIMEOUT_MS);
+  return payloadCall("POST", `/api/payloads/repos/${encodeURIComponent(id)}/download`, {}, DOWNLOAD_TIMEOUT_MS);
 }
 
 /** Remove a source and its downloaded file. */
 export async function removePayloadSource(id: string): Promise<boolean> {
-  const v = await call<{ removed?: boolean }>("DELETE", `/api/payloads/repos/${encodeURIComponent(id)}`);
+  const v = await payloadCall<{ removed?: boolean }>("DELETE", `/api/payloads/repos/${encodeURIComponent(id)}`);
   return v.removed === true;
 }

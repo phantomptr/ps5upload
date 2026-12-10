@@ -33,18 +33,18 @@ const overview = (n: number): PmOverview => ({
 });
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 
-describe("Your payloads on the On your PS5 tab", () => {
+describe("Saved payloads on the On the PS5 tab", () => {
   it("lists every saved payload from the tab's overview, each with its actions", () => {
     usePmViewStore.getState().put(HOST, overview(20));
     const html = renderToStaticMarkup(<PayloadManagerPanel part="saved" />);
     expect(html).toContain('data-testid="pm-saved-list"');
-    expect(html).toContain("Your payloads · 20");
+    expect(html).toContain("Saved in Payload Manager · 20");
     expect(count(html, 'data-testid="pm-row-name"')).toBe(20);
-    expect(count(html, 'data-testid="pm-row-actions"')).toBe(20);
     expect(count(html, "Launch</")).toBe(20);
-    // A boot toggle on every row: one is loaded at boot, the rest can be added.
-    expect(count(html, "load at boot</")).toBe(1);
-    expect(count(html, "Load at boot</")).toBe(19);
+    // Every row has its menu (boot, remove), and says when it loads at boot.
+    expect(count(html, 'aria-label="More for')).toBe(20);
+    expect(count(html, "boot #1")).toBe(1);
+    expect(html).toContain("Add a file…");
     // Payload Manager's own settings stay under Manage on its card.
     expect(html).not.toContain("Payload Manager 0.6.0 on the PS5");
   });
@@ -66,7 +66,7 @@ describe("Your payloads on the On your PS5 tab", () => {
     const html = renderToStaticMarkup(
       <PayloadManagerPanel part="saved" running={running} />,
     );
-    expect(html).toContain("Running · PID 120");
+    expect(html).toContain("Running");
     expect(count(html, "Stop</")).toBe(1);
   });
 

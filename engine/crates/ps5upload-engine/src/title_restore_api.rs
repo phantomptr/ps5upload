@@ -376,74 +376,140 @@ pub struct Candidate {
     pub check: RestoreReply,
 }
 
+/// A title the installed list still shows with nothing of the game left (#1165).
+#[derive(Debug, Clone, Serialize)]
+pub struct Leftover {
+    pub title_id: String,
+    pub title_name: String,
+}
+
+/// Whether a title app.db does not name is a removed game's leftover. `shown`: it has the info
+/// folder the installed list is read from. `folder_games`: None when they could not be read.
+fn is_leftover(
+    check: &RestoreReply,
+    shown: bool,
+    folder_games: Option<&std::collections::HashSet<String>>,
+) -> bool {
+    shown
+        && check.ok
+        && check.state == "not_installed"
+        && folder_games.is_some_and(|g| !g.contains(&check.title_id))
+}
+
 /// `GET /api/ps5/app/restore/candidates?addr=`: every title with an app folder on the internal
 /// drive, USB extended storage or M.2 that app.db does not list, with the helper's check of each
 /// (`check.state` `restorable` can be put back; `pending` has a restore to finish). Read-only.
 /// app.db must answer in full: a partial list could make a listed game look missing.
+///
+/// `leftovers`: titles that still have their info folder (so the installed list shows them) with
+/// nothing of the game left: not in app.db, no package on any connected drive, not a folder game
+/// (#1165). Clean Up offers them.
 pub async fn candidates_handler(Query(q): Query<CandidatesQuery>) -> Response {
     let mgmt = crate::pkg_install::normalize_mgmt_addr(&q.addr);
-    let r = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Candidate>> {
-        let db = ps5upload_core::diagnostics::appdb_query(&mgmt)?;
-        if db.truncated || db.err.is_some() {
-            anyhow::bail!(
-                "app.db could not be read in full{}",
-                db.err.map(|e| format!(": {e}")).unwrap_or_default()
-            );
-        }
-        let known: std::collections::HashSet<String> =
-            db.apps.iter().map(|a| a.title_id.clone()).collect();
-        let mut ids: Vec<String> = Vec::new();
-        for root in crate::APP_FOLDER_ROOTS {
-            // A drive that is not there lists nothing.
-            if let Ok((entries, _)) = crate::list_dir_whole(&mgmt, root) {
-                ids.extend(
-                    entries
-                        .into_iter()
-                        .map(|e| e.name)
-                        .filter(|n| crate::looks_like_title_id(n) && !n.starts_with("NPXS")),
+    let r =
+        tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<Candidate>, Vec<Leftover>)> {
+            let db = ps5upload_core::diagnostics::appdb_query(&mgmt)?;
+            if db.truncated || db.err.is_some() {
+                anyhow::bail!(
+                    "app.db could not be read in full{}",
+                    db.err.map(|e| format!(": {e}")).unwrap_or_default()
                 );
             }
-        }
-        ids.sort();
-        ids.dedup();
-        ids.retain(|id| !known.contains(id) && !crate::is_console_webui_tile(id));
-        let mut out = Vec::new();
-        let mut first_error: Option<anyhow::Error> = None;
-        for id in ids.into_iter().take(MAX_TITLES * 2) {
-            // One title the helper can't check is left out (and logged), not the whole list;
-            // a helper without the method fails them all.
-            let check = match tr::check(&mgmt, &id) {
-                Ok(c) => c,
-                Err(e) if format!("{e:#}").starts_with(tr::UNSUPPORTED) => return Err(e),
-                Err(e) => {
-                    crate::log_at!(
-                        Warn,
-                        "install",
-                        "restore candidates on {mgmt}: {id} not checked: {e:#}"
+            let known: std::collections::HashSet<String> =
+                db.apps.iter().map(|a| a.title_id.clone()).collect();
+            let mut ids: Vec<String> = Vec::new();
+            for root in crate::APP_FOLDER_ROOTS {
+                // A drive that is not there lists nothing.
+                if let Ok((entries, _)) = crate::list_dir_whole(&mgmt, root) {
+                    ids.extend(
+                        entries
+                            .into_iter()
+                            .map(|e| e.name)
+                            .filter(|n| crate::looks_like_title_id(n) && !n.starts_with("NPXS")),
                     );
-                    first_error.get_or_insert(e);
+                }
+            }
+            ids.sort();
+            ids.dedup();
+            ids.retain(|id| !known.contains(id) && !crate::is_console_webui_tile(id));
+            // The titles the installed list shows that app.db does not name.
+            let shown: std::collections::HashSet<String> =
+                match crate::list_dir_whole(&mgmt, "/user/appmeta") {
+                    Ok((entries, _)) => entries
+                        .into_iter()
+                        .map(|e| e.name)
+                        .filter(|n| {
+                            crate::looks_like_title_id(n)
+                                && !n.starts_with("NPXS")
+                                && !known.contains(n)
+                                && !crate::is_console_webui_tile(n)
+                        })
+                        .collect(),
+                    Err(_) => Default::default(),
+                };
+            ids.extend(shown.iter().cloned());
+            ids.sort();
+            ids.dedup();
+            // Folder and image games (theirs have no package): unreadable, nothing is a leftover.
+            let folder_games: Option<std::collections::HashSet<String>> =
+                ps5upload_core::fs_ops::app_list_registered(&mgmt)
+                    .ok()
+                    .map(|r| {
+                        r.apps
+                            .into_iter()
+                            .filter(|a| !a.src.trim().is_empty() || a.image_backed)
+                            .map(|a| a.title_id)
+                            .collect()
+                    });
+            let mut leftovers = Vec::new();
+            let mut out = Vec::new();
+            let mut first_error: Option<anyhow::Error> = None;
+            for id in ids.into_iter().take(MAX_TITLES * 2) {
+                // One title the helper can't check is left out (and logged), not the whole list;
+                // a helper without the method fails them all.
+                let check = match tr::check(&mgmt, &id) {
+                    Ok(c) => c,
+                    Err(e) if format!("{e:#}").starts_with(tr::UNSUPPORTED) => return Err(e),
+                    Err(e) => {
+                        crate::log_at!(
+                            Warn,
+                            "install",
+                            "restore candidates on {mgmt}: {id} not checked: {e:#}"
+                        );
+                        first_error.get_or_insert(e);
+                        continue;
+                    }
+                };
+                if is_leftover(&check, shown.contains(&id), folder_games.as_ref()) {
+                    let title_name = crate::title_name(&mgmt, &id).unwrap_or_else(|| id.clone());
+                    leftovers.push(Leftover {
+                        title_id: id,
+                        title_name,
+                    });
                     continue;
                 }
-            };
-            if matches!(check.state.as_str(), "not_installed" | "registered") {
-                continue;
+                if matches!(check.state.as_str(), "not_installed" | "registered") {
+                    continue;
+                }
+                let title_name = crate::title_name(&mgmt, &id).unwrap_or_else(|| id.clone());
+                out.push(Candidate {
+                    title_id: id,
+                    title_name,
+                    check,
+                });
             }
-            let title_name = crate::title_name(&mgmt, &id).unwrap_or_else(|| id.clone());
-            out.push(Candidate {
-                title_id: id,
-                title_name,
-                check,
-            });
-        }
-        // Every check failed: that is the console's problem, not an empty list.
-        match first_error {
-            Some(e) if out.is_empty() => Err(e),
-            _ => Ok(out),
-        }
-    })
-    .await;
+            // Every check failed: that is the console's problem, not an empty list.
+            match first_error {
+                Some(e) if out.is_empty() && leftovers.is_empty() => Err(e),
+                _ => Ok((out, leftovers)),
+            }
+        })
+        .await;
     match r {
-        Ok(Ok(list)) => Json(serde_json::json!({"ok": true, "titles": list})).into_response(),
+        Ok(Ok((list, leftovers))) => {
+            Json(serde_json::json!({"ok": true, "titles": list, "leftovers": leftovers}))
+                .into_response()
+        }
         Ok(Err(e)) => helper_failure(&e),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -1075,6 +1141,31 @@ mod tests {
         st.verdict = verdict;
         st.reason = reason;
         st
+    }
+
+    #[test]
+    fn only_a_title_with_nothing_left_is_a_leftover() {
+        let check = |state: &str| RestoreReply {
+            ok: true,
+            title_id: "CUSA05954".into(),
+            state: state.into(),
+            ..Default::default()
+        };
+        let none = std::collections::HashSet::new();
+        let folder: std::collections::HashSet<String> = ["CUSA05954".to_string()].into();
+        assert!(is_leftover(&check("not_installed"), true, Some(&none)));
+        // Not listed, a folder game, unknown folder games, or anything else the check says.
+        assert!(!is_leftover(&check("not_installed"), false, Some(&none)));
+        assert!(!is_leftover(&check("not_installed"), true, Some(&folder)));
+        assert!(!is_leftover(&check("not_installed"), true, None));
+        for state in ["restorable", "pending", "registered", "db_unreadable", ""] {
+            assert!(!is_leftover(&check(state), true, Some(&none)), "{state}");
+        }
+        let failed = RestoreReply {
+            ok: false,
+            ..check("not_installed")
+        };
+        assert!(!is_leftover(&failed, true, Some(&none)));
     }
 
     #[test]

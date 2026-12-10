@@ -79,6 +79,12 @@ export function sourceProblemText(
       return tr("psrc_err_checksum", undefined, "The download didn't match its release's checksum, so it was not kept.");
     case "checksum_unreadable":
       return tr("psrc_err_checksum_read", undefined, "The release's checksum file couldn't be read, so nothing was downloaded.");
+    case "browser_only":
+      return tr(
+        "psrc_err_browser_only",
+        undefined,
+        "Its site only lets a web browser download this file. Get it from the project page, then send it in Send payload.",
+      );
     case "download_cut_short":
       return tr("psrc_err_cut_short", undefined, "The download stopped before the end. Try again.");
     case "asset_not_payload":
