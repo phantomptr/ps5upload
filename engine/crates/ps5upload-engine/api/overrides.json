@@ -74,6 +74,7 @@
   "/api/ps5/health": "health",
   "/api/ps5/helper": "payloads",
   "/api/ps5/hw": "hardware",
+  "/api/ps5/install-help": "install",
   "/api/ps5/link-history": "consoles",
   "/api/ps5/list-dir": "console-files",
   "/api/ps5/payload": "payloads",
@@ -984,6 +985,12 @@
   },
   "POST /api/ps5/files/prefs/set": {
    "summary": "Pin, unpin or note a visit to a folder"
+  },
+  "GET /api/ps5/install-help": {
+   "summary": "Whether this engine installs packages the PS5's own page asks for"
+  },
+  "POST /api/ps5/install-help": {
+   "summary": "Turn installing for the PS5's own page on or off for a console"
   },
   "POST /api/ps5/folder-rebind": {
    "summary": "Read or set whether the helper mounts registered folder games again after a restart"
