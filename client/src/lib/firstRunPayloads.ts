@@ -1,8 +1,7 @@
 import type { PayloadLocalEntry } from "../api/ps5";
 
 /** The file the wizard sends for one payload of the chain: the one the user picked, else the copy
- *  already in the app's payload library (left by an older version of the app, which downloaded
- *  them), else none. The app never downloads payloads: the user gets them from each project. */
+ *  already in the app's payload library (downloaded in Payloads › Library), else none. */
 export interface ChainFile {
   path: string;
   /** Picked by the user, or the library's copy (with its version). */

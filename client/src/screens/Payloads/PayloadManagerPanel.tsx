@@ -610,7 +610,7 @@ export default function PayloadManagerPanel({
   const nameOf = (id: string) =>
     catalog.find((c) => c.id === id)?.display_name ?? id;
   /** What the tab says about a stored copy: a newer release of the catalogue payload this app
-   *  stored there (linked to its page: the app doesn't download payloads), or for one stored by
+   *  stored there (updated from Payloads › Library), or for one stored by
    *  hand, which catalogue payload it is (Payload Manager keeps no version for it). */
   const offerFor = (p: PmStoredPayload) => {
     const recorded = isRepoManaged(p) ? undefined : records[p.filename];

@@ -1,7 +1,7 @@
 // A small notice when newer payload releases are found and when a saved copy changed (a rollback).
 // The engine checks on the Check button; its state carries two counters that only grow, and this
-// app remembers the last ones it told the user about. The app never downloads payloads, so the
-// notice points to the project pages, not to an in-app update.
+// app remembers the last ones it told the user about. The notice points to Payloads › Library,
+// where the update is downloaded.
 
 import type { AppliedPayloadUpdate, PayloadUpdateState } from "../api/payloadUpdates";
 import { payloadUpdatesOverview } from "../api/payloadUpdates";

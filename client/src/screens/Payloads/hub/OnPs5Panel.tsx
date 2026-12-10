@@ -815,6 +815,7 @@ function HubCardView({
   panel: ReactNode;
 }) {
   const tr = useTr();
+  const navigate = useNavigate();
   const running = card.state === "running";
   const link = running && webPort ? `http://${withPort(host.trim(), webPort)}/` : null;
   const proc = card.processes[0];
@@ -899,18 +900,8 @@ function HubCardView({
             </Button>
           )}
           {newer && newer.url && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<ExternalLink size={14} />}
-              onClick={() => void openExternalUrl(newer.url)}
-              title={tr(
-                "hub_newer_page_tooltip",
-                undefined,
-                "ps5upload doesn't download payloads. Get the newer file from its project page, then send it from Send payload.",
-              )}
-            >
-              {tr("pu_out_open_page", { version: newer.tag }, `${newer.tag} is out — open project page`)}
+            <Button variant="secondary" size="sm" leftIcon={<RefreshCw size={14} />} onClick={() => navigate("/payloads?tab=catalog")}>
+              {tr("hub_update_in_library", { version: newer.tag }, `${newer.tag} is out: update in Library`)}
             </Button>
           )}
           {canStop && (

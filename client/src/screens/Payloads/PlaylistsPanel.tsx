@@ -104,8 +104,8 @@ export function PlaylistsPanel({ host, port }: { host: string; port: number }) {
   };
   const applyImport = async (text: string) => {
     const doc = parsePlaylistExport(text);
-    // The file's custom repos are not added: the app doesn't download payloads, so a repo step
-    // runs from a copy saved here, or asks for the file.
+    // The file's custom repos are not added: a repo step runs from a copy saved here
+    // (Payloads › Library downloads them), or asks for the file.
     // A step's own address is kept only when it is one of this user's consoles.
     const ownHosts = [
       useConnectionStore.getState().host,
@@ -1096,9 +1096,9 @@ function PlaylistCard({
                     <span
                       className="min-w-0 flex-1 truncate text-xs"
                       title={tr(
-                        "playlist_step_saved_hint",
+                        "playlist_step_saved_hint_v2",
                         { name: step.payloadLabel || step.payloadId },
-                        `Sends the copy of ${step.payloadLabel || step.payloadId} saved in ps5upload. ps5upload doesn't download payloads: if there's no saved copy, choose the file.`,
+                        `Sends the copy of ${step.payloadLabel || step.payloadId} saved on this computer. If there's none, download it in Payloads › Library, or choose a file.`,
                       )}
                     >
                       {step.payloadLabel || step.payloadId}

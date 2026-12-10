@@ -101,7 +101,7 @@ export type PauseOutcome = "restored" | "timeout";
 /** How turning it back on went: running again, or set on but it needs loading (a browser
  *  cannot send payloads, or the send failed). */
 /** `no_copy`: it had to be loaded again, and there is no copy of it in the app's library (the
- *  app doesn't download payloads), so the user sends it themselves. */
+ *  user downloads it in Payloads › Library and sends it). */
 export type ResumeOutcome = "running" | "needs_send" | "no_copy";
 
 export interface RpBlocker {
@@ -139,7 +139,7 @@ async function writeConsoleText(addr: string, path: string, text: string): Promi
 }
 
 /** Load a catalogue payload on the console again from the copy saved in the app's library
- *  (desktop and Android only). The app never downloads payloads: with no saved copy nothing is
+ *  (desktop and Android only). Starting it never downloads: with no saved copy nothing is
  *  sent ("no_copy"). */
 export async function sendCataloguePayload(host: string, id: string): Promise<"sent" | "no_copy" | "unsupported"> {
   if (!isTauriEnv()) return "unsupported";
