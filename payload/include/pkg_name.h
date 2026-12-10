@@ -1,12 +1,14 @@
-/* The name a fake PS5 package gives its game, read and changed in the package file itself, on the
+/* The name a fake package gives its game, read and changed in the package file itself, on the
  * console (#1140): the C twin of the engine's ps5upload_fpkg::pkg_name (#937, #1024), which the
  * app's Upload & Install › Name on the PS5 uses on a computer. The Minion page's install dialogs
  * call it through /api/pkg/name and /api/pkg/rename (webui_pkg.c).
  *
  * The rules are the engine's, ported line for line:
- *   - only a fake (debug-signed) PS5 package is changed: an official one is refused ("retail"), a
+ *   - only a fake (debug-signed) package is changed: an official one is refused ("retail"), a
  *     delta update ("patch", its name is the game's) and a package without a name ("no_name") too;
- *     a PS4 package is refused here ("ps4": the app on a computer changes those);
+ *   - a PS4 package (#1170): only one that opens with the usual all-zero passcode; its names are in
+ *     param.sfo (entry 0x1000), where each string has a fixed room, its digests are SHA-256 and its
+ *     header signature the one fake-package tools write. The rest of this list is PS5's;
  *   - the container's param.json (entry 0x2000) gets the name, at the same length: a shorter one is
  *     padded with spaces before its closing brace, a longer one gives up whitespace between its
  *     tokens; nothing in the package moves and the file keeps its length. A name that does not fit
@@ -62,7 +64,7 @@ typedef struct {
     int count;
     pkg_name_entry_t entries[PKG_NAME_MAX_ENTRIES];
     int other_names;        /* entries holding another name than `name` */
-    /* Why the names can't be changed (NULL when they can): "retail", "patch", "no_name", "ps4" or
+    /* Why the names can't be changed (NULL when they can): "retail", "patch", "no_name" or
      * "unsupported", with the reason in English. */
     const char *refusal;
     char reason[320];
@@ -92,6 +94,7 @@ typedef struct {
 
 /* A change, planned: nothing written yet. */
 typedef struct {
+    char platform[4];       /* "ps5" or "ps4" */
     char previous[PKG_NAME_TEXT_CAP];
     char name[PKG_NAME_TEXT_CAP];
     int changed;            /* name entries that change (0: it already has these names) */
@@ -177,6 +180,7 @@ int pkg_name_plan_json(const pkg_name_plan_t *p, const char *warning, char *out,
 /* SHA3-256, CRC-32C, CRC-32 and the PKCS#1 v1.5 encryption under the metadata modulus (65537), as
  * the package uses them (exposed for the self-test's reference vectors). */
 void pkg_name_sha3(const void *data, size_t n, uint8_t out[32]);
+void pkg_name_sha256(const void *data, size_t n, uint8_t out[32]);
 uint32_t pkg_name_crc32c(uint32_t crc, const void *data, size_t n);
 uint32_t pkg_name_crc32(uint32_t crc, const void *data, size_t n);
 void pkg_name_rsa_metadata(const uint8_t *msg, size_t n, uint8_t out[384]);

@@ -537,6 +537,24 @@ fn a_ps4_package_another_writer_made_is_renamed() {
     }
 }
 
+/// The helper changes a PS4 package's name on the console itself (#1170, `payload/src/pkg_name.c`):
+/// its self-test holds the same digest of the same package renamed alike.
+#[test]
+fn the_helper_renames_a_ps4_package_alike() {
+    let dir = TempDir::new("ps4-helper");
+    let pkg = dir.path().join("fixture.pkg");
+    std::fs::write(&pkg, crate::ps4_pkg::tests::fixture("synthetic")).unwrap();
+    apply(&pkg, &plan(&pkg, "Renamed ゲーム", false).unwrap());
+    let digest: String = Sha256::digest(std::fs::read(&pkg).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest,
+        "ce803d0ce39e2f6fbfd742adef4bb2a7b6711c3d9e89b0b508e21afae4116096"
+    );
+}
+
 // ─── One name per language (#1024) ──────────────────────────────────────────────────────
 
 /// A `param.json` with four languages, indented; the Traditional Chinese name is written with

@@ -1172,7 +1172,7 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/pkg_name_selftest.c $(PAYLOAD_DIR)/src/pkg_info.c
 	@# One line on purpose: the stress gate replays only the lines naming the binary, so each run
 	@# unpacks its own fresh fixture (the test renames it in place) and removes it after.
-	@rm -rf $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d && gzip -dc $(PAYLOAD_DIR)/tests/fixtures/pkg_name_fixture.pkg.gz > $(SELFTEST_DIR)/pkg-name-fixture.pkg && $(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-name-selftest $(SELFTEST_DIR)/pkg-name-fixture.pkg; rc=$$?; rm -rf $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d; exit $$rc
+	@rm -rf $(SELFTEST_DIR)/pkg-name-ps4.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d && gzip -dc engine/crates/ps5upload-fpkg/tests/fixtures/ps4/synthetic.pkg.gz > $(SELFTEST_DIR)/pkg-name-ps4.pkg && gzip -dc $(PAYLOAD_DIR)/tests/fixtures/pkg_name_fixture.pkg.gz > $(SELFTEST_DIR)/pkg-name-fixture.pkg && $(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-name-selftest $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-ps4.pkg; rc=$$?; rm -rf $(SELFTEST_DIR)/pkg-name-ps4.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d; exit $$rc
 	@echo "✓ a fake package's name changes in place, as the engine changes it (same bytes), and a refused or cut-off rename leaves it as it was (#1140)"
 	@echo "Running webui offline copy lookup self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
