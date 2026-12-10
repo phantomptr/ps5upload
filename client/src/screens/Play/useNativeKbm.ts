@@ -10,6 +10,7 @@ import {
   decodeReport,
   devicesFor,
   effectiveMode,
+  kbmErrorBlock,
   fromHex,
   nextMode,
   onPadKbm,
@@ -18,6 +19,7 @@ import {
   type KbmBlock,
   type KbmCaps,
   type KbmMode,
+  type KbmStatus,
   type Route,
 } from "../../lib/kbmInput";
 import { ShortcutListener, shortcutLabel } from "../../lib/kbmShortcuts";
@@ -86,6 +88,17 @@ export function kbmModeLabel(tr: Translator, mode: KbmMode): string {
 export function kbmBlockText(tr: Translator, block: KbmBlock): string {
   const t = KBM_BLOCK_TEXT[block];
   return tr(t.key, undefined, t.en);
+}
+
+/** Why the touchpad's mouse does nothing right now, from the engine's answer (null: it works, or
+ *  nothing is known yet). */
+export function kbmProblemText(tr: Translator, status: KbmStatus | null): string | null {
+  if (!status?.on || status.mouse) return null;
+  if (status.err === "vinput_starting") return tr("rp_kbm_starting", undefined, "Starting keyboard & mouse on the PS5…");
+  if (status.err === "vinput_no_user") return tr("kbm_alone_no_user", undefined, "Nobody is signed in on the PS5. Sign in there first.");
+  if (status.err === "vinput_taken") return tr("kbm_alone_taken", undefined, "Another device is using this PS5's mouse and keyboard.");
+  const block = kbmErrorBlock(status.err);
+  return block && kbmBlockText(tr, block);
 }
 
 interface Opts {

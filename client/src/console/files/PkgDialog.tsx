@@ -32,9 +32,10 @@ export function pkgRows(info: PkgInfo): [string, string][] {
   return rows;
 }
 
-/** Whether "Name on the PS5" is offered for `info` (#1140): a fake PS5 package that is not an update. */
+/** Whether "Name on the PS5" is offered for `info` (#1140): a fake PS5 package, or a PS4 one (#1170:
+ *  the package itself says whether its name can change), that is not an update. */
 export function nameOffered(info: PkgInfo | null): boolean {
-  return !!info && info.fake && info.platform === "ps5" && info.kind !== "patch";
+  return !!info && (info.platform === "ps4" || (info.platform === "ps5" && info.fake)) && info.kind !== "patch";
 }
 
 /** The preview itself (props only: tests render it). */

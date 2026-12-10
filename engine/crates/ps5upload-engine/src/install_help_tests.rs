@@ -158,13 +158,19 @@ fn a_request_is_taken_started_followed_and_ended() {
         Next::Nothing
     );
     assert_eq!((w.report().state, w.report().percent), ("running", 25));
+    assert_eq!((w.report().bytes_done, w.report().bytes_total), (50, 200));
     // Never back, and nothing known keeps the last.
     w.look(Some(&status(Phase::Install, 0, 0)), false);
     assert_eq!(w.report().percent, 25);
+    assert_eq!((w.report().bytes_done, w.report().bytes_total), (50, 200));
+    // Ranges the console reads twice never count past the size.
+    w.look(Some(&status(Phase::Deliver, 999, 200)), false);
+    assert_eq!((w.report().bytes_done, w.report().bytes_total), (200, 200));
     // The first is done: the next starts once the console's slot is free.
     let done = status(Phase::Done, 200, 200);
     assert_eq!(w.look(Some(&done), false), Next::Nothing);
     assert_eq!(w.look(Some(&done), true), Next::Start);
+    assert_eq!((w.report().bytes_done, w.report().bytes_total), (0, 0));
     let r = w.install_request("192.0.2.9");
     assert!(matches!(r.source, Source::Remote { path, .. } if path == "g/b.pkg"));
     assert!(r.options.rename.is_none());
@@ -324,7 +330,7 @@ fn a_console_hands_over_one_request_and_hears_its_end() {
     let p = a_poll(&c);
     assert_eq!(settle(&mut c, &p, reply(None, None)), Next::Start);
     c.work.as_mut().unwrap().started(Ok("1-1".into()));
-    assert_eq!(wait_for(&c), EVERY);
+    assert_eq!(wait_for(&c), EVERY_RUNNING);
     // The console out of reach during it: asked often enough that the helper doesn't give up.
     let p = a_poll(&c);
     for _ in 0..9 {

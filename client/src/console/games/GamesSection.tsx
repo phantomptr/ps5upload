@@ -4,6 +4,7 @@ import { Gamepad2, LibraryBig } from "lucide-react";
 import { Library } from "../library/Library";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
+import { CardSizeButton, useCardSize } from "../ui/cardSize";
 import { Games } from "./Games";
 
 export type GamesView = "installed" | "library";
@@ -26,6 +27,7 @@ export function GamesSection({ ctx }: { ctx: SectionContext }) {
   const [scan, setScan] = useState(ctx.params?.scan === "1");
   // The installed game the grid asked to open (its page), or null.
   const [openId, setOpenId] = useState<string | null>(ctx.params?.open ?? null);
+  const [cards, setCards] = useCardSize();
   const switcher = (
     <div className="cw-toolbar" role="group" aria-label={t("cw_games_title")}>
       <button
@@ -52,6 +54,7 @@ export function GamesSection({ ctx }: { ctx: SectionContext }) {
         <Gamepad2 aria-hidden />
         <span>{t("cw_games_view_installed")}</span>
       </button>
+      <CardSizeButton size={cards} onSize={setCards} />
     </div>
   );
   return view === "library" ? (
@@ -59,6 +62,7 @@ export function GamesSection({ ctx }: { ctx: SectionContext }) {
       scan={scan}
       ctx={ctx}
       switcher={switcher}
+      cards={cards}
       onOpenInstalled={(id) => {
         setScan(false);
         setOpenId(id);
@@ -66,6 +70,6 @@ export function GamesSection({ ctx }: { ctx: SectionContext }) {
       }}
     />
   ) : (
-    <Games ctx={ctx} switcher={switcher} initialOpen={openId} />
+    <Games ctx={ctx} switcher={switcher} cards={cards} initialOpen={openId} />
   );
 }

@@ -351,6 +351,13 @@ const SETTINGS: &[Setting] = &[
         description: "The Search screen's saved searches: a list of {id, name, pattern, minSize}.",
     },
     Setting {
+        name: "upload_folders",
+        key: "ps5upload.upload_folders",
+        kind: Kind::Doc,
+        default: Default_::Null,
+        description: "The Upload screen's own destination folders: a list of paths on the drive.",
+    },
+    Setting {
         name: "helper_stopped",
         key: "ps5upload.helperStopped",
         kind: Kind::Doc,

@@ -53,8 +53,8 @@
 //! can make, asked again when that console changes).
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -97,6 +97,9 @@ const NET_HELLO_WAIT: Duration = Duration::from_secs(10);
 /// is room, so a release is never lost and the phone is never cut off for it.
 const INPUT_RATE: f64 = 500.0;
 const INPUT_BURST: f64 = 64.0;
+/// A console that can't make a mouse for a phone yet (its helper is starting) is asked again
+/// this often.
+const CAPS_AGAIN: Duration = Duration::from_secs(5);
 
 /// Merge controller states into the one pad the console gets: buttons from all, the deeper
 /// trigger, and for each stick axis the one pushed furthest (a resting controller never cancels
@@ -1081,13 +1084,15 @@ fn kbm_caps(c: anyhow::Result<Option<ps5upload_core::vinput::Caps>>) -> serde_js
 
 /// Ask the console `host` what keyboard & mouse it can make, off the socket loop, and tell the
 /// phone through its queue (nothing once it left).
-fn ask_kbm_caps(host: String, tx: mpsc::WeakSender<Message>) {
+fn ask_kbm_caps(host: String, tx: mpsc::WeakSender<Message>, usable: Arc<AtomicBool>) {
     tokio::spawn(async move {
         let c = tokio::task::spawn_blocking(move || ps5upload_core::vinput::caps(&host))
             .await
             .unwrap_or_else(|e| Err(anyhow::anyhow!(e.to_string())));
         if let Some(tx) = tx.upgrade() {
-            let _ = tx.try_send(say(kbm_caps(c)));
+            let caps = kbm_caps(c);
+            usable.store(caps["kbm_caps"]["mouse"] == true, Ordering::Relaxed);
+            let _ = tx.try_send(say(caps));
         }
     });
 }
@@ -1258,6 +1263,10 @@ async fn pad_session<S: crate::join::GuestSocket>(
     let caps_tx = tx.downgrade();
     // The console the phone was last told kbm_caps for.
     let mut caps_host: Option<String> = None;
+    // Whether it can use the mouse there, and when the console was last asked: one whose helper
+    // was still starting is asked again, or the phone's touchpad would stay off for good.
+    let caps_usable = Arc::new(AtomicBool::new(false));
+    let mut caps_asked = std::time::Instant::now();
     let joined = with_link(|l| {
         let (cap, count) = if watch {
             (MAX_WATCHERS, l.pads.iter().filter(|p| p.watch).count())
@@ -1361,9 +1370,17 @@ async fn pad_session<S: crate::join::GuestSocket>(
                 }
                 let s = crate::rp_stream_api::live_state();
                 let host = crate::rp_stream_api::live_host();
-                if host.is_some() && host != caps_host {
+                let again = !caps_usable.load(Ordering::Relaxed)
+                    && caps_asked.elapsed() >= CAPS_AGAIN;
+                if host.is_some() && (host != caps_host || again) {
                     caps_host = host.clone();
-                    ask_kbm_caps(host.unwrap_or_default(), caps_tx.clone());
+                    caps_asked = std::time::Instant::now();
+                    caps_usable.store(false, Ordering::Relaxed);
+                    ask_kbm_caps(
+                        host.unwrap_or_default(),
+                        caps_tx.clone(),
+                        caps_usable.clone(),
+                    );
                 }
                 if !send_limited(&mut socket, say(serde_json::json!({"stage": "joined", "session": s}))).await
                     // Eight bytes: an internet phone's channel carries only those (join_net/chunk.rs).

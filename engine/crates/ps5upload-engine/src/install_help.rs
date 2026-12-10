@@ -36,6 +36,8 @@ use crate::pkg_install::PkgInstallStateHandle;
 use crate::remote::store::{Connection, Protocol};
 
 const EVERY: Duration = Duration::from_secs(3);
+/// While an install runs, how often the page hears how far it is.
+const EVERY_RUNNING: Duration = Duration::from_secs(2);
 /// The console has no share this engine has too: nothing can be asked of it.
 const EVERY_IDLE: Duration = Duration::from_secs(30);
 const EVERY_AWAY: Duration = Duration::from_secs(60);
@@ -220,6 +222,8 @@ struct Work {
     stage: Stage,
     part: usize,
     percent: u8,
+    /// Of the current package: read by the console so far, and its size (0: not known yet).
+    bytes: (u64, u64),
     note: String,
     stopping: bool,
 }
@@ -242,6 +246,7 @@ impl Work {
             stage,
             part: 0,
             percent: 0,
+            bytes: (0, 0),
             note: String::new(),
             stopping: false,
         }
@@ -263,6 +268,8 @@ impl Work {
             state,
             percent: self.percent,
             part: self.part,
+            bytes_done: self.bytes.0,
+            bytes_total: self.bytes.1,
             reason,
             note: self.note.clone(),
         }
@@ -281,6 +288,7 @@ impl Work {
             self.note = "name_kept".into();
         }
         self.percent = percent_of(st, self.percent);
+        self.bytes = bytes_of(st, self.bytes);
         match st.phase {
             Phase::Failed => {
                 self.stage = Stage::Failed(reason_of(st.reason));
@@ -296,6 +304,7 @@ impl Work {
                 }
                 self.part += 1;
                 self.percent = 0;
+                self.bytes = (0, 0);
                 Next::Start
             }
             Phase::Done => {
@@ -372,6 +381,17 @@ fn percent_of(st: &InstallStatus, before: u8) -> u8 {
     }
     let pct = m.served_bytes.min(m.total_bytes) as u128 * 100 / m.total_bytes as u128;
     before.max(pct as u8)
+}
+
+/// How many bytes of its package the console has read, of how many, never going back; `before` while
+/// the size is not known. Pure.
+fn bytes_of(st: &InstallStatus, before: (u64, u64)) -> (u64, u64) {
+    let m = &st.metrics;
+    if m.total_bytes == 0 {
+        return before;
+    }
+    let read = m.served_bytes.min(m.total_bytes);
+    (read.max(before.0).min(m.total_bytes), m.total_bytes)
 }
 
 /// Why an install failed, as the token the helper and the page pass on.
@@ -650,7 +670,7 @@ fn wait_for(c: &Console) -> Duration {
     match &c.work {
         // Taken, ended: the helper is told at once.
         Some(w) if c.fails == 0 && (w.ended() || w.stage == Stage::Taken) => Duration::ZERO,
-        Some(_) if c.fails == 0 => EVERY,
+        Some(_) if c.fails == 0 => EVERY_RUNNING,
         Some(_) => backoff(c.fails).min(EVERY_WORKING),
         None if c.fails > 0 => match c.state {
             "unreachable" => backoff(c.fails),

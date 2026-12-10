@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Globe, RefreshCw, Save, RotateCcw } from "lucide-react";
 
 import { useConnectionStore } from "../../state/connection";
@@ -88,11 +88,16 @@ export default function NanoDnsScreen() {
     }
   }, [host, guard]);
 
+  const dirty = text !== null && text !== original;
+  // Read on opening, and again when the screen is shown again: never over edits not saved yet.
+  const dirtyRef = useRef(dirty);
   useEffect(() => {
-    void refresh();
+    dirtyRef.current = dirty;
+  });
+  useEffect(() => {
+    if (!dirtyRef.current) void refresh();
   }, [refresh]);
 
-  const dirty = text !== null && text !== original;
   const version = useMemo(
     () => detectNanoDnsVersion(runtimeLog, text ?? ""),
     [runtimeLog, text],

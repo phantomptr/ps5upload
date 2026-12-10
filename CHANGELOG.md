@@ -6,6 +6,25 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Clean Up:** removing an update the PS5 never actually deletes no longer holds up the whole clean-up for 5 minutes each. It moves on after a minute and says so. Updates left behind by games that are gone can now be removed. Send the helper again to get this. Not tested on a PS5 yet (#1165).
+- **Notices on the PS5:** "Save backed up", "Upload complete" and Play Room notices are sent in a way the PS5 shows. Before, the PS5 accepted them without showing anything. Send the helper again to get this. Not tested on a PS5 yet (#1187).
+- **Upload:** you can save your own destination folders next to the presets, and remove them (#986).
+- **PS5 page:** when a computer offers to install a game, that is now the first choice, so a quick press no longer starts the PS5's own install (#1170).
+- **PS5 page:** installs show progress, speed and time left. For an install through a computer, update PS5Upload there too. **Stop** now asks first (#1170).
+- **PS5 page:** you can rename PS4 games when installing, and an official package says why its name can't change. Not tested on a PS5 yet (#1170).
+- **PS5 page:** choose large, medium or small game cards to see more games at once (#1170).
+- **Phone touchpad & keyboard:** a mouse button or key no longer stays held after a dropped connection, a cancelled touch or leaving the app (#1197).
+- **Phone touchpad & keyboard:** it now says why it isn't working (the helper isn't running, nobody is signed in, another device is using it) and recovers by itself (#1197).
+- **Phone touchpad & keyboard:** a **Paste** key types your copied text on the PS5. You can reverse scrolling, and it remembers whether the keyboard was open. Ctrl, Alt and Shift apply to the next key, and holding an arrow or Del repeats it. Not tested on a PS5 yet (#1197).
+- **Saves:** Move saves from a PS4, Share and save sync keep the user you picked when you look at another screen. Before, the choice could go back to another user, whose save was then replaced. A restore is now refused when the save folder belongs to a different user than the one chosen.
+- **Installing a package:** a package dropped on the app for one PS5 no longer also installs on the next PS5 you select.
+- **Workshop:** looking inside an image keeps your changes, and goes on working, after you visit another screen.
+- **nanoDNS, Shared folders, Files, Accounts and Tailscale:** what you typed or selected is still there when you come back.
+- **Several PS5s:** switching between them no longer repeats old error and "interrupted" notices.
+- **Cheats:** an older search that fails no longer shows its error over your newer one.
+
+## 13.1.25
+
 - **New: your phone as the PS5's touchpad and keyboard, with no stream.** In the phone or tablet app, **Play › Touchpad & keyboard** turns the screen into a touchpad with a keyboard, for a PS5 you watch on its TV. It works in games and apps that take a mouse or keyboard; the PS5's own menus don't use a mouse. Not tested on a console yet (#1192).
 - **Play on a phone or tablet:** the touchpad's keyboard now has the keys a phone lacks: Esc, Tab, Ctrl, Alt, Shift, arrows and F1–F12. The switch is now named **Touchpad & keyboard**, and if your PS5 can't use it yet, a tap says why (#1192).
 - **Payloads:** rolling back works for payloads that come as a .bin file (etaHEN). Before, it always failed.

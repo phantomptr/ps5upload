@@ -35,8 +35,8 @@
 
 /* The management method. Body
  *   {"op":"poll","id":"<16..64 hex>","name":"NAS","shares":["3fa2c1d0",...]
- *    [,"req":N,"state":"taken|running|done|failed","percent":0..100,"part":0..,"reason":"token",
- *      "note":"token"]}
+ *    [,"req":N,"state":"taken|running|done|failed","percent":0..100,"part":0..,"bytes_done":N,
+ *      "bytes_total":N,"reason":"token","note":"token"]}   (the bytes of that package, when known)
  *   {"op":"bye","id":".."}  (the offer is withdrawn)
  * Answer {"ok":true[,"request":{"id","share","paths":[..],"title","replace","rename","rename_at",
  * "rename_all"}][,"cancel":N]}: `request` is given on every poll until the engine reports it taken;
@@ -48,7 +48,8 @@ int install_help_call(const char *body, size_t n, long long now_ms, char *out, s
  * status; a refusal is {"error":"<token>"}.
  *   list    -> {"offers":[{"engine","name","shares":[..]}],
  *               "requests":[{"id","engine","name","title","state","percent","part","parts","reason",
- *                            "note","stopping"}]}
+ *                            "note","stopping"[,"bytes_done","bytes_total"][,"elapsed_s"]}]}
+ *              (the last three while it runs)
  *   request {"engine","paths":["smb://<share>/<path>",..],"name","replace"?,"rename"?,"rename_at"?,
  *            "rename_all"?} -> {"id":N}
  *   cancel  {"id":N} -> {} */

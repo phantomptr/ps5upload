@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FolderOpen, Play, Server } from "lucide-react";
 
 import { Button, Checkbox, Select } from "../../components";
@@ -67,8 +67,12 @@ export default function ServerBackupCard({
   // The saved folder's server is shown when it is loaded or changes. Not on every change of
   // `server`: that put the list back on it the moment another server was picked, so the folder
   // could never be moved to a different server.
+  const shownTarget = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (targetConn) setServer(targetConn);
+    // Not again when the screen is shown again: the server picked since stays picked.
+    if (!targetConn || shownTarget.current === targetConn) return;
+    shownTarget.current = targetConn;
+    setServer(targetConn);
   }, [targetConn]);
   useEffect(() => {
     if (!targetConn && !server && connections.length > 0) setServer(connections[0].id);

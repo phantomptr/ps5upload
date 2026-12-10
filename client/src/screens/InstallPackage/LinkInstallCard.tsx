@@ -82,8 +82,11 @@ export function LinkInstallCard({
   const facts = linkModeFacts(mode);
   const cardRef = useRef<HTMLElement>(null);
   const prefillKey = prefill?.key;
+  const filledFrom = useRef<string | null>(null);
   useEffect(() => {
-    if (!prefill) return;
+    // Once per link: shown again after another screen, what was typed since stays.
+    if (!prefill || filledFrom.current === prefill.key) return;
+    filledFrom.current = prefill.key;
     setUrl(prefill.url);
     setName("");
     cardRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });

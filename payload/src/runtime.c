@@ -5349,31 +5349,6 @@ static int resolve_sce_syscore(void) {
         ? 0 : -1;
 }
 
-/* Rich notification — libSceNotification. The JSON template format
- * is `{"requestId":N,"useIconImageUri":true,"requestId":1,
- *      "imageUri":"<url>","targetId":"NoTargetId","userId":N,
- *      "type":0,"messageType":N,"summary":"<title>","app":{
- *      "type":0},"icon":<NotificationIconType>,"messageBody":"<body>",
- *      ...}` — the docs are spotty, so we send a minimal shape and
- * Sony's daemon fills in defaults. */
-/* sceNotificationSend — dlsym-resolved like the rest of the Sce*
- * surface (see reference_ps5_sdk_stub_vs_sprx note). SDK stub exports
- * it; on-console libSceNotification SPRX may not on every firmware,
- * and an eager-bound undef silently kills payload load. */
-typedef int (*sce_notification_send_fn)(int target_user_id, int unknown_flag,
-                                         const char *json_template);
-static sce_notification_send_fn p_sceNotificationSend = NULL;
-static int sce_notification_resolve_attempted = 0;
-static void resolve_sce_notification(void) {
-    if (sce_notification_resolve_attempted) return;
-    p_sceNotificationSend = (sce_notification_send_fn)
-        dlsym(RTLD_DEFAULT, "sceNotificationSend");
-    /* Set last: set first, a second thread's first call in between found the flag up and the
-     * pointers still NULL, and answered "not supported" for something that is. Two threads
-     * resolving at once store the same values. */
-    sce_notification_resolve_attempted = 1;
-}
-
 /* Peripheral control + module enumeration — also dlsym-resolved for
  * the same reason as sceKernelIccGet*: the SDK stub exports them but
  * the actual on-PS5 SPRX may not, and a missing symbol kills load.
@@ -10382,40 +10357,27 @@ static int handle_proc_modules(runtime_state_t *state, const char *body,
     return rc2;
 }
 
-/* ── Rich JSON toast (sceNotificationSend) ───────────────────────────── */
+/* ── Notice on the TV (toast.send) ───────────────────────────────────── */
 
 static int handle_toast_send(runtime_state_t *state, const char *body,
                               uint64_t body_len) {
     if (!state) return -1;
-    /* Body is the JSON the renderer wants to forward. We don't try to
-     * validate it — Sony's daemon parses the template; an invalid
-     * shape just produces a silently-dropped notification. We do
-     * size-cap to 4 KB to keep an over-eager renderer from streaming
-     * huge bodies. */
+    /* Body: {"summary": the first line, "messageBody": the second, ...}. It used to go to
+     * sceNotificationSend as it was. That takes a template of another shape (launch_link.h), and
+     * the console's daemon answers 0 to one it does not know and shows nothing, so no toast.send
+     * was ever seen (#1187). It is the plain notice now, as every other notice of the helper's. */
     if (!body || body_len == 0 || body_len > 4096) {
         const char *err = "{\"ok\":false,\"err\":\"body_required\"}";
         return mgmt_reply(MGMT_FRAME_TOAST_SEND_ACK, err, strlen(err));
     }
-    /* Need a null-terminated copy for sceNotificationSend. */
-    char *json = malloc(body_len + 1);
-    if (!json) {
-        const char *err = "{\"ok\":false,\"err\":\"oom\"}";
+    char title[512], sub[512], shown[1032];
+    if (webui_json_str(body, (size_t)body_len, "summary", title, sizeof title) != 1 || !title[0]) {
+        const char *err = "{\"ok\":false,\"err\":\"title_required\"}";
         return mgmt_reply(MGMT_FRAME_TOAST_SEND_ACK, err, strlen(err));
     }
-    memcpy(json, body, body_len);
-    json[body_len] = '\0';
-    /* `target_user_id = -1` = broadcast to all logged-in users.
-     * `flag = 0` (system-default formatting). Return is non-zero on
-     * malformed JSON or daemon offline; we surface it for the
-     * renderer to log but don't treat as fatal. */
-    resolve_sce_notification();
-    /* a Sony call: one at a time with the others (AVA1 runs up to 8 management calls at once) */
-    pthread_mutex_lock(&sony_api_lock);
-    int rc = p_sceNotificationSend
-                ? p_sceNotificationSend(-1, 0, json)
-                : -1; /* symbol missing on this FW: toast unavailable */
-    pthread_mutex_unlock(&sony_api_lock);
-    free(json);
+    if (webui_json_str(body, (size_t)body_len, "messageBody", sub, sizeof sub) != 1) sub[0] = '\0';
+    snprintf(shown, sizeof shown, "%s%s%s", title, sub[0] ? "\n" : "", sub);
+    int rc = notif_send_serialised(shown, NOTIF_LEVEL_INFO); /* takes sony_api_lock */
     pthread_mutex_lock(&state->state_mtx);
     state->command_count += 1;
     pthread_mutex_unlock(&state->state_mtx);

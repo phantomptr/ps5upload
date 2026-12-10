@@ -1,5 +1,6 @@
 import BrowserFilePicker from "./BrowserFilePicker";
 import { UploadElsewhereDialog } from "./UploadElsewhereDialog";
+import { canSaveFolder, cleanFolder, readUploadFolders, removeUploadFolder, saveUploadFolder } from "../../lib/uploadFolders";
 import { splitUploadFolder } from "../../lib/uploadDest";
 import { OPEN_FOLD } from "../Send/sendEvents";
 import { consoleAddr } from "../../lib/addr";
@@ -4273,6 +4274,9 @@ function DestinationCard({
 }) {
   const tr = useTr();
   const activePreset = DESTINATION_PRESETS.find((p) => p.subpath === subpath);
+  const [ownFolders, setOwnFolders] = useState(readUploadFolders);
+  const folder = cleanFolder(subpath);
+  const canSave = canSaveFolder(subpath, ownFolders, DESTINATION_PRESETS.map((p) => p.subpath));
   // Trust the payload when it answers: it already filters to writable
   // non-placeholder volumes (see the upstream filter where
   // availableVolumes is set). Hardcoded roots are only a placeholder
@@ -4358,6 +4362,40 @@ function DestinationCard({
             </button>
           );
         })}
+        {/* The person's own folders (#986), each with its Remove. */}
+        {ownFolders.map((f) => (
+          <span key={f} className="inline-flex max-w-full items-center" data-testid="upload-own-folder">
+            <button
+              type="button"
+              onClick={() => onChange(volume, f)}
+              title={f}
+              aria-pressed={folder === f}
+              className="chip min-w-0 truncate px-3 py-1 text-xs"
+            >
+              {f}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOwnFolders(removeUploadFolder(f))}
+              title={tr("upload_dest_folder_remove", { folder: f }, "Remove {folder} from your folders")}
+              aria-label={tr("upload_dest_folder_remove", { folder: f }, "Remove {folder} from your folders")}
+              className="chip shrink-0 px-2 py-1 text-xs"
+            >
+              <X size={12} />
+            </button>
+          </span>
+        ))}
+        {canSave && (
+          <button
+            type="button"
+            onClick={() => setOwnFolders(saveUploadFolder(subpath))}
+            className="chip inline-flex items-center gap-1 px-3 py-1 text-xs"
+            data-testid="upload-save-folder"
+          >
+            <Plus size={12} />
+            {tr("upload_dest_folder_save", undefined, "Save this folder")}
+          </button>
+        )}
       </div>
       {/* The hint as text, not only a tooltip: a phone has no hover. */}
       {activePreset && (

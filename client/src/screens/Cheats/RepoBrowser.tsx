@@ -166,9 +166,9 @@ export function RepoBrowser({ addr, onDownloaded, onClose }: RepoBrowserProps) {
       setFilters(NO_CHEAT_FILTERS);
       if (r.error) setError(r.error);
     } catch (e) {
-      setError(humanizePs5Error(String(e)));
+      if (mine === searchSeq.current) setError(humanizePs5Error(String(e)));
     } finally {
-      setSearching(false);
+      if (mine === searchSeq.current) setSearching(false);
     }
   }, []);
 
@@ -188,9 +188,9 @@ export function RepoBrowser({ addr, onDownloaded, onClose }: RepoBrowserProps) {
       setFilters(NO_CHEAT_FILTERS);
       if (r.error) setError(r.error);
     } catch (e) {
-      setError(humanizePs5Error(String(e)));
+      if (mine === searchSeq.current) setError(humanizePs5Error(String(e)));
     } finally {
-      setSearching(false);
+      if (mine === searchSeq.current) setSearching(false);
     }
   }, [query]);
 

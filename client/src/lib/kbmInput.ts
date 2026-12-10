@@ -321,6 +321,8 @@ export class KbmSender {
     const changed = want.mouse !== this.want.mouse || want.keyboard !== this.want.keyboard;
     this.want = { ...want };
     if (!changed) return;
+    // Turned off with something held: it must not be down again when it is turned back on.
+    if (!on) this.releaseAll();
     if (this.hb !== null) this.d.clearRepeat(this.hb);
     this.hb = null;
     this.beat();
@@ -497,12 +499,32 @@ export const KBM_BLOCK_TEXT: Readonly<Record<KbmBlock, { key: string; en: string
   unavailable: { key: "rp_kbm_unavailable", en: "Native keyboard & mouse isn't available on this console yet." },
 };
 
+/** Why the console's devices are off now, from the engine's error (null: another kind of error, or
+ *  none). */
+export function kbmErrorBlock(err: string | null | undefined): KbmBlock | null {
+  switch (err) {
+    case "unreachable":
+      return "unreachable";
+    case "vinput_helper_old":
+      return "helper_old";
+    case "vinput_needs_loader":
+      return "needs_loader";
+    case "vinput_companion_failed":
+    case "vinput_failed":
+      return "companion_failed";
+    case "vinput_unsupported":
+      return "unavailable";
+    default:
+      return null;
+  }
+}
+
 /** Why `caps` rules out every mode but Controller (no caps yet, or a reason the engine gave). */
 export function kbmBlockReason(caps: KbmCapsInfo | null): KbmBlock {
   // Not asked yet is not an old helper: after a wake it is often not back at the first frame.
   if (caps?.reason === "unreachable") return "unreachable";
   if (caps && caps.supported === false) return "helper_old";
-  if (caps?.reason === "helper_old") return "helper_old";
+  if (caps?.reason === "helper_old" || caps?.reason === "vinput_helper_old") return "helper_old";
   if (caps?.reason === "vinput_needs_loader") return "needs_loader";
   if (caps?.reason === "vinput_companion_failed") return "companion_failed";
   return "unavailable";

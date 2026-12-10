@@ -1,4 +1,5 @@
 import { gameFormatLabel, gameFormatTag } from "../../lib/gameFormatTag";
+import { useOnChange } from "../../lib/useOnChange";
 import { splitPkgBytes } from "../../lib/splitPkgSize";
 import { FileProperties } from "./FileProperties";
 import { consoleAddr, hostOf } from "../../lib/addr";
@@ -1002,12 +1003,14 @@ export default function FileSystemScreen() {
   // across directories would be confusing (what does "delete" act on?).
   // The rows go too: until the new folder's listing lands, the old folder's rows would sit
   // under the new path, and their actions join that path with their names.
-  useEffect(() => {
+  // A real change of folder only: coming back to Files keeps the rows, the scroll and the
+  // selection (the listing that follows drops what is gone from it).
+  useOnChange(`${host}\n${path}`, () => {
     setSelected(new Set());
     setSelectMode(false);
     setEntries(null);
     setMeshHome(false);
-  }, [host, path]);
+  });
   // Selection mode ends with the selection: the last row unticked, or an action that used it
   // (Copy, Move…). It stays only while nothing was ticked yet since "Select" opened it.
   const hadSelection = useRef(false);

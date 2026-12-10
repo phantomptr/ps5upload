@@ -11,6 +11,7 @@ import {
   KBM_BLOCK_TEXT,
   kbmBlocked,
   kbmButtonView,
+  kbmErrorBlock,
   kbmStarting,
   modeUnavailable,
   nextMode,
@@ -300,5 +301,32 @@ describe("why keyboard and mouse are off", () => {
     expect(kbmBlockReason({ mouse: false, keyboard: false, supported: false, reason: "unreachable" })).toBe("unreachable");
     expect(kbmBlockReason({ mouse: false, keyboard: false, supported: false, reason: "helper_old" })).toBe("helper_old");
     expect(kbmBlockReason({ mouse: false, keyboard: false, supported: false })).toBe("helper_old");
+  });
+});
+
+describe("turning the devices off with something held", () => {
+  it("lets go first, and nothing is down again when they come back", () => {
+    const f = fakeSender();
+    f.s.setWant({ mouse: true, keyboard: true });
+    f.s.button(0, true);
+    f.s.key("ControlLeft", true);
+    f.sent.length = 0;
+    f.s.setWant({ mouse: false, keyboard: false });
+    expect(f.sent).toEqual([rep(0, 0, 0, 0), { kbm: { on: false } }]);
+    f.s.setWant({ mouse: true, keyboard: true });
+    f.s.move(2, 0);
+    f.s.flush();
+    expect(f.sent[f.sent.length - 1]).toBe(rep(0, 0, 2, 0));
+  });
+});
+
+describe("what the engine's error means", () => {
+  it("is a reason people can act on, or none", () => {
+    expect(kbmErrorBlock("unreachable")).toBe("unreachable");
+    expect(kbmErrorBlock("vinput_helper_old")).toBe("helper_old");
+    expect(kbmErrorBlock("vinput_failed")).toBe("companion_failed");
+    expect(kbmErrorBlock("vinput_starting")).toBeNull();
+    expect(kbmErrorBlock(null)).toBeNull();
+    expect(kbmBlockReason({ mouse: false, keyboard: false, reason: "vinput_helper_old" })).toBe("helper_old");
   });
 });

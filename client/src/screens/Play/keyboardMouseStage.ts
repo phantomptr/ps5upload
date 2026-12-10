@@ -1,4 +1,4 @@
-import type { KbmBlock, KbmStatus } from "../../lib/kbmInput";
+import { kbmErrorBlock, type KbmBlock, type KbmStatus } from "../../lib/kbmInput";
 import type { KbmConsoleCaps } from "../../state/kbm";
 
 /** What the Keyboard & mouse page (KeyboardMouse.tsx) shows. */
@@ -30,5 +30,8 @@ export function keyboardMouseStage(s: {
   if (s.status?.err === "vinput_no_user") return "no_user";
   if (s.caps.companion === "starting" || s.status?.err === "vinput_starting") return "starting";
   if (!s.caps.mouse) return { blocked: s.blocked };
-  return s.status?.on && s.status.mouse ? "ready" : "connecting";
+  if (s.status?.on && s.status.mouse) return "ready";
+  // The helper went away, or could not make the mouse after all: said, not "Connecting…" for ever.
+  const block = s.status?.on ? kbmErrorBlock(s.status.err) : null;
+  return block ? { blocked: block } : "connecting";
 }

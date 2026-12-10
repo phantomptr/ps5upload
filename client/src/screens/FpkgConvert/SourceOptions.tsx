@@ -1,7 +1,8 @@
 // Choices under ③ Options that are about the one game checked under ①, and are never
 // remembered: they are off again for the next game.
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useOnChange } from "../../lib/useOnChange";
 
 import { fpkg, type ArchiveFreeCheck, type BackportInfo } from "../../api/fpkg";
 import { Toggle } from "../../components";
@@ -232,12 +233,12 @@ export function FreeArchiveOption({
   const [checking, setChecking] = useState(false);
   // Only the answer for the archive shown now may land.
   const asked = useRef(0);
-  useEffect(() => {
+  useOnChange(source, () => {
     asked.current += 1;
     setCheck(null);
     setRefusal(null);
     setChecking(false);
-  }, [source]);
+  });
 
   // Known not to be unpacked for what is being made: there is nothing to free.
   const notNeeded = check !== null && !archiveIsUnpacked(source, kind, { merge, game: check.game });
