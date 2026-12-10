@@ -12,6 +12,7 @@ import TailnetPanel from "../Connection/TailnetPanel";
 import { payloadCardLink } from "../Payloads/payloadTabs";
 import { AutoBringUpToggle, BringUpPlaylistSelect } from "./ConsoleBringUp";
 import { FolderRebindSettings } from "./FolderRebindSettings";
+import { InstallHelpSettings } from "./InstallHelpSettings";
 import { MinionConsoleSettings } from "./MinionSettings";
 import { PlayAppInstall } from "../Play/PlayAppInstall";
 import { RemovePs5Upload } from "./RemovePs5Upload";
@@ -255,6 +256,10 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
 
       <Section title={tr("settings_card_folder_games", undefined, "Folder games")} full>
         <FolderRebindSettings host={host} />
+      </Section>
+
+      <Section title={tr("settings_card_install_help", undefined, "Installing from the PS5's own page")} full>
+        <InstallHelpSettings host={host} />
       </Section>
 
       <GroupHeading>{tr("settings_group_ps5_elsewhere", undefined, "More for this PS5")}</GroupHeading>

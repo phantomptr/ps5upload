@@ -188,6 +188,9 @@ pub struct InstallStatus {
     /// installer on the console. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// Why the new name asked for (`options.rename`) was not given: it installs with its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rename_error: Option<String>,
     /// Epoch seconds (the engine has no date crate and stamps time this way
     /// everywhere, e.g. session `created_at_unix`); the client formats it.
     pub started_at: u64,
@@ -224,6 +227,7 @@ impl InstallStatus {
             stopped: None,
             held_by: None,
             via: None,
+            rename_error: None,
             started_at: now,
             updated_at: now,
         }
@@ -288,6 +292,7 @@ mod tests {
             stopped: None,
             held_by: None,
             via: None,
+            rename_error: None,
             started_at: 1_790_000_000,
             updated_at: 1_790_000_001,
         };

@@ -1469,6 +1469,16 @@ test-payload: payload
 		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-files-handoff-selftest
 	@echo "✓ a handoff opens once, expires after two minutes, and the PC reads the same prefs as the console"
+	@echo "Running Install through a computer self-test (host build)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(PAYLOAD_DIR)/smb \
+		-I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen -I$(AVA1_C)/third_party/monocypher \
+		-o $(SELFTEST_DIR)/ps5upload-install-help-selftest $(PAYLOAD_DIR)/tests/install_help_selftest.c \
+		$(PAYLOAD_DIR)/src/install_help.c $(PAYLOAD_DIR)/src/smb_shares.c $(PAYLOAD_DIR)/smb/smbd_json.c \
+		$(PAYLOAD_DIR)/smb/smbd_path.c $(AVA1_C)/third_party/monocypher/monocypher.c \
+		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-install-help-selftest
+	@echo "✓ an engine offers, takes the page's request and reports it; timeouts, Stop and refused input all end it plainly"
 	@echo "Running the PC keyboard and mouse (vinput) self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-vinput-selftest \

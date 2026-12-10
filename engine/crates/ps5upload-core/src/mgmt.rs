@@ -222,6 +222,7 @@ methods! {
     (ADDON_UNINSTALL, 214, "ADDON_UNINSTALL"),
     (FOLDER_REBIND, 215, "FOLDER_REBIND"),
     (APP_LINK, 216, "APP_LINK"),
+    (INSTALL_HELP, 217, "INSTALL_HELP"),
 }
 
 /// A management call the payload refused.

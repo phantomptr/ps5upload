@@ -82,6 +82,7 @@
 #include "net_probe.h"
 #include "net_ports.h"
 #include "files_handoff.h"
+#include "install_help.h"
 #include "vinput.h"
 #include "vinput_ps5.h"
 #include "vinput_relay.h"
@@ -453,6 +454,9 @@
 /* console links: a game's Game Hub, a notice with an Open button (launch_link.c) */
 #define MGMT_FRAME_APP_LINK 404u
 #define MGMT_FRAME_APP_LINK_ACK 405u
+/* "Install through <computer>", #1170 (install_help.c) */
+#define MGMT_FRAME_INSTALL_HELP 406u
+#define MGMT_FRAME_INSTALL_HELP_ACK 407u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -10096,6 +10100,16 @@ static int sync_app_link(const char *hex, const char *body, size_t n, char *out,
 static int handle_app_link(runtime_state_t *state, const char *body, uint64_t body_len) {
     (void)state;
     return sync_reply(MGMT_FRAME_APP_LINK_ACK, 256, sync_app_link, body, body_len);
+}
+
+static int sync_install_help(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    (void)hex;
+    return install_help_call(body, n, files_handoff_now_ms(), out, cap);
+}
+
+static int handle_install_help(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_INSTALL_HELP_ACK, INSTALL_HELP_OUT_MAX, sync_install_help, body, body_len);
 }
 
 static int handle_folder_rebind(runtime_state_t *state, const char *body, uint64_t body_len) {

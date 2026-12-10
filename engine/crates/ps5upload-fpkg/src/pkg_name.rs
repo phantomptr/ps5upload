@@ -252,7 +252,7 @@ fn changed(base: u64, at: usize, old: &[u8], new: &[u8], out: &mut Vec<Patch>) {
 }
 
 /// `buf`, read from `at` of the package, with the patches that reach into it written over it.
-fn overlay(buf: &mut [u8], at: u64, patches: &[Patch]) {
+pub fn overlay(buf: &mut [u8], at: u64, patches: &[Patch]) {
     let end = at + buf.len() as u64;
     for p in patches {
         let p_end = p.offset + p.data.len() as u64;
@@ -1764,7 +1764,10 @@ enum Loaded {
 }
 
 fn load(path: &Path) -> Result<Loaded> {
-    let mut file = PkgFile::open(path)?;
+    load_file(PkgFile::open(path)?)
+}
+
+fn load_file(mut file: PkgFile) -> Result<Loaded> {
     if file.len() < 4 {
         return format_err("this is not a PS4 or PS5 package");
     }
@@ -1830,11 +1833,70 @@ pub fn plan_names(path: &Path, names: &std::collections::BTreeMap<String, String
     plan_with(path, |held| edits_by_key(&held.entries, names))
 }
 
+/// [`plan`] for a package that is not a file here: `open` gives a reader of it (one on a saved
+/// server, #1170). The plan is checked as [`check`] does, on the package as it reads with the
+/// patches over it, so a reader that overlays [`Plan::patches`] serves what was checked.
+pub fn plan_reader(
+    open: &dyn Fn() -> Result<PkgFile>,
+    name: &str,
+    all_languages: bool,
+) -> Result<Plan> {
+    let name = clean_name(name)?;
+    let plan = plan_loaded(
+        load_file(open()?)?,
+        |names| Ok(edits_to(&names.entries, &names.name, all_languages, &name)),
+        |_| false,
+    )?;
+    let file = open()?;
+    let len = file.len();
+    let patched = Patched {
+        inner: file.into_reader(),
+        pos: 0,
+        patches: plan.patches.clone(),
+    };
+    let patched = load_file(PkgFile::from_reader(Box::new(patched), len))?;
+    check_loaded(patched, &plan)?;
+    Ok(plan)
+}
+
+/// A package's reader with a plan's patches over what it reads.
+struct Patched {
+    inner: Box<dyn crate::ReadSeek>,
+    pos: u64,
+    patches: Vec<Patch>,
+}
+
+impl std::io::Read for Patched {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        overlay(&mut buf[..n], self.pos, &self.patches);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for Patched {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.pos = self.inner.seek(to)?;
+        Ok(self.pos)
+    }
+}
+
 fn plan_with(
     path: &Path,
     edits: impl FnOnce(&Names) -> Result<Vec<(usize, String)>>,
 ) -> Result<Plan> {
-    let loaded = load(path)?;
+    plan_loaded(load(path)?, edits, |names| {
+        // Whether the app's package reader shows this name: then it must show the new one.
+        ps5upload_pkg::parse_pkg(path).is_ok_and(|m| m.title == names.name)
+    })
+}
+
+fn plan_loaded(
+    loaded: Loaded,
+    edits: impl FnOnce(&Names) -> Result<Vec<(usize, String)>>,
+    reads_name: impl FnOnce(&Names) -> bool,
+) -> Result<Plan> {
     let names = match &loaded {
         Loaded::Ps5(p) => p.names(),
         Loaded::Ps4(p) => p.names(),
@@ -1851,8 +1913,7 @@ fn plan_with(
         return refused(r.reason.clone());
     }
     let edits = edits(&names)?;
-    // Whether the app's package reader shows this name: then it must show the new one.
-    let reader_reads_name = ps5upload_pkg::parse_pkg(path).is_ok_and(|m| m.title == names.name);
+    let reader_reads_name = reads_name(&names);
     match loaded {
         Loaded::Ps5(p) => p.plan(&edits, reader_reads_name),
         Loaded::Ps4(p) => p.plan(&edits, reader_reads_name),
@@ -1865,10 +1926,22 @@ fn plan_with(
 /// recomputed (and every container check that held before), its block CRCs, and what the
 /// app's own package reader shows.
 pub fn check(path: &Path, plan: &Plan) -> Result<()> {
-    let wrong = |what: String| -> Result<()> {
-        refused(format!("the renamed package does not check out: {what}"))
-    };
-    let loaded = load(path)?;
+    check_loaded(load(path)?, plan)?;
+    if plan.reader_reads_name {
+        match ps5upload_pkg::parse_pkg(path) {
+            Ok(meta) if meta.title == plan.name => {}
+            Ok(meta) => return wrong(format!("it reads as \"{}\"", meta.title)),
+            Err(e) => return wrong(format!("it no longer reads ({e})")),
+        }
+    }
+    Ok(())
+}
+
+fn wrong(what: String) -> Result<()> {
+    refused(format!("the renamed package does not check out: {what}"))
+}
+
+fn check_loaded(loaded: Loaded, plan: &Plan) -> Result<()> {
     let names = match &loaded {
         Loaded::Ps5(p) => p.names(),
         Loaded::Ps4(p) => p.names(),
@@ -1930,13 +2003,6 @@ pub fn check(path: &Path, plan: &Plan) -> Result<()> {
             }
         }
         Loaded::Refused(_) => {}
-    }
-    if plan.reader_reads_name {
-        match ps5upload_pkg::parse_pkg(path) {
-            Ok(meta) if meta.title == plan.name => {}
-            Ok(meta) => return wrong(format!("it reads as \"{}\"", meta.title)),
-            Err(e) => return wrong(format!("it no longer reads ({e})")),
-        }
     }
     Ok(())
 }
