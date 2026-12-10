@@ -26,6 +26,11 @@
 #define CPUU_NAME_BYTES  256    /* zeroed buffer for a thread name (the name itself is < 32) */
 #define CPUU_WINDOW_MS   300
 #define CPUU_MIN_WINDOW_US 100000 /* a shorter measured window is no answer */
+/* The idle-thread look-up stops (and the method is off for the session) at the first faulting name
+ * call, or after this many name calls in a row that failed while no idle thread was found yet:
+ * never thousands of calls through the fault guard. */
+#define CPUU_NAME_FAULT    (-0x7fff)
+#define CPUU_NAME_MAX_MISSES 32
 
 /* One entry as the getter writes it (40 bytes). */
 typedef struct {
@@ -41,7 +46,8 @@ _Static_assert(sizeof(cpuu_thread_time_t) == 40, "the getter's entry is 40 bytes
 
 /* How the read reaches the kernel; the helper passes the real (guarded) calls, the host test a fake.
  * sample: fill `out` (cap entries) and set *count to how many it wrote; 0 = ok.
- * thread_name: the name of thread `tid` into `name` (CPUU_NAME_BYTES, zeroed); 0 = ok.
+ * thread_name: the name of thread `tid` into `name` (CPUU_NAME_BYTES, zeroed); 0 = ok,
+ *   CPUU_NAME_FAULT = the call faulted (the fault guard caught it), anything else = no name.
  * now_us: monotonic microseconds. sleep_ms: wait. */
 typedef struct {
     int (*sample)(void *ctx, cpuu_thread_time_t *out, int cap, int *count);

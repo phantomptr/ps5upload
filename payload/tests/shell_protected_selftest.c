@@ -34,6 +34,8 @@ int indicator_shell(int argc, char *argv[], char **t, int *x) {
     (void)argc, (void)argv, (void)t, (void)x;
     return 0;
 }
+/* power_phase.c: the klog relay asks whether the console woke since its connection. */
+unsigned power_phase_wakes(void) { return 0; }
 /* The runtime's allowlist: anything under the test root (the shell's own rules still apply). */
 int is_path_allowed(const char *p) { return strncmp(p, g_root, strlen(g_root)) == 0; }
 

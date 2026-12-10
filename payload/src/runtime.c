@@ -7439,9 +7439,9 @@ static int handle_klog_read(runtime_state_t *state, const char *body,
         close(fd);
         if (n < 0) n = 0;
     }
-    if (klog_use_relay(fd < 0, (long)n, fd < 0 || klog_relay_available())) {
-        n = (ssize_t)klog_relay_drain(buf, max_bytes, 300);
-    }
+    /* The relay only when our own read had nothing (it is asked lazily: a working /dev/klog never
+     * connects to a log server or starts the reader). */
+    n = (ssize_t)klog_read_result(fd < 0, (long)n, buf, max_bytes);
     int rc = mgmt_reply(MGMT_FRAME_KLOG_READ_ACK, buf, (uint64_t)n);
     free(buf);
     pthread_mutex_lock(&state->state_mtx);

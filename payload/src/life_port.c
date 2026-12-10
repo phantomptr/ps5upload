@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "life_port.h"
@@ -55,14 +56,31 @@ static int life_port_take(void) {
     return -1;
 }
 
+static long long life_port_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Takes the port, and keeps trying every LIFE_PORT_RETRY_MS after the first LIFE_PORT_TRY_MS: a
+ * port that stays closed makes the app wait a fixed time for every helper send (#903). */
+static int life_port_take_forever(const char *why) {
+    int fd = life_port_take();
+    long long last_log = 0;
+    while (fd < 0) {
+        if (life_port_log_due(life_port_now_ms(), &last_log))
+            fprintf(stderr, "life port: could not take :%d %s (%s); trying again every %d s\n", LIFE_PORT, why,
+                    strerror(errno), LIFE_PORT_RETRY_MS / 1000);
+        usleep(LIFE_PORT_RETRY_MS * 1000);
+        fd = life_port_bind();
+    }
+    if (last_log != 0) fprintf(stderr, "life port: took :%d after all\n", LIFE_PORT);
+    return fd;
+}
+
 static void *life_port_main(void *arg) {
     (void)arg;
-    int fd = life_port_take();
-    if (fd < 0) {
-        fprintf(stderr, "life port: could not take :%d (%s); the app waits a fixed time instead\n",
-                LIFE_PORT, strerror(errno));
-        return NULL;
-    }
+    int fd = life_port_take_forever("at start-up");
     fprintf(stderr, "life port: :%d open until this helper is gone\n", LIFE_PORT);
     unsigned wakes = power_phase_wakes();
     int failing_ms = 0;
@@ -79,11 +97,7 @@ static void *life_port_main(void *arg) {
             wakes = w;
             failing_ms = 0;
             close(fd);
-            fd = life_port_take();
-            if (fd < 0) {
-                fprintf(stderr, "life port: could not take :%d again (%s)\n", LIFE_PORT, strerror(errno));
-                return NULL;
-            }
+            fd = life_port_take_forever("again");
             continue;
         }
         struct pollfd p = {fd, POLLIN, 0};
@@ -99,10 +113,12 @@ static void *life_port_main(void *arg) {
         if (c >= 0) {
             close(c);
             failing_ms = 0;
-        } else if (errno != EINTR && errno != ECONNABORTED && errno != EAGAIN && errno != EWOULDBLOCK) {
-            failing_ms += 100;
-            usleep(100 * 1000);
+            continue;
         }
+        int failing = 0;
+        int wait_ms = life_port_accept_backoff_ms(errno, &failing);
+        if (failing) failing_ms += wait_ms;
+        if (wait_ms > 0) usleep((useconds_t)wait_ms * 1000u);
     }
     return NULL;
 }

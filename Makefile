@@ -1078,6 +1078,9 @@ test-payload: payload
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-klog-relay-selftest \
 		$(PAYLOAD_DIR)/tests/klog_relay_selftest.c $(PAYLOAD_DIR)/src/klog_relay.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-klog-relay-selftest
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-life-port-selftest \
+		$(PAYLOAD_DIR)/tests/life_port_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-life-port-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."

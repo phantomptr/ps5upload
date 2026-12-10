@@ -188,8 +188,9 @@ static inline const char *launch_link_parse(const char *body, size_t n, launch_l
 
 /* ---- the console side (launch_link.c) ---- */
 
-/* Opens `uri` with sceShellUIUtilLaunchByUri for the foreground user. Takes sony_api_lock itself
- * (do not hold it). Returns the console's answer (0 accepted), or -1 when the library or a symbol
+/* Opens `uri` with sceShellUIUtilLaunchByUri for the foreground user. The first call loads and
+ * initialises the library under a lock of its own (never sony_api_lock, so one that does not come
+ * back holds up only console links); the call itself takes sony_api_lock (do not hold it). Returns the console's answer (0 accepted), or -1 when the library or a symbol
  * is not there on this firmware (`*unavailable` set to 1 then). */
 int launch_link_open(const char *uri, int *unavailable);
 

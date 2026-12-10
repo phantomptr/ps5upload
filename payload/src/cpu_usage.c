@@ -51,14 +51,31 @@ int cpuu_busy_pct(uint64_t idle_before_us, uint64_t idle_after_us, uint64_t elap
     return (int)(((elapsed_us - idle) * 100ull + elapsed_us / 2) / elapsed_us);
 }
 
-/* Find each CPU's idle thread among the n threads of one snapshot. */
-static void cpuu_discover(const cpuu_ops_t *ops, int n) {
+/* Find each CPU's idle thread among the n threads of one snapshot. Returns -1 (and switches the
+ * method off for the session) when a name call faulted, or CPUU_NAME_MAX_MISSES failed in a row
+ * before any idle thread was found: the names cannot be read here, so asking thousands more is
+ * only risk. */
+static int cpuu_discover(const cpuu_ops_t *ops, int n) {
     memset(g_cpuu_have, 0, sizeof g_cpuu_have);
     g_cpuu_known = 0;
+    int misses = 0;
     for (int i = 0; i < n; i++) {
         char name[CPUU_NAME_BYTES];
         memset(name, 0, sizeof name);
-        if (ops->thread_name(ops->ctx, g_cpuu_buf[i].tid, name) != 0) continue;
+        int rc = ops->thread_name(ops->ctx, g_cpuu_buf[i].tid, name);
+        if (rc == CPUU_NAME_FAULT) {
+            g_cpuu_off = 1;
+            g_cpuu_known = 0;
+            return -1;
+        }
+        if (rc != 0) {
+            if (++misses >= CPUU_NAME_MAX_MISSES && !g_cpuu_known) {
+                g_cpuu_off = 1;
+                return -1;
+            }
+            continue;
+        }
+        misses = 0;
         name[sizeof name - 1] = '\0';
         int cpu = cpuu_idle_cpu(name);
         if (cpu < 0 || g_cpuu_have[cpu]) continue;
@@ -66,6 +83,7 @@ static void cpuu_discover(const cpuu_ops_t *ops, int n) {
         g_cpuu_tid[cpu] = g_cpuu_buf[i].tid;
         g_cpuu_known = 1;
     }
+    return 0;
 }
 
 /* One snapshot: each idle thread's run time, and when. 0 when at least one idle thread is in it. */
@@ -76,7 +94,7 @@ static int cpuu_take(const cpuu_ops_t *ops, uint64_t idle_us[CPUU_CPUS], int see
     if (ops->sample(ops->ctx, g_cpuu_buf, CPUU_MAX_THREADS, &n) != 0 || n <= 0) return -1;
     *at_us = ops->now_us(ops->ctx);
     if (n > CPUU_MAX_THREADS) n = CPUU_MAX_THREADS;
-    if (!g_cpuu_known) cpuu_discover(ops, n);
+    if (!g_cpuu_known && cpuu_discover(ops, n) != 0) return -1;
     int any = 0;
     for (int i = 0; i < n; i++) {
         for (int cpu = 0; cpu < CPUU_CPUS; cpu++) {

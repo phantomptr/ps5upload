@@ -27,6 +27,7 @@ typedef struct {
     int busy_pct[CPUU_CPUS]; /* how busy each CPU is during a sleep */
     uint64_t idle_us[CPUU_CPUS];
     uint32_t tid_base;
+    int name_rc;            /* if nonzero, what every thread_name() answers (CPUU_NAME_FAULT: it faulted) */
 } fake_t;
 
 static uint32_t fake_idle_tid(const fake_t *f, int cpu) { return f->tid_base + 100u + (uint32_t)cpu; }
@@ -59,6 +60,7 @@ static int fake_sample(void *ctx, cpuu_thread_time_t *out, int cap, int *count) 
 static int fake_name(void *ctx, uint32_t tid, char *name) {
     fake_t *f = ctx;
     f->names++;
+    if (f->name_rc) return f->name_rc;
     for (int cpu = 0; cpu < f->idle_cpus; cpu++) {
         if (tid == fake_idle_tid(f, cpu)) {
             snprintf(name, CPUU_NAME_BYTES, "SceIdleCpu%d", cpu);
@@ -191,6 +193,42 @@ static void test_first_failure_switches_off(void) {
     CHECK(cpu_usage_read(&o, &r) == CPUU_UNSUPPORTED);
 }
 
+/* Names that cannot be read: the look-up stops at the first fault, or after CPUU_NAME_MAX_MISSES
+ * failures in a row with no idle thread found, and the method is off for the session. */
+static void test_name_lookup_stops_early(void) {
+    cpu_usage_reset();
+    fake_t f;
+    fake_init(&f, CPUU_CPUS);
+    f.name_rc = CPUU_NAME_FAULT;
+    f.report_count = CPUU_MAX_THREADS; /* thousands of threads reported */
+    cpuu_ops_t o = ops_for(&f);
+    cpuu_result_t r;
+    CHECK(cpu_usage_read(&o, &r) == CPUU_UNSUPPORTED);
+    CHECK(f.names == 1);
+    CHECK(cpu_usage_read(&o, &r) == CPUU_UNSUPPORTED);
+    CHECK(f.names == 1 && f.samples == 1);
+
+    cpu_usage_reset();
+    fake_init(&f, CPUU_CPUS);
+    f.name_rc = -1;
+    f.report_count = CPUU_MAX_THREADS;
+    CHECK(cpu_usage_read(&o, &r) == CPUU_UNSUPPORTED);
+    CHECK(f.names == CPUU_NAME_MAX_MISSES);
+    CHECK(cpu_usage_read(&o, &r) == CPUU_UNSUPPORTED);
+    CHECK(f.names == CPUU_NAME_MAX_MISSES);
+
+    /* A fault after a good read still switches it off: the call is not safe here. */
+    cpu_usage_reset();
+    fake_init(&f, CPUU_CPUS);
+    CHECK(cpu_usage_read(&o, &r) == CPUU_OK);
+    f.tid_base = 9000; /* the idle threads moved: this read fails, the next looks them up again */
+    CHECK(cpu_usage_read(&o, &r) == CPUU_FAILED);
+    f.name_rc = CPUU_NAME_FAULT;
+    int names = f.names;
+    CHECK(cpu_usage_read(&o, &r) == CPUU_UNSUPPORTED);
+    CHECK(f.names == names + 1);
+}
+
 static void test_later_failure_is_one_read(void) {
     cpu_usage_reset();
     fake_t f;
@@ -229,6 +267,7 @@ int main(void) {
     test_some_cpus();
     test_count_past_cap();
     test_first_failure_switches_off();
+    test_name_lookup_stops_early();
     test_later_failure_is_one_read();
     test_busy();
     if (fails) {

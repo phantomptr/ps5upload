@@ -1294,9 +1294,7 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
             close(fd);
             if (r < 0) r = 0;
         }
-        if (klog_use_relay(fd < 0, (long)r, fd < 0 || klog_relay_available())) {
-            r = (ssize_t)klog_relay_drain(buf, n_bytes, 300);
-        }
+        r = (ssize_t)klog_read_result(fd < 0, (long)r, buf, n_bytes);
         len = shell_appendf(&out, &cap, len, "%.*s", (int)r, buf);
         if (r > 0 && buf[r - 1] != '\n') {
             len = shell_appendf(&out, &cap, len, "\n");

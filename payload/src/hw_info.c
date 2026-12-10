@@ -610,8 +610,11 @@ static int cpuu_real_sample(void *ctx, cpuu_thread_time_t *out, int cap, int *co
 static int cpuu_real_thread_name(void *ctx, uint32_t tid, char *name) {
     (void)ctx;
     volatile int rc = -1;
-    HW_GUARD("sceKernelGetThreadName", rc = g_hw.thread_name(tid, name));
-    return rc;
+    volatile int faulted = 1;
+    /* A fault jumps out before `faulted` is cleared: cpu_usage.c then stops the look-up at once. */
+    HW_GUARD("sceKernelGetThreadName", (rc = g_hw.thread_name(tid, name), faulted = 0));
+    if (faulted) return CPUU_NAME_FAULT;
+    return rc == CPUU_NAME_FAULT ? -1 : rc;
 }
 static int64_t cpuu_real_now_us(void *ctx) {
     (void)ctx;

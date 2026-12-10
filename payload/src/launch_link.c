@@ -3,6 +3,7 @@
 
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 
 #include <ps5/kernel.h>
 
+#include "kernel_rw_lock.h"
 #include "notif.h"
 #include "sony_api_lock.h"
 
@@ -39,14 +41,42 @@ typedef int (*shellui_init_fn)(void);
 typedef int (*shellui_by_uri_fn)(const char *uri, launch_uri_param_t *param);
 typedef int (*notice_send_fn)(int user, int logged, const char *json);
 
-/* -1 not tried yet, 0 not on this firmware, 1 ready. Read and written under sony_api_lock. */
-static int g_uri_state = -1;
+/* -1 not tried yet, 0 not on this firmware (or its initialise failed), 1 ready. Written once, under
+ * g_uri_init_mu; read by anyone. g_by_uri is set before the state turns 1. */
+static atomic_int g_uri_state = -1;
 static shellui_by_uri_fn g_by_uri;
+/* The one-time load and initialise. Its own lock, never sony_api_lock: a load or initialise that does
+ * not come back then holds up only console links (later callers find the lock taken and answer
+ * "unavailable"), not every other Sony call the helper makes. Taken before sony_api_lock, never
+ * while holding it. */
+static pthread_mutex_t g_uri_init_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* kernel_dynlib_* read the kernel: inside the shared kernel-R/W lock (kernel_rw_lock.h). */
+static intptr_t dynlib_dlsym(uint32_t handle, const char *name) {
+    pthread_mutex_lock(&kernel_rw_lock);
+    intptr_t p = kernel_dynlib_dlsym(getpid(), handle, name);
+    pthread_mutex_unlock(&kernel_rw_lock);
+    return p;
+}
+
+static intptr_t dynlib_resolve(uint32_t handle, const char *nid) {
+    pthread_mutex_lock(&kernel_rw_lock);
+    intptr_t p = kernel_dynlib_resolve(getpid(), handle, nid);
+    pthread_mutex_unlock(&kernel_rw_lock);
+    return p;
+}
+
+static int dynlib_handle(const char *name, uint32_t *out) {
+    pthread_mutex_lock(&kernel_rw_lock);
+    int rc = kernel_dynlib_handle(getpid(), name, out);
+    pthread_mutex_unlock(&kernel_rw_lock);
+    return rc;
+}
 
 static void *resolve(uint32_t handle, const char *name, const char *nid) {
-    intptr_t p = kernel_dynlib_dlsym(getpid(), handle, name);
+    intptr_t p = dynlib_dlsym(handle, name);
     /* A failed lookup is 0 or a small number; calling it would end the process. */
-    if (p <= 0x10000 || (uint64_t)p >= 0x0000800000000000ull) p = kernel_dynlib_resolve(getpid(), handle, nid);
+    if (p <= 0x10000 || (uint64_t)p >= 0x0000800000000000ull) p = dynlib_resolve(handle, nid);
     if (p <= 0x10000 || (uint64_t)p >= 0x0000800000000000ull) {
         fprintf(stderr, "[link] %s did not resolve\n", name);
         return NULL;
@@ -54,32 +84,53 @@ static void *resolve(uint32_t handle, const char *name, const char *nid) {
     return (void *)p;
 }
 
-/* Loads the library once (under sony_api_lock). Logged once either way. */
-static void uri_init_locked(void) {
-    int start = 0, h;
+/* Loads and initialises the library once (under g_uri_init_mu, NOT sony_api_lock). Logged once
+ * either way. An initialise that answers anything but 0 leaves links unavailable: no known code
+ * means "already initialised", and calling LaunchByUri on a library that failed its initialise is
+ * not something to try on an owner's console. */
+static void uri_init_once(void) {
+    int start = 0, h, rc;
     shellui_init_fn init;
-    if (g_uri_state >= 0) return;
-    g_uri_state = 0;
+    shellui_by_uri_fn by_uri;
+    if (atomic_load(&g_uri_state) >= 0) return;
+    /* Another thread is loading it (or its load never came back): no link this time. */
+    if (pthread_mutex_trylock(&g_uri_init_mu) != 0) return;
+    if (atomic_load(&g_uri_state) >= 0) {
+        pthread_mutex_unlock(&g_uri_init_mu);
+        return;
+    }
     h = sceKernelLoadStartModule(SHELLUI_UTIL_PATH, 0, NULL, 0, NULL, &start);
     if (h < 0) {
         uint32_t have = 0;
-        if (kernel_dynlib_handle(getpid(), SHELLUI_UTIL_NAME, &have) == 0) h = (int)have;
+        if (dynlib_handle(SHELLUI_UTIL_NAME, &have) == 0) h = (int)have;
     }
     if (h <= 0) {
         fprintf(stderr, "[link] %s not loaded (0x%x): console links unavailable\n", SHELLUI_UTIL_PATH,
                 (unsigned)h);
+        atomic_store(&g_uri_state, 0);
+        pthread_mutex_unlock(&g_uri_init_mu);
         return;
     }
     init = (shellui_init_fn)resolve((uint32_t)h, "sceShellUIUtilInitialize", NID_SHELLUI_INIT);
-    g_by_uri = (shellui_by_uri_fn)resolve((uint32_t)h, "sceShellUIUtilLaunchByUri", NID_SHELLUI_BY_URI);
-    if (!init || !g_by_uri) {
-        g_by_uri = NULL;
+    by_uri = (shellui_by_uri_fn)resolve((uint32_t)h, "sceShellUIUtilLaunchByUri", NID_SHELLUI_BY_URI);
+    if (!init || !by_uri) {
         fprintf(stderr, "[link] console links unavailable on this firmware\n");
+        atomic_store(&g_uri_state, 0);
+        pthread_mutex_unlock(&g_uri_init_mu);
         return;
     }
     (void)sceUserServiceInitialize(NULL);
-    fprintf(stderr, "[link] sceShellUIUtilInitialize 0x%x\n", (unsigned)init());
-    g_uri_state = 1;
+    rc = init();
+    if (rc != 0) {
+        fprintf(stderr, "[link] sceShellUIUtilInitialize 0x%x: console links unavailable\n", (unsigned)rc);
+        atomic_store(&g_uri_state, 0);
+        pthread_mutex_unlock(&g_uri_init_mu);
+        return;
+    }
+    fprintf(stderr, "[link] sceShellUIUtilInitialize ok\n");
+    g_by_uri = by_uri;
+    atomic_store(&g_uri_state, 1);
+    pthread_mutex_unlock(&g_uri_init_mu);
 }
 
 int launch_link_open(const char *uri, int *unavailable) {
@@ -87,13 +138,12 @@ int launch_link_open(const char *uri, int *unavailable) {
     int rc, user = -1;
     if (unavailable) *unavailable = 0;
     if (!uri || !uri[0]) return -1;
-    pthread_mutex_lock(&sony_api_lock);
-    uri_init_locked();
-    if (g_uri_state != 1) {
-        pthread_mutex_unlock(&sony_api_lock);
+    uri_init_once(); /* outside sony_api_lock: see g_uri_init_mu */
+    if (atomic_load(&g_uri_state) != 1) {
         if (unavailable) *unavailable = 1;
         return -1;
     }
+    pthread_mutex_lock(&sony_api_lock);
     memset(&param, 0, sizeof param);
     param.size = (int)sizeof param;
     /* On failure the out-param is undefined: never pass it on (launch-needs-serialized-fg-user). */

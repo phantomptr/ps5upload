@@ -23,12 +23,32 @@ typedef struct {
 size_t klog_ansi_strip(klog_ansi_t *st, char *buf, size_t len);
 
 /* Whether to read the log from the relay: our open failed (open_failed), or it read nothing
- * (read_n <= 0), and a relay listens (relay_up). A read that returned bytes stays ours. */
-int klog_use_relay(int open_failed, long read_n, int relay_up);
+ * (read_n <= 0), and a relay listens (relay_up(), asked only in those two cases: a read that
+ * returned bytes stays ours and never connects to the server or starts the reader). */
+int klog_use_relay(int open_failed, long read_n, int (*relay_up)(void));
 
-/* Whether a kernel log server answers on 127.0.0.1:port (or the relay already runs). Starts the
- * background reader the first time one does. */
+/* After our own /dev/klog read into buf (open_failed: the open failed; read_n: what the read
+ * returned): the bytes of buf to answer with. Our own bytes when the read had some (and whatever the
+ * relay gathered meanwhile is thrown away, so it never comes back later as stale lines); otherwise
+ * the relay's, when one is up (klog_use_relay with klog_relay_available); else 0. */
+size_t klog_read_result(int open_failed, long read_n, char *buf, size_t cap);
+
+/* Connect and read timeouts. The connect never waits longer than KLOG_RELAY_CONNECT_MS. The reader
+ * waits in poll, never in recv, and connects again after a wake from rest (power_phase_wakes moved:
+ * on 13.60 sockets can go deaf across rest) or after KLOG_RELAY_SILENT_S with no byte at all. */
+#define KLOG_RELAY_CONNECT_MS 1000
+#define KLOG_RELAY_POLL_MS 1000
+#define KLOG_RELAY_SILENT_S 300
+
+/* Whether a kernel log server answers on 127.0.0.1:port (or the relay already runs with a live
+ * connection: not one from before a wake). Starts the background reader the first time one does. */
 int klog_relay_available(void);
+
+/* Throw away what the relay gathered (our own /dev/klog read worked). */
+void klog_relay_discard(void);
+
+/* Tests: bytes the ring holds now. */
+size_t klog_relay_pending(void);
 
 /* Move up to cap bytes of what the relay has gathered into buf (oldest first, ANSI stripped).
  * Returns the count; 0 when nothing new arrived. Waits up to wait_ms for the first bytes after
