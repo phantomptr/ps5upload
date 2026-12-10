@@ -328,7 +328,7 @@ mod tests {
             (s, v["code"].clone()),
             (410, json!("payload_downloads_removed"))
         );
-        assert!(v["error"].as_str().unwrap().contains("project page"));
+        assert!(v["error"].as_str().unwrap().contains("/api/payloads/{id}/download"));
         let (s, _) = h.call("GET", "/api/payloads/updates/settings", None).await;
         assert_eq!(s, 404, "the auto-update switch is gone");
     }
