@@ -53,6 +53,7 @@ const HardwareScreen = lazyWithReload(() => import("./screens/Hardware"));
 const AccountsScreen = lazyWithReload(() => import("./screens/Accounts"));
 const PlayScreen = lazyWithReload(() => import("./screens/Play"));
 const PlaySetupScreen = lazyWithReload(() => import("./screens/Play/setup"));
+const KeyboardMouseScreen = lazyWithReload(() => import("./screens/Play/KeyboardMouse"));
 const PadRemoteScreen = lazyWithReload(() => import("./screens/Play/PadRemote"));
 const HealthScreen = lazyWithReload(() => import("./screens/Health"));
 const NotificationsScreen = lazyWithReload(() => import("./screens/Notifications"));
@@ -424,6 +425,15 @@ function AppRoutes({ location }: { location: Location }) {
           element={
             <Suspense fallback={<ScreenLoader />}>
               <PadRemoteScreen />
+            </Suspense>
+          }
+        />
+        {/* This phone as the PS5's touchpad and keyboard, no stream. */}
+        <Route
+          path="/play/keyboard"
+          element={
+            <Suspense fallback={<ScreenLoader />}>
+              <KeyboardMouseScreen />
             </Suspense>
           }
         />

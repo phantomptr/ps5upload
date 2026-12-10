@@ -1,6 +1,6 @@
 import { Boxes, ChevronRight, Gamepad2, Rocket } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Navigate, useSearchParams } from "react-router";
+import { Navigate, useLocation, useNavigationType, useSearchParams } from "react-router";
 
 import TabbedShell, { type TabbedShellTab } from "../../layout/TabbedShell";
 import { useTr } from "../../state/lang";
@@ -92,7 +92,7 @@ export default function PayloadsScreen() {
       return (
         <div className="flex flex-col gap-6">
           <OnPs5Panel />
-          <ProcessesSection open={params.get("open") === "processes"} />
+          <ProcessesSection asked={params.get("open") === "processes"} />
         </div>
       );
     }
@@ -112,17 +112,37 @@ export default function PayloadsScreen() {
   );
 }
 
+/** The user moving the page themselves. */
+const USER_MOVES = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+
 /** Every process on the PS5 and the ports in use, folded: most visits don't need them. Read only
- *  while open. `open`: a link asked for it. */
-function ProcessesSection({ open: asked }: { open: boolean }) {
+ *  while open. `asked`: a link asked for it. */
+function ProcessesSection({ asked }: { asked: boolean }) {
   const tr = useTr();
   const [open, setOpen] = useState(asked);
   const ref = useRef<HTMLElement>(null);
+  // Each press of such a link counts, the same address or not; coming Back to it does not.
+  const { key } = useLocation();
+  const back = useNavigationType() === "POP" && key !== "default";
   useEffect(() => {
-    if (!asked) return;
+    if (!asked || back) return;
     setOpen(true);
-    ref.current?.scrollIntoView({ block: "start" });
-  }, [asked]);
+    // What is above it is still loading and grows: it is brought back into view until it settles.
+    const scroll = () => ref.current?.scrollIntoView({ block: "start" });
+    scroll();
+    const above = ref.current?.parentElement;
+    if (!above) return;
+    const seen = new ResizeObserver(scroll);
+    for (const el of above.children) if (el !== ref.current) seen.observe(el);
+    const stop = () => {
+      seen.disconnect();
+      window.clearTimeout(timer);
+      for (const ev of USER_MOVES) window.removeEventListener(ev, stop);
+    };
+    const timer = window.setTimeout(stop, 3000);
+    for (const ev of USER_MOVES) window.addEventListener(ev, stop, { passive: true });
+    return stop;
+  }, [asked, back, key]);
   return (
     <section ref={ref} id="processes" className="flex flex-col gap-3" data-testid="payloads-processes">
       <button

@@ -402,7 +402,6 @@ export function PadApp({
           mode={tab === "touchpad" && kbmCaps?.mouse ? "touchpad" : "controller"}
           onChange={setTab}
           blocked={touchpadBlocked(tr, kbmCaps)}
-          touchpadLabel={tr("pad_touchpad_tab", undefined, "Touchpad & keyboard")}
           style={{ top: "calc(max(6px, env(safe-area-inset-top)) + 2rem)" }}
         />
       )}

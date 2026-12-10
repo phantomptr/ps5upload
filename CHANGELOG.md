@@ -6,6 +6,19 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **New: your phone as the PS5's touchpad and keyboard, with no stream.** In the phone or tablet app, **Play › Touchpad & keyboard** turns the screen into a touchpad with a keyboard, for a PS5 you watch on its TV. It works in games and apps that take a mouse or keyboard; the PS5's own menus don't use a mouse. Not tested on a console yet (#1192).
+- **Play on a phone or tablet:** the touchpad's keyboard now has the keys a phone lacks: Esc, Tab, Ctrl, Alt, Shift, arrows and F1–F12. The switch is now named **Touchpad & keyboard**, and if your PS5 can't use it yet, a tap says why (#1192).
+- **Payloads:** rolling back works for payloads that come as a .bin file (etaHEN). Before, it always failed.
+- **Payloads:** a slow download no longer holds up rolling back or deleting another payload.
+- **Payloads:** choosing a release's other file no longer shows a false "Update available", and a project that replaces a file under the same version downloads correctly.
+- **Payloads › Library:** the ⋯ menu was cut off in short groups. Two quick **Load at boot** clicks no longer lose one, "loads at boot" no longer shows while boot loading is off, and turning it on asks first when the list already has other payloads.
+- **Payloads › On the PS5:** a running payload's row shows its process, memory and notes again, and links to **All processes and ports** land on it every time.
+- **Payloads:** with the app set to another computer's engine, downloads are no longer offered, since they landed on that computer and could not be sent from here.
+- **Settings › Install for the PS5 page:** an old error no longer stays on screen after it clears.
+- **Docker:** you can keep PS5Upload's settings outside `/data`, with `PS5UPLOAD_DATA_DIR=/config`. The FAQ has the steps (#1182).
+
+## 13.1.24
+
 - **Payloads, redesigned:** three tabs, one job each. **Library** lists every payload once, grouped by what it's for; **On the PS5** shows what's saved in Payload Manager and what's running; **Send payload** sends your own file. The separate updates list and the Running tab are gone.
 - **Payloads:** download a payload in the app, any version including pre-releases, and update it with one button. You choose what to download; the app checks each file before keeping it. You can go back to the version you had.
 - **Payloads:** add a downloaded payload, or a file of yours, to Payload Manager, and remove it, update it or load it at boot from the same place.

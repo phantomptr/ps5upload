@@ -11,9 +11,19 @@ use serde::Serialize;
 
 use super::cache::cached_elf_name;
 use super::releases::GithubRelease;
-use super::updates::update_lock;
+use super::updates::{keep_asset_name, update_lock};
 use super::user_sources::{now_secs, remove_other_payload_files, FetchedFile, SourceError};
-use super::{atomic_write, replace_file, AppliedUpdate, Library, LocalInventoryEntry};
+use super::{
+    atomic_write, replace_file, AppliedUpdate, Library, LocalInventoryEntry, ResolvedEntry,
+};
+
+/// What a download says when the file is not the one the release list describes.
+const STALE_LIST: [&str; 4] = [
+    "download_cut_short",
+    "checksum_mismatch",
+    "fetch_failed",
+    "asset_too_large",
+];
 
 /// A finished download.
 #[derive(Debug, Clone, Serialize)]
@@ -46,7 +56,25 @@ impl Library {
                 "Only a payload of the catalogue is downloaded here.",
             ));
         }
-        let release = self.release_to_download(id, tag)?;
+        match self.download_from(&entry, tag, file, false) {
+            // The release list is kept an hour, and a project can replace a release's file under
+            // the same tag: ask for the list again, once.
+            Err(e) if STALE_LIST.contains(&e.code.as_str()) => {
+                self.download_from(&entry, tag, file, true)
+            }
+            done => done,
+        }
+    }
+
+    fn download_from(
+        &self,
+        entry: &ResolvedEntry,
+        tag: Option<&str>,
+        file: Option<&str>,
+        fresh: bool,
+    ) -> Result<DownloadedPayload, SourceError> {
+        let id = entry.id.as_str();
+        let release = self.release_to_download(id, tag, fresh)?;
         let files = super::releases::payload_files(&release, &entry.asset_name_hint);
         let wanted = match file {
             Some(f) => files.iter().find(|x| x.name == f),
@@ -65,8 +93,6 @@ impl Library {
                 )
             })?;
 
-        // One at a time: an update, a rollback and a download all replace the same files.
-        let _g = update_lock();
         let dir = self.dir.join(&entry.id);
         let host = if entry.repo_host == "github.com" {
             "GitHub"
@@ -78,7 +104,10 @@ impl Library {
             written,
             sha256,
             checksum,
-        } = self.fetch_release_file(&entry, host, &dir, &release, asset)?;
+        } = self.fetch_release_file(entry, host, &dir, &release, asset)?;
+        // One at a time: an update, a rollback and a download all replace the same files. Taken
+        // only now: a slow download must not hold up a rollback.
+        let _g = update_lock();
 
         let ext = if asset.name.to_ascii_lowercase().ends_with(".bin") {
             "bin"
@@ -92,6 +121,11 @@ impl Library {
         );
         let name = format!("{}.{ext}", stem.trim_end_matches(".elf"));
         let before = self.local_entry(id);
+        let same_file = before.as_ref().is_some_and(|b| {
+            std::fs::read(&b.path)
+                .ok()
+                .is_some_and(|had| std::fs::read(&part.0).is_ok_and(|new| new == had))
+        });
         let staged = match &before {
             Some(_) => Some(self.stage_current(id)?),
             None => None,
@@ -103,12 +137,21 @@ impl Library {
         remove_other_payload_files(&dir, &name);
         atomic_write(&dir.join("VERSION"), release.tag_name.as_bytes())
             .map_err(|e| SourceError::new("io_failed", format!("write VERSION: {e}")))?;
+        keep_asset_name(&dir, &asset.name);
         let replaced = before.map(|b| b.version).unwrap_or_default();
         if let Some(staged) = staged {
-            // Downloading the version it has again keeps the older copy already kept.
+            // The new file is in place: what follows can't make this a failed download.
+            let warn = |what: &str, e: super::LibraryError| {
+                crate::log::log(&format!("[payloads] {id}: {what}: {}", e.message));
+            };
+            // Downloading the very file it has again keeps the older copy already kept.
+            if replaced != release.tag_name || !same_file {
+                if let Err(e) = self.promote_previous(id, staged) {
+                    warn("the copy it replaced could not be kept", e);
+                }
+            }
             if replaced != release.tag_name {
-                self.promote_previous(id, staged)?;
-                self.note_applied(AppliedUpdate {
+                let noted = self.note_applied(AppliedUpdate {
                     payload_id: id.to_string(),
                     display_name: self
                         .catalog()
@@ -120,7 +163,10 @@ impl Library {
                     to: release.tag_name.clone(),
                     at: now_secs() as i64,
                     rollback: false,
-                })?;
+                });
+                if let Err(e) = noted {
+                    warn("the update could not be noted", e);
+                }
             }
         }
         crate::log::log(&format!(
@@ -151,6 +197,7 @@ impl Library {
         remove_other_payload_files(&dir, "");
         let _ = std::fs::remove_dir_all(dir.join(super::PREVIOUS_DIR));
         let _ = std::fs::remove_file(dir.join("VERSION"));
+        keep_asset_name(&dir, "");
         Ok(true)
     }
 
@@ -158,11 +205,12 @@ impl Library {
         &self,
         id: &str,
         tag: Option<&str>,
+        fresh: bool,
     ) -> Result<GithubRelease, SourceError> {
         let found = match tag {
-            None => self.newest_release(id)?,
+            None => self.newest_release(id, fresh)?,
             Some(t) => self
-                .release_list(id)?
+                .release_list(id, fresh)?
                 .into_iter()
                 .find(|r| r.tag_name == t)
                 .ok_or_else(|| {
@@ -311,5 +359,80 @@ mod tests {
             (here.version.as_str(), std::fs::read(&here.path).unwrap()),
             ("0.4", elf(4))
         );
+    }
+
+    const ETA: &str = "etahen";
+    const ETA_API: &str = "https://api.github.com/repos/etaHEN/etaHEN";
+
+    #[test]
+    fn a_bin_rolls_back_and_the_other_file_of_a_release_is_no_rebuild() {
+        let (_dir, http, lib) = library("dl-bin");
+        let rel = |tag: &str| {
+            format!(
+                r#"{{"tag_name":"{tag}","prerelease":false,"assets":[{{"name":"etaHEN-{tag}.bin","browser_download_url":"https://github.com/etaHEN/etaHEN/releases/download/{tag}/e.bin","size":4}}]}}"#
+            )
+        };
+        http.ok(
+            &format!("{ETA_API}/releases?per_page=30"),
+            format!("[{},{}]", rel("2.5B"), rel("2.4B")).as_bytes(),
+        );
+        for (tag, body) in [("2.5B", b"new!"), ("2.4B", b"old!")] {
+            http.ok(
+                &format!("https://github.com/etaHEN/etaHEN/releases/download/{tag}/e.bin"),
+                body,
+            );
+        }
+        lib.download_payload(ETA, Some("2.5B"), None).unwrap();
+        lib.download_payload(ETA, Some("2.4B"), None).unwrap();
+        lib.rollback_payload(ETA).unwrap();
+        let back = lib.local_entry(ETA).unwrap();
+        assert_eq!(
+            (back.version.as_str(), std::fs::read(&back.path).unwrap()),
+            ("2.5B", b"new!".to_vec())
+        );
+
+        // The release's second file, of another size: not a rebuild of the first.
+        http.ok(
+            &format!("{API}/releases/latest"),
+            release(
+                "0.4",
+                false,
+                &[("nanodns.elf", 64), ("nanodns-log.elf", 65)],
+            )
+            .as_bytes(),
+        );
+        let mut other = elf(1);
+        other.push(1);
+        http.ok(&format!("{FILES}/0.4/nanodns-log.elf"), &other);
+        lib.download_payload(ID, None, Some("nanodns-log.elf"))
+            .unwrap();
+        let rows = lib.check_updates(false, &[]).unwrap().rows;
+        assert!(!rows
+            .iter()
+            .any(|r| r.payload_id == ID && r.update_available));
+    }
+
+    #[test]
+    fn a_file_replaced_under_its_tag_is_found_by_asking_again() {
+        let (_dir, http, lib) = library("dl-rolling");
+        let latest = format!("{API}/releases/latest");
+        http.ok(
+            &latest,
+            release("latest", false, &[("nanodns.elf", 64)]).as_bytes(),
+        );
+        let file = format!("{FILES}/latest/nanodns.elf");
+        http.ok(&file, &elf(1));
+        lib.download_payload(ID, None, None).unwrap();
+        // The project uploads a new build: the list kept here is now wrong about its size.
+        let mut rebuilt = elf(2);
+        rebuilt.push(2);
+        http.ok(
+            &latest,
+            release("latest", false, &[("nanodns.elf", 65)]).as_bytes(),
+        );
+        http.ok(&file, &rebuilt);
+        let d = lib.download_payload(ID, None, None).unwrap();
+        assert_eq!(std::fs::read(&d.local.path).unwrap(), rebuilt);
+        assert_eq!(lib.previous_version(ID).as_deref(), Some("latest"));
     }
 }

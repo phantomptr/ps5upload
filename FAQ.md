@@ -907,6 +907,12 @@ in the web UI (the helper it sends lets it in), or press **Allow** for it in the
 prompt, or the PS5's card in **Connection**). If Send helper says the loader (port 9021) isn't running, load elfldr
 on the PS5 again first.
 
+**Q: Can Docker keep PS5Upload's settings outside `/data`?**
+Yes. Mount a place for them and say so: `-e PS5UPLOAD_DATA_DIR=/config -v ps5upload-config:/config`.
+To bring the settings you have along, stop the container and copy what is **inside** `.ps5upload`
+in your `/data` folder into that place first (copy hidden files too). Downloads and game packages
+stay in `/data`.
+
 **Q: Docker or a NAS says "Permission denied" when I save or upload.**
 The image runs as UID:GID 65532 and keeps its state in `/data`. If you bind-mount a folder someone
 else owns, the engine names the folder, its own UID:GID and the folder's owner. Either set `user:`

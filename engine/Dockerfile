@@ -91,7 +91,9 @@ RUN cargo build --locked --release -p ps5upload-engine -p ps5upload-unrar
 # /data is world-writable too (sticky, like /tmp) so a `user:` override in
 # Compose — common on NAS boxes, e.g. `user: "1000:1000"` (#346) — can still
 # write its state there; its owner is the default runtime user.
-RUN mkdir -p /rootfs/tmp /rootfs-data/data && chmod 1777 /rootfs/tmp /rootfs-data/data
+# /config the same: a place for the settings apart from /data (PS5UPLOAD_DATA_DIR=/config, #1182).
+RUN mkdir -p /rootfs/tmp /rootfs-data/data /rootfs-data/config \
+ && chmod 1777 /rootfs/tmp /rootfs-data/data /rootfs-data/config
 
 # Go live's ffmpeg (engine/crates/ps5upload-engine/src/ffmpeg_tool.rs) is downloaded at first
 # use, into /data: the pinned BtbN Linux builds, which link glibc dynamically. scratch has no
@@ -138,6 +140,7 @@ ENV HOME=/data TMPDIR=/tmp PS5UPLOAD_DOCKER=1
 # Saved servers (with their encrypted credentials), install history, the
 # artwork cache and the backport library live here. Mount a volume on it so
 # they survive a container upgrade: `-v ps5upload-data:/data`.
+# To keep them out of /data: `-e PS5UPLOAD_DATA_DIR=/config -v ps5upload-config:/config`.
 VOLUME ["/data"]
 EXPOSE 19113
 # PS5Upload Play finds the engine on the LAN (UDP probe; reaches the container with host networking).

@@ -308,6 +308,11 @@ fn resolve_location(current: &str, location: &str) -> Option<String> {
         .then(|| format!("{scheme}://{origin}{location}"))
 }
 
+/// `url` for an error message: what follows `?` is a release file's signed token.
+fn without_query(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
+}
+
 /// GET `url`, following redirects that [`hop_allowed`] accepts.
 pub(crate) fn fetch(
     client: &dyn HttpClient,
@@ -332,9 +337,12 @@ pub(crate) fn fetch(
                 ),
             ));
         }
-        let resp = client
-            .get(&current, accept, kind)
-            .map_err(|e| LibraryError::new("fetch_failed", format!("fetch {current}: {e}")))?;
+        let resp = client.get(&current, accept, kind).map_err(|e| {
+            LibraryError::new(
+                "fetch_failed",
+                format!("fetch {}: {e}", without_query(&current)),
+            )
+        })?;
         if !(300..400).contains(&resp.status) {
             return Ok(resp);
         }
@@ -346,7 +354,8 @@ pub(crate) fn fetch(
             return Err(LibraryError::new(
                 "fetch_failed",
                 format!(
-                    "fetch {current}: HTTP {} with no usable Location",
+                    "fetch {}: HTTP {} with no usable Location",
+                    without_query(&current),
                     resp.status
                 ),
             ));

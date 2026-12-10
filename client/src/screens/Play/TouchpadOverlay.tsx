@@ -8,7 +8,7 @@ import { Gamepad2, Keyboard, Menu, Mouse } from "lucide-react";
 
 import { useTr } from "../../state/lang";
 import { TouchpadGestures, type TouchpadSink } from "../../lib/touchpadGestures";
-import { namedKey, pressKey, textDiff, typeText } from "../../lib/charToHid";
+import { EXTRA_KEYS, namedKey, pressKey, textDiff, typeText, withModifiers, type KeyTarget } from "../../lib/charToHid";
 
 /** Where typed keys go: the PS5's keyboard (KbmSender.key or the phone link's sender). */
 export interface KeySink {
@@ -118,6 +118,13 @@ export function PhoneKeyboardButton({
   const composing = useRef(false);
   const [open, setOpen] = useState(false);
   const [hint, setHint] = useState(false);
+  // Ctrl, Alt, Shift and Win from the extra row: down for the next key, then let go.
+  const [mods, setMods] = useState<ReadonlySet<string>>(new Set());
+  const press = (send: (s: KeyTarget) => void) => {
+    if (!sink) return;
+    withModifiers(sink, mods, send);
+    if (mods.size) setMods(new Set());
+  };
   useEffect(() => {
     if (!hint) return;
     const id = window.setTimeout(() => setHint(false), 3000);
@@ -137,8 +144,13 @@ export function PhoneKeyboardButton({
     if (!el || !sink) return;
     const { deleted, inserted } = textDiff(last.current, el.value);
     last.current = el.value;
-    for (let i = 0; i < deleted; i++) pressKey(sink, "Backspace");
-    const skipped = typeText(sink, inserted);
+    let skipped = "";
+    if (deleted || inserted) {
+      press((s) => {
+        for (let i = 0; i < deleted; i++) pressKey(s, "Backspace");
+        skipped = typeText(s, inserted);
+      });
+    }
     if (skipped && !onUntypeable?.(skipped)) setHint(true);
     resetIfIdle();
   };
@@ -186,7 +198,10 @@ export function PhoneKeyboardButton({
         data-testid="rp-tp-keyboard-input"
         data-rp-typing=""
         onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
+        onBlur={() => {
+          setOpen(false);
+          setMods(new Set());
+        }}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -197,7 +212,7 @@ export function PhoneKeyboardButton({
           const code = namedKey(e.key);
           if (!code) return;
           e.preventDefault();
-          pressKey(sink, code);
+          press((s) => pressKey(s, code));
         }}
         onKeyUp={(e) => e.stopPropagation()}
         onCompositionStart={() => {
@@ -209,6 +224,43 @@ export function PhoneKeyboardButton({
         }}
         onInput={apply}
       />
+      {open && sink && (
+        // At the top: the phone's own keyboard covers the bottom.
+        <div
+          role="toolbar"
+          aria-label={tr("rp_tp_extra_keys", undefined, "More keys")}
+          className="fixed inset-x-0 z-[290] flex gap-1 overflow-x-auto bg-black/70 px-2 py-1.5 backdrop-blur-sm"
+          style={{ top: "env(safe-area-inset-top)", touchAction: "pan-x" }}
+          data-testid="rp-tp-extra-keys"
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          // Kept from the touchpad under it; the keyboard stays open (the field keeps the focus).
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {EXTRA_KEYS.map((k) => {
+            const down = mods.has(k.code);
+            return (
+              <button
+                key={k.code}
+                type="button"
+                tabIndex={-1}
+                aria-pressed={k.modifier ? down : undefined}
+                onClick={() => {
+                  if (!k.modifier) return press((s) => pressKey(s, k.code));
+                  const next = new Set(mods);
+                  if (down) next.delete(k.code);
+                  else next.add(k.code);
+                  setMods(next);
+                }}
+                className={`h-10 min-w-10 shrink-0 rounded-lg px-2.5 text-xs font-medium ${down ? "bg-white text-black" : "bg-white/15 text-white"}`}
+              >
+                {k.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {hint && (
         <div
           className="pointer-events-none fixed bottom-20 left-1/2 z-[300] w-max max-w-[min(22rem,calc(100%-2rem))] -translate-x-1/2 rounded-full bg-black/80 px-3 py-1.5 text-center text-xs text-white"
@@ -232,7 +284,6 @@ export function TouchModeToggle({
   onChange,
   blocked,
   style,
-  touchpadLabel,
   tight = false,
   hidden = false,
 }: {
@@ -241,14 +292,19 @@ export function TouchModeToggle({
   /** Between the shoulder buttons on an upright phone: only the chosen one has its name. */
   tight?: boolean;
   mode: "controller" | "touchpad";
-  /** The touchpad's name (the phone link page says "Touchpad & keyboard"). */
-  touchpadLabel?: string;
   onChange: (m: "controller" | "touchpad") => void;
   /** Why the touchpad cannot be used here, or null. */
   blocked: string | null;
   style?: React.CSSProperties;
 }) {
   const tr = useTr();
+  // A tap on it while it can't be used says why (a phone shows no tooltip).
+  const [why, setWhy] = useState(false);
+  useEffect(() => {
+    if (!why) return;
+    const id = window.setTimeout(() => setWhy(false), 5000);
+    return () => window.clearTimeout(id);
+  }, [why]);
   const item = (m: "controller" | "touchpad", icon: React.ReactNode, label: string) => {
     const off = m === "touchpad" && !!blocked;
     return (
@@ -261,7 +317,8 @@ export function TouchModeToggle({
         title={off ? blocked! : label}
         onClick={(e) => {
           e.stopPropagation();
-          if (!off) onChange(m);
+          if (off) setWhy(true);
+          else onChange(m);
         }}
         onPointerDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
@@ -285,7 +342,16 @@ export function TouchModeToggle({
       data-testid="rp-touch-mode"
     >
       {item("controller", <Gamepad2 size={14} aria-hidden />, tr("rp_kbm_controller", undefined, "Controller"))}
-      {item("touchpad", <Mouse size={14} aria-hidden />, touchpadLabel ?? tr("rp_tp_touchpad", undefined, "Touchpad"))}
+      {item("touchpad", <Mouse size={14} aria-hidden />, tr("pad_touchpad_tab", undefined, "Touchpad & keyboard"))}
+      {why && blocked && (
+        <p
+          role="status"
+          className="absolute left-1/2 top-full mt-2 w-max max-w-[min(20rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl bg-black/80 px-3 py-2 text-center text-xs text-white"
+          data-testid="rp-touch-mode-why"
+        >
+          {blocked}
+        </p>
+      )}
     </div>
   );
 }

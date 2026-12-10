@@ -1,4 +1,4 @@
-import { DoorOpen, LayoutGrid, ListChecks, LogIn, MonitorPlay, Users } from "lucide-react";
+import { DoorOpen, Keyboard, LayoutGrid, ListChecks, LogIn, MonitorPlay, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -7,10 +7,11 @@ import { useTr } from "../../state/lang";
 import "../../state/playSetup";
 import { useRemotePlayStore } from "../../state/remotePlay";
 import { useConnectionStore } from "../../state/connection";
+import { engineIsOnThisDevice } from "../../state/engine";
 import { useRosterStore } from "../../state/roster";
 import { useStreamLaunch } from "./game/streamLaunch";
 import { usePlaySetup } from "./setup/usePlaySetup";
-import { COMPACT_QUERY, useMedia } from "./immersive";
+import { COARSE_QUERY, COMPACT_QUERY, useMedia } from "./immersive";
 import { StreamPanel } from "./StreamPanel";
 import { JoinAFriend } from "./JoinAFriend";
 import { useJoinStore } from "../../state/joinSession";
@@ -34,6 +35,7 @@ export default function PlayScreen() {
   const tr = useTr();
   const navigate = useNavigate();
   const compact = useMedia(COMPACT_QUERY);
+  const coarse = useMedia(COARSE_QUERY);
   // TV mode (#976): Play is the game and little else. Back goes to TV mode's home, where Resume
   // brings the stream back; the stream fills the screen as it starts.
   const tv = useTvMode();
@@ -123,6 +125,17 @@ export default function PlayScreen() {
           <div className="flex flex-wrap items-center gap-2">
             {/* TV mode (#976): the way back to its home on a screen with no navigation. */}
             <TvHomeButton />
+            {coarse && hasConsole && !tv && !lean && engineIsOnThisDevice() && (
+              <Button
+                variant="secondary"
+                size="md"
+                leftIcon={<Keyboard size={16} />}
+                onClick={() => navigate("/play/keyboard")}
+                data-testid="play-keyboard-mouse"
+              >
+                {tr("pad_touchpad_tab", undefined, "Touchpad & keyboard")}
+              </Button>
+            )}
             {/* Easy to find (10.0.1): a filled button with the progress while setup isn't done. */}
             <Button
               variant={setupDone || !hasConsole ? "secondary" : "primary"}

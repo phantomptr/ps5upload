@@ -433,8 +433,12 @@ impl Library {
     }
 
     /// The release [`Library::release`] answers with, as the host lists it.
-    pub(super) fn newest_release(&self, id: &str) -> Result<GithubRelease, LibraryError> {
-        let info = self.release(id, false)?;
+    pub(super) fn newest_release(
+        &self,
+        id: &str,
+        fresh: bool,
+    ) -> Result<GithubRelease, LibraryError> {
+        let info = self.release(id, fresh)?;
         read_cached::<GithubRelease>(&self.cache_path(id, "release.json"), false)
             .map(|(r, _)| r)
             .filter(|r| r.tag_name == info.tag)
@@ -442,8 +446,12 @@ impl Library {
     }
 
     /// The releases [`Library::releases`] answers with, as the host lists them.
-    pub(super) fn release_list(&self, id: &str) -> Result<Vec<GithubRelease>, LibraryError> {
-        self.releases(id, false)?;
+    pub(super) fn release_list(
+        &self,
+        id: &str,
+        fresh: bool,
+    ) -> Result<Vec<GithubRelease>, LibraryError> {
+        self.releases(id, fresh)?;
         read_cached::<Vec<GithubRelease>>(&self.cache_path(id, "releases.json"), false)
             .map(|(l, _)| l)
             .ok_or_else(|| LibraryError::new("io_failed", "the releases could not be kept on disk"))

@@ -47,7 +47,7 @@ import {
   type PmOverview,
   type PmStoredPayload,
 } from "../../api/payloadManager";
-import { downloadPayload, payloadVersions, removeDownload, type PayloadVersion } from "../../api/payloadDownloads";
+import { downloadPayload, downloadsHere, payloadVersions, removeDownload, type PayloadVersion } from "../../api/payloadDownloads";
 import { PayloadSourceError } from "../../api/payloadSources";
 import { checkPayloadUpdates, payloadUpdatesOverview, rollbackPayload, type PayloadUpdateRow, type PayloadUpdateState } from "../../api/payloadUpdates";
 import { markPayloadUpdatesSeen } from "../../lib/payloadUpdateNotices";
@@ -309,6 +309,8 @@ export default function CatalogPanel() {
         ? e.message
         : String(e);
 
+  const [bootBusy, setBootBusy] = useState(false);
+
   /** Runs one action of row `id`; a failure is said on the row. */
   async function act(id: string, work: () => Promise<void>) {
     setBusy(id, true);
@@ -341,7 +343,7 @@ export default function CatalogPanel() {
       if (before && stored?.ours && stored.version !== d.version) await handleStore(id, d, true);
     });
 
-  const updatable = Object.values(updates).filter((r) => r.update_available && inventoryById[r.payload_id]);
+  const updatable = Object.values(updates).filter((r) => downloadsHere() && r.update_available && inventoryById[r.payload_id]);
   async function handleUpdateAll() {
     for (const r of updatable) await handleDownload(r.payload_id);
   }
@@ -381,18 +383,37 @@ export default function CatalogPanel() {
     });
   }
 
-  const handleBoot = (id: string) =>
-    act(id, async () => {
+  const handleBoot = async (id: string) => {
+    if (bootBusy) return;
+    setBootBusy(true);
+    await act(id, async () => {
       const stored = inPm(id);
-      const boot = pm?.autoload;
+      // The list as it is on the PS5 now: the whole list is written back.
+      const now = await pmOverview(host);
+      const boot = now?.present ? now.autoload : null;
       if (!stored || !boot) return;
-      const listed = listedEntry(boot.list, stored.p) !== null;
+      const listed = bootOf(pm!, stored.p) === true;
+      const others = boot.list.filter((e) => !e.startsWith("!") && listedEntry([e], stored.p) === null).length;
+      if (!listed && !boot.enabled && others > 0) {
+        const ok = await confirmStore({
+          title: tr("payloads_boot_on_title", undefined, "Turn on loading at boot?"),
+          message: tr(
+            "payloads_boot_on_body",
+            { n: others },
+            `Loading at boot is off on this PS5. Turning it on also loads what is already in its list (${others}).`,
+          ),
+          confirmLabel: tr("pm_autoload_add", undefined, "Load at boot"),
+        });
+        if (!ok) return;
+      }
       const keys = autoloadKeys(stored.p);
-      const list = listed ? boot.list.filter((e) => !keys.includes(e)) : [...boot.list, autoloadKey(stored.p)];
+      const list = listed ? boot.list.filter((e) => !keys.includes(e)) : [...boot.list.filter((e) => !keys.includes(e)), autoloadKey(stored.p)];
       // Adding one means it should load: the list is turned on with it.
       await pmSetAutoload(host, listed ? boot.enabled : true, list);
       await refreshPm();
     });
+    setBootBusy(false);
+  };
 
   /** Nothing to send to yet: said on the row (or at the top, for a file of no row). */
   const needsHost = (id: string): boolean => {
@@ -681,7 +702,7 @@ export default function CatalogPanel() {
                 {tr("connection_elfldr_first_short", undefined, "With an autoloader or PLDMGR, put elfldr before ps5upload.elf, or the helper drops after a few seconds.")}
               </p>
             )}
-            <ul className="surface-panel divide-y divide-[var(--color-border)] overflow-hidden">
+            <ul className="surface-panel divide-y divide-[var(--color-border)] has-[[role=menu]]:relative has-[[role=menu]]:z-20">
               {g.items.map((p) => (
                 <PayloadRow
                   key={p.id}
@@ -690,6 +711,7 @@ export default function CatalogPanel() {
                   update={updates[p.id]}
                   pm={pm ? { stored: inPm(p.id), boot: bootOf(pm, inPm(p.id)?.p) } : null}
                   busy={busyIds.has(p.id)}
+                  bootBusy={bootBusy}
                   error={errors[p.id]}
                   onDownload={(tag, file) => void handleDownload(p.id, tag, file)}
                   onSend={() => void handleSend(p.id)}
@@ -763,7 +785,7 @@ function groupTitle(tr: ReturnType<typeof useTr>, id: CatalogGroupId): string {
 /** Whether Payload Manager loads `p` at boot; null when its boot list could not be read. */
 function bootOf(pm: Extract<PmOverview, { present: true }>, p: PmStoredPayload | undefined): boolean | null {
   if (!p || !pm.autoload) return null;
-  return listedEntry(pm.autoload.list, p) !== null;
+  return pm.autoload.enabled && listedEntry(pm.autoload.list, p) !== null;
 }
 
 /** One payload: its name, what it is for and which version is where, with the one thing to do
@@ -774,6 +796,7 @@ function PayloadRow({
   update,
   pm,
   busy,
+  bootBusy,
   error,
   onDownload,
   onSend,
@@ -792,6 +815,8 @@ function PayloadRow({
   /** Null when the console's Payload Manager does not answer. */
   pm: { stored: { version: string; ours: boolean } | null; boot: boolean | null } | null;
   busy: boolean;
+  /** Some row's boot entry is being written (the list is one file). */
+  bootBusy: boolean;
   error: string | undefined;
   onDownload: (tag?: string, file?: string) => void;
   onSend: () => void;
@@ -807,8 +832,8 @@ function PayloadRow({
   const text = catalogText(tr, info);
   const detailsId = `payload-details-${info.id}`;
   // A payload of a list added long ago has no releases to read (PayloadSources.tsx has the rest).
-  const downloadable = !info.is_custom && !info.source_id;
-  const newer = local && update?.update_available ? update.latest_version : null;
+  const downloadable = !info.is_custom && !info.source_id && downloadsHere();
+  const newer = local && downloadable && update?.update_available ? update.latest_version : null;
   const stored = pm?.stored ?? null;
   const pmBehind = !!(local && stored?.ours && tagIsNewer(local.version, stored.version));
   const menu: OverflowMenuItem[] = [
@@ -825,7 +850,7 @@ function PayloadRow({
               ? tr("pm_autoload_remove", undefined, "Don't load at boot")
               : tr("pm_autoload_add", undefined, "Load at boot"),
             onSelect: onBoot,
-            disabled: busy,
+            disabled: busy || bootBusy,
           },
         ]
       : []),
@@ -835,7 +860,7 @@ function PayloadRow({
     ...(info.homepage
       ? [{ label: tr("payloads_project_page", undefined, "Project page"), onSelect: onOpenHomepage, separator: true }]
       : []),
-    ...(local && update?.previous_version
+    ...(local && downloadable && update?.previous_version
       ? [
           {
             label: tr("pu_rollback", { version: update.previous_version }, `Roll back to ${update.previous_version}`),

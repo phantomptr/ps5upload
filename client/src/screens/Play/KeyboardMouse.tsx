@@ -1,0 +1,184 @@
+// This phone or tablet as the PS5's mouse and keyboard with no stream (/play/keyboard, #1192): the
+// whole screen is the touchpad and ⌨ types, for a PS5 seen on its TV. The engine in this app
+// sends it on (vinput_api.rs `/api/ps5/vinput/ws`, which answers to its own device alone).
+
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
+import { X } from "lucide-react";
+
+import { Button } from "../../components";
+import { kbmBlockReason, type KbmStatus } from "../../lib/kbmInput";
+import { KeyboardMouseLink } from "../../lib/keyboardMouseLink";
+import { useScreenBack } from "../../lib/systemBack";
+import { engineIsOnThisDevice, getEngineUrl } from "../../state/engine";
+import { fetchKbmCaps, type KbmConsoleCaps } from "../../state/kbm";
+import { useConnectionStore } from "../../state/connection";
+import { useRemotePlayStore } from "../../state/remotePlay";
+import { useTr, type Translator } from "../../state/lang";
+import { holdPageStill } from "./immersive";
+import { PhoneKeyboardButton, TouchpadSurface } from "./TouchpadOverlay";
+import { kbmBlockText } from "./useNativeKbm";
+import { keyboardMouseStage, type KeyboardMouseStage } from "./keyboardMouseStage";
+
+/** How often the PS5 is asked again while its keyboard & mouse can't be used yet. */
+const CAPS_POLL_MS = 3000;
+
+function stageText(tr: Translator, stage: KeyboardMouseStage): string | null {
+  switch (stage) {
+    case "ready":
+      return null;
+    case "no_ps5":
+      return tr("payloads_no_host", undefined, "No PS5 host set. Connect on the Connection screen first.");
+    case "app_only":
+      return tr("kbm_alone_app_only", undefined, "This works in the PS5Upload app. In a browser, start Play and choose Touchpad & keyboard there.");
+    case "connecting":
+      return tr("pad_connecting", undefined, "Connecting…");
+    case "starting":
+      return tr("rp_kbm_starting", undefined, "Starting keyboard & mouse on the PS5…");
+    case "streaming":
+      return tr("kbm_alone_streaming", undefined, "Play is showing this PS5. Choose Touchpad & keyboard there.");
+    case "taken":
+      return tr("kbm_alone_taken", undefined, "Another device is using this PS5's mouse and keyboard.");
+    case "no_user":
+      return tr("kbm_alone_no_user", undefined, "Nobody is signed in on the PS5. Sign in there first.");
+    default:
+      return kbmBlockText(tr, stage.blocked);
+  }
+}
+
+export default function KeyboardMouse() {
+  const tr = useTr();
+  const navigate = useNavigate();
+  const host = useConnectionStore((s) => s.host)?.trim() ?? "";
+  const speed = useRemotePlayStore((s) => s.prefs.touchpadSpeed);
+  const here = engineIsOnThisDevice();
+  const [read, setCaps] = useState<KbmConsoleCaps | null>(null);
+  const [status, setStatus] = useState<KbmStatus | null>(null);
+  // Another device took the PS5's mouse: asking again at once would take it back and forth.
+  const [taken, setTaken] = useState(false);
+  const link = useMemo(
+    () =>
+      host && here
+        ? new KeyboardMouseLink(`${getEngineUrl().replace(/^http/, "ws")}/api/ps5/vinput/ws?host=${encodeURIComponent(host)}`)
+        : null,
+    [host, here],
+  );
+  const sender = link?.sender ?? null;
+
+  useEffect(() => {
+    holdPageStill(true);
+    return () => holdPageStill(false);
+  }, []);
+  const leave = () => navigate("/play", { replace: true });
+  useScreenBack(true, leave);
+
+  // What another console said does not count.
+  const caps = read?.host === host ? read : null;
+  const usable = caps?.mouse === true;
+  useEffect(() => {
+    if (!host || !here || usable) return;
+    let live = true;
+    const ask = () => void fetchKbmCaps(host).then((c) => live && setCaps(c));
+    ask();
+    const id = window.setInterval(ask, CAPS_POLL_MS);
+    return () => {
+      live = false;
+      window.clearInterval(id);
+    };
+  }, [host, here, usable]);
+
+  // The socket, for as long as the page is open.
+  useEffect(
+    () =>
+      link?.start((next) => {
+        setStatus(next);
+        if (next?.reason === "taken") setTaken(true);
+      }),
+    [link],
+  );
+
+  // The devices are wanted while the page is on screen.
+  const keyboard = caps?.keyboard === true;
+  const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
+  useEffect(() => {
+    const on = () => {
+      if (document.visibilityState === "hidden") sender?.releaseAll();
+      setVisible(document.visibilityState !== "hidden");
+    };
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, [sender]);
+  const want = usable && visible && !taken;
+  useEffect(() => {
+    sender?.setWant({ mouse: want, keyboard: want && keyboard });
+  }, [sender, want, keyboard]);
+
+  const input = useMemo(
+    () =>
+      sender && {
+        move: (dx: number, dy: number) => sender.move(dx, dy),
+        button: (b: number, d: boolean) => sender.button(b, d),
+        scroll: (dy: number, dx: number) => sender.scroll(dy, dx, 0),
+        key: (code: string, d: boolean) => sender.key(code, d),
+        shiftHeld: () => sender.shiftHeld(),
+      },
+    [sender],
+  );
+
+  const stage = keyboardMouseStage({ host, here, caps, status, taken, blocked: kbmBlockReason(caps) });
+  const text = stageText(tr, stage);
+  const ready = stage === "ready";
+  return (
+    <div className="fixed inset-0 z-[200] select-none bg-black text-white [-webkit-touch-callout:none]" data-testid="keyboard-mouse">
+      <TouchpadSurface sink={ready ? input : null} speed={speed} className="absolute inset-0" testId="keyboard-mouse-pad">
+        <div className="pointer-events-none absolute inset-x-6 top-1/2 mx-auto max-w-md -translate-y-1/2 space-y-3 text-center text-sm leading-6 text-white/70">
+          {text ? (
+            <p role="status" data-testid="keyboard-mouse-status">
+              {text}
+            </p>
+          ) : (
+            <>
+              <p>
+                {tr(
+                  "rp_tp_tips",
+                  undefined,
+                  "Drag to move. Tap to click. Two fingers: tap to right-click, drag to scroll. Tap, then touch and drag to select.",
+                )}
+              </p>
+              <p className="text-xs text-white/50">
+                {tr(
+                  "rp_kbm_menus_no_mouse",
+                  undefined,
+                  "The PS5's menus don't use a mouse, so moving or clicking it there does nothing. The mouse works in games that support a mouse. Use the keyboard for the menus: the arrow keys, Enter and Esc.",
+                )}
+              </p>
+            </>
+          )}
+          {stage === "taken" && (
+            <div className="pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
+              <Button variant="primary" size="md" onClick={() => setTaken(false)}>
+                {tr("kbm_alone_take", undefined, "Use it here")}
+              </Button>
+            </div>
+          )}
+        </div>
+        <div
+          className="absolute"
+          style={{ right: "max(12px, env(safe-area-inset-right))", bottom: "max(12px, env(safe-area-inset-bottom))" }}
+        >
+          <PhoneKeyboardButton sink={ready && keyboard ? input : null} />
+        </div>
+      </TouchpadSurface>
+      <button
+        type="button"
+        onClick={leave}
+        aria-label={tr("close", undefined, "Close")}
+        className="absolute flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-black/45"
+        style={{ left: "max(12px, env(safe-area-inset-left))", bottom: "max(12px, env(safe-area-inset-bottom))" }}
+        data-testid="keyboard-mouse-close"
+      >
+        <X size={18} aria-hidden />
+      </button>
+    </div>
+  );
+}
