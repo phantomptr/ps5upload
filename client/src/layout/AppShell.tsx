@@ -241,6 +241,13 @@ const AUTO_LOADER_SETTLE_MS = 20_000;
 /** Consoles whose auto-loader playlist is sending right now. */
 const autoLoadersRunning = new Set<string>();
 
+/** When the auto-loader, and the resume of the uploads an outage stopped, last ran per console: a
+ *  flapping helper must not loop either (useStatusPolling). */
+const cooldownBook = {
+  autoLoaderFiredAtRef: { current: {} as Record<string, number> },
+  uploadResumeFiredAtRef: { current: {} as Record<string, number> },
+};
+
 /** Run the auto-loader's playlist on a console that just came up, unless this boot already
  *  ran it and what it loaded is still running (lib/autoLoaderGuard). */
 async function runAutoLoaderOnce(
@@ -320,11 +327,9 @@ function useStatusPolling() {
   // which momentarily drops the helper (down→up flap) — without a cooldown
   // that flap would re-fire the auto-loader in a loop. One fire per cooldown
   // window per host; a genuine later reconnect (past the window) fires again.
-  const autoLoaderFiredAtRef = useRef<Record<string, number>>({});
-  // Wake-recovery upload resume: last ms we auto-resumed a host's failed
-  // uploads on its down→up edge. Same cooldown discipline as the auto-loader
-  // — a flapping helper must not loop-restart the queue.
-  const uploadResumeFiredAtRef = useRef<Record<string, number>>({});
+  // Both this and the wake resume's are kept for the app's lifetime (cooldownBook), as
+  // redeployBook below is: each console tab has its own copy of this hook, and a switch of tab
+  // started a new window.
   /** Per host: quick checks until this time (a wake was sent, the network came back). */
   const wakeUntilRef = useRef<Record<string, number>>({});
   // Load the saved queue at startup, not when a Queue panel first mounts:
@@ -338,6 +343,9 @@ function useStatusPolling() {
   // the way back to its Resume button.
   const trNotice = useTr();
   useEffect(() => {
+    // Each console has its own copy of this shell: said once for the app, not at every switch.
+    if (interruptedUploadTold) return;
+    interruptedUploadTold = true;
     if (interruptedFsUploadHosts().length === 0) return;
     pushNotification(
       "info",
@@ -468,7 +476,7 @@ function useStatusPolling() {
     // PS5s. Keyed the same way as the refs (hostOf-normalized).
     const liveKeys = new Set(hosts.map((h) => hostOf(h) || "_"));
     for (const ref of [
-      autoLoaderFiredAtRef,
+      cooldownBook.autoLoaderFiredAtRef,
       missCountRef,
       transferProgressRef,
       warnedMismatchRef,
@@ -705,7 +713,7 @@ function useStatusPolling() {
             const auto = cfg.playlistId
               ? pl.playlists.find((p) => p.id === cfg.playlistId)
               : undefined;
-            const firedAt = autoLoaderFiredAtRef.current[key] ?? 0;
+            const firedAt = cooldownBook.autoLoaderFiredAtRef.current[key] ?? 0;
             const onCooldown = Date.now() - firedAt < AUTO_LOADER_COOLDOWN_MS;
             // A playlist that re-sends OUR OWN helper cannot run here. This
             // edge fires the moment the helper reports UP, so sending it again
@@ -718,7 +726,7 @@ function useStatusPolling() {
               ? playlistResendsOurHelper(auto.steps)
               : null;
             if (cfg.enabled && auto && auto.steps.length > 0 && !onCooldown && !selfSend) {
-              autoLoaderFiredAtRef.current[key] = Date.now();
+              cooldownBook.autoLoaderFiredAtRef.current[key] = Date.now();
               void runAutoLoaderOnce(key, probedHost, auto.id, auto.name);
             } else if (cfg.enabled && selfSend) {
               log.warn(
@@ -751,11 +759,11 @@ function useStatusPolling() {
             // flapping helper must not loop the queue) and skipped while a
             // transfer is live, matching the redeploy guard. The store no-ops
             // unless the `autoResume` setting is on.
-            const resumedAt = uploadResumeFiredAtRef.current[key] ?? 0;
+            const resumedAt = cooldownBook.uploadResumeFiredAtRef.current[key] ?? 0;
             const resumeCooling =
               Date.now() - resumedAt < AUTO_LOADER_COOLDOWN_MS;
             if (!resumeCooling && !transferScreenBusy(probedHost)) {
-              uploadResumeFiredAtRef.current[key] = Date.now();
+              cooldownBook.uploadResumeFiredAtRef.current[key] = Date.now();
               // A Files-screen upload the outage stopped carries on the same way.
               if (resumeStoppedFsUploadOnWake(probedHost))
                 log.info(
@@ -1349,17 +1357,22 @@ function useUpdateCheckOnMount() {
  *  can't let the console slip away.
  */
 const KEEP_PS5_AWAKE_TICK_MS = 2 * 60 * 1000;
+/** The agents were asked this launch: once for the app, not once per console's copy of the shell. */
+let agentsChecked = false;
+
+/** The notice about a Files upload that was cut off has been given (or there was none to give). */
+let interruptedUploadTold = false;
+
 /** Tells the user when an agent they added still has the engine's old address, for the launch where
  *  the engine moved. Agents' CLIs start only then, not on every launch. */
 function useAgentMcpStaleNotice() {
   const tr = useTr();
   const navigate = useNavigate();
   const engineUp = useConnectionStore((s) => s.engineStatus === "up");
-  const checked = useRef(false);
   useEffect(() => {
-    if (!engineUp || checked.current) return;
+    if (!engineUp || agentsChecked) return;
     if (!isTauriEnv() || isMobile()) return;
-    checked.current = true;
+    agentsChecked = true;
     void (async () => {
       const engineUrl = await invoke<string>("engine_url_get");
       if (!agentsMayBeStale(mcpUrl(engineUrl))) return;

@@ -15,6 +15,12 @@ import { pushNotification } from "../state/notifications";
 import { useRemotePlayStore } from "../state/remotePlay";
 import { useRosterStore } from "../state/roster";
 
+/** What was already said or noted. Each console has its own copy of the app's shell, whose effects
+ *  run when that console is selected: without this every switch said the last error again. */
+const toldErrors = new WeakSet<object>();
+const notedErrors = new WeakSet<object>();
+let toldPasscode: number | null = null;
+
 const RemotePlayAsks = lazy(() => import("./RemotePlayAsks"));
 
 /** How often a Go live run is looked at while the Play screen (which polls it) isn't open. */
@@ -43,7 +49,9 @@ export function RemotePlayHost() {
 
   const passcodeSeq = passcode?.seq ?? null;
   useEffect(() => {
-    if (passcodeSeq === null || !away) return;
+    if (passcodeSeq === null) toldPasscode = null;
+    if (passcodeSeq === null || !away || toldPasscode === passcodeSeq) return;
+    toldPasscode = passcodeSeq;
     pushNotification("warning", tr("rp_passcode_title", undefined, "Enter this PS5 user's passcode"), { link: "/play" });
     // Once per ask.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -60,6 +68,8 @@ export function RemotePlayHost() {
   // Each refusal is kept for a bug report, with what the app knew then (no addresses).
   useEffect(() => {
     if (error?.code !== "refused" && error?.code !== "pairing_unknown") return;
+    if (notedErrors.has(error)) return;
+    notedErrors.add(error);
     const host = useRemotePlayStore.getState().target?.host;
     if (!host) return;
     const r = noteRefusal(
@@ -77,7 +87,10 @@ export function RemotePlayHost() {
   }, [error]);
 
   useEffect(() => {
-    if (!error || onPlay) return;
+    if (!error || toldErrors.has(error)) return;
+    // Seen on Play counts as told.
+    toldErrors.add(error);
+    if (onPlay) return;
     pushNotification("error", streamErrorMessage(tr, error, useRemotePlayStore.getState().target?.userName), {
       link: "/play",
     });
