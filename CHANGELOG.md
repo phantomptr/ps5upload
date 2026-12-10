@@ -9,6 +9,13 @@ What's new in ps5upload, written for humans.
 - **Clean Up:** removing an update the PS5 never actually deletes no longer holds up the whole clean-up for 5 minutes each. It moves on after a minute and says so. Updates left behind by games that are gone can now be removed. Send the helper again to get this. Not tested on a PS5 yet (#1165).
 - **Notices on the PS5:** "Save backed up", "Upload complete" and Play Room notices are sent in a way the PS5 shows. Before, the PS5 accepted them without showing anything. Send the helper again to get this. Not tested on a PS5 yet (#1187).
 - **Upload:** you can save your own destination folders next to the presets, and remove them (#986).
+- **PS5 page:** when a computer offers to install a game, that is now the first choice, so a quick press no longer starts the PS5's own install (#1170).
+- **PS5 page:** installs show progress, speed and time left. For an install through a computer, update PS5Upload there too. **Stop** now asks first (#1170).
+- **PS5 page:** you can rename PS4 games when installing, and an official package says why its name can't change. Not tested on a PS5 yet (#1170).
+- **PS5 page:** choose large, medium or small game cards to see more games at once (#1170).
+- **Phone touchpad & keyboard:** a mouse button or key no longer stays held after a dropped connection, a cancelled touch or leaving the app (#1197).
+- **Phone touchpad & keyboard:** it now says why it isn't working (the helper isn't running, nobody is signed in, another device is using it) and recovers by itself (#1197).
+- **Phone touchpad & keyboard:** a **Paste** key types your copied text on the PS5. You can reverse scrolling, and it remembers whether the keyboard was open. Ctrl, Alt and Shift apply to the next key, and holding an arrow or Del repeats it. Not tested on a PS5 yet (#1197).
 
 ## 13.1.25
 
