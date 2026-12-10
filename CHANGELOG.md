@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.24
 
 - **Payloads, redesigned:** three tabs, one job each. **Library** lists every payload once, grouped by what it's for; **On the PS5** shows what's saved in Payload Manager and what's running; **Send payload** sends your own file. The separate updates list and the Running tab are gone.
 - **Payloads:** download a payload in the app, any version including pre-releases, and update it with one button. You choose what to download; the app checks each file before keeping it. You can go back to the version you had.
