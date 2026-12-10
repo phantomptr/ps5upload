@@ -67,7 +67,7 @@ case "${1:-}" in
     deps="$PWD/apps/play/.deps/openorbis-0.5.4"
     if [ ! -d "$deps/PS4Toolchain" ]; then
       mkdir -p "$deps"
-      curl -fsSL --retry 3 -o "$deps/toolchain.tar.gz" "$oo_url"
+      curl -fsSL --retry 8 --retry-max-time 600 -o "$deps/toolchain.tar.gz" "$oo_url"
       got="$( (sha256sum "$deps/toolchain.tar.gz" 2>/dev/null || shasum -a 256 "$deps/toolchain.tar.gz") | cut -d' ' -f1)"
       [ "$got" = "$oo_sha" ] || { echo "OpenOrbis toolchain sha256 mismatch: $got" >&2; rm -f "$deps/toolchain.tar.gz"; exit 1; }
       tar -xzf "$deps/toolchain.tar.gz" -C "$deps"
