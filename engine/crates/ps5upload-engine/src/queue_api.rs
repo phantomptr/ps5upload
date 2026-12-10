@@ -2038,7 +2038,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            queue.console_packages_wanted("10.0.0.2:9113"),
+            queue.console_packages_wanted("10.0.0.2:9120"),
             vec!["/data/pkg/a.pkg", "/data/pkg/b.pkg", "/data/pkg/c.pkg"]
         );
         assert!(queue.console_packages_wanted("10.0.0.9").is_empty());
