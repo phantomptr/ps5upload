@@ -230,3 +230,5 @@ MGMT_H1(AVA1_METHOD_ADDON_UNINSTALL, MGMT_FRAME_ADDON_UNINSTALL, MGMT_FRAME_ADDO
 /* ---- the folder re-bind setting (#1184: Settings -> "Mount registered folder games again after a restart"; a flag file, no Sony call) ---- */
 MGMT_H1(AVA1_METHOD_FOLDER_REBIND, MGMT_FRAME_FOLDER_REBIND, MGMT_FRAME_FOLDER_REBIND_ACK, 0, handle_folder_rebind, mgmt_call_text)
 MGMT_H1(AVA1_METHOD_APP_LINK, MGMT_FRAME_APP_LINK, MGMT_FRAME_APP_LINK_ACK, MGMT_SONY, handle_app_link, mgmt_call_text)
+/* ---- "Install through <computer>" (#1170): an engine's offers and the page's requests (install_help.c; memory only, no Sony call) ---- */
+MGMT_H1(AVA1_METHOD_INSTALL_HELP, MGMT_FRAME_INSTALL_HELP, MGMT_FRAME_INSTALL_HELP_ACK, 0, handle_install_help, mgmt_call_text)
