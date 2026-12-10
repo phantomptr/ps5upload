@@ -10,6 +10,7 @@
  * companion (src/vinput_companion.c). This file is GPL-3.0-only
  * (ps5upload is GPL-3.0-or-later, which takes it in as GPL-3.0); see LICENSES/README.md. */
 #include "vpad.h"
+#include "vpad_insert_abi.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -170,6 +171,7 @@ static slot_t g_slots[VPAD_SLOTS];
 static const vpad_hid_t *g_hid = &HID;
 static const vpad_binder_t *g_binder;
 static int g_stopped;
+static unsigned long g_insert_ioctl = VPAD_IOCTL_INSERT;
 static int g_wd_running;
 static int g_no_watchdog;
 
@@ -190,7 +192,13 @@ static int insert_locked(slot_t *s, const vpad_state_t *st) {
     memset(&r, 0, sizeof r);
     r.handle = (uint32_t)s->handle;
     r.state = (uint64_t)(uintptr_t)block;
-    return g_hid->ioctl_hid(s->fd, VPAD_IOCTL_INSERT, &r);
+    if (g_insert_ioctl == VPAD_INSERT_IOCTL_403) {
+        vpad_insert_403_t legacy = {0};
+        legacy.handle = r.handle;
+        legacy.state = r.state;
+        return g_hid->ioctl_hid(s->fd, g_insert_ioctl, &legacy);
+    }
+    return g_hid->ioctl_hid(s->fd, g_insert_ioctl, &r);
 }
 
 static int rest_locked(slot_t *s) {
@@ -226,6 +234,17 @@ static int open_count_locked(void) {
     int n = 0;
     for (int i = 0; i < VPAD_SLOTS; i++) n += g_slots[i].open;
     return n;
+}
+
+int vpad_set_firmware(const char *firmware) {
+    pthread_mutex_lock(&g_lock);
+    if (open_count_locked()) {
+        pthread_mutex_unlock(&g_lock);
+        return -EBUSY;
+    }
+    g_insert_ioctl = vpad_insert_ioctl_for_firmware(firmware);
+    pthread_mutex_unlock(&g_lock);
+    return 0;
 }
 
 static int tick_locked(long long now_ms) {
