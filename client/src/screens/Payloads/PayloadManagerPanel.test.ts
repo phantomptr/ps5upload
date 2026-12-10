@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filterSaved, moveEntry, runningOrigin, SAVED_FILTER_MIN, unmatchedBootEntries } from "./PayloadManagerPanel";
-
-const tr = ((_k: string, vars: Record<string, unknown> | undefined, fallback: string) =>
-  fallback.replace(/\{(\w+)\}/g, (_, n) => String(vars?.[n] ?? ""))) as never;
+import { filterSaved, moveEntry, SAVED_FILTER_MIN, unmatchedBootEntries } from "./PayloadManagerPanel";
 
 const stored = (slot: string, filename: string) => ({
   slot,
@@ -30,17 +27,6 @@ describe("boot-list entries that name no stored payload", () => {
 
   it("is empty for an empty list", () => {
     expect(unmatchedBootEntries([], payloads)).toEqual([]);
-  });
-});
-
-describe("a running saved row's origin", () => {
-  it("names its boot place only while the boot list is on", () => {
-    expect(runningOrigin(tr, false, 2)).toBe("From your Payload Manager list, starts at boot #2");
-    expect(runningOrigin(tr, false, null)).toBe("From your Payload Manager list");
-  });
-
-  it("says the helper is PS5Upload's own", () => {
-    expect(runningOrigin(tr, true, 1)).toBe("PS5Upload's own helper");
   });
 });
 

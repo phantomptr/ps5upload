@@ -73,7 +73,7 @@ pub struct SourceError {
 }
 
 impl SourceError {
-    fn new(code: &str, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
             code: code.to_string(),
             message: message.into(),
@@ -574,6 +574,15 @@ pub struct SourcePreview {
     pub releases: Vec<PreviewRelease>,
 }
 
+/// A release file that came in whole and passed every check, not yet under its own name.
+pub(super) struct FetchedFile {
+    pub(super) part: TmpFile,
+    pub(super) written: u64,
+    pub(super) sha256: String,
+    /// "matched" against the release's checksum file, or "none" when it has none for it.
+    pub(super) checksum: &'static str,
+}
+
 /// What `download.json` keeps about a downloaded file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct DownloadRecord {
@@ -587,7 +596,7 @@ struct DownloadRecord {
     downloaded_at: i64,
 }
 
-fn now_secs() -> u64 {
+pub(super) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -628,7 +637,7 @@ fn host_label(p: &ProjectRef) -> String {
 }
 
 /// Removes every `.elf` and `.bin` in a source's folder except `keep`.
-fn remove_other_payload_files(dir: &Path, keep: &str) {
+pub(super) fn remove_other_payload_files(dir: &Path, keep: &str) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1126,14 +1135,65 @@ impl Library {
         }
         let entry = p.entry();
         let dir = self.dir.join(&repo.id);
-        std::fs::create_dir_all(&dir)
+        let FetchedFile {
+            part,
+            written,
+            checksum,
+            ..
+        } = self.fetch_release_file(&entry, &host_label(&p), &dir, release, asset)?;
+        let final_path = dir.join(&asset.name);
+        replace_file(&part.0, &final_path).map_err(|e| {
+            SourceError::new(
+                "io_failed",
+                format!("rename into {}: {e}", final_path.display()),
+            )
+        })?;
+        remove_other_payload_files(&dir, &asset.name);
+        let record = DownloadRecord {
+            tag: release.tag_name.clone(),
+            file_name: asset.name.clone(),
+            published_at: release.published_at.clone(),
+            checksum: checksum.to_string(),
+            downloaded_at: now_secs() as i64,
+        };
+        if let Ok(body) = serde_json::to_vec_pretty(&record) {
+            atomic_write(&dir.join(DOWNLOAD_FILE), &body)
+                .map_err(|e| SourceError::new("io_failed", format!("write download.json: {e}")))?;
+        }
+        let _ = atomic_write(&dir.join("VERSION"), release.tag_name.as_bytes());
+        crate::log::log(&format!(
+            "[payloads] source {}: downloaded {} {} ({written} bytes, checksum {checksum})",
+            repo.id, asset.name, release.tag_name
+        ));
+        let list = self.cached_release_list(&repo.id, false);
+        Ok(self.source_view(&repo, list, None))
+    }
+
+    /// One release file into `dir`, under a temporary name: the size the release gives, its
+    /// checksum file when it has one for it, and the payload check have all passed. The caller
+    /// renames it into place; dropped, the file goes. `host` names the server in messages.
+    pub(super) fn fetch_release_file(
+        &self,
+        entry: &ResolvedEntry,
+        host: &str,
+        dir: &Path,
+        release: &GithubRelease,
+        asset: &GithubAsset,
+    ) -> Result<FetchedFile, SourceError> {
+        if !is_payload_file_name(&asset.name) {
+            return Err(SourceError::new(
+                "asset_not_payload",
+                format!("{} isn't a .elf or .bin file name.", asset.name),
+            ));
+        }
+        std::fs::create_dir_all(dir)
             .map_err(|e| SourceError::new("io_failed", format!("mkdir {}: {e}", dir.display())))?;
-        sweep_stale_parts(&dir);
+        sweep_stale_parts(dir);
 
         // The checksum first: a file that lists it but can't be read fails before the download.
         let expected = match checksum_asset(release, &asset.name) {
             Some((sums, own)) => {
-                let text = self.read_checksum_file(&entry, &sums.browser_download_url)?;
+                let text = self.read_checksum_file(entry, &sums.browser_download_url)?;
                 expected_sha256(&text, &asset.name, own)
             }
             None => None,
@@ -1141,7 +1201,7 @@ impl Library {
 
         let resp = fetch(
             self.http.as_ref(),
-            &entry,
+            entry,
             &asset.browser_download_url,
             None,
             FetchKind::Download,
@@ -1154,7 +1214,7 @@ impl Library {
                 format!(
                     "{} refused the download of {} (HTTP 403): its page may only let a web \
                      browser download it. Download it there in a browser and use that file instead.",
-                    host_label(&p),
+                    host,
                     asset.name
                 ),
             ));
@@ -1162,12 +1222,7 @@ impl Library {
         if !(200..300).contains(&resp.status) {
             return Err(SourceError::new(
                 "fetch_failed",
-                format!(
-                    "{} answered HTTP {} for {}.",
-                    host_label(&p),
-                    resp.status,
-                    asset.name
-                ),
+                format!("{} answered HTTP {} for {}.", host, resp.status, asset.name),
             ));
         }
         let too_large = |n: u64| {
@@ -1286,32 +1341,12 @@ impl Library {
                 ),
             ));
         }
-        let final_path = dir.join(&asset.name);
-        replace_file(&part.0, &final_path).map_err(|e| {
-            SourceError::new(
-                "io_failed",
-                format!("rename into {}: {e}", final_path.display()),
-            )
-        })?;
-        remove_other_payload_files(&dir, &asset.name);
-        let record = DownloadRecord {
-            tag: release.tag_name.clone(),
-            file_name: asset.name.clone(),
-            published_at: release.published_at.clone(),
-            checksum: checksum.to_string(),
-            downloaded_at: now_secs() as i64,
-        };
-        if let Ok(body) = serde_json::to_vec_pretty(&record) {
-            atomic_write(&dir.join(DOWNLOAD_FILE), &body)
-                .map_err(|e| SourceError::new("io_failed", format!("write download.json: {e}")))?;
-        }
-        let _ = atomic_write(&dir.join("VERSION"), release.tag_name.as_bytes());
-        crate::log::log(&format!(
-            "[payloads] source {}: downloaded {} {} ({written} bytes, checksum {checksum})",
-            repo.id, asset.name, release.tag_name
-        ));
-        let list = self.cached_release_list(&repo.id, false);
-        Ok(self.source_view(&repo, list, None))
+        Ok(FetchedFile {
+            part,
+            written,
+            sha256: got,
+            checksum,
+        })
     }
 
     fn read_checksum_file(&self, entry: &ResolvedEntry, url: &str) -> Result<String, SourceError> {

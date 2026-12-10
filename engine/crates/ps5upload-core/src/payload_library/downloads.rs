@@ -1,0 +1,300 @@
+//! Downloading a catalogue payload from its project's releases, when the user asks for it: the
+//! newest release, or any other one the project lists (pre-releases included).
+//!
+//! The file goes through the same checks as a payload source's (`user_sources.rs`
+//! `fetch_release_file`): https only, from the project's host, no larger than a payload may be, the
+//! size the release gives, the release's checksum file when it has one, and an `.elf` must be one.
+//! It is kept under one name per payload (the name Payload Manager files it under), so a newer
+//! release replaces the older. The copy it replaces is kept for a rollback.
+
+use serde::Serialize;
+
+use super::cache::cached_elf_name;
+use super::releases::GithubRelease;
+use super::updates::update_lock;
+use super::user_sources::{now_secs, remove_other_payload_files, FetchedFile, SourceError};
+use super::{atomic_write, replace_file, AppliedUpdate, Library, LocalInventoryEntry};
+
+/// A finished download.
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadedPayload {
+    #[serde(flatten)]
+    pub local: LocalInventoryEntry,
+    /// The release file's own name.
+    pub file_name: String,
+    pub sha256: String,
+    /// "matched" against the release's checksum file, or "none" when it has none for it.
+    pub checksum: String,
+    /// The version it replaced on this computer; empty for a first download.
+    pub replaced: String,
+}
+
+impl Library {
+    /// Download payload `id`. `tag`: that release (absent: the newest stable one, or the newest of
+    /// a project with none). `file`: that file of the release (absent: the one the catalogue
+    /// picks). The copy here stays as it is if anything fails.
+    pub fn download_payload(
+        &self,
+        id: &str,
+        tag: Option<&str>,
+        file: Option<&str>,
+    ) -> Result<DownloadedPayload, SourceError> {
+        let entry = self.resolve_entry(id)?;
+        if entry.is_custom || entry.list_payload.is_some() {
+            return Err(SourceError::new(
+                "not_in_catalogue",
+                "Only a payload of the catalogue is downloaded here.",
+            ));
+        }
+        let release = self.release_to_download(id, tag)?;
+        let files = super::releases::payload_files(&release, &entry.asset_name_hint);
+        let wanted = match file {
+            Some(f) => files.iter().find(|x| x.name == f),
+            None => files.first(),
+        };
+        let asset = wanted
+            .and_then(|w| release.assets.iter().find(|a| a.name == w.name))
+            .ok_or_else(|| {
+                SourceError::new(
+                    "no_matching_file",
+                    format!(
+                        "{} has no payload file{} to download.",
+                        release.tag_name,
+                        file.map(|f| format!(" named {f}")).unwrap_or_default()
+                    ),
+                )
+            })?;
+
+        // One at a time: an update, a rollback and a download all replace the same files.
+        let _g = update_lock();
+        let dir = self.dir.join(&entry.id);
+        let host = if entry.repo_host == "github.com" {
+            "GitHub"
+        } else {
+            entry.repo_host.as_str()
+        };
+        let FetchedFile {
+            part,
+            written,
+            sha256,
+            checksum,
+        } = self.fetch_release_file(&entry, host, &dir, &release, asset)?;
+
+        let ext = if asset.name.to_ascii_lowercase().ends_with(".bin") {
+            "bin"
+        } else {
+            "elf"
+        };
+        let stem = cached_elf_name(
+            &entry.id,
+            &entry.asset_name_hint,
+            &asset.browser_download_url,
+        );
+        let name = format!("{}.{ext}", stem.trim_end_matches(".elf"));
+        let before = self.local_entry(id);
+        let staged = match &before {
+            Some(_) => Some(self.stage_current(id)?),
+            None => None,
+        };
+        let path = dir.join(&name);
+        replace_file(&part.0, &path).map_err(|e| {
+            SourceError::new("io_failed", format!("rename into {}: {e}", path.display()))
+        })?;
+        remove_other_payload_files(&dir, &name);
+        atomic_write(&dir.join("VERSION"), release.tag_name.as_bytes())
+            .map_err(|e| SourceError::new("io_failed", format!("write VERSION: {e}")))?;
+        let replaced = before.map(|b| b.version).unwrap_or_default();
+        if let Some(staged) = staged {
+            // Downloading the version it has again keeps the older copy already kept.
+            if replaced != release.tag_name {
+                self.promote_previous(id, staged)?;
+                self.note_applied(AppliedUpdate {
+                    payload_id: id.to_string(),
+                    display_name: self
+                        .catalog()
+                        .into_iter()
+                        .find(|p| p.id == id)
+                        .map(|p| p.display_name)
+                        .unwrap_or_default(),
+                    from: replaced.clone(),
+                    to: release.tag_name.clone(),
+                    at: now_secs() as i64,
+                    rollback: false,
+                })?;
+            }
+        }
+        crate::log::log(&format!(
+            "[payloads] {id}: downloaded {} {} ({written} bytes, sha256 {sha256}, checksum {checksum})",
+            asset.name, release.tag_name
+        ));
+        let local = self.local_entry(id).ok_or_else(|| {
+            SourceError::new("io_failed", "the downloaded file could not be read back")
+        })?;
+        Ok(DownloadedPayload {
+            local,
+            file_name: asset.name.clone(),
+            sha256,
+            checksum: checksum.to_string(),
+            replaced,
+        })
+    }
+
+    /// Deletes payload `id`'s copies on this computer (the one in use and the one kept for a
+    /// rollback). True when there was one.
+    pub fn remove_local_payload(&self, id: &str) -> Result<bool, SourceError> {
+        let entry = self.resolve_entry(id)?;
+        let _g = update_lock();
+        if self.local_entry(id).is_none() {
+            return Ok(false);
+        }
+        let dir = self.dir.join(&entry.id);
+        remove_other_payload_files(&dir, "");
+        let _ = std::fs::remove_dir_all(dir.join(super::PREVIOUS_DIR));
+        let _ = std::fs::remove_file(dir.join("VERSION"));
+        Ok(true)
+    }
+
+    fn release_to_download(
+        &self,
+        id: &str,
+        tag: Option<&str>,
+    ) -> Result<GithubRelease, SourceError> {
+        let found = match tag {
+            None => self.newest_release(id)?,
+            Some(t) => self
+                .release_list(id)?
+                .into_iter()
+                .find(|r| r.tag_name == t)
+                .ok_or_else(|| {
+                    SourceError::new("no_such_release", format!("there is no release {t}"))
+                })?,
+        };
+        if found.draft {
+            return Err(SourceError::new(
+                "no_such_release",
+                "that release is not published",
+            ));
+        }
+        Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::library;
+
+    const ID: &str = "nanodns";
+    const API: &str = "https://api.github.com/repos/drakmor/nanoDNS";
+    const FILES: &str = "https://github.com/drakmor/nanoDNS/releases/download";
+
+    fn release(tag: &str, pre: bool, files: &[(&str, usize)]) -> String {
+        let assets: Vec<String> = files
+            .iter()
+            .map(|(n, size)| {
+                format!(
+                    r#"{{"name":"{n}","browser_download_url":"{FILES}/{tag}/{n}","size":{size}}}"#
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"tag_name":"{tag}","prerelease":{pre},"assets":[{}]}}"#,
+            assets.join(",")
+        )
+    }
+
+    fn elf(n: u8) -> Vec<u8> {
+        let mut v = b"\x7FELF".to_vec();
+        v.extend([n; 60]);
+        v
+    }
+
+    #[test]
+    fn the_newest_release_then_a_chosen_pre_release_and_back() {
+        let (_dir, http, lib) = library("dl-catalog");
+        let both: &[(&str, usize)] = &[("nanodns-ps4.elf", 64), ("nanodns.elf", 64)];
+        http.ok(
+            &format!("{API}/releases/latest"),
+            release("0.4", false, both).as_bytes(),
+        );
+        http.ok(
+            &format!("{API}/releases?per_page=30"),
+            format!(
+                "[{},{}]",
+                release("0.5-test1", true, both),
+                release("0.4", false, both)
+            )
+            .as_bytes(),
+        );
+        http.ok(&format!("{FILES}/0.4/nanodns.elf"), &elf(4));
+        http.ok(&format!("{FILES}/0.5-test1/nanodns.elf"), &elf(5));
+
+        let d = lib.download_payload(ID, None, None).unwrap();
+        assert_eq!(
+            (d.local.version.as_str(), d.file_name.as_str()),
+            ("0.4", "nanodns.elf")
+        );
+        assert_eq!((d.replaced.as_str(), d.checksum.as_str()), ("", "none"));
+
+        // Versions offer the pre-release, and never the PS4 build.
+        let list = lib.releases(ID, false).unwrap();
+        assert!(list[0].prerelease);
+        assert_eq!(list[0].files.len(), 1);
+        assert_eq!(list[0].files[0].name, "nanodns.elf");
+
+        let d = lib.download_payload(ID, Some("0.5-test1"), None).unwrap();
+        assert_eq!(
+            (d.local.version.as_str(), d.replaced.as_str()),
+            ("0.5-test1", "0.4")
+        );
+        assert_eq!(std::fs::read(&d.local.path).unwrap(), elf(5));
+        assert_eq!(lib.previous_version(ID).as_deref(), Some("0.4"));
+
+        lib.rollback_payload(ID).unwrap();
+        let back = lib.local_entry(ID).unwrap();
+        assert_eq!(
+            (back.version.as_str(), std::fs::read(&back.path).unwrap()),
+            ("0.4", elf(4))
+        );
+
+        assert!(lib.remove_local_payload(ID).unwrap());
+        assert!(lib.local_entry(ID).is_none() && lib.previous_version(ID).is_none());
+        assert!(!lib.remove_local_payload(ID).unwrap());
+    }
+
+    #[test]
+    fn a_bad_download_leaves_the_copy_here() {
+        let (_dir, http, lib) = library("dl-catalog-bad");
+        http.ok(
+            &format!("{API}/releases?per_page=30"),
+            format!(
+                "[{},{}]",
+                release("0.5", false, &[("nanodns.elf", 64)]),
+                release("0.4", false, &[("nanodns.elf", 64)])
+            )
+            .as_bytes(),
+        );
+        http.ok(&format!("{FILES}/0.4/nanodns.elf"), &elf(4));
+        // An error page under the payload's name, of the size the release gives.
+        http.ok(&format!("{FILES}/0.5/nanodns.elf"), &[b'<'; 64]);
+        lib.download_payload(ID, Some("0.4"), None).unwrap();
+
+        let e = lib.download_payload(ID, Some("0.5"), None).unwrap_err();
+        assert_eq!(e.code, "asset_not_payload");
+        for (tag, file, code) in [
+            (Some("0.9"), None, "no_such_release"),
+            (Some("0.4"), Some("nanodns-ps4.elf"), "no_matching_file"),
+            (Some("0.4"), Some("../nanodns.elf"), "no_matching_file"),
+        ] {
+            assert_eq!(lib.download_payload(ID, tag, file).unwrap_err().code, code);
+        }
+        assert_eq!(
+            lib.download_payload("nope", None, None).unwrap_err().code,
+            "unknown_payload"
+        );
+        let here = lib.local_entry(ID).unwrap();
+        assert_eq!(
+            (here.version.as_str(), std::fs::read(&here.path).unwrap()),
+            ("0.4", elf(4))
+        );
+    }
+}

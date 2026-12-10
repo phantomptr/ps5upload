@@ -269,7 +269,7 @@ fn io_err(what: impl std::fmt::Display) -> LibraryError {
 }
 
 /// Rollbacks of this library run one at a time in this process.
-fn update_lock() -> MutexGuard<'static, ()> {
+pub(super) fn update_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -515,7 +515,7 @@ impl Library {
         })
     }
 
-    fn note_applied(&self, a: AppliedUpdate) -> Result<(), LibraryError> {
+    pub(super) fn note_applied(&self, a: AppliedUpdate) -> Result<(), LibraryError> {
         self.edit_update_state(|s| {
             for row in s.rows.iter_mut().filter(|r| r.payload_id == a.payload_id) {
                 row.previous_version = Some(a.from.clone()).filter(|v| !v.is_empty());
@@ -529,7 +529,7 @@ impl Library {
     }
 
     /// A copy of the current file and its VERSION in a staging folder beside the cache.
-    fn stage_current(&self, id: &str) -> Result<StagingDir, LibraryError> {
+    pub(super) fn stage_current(&self, id: &str) -> Result<StagingDir, LibraryError> {
         let dir = self.dir.join(id);
         sweep_stale_staging(&dir);
         let current = super::elf_in_dir(&dir).ok_or_else(|| {
@@ -552,7 +552,11 @@ impl Library {
 
     /// Make a staging folder the kept copy, replacing the one kept before. Both folders are in
     /// the payload's own cache folder: the renames never leave it.
-    fn promote_previous(&self, id: &str, staged: StagingDir) -> Result<(), LibraryError> {
+    pub(super) fn promote_previous(
+        &self,
+        id: &str,
+        staged: StagingDir,
+    ) -> Result<(), LibraryError> {
         let dir = self.dir.join(id);
         let prev = dir.join(PREVIOUS_DIR);
         let old = StagingDir(dir.join(format!("{PREVIOUS_DIR}.{}.old.tmp", unique_suffix())));

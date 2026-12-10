@@ -170,7 +170,7 @@ test.describe("desktop", () => {
     // 20 saved + 4 found + 1 also running.
     await expect(root.getByTestId("hub-count")).toHaveText("25 on this PS5");
     const saved = root.getByTestId("pm-saved-list");
-    await expect(saved.getByRole("heading", { name: "Your payloads · 20" })).toBeVisible();
+    await expect(saved.getByRole("heading", { name: "Saved in Payload Manager · 20" })).toBeVisible();
     const found = root.getByTestId("hub-detected");
     await expect(found.getByRole("heading")).toHaveText("Found on this PS5 · 4");
     await expect(found.locator("[data-card]")).toHaveCount(4);
@@ -183,14 +183,13 @@ test.describe("desktop", () => {
     expect(tops[0]).toBeLessThan(tops[1]);
     expect(tops[1]).toBeLessThan(tops[2]);
 
-    // Each row has its actions; the one that runs has Stop.
+    // Each row has one button; the one that runs has Stop.
     const first = saved.locator("li").first();
     await expect(first).toContainText("kstuff-1.13-fpkg.elf");
-    await expect(first).toContainText("Running · PID 102");
-    for (const name of ["Launch", "Don't load at boot", "Stop", "Delete"]) {
-      await expect(first.getByRole("button", { name, exact: true })).toBeVisible();
-    }
-    await expect(saved.locator("li").nth(1).getByRole("button", { name: "Load at boot" })).toBeVisible();
+    await expect(first).toContainText("Running");
+    await expect(first.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await expect(saved.locator("li").nth(1).getByRole("button", { name: "Launch", exact: true })).toBeVisible();
+    await expect(saved.getByRole("button", { name: "Add a file…" })).toBeVisible();
 
     // Payload Manager's own settings stay behind Manage, without a second copy of the list.
     const pmCard = root.locator('[data-card="payload-manager"]');
@@ -214,32 +213,6 @@ test.describe("desktop", () => {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/many-1280-dark.png`, fullPage: false });
   });
 
-  // A row that runs and is in the boot list has more buttons: its name and path still get the
-  // width every other row's get (they share one column for their actions), so its path is cut at
-  // the same place.
-  test("every row's text column is as wide as the others, the running one too", async ({ page }) => {
-    const root = await open(page);
-    await page.addStyleTag({ content: WIDE_FONT });
-    const saved = root.getByTestId("pm-saved-list");
-    const widths = await saved.getByTestId("pm-row-text").evaluateAll((els) =>
-      els.map((e) => Math.round(e.getBoundingClientRect().width)),
-    );
-    expect(widths).toHaveLength(20);
-    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
-    // The actions end at the same place in every row.
-    const ends = await saved.getByTestId("pm-row-actions").evaluateAll((els) =>
-      els.map((e) => Math.round(e.getBoundingClientRect().right)),
-    );
-    expect(Math.max(...ends) - Math.min(...ends)).toBeLessThanOrEqual(1);
-    // The running row keeps every button.
-    const first = saved.locator("li").first();
-    for (const name of ["Launch", "Don't load at boot", "Stop", "Delete"]) {
-      await expect(first.getByRole("button", { name, exact: true })).toBeVisible();
-    }
-    await expectNoOverflow(page, root, "1280 wide font");
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/many-1280-aligned.png` });
-  });
-
   test("the filter box narrows a long list, by keyboard too", async ({ page }) => {
     const root = await open(page);
     const saved = root.getByTestId("pm-saved-list");
@@ -251,7 +224,7 @@ test.describe("desktop", () => {
     await expect(saved.locator("li")).toHaveCount(5);
     await expect(saved.getByTestId("pm-filter-count")).toHaveText("5 of 20");
     // The heading and the tab's number still count every payload.
-    await expect(saved.getByRole("heading", { name: "Your payloads · 20" })).toBeVisible();
+    await expect(saved.getByRole("heading", { name: "Saved in Payload Manager · 20" })).toBeVisible();
     await expect(root.getByTestId("hub-count")).toHaveText("25 on this PS5");
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/many-1280-filter.png` });
 
@@ -277,12 +250,6 @@ test.describe("desktop", () => {
     ]) {
       const root = await open(page, { lang, theme });
       await expectNoOverflow(page, root, `${lang} 1280`);
-      if (lang === "ar") {
-        // A path reads left to right in a right-to-left page.
-        const path = root.getByTestId("pm-saved-list").locator("li").first().locator(".font-mono");
-        await expect(path).toHaveText("/data/pldmgr/payloads/local/kstuff-1.13-fpkg/kstuff-1.13-fpkg.elf");
-        expect(await path.evaluate((el) => getComputedStyle(el).unicodeBidi)).toBe("plaintext");
-      }
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/many-1280-${lang}-${theme}.png` });
     }
   });
@@ -354,7 +321,7 @@ test.describe("phone", () => {
     // ⋯ holds the rest.
     await first.getByRole("button", { name: "More for kstuff-1.13-fpkg.elf" }).click();
     const menu = page.getByRole("menu");
-    for (const name of ["Don't load at boot", "Load earlier", "Load later", "Launch", "Delete"]) {
+    for (const name of ["Don't load at boot", "Load earlier", "Load later", "Launch", "Remove from Payload Manager"]) {
       await expect(menu.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
     await expect(menu.getByRole("menuitem", { name: "Load earlier", exact: true })).toBeDisabled();

@@ -1,9 +1,8 @@
-// Payload updates and the Payload Manager sync, through the engine's /api/payloads/updates and
-// /api/payloads/pm-sync routes (engine payload_updates_api.rs). Plain fetches against the engine
+// Payload updates, through the engine's /api/payloads/updates routes
+// (engine payload_updates_api.rs). Plain fetches against the engine
 // origin, so the desktop app, the browser build and the Docker build take the same path.
 
 import { getEngineUrl } from "../state/engine";
-import { hostOf } from "../lib/addr";
 
 export interface PayloadUpdateRow {
   payload_id: string;
@@ -62,11 +61,6 @@ export interface PayloadUpdateState {
   pm_syncs: Record<string, PmSyncReport>;
 }
 
-export interface PmSyncChoice {
-  ids: string[];
-  autoload_ids: string[];
-}
-
 async function call<T>(method: string, path: string, body?: unknown, timeoutMs = 30_000): Promise<T> {
   const res = await fetch(`${getEngineUrl()}${path}`, {
     method,
@@ -92,16 +86,4 @@ export function checkPayloadUpdates(force: boolean): Promise<PayloadUpdateState>
 
 export function rollbackPayload(id: string): Promise<{ from: string; to: string }> {
   return call("POST", `/api/payloads/${encodeURIComponent(id)}/rollback`);
-}
-
-export function pmSyncChoice(host: string): Promise<PmSyncChoice> {
-  return call("GET", `/api/payloads/pm-sync?host=${encodeURIComponent(hostOf(host))}`);
-}
-
-export function setPmSyncChoice(host: string, choice: PmSyncChoice): Promise<PmSyncChoice> {
-  return call("PUT", "/api/payloads/pm-sync", { host: hostOf(host), ...choice });
-}
-
-export function runPmSync(host: string): Promise<PmSyncReport> {
-  return call("POST", "/api/payloads/pm-sync/run", { host: hostOf(host) }, 300_000);
 }

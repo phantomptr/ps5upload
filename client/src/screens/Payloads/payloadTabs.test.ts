@@ -16,17 +16,17 @@ const shim = read("../../lib/browserInvoke.ts");
 
 describe("Payloads in the browser build", () => {
   it("has every tab in every build: the catalogue runs on the engine", () => {
-    expect(payloadTabs()).toEqual(["catalog", "send", "ps5", "running"]);
+    expect(payloadTabs()).toEqual(["catalog", "ps5", "send"]);
     for (const cmd of ["payloads_catalog", "payloads_releases", "payloads_local_inventory", "payload_send"]) {
       expect(shim).toContain(`case "${cmd}":`);
     }
-    // The app never downloads payloads, in any build.
+    // Downloads go to the engine itself, in every build (api/payloadDownloads.ts).
     for (const cmd of ["payloads_download", "payloads_add_custom_repo", "payloads_add_source", "payloads_refresh_sources"]) {
       expect(shim).not.toContain(`case "${cmd}":`);
     }
   });
 
-  it("opens on On your PS5 once a console is connected", () => {
+  it("opens on On the PS5 once a console is connected", () => {
     expect(defaultPayloadTab(true)).toBe("ps5");
     expect(defaultPayloadTab(false)).toBe("catalog");
   });
@@ -51,19 +51,20 @@ describe("Payloads in the browser build", () => {
 });
 
 describe("old Payloads links", () => {
-  it("open the integration's card on On your PS5", () => {
+  it("open the integration's card on On the PS5", () => {
     expect(legacyPayloadsTarget("manager")).toBe("/payloads?tab=ps5&open=payload-manager");
     expect(legacyPayloadsTarget("shadowmount")).toBe("/payloads?tab=ps5&open=shadowmountplus");
     expect(legacyPayloadsTarget("nanodns")).toBe("/payloads?tab=ps5&open=nanodns");
   });
 
-  it("open Running for the old Processes and Ports tabs", () => {
-    expect(legacyPayloadsTarget("processes")).toBe("/payloads?tab=running");
-    expect(legacyPayloadsTarget("ports")).toBe("/payloads?tab=running");
+  it("open the processes for the old Running, Processes and Ports tabs", () => {
+    expect(legacyPayloadsTarget("processes")).toBe("/payloads?tab=ps5&open=processes");
+    expect(legacyPayloadsTarget("running")).toBe("/payloads?tab=ps5&open=processes");
+    expect(legacyPayloadsTarget("ports")).toBe("/payloads?tab=ps5&open=processes");
   });
 
   it("leave current tabs alone", () => {
-    for (const t of [null, "catalog", "send", "ps5", "running", "nonsense"]) {
+    for (const t of [null, "catalog", "send", "ps5", "nonsense"]) {
       expect(legacyPayloadsTarget(t)).toBeNull();
     }
   });

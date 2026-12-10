@@ -1,7 +1,7 @@
 //! Payload Library: the curated catalogue of third-party PS5 payloads, the payload sources users
 //! add, release information (GitHub, Gitea, Forgejo), and the local copies of payloads. The
-//! catalogue is a list of links: the app never downloads a payload from it. Only a source the user
-//! added is downloaded, and only when the user asks (`user_sources.rs`).
+//! catalogue names each payload's project; a payload is downloaded from its project's releases only
+//! when the user asks for it (`downloads.rs`, and `user_sources.rs` for a source the user added).
 //!
 //! One implementation for every front end: the desktop app's commands and the engine's
 //! `/api/payloads` routes both call [`Library`], over the same folder when the engine is the
@@ -21,6 +21,7 @@
 
 mod cache;
 mod catalogue;
+mod downloads;
 mod http;
 mod pm_sync;
 mod releases;
@@ -38,9 +39,10 @@ use serde::Serialize;
 
 pub use cache::NOT_ON_THIS_COMPUTER;
 use catalogue::{CatalogueEntry, CATALOGUE};
+pub use downloads::DownloadedPayload;
 pub use http::{FetchKind, HttpClient, HttpResponse, UreqClient};
 pub use pm_sync::{HttpPm, PmChange, PmConsole, PmStoredRecord, PmSyncChoice, PmSyncReport};
-pub use releases::ReleaseInfo;
+pub use releases::{ReleaseFile, ReleaseInfo};
 use repos::CustomRepo;
 use sources::ListPayload;
 pub use sources::SourceInfo;

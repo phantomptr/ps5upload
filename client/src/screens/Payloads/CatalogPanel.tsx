@@ -1,5 +1,5 @@
-import { Link, useNavigate, useSearchParams } from "react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Send,
   ExternalLink,
@@ -10,7 +10,9 @@ import {
   X,
   PackagePlus,
   ListPlus,
-  FileUp,
+  ChevronRight,
+  Download,
+  RefreshCw,
 } from "lucide-react";
 import { openExternalUrl as openExternal } from "../../lib/openExternalUrl";
 import { PPR_PATCH_REPO } from "../../lib/fpkgPrereqs";
@@ -30,40 +32,46 @@ import {
   type PayloadLocalEntry,
 } from "../../api/ps5";
 import { payloadSendRefusalText } from "../../lib/payloadSendRefusal";
-import { Button, ErrorCard, Badge, Input } from "../../components";
+import { Button, ErrorCard, Badge, Input, OverflowMenu, Spinner } from "../../components";
+import type { OverflowMenuItem } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { CHEATS_CLASH, CLASHES, runningClashes } from "./hub/clash";
-import { pmOverview, pmStore } from "../../api/payloadManager";
-import { recordPmStore } from "../../lib/pmUpdates";
+import {
+  autoloadKey,
+  autoloadKeys,
+  listedEntry,
+  pmDelete,
+  pmOverview,
+  pmSetAutoload,
+  pmStore,
+  type PmOverview,
+  type PmStoredPayload,
+} from "../../api/payloadManager";
+import { downloadPayload, payloadVersions, removeDownload, type PayloadVersion } from "../../api/payloadDownloads";
+import { PayloadSourceError } from "../../api/payloadSources";
+import { checkPayloadUpdates, payloadUpdatesOverview, rollbackPayload, type PayloadUpdateRow, type PayloadUpdateState } from "../../api/payloadUpdates";
+import { markPayloadUpdatesSeen } from "../../lib/payloadUpdateNotices";
+import { formatBytes } from "../../lib/format";
+import { sourceProblemText } from "./PayloadSources";
+import { catalogueMatch, forgetPmStore, pmRecords, recordPmStore, tagIsNewer } from "../../lib/pmUpdates";
 import { consoleAddr, hostOf } from "../../lib/addr";
 import { payloadErrorText } from "../../lib/payloadErrors";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { useTr } from "../../state/lang";
 import { catalogText } from "../../lib/payloadCatalogText";
 import UsbAutoloaderModal from "./UsbAutoloaderModal";
-import PayloadUpdatesPanel from "./PayloadUpdatesPanel";
 import PayloadSourcesSection from "./PayloadSources";
 import { payloadCardLink } from "./payloadTabs";
-
-/** The Send payload tab: the one place a file from this device is picked and sent. */
-const SEND_TAB = "/payloads?tab=send";
+import { groupCatalog, type CatalogGroupId } from "./catalogGroups";
 
 /**
- * Catalog tab of the Payloads screen: a guide to third-party PS5 payloads.
- *
- * ps5upload doesn't download the catalogue's payloads. Each card says what the payload does and
- * links to its project page, where the user gets the file; "Send a file…" opens the Send payload
- * tab to send it. A copy an older version of the app downloaded into its library stays usable: it
- * can still be sent or stored in Payload Manager from its card. Projects the user adds as payload
- * sources (PayloadSources.tsx) have their own section above, with Download and Send.
- *
- * Pre-2.12.0 this lived at /payloads as a standalone screen. The
- * Payloads shell now owns the page header + tab strip; this panel
- * just renders content.
+ * Payloads › Library: every payload once, grouped by what it is for (catalogGroups.ts), one line
+ * each: Download it (its project's newest release, or any other one, pre-releases included), Send
+ * it, Update it, and keep it in the console's Payload Manager. Projects the user adds as sources (PayloadSources.tsx) have their own section at
+ * the end. Nothing is downloaded or sent unless asked.
  */
 export default function CatalogPanel() {
   const tr = useTr();
-  const navigate = useNavigate();
   const host = useConnectionStore((s) => s.host);
   const [catalog, setCatalog] = useState<PayloadInfo[] | null>(null);
   const [inventory, setInventory] = useState<PayloadLocalEntry[]>([]);
@@ -73,24 +81,57 @@ export default function CatalogPanel() {
   // `?q=` pre-fills the filter, so a link elsewhere can open the library on one family (e.g. kstuff).
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
-  // Whether the console's Payload Manager (:8084) answers: it adds a "Store in Payload
-  // Manager" action to each saved copy. Probed once per console; a miss hides it.
-  const [pmPresent, setPmPresent] = useState(false);
+  // What the console's Payload Manager (:8084) keeps; null: it does not answer, and its actions
+  // are not offered.
+  const [pm, setPm] = useState<Extract<PmOverview, { present: true }> | null>(null);
   const { confirm: confirmStore, dialog: storeDialog } = useConfirm();
-  useEffect(() => {
+  const pmGen = useRef(0);
+  const refreshPm = useCallback(async () => {
     const h = host.trim();
-    setPmPresent(false);
-    if (!h) return;
-    let cancelled = false;
-    pmOverview(h)
-      .then((v) => {
-        if (!cancelled) setPmPresent(v.present);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
+    const gen = ++pmGen.current;
+    if (!h) return setPm(null);
+    const v = await pmOverview(h).catch(() => null);
+    if (gen === pmGen.current) setPm(v?.present ? v : null);
   }, [host]);
+  useEffect(() => {
+    setPm(null);
+    void refreshPm();
+  }, [refreshPm]);
+
+  // Newer releases of what is on this computer: the last check's, then a fresh one (the engine
+  // keeps each project's answer an hour, so opening the page asks little).
+  const [updates, setUpdates] = useState<Record<string, PayloadUpdateRow>>({});
+  const [checking, setChecking] = useState(false);
+  const showUpdates = useCallback((st: PayloadUpdateState) => {
+    setUpdates(Object.fromEntries((st.rows ?? []).map((r) => [r.payload_id, r])));
+    // What is on screen is not announced again as a notice.
+    markPayloadUpdatesSeen(st);
+  }, []);
+  const checkUpdates = useCallback(
+    async (force: boolean) => {
+      setChecking(true);
+      try {
+        showUpdates(await checkPayloadUpdates(force));
+      } catch (e) {
+        if (force) {
+          pushNotification("error", tr("pu_check_failed", undefined, "Couldn't check for payload updates"), {
+            body: e instanceof Error ? e.message : String(e),
+          });
+        }
+      } finally {
+        setChecking(false);
+      }
+    },
+    [showUpdates, tr],
+  );
+  useEffect(() => {
+    payloadUpdatesOverview()
+      .then((v) => showUpdates(v.state))
+      .catch(() => undefined);
+    void checkUpdates(false);
+    // Once per visit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Client-side filter over the already-loaded catalog (name / role /
   // description / repo). Cheap — the catalog is ~two dozen entries. The user's own sources
@@ -198,14 +239,13 @@ export default function CatalogPanel() {
   /** Keep a cached payload on the console, in Payload Manager's own storage, under the
    *  file's name (so it lands in the same folder Payload Manager's repository install would
    *  use). An existing folder is confirmed first: storing removes that folder's other files. */
-  async function handleStore(id: string) {
-    const local = inventoryById[id];
+  async function handleStore(id: string, local: { path: string; version: string } | undefined = inventoryById[id], known = false) {
     const h = host.trim();
     if (!local || !h) return;
     const filename = local.path.split(/[\\/]/).pop() || `${id}.elf`;
     setBusy(id, true);
     try {
-      let r = await pmStore(h, filename, local.path, false);
+      let r = await pmStore(h, filename, local.path, known);
       if (!r.stored) {
         const ok = await confirmStore({
           title: tr(
@@ -233,6 +273,7 @@ export default function CatalogPanel() {
       }
       // So the Payload Manager tab can offer this one's updates later.
       recordPmStore(hostOf(h), filename, id, local.version);
+      await refreshPm();
       pushNotification(
         "success",
         withConsolePrefix(h, tr("payloads_pm_stored_title", { name: filename }, `Stored ${filename} in Payload Manager`)),
@@ -257,20 +298,122 @@ export default function CatalogPanel() {
     }
   }
 
-  async function handleSend(id: string) {
-    const local = inventoryById[id];
-    if (!local) return;
-    if (!host?.trim()) {
-      setErrors((prev) => ({
-        ...prev,
-        [id]: tr(
-          "payloads_no_host",
-          undefined,
-          "No PS5 host set. Connect on the Connection screen first.",
-        ),
-      }));
-      return;
+  /** Payload `id`'s copy in Payload Manager: the one this app stored, else one by its file name. */
+  const inPm = (id: string): { p: PmStoredPayload; version: string; ours: boolean } | null => {
+    if (!pm || !catalog) return null;
+    const rec = pmRecords(hostOf(host));
+    const ours = pm.payloads.find((p) => rec[p.filename]?.id === id);
+    if (ours) return { p: ours, version: rec[ours.filename].tag, ours: true };
+    const named = pm.payloads.find((p) => !rec[p.filename] && catalogueMatch(p, inventory, catalog) === id);
+    return named ? { p: named, version: named.version, ours: false } : null;
+  };
+
+  const nameOf = (id: string) => catalog?.find((p) => p.id === id)?.display_name ?? id;
+  const problemText = (e: unknown) =>
+    e instanceof PayloadSourceError
+      ? sourceProblemText(tr, e.problem)
+      : e instanceof Error
+        ? e.message
+        : String(e);
+
+  /** Runs one action of row `id`; a failure is said on the row. */
+  async function act(id: string, work: () => Promise<void>) {
+    setBusy(id, true);
+    try {
+      await work();
+    } catch (e) {
+      const why = problemText(e);
+      setErrors((prev) => ({ ...prev, [id]: why }));
+    } finally {
+      setBusy(id, false);
     }
+  }
+
+  /** Downloads a release of `id` (the newest one without `tag`). A copy this app keeps in Payload
+   *  Manager is brought along when it updates. */
+  const handleDownload = (id: string, tag?: string, file?: string) =>
+    act(id, async () => {
+      const before = inventoryById[id];
+      const stored = inPm(id);
+      const d = await downloadPayload(id, tag, file);
+      await refreshInventory();
+      await payloadUpdatesOverview().then((v) => showUpdates(v.state)).catch(() => undefined);
+      void checkUpdates(false);
+      pushNotification(
+        "success",
+        before
+          ? tr("payloads_updated", { name: nameOf(id), version: d.version }, `${nameOf(id)} is now ${d.version}`)
+          : tr("payloads_downloaded", { name: nameOf(id), version: d.version }, `Downloaded ${nameOf(id)} ${d.version}`),
+      );
+      if (before && stored?.ours && stored.version !== d.version) await handleStore(id, d, true);
+    });
+
+  const updatable = Object.values(updates).filter((r) => r.update_available && inventoryById[r.payload_id]);
+  async function handleUpdateAll() {
+    for (const r of updatable) await handleDownload(r.payload_id);
+  }
+
+  const handleRollback = (id: string) =>
+    act(id, async () => {
+      const r = await rollbackPayload(id);
+      await refreshInventory();
+      await payloadUpdatesOverview().then((v) => showUpdates(v.state));
+      pushNotification("success", tr("pu_rolled_back", { name: nameOf(id), version: r.to }, `Rolled ${nameOf(id)} back to ${r.to}`));
+    });
+
+  const handleRemoveDownload = (id: string) =>
+    act(id, async () => {
+      await removeDownload(id);
+      await refreshInventory();
+    });
+
+  async function handleRemoveFromPm(id: string) {
+    const stored = inPm(id);
+    if (!stored) return;
+    const ok = await confirmStore({
+      title: tr("pm_delete_confirm_title", { name: stored.p.filename }, `Delete ${stored.p.filename} from Payload Manager?`),
+      message: tr(
+        "pm_delete_confirm_body_v2",
+        undefined,
+        "The stored file and its details are removed from the console. Files on this computer aren't touched.",
+      ),
+      confirmLabel: tr("delete", undefined, "Delete"),
+      destructive: true,
+    });
+    if (!ok) return;
+    await act(id, async () => {
+      await pmDelete(host, stored.p.filename);
+      forgetPmStore(hostOf(host), stored.p.filename);
+      await refreshPm();
+    });
+  }
+
+  const handleBoot = (id: string) =>
+    act(id, async () => {
+      const stored = inPm(id);
+      const boot = pm?.autoload;
+      if (!stored || !boot) return;
+      const listed = listedEntry(boot.list, stored.p) !== null;
+      const keys = autoloadKeys(stored.p);
+      const list = listed ? boot.list.filter((e) => !keys.includes(e)) : [...boot.list, autoloadKey(stored.p)];
+      // Adding one means it should load: the list is turned on with it.
+      await pmSetAutoload(host, listed ? boot.enabled : true, list);
+      await refreshPm();
+    });
+
+  /** Nothing to send to yet: said on the row (or at the top, for a file of no row). */
+  const needsHost = (id: string): boolean => {
+    if (host?.trim()) return false;
+    setErrors((prev) => ({
+      ...prev,
+      [id]: tr("payloads_no_host", undefined, "No PS5 host set. Connect on the Connection screen first."),
+    }));
+    return true;
+  };
+
+  /** What to ask before payload `id` goes to the console: whether it clashes with what runs there.
+   *  False: the user kept it back. */
+  async function clashesAccepted(id: string): Promise<boolean> {
     // A payload that clashes with one already running (two homebrew enablers): ask first.
     if (CLASHES[id] && catalog) {
       const running = await processList(consoleAddr(host.trim()))
@@ -278,7 +421,7 @@ export default function CatalogPanel() {
         .catch(() => null); // no list: send as before
       const clash = running ? runningClashes(id, catalog, running) : [];
       if (clash.length > 0) {
-        const name = catalog.find((p) => p.id === id)?.display_name ?? id;
+        const name = nameOf(id);
         const ok = await confirmStore({
           title: tr(
             "payloads_clash_title",
@@ -292,7 +435,7 @@ export default function CatalogPanel() {
           ),
           confirmLabel: tr("payloads_clash_send", undefined, "Send anyway"),
         });
-        if (!ok) return;
+        if (!ok) return false;
       }
     }
     // A payload that patches the running game while PS5Upload's Cheats engine is on: ask first.
@@ -301,7 +444,7 @@ export default function CatalogPanel() {
         .then((s) => s.enabled)
         .catch(() => false); // no answer: send as before
       if (cheatsOn) {
-        const name = catalog?.find((p) => p.id === id)?.display_name ?? id;
+        const name = nameOf(id);
         const ok = await confirmStore({
           title: tr("payloads_cheats_clash_title", undefined, "Cheats is on on this PS5"),
           message: tr(
@@ -311,35 +454,23 @@ export default function CatalogPanel() {
           ),
           confirmLabel: tr("payloads_clash_send", undefined, "Send anyway"),
         });
-        if (!ok) return;
+        if (!ok) return false;
       }
     }
+    return true;
+  }
+
+  /** Runs one send for row `id` (busy, the notification, or why it failed on the row). */
+  async function runSend(
+    id: string,
+    sentTitle: string,
+    sentBody: (viaPayloadManager: boolean) => string,
+    send: () => Promise<boolean>,
+  ) {
     setBusy(id, true);
     try {
-      const { viaPayloadManager } = await sendPayloadChecked(host.trim(), local.path);
-      const version = local.version || "?";
-      pushNotification(
-        "success",
-        withConsolePrefix(
-          host,
-          tr("payloads_sent_title", { id, host: host.trim() }, `Sent ${id} → ${host.trim()}`),
-        ),
-        {
-          // Say which way it went: when :9021 is dead the file is launched
-          // through Payload Manager (:8084) instead.
-          body: viaPayloadManager
-            ? tr(
-                "payloads_sent_body_pm",
-                { version },
-                `Port 9021 didn't answer, so payload v${version} was launched through Payload Manager (:8084) instead. Check the PS5 for its notification.`,
-              )
-            : tr(
-                "payloads_sent_body",
-                { version },
-                `Payload v${version} sent to the loader on :9021. Check the PS5 for its notification.`,
-              ),
-        },
-      );
+      const viaPayloadManager = await send();
+      pushNotification("success", withConsolePrefix(host, sentTitle), { body: sentBody(viaPayloadManager) });
     } catch (e) {
       const why = payloadSendRefusalText(e);
       setErrors((prev) => ({ ...prev, [id]: why }));
@@ -350,6 +481,32 @@ export default function CatalogPanel() {
     } finally {
       setBusy(id, false);
     }
+  }
+
+  async function handleSend(id: string) {
+    const local = inventoryById[id];
+    if (!local || needsHost(id)) return;
+    if (!(await clashesAccepted(id))) return;
+    const version = local.version || "?";
+    await runSend(
+      id,
+      tr("payloads_sent_title", { id, host: host.trim() }, `Sent ${id} → ${host.trim()}`),
+      // Say which way it went: when :9021 is dead the file is launched
+      // through Payload Manager (:8084) instead.
+      (viaPayloadManager) =>
+        viaPayloadManager
+          ? tr(
+              "payloads_sent_body_pm",
+              { version },
+              `Port 9021 didn't answer, so payload v${version} was launched through Payload Manager (:8084) instead. Check the PS5 for its notification.`,
+            )
+          : tr(
+              "payloads_sent_body",
+              { version },
+              `Payload v${version} sent to the loader on :9021. Check the PS5 for its notification.`,
+            ),
+      async () => (await sendPayloadChecked(host.trim(), local.path)).viaPayloadManager,
+    );
   }
 
   if (!catalog) {
@@ -379,57 +536,11 @@ export default function CatalogPanel() {
   return (
     <div className="w-full">
       <div className="space-y-3">
-        {/* Essentials. The catalogue is a long alphabetical list, which is no
-            help to someone who has just jailbroken a console and does not yet
-            know which of these they actually need. Naming the three that pair
-            with ps5upload is the guidance that was missing — kept as plain
-            text rather than buttons so it never implies these are installed
-            or endorsed beyond "start here". */}
-        <div className="rounded-[var(--radius-card)] border border-[var(--color-accent)] bg-[var(--color-surface)] p-3">
-          <p className="text-xs font-semibold">
-            {tr("payloads_essentials_title", undefined, "Recommended alongside ps5upload")}
-          </p>
-          <p className="mt-1 text-xs text-[var(--color-muted)]">
-            {tr(
-              "payloads_essentials_body",
-              undefined,
-              "If you are setting up a console for the first time, these three cover most of what ps5upload expects to find: kstuff-lite (kernel patches most homebrew relies on), ShadowMount+ (mount game images from storage) and nanoDNS (keep the console off Sony's update path). Everything else in this list is optional.",
-            )}
-          </p>
-          <p className="mt-1 text-xs text-[var(--color-muted)]">
-            {tr(
-              "payloads_fpkg_ppr_note_v3",
-              undefined,
-                "Up to firmware 11.40, installing fake packages can also need a53_ppr_install_fast.elf, which is not in this list: no download is published for it, and it is built from the source on GitHub. Upload & Install lists everything fake packages need.",
-            )}{" "}
-            <button
-              type="button"
-              className="underline"
-              onClick={() => void openExternal(PPR_PATCH_REPO)}
-            >
-              {"drakmor/ppr-patch"}
-            </button>
-          </p>
-        </div>
-        <p className="text-xs text-[var(--color-muted)]">
-          <Link to="/connection" className="underline">
-            {tr("connection_elfldr_first_title", undefined, "Load elfldr first.")}
-          </Link>{" "}
-          {tr("connection_elfldr_first_short", undefined, "With an autoloader or PLDMGR, put elfldr before ps5upload.elf, or the helper drops after a few seconds.")}
-        </p>
-        <PayloadSourcesSection />
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
-          <div className="text-xs text-[var(--color-muted)]">
-            {tr(
-              "payloads_guide_blurb",
-              { count: catalog.filter((p) => !p.is_custom && !p.source_id).length },
-              `${catalog.filter((p) => !p.is_custom && !p.source_id).length} payloads that work with ps5upload. ps5upload doesn't download them: get a payload from its project page, then send the file with Send a file…`,
-            )}
-          </div>
+        <div>
           {/* Wraps on a phone: the search box takes its own full-width row
               instead of being squeezed to nothing beside the buttons. */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="w-full sm:w-44">
+            <div className="w-full sm:w-64">
               <Input
                 type="search"
                 value={query}
@@ -456,6 +567,20 @@ export default function CatalogPanel() {
                 {tr("payloads_sources_button", undefined, "Payload sources")}
               </Button>
             )}
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={checking ? <Spinner size={12} tone="inherit" /> : <RefreshCw size={12} />}
+              disabled={checking}
+              onClick={() => void checkUpdates(true)}
+            >
+              {tr("payloads_check_updates", undefined, "Check for updates")}
+            </Button>
+            {updatable.length > 1 && (
+              <Button variant="primary" size="sm" leftIcon={<Download size={12} />} onClick={() => void handleUpdateAll()} disabled={busyIds.size > 0}>
+                {tr("payloads_update_all", { count: updatable.length }, `Update all (${updatable.length})`)}
+              </Button>
+            )}
             {/* It writes to a stick plugged into this computer: not something a browser can do. */}
             {isTauriEnv() && (
               <Button
@@ -473,12 +598,6 @@ export default function CatalogPanel() {
             )}
           </div>
         </div>
-        {/* Updates are checked for copies saved in the app's library, which only an older
-            version filled (the app no longer downloads payloads): with none, there is nothing
-            to check, sync or roll back. */}
-        {inventory.some((i) => !i.payload_id.startsWith("custom-")) && (
-          <PayloadUpdatesPanel host={host} onChanged={() => void refreshInventory()} />
-        )}
         {sourcesOpen && sources.length > 0 && (
           <div className="rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
             <div className="mb-2 flex items-center justify-between">
@@ -558,21 +677,60 @@ export default function CatalogPanel() {
             )}
           </div>
         )}
-        {visibleCatalog.map((p) => (
-          <PayloadCard
-            key={p.id}
-            info={p}
-            local={inventoryById[p.id]}
-            busy={busyIds.has(p.id)}
-            error={errors[p.id]}
-            onSend={() => handleSend(p.id)}
-            onSendFile={() => navigate(SEND_TAB)}
-            onStore={pmPresent ? () => handleStore(p.id) : undefined}
-            onOpenHomepage={() => {
-              void openExternal(p.homepage);
-            }}
-          />
+        {groupCatalog(visibleCatalog).map((g) => (
+          <section key={g.id} data-testid={`catalog-group-${g.id}`}>
+            <h2 className="mb-1.5 mt-5 text-sm font-semibold">{groupTitle(tr, g.id)}</h2>
+            {g.id === "start" && (
+              <p className="mb-2 text-xs text-[var(--color-muted)]">
+                <Link to="/connection" className="underline">
+                  {tr("connection_elfldr_first_title", undefined, "Load elfldr first.")}
+                </Link>{" "}
+                {tr("connection_elfldr_first_short", undefined, "With an autoloader or PLDMGR, put elfldr before ps5upload.elf, or the helper drops after a few seconds.")}
+              </p>
+            )}
+            <ul className="surface-panel divide-y divide-[var(--color-border)] overflow-hidden">
+              {g.items.map((p) => (
+                <PayloadRow
+                  key={p.id}
+                  info={p}
+                  local={inventoryById[p.id]}
+                  update={updates[p.id]}
+                  pm={pm ? { stored: inPm(p.id), boot: bootOf(pm, inPm(p.id)?.p) } : null}
+                  busy={busyIds.has(p.id)}
+                  error={errors[p.id]}
+                  onDownload={(tag, file) => void handleDownload(p.id, tag, file)}
+                  onSend={() => void handleSend(p.id)}
+                  onStore={() => {
+                    const st = inPm(p.id);
+                    void handleStore(p.id, undefined, !!st?.ours);
+                  }}
+                  onRemoveFromPm={() => void handleRemoveFromPm(p.id)}
+                  onBoot={() => void handleBoot(p.id)}
+                  onRollback={() => void handleRollback(p.id)}
+                  onRemoveDownload={() => void handleRemoveDownload(p.id)}
+                  onOpenHomepage={() => {
+                    void openExternal(p.homepage);
+                  }}
+                />
+              ))}
+            </ul>
+            {g.id === "kstuff" && (
+              <p className="mt-2 text-xs text-[var(--color-muted)]">
+                {tr(
+                  "payloads_fpkg_ppr_note_v3",
+                  undefined,
+                  "Up to firmware 11.40, installing fake packages can also need a53_ppr_install_fast.elf, which is not in this list: no download is published for it, and it is built from the source on GitHub. Upload & Install lists everything fake packages need.",
+                )}{" "}
+                <button type="button" className="underline" onClick={() => void openExternal(PPR_PATCH_REPO)}>
+                  {"drakmor/ppr-patch"}
+                </button>
+              </p>
+            )}
+          </section>
         ))}
+        <div className="pt-4">
+          <PayloadSourcesSection />
+        </div>
       </div>
       {storeDialog}
       {usbWizardOpen && (
@@ -586,130 +744,299 @@ export default function CatalogPanel() {
   );
 }
 
-function PayloadCard({
+function groupTitle(tr: ReturnType<typeof useTr>, id: CatalogGroupId): string {
+  switch (id) {
+    case "start":
+      return tr("payloads_group_start", undefined, "Start here, in this order");
+    case "kstuff":
+      return tr("payloads_group_kstuff", undefined, "Other kstuff versions (load only one kstuff)");
+    case "enablers":
+      return tr("payloads_group_enablers", undefined, "All-in-one enablers (load only one)");
+    case "games":
+      return tr("payloads_group_games", undefined, "Games and saves");
+    case "boot":
+      return tr("payloads_group_boot", undefined, "Load payloads automatically");
+    case "online":
+      return tr("payloads_group_online", undefined, "Remote Play and recording");
+    case "files":
+      return tr("payloads_group_files", undefined, "File transfer and launchers");
+    case "dev":
+      return tr("payloads_group_dev", undefined, "For developers");
+    default:
+      return tr("payloads_group_other", undefined, "Other");
+  }
+}
+
+/** Whether Payload Manager loads `p` at boot; null when its boot list could not be read. */
+function bootOf(pm: Extract<PmOverview, { present: true }>, p: PmStoredPayload | undefined): boolean | null {
+  if (!p || !pm.autoload) return null;
+  return listedEntry(pm.autoload.list, p) !== null;
+}
+
+/** One payload: its name, what it is for and which version is where, with the one thing to do
+ *  next. Its description and its other versions open under it; the rest is behind ⋯. */
+function PayloadRow({
   info,
   local,
+  update,
+  pm,
   busy,
   error,
+  onDownload,
   onSend,
-  onSendFile,
   onStore,
+  onRemoveFromPm,
+  onBoot,
+  onRollback,
+  onRemoveDownload,
   onOpenHomepage,
 }: {
   info: PayloadInfo;
-  /** The copy saved in the app's library (downloaded by an older version), if any. */
+  /** The copy on this computer, if any. */
   local: PayloadLocalEntry | undefined;
+  /** What the last check for updates said about it. */
+  update: PayloadUpdateRow | undefined;
+  /** Null when the console's Payload Manager does not answer. */
+  pm: { stored: { version: string; ours: boolean } | null; boot: boolean | null } | null;
   busy: boolean;
   error: string | undefined;
+  onDownload: (tag?: string, file?: string) => void;
   onSend: () => void;
-  /** Open the Send payload tab, to send a file the user got themselves. */
-  onSendFile: () => void;
-  /** Present when the console's Payload Manager answers: keep the saved copy there. */
-  onStore?: () => void;
+  onStore: () => void;
+  onRemoveFromPm: () => void;
+  onBoot: () => void;
+  onRollback: () => void;
+  onRemoveDownload: () => void;
   onOpenHomepage: () => void;
 }) {
   const tr = useTr();
+  const [open, setOpen] = useState(false);
+  const text = catalogText(tr, info);
+  const detailsId = `payload-details-${info.id}`;
+  // A payload of a list added long ago has no releases to read (PayloadSources.tsx has the rest).
+  const downloadable = !info.is_custom && !info.source_id;
+  const newer = local && update?.update_available ? update.latest_version : null;
+  const stored = pm?.stored ?? null;
+  const pmBehind = !!(local && stored?.ours && tagIsNewer(local.version, stored.version));
+  const menu: OverflowMenuItem[] = [
+    ...(downloadable
+      ? [{ label: tr("payloads_other_versions", undefined, "Other versions…"), onSelect: () => setOpen(true) }]
+      : []),
+    ...(local && pm && !stored
+      ? [{ label: tr("payloads_pm_add", undefined, "Add to Payload Manager"), onSelect: onStore, disabled: busy }]
+      : []),
+    ...(stored && pm?.boot !== null
+      ? [
+          {
+            label: pm?.boot
+              ? tr("pm_autoload_remove", undefined, "Don't load at boot")
+              : tr("pm_autoload_add", undefined, "Load at boot"),
+            onSelect: onBoot,
+            disabled: busy,
+          },
+        ]
+      : []),
+    ...(stored
+      ? [{ label: tr("pm_remove", undefined, "Remove from Payload Manager"), onSelect: onRemoveFromPm, disabled: busy }]
+      : []),
+    ...(info.homepage
+      ? [{ label: tr("payloads_project_page", undefined, "Project page"), onSelect: onOpenHomepage, separator: true }]
+      : []),
+    ...(local && update?.previous_version
+      ? [
+          {
+            label: tr("pu_rollback", { version: update.previous_version }, `Roll back to ${update.previous_version}`),
+            onSelect: onRollback,
+            disabled: busy,
+          },
+        ]
+      : []),
+    ...(local && downloadable
+      ? [
+          {
+            label: tr("payloads_delete_download", undefined, "Delete from this computer"),
+            onSelect: onRemoveDownload,
+            disabled: busy,
+            destructive: true,
+            separator: true,
+          },
+        ]
+      : []),
+  ];
   return (
-    <section className="surface-panel p-5">
-      <div className="flex flex-wrap items-start gap-3">
-        {/* Floor the text column's min-width to min(100%,16rem), so at a large text size the
-            buttons wrap onto a new line instead of squeezing the name to one letter a line. */}
-        <div className="min-w-[min(100%,16rem)] flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold">{info.display_name}</h3>
-            {info.source_name && (
-              <Badge tone="neutral" variant="outline">
-                {tr("payloads_source_badge", { name: info.source_name }, `From ${info.source_name}`)}
-              </Badge>
-            )}
-            <span className="text-xs text-[var(--color-muted)]" title={info.homepage}>
-              {info.repo_owner
-                ? `${info.repo_owner}/${info.repo_name}`
-                : info.homepage.replace(/^https:\/\/(www\.)?/, "").replace(/\/releases\/?$/, "")}
-            </span>
-          </div>
-          <div className="mt-0.5 text-xs text-[var(--color-muted)]">
-            {catalogText(tr, info).role}
-          </div>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--color-text)]">
-            {catalogText(tr, info).description}
-          </p>
-        </div>
-        <div className="flex flex-col items-end gap-2">
-          {local && (
-            <div className="flex items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1 text-[var(--color-good)]">
-                <CheckCircle2 size={11} />
-                {tr(
-                  "payloads_saved_copy",
-                  { version: local.version || "—" },
-                  `saved copy ${local.version || "—"}`,
-                )}
-              </span>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {info.homepage && (
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<ExternalLink size={11} />}
-                onClick={onOpenHomepage}
-                title={info.homepage}
-              >
-                {tr("payloads_project_page", undefined, "Project page")}
-              </Button>
-            )}
-            <Button
-              variant={local ? "secondary" : "primary"}
-              size="sm"
-              leftIcon={<FileUp size={11} />}
-              onClick={onSendFile}
-              title={tr(
-                "payloads_send_file_tooltip",
-                undefined,
-                "Send a payload file you got from the project page.",
+    <li data-testid={`payload-row-${info.id}`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
+        {/* Floor the text's width to min(100%,14rem), so at a large text size the buttons wrap onto
+            a new line instead of squeezing the name to one letter a line. */}
+        <button
+          type="button"
+          className="flex min-w-[min(100%,14rem)] flex-1 items-center gap-2.5 text-start"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-controls={detailsId}
+        >
+          <ChevronRight
+            size={14}
+            aria-hidden
+            className={`shrink-0 text-[var(--color-muted)] transition-transform ${open ? "rotate-90" : "rtl:rotate-180"}`}
+          />
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-x-2">
+              <span className="text-sm font-medium">{info.display_name}</span>
+              {local?.version && <span className="text-xs text-[var(--color-muted)]">{local.version}</span>}
+              {stored && (
+                <span className="inline-flex items-center gap-1 text-xs text-[var(--color-good)]">
+                  <CheckCircle2 size={11} aria-hidden />
+                  {pm?.boot
+                    ? tr("payloads_in_pm_boot", undefined, "In Payload Manager, loads at boot")
+                    : tr("payloads_in_pm", undefined, "In Payload Manager")}
+                </span>
               )}
-            >
-              {tr("payloads_send_file", undefined, "Send a file…")}
+            </span>
+            <span className="block text-xs text-[var(--color-muted)]">{text.role}</span>
+          </span>
+        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {!local && downloadable && (
+            <Button variant="secondary" size="sm" leftIcon={<Download size={12} />} onClick={() => onDownload()} loading={busy}>
+              {tr("payloads_download", undefined, "Download")}
             </Button>
-            {local && (
-              <Button
-                variant="primary"
-                size="sm"
-                leftIcon={<Send size={11} />}
-                onClick={onSend}
-                disabled={busy}
-              >
-                {tr("payloads_send_saved", undefined, "Send saved copy")}
-              </Button>
-            )}
-            {local && onStore && (
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<PackagePlus size={11} />}
-                onClick={onStore}
-                disabled={busy}
-                title={tr(
-                  "payloads_pm_store_tooltip",
-                  undefined,
-                  "Keep this file on the PS5 in Payload Manager, so it can be launched there or loaded at boot.",
-                )}
-              >
-                {tr("payloads_pm_store", undefined, "Store in Payload Manager")}
-              </Button>
-            )}
-          </div>
+          )}
+          {!local && !downloadable && info.homepage && (
+            <Button variant="secondary" size="sm" leftIcon={<ExternalLink size={12} />} onClick={onOpenHomepage}>
+              {tr("payloads_project_page", undefined, "Project page")}
+            </Button>
+          )}
+          {newer && (
+            <Button variant="primary" size="sm" leftIcon={<RefreshCw size={12} />} onClick={() => onDownload()} loading={busy}>
+              {tr("payloads_update_to", { version: newer }, `Update to ${newer}`)}
+            </Button>
+          )}
+          {local && !newer && pm && (!stored || pmBehind) && (
+            <Button variant="secondary" size="sm" leftIcon={<PackagePlus size={12} />} onClick={onStore} disabled={busy}>
+              {stored
+                ? tr("payloads_pm_update", undefined, "Update in Payload Manager")
+                : tr("payloads_pm_add", undefined, "Add to Payload Manager")}
+            </Button>
+          )}
+          {local && (
+            <Button
+              variant={newer ? "secondary" : "primary"}
+              size="sm"
+              leftIcon={<Send size={12} />}
+              onClick={onSend}
+              disabled={busy}
+            >
+              {tr("payloads_send_now", undefined, "Send")}
+            </Button>
+          )}
+          <OverflowMenu items={menu} ariaLabel={tr("pm_row_more", { name: info.display_name }, `More for ${info.display_name}`)} />
         </div>
       </div>
-
+      {open && (
+        <div id={detailsId} className="space-y-3 px-4 pb-3 ps-[2.625rem]">
+          <p className="max-w-3xl text-xs leading-relaxed">{text.description}</p>
+          {downloadable && <PayloadVersions id={info.id} have={local?.version ?? null} busy={busy} onDownload={onDownload} />}
+        </div>
+      )}
       {error && (
-        <div className="mt-3 flex items-start gap-2 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs text-[var(--color-muted)]">
+        <div className="mx-4 mb-3 flex items-start gap-2 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs text-[var(--color-muted)]">
           <AlertTriangle size={11} className="mt-0.5 shrink-0" />
           <span className="min-w-0 break-words">{error}</span>
         </div>
       )}
-    </section>
+    </li>
+  );
+}
+
+/** How many versions show before "Show all". */
+const VERSIONS_SHOWN = 5;
+
+/** A payload's releases, pre-releases included, each with its download. Read when opened. */
+function PayloadVersions({
+  id,
+  have,
+  busy,
+  onDownload,
+}: {
+  id: string;
+  /** The version on this computer, if any. */
+  have: string | null;
+  busy: boolean;
+  onDownload: (tag: string, file?: string) => void;
+}) {
+  const tr = useTr();
+  const [list, setList] = useState<PayloadVersion[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    let live = true;
+    payloadVersions(id)
+      .then((l) => live && setList(l))
+      .catch((e) => live && setFailed(e instanceof PayloadSourceError ? sourceProblemText(tr, e.problem) : String(e)));
+    return () => {
+      live = false;
+    };
+    // Read once per opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  if (failed) return <p className="text-xs text-[var(--color-muted)]">{failed}</p>;
+  if (!list) {
+    return (
+      <p className="flex items-center gap-2 text-xs text-[var(--color-muted)]">
+        <Spinner size={12} /> {tr("payloads_versions_loading", undefined, "Reading versions…")}
+      </p>
+    );
+  }
+  if (list.length === 0) {
+    return <p className="text-xs text-[var(--color-muted)]">{tr("payloads_versions_none", undefined, "Its project lists no file to download.")}</p>;
+  }
+  const shown = all ? list : list.slice(0, VERSIONS_SHOWN);
+  return (
+    <div data-testid={`payload-versions-${id}`}>
+      <h3 className="mb-1 text-xs font-semibold">{tr("payloads_versions", undefined, "Versions")}</h3>
+      <ul className="divide-y divide-[var(--color-border)]">
+        {shown.map((v, i) => (
+          <li key={`${v.tag}-${i}`} className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-xs">
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="font-medium">{v.tag}</span>
+              {v.prerelease && (
+                <Badge tone="warn" variant="outline">
+                  {tr("payloads_prerelease", undefined, "Pre-release")}
+                </Badge>
+              )}
+              <span className="text-[var(--color-muted)]">{v.published_at.slice(0, 10)}</span>
+            </span>
+            <span className="flex flex-wrap items-center gap-2">
+              {v.tag === have && (
+                <span className="inline-flex items-center gap-1 text-[var(--color-good)]">
+                  <CheckCircle2 size={11} aria-hidden />
+                  {tr("payloads_on_this_computer", undefined, "On this computer")}
+                </span>
+              )}
+              {(v.tag === have ? v.files.slice(1) : v.files).map((f) => (
+                <Button
+                  key={f.name}
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={<Download size={11} />}
+                  disabled={busy}
+                  onClick={() => onDownload(v.tag, f.name)}
+                  title={`${f.name} · ${formatBytes(f.size)}`}
+                >
+                  {v.files.length > 1 ? f.name : tr("payloads_download", undefined, "Download")}
+                </Button>
+              ))}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {list.length > VERSIONS_SHOWN && !all && (
+        <button type="button" className="mt-1 text-xs underline" onClick={() => setAll(true)}>
+          {tr("payloads_versions_all", { count: list.length }, `Show all ${list.length}`)}
+        </button>
+      )}
+    </div>
   );
 }

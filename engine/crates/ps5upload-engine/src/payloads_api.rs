@@ -4,10 +4,10 @@
 //! The library's folder is `PS5UPLOAD_PAYLOADS_DIR` (the desktop app points its sidecar at its
 //! own cache), else `payloads` under the engine's data folder.
 //!
-//! The built-in catalogue is a list of links: its payloads are never downloaded (their old download
-//! routes answer 410 `payload_downloads_removed` with where to get the file). The payload sources a
-//! user adds (`/api/payloads/repos`) are: their releases are read when asked, and their file is
-//! downloaded when asked, never in the background.
+//! Nothing is downloaded in the background: a catalogue payload comes from its project's release
+//! when a client asks for it (`POST /api/payloads/{id}/download`), and so does the file of a
+//! payload source the user added (`/api/payloads/repos`). Payload lists (`/api/payloads/sources`)
+//! are no longer read: adding one answers 410 `payload_downloads_removed`.
 
 use axum::{
     extract::{Path, Query, State},
@@ -16,7 +16,7 @@ use axum::{
     routing::{delete, get, post, put},
     Json, Router,
 };
-use ps5upload_core::payload_library::{Library, LibraryError, PayloadInfo, SourceError};
+use ps5upload_core::payload_library::{Library, LibraryError, SourceError};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -58,8 +58,10 @@ fn status_of(code: &str) -> StatusCode {
 fn source_status(code: &str) -> StatusCode {
     match code {
         c if c.starts_with("url_") => StatusCode::BAD_REQUEST,
-        "invalid_file_name" | "needs_file" => StatusCode::BAD_REQUEST,
-        "unknown_source" | "project_not_found" | "no_matching_file" => StatusCode::NOT_FOUND,
+        "invalid_file_name" | "needs_file" | "not_in_catalogue" => StatusCode::BAD_REQUEST,
+        "unknown_source" | "project_not_found" | "no_matching_file" | "no_such_release" => {
+            StatusCode::NOT_FOUND
+        }
         "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
         other => status_of(other),
     }
@@ -85,25 +87,6 @@ pub(crate) fn library_error(e: &LibraryError) -> Response {
 
 /// The code a route that used to download a payload answers with (HTTP 410 Gone).
 pub(crate) const DOWNLOADS_REMOVED: &str = "payload_downloads_removed";
-
-/// What to tell a client that asked for a payload download: where the user gets the file.
-pub(crate) fn downloads_removed_text(info: Option<&PayloadInfo>) -> String {
-    match info {
-        Some(p) if !p.homepage.is_empty() => format!(
-            "ps5upload no longer downloads payloads: get {} from its project page ({}) and send \
-             the file.",
-            p.display_name, p.homepage
-        ),
-        Some(p) => format!(
-            "ps5upload no longer downloads payloads: get {} from its project page and send the \
-             file.",
-            p.display_name
-        ),
-        None => "ps5upload no longer downloads payloads: get the payload from its project page \
-                 and send the file."
-            .to_string(),
-    }
-}
 
 /// 410 Gone with [`DOWNLOADS_REMOVED`].
 pub(crate) fn downloads_removed(text: String) -> Response {
@@ -177,7 +160,10 @@ fn router_with<S: Clone + Send + Sync + 'static>(library: Option<Library>) -> Ro
         .route("/api/payloads/sources/{id}", delete(remove_source))
         .route("/api/payloads/{id}/releases", get(releases))
         .route("/api/payloads/{id}/releases/latest", get(latest))
-        .route("/api/payloads/{id}/download", post(download))
+        .route(
+            "/api/payloads/{id}/download",
+            post(download).delete(remove_download),
+        )
         .with_state(Api(library.clone()))
         .merge(crate::payload_updates_api::routes(library))
 }
@@ -230,20 +216,34 @@ async fn latest(
     api.run(move |lib| lib.release(&id, force)).await
 }
 
-/// POST /api/payloads/{id}/download: refused (410 `payload_downloads_removed`). The app no
-/// longer downloads payloads; the answer names the payload's project page.
-async fn download(State(api): State<Api>, Path(id): Path<String>) -> Response {
-    let info = match &api.0 {
-        Some(lib) => {
-            let lib = lib.clone();
-            tokio::task::spawn_blocking(move || lib.catalog().into_iter().find(|p| p.id == id))
-                .await
-                .ok()
-                .flatten()
-        }
-        None => None,
-    };
-    downloads_removed(downloads_removed_text(info.as_ref()))
+#[derive(Deserialize, Default)]
+struct DownloadBody {
+    /// The release's tag. Absent: the newest stable release.
+    #[serde(default)]
+    tag: Option<String>,
+    /// The file of that release. Absent: the one the catalogue picks.
+    #[serde(default)]
+    file: Option<String>,
+}
+
+/// POST /api/payloads/{id}/download {tag?, file?} → the copy on this computer, with the file's
+/// SHA-256: downloads a catalogue payload from its project's release (checked against its size and
+/// the release's checksum file when there is one). The copy it replaces stays if anything fails,
+/// and is kept for a rollback otherwise.
+async fn download(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    body: Option<Json<DownloadBody>>,
+) -> Response {
+    let b = body.map(|Json(b)| b).unwrap_or_default();
+    api.run_source(move |lib| lib.download_payload(&id, b.tag.as_deref(), b.file.as_deref()))
+        .await
+}
+
+/// DELETE /api/payloads/{id}/download → {removed}: the payload's copies on this computer.
+async fn remove_download(State(api): State<Api>, Path(id): Path<String>) -> Response {
+    api.run_source(move |lib| Ok(json!({ "removed": lib.remove_local_payload(&id)? })))
+        .await
 }
 
 #[derive(Deserialize, Default)]
@@ -499,18 +499,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn every_download_route_is_refused_with_where_to_get_the_file() {
         let h = serve("refused").await;
-        let (status, v) = h
-            .post("/api/payloads/kstuff-echostretch/download", json!({}))
-            .await;
-        assert_eq!((status, v["code"].as_str()), (410, Some(DOWNLOADS_REMOVED)));
-        let text = v["error"].as_str().unwrap();
-        assert!(text.contains("no longer downloads payloads"), "{text}");
-        assert!(
-            text.contains("https://github.com/EchoStretch/kstuff-lite"),
-            "{text}"
-        );
         let (status, v) = h.post("/api/payloads/nope/download", json!({})).await;
-        assert_eq!((status, v["code"].as_str()), (410, Some(DOWNLOADS_REMOVED)));
+        assert_eq!(
+            (status, v["code"].as_str()),
+            (404, Some("unknown_payload")),
+            "{v}"
+        );
+        let (status, v) = h.delete("/api/payloads/kstuff-echostretch/download").await;
+        assert_eq!((status, v["removed"].clone()), (200, json!(false)));
         for path in ["/api/payloads/sources", "/api/payloads/sources/refresh"] {
             let (status, v) = h
                 .post(path, json!({"host": "github.com", "owner": "a", "name": "b", "url": "https://x.org/p.json"}))

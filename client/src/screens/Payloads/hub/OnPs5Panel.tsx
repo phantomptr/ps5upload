@@ -662,17 +662,17 @@ function OnPs5Body() {
           icon={Boxes}
           title={tr("hub_empty_title", undefined, "Nothing found on this PS5")}
           message={tr(
-            "hub_empty_body_v2",
+            "hub_empty_body_v3",
             undefined,
-            "No payload from the catalogue is running or installed on this console. Catalog links to each one's project page, and Send payload sends a file you have.",
+            "No payload is running or saved on this PS5. Download one in the Library, or send a file you have.",
           )}
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <Button size="sm" leftIcon={<Boxes size={14} />} onClick={() => navigate("/payloads?tab=catalog")}>
-                {tr("payloads_tab_catalog", undefined, "Catalog")}
+                {tr("payloads_tab_library", undefined, "Library")}
               </Button>
               <Button size="sm" leftIcon={<Rocket size={14} />} onClick={() => navigate("/payloads?tab=send")}>
-                {tr("payloads_tab_send", undefined, "Send payload")}
+                {tr("payloads_tab_send_file", undefined, "Send a file")}
               </Button>
             </div>
           }
@@ -700,7 +700,7 @@ function OnPs5Body() {
                     className="underline underline-offset-2 hover:text-[var(--color-text)]"
                     onClick={() => navigate(RUNNING_LINK)}
                   >
-                    {tr("hub_also_running_link", undefined, "Every process is on the Running tab.")}
+                    {tr("hub_also_running_link_v2", undefined, "See every process.")}
                   </button>
                 </p>
               </div>
