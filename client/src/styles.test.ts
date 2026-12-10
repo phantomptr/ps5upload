@@ -52,3 +52,60 @@ describe("global CSS", () => {
     expect(CSS).toMatch(/:where\(input, textarea\):placeholder-shown\s*\{\s*text-overflow:\s*ellipsis;\s*\}/);
   });
 });
+
+/** WCAG relative luminance of `#rrggbb`. */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// The dark themes' accent (#4da3ff) is for text and lines on the dark window; white text on it is
+// 2.6:1. What is filled under white text uses the solid accent instead.
+describe("text on the accent", () => {
+  const plain = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
+  const solids = [...plain.matchAll(/--color-accent-solid:\s*(#[0-9a-f]{6});/g)].map((m) => m[1]);
+  const text = [...plain.matchAll(/--color-accent-contrast:\s*(#[0-9a-f]{6});/g)].map((m) => m[1]);
+
+  it("reads at 4.5:1 or better on the solid accent of every theme", () => {
+    // Dark (OLED takes dark's), light, peach.
+    expect(solids).toHaveLength(3);
+    expect(new Set(text)).toEqual(new Set(["#ffffff"]));
+    for (const solid of solids) expect(contrast("#ffffff", solid), solid).toBeGreaterThanOrEqual(4.5);
+    // The fill of the primary buttons is that same colour.
+    expect(plain).toMatch(/--accent-fill:\s*linear-gradient\(var\(--color-accent-solid\), var\(--color-accent-solid\)\);/);
+    expect(plain.match(/--accent-fill:/g)).toHaveLength(1);
+  });
+
+  it("is never put on the pale accent in the shared styles: the skip link, selected text", () => {
+    for (const rule of [/\.skip-link\s*\{[^}]*\}/, /::selection\s*\{[^}]*\}/]) {
+      const body = plain.match(rule)?.[0] ?? "";
+      expect(body).toContain("color: var(--color-accent-contrast)");
+      expect(body).toContain("background: var(--color-accent-solid)");
+    }
+  });
+
+  it("is never put on the pale accent by a shared component", () => {
+    const files = import.meta.glob("./components/**/*.tsx", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+    expect(Object.keys(files).length).toBeGreaterThan(20);
+    const bad: string[] = [];
+    for (const [file, src] of Object.entries(files)) {
+      if (file.includes(".test.")) continue;
+      src.split("\n").forEach((line, i) => {
+        const onAccent = /text-\[var\(--color-(accent-contrast|on-accent)[,)]|text-white/.test(line);
+        // A fill drawn over it (BrowseButton) covers the pale colour.
+        if (onAccent && line.includes("bg-[var(--color-accent)]") && !line.includes("bg-[image:var(--accent-fill)]")) {
+          bad.push(`${file}:${i + 1}`);
+        }
+      });
+    }
+    expect(bad).toEqual([]);
+  });
+});

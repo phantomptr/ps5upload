@@ -89,7 +89,11 @@
   --color-accent-soft: rgb(10 132 255 / 0.18);
   --color-accent-bright: #3b9bff;
   --color-accent-pink: #3b9bff;
-  --accent-fill: linear-gradient(#0a72e8, #0a72e8);
+  /* The accent as a solid fill under `--color-accent-contrast` text (white on it: 4.6:1 here).
+   * `--color-accent` is the accent as text and lines: in the dark themes it is too pale to sit
+   * under white (2.6:1), so nothing with text on it is filled with that. */
+  --color-accent-solid: #0a72e8;
+  --accent-fill: linear-gradient(var(--color-accent-solid), var(--color-accent-solid));
   --accent-glow: 0 1px 2px rgb(0 0 0 / 0.3);
 
   --color-good: #32d074;
@@ -159,7 +163,7 @@
   --color-accent-soft: rgb(0 113 227 / 0.12);
   --color-accent-bright: #0071e3;
   --color-accent-pink: #0071e3;
-  --accent-fill: linear-gradient(#0071e3, #0071e3);
+  --color-accent-solid: #0071e3;
   --accent-glow: 0 1px 2px rgb(0 0 0 / 0.12);
 
   --color-good: #1a7f43;
@@ -208,7 +212,7 @@
   --color-accent-soft: rgb(234 88 12 / 0.12);
   --color-accent-bright: #c2410c;
   --color-accent-pink: #c2410c;
-  --accent-fill: linear-gradient(#c2410c, #c2410c);
+  --color-accent-solid: #c2410c;
   --color-accent-glow: rgb(234 88 12 / 0.22);
 
   --shadow-logo: 0 12px 40px -10px rgb(90 45 15 / 0.22);
@@ -715,7 +719,7 @@ body {
 }
 
 ::selection {
-  background: var(--color-accent);
+  background: var(--color-accent-solid);
   color: var(--color-accent-contrast);
 }
 
@@ -1197,7 +1201,7 @@ body {
   left: 0;
   z-index: 100;
   padding: 0.5rem 1rem;
-  background: var(--color-accent);
+  background: var(--color-accent-solid);
   color: var(--color-accent-contrast);
   font-size: 0.875rem;
   font-weight: 500;

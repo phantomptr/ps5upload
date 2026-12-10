@@ -511,10 +511,17 @@ function niced(condition, bin, args) {
   return pre.length ? [pre[0], [...pre.slice(1), bin, ...args]] : [bin, args];
 }
 
-/** Runs `round(condition)` per phase until each phase's runs are done or its budget is spent. */
-function rounds(label, opts, round) {
+/**
+ * Runs `round(condition)` per phase until each phase's runs are done or its budget is spent.
+ * A round answers "failed", "stop" (nothing to run: no more rounds), "cut" (killed at the time
+ * limit it was given: not counted, no more rounds in this phase) or nothing (passed).
+ * Returns the notes, how many rounds finished in all, and how many were cut.
+ */
+export function rounds(label, opts, round) {
   const ps = phases(opts.load, opts.runs);
   const notes = [];
+  let finished = 0;
+  let cut = 0;
   for (const p of ps) {
     if (p.condition === "busy") startLoad(opts.loadProcs);
     const budget = opts.budget / ps.length;
@@ -525,7 +532,8 @@ function rounds(label, opts, round) {
         const left = budget - (Date.now() - start) / 1000;
         if (left <= 0) break;
         const r = round(p.condition, Math.max(60, Math.ceil(left) + 60));
-        if (r === "stop") break;
+        if (r === "cut") cut += 1;
+        if (r === "stop" || r === "cut") break;
         // . every test passed this round, x one failed
         process.stdout.write(r === "failed" ? "x" : ".");
       }
@@ -533,9 +541,30 @@ function rounds(label, opts, round) {
       if (p.condition === "busy") stopLoad();
     }
     process.stdout.write("\n");
+    finished += done;
     if (done < p.runs) notes.push(`${label}: ${p.condition} runs stopped at ${done} of ${p.runs} (time budget)`);
   }
-  return notes;
+  return { notes, finished, cut };
+}
+
+/**
+ * What to report when a set never finished one run: every round it started was killed at its time
+ * limit, so nothing was counted. A test that hangs looks exactly like this, and so does a set too
+ * slow for the budget; either way nothing was checked, and the gate must not pass on it. (A set
+ * with a round that did finish only gets its "stopped at" notes: a later round cut off by the
+ * budget is not a failure of the test.) Null when a round finished or none was cut.
+ */
+export function neverFinished(label, { finished, cut }, budget) {
+  if (finished > 0 || cut === 0) return null;
+  return `${label}: no run finished: every one was killed at its time limit (budget ${budget}s a set). A test hangs, or the set needs a longer --budget; nothing was checked.`;
+}
+
+/** Runs the rounds of a set, keeps their notes, and reports a set that never finished one. */
+function stress(label, opts, problems, notes, round) {
+  const r = rounds(label, opts, round);
+  notes.push(...r.notes);
+  const stuck = neverFinished(label, r, opts.budget);
+  if (stuck) problems.push(stuck);
 }
 
 function runC(files, opts, tally, problems, notes) {
@@ -576,26 +605,25 @@ function runC(files, opts, tally, problems, notes) {
       return `${file} [${path.basename(bin)}${args ? ` ${args}` : ""}]`;
     });
     const env = { ...process.env, ASAN_OPTIONS: process.env.ASAN_OPTIONS ?? "detect_leaks=0", UBSAN_OPTIONS: process.env.UBSAN_OPTIONS ?? "print_stacktrace=1" };
-    notes.push(
-      ...rounds(file, opts, (condition, timeoutSec) => {
-        let failed = false;
-        for (const [i, cmd] of runs.entries()) {
-          const pre = throttle(condition);
-          const run = condition === "slow" ? longerLimit(cmd, SLOW_LIMIT_FACTOR) : cmd;
-          const r = sh(pre.length ? `${pre.join(" ")} ${run}` : run, { env, timeoutSec });
-          // Killed here because the set's time budget ran out (timeoutSec is what was left of it):
-          // a round cut off, not a failure of the test (the test's own limit is run-limited's,
-          // which exits 124 with a TIMEOUT line and counts).
-          if (r.timedOut) return "stop";
-          tally.add(names[i], r.code === 0, condition);
-          if (r.code !== 0) {
-            failed = true;
-            keepLog(names[i], `$ ${cmd}\n(exit ${r.code}, ${condition} run)\n${r.out}`);
-          }
+    stress(file, opts, problems, notes, (condition, timeoutSec) => {
+      let failed = false;
+      for (const [i, cmd] of runs.entries()) {
+        const pre = throttle(condition);
+        const run = condition === "slow" ? longerLimit(cmd, SLOW_LIMIT_FACTOR) : cmd;
+        const r = sh(pre.length ? `${pre.join(" ")} ${run}` : run, { env, timeoutSec });
+        // Killed here because the set's time budget ran out (timeoutSec is what was left of it):
+        // a round cut off, not a failure of the test (the test's own limit is run-limited's,
+        // which exits 124 with a TIMEOUT line and counts). A set whose every round ends this
+        // way is reported (neverFinished).
+        if (r.timedOut) return "cut";
+        tally.add(names[i], r.code === 0, condition);
+        if (r.code !== 0) {
+          failed = true;
+          keepLog(names[i], `$ ${cmd}\n(exit ${r.code}, ${condition} run)\n${r.out}`);
         }
-        return failed ? "failed" : undefined;
-      }),
-    );
+      }
+      return failed ? "failed" : undefined;
+    });
   }
 }
 
@@ -639,28 +667,29 @@ function runRust(groups, opts, tally, problems, notes) {
     }
     const args = [...base, "--retries", "0", "--no-fail-fast", "--status-level", "all", "--final-status-level", "none", "--hide-progress-bar"];
     let empty = false;
-    notes.push(
-      ...rounds(pkg, opts, (condition, timeoutSec) => {
-        const [bin, argv] = niced(condition, "cargo", args);
-        const r = spawnSync(bin, argv, { cwd, env, encoding: "utf8", maxBuffer: 256 << 20, timeout: timeoutSec * 1000, killSignal: "SIGKILL" });
-        const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-        const results = parseNextest(out);
-        if (results.length === 0) {
-          if (r.status === 0 || /no tests to run/i.test(out)) {
-            empty = true;
-            return "stop";
-          }
-          tally.add(`${pkg} (the run)`, false, condition);
-          keepLog(`${pkg} (the run)`, out);
-          return "failed";
+    stress(pkg, opts, problems, notes, (condition, timeoutSec) => {
+      const [bin, argv] = niced(condition, "cargo", args);
+      const r = spawnSync(bin, argv, { cwd, env, encoding: "utf8", maxBuffer: 256 << 20, timeout: timeoutSec * 1000, killSignal: "SIGKILL" });
+      // Killed at the set's time limit: the tests that had answered say nothing about the one
+      // still running, so the round is not counted (as for C).
+      if (r.error?.code === "ETIMEDOUT") return "cut";
+      const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+      const results = parseNextest(out);
+      if (results.length === 0) {
+        if (r.status === 0 || /no tests to run/i.test(out)) {
+          empty = true;
+          return "stop";
         }
-        for (const { name, passed } of results) {
-          tally.add(name, passed, condition);
-          if (!passed) keepLog(name, out);
-        }
-        return results.every((x) => x.passed) ? undefined : "failed";
-      }),
-    );
+        tally.add(`${pkg} (the run)`, false, condition);
+        keepLog(`${pkg} (the run)`, out);
+        return "failed";
+      }
+      for (const { name, passed } of results) {
+        tally.add(name, passed, condition);
+        if (!passed) keepLog(name, out);
+      }
+      return results.every((x) => x.passed) ? undefined : "failed";
+    });
     if (empty) notes.push(`${pkg}: the filter matched no tests (${files.join(", ")})`);
   }
 }
@@ -678,42 +707,41 @@ function runVitest(files, opts, tally, problems, notes) {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "stress-vitest-"));
   const report = path.join(outDir, "report.json");
   try {
-    notes.push(
-      ...rounds("vitest", opts, (condition, timeoutSec) => {
-        fs.rmSync(report, { force: true });
-        const [bin, argv] = niced(condition, process.execPath, [vitest, "run", "--reporter=json", `--outputFile=${report}`, ...rel]);
-        const r = spawnSync(bin, argv, {
-          cwd: client,
-          encoding: "utf8",
-          maxBuffer: 256 << 20,
-          timeout: timeoutSec * 1000,
-          killSignal: "SIGKILL",
-          env: { ...process.env, CI: "1" },
-        });
-        let results = [];
-        try {
-          results = parseVitestJson(JSON.parse(fs.readFileSync(report, "utf8")), client);
-        } catch {
-          results = [];
-        }
-        if (results.length === 0) {
-          tally.add("vitest (the run)", false, condition);
-          keepLog("vitest (the run)", `${r.stdout}${r.stderr}`);
-          return "failed";
-        }
-        for (const { name, passed } of results) {
-          tally.add(`client/${name}`, passed, condition);
-          if (!passed) keepLog(`client/${name}`, `${r.stdout}${r.stderr}`);
-        }
-        return results.every((x) => x.passed) ? undefined : "failed";
-      }),
-    );
+    stress("vitest", opts, problems, notes, (condition, timeoutSec) => {
+      fs.rmSync(report, { force: true });
+      const [bin, argv] = niced(condition, process.execPath, [vitest, "run", "--reporter=json", `--outputFile=${report}`, ...rel]);
+      const r = spawnSync(bin, argv, {
+        cwd: client,
+        encoding: "utf8",
+        maxBuffer: 256 << 20,
+        timeout: timeoutSec * 1000,
+        killSignal: "SIGKILL",
+        env: { ...process.env, CI: "1" },
+      });
+      if (r.error?.code === "ETIMEDOUT") return "cut";
+      let results = [];
+      try {
+        results = parseVitestJson(JSON.parse(fs.readFileSync(report, "utf8")), client);
+      } catch {
+        results = [];
+      }
+      if (results.length === 0) {
+        tally.add("vitest (the run)", false, condition);
+        keepLog("vitest (the run)", `${r.stdout}${r.stderr}`);
+        return "failed";
+      }
+      for (const { name, passed } of results) {
+        tally.add(`client/${name}`, passed, condition);
+        if (!passed) keepLog(`client/${name}`, `${r.stdout}${r.stderr}`);
+      }
+      return results.every((x) => x.passed) ? undefined : "failed";
+    });
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
 }
 
-function report(tally, problems, notes) {
+export function report(tally, problems, notes) {
   const rows = [...tally.tests.entries()];
   const bad = rows.filter(([, t]) => verdict(t) !== "ok");
   say("\n== Stress result");
@@ -734,7 +762,9 @@ function report(tally, problems, notes) {
     for (const [name, t] of bad) say(`  ${verdict(t)}  ${name}: failed ${t.failed} of ${t.runs} (${byCondition(t)})`);
     return 1;
   }
-  say(rows.length ? `\nstress-new-tests: every test passed all of its runs` : "\nstress-new-tests: no new or changed tests to stress");
+  // Only reached with tests picked (main answers "no new or changed tests" itself): with none
+  // counted, every picked set was left out or matched nothing, as the notes say.
+  say(rows.length ? `\nstress-new-tests: every test passed all of its runs` : "\nstress-new-tests: no test was run (see the notes)");
   return 0;
 }
 

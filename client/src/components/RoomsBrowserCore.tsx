@@ -318,7 +318,7 @@ export function RoomsBrowserCore({
       on
         ? dark
           ? "bg-white text-black"
-          : "bg-[var(--color-accent)] text-[var(--color-on-accent,#fff)]"
+          : "bg-[var(--color-accent-solid)] text-[var(--color-on-accent,#fff)]"
         : dark
           ? "bg-white/10"
           : "border border-[var(--color-border)]"
@@ -330,7 +330,7 @@ export function RoomsBrowserCore({
       role="tab"
       aria-selected={tab === t}
       className={`min-h-11 flex-1 rounded-full px-4 text-sm font-medium sm:flex-none ${
-        tab === t ? (dark ? "bg-white text-black" : "bg-[var(--color-accent)] text-[var(--color-on-accent,#fff)]") : dark ? "bg-white/10" : "border border-[var(--color-border)]"
+        tab === t ? (dark ? "bg-white text-black" : "bg-[var(--color-accent-solid)] text-[var(--color-on-accent,#fff)]") : dark ? "bg-white/10" : "border border-[var(--color-border)]"
       }`}
       onClick={() => pickTab(t)}
       data-testid={`${testId}-tab-${t}`}
@@ -752,7 +752,7 @@ export function KnockForm({
         className={
           dark
             ? "w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black disabled:opacity-40"
-            : "w-full rounded-full bg-[var(--color-accent)] py-2 text-sm font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40"
+            : "w-full rounded-full bg-[var(--color-accent-solid)] py-2 text-sm font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40"
         }
         data-testid="room-knock-go"
       >

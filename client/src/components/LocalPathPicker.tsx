@@ -20,6 +20,7 @@ import { RemoteApiError } from "../api/remote";
 import { parentOf, fmtSize } from "../lib/pathBrowser";
 import { displayPath, remotePath } from "../lib/remotePath";
 import { hostOf } from "../lib/addr";
+import { createLatest, settleLatest } from "../lib/latest";
 import { CONSOLE_ROOTS, listPlace, serverParent, type Place } from "../lib/placeList";
 import { useConnectionsStore } from "../state/connections";
 import { useLocalPickerStore } from "../state/localPicker";
@@ -472,6 +473,8 @@ export function LocalPathPicker() {
   const [selected, setSelected] = useState<string[]>([]);
   /** The folder shown (set once its listing is in), and the folder come back out of. */
   const cwdRef = useRef<string | null>(null);
+  /** The folder loads in flight: only the newest one's answer is applied. */
+  const loads = useRef(createLatest());
   const [revealed, setRevealed] = useState<string | null>(null);
   const [sort, setSort] = useState<LocalSort>(readSort);
   const sortRef = useRef(sort);
@@ -482,35 +485,39 @@ export function LocalPathPicker() {
   }, [revealed]);
 
   const loadDir = useCallback(
-    async (path: string, more?: string): Promise<boolean> => {
+    async (path: string, more?: string): Promise<boolean | "stale"> => {
       const from = cwdRef.current;
       setLoading(true);
       setError(null);
       setHint(null);
-      try {
-        const place: Place = consoleHost
-          ? { kind: "console", host: consoleHost }
-          : connectionId
-            ? { kind: "server", id: connectionId }
-            : { kind: "computer" };
-        const page = await listPlace(place, path, more, sortRef.current);
-        setEntries((prev) => (more ? [...prev, ...page.entries] : page.entries));
-        setCursor(page.more);
-        if (connectionId) writeLastDir(connectionId, path);
-        setCwd(path);
-        if (!more) setRevealed(childToReveal(from, path));
-        cwdRef.current = path;
-        return true;
-      } catch (e) {
+      const place: Place = consoleHost
+        ? { kind: "console", host: consoleHost }
+        : connectionId
+          ? { kind: "server", id: connectionId }
+          : { kind: "computer" };
+      const r = await settleLatest(loads.current, () => listPlace(place, path, more, sortRef.current));
+      // Answered after a newer load began (Load more, then another folder opened before the
+      // page arrived): that load owns the list, the folder shown and the spinner. Applying this
+      // one would put one folder's files in another.
+      if (r === "stale") return "stale";
+      setLoading(false);
+      if (!r.ok) {
+        const e = r.error;
         setError(humanizeCaught(e));
         setHint(e instanceof RemoteApiError ? (e.hint ?? null) : null);
         setCwd(path);
         setRevealed(null);
         cwdRef.current = path;
         return false;
-      } finally {
-        setLoading(false);
       }
+      const page = r.value;
+      setEntries((prev) => (more ? [...prev, ...page.entries] : page.entries));
+      setCursor(page.more);
+      if (connectionId) writeLastDir(connectionId, path);
+      setCwd(path);
+      if (!more) setRevealed(childToReveal(from, path));
+      cwdRef.current = path;
+      return true;
     },
     [connectionId, consoleHost],
   );
@@ -542,8 +549,9 @@ export function LocalPathPicker() {
       const rs = await localFs.storageRoots();
       setRoots(rs);
       // The folder this kind of pick last used (#1040); one that is gone falls back to the root.
+      // A load a newer one replaced ("stale") is not a missing folder: no fallback over it.
       const last = pickerStartFolder(purpose);
-      if (last && (await loadDir(last))) return;
+      if (last && (await loadDir(last)) !== false) return;
       if (rs.length) await loadDir(rs[0]);
       else setLoading(false);
     } catch (e) {
@@ -556,6 +564,8 @@ export function LocalPathPicker() {
   // Each time a new request opens, (re)start the browser.
   useEffect(() => {
     if (pending) {
+      // A page still on its way for the request before this one must not land in this one.
+      loads.current.invalidate();
       setCwd(null);
       cwdRef.current = null;
       setRevealed(null);
