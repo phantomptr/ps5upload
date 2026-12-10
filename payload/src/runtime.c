@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "klog_relay.h"
 #include "file_compare.h"
 #include "app_dump.h"
 #include <stdlib.h>
@@ -7414,19 +7415,27 @@ static int handle_klog_read(runtime_state_t *state, const char *body,
         }
     }
     int fd = open("/dev/klog", O_RDONLY | O_NONBLOCK);
-    if (fd < 0) {
+    /* Another process holds /dev/klog (a kernel log server): read its copy on 127.0.0.1:3232
+     * instead (klog_relay.h). */
+    if (fd < 0 && !klog_relay_available()) {
         const char *err = "open_klog_failed";
         return mgmt_reply(MGMT_FRAME_ERROR, err, strlen(err));
     }
     char *buf = malloc(max_bytes);
     if (!buf) {
-        close(fd);
+        if (fd >= 0) close(fd);
         const char *err = "klog_oom";
         return mgmt_reply(MGMT_FRAME_ERROR, err, strlen(err));
     }
-    ssize_t n = read(fd, buf, max_bytes);
-    close(fd);
-    if (n < 0) n = 0;
+    ssize_t n = 0;
+    if (fd >= 0) {
+        n = read(fd, buf, max_bytes);
+        close(fd);
+        if (n < 0) n = 0;
+    }
+    if (klog_use_relay(fd < 0, (long)n, fd < 0 || klog_relay_available())) {
+        n = (ssize_t)klog_relay_drain(buf, max_bytes, 300);
+    }
     int rc = mgmt_reply(MGMT_FRAME_KLOG_READ_ACK, buf, (uint64_t)n);
     free(buf);
     pthread_mutex_lock(&state->state_mtx);

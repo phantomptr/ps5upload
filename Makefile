@@ -1074,6 +1074,10 @@ test-payload: payload
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-copy-check-selftest \
 		$(PAYLOAD_DIR)/tests/copy_check_selftest.c $(PAYLOAD_DIR)/src/copy_check.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-copy-check-selftest
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-klog-relay-selftest \
+		$(PAYLOAD_DIR)/tests/klog_relay_selftest.c $(PAYLOAD_DIR)/src/klog_relay.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-klog-relay-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."

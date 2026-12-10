@@ -259,7 +259,7 @@ USBNET_DEPS := $(wildcard $(USBNET_DIR)/*.c $(USBNET_DIR)/*.h $(USBNET_DIR)/arch
         include/usbnet_proto.h smb/smbd_json.c smb/smbd_json.h
 
 SRCS :=src/main.c src/life_port.c src/runtime.c src/shell_builtin.c src/takeover.c src/takeover_flag.c src/start_dedupe.c src/start_trace.c src/ownership_record.c src/ava1_stop.c src/register.c src/hw_info.c \
-        src/drive_sensors.c src/plog.c src/ava1_ends.c \
+        src/drive_sensors.c src/plog.c src/ava1_ends.c src/klog_relay.c \
         src/proc_list.c src/ptrace_remote.c src/shellui_rpc.c \
         src/sony_api_lock.c src/kernel_rw_lock.c src/folder_rebind.c src/sys_time.c \
         src/sys_registry.c src/smp_meta.c src/profile.c \
