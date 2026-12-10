@@ -109,9 +109,9 @@ pub struct ToastSendAck {
 /// Sony's daemon silently drops malformed templates, so the success
 /// signal is "no error code" rather than "user actually saw it."
 pub fn toast_send(addr: &str, req: &ToastRequest) -> Result<ToastSendAck> {
-    /* Minimal but well-formed template. Field set discovered from
-     * the payload SDK's samples/notify/main.c — the keys Sony's
-     * daemon recognises. */
+    /* The helper shows "summary" and, under it, "messageBody" as a plain notice (runtime.c
+     * handle_toast_send). Helpers before 13.1.26 handed this to the console's notification
+     * service as it is, which takes another shape and silently showed nothing (#1187). */
     let body = serde_json::json!({
         "messageType": 0,
         "summary": req.title,
