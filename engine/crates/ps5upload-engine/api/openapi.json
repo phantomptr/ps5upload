@@ -8639,6 +8639,13 @@
               }
             ]
           },
+          "via": {
+            "description": "`\"nexhen\"`: our own installer could not be used (the helper does not answer, or our\ninstaller did not start) and the install went through nexHEN's package installer on the\nconsole. Absent otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "waiting": {
             "anyOf": [
               {
@@ -12999,6 +13006,10 @@
               "string",
               "null"
             ]
+          },
+          "turn_on_remote_play": {
+            "description": "The user agreed to switch Remote Play on for this pairing. Without it, a console with\nRemote Play off is left as it is and the answer is 409 `remote_play_off`, so the app can\nask first. Only the helper's pairing changes the setting; a `pin` pairing never does.",
+            "type": "boolean"
           },
           "user_name": {
             "description": "The paired user's name, for telling a console's paired users apart. Left out, the helper's\nname for the user is used when it can be read. Pairing another user adds to the console's\npaired users; pairing one again replaces that user's keys.",
@@ -50483,6 +50494,33 @@
           "403": {
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": "string"
+                        },
+                        "service_off": {},
+                        "user_off": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "502": {
             "$ref": "#/components/responses/Error",
