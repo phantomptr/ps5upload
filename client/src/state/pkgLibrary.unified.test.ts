@@ -563,6 +563,8 @@ describe("installs through nexHEN's package installer", () => {
   it("are labelled while they run and when they end", () => {
     const running = status({ phase: "install", verdict: null, via: "nexhen" });
     expect(sampleFromStatus(running).note).toMatch(/nexHEN's package installer/);
+    // Only a fallback: it says our own installer could not start.
+    expect(sampleFromStatus(running).note).toMatch(/installer couldn't start/);
     expect(statusToOutcome(status({ via: "nexhen" }))).toMatchObject({ installed: true, viaNexhen: true });
     // A failure carries nexHEN's own words.
     const failed = statusToOutcome(

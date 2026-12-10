@@ -8640,7 +8640,7 @@
             ]
           },
           "via": {
-            "description": "`\"nexhen\"`: our own installer could not be used (the helper does not answer, or our\ninstaller did not start) and the install went through nexHEN's package installer on the\nconsole. Absent otherwise.",
+            "description": "`\"nexhen\"`: our own installer did not start, so the install went through nexHEN's package\ninstaller on the console. Absent otherwise.",
             "type": [
               "string",
               "null"

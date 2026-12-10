@@ -3324,7 +3324,7 @@ library_mount_tooltip_smp: "سلِّم هذه الصورة إلى ShadowMount+ �
 "pkg.installing_pct": "يثبّت PS5 الحزمة — {pct}%",
 "pkg.done_of_total": "{done} من {total}",
 "pkg.verifying": "جارٍ التحقق من الحزمة المثبتة نفسها على PS5…",
-"pkg.via_nexhen_running": "المساعد لا يستجيب، لذا يثبّتها مثبّت الحزم في nexHEN على PS5…",
+"pkg.via_nexhen_running": "تعذّر تشغيل مثبّت PS5Upload، لذا يثبّتها مثبّت الحزم في nexHEN على PS5…",
 "pkg.done_via_nexhen": "تم التثبيت عبر مثبّت الحزم في nexHEN.",
 "pkg.still_writing_pct": "ما زال PS5 يكتب {id} ({pct}%) — في انتظار الانتهاء…",
 "pkg.still_writing": "ما زال PS5 يكتب {id} — في الانتظار…",

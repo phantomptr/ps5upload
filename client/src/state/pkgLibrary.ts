@@ -499,7 +499,7 @@ export function sampleFromStatus(st: InstallStatus): InstallSample {
         ? {
             note: trStatic(
               "pkg.via_nexhen_running",
-              "The helper isn't answering, so nexHEN's package installer on the PS5 is installing it…",
+              "PS5Upload's installer couldn't start, so nexHEN's package installer on the PS5 is installing it…",
             ),
           }
         : waiting
@@ -1482,7 +1482,7 @@ export interface PkgInstallOutcome {
   unverified?: boolean;
   /** First error seen (empty when installed cleanly). */
   errMessage: string;
-  /** It went through nexHEN's package installer, not ours (the helper did not answer). */
+  /** It went through nexHEN's package installer, not ours (ours could not start). */
   viaNexhen?: boolean;
   /** The package_type the engine actually resolved the install to, from the
    *  staged pkg's own PARAM.SFO when the caller sent none. Authoritative over

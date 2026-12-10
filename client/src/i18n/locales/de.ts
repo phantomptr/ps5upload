@@ -3332,7 +3332,7 @@ library_mount_tooltip_smp: "Dieses Abbild an ShadowMount+ übergeben, das es ein
 "pkg.installing_pct": "Die PS5 installiert das Paket – {pct} %",
 "pkg.done_of_total": "{done} von {total}",
 "pkg.verifying": "Das installierte Paket wird auf der PS5 geprüft…",
-"pkg.via_nexhen_running": "Der Helfer antwortet nicht, daher installiert der Paket-Installer von nexHEN auf der PS5 es…",
+"pkg.via_nexhen_running": "Der Installer von PS5Upload konnte nicht starten, daher installiert der Paket-Installer von nexHEN auf der PS5 es…",
 "pkg.done_via_nexhen": "Über den Paket-Installer von nexHEN installiert.",
 "pkg.still_writing_pct": "Die PS5 schreibt noch {id} ({pct} %) – warten, bis sie fertig ist…",
 "pkg.still_writing": "Die PS5 schreibt noch {id} – warten…",

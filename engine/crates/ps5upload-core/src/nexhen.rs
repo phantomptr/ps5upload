@@ -31,10 +31,23 @@ const SETTLE_GRACE: Duration = Duration::from_secs(1);
 const PROBE_CONNECT: Duration = Duration::from_millis(700);
 const PROBE_IO: Duration = Duration::from_secs(2);
 
-/// Consoles nexHEN's installer has answered on in this engine run.
+/// How long a sighting of nexHEN counts. A console where it ran once and that later boots
+/// without it would otherwise make every loader send wait for it.
+pub const SEEN_TTL: Duration = Duration::from_secs(4 * 3600);
+
+/// Consoles nexHEN's installer has answered on, and when it last did.
 fn seen_map() -> MutexGuard<'static, HashMap<String, Instant>> {
     static SEEN: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     SEEN.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Consoles whose saved record was already taken in by [`note_seen_from_record`] in this run.
+fn seeded() -> MutexGuard<'static, std::collections::HashSet<String>> {
+    static SEEDED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    SEEDED
+        .get_or_init(|| Mutex::new(std::collections::HashSet::new()))
         .lock()
         .unwrap_or_else(|e| e.into_inner())
 }
@@ -43,15 +56,43 @@ fn key(host: &str) -> String {
     host.trim().to_ascii_lowercase()
 }
 
-/// Remember that nexHEN runs (or ran) on `host`.
+/// Remember that nexHEN runs on `host` (its installer answered just now).
 pub fn note_seen(host: &str) {
     seen_map().insert(key(host), Instant::now());
 }
 
-/// Whether nexHEN was seen on `host` (since this engine started, or from a saved record the
-/// caller passed to [`note_seen`]).
+/// Take in a saved record that nexHEN ran on `host` (from an earlier engine run): once per run,
+/// so the record does not keep a sighting alive past [`SEEN_TTL`] or past [`forget`].
+pub fn note_seen_from_record(host: &str) {
+    let k = key(host);
+    if seeded().insert(k.clone()) {
+        seen_map().entry(k).or_insert_with(Instant::now);
+    }
+}
+
+/// Drop what is known of nexHEN on `host`: a wait for it ended without its installer answering,
+/// so it no longer runs there. Its installer answering again marks it anew.
+pub fn forget(host: &str) {
+    seen_map().remove(&key(host));
+}
+
+/// Whether nexHEN's installer answered on `host` within [`SEEN_TTL`] (or a saved record says it
+/// ran there, see [`note_seen_from_record`]).
 pub fn seen(host: &str) -> bool {
-    seen_map().contains_key(&key(host))
+    seen_within(host, SEEN_TTL)
+}
+
+fn seen_within(host: &str, ttl: Duration) -> bool {
+    let k = key(host);
+    let mut m = seen_map();
+    match m.get(&k) {
+        Some(at) if at.elapsed() < ttl => true,
+        Some(_) => {
+            m.remove(&k);
+            false
+        }
+        None => false,
+    }
 }
 
 /// Whether a `GET /state` body is nexHEN's installer: it starts its JSON with `"deleteAfter"`.
@@ -165,6 +206,11 @@ pub fn settle_with(host: &str, installer_port: u16, klog_port: u16, max: Duratio
                 std::thread::sleep(SETTLE_GRACE);
             }
             let waited = started.elapsed().as_secs_f32();
+            if !up {
+                // It did not come back: it no longer runs here. Later sends do not wait for it
+                // (its installer answering again marks it anew). This send stays patient.
+                forget(host);
+            }
             Settled {
                 patient: true,
                 note: Some(if up {
@@ -172,7 +218,7 @@ pub fn settle_with(host: &str, installer_port: u16, klog_port: u16, max: Duratio
                 } else {
                     format!(
                         "nexHEN ran on {host} and its installer did not answer within {waited:.0} s; \
-                         sending anyway"
+                         sending anyway, and not waiting for it again until it answers"
                     )
                 }),
             }
@@ -258,10 +304,19 @@ pub fn progress_of(item: &QueueItem) -> InstallProgress {
     }
 }
 
+/// What nexHEN's installer said to a queued install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Submitted {
+    /// Its own words (`Queued`, `Already queued`).
+    pub message: String,
+    /// The target was in its queue already and nothing new was added.
+    pub already_queued: bool,
+}
+
 /// Queue `target` on nexHEN's installer at `host:port`: `POST /api/install {"target": …}`. No
-/// `Origin` header: nexHEN refuses a request whose origin is not its own page. The installer's
-/// own words on success (`Queued`, `Already queued`), its error text otherwise.
-pub fn submit_install_on(host: &str, port: u16, target: &str) -> Result<String, String> {
+/// `Origin` header: nexHEN refuses a request whose origin is not its own page. Its answer on
+/// success, its error text otherwise.
+pub fn submit_install_on(host: &str, port: u16, target: &str) -> Result<Submitted, String> {
     if !install_target_ok(target) {
         return Err(format!(
             "not a package path or link nexHEN can install: {target}"
@@ -281,17 +336,29 @@ pub fn submit_install_on(host: &str, port: u16, target: &str) -> Result<String, 
     let text = String::from_utf8_lossy(&reply).trim().to_string();
     if status == 200 {
         let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        Ok(v.get("message")
-            .and_then(|m| m.as_str())
-            .unwrap_or("Queued")
-            .to_string())
+        let already_queued = v
+            .get("already_queued")
+            .and_then(|a| a.as_bool())
+            .unwrap_or(false);
+        Ok(Submitted {
+            message: v
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or(if already_queued {
+                    "Already queued"
+                } else {
+                    "Queued"
+                })
+                .to_string(),
+            already_queued,
+        })
     } else {
         Err(format!("nexHEN's installer refused it ({status}): {text}"))
     }
 }
 
 /// [`submit_install_on`] at nexHEN's port.
-pub fn submit_install(host: &str, target: &str) -> Result<String, String> {
+pub fn submit_install(host: &str, target: &str) -> Result<Submitted, String> {
     submit_install_on(host, INSTALLER_PORT, target)
 }
 
@@ -300,10 +367,11 @@ pub fn queue_on(host: &str, port: u16) -> Option<Vec<QueueItem>> {
     installer_state_on(host, port).map(|b| parse_queue(&b))
 }
 
-/// Ask nexHEN to cancel queue entry `id` (best effort, when the user stops the install here).
-pub fn cancel_on(host: &str, port: u16, id: i64) {
+/// Ask nexHEN to cancel queue entry `id` (when the user stops the install here). Its error when
+/// it did not take it.
+pub fn cancel_on(host: &str, port: u16, id: i64) -> Result<(), String> {
     let addr = join_host_port(host, port);
-    let _ = crate::payload_manager::http_request_body(
+    let (status, reply) = crate::payload_manager::http_request_body(
         &addr,
         "POST",
         &format!("/cancel?id={id}"),
@@ -311,7 +379,153 @@ pub fn cancel_on(host: &str, port: u16, id: i64) {
         b"",
         PROBE_CONNECT,
         PROBE_IO,
-    );
+    )?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!(
+            "nexHEN's installer answered {status}: {}",
+            String::from_utf8_lossy(&reply).trim()
+        ))
+    }
+}
+
+/// Cancel the install `follow` follows: entry `known` when its id was read already, otherwise
+/// the entry found by one read of the queue (a stop can come before the entry was ever read).
+/// The entry cancelled, or why none was.
+pub fn cancel_ours_on(
+    host: &str,
+    port: u16,
+    follow: &Follower,
+    known: Option<i64>,
+) -> Result<i64, String> {
+    let id = match known {
+        Some(id) => id,
+        None => queue_on(host, port)
+            .ok_or_else(|| "its queue did not read".to_string())?
+            .iter()
+            .rev()
+            .find(|i| follow.ours(std::slice::from_ref(i)).is_some() && !is_terminal(&i.state))
+            .map(|i| i.id)
+            .ok_or_else(|| "its queue entry was not found".to_string())?,
+    };
+    cancel_on(host, port, id).map_err(|e| format!("entry {id}: {e}"))?;
+    Ok(id)
+}
+
+/// Reads of its queue in a row that may fail (it restarting) before an install is left to it.
+pub const FOLLOW_MISSES: u32 = 30;
+/// The longest an install through nexHEN is followed.
+pub const FOLLOW_MAX: Duration = Duration::from_secs(4 * 3600);
+/// How long its entry may sit without any change before the install is left to it.
+pub const FOLLOW_STALL: Duration = Duration::from_secs(10 * 60);
+
+fn is_terminal(state: &str) -> bool {
+    matches!(state, "done" | "error")
+}
+
+/// What following an install through nexHEN says after one read of its queue.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FollowStep {
+    /// Our entry is not in the queue (yet), or the queue did not read: keep going.
+    Pending,
+    /// Our entry runs: percent done.
+    Running(f64),
+    Done,
+    Failed(String),
+    /// Stop following and leave it to nexHEN: why, for the user.
+    LeftToIt(String),
+}
+
+/// Follows one install handed to nexHEN's installer. Only an entry that was not in its queue
+/// before the hand-over counts (an old `done` entry for the same package says nothing about this
+/// install), except when nexHEN said the package was already queued: then the entry that was
+/// still going before counts.
+#[derive(Debug, Clone)]
+pub struct Follower {
+    target: String,
+    before: Vec<QueueItem>,
+    already_queued: bool,
+    started: Instant,
+    misses: u32,
+    last: Option<(i64, String, u64)>,
+    last_change: Instant,
+}
+
+impl Follower {
+    /// `before`: the queue read before the install was handed over.
+    pub fn new(target: &str, before: Vec<QueueItem>, already_queued: bool, now: Instant) -> Self {
+        Follower {
+            target: target.to_string(),
+            before,
+            already_queued,
+            started: now,
+            misses: 0,
+            last: None,
+            last_change: now,
+        }
+    }
+
+    fn was_there(&self, it: &QueueItem) -> Option<&QueueItem> {
+        self.before
+            .iter()
+            .find(|b| b.id == it.id && b.target == it.target)
+    }
+
+    /// Our entry in `items`, if it is there.
+    pub fn ours<'a>(&self, items: &'a [QueueItem]) -> Option<&'a QueueItem> {
+        let mine = items.iter().filter(|i| i.target == self.target);
+        if let Some(new) = mine.clone().rev().find(|i| self.was_there(i).is_none()) {
+            return Some(new);
+        }
+        if self.already_queued {
+            return mine
+                .rev()
+                .find(|i| self.was_there(i).is_some_and(|b| !is_terminal(&b.state)));
+        }
+        None
+    }
+
+    /// One read of the queue (`None` when it did not answer) at `now`.
+    pub fn observe(&mut self, queue: Option<&[QueueItem]>, now: Instant) -> FollowStep {
+        let over_time = now.saturating_duration_since(self.started) > FOLLOW_MAX;
+        let Some(it) = queue.and_then(|q| self.ours(q)).cloned() else {
+            self.misses += 1;
+            return if self.misses > FOLLOW_MISSES || over_time {
+                // Cleared from its queue, or it stopped answering: it may still have it.
+                FollowStep::LeftToIt(
+                    "Handed to nexHEN's package installer; its result could not be read".into(),
+                )
+            } else {
+                FollowStep::Pending
+            };
+        };
+        self.misses = 0;
+        match progress_of(&it) {
+            InstallProgress::Done => FollowStep::Done,
+            InstallProgress::Failed(msg) => FollowStep::Failed(msg),
+            InstallProgress::Running { paused: true, .. } => FollowStep::LeftToIt(
+                "nexHEN paused the install; it is left to nexHEN's package installer".into(),
+            ),
+            InstallProgress::Running { pct, .. } => {
+                let mark = (it.id, it.state.clone(), (pct * 10.0).round() as u64);
+                if self.last.as_ref() != Some(&mark) {
+                    self.last = Some(mark);
+                    self.last_change = now;
+                }
+                if now.saturating_duration_since(self.last_change) >= FOLLOW_STALL {
+                    FollowStep::LeftToIt(format!(
+                        "No progress from nexHEN's package installer for {} min; it is left to it",
+                        FOLLOW_STALL.as_secs() / 60
+                    ))
+                } else if over_time {
+                    FollowStep::LeftToIt("nexHEN's package installer is still working on it".into())
+                } else {
+                    FollowStep::Running(pct)
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -392,16 +606,46 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_ends_at_its_limit_and_sends_anyway() {
-        note_seen("127.0.0.1");
+    fn a_wait_ends_at_its_limit_sends_anyway_and_forgets_nexhen() {
+        // A host of its own: the other wait test marks 127.0.0.1.
+        let host = "127.0.0.2";
+        note_seen(host);
         // Nothing listens on this port.
         let closed = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .port();
-        let s = settle_with("127.0.0.1", closed, 1, Duration::from_millis(600));
+        let s = settle_with(host, closed, 1, Duration::from_millis(600));
+        assert!(s.patient);
         assert!(s.note.unwrap().contains("sending anyway"));
+        // The next send does not wait for it again.
+        assert!(!seen(host));
+        assert_eq!(settle_step(false, seen(host), false), SettleStep::Go);
+    }
+
+    #[test]
+    fn a_sighting_expires() {
+        let host = "expires.invalid";
+        note_seen(host);
+        assert!(seen(host));
+        assert!(!seen_within(host, Duration::ZERO));
+        // An expired sighting is dropped.
+        assert!(!seen(host));
+    }
+
+    #[test]
+    fn a_saved_record_counts_once_per_run() {
+        let host = "record.invalid";
+        note_seen_from_record(host);
+        assert!(seen(host));
+        forget(host);
+        // The record (not cleared yet by its owner) does not bring it back.
+        note_seen_from_record(host);
+        assert!(!seen(host));
+        // nexHEN's installer answering does.
+        note_seen(host);
+        assert!(seen(host));
     }
 
     #[test]
@@ -536,7 +780,13 @@ mod tests {
             state(r#"{"id":7,"target":"/data/pkg/game.pkg","state":"installing","pct":55}"#),
             state(r#"{"id":7,"target":"/data/pkg/game.pkg","state":"done","pct":100}"#),
         ]);
-        assert_eq!(submit_install_on("127.0.0.1", port, t).unwrap(), "Queued");
+        assert_eq!(
+            submit_install_on("127.0.0.1", port, t).unwrap(),
+            Submitted {
+                message: "Queued".into(),
+                already_queued: false
+            }
+        );
         let mut seen = Vec::new();
         loop {
             let q = queue_on("127.0.0.1", port).expect("installer answers");
@@ -558,6 +808,149 @@ mod tests {
             "{post}"
         );
         assert!(post.contains("Content-Type: application/json"));
+    }
+
+    fn item(id: i64, target: &str, state: &str, pct: f64) -> QueueItem {
+        QueueItem {
+            id,
+            target: target.into(),
+            state: state.into(),
+            pct,
+            msg: String::new(),
+            size: 0,
+        }
+    }
+
+    #[test]
+    fn an_old_entry_for_the_same_package_says_nothing_about_this_install() {
+        let t = "/data/pkg/game.pkg";
+        let before = vec![
+            item(3, t, "done", 100.0),
+            item(4, "/data/o.pkg", "error", 0.0),
+        ];
+        let now = Instant::now();
+        let mut f = Follower::new(t, before.clone(), false, now);
+        // Only the old entry: not ours yet.
+        assert_eq!(f.observe(Some(&before), now), FollowStep::Pending);
+        // Our new entry appears and is followed to its end.
+        let mut q = before.clone();
+        q.push(item(5, t, "installing", 40.0));
+        assert_eq!(f.observe(Some(&q), now), FollowStep::Running(40.0));
+        q[2] = item(5, t, "done", 100.0);
+        assert_eq!(f.observe(Some(&q), now), FollowStep::Done);
+    }
+
+    #[test]
+    fn an_already_queued_package_follows_the_entry_that_was_going() {
+        let t = "/data/pkg/game.pkg";
+        let before = vec![item(1, t, "done", 100.0), item(2, t, "waiting", 0.0)];
+        let now = Instant::now();
+        let mut f = Follower::new(t, before.clone(), true, now);
+        assert_eq!(f.ours(&before).map(|i| i.id), Some(2));
+        let q = vec![item(1, t, "done", 100.0), item(2, t, "error", 0.0)];
+        assert!(matches!(f.observe(Some(&q), now), FollowStep::Failed(_)));
+        // Without "already queued", a finished old entry is never taken as ours.
+        let g = Follower::new(t, vec![item(1, t, "done", 100.0)], true, now);
+        assert!(g.ours(&[item(1, t, "done", 100.0)]).is_none());
+    }
+
+    #[test]
+    fn a_paused_or_stalled_entry_is_left_to_nexhen() {
+        let t = "/data/pkg/game.pkg";
+        let now = Instant::now();
+        let mut f = Follower::new(t, vec![], false, now);
+        let paused = [item(1, t, "paused", 10.0)];
+        match f.observe(Some(&paused), now) {
+            FollowStep::LeftToIt(why) => assert!(why.contains("paused"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        let mut f = Follower::new(t, vec![], false, now);
+        let waiting = [item(1, t, "waiting", 0.0)];
+        assert_eq!(f.observe(Some(&waiting), now), FollowStep::Running(0.0));
+        let later = now + FOLLOW_STALL - Duration::from_secs(1);
+        assert_eq!(f.observe(Some(&waiting), later), FollowStep::Running(0.0));
+        // Progress resets the clock.
+        let moving = [item(1, t, "installing", 5.0)];
+        assert_eq!(f.observe(Some(&moving), later), FollowStep::Running(5.0));
+        let stuck = later + FOLLOW_STALL;
+        match f.observe(Some(&moving), stuck) {
+            FollowStep::LeftToIt(why) => assert!(why.contains("No progress"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_queue_that_stops_answering_is_left_to_nexhen() {
+        let now = Instant::now();
+        let mut f = Follower::new("/data/a.pkg", vec![], false, now);
+        for _ in 0..FOLLOW_MISSES {
+            assert_eq!(f.observe(None, now), FollowStep::Pending);
+        }
+        assert!(matches!(f.observe(None, now), FollowStep::LeftToIt(_)));
+    }
+
+    #[test]
+    fn an_install_with_an_old_done_entry_is_followed_to_its_own_end() {
+        let t = "/data/pkg/game.pkg";
+        let old = r#"{"id":7,"target":"/data/pkg/game.pkg","state":"done","pct":100}"#;
+        let (port, _log) = fake_queue(vec![
+            state(old),
+            state(old),
+            state(&format!(
+                r#"{old},{{"id":8,"target":"/data/pkg/game.pkg","state":"installing","pct":30}}"#
+            )),
+            state(&format!(
+                r#"{old},{{"id":8,"target":"/data/pkg/game.pkg","state":"error","pct":30,"msg":"Install failed"}}"#
+            )),
+        ]);
+        let before = queue_on("127.0.0.1", port).expect("installer answers");
+        let sub = submit_install_on("127.0.0.1", port, t).unwrap();
+        let mut f = Follower::new(t, before, sub.already_queued, Instant::now());
+        let mut steps = Vec::new();
+        for _ in 0..10 {
+            let q = queue_on("127.0.0.1", port);
+            let step = f.observe(q.as_deref(), Instant::now());
+            steps.push(step.clone());
+            if !matches!(step, FollowStep::Pending | FollowStep::Running(_)) {
+                break;
+            }
+        }
+        assert_eq!(
+            steps,
+            vec![
+                FollowStep::Pending,
+                FollowStep::Running(30.0),
+                FollowStep::Failed("Install failed".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stop_before_the_entry_was_read_cancels_the_new_entry() {
+        let t = "/data/pkg/game.pkg";
+        let old = r#"{"id":7,"target":"/data/pkg/game.pkg","state":"done","pct":100}"#;
+        let (port, log) = fake_queue(vec![state(&format!(
+            r#"{old},{{"id":9,"target":"/data/pkg/game.pkg","state":"waiting","pct":0}}"#
+        ))]);
+        let f = Follower::new(t, vec![item(7, t, "done", 100.0)], false, Instant::now());
+        assert_eq!(cancel_ours_on("127.0.0.1", port, &f, None), Ok(9));
+        // An id already read is cancelled without a queue read.
+        assert_eq!(cancel_ours_on("127.0.0.1", port, &f, Some(9)), Ok(9));
+        let reqs = log.lock().unwrap().clone();
+        let cancels: Vec<_> = reqs
+            .iter()
+            .filter(|r| r.starts_with("POST /cancel"))
+            .collect();
+        assert_eq!(cancels.len(), 2);
+        assert!(cancels.iter().all(|r| r.starts_with("POST /cancel?id=9 ")));
+        assert_eq!(
+            reqs.iter().filter(|r| r.starts_with("GET /state")).count(),
+            1
+        );
+        // Only the old, finished entry: nothing to cancel, and it says so.
+        let (port, _) = fake_queue(vec![state(old)]);
+        let e = cancel_ours_on("127.0.0.1", port, &f, None).unwrap_err();
+        assert!(e.contains("not found"), "{e}");
     }
 
     #[test]

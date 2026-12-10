@@ -3336,7 +3336,7 @@ library_mount_tooltip_smp: "Giao ảnh đĩa này cho ShadowMount+, nó sẽ g�
 "pkg.installing_pct": "PS5 đang cài đặt gói — {pct}%",
 "pkg.done_of_total": "{done} / {total}",
 "pkg.verifying": "Đang kiểm tra đúng gói đã cài trên PS5…",
-"pkg.via_nexhen_running": "Trình trợ giúp không phản hồi, nên trình cài gói của nexHEN trên PS5 đang cài nó…",
+"pkg.via_nexhen_running": "Trình cài của PS5Upload không khởi động được, nên trình cài gói của nexHEN trên PS5 đang cài nó…",
 "pkg.done_via_nexhen": "Đã cài qua trình cài gói của nexHEN.",
 "pkg.still_writing_pct": "PS5 vẫn đang ghi {id} ({pct}%) — đang chờ xong…",
 "pkg.still_writing": "PS5 vẫn đang ghi {id} — đang chờ…",

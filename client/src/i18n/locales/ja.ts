@@ -3353,7 +3353,7 @@ library_mount_tooltip_smp: "このイメージを ShadowMount+ に渡します�
 "pkg.installing_pct": "PS5 がパッケージをインストール中 — {pct}%",
 "pkg.done_of_total": "{done} / {total}",
 "pkg.verifying": "PS5 上のインストール済みパッケージを確認中…",
-"pkg.via_nexhen_running": "ヘルパーが応答しないため、PS5 上の nexHEN のパッケージインストーラーがインストールしています…",
+"pkg.via_nexhen_running": "PS5Upload のインストーラーを起動できなかったため、PS5 上の nexHEN のパッケージインストーラーがインストールしています…",
 "pkg.done_via_nexhen": "nexHEN のパッケージインストーラーでインストールしました。",
 "pkg.still_writing_pct": "PS5 は {id} を書き込み中です ({pct}%) — 完了を待っています…",
 "pkg.still_writing": "PS5 は {id} を書き込み中です — 待っています…",

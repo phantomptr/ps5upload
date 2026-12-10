@@ -3341,7 +3341,7 @@ library_mount_tooltip_smp: "Bu imajı ShadowMount+'a devret; onu bağlayıp kayd
 "pkg.installing_pct": "PS5 paketi yüklüyor — %{pct}",
 "pkg.done_of_total": "{done} / {total}",
 "pkg.verifying": "PS5'te yüklü paket doğrulanıyor…",
-"pkg.via_nexhen_running": "Yardımcı yanıt vermiyor, bu yüzden PS5'teki nexHEN paket yükleyicisi yüklüyor…",
+"pkg.via_nexhen_running": "PS5Upload'ın yükleyicisi başlatılamadı, bu yüzden PS5'teki nexHEN paket yükleyicisi yüklüyor…",
 "pkg.done_via_nexhen": "nexHEN paket yükleyicisiyle yüklendi.",
 "pkg.still_writing_pct": "PS5 hâlâ {id} yazıyor (%{pct}) — bitmesi bekleniyor…",
 "pkg.still_writing": "PS5 hâlâ {id} yazıyor — bekleniyor…",

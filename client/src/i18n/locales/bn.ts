@@ -3324,7 +3324,7 @@ library_mount_tooltip_smp: "এই ইমেজটি ShadowMount+ কে দি
 "pkg.installing_pct": "PS5 প্যাকেজ ইনস্টল করছে — {pct}%",
 "pkg.done_of_total": "{total} এর মধ্যে {done}",
 "pkg.verifying": "PS5-এ ঠিক এই ইনস্টল করা প্যাকেজটি যাচাই হচ্ছে…",
-"pkg.via_nexhen_running": "হেল্পার সাড়া দিচ্ছে না, তাই PS5-এ nexHEN-এর প্যাকেজ ইনস্টলার এটি ইনস্টল করছে…",
+"pkg.via_nexhen_running": "PS5Upload-এর ইনস্টলার চালু হতে পারেনি, তাই PS5-এ nexHEN-এর প্যাকেজ ইনস্টলার এটি ইনস্টল করছে…",
 "pkg.done_via_nexhen": "nexHEN-এর প্যাকেজ ইনস্টলার দিয়ে ইনস্টল হয়েছে।",
 "pkg.still_writing_pct": "PS5 এখনও {id} লিখছে ({pct}%) — শেষের অপেক্ষায়…",
 "pkg.still_writing": "PS5 এখনও {id} লিখছে — অপেক্ষায়…",

@@ -3341,7 +3341,7 @@ library_mount_tooltip_smp: "ส่งอิมเมจนี้ให้ Shadow
 "pkg.installing_pct": "PS5 กำลังติดตั้งแพ็กเกจ — {pct}%",
 "pkg.done_of_total": "{done} จาก {total}",
 "pkg.verifying": "กำลังตรวจสอบแพ็กเกจที่ติดตั้งบน PS5…",
-"pkg.via_nexhen_running": "ตัวช่วยไม่ตอบสนอง ตัวติดตั้งแพ็กเกจของ nexHEN บน PS5 จึงกำลังติดตั้งให้…",
+"pkg.via_nexhen_running": "ตัวติดตั้งของ PS5Upload เริ่มทำงานไม่ได้ ตัวติดตั้งแพ็กเกจของ nexHEN บน PS5 จึงกำลังติดตั้งให้…",
 "pkg.done_via_nexhen": "ติดตั้งผ่านตัวติดตั้งแพ็กเกจของ nexHEN แล้ว",
 "pkg.still_writing_pct": "PS5 ยังเขียน {id} อยู่ ({pct}%) — กำลังรอให้เสร็จ…",
 "pkg.still_writing": "PS5 ยังเขียน {id} อยู่ — กำลังรอ…",

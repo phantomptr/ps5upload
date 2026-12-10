@@ -3343,7 +3343,7 @@ library_mount_tooltip_smp: "Serahkan image ini ke ShadowMount+, yang memasang da
 "pkg.installing_pct": "PS5 sedang menginstal paket — {pct}%",
 "pkg.done_of_total": "{done} dari {total}",
 "pkg.verifying": "Memeriksa paket yang terinstal di PS5…",
-"pkg.via_nexhen_running": "Helper tidak menjawab, jadi penginstal paket nexHEN di PS5 sedang menginstalnya…",
+"pkg.via_nexhen_running": "Penginstal PS5Upload tidak bisa dimulai, jadi penginstal paket nexHEN di PS5 sedang menginstalnya…",
 "pkg.done_via_nexhen": "Terpasang lewat penginstal paket nexHEN.",
 "pkg.still_writing_pct": "PS5 masih menulis {id} ({pct}%) — menunggu selesai…",
 "pkg.still_writing": "PS5 masih menulis {id} — menunggu…",
