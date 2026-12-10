@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.23
 
 - **The helper stays findable after the PS5 wakes from rest.** After a wake the helper now reopens the port the app uses to see that it is still running, so the app no longer takes a running helper for a stopped one when it updates it. The helper also tells a clock change apart from a rest more carefully, and the app log now says "woke from rest after N s". Tested on a PS5 Pro (FW 13.60): after about 10 minutes in rest the same helper answered again.
 - **Open a game's Game Hub on the PS5 from the app.** A game's page now has **Game Hub on PS5** next to Launch on PS5 for the PS5 you are connected to: it opens that game's page on the TV. Needs the helper from this version. Tested on a PS5 Pro (FW 13.60).
