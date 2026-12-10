@@ -1102,12 +1102,15 @@ export function FanThresholdCard({
   const [restored, setRestored] = useState<"done" | "restart" | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
   // nexHEN's own fan target, when it runs with one: the two keep overwriting each other.
-  const [nexhenC, setNexhenC] = useState<number | null>(null);
+  // Kept with the console it was read from: another console, or the helper going away, shows
+  // nothing until a fresh read says otherwise.
+  const [nexhenRead, setNexhenRead] = useState<{ host: string; c: number | null } | null>(null);
+  const nexhenC = payloadUp && nexhenRead?.host === host ? nexhenRead.c : null;
   useEffect(() => {
     if (!payloadUp || !host.trim()) return;
     let live = true;
     void readNexhenFanTarget(mgmtAddr(host)).then((c) => {
-      if (live) setNexhenC(c);
+      if (live) setNexhenRead({ host, c });
     });
     return () => {
       live = false;
