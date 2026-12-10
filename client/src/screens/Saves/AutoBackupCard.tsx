@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FolderOpen, History, Play } from "lucide-react";
 
 import { Button } from "../../components";
@@ -249,8 +249,13 @@ export default function AutoBackupCard({
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  const filledDir = useRef("");
   useEffect(() => {
-    setDirDraft(settings?.dir ?? "");
+    // Not again when the screen is shown again: a folder being typed stays.
+    const dir = settings?.dir ?? "";
+    if (filledDir.current === dir) return;
+    filledDir.current = dir;
+    setDirDraft(dir);
   }, [settings?.dir]);
   // While a pass runs, follow it.
   const running = status?.running ?? false;

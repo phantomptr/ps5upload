@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOnChange } from "../../lib/useOnChange";
 import { askToSignIn, isSignInNeeded } from "../../lib/signInNeeded";
 import {
   CircleUserRound,
@@ -610,10 +611,10 @@ function UserRow({
     };
   }, [uid, addr, avatarRev]);
 
-  useEffect(() => {
+  useOnChange(name, () => {
     setDraft(name);
     setSaved(name);
-  }, [name]);
+  });
 
   const dirty = draft.trim() !== saved && draft.trim().length > 0;
 
@@ -1089,10 +1090,10 @@ function SlotRow({
   const [error, setError] = useState<string | null>(null);
 
   // Re-sync when the server-confirmed name changes (after a refetch).
-  useEffect(() => {
+  useOnChange(name, () => {
     setDraft(name);
     setSaved(name);
-  }, [name]);
+  });
 
   const dirty = draft.trim() !== saved && draft.trim().length > 0;
 

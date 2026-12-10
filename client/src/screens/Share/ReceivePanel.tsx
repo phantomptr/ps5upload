@@ -567,7 +567,8 @@ function ReceivedSave({ rx, item, host }: { rx: ReceiveView; item: OfferedItem; 
         if (!live) return;
         const t = r.saves.filter((s) => s.title_id === titleId && s.kind === "ps5");
         setTargets(t);
-        setTarget(t[0]?.path ?? "");
+        // Read again each time the screen is shown: the user picked stays picked.
+        setTarget((cur) => (t.some((s) => s.path === cur) ? cur : (t[0]?.path ?? "")));
       })
       .catch(() => {});
     return () => {

@@ -3,6 +3,7 @@
 // and who may use it.
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useOnChange } from "../../../lib/useOnChange";
 import { useNavigate } from "react-router";
 import {
   Check,
@@ -215,7 +216,7 @@ function HomeAddress({
   const homeUnknown = isTailnetIp(host);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(homeUnknown ? "" : host);
-  useEffect(() => setDraft(isTailnetIp(host) ? "" : host), [host]);
+  useOnChange(host, () => setDraft(isTailnetIp(host) ? "" : host));
   const save = () => {
     const v = cleanConsoleAddress(draft);
     setEditing(false);

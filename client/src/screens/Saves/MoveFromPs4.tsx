@@ -301,6 +301,7 @@ function PutOnPs5({
   const [info, setInfo] = useState<ProfileInfo | null>(null);
   const [uid, setUid] = useState<number | null>(null);
   const [saves, setSaves] = useState<SaveEntry[] | null>(null);
+  const [savesRev, setSavesRev] = useState(0);
   const [ps4Account, setPs4Account] = useState("");
   const [checked, setChecked] = useState(false);
   const [results, setResults] = useState<Map<string, string | true>>(new Map());
@@ -312,7 +313,11 @@ function PutOnPs5({
       .then((i) => {
         if (!live) return;
         setInfo(i);
-        setUid(i.uid || i.users[0]?.uid || null);
+        // This runs again each time the screen is shown again (after Accounts, say, where this
+        // step sends people): the user picked stays picked, or the saves went to somebody else.
+        setUid((cur) =>
+          cur !== null && i.users.some((u) => u.uid === cur) ? cur : i.uid || i.users[0]?.uid || null,
+        );
       })
       .catch(() => live && setInfo(null));
     return () => {
@@ -320,14 +325,19 @@ function PutOnPs5({
     };
   }, [addr]);
 
-  const reloadSaves = () => {
+  useEffect(() => {
     if (uid === null) return;
+    // Only the user shown now: a slow answer for the one picked before would put this user's
+    // saves into the other's folders.
+    let live = true;
     setSaves(null);
     savesList(addr, uid)
-      .then((r) => setSaves(r.saves ?? []))
-      .catch(() => setSaves([]));
-  };
-  useEffect(reloadSaves, [addr, uid]);
+      .then((r) => live && setSaves(r.saves ?? []))
+      .catch(() => live && setSaves([]));
+    return () => {
+      live = false;
+    };
+  }, [addr, uid, savesRev]);
 
   const slot = useMemo(() => {
     if (!info || uid === null) return null;
@@ -451,7 +461,7 @@ function PutOnPs5({
             })}
           </ul>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="ghost" onClick={reloadSaves} disabled={!!busy}>
+            <Button size="sm" variant="ghost" onClick={() => setSavesRev((n) => n + 1)} disabled={!!busy}>
               {tr("ps4move_recheck", undefined, "Check again")}
             </Button>
             <Button

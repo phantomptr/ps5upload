@@ -1,4 +1,5 @@
 import { consoleAddr, hostOf } from "../../lib/addr";
+import { useOnChange } from "../../lib/useOnChange";
 import { isAndroid } from "../../lib/platform";
 import { backupStamp, inBackupFolder } from "./backupStamp";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -532,14 +533,15 @@ export default function SavesScreen() {
   // row's title_id/path from A, so it would operate on B with A's entry. Going
   // to a loading state removes that wrong-target hazard. Mirrors DiskUsage /
   // FileSystem, which already reset on [host].
-  useEffect(() => {
+  // Only a real change of console: coming back to this screen keeps the user picked in the filter.
+  useOnChange(host, () => {
     setSaves(null);
     setError(null);
     setActionError(null);
     setUsers([]);
     setUserFilter("all");
     filterChosen.current = false;
-  }, [host]);
+  });
 
   useEffect(() => {
     refresh();

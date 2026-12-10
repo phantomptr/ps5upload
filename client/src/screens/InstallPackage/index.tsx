@@ -2,6 +2,7 @@ import {
   planStreamSelection,
   type StreamSelectionItem,
 } from "../../lib/streamSelection";
+import { takeHandOver } from "../../lib/convertFirst";
 import { invoke } from "../../lib/invokeLogged";
 import { FpkgNote } from "./FpkgNote";
 import { formatDate, formatDuration } from "../../lib/formatDate";
@@ -827,11 +828,13 @@ export default function InstallPackageScreen({
       sharedLink?: string;
     } | null;
     const dropped = state?.droppedPath;
-    if (dropped) {
+    // Taken once: this runs again each time the screen is shown again, and in another console's
+    // tree when that console is selected here, which started the same install there.
+    if (dropped && takeHandOver(`${location.key}:drop`)) {
       dropRef.current(dropped);
       window.history.replaceState({}, "");
     }
-    if (state?.sharedLink) {
+    if (state?.sharedLink && takeHandOver(`${location.key}:link`)) {
       setLinkPrefill({ url: state.sharedLink, key: location.key });
       window.history.replaceState({}, "");
     }

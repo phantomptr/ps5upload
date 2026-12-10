@@ -107,14 +107,7 @@ export function ImageBrowser({
   // Whether the pending changes can go into the image itself (asked of the engine as they
   // change); null while unknown or not offered.
   const [inPlace, setInPlace] = useState<InPlaceCheck | null>(null);
-  const alive = useRef(true);
   const applying = useRef(false);
-  useEffect(
-    () => () => {
-      alive.current = false;
-    },
-    [],
-  );
 
   // The image shown now: a listing that comes back for another one (a reload after a job on the
   // image picked before) is dropped, or its rows would be edited under the new image's name.
@@ -124,11 +117,11 @@ export function ImageBrowser({
     setError(null);
     try {
       const l = await imageBrowse(path, dir);
-      if (alive.current && current.current === path) setListing(l);
+      if (current.current === path) setListing(l);
     } catch (e) {
-      if (alive.current && current.current === path) setError(String(e));
+      if (current.current === path) setError(String(e));
     } finally {
-      if (alive.current) setLoading(false);
+      setLoading(false);
     }
   }, []);
 
@@ -163,7 +156,12 @@ export function ImageBrowser({
   );
 
   // A source chosen on the screen opens here, and a new one replaces it.
+  const opened = useRef<string | null>(null);
   useEffect(() => {
+    // This runs again each time the screen is shown again: the same image is not opened a second
+    // time, which dropped the changes not written yet.
+    if (opened.current === (source ?? null)) return;
+    opened.current = source ?? null;
     if (source) void openImage(source, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source]);
@@ -174,13 +172,12 @@ export function ImageBrowser({
       // The image the job is about: if another is opened meanwhile, its end (changes cleared,
       // the saved banner, an error) is not written onto that one.
       const about = current.current;
-      const here = () => alive.current && current.current === about;
+      const here = () => current.current === about;
       setFinished(null);
       setJob({ id, kind, what, done: 0, total: 0 });
       try {
         for (;;) {
           const snap = await jobStatus(id);
-          if (!alive.current) return;
           if (snap.status === "done") {
             if (!here()) return;
             const warning = snap.commit_ack?.warning;
@@ -205,7 +202,9 @@ export function ImageBrowser({
       } catch (e) {
         if (here()) setError(String(e));
       } finally {
-        if (alive.current) setJob(null);
+        // Also when this happens while the screen is hidden behind another one: it is the same
+        // screen when it comes back, and a job left here would lock it for good.
+        setJob(null);
       }
     },
     [tr],
@@ -253,10 +252,10 @@ export function ImageBrowser({
       fpkg
         .checkEditInPlace(image, edits)
         .then((c) => {
-          if (!stale && alive.current) setInPlace(c);
+          if (!stale) setInPlace(c);
         })
         .catch(() => {
-          if (!stale && alive.current) setInPlace(null);
+          if (!stale) setInPlace(null);
         });
     }, 400);
     return () => {
@@ -287,7 +286,7 @@ export function ImageBrowser({
     try {
       const { job_id } = await fpkg.editImageInPlace(image, edits);
       await follow(job_id, "inplace", name);
-      if (alive.current && current.current === image) await load(image, listing?.dir ?? "");
+      if (current.current === image) await load(image, listing?.dir ?? "");
     } catch (e) {
       // Refused (it didn't fit, the image is in use): the edited copy is still there to use.
       if (current.current === image) setError(String(e));
