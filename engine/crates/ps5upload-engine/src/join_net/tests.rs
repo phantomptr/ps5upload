@@ -20,6 +20,11 @@ use tokio_tungstenite::tungstenite::Message as TMsg;
 
 use super::chunk::{self, Piece, Reassembler};
 
+/// How long a test waits for a step that normally takes milliseconds. It only stops a broken
+/// test from hanging: a passing test never waits this long. 10 s was too short for a slowed
+/// machine (background priority on macOS), where a handshake alone ran past it.
+const STEP_WAIT: Duration = Duration::from_secs(30);
+
 // ── The fake hub ─────────────────────────────────────────────────────────────────────────────────
 
 #[derive(Default)]
@@ -279,9 +284,9 @@ pub(crate) struct TestGuest {
 }
 
 impl TestGuest {
-    /// The next text message that has `key`, within 10 s (statuses and binary skipped).
+    /// The next text message that has `key`, within `STEP_WAIT` (statuses and binary skipped).
     pub(crate) async fn next_with(&mut self, key: &str) -> serde_json::Value {
-        let until = tokio::time::Instant::now() + Duration::from_secs(10);
+        let until = tokio::time::Instant::now() + STEP_WAIT;
         loop {
             match tokio::time::timeout_at(until, self.rx.recv()).await {
                 Ok(Some(GIn::Text(v))) if v.get(key).is_some() => return v,
@@ -405,7 +410,7 @@ async fn connect_guest_join(
     tokio::spawn(drive(
         rtc, cid, mid, amid, sock, local, in_tx, out_rx, cand_rx, open_tx,
     ));
-    tokio::time::timeout(Duration::from_secs(10), open_rx)
+    tokio::time::timeout(STEP_WAIT, open_rx)
         .await
         .expect("the data channel opens over loopback")
         .unwrap();
@@ -423,7 +428,7 @@ async fn next_hub(
     >,
 ) -> serde_json::Value {
     loop {
-        let m = tokio::time::timeout(Duration::from_secs(10), hub.next())
+        let m = tokio::time::timeout(STEP_WAIT, hub.next())
             .await
             .expect("the hub answers")
             .expect("open")
