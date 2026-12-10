@@ -79,7 +79,7 @@ export function RoomDetails({
   const canWatch = watch === "watch" && !!onWatch;
   const main = dark
     ? "w-full rounded-full bg-white py-2.5 text-sm font-semibold text-black disabled:opacity-40"
-    : "w-full rounded-full bg-[var(--color-accent)] py-2 text-sm font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
+    : "w-full rounded-full bg-[var(--color-accent-solid)] py-2 text-sm font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
   const second = dark ? "w-full rounded-full bg-white/15 py-2.5 text-sm font-semibold" : "w-full rounded-full border border-[var(--color-border)] py-2 text-sm font-semibold";
   return (
     <div className="space-y-3 text-sm" data-testid="room-details">

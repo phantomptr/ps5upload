@@ -89,7 +89,7 @@ export function RoomCardView({
   const watchLabel = tr("rooms_watch_ask", undefined, "Ask to watch");
   const btn = dark
     ? "rounded-full bg-white max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-black disabled:opacity-40"
-    : "rounded-full bg-[var(--color-accent)] max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
+    : "rounded-full bg-[var(--color-accent-solid)] max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40";
   const ghost = dark ? "rounded-full bg-white/15 max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs" : "rounded-full border border-[var(--color-border)] max-w-full truncate whitespace-nowrap px-3 py-1.5 text-xs hover:bg-[var(--color-surface-3)]";
   return (
     <li

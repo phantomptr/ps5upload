@@ -8,10 +8,13 @@ import {
   logicalCommands,
   longerLimit,
   modulePath,
+  neverFinished,
   nextestFilter,
   parseNextest,
   parseVitestJson,
   phases,
+  report,
+  rounds,
   throttlePrefix,
   selftestCommands,
   sh,
@@ -222,4 +225,28 @@ test("a run killed at the time budget is told apart from one that failed", () =>
   const own = sh("exit 128", { timeoutSec: 10 });
   assert.equal(own.timedOut, false);
   assert.equal(own.code, 128);
+});
+
+// A self-test that hangs is killed at the time limit in every round, so nothing is ever counted:
+// the job used to end "no new or changed tests to stress" with exit 0.
+test("a set whose every round is cut off fails the gate", () => {
+  const opts = { load: ["quiet", "slow"], runs: 4, budget: 600, loadProcs: 1 };
+  const hung = rounds("payload/tests/x_selftest.c", opts, () => "cut");
+  assert.deepEqual({ finished: hung.finished, cut: hung.cut }, { finished: 0, cut: 2 });
+  const problem = neverFinished("payload/tests/x_selftest.c", hung, opts.budget);
+  assert.match(problem, /no run finished/);
+  assert.equal(report(new Tally(), [problem], hung.notes), 1);
+});
+
+test("a set cut off after a finished round, or with nothing to run, is not a failure", () => {
+  const opts = { load: ["quiet"], runs: 3, budget: 600, loadProcs: 1 };
+  let n = 0;
+  const late = rounds("x", opts, () => (n++ === 0 ? undefined : "cut"));
+  assert.deepEqual({ finished: late.finished, cut: late.cut }, { finished: 1, cut: 1 });
+  assert.equal(neverFinished("x", late, opts.budget), null);
+  assert.deepEqual(late.notes, ["x: quiet runs stopped at 1 of 3 (time budget)"]);
+  // "stop": the filter matched no tests. Its own note says so; it is not a hang.
+  const empty = rounds("x", opts, () => "stop");
+  assert.equal(neverFinished("x", empty, opts.budget), null);
+  assert.equal(report(new Tally(), [], empty.notes), 0);
 });
