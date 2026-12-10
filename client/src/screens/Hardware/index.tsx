@@ -36,6 +36,7 @@ import NetworkPanel from "./NetworkPanel";
 import PeripheralPanel from "./PeripheralPanel";
 import { FwSpoofCard } from "./FwSpoofCard";
 import { fanPresetsFor, fanTargetCeiling } from "../../lib/fanTargets";
+import { readNexhenFanTarget } from "../../lib/nexhenFan";
 import { usePoll } from "../../lib/usePoll";
 import { mgmtAddr, transferAddr } from "../../lib/addr";
 import { useStaleHostGuard } from "../../lib/staleHostGuard";
@@ -1100,6 +1101,18 @@ export function FanThresholdCard({
   const [error, setError] = useState<string | null>(null);
   const [restored, setRestored] = useState<"done" | "restart" | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
+  // nexHEN's own fan target, when it runs with one: the two keep overwriting each other.
+  const [nexhenC, setNexhenC] = useState<number | null>(null);
+  useEffect(() => {
+    if (!payloadUp || !host.trim()) return;
+    let live = true;
+    void readNexhenFanTarget(mgmtAddr(host)).then((c) => {
+      if (live) setNexhenC(c);
+    });
+    return () => {
+      live = false;
+    };
+  }, [host, payloadUp]);
 
   const canSet = payloadUp && !!host.trim() && !busy;
 
@@ -1273,6 +1286,18 @@ export function FanThresholdCard({
         </button>
       </div>
 
+      {nexhenC !== null && (
+        <div className="mt-3 flex items-start gap-2 text-xs text-[var(--color-warn)]" data-testid="fan-nexhen">
+          <AlertTriangle size={12} className="mt-0.5" />
+          <span>
+            {tr(
+              "hardware_fan_nexhen",
+              { c: nexhenC },
+              `nexHEN also sets the fan (its Fan Target is ${nexhenC} °C) and puts its target back every few seconds, so it and this setting overwrite each other. Use one of them: set Fan Target to 0 in nexHEN's toolbox, or use the console's own setting here.`,
+            )}
+          </span>
+        </div>
+      )}
       {guard === "failing" && (
         <div className="mt-3 flex items-start gap-2 text-xs text-[var(--color-bad)]" data-testid="fan-guard-failing">
           <AlertTriangle size={12} className="mt-0.5" />

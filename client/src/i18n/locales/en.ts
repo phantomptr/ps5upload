@@ -4762,6 +4762,7 @@ hardware_fan_restore_restart: "ps5upload's setting was removed. The console goes
 hardware_fan_lower_louder: "This is the temperature the console's fan control works to hold. Lower is louder: under load the fans run as hard as it takes to stay there. Kept across restarts.",
 "hardware_fan_above_stock": "That is warmer than this console's own setting, so it was not applied.",
 "hardware_fan_guard_failing": "ps5upload could not keep the fan target, so the console's own fan control is in charge. Set a target again to retry.",
+"hardware_fan_nexhen": "nexHEN also sets the fan (its Fan Target is {c} °C) and puts its target back every few seconds, so it and this setting overwrite each other. Use one of them: set Fan Target to 0 in nexHEN's toolbox, or use the console's own setting here.",
 "hardware_fan_restores": "Put back {count}× after a game reset it, last {s} s ago.",
 peripheral_indicator_title: "Front light and beeper",
 peripheral_beep: "Beep",
