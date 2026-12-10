@@ -569,7 +569,8 @@ test.describe("phone, nothing attached", () => {
         fire("pointerdown", 2, 100);
         fire("pointermove", 2, 140);
       });
-      await expect.poll(() => reports[reports.length - 1]?.[0]).toBe(1);
+      // The movement too (its own report, a moment after the button's): late, it would be counted below.
+      await expect.poll(() => reports.some((r) => r[0] === 1 && r[2] !== 0)).toBe(true);
       reports.length = 0;
       drop();
       await expect(status).toBeVisible();
