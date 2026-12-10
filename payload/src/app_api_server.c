@@ -114,7 +114,10 @@ static int op_rp_pin_request(void *ctx, char *out, size_t cap, int *http) {
     char snap[192] = "", why[288] = "";
     int k;
     (void)ctx;
-    if (remoteplay_request(NULL) != 0) {
+    k = remoteplay_request(NULL);
+    /* Off on the console: the TV offers "Turn on Remote Play" (rp.enable) and asks there. */
+    if (k == -2) return err_into(out, cap, http, 409, "rp_off");
+    if (k != 0) {
         (void)remoteplay_last_error_json(why, sizeof why); /* already JSON-escaped */
         k = snprintf(out, cap, "{\"error\":\"pin_failed\",\"reason\":\"%s\"}", why);
         *http = 409;

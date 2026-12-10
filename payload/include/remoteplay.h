@@ -6,6 +6,9 @@
 
 void remoteplay_init(void);
 
+/* A new pairing PIN. 0 = made; -2 = refused because Remote Play is off on the
+ * console (it is never switched on here: see remoteplay_enable); -1 = any
+ * other failure (remoteplay_last_error_json says why). */
 int remoteplay_request(const char *manual_account_id);
 
 int remoteplay_get_status(char *buf, size_t cap);

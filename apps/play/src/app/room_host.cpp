@@ -415,6 +415,8 @@ void App::input_host(std::uint32_t p) noexcept
             pthread_mutex_lock(&helper_lock_);
             if (done)
                 helper_.pin = pin, helper_.error[0] = 0;
+            else if (!std::strcmp(err, "rp_off")) // the helper no longer turns it on by itself: Turn on Remote Play asks
+                std::snprintf(helper_.error, sizeof helper_.error, "%s", tr(S::host_rp_off_here));
             else
                 std::snprintf(helper_.error, sizeof helper_.error, tr(S::host_rp_pin_failed), err);
             pthread_mutex_unlock(&helper_lock_);
