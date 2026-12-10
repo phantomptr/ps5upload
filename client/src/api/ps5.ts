@@ -2990,13 +2990,28 @@ export interface PairForWakeResult {
 
 /** Pair with a console so it can be woken later.
  *
- *  Nothing is asked of the user: the payload reads the PSN account id off the
- *  console and has Sony's own API mint the pairing PIN, and the engine runs
- *  the Remote Play registration handshake with them.
+ *  No PIN to type: the payload reads the PSN account id off the console and has
+ *  Sony's own API mint the pairing PIN, and the engine runs the Remote Play
+ *  registration handshake with them (the PIN never comes back here). Only when
+ *  Remote Play is off on the PS5 is the user asked (RemotePlayOffError).
  *
  *  The console must be AWAKE with the payload running — which is the opposite
  *  of when waking is useful, so this is a one-time setup step to be offered
  *  while the console is on. */
+/** The helper's pairing stopped before changing anything: Remote Play is off on the PS5
+ *  (`serviceOff`), or not allowed for the user (`userOff`, FW 10.00 and later). Switching it on is
+ *  a setting change, so the app asks first and pairs again with `turnOnRemotePlay`. */
+export class RemotePlayOffError extends Error {
+  serviceOff: boolean;
+  userOff: boolean;
+  constructor(message: string, serviceOff: boolean, userOff: boolean) {
+    super(message);
+    this.name = "RemotePlayOffError";
+    this.serviceOff = serviceOff;
+    this.userOff = userOff;
+  }
+}
+
 export async function pairForWake(
   host: string,
   addr?: string,
@@ -3004,6 +3019,9 @@ export async function pairForWake(
    *  the engine registers on its own, no helper needed. `accountIdB64`: the user's PSN account
    *  id, base64 of its 8 bytes. */
   manual?: { pin: string; accountIdB64: string; userName?: string },
+  /** The user agreed to switch Remote Play on (helper pairing only). Without it, a PS5 with
+   *  Remote Play off is not changed and this throws `RemotePlayOffError`. */
+  turnOnRemotePlay = false,
 ): Promise<PairForWakeResult> {
   const res = await engineFetch(`${getEngineUrl()}/api/ps5/power/pair`, {
     // Asks the helper, then registers with the console: it may take a while.
@@ -3013,12 +3031,18 @@ export async function pairForWake(
     body: JSON.stringify(
       manual
         ? { host, addr, pin: manual.pin, account_id: manual.accountIdB64, user_name: manual.userName || undefined }
-        : { host, addr },
+        : { host, addr, turn_on_remote_play: turnOnRemotePlay || undefined },
     ),
   });
   const body = (await res.json().catch(() => ({}))) as PairForWakeResult & {
     error?: string;
+    code?: string;
+    service_off?: boolean;
+    user_off?: boolean;
   };
+  if (res.status === 409 && body.code === "remote_play_off") {
+    throw new RemotePlayOffError(body.error || "Remote Play is off on the PS5", !!body.service_off, !!body.user_off);
+  }
   if (!res.ok) throw new Error(body.error || `pairing failed (${res.status})`);
   return body;
 }

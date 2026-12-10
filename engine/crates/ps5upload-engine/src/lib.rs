@@ -5735,6 +5735,11 @@ struct PowerPairReq {
     /// paired users; pairing one again replaces that user's keys.
     #[serde(default)]
     user_name: Option<String>,
+    /// The user agreed to switch Remote Play on for this pairing. Without it, a console with
+    /// Remote Play off is left as it is and the answer is 409 `remote_play_off`, so the app can
+    /// ask first. Only the helper's pairing changes the setting; a `pin` pairing never does.
+    #[serde(default)]
+    turn_on_remote_play: bool,
 }
 
 /// POST /api/ps5/power/pair — pair with a console so it can be woken.
@@ -5766,6 +5771,7 @@ async fn ps5_power_pair(Json(req): Json<PowerPairReq>) -> impl IntoResponse {
         }
     );
     let account_id = req.account_id.unwrap_or_default();
+    let turn_on = req.turn_on_remote_play;
     let user_name = req
         .user_name
         .map(|n| n.trim().chars().take(64).collect::<String>())
@@ -5773,7 +5779,7 @@ async fn ps5_power_pair(Json(req): Json<PowerPairReq>) -> impl IntoResponse {
     let r = tokio::task::spawn_blocking(move || {
         let mut p = match manual {
             Some(pin) => ps5upload_core::rp_regist::pair_with_pin(&host, &account_id, &pin),
-            None => ps5upload_core::rp_regist::pair_with_console(&addr, &host),
+            None => ps5upload_core::rp_regist::pair_with_console(&addr, &host, turn_on),
         }?;
         if let Some(name) = user_name {
             p.user_name = name;
@@ -5793,8 +5799,27 @@ async fn ps5_power_pair(Json(req): Json<PowerPairReq>) -> impl IntoResponse {
     );
     match r {
         Ok(p) => (StatusCode::OK, Json(p)).into_response(),
-        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+        Err(e) => power_pair_error(&e),
     }
+}
+
+/// A failed pairing's answer. Remote Play being off is not a failure of the console but a
+/// question for the user: 409 with `code: "remote_play_off"` and what is off, so the app asks
+/// "Turn on Remote Play on the PS5?" and pairs again with `turn_on_remote_play`.
+fn power_pair_error(e: &anyhow::Error) -> axum::response::Response {
+    if let Some(off) = e.downcast_ref::<ps5upload_core::rp_regist::RemotePlayOff>() {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": off.to_string(),
+                "code": "remote_play_off",
+                "service_off": off.service_off,
+                "user_off": off.user_off,
+            })),
+        )
+            .into_response();
+    }
+    json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
 }
 
 #[derive(Debug, serde::Deserialize)]

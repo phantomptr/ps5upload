@@ -97,7 +97,10 @@ about its Remote Play switch and signed-in user (null when it was not checked). 
 The keys come from pairing: `POST /api/ps5/power/pair` stores them, and so does the app when you
 pair there. A pairing is one PS5 user's: pairing while another user is signed in on the console
 adds that user, and pairing a user again replaces that user's keys. The console signs in the user
-whose keys start the session. Without keys the answer is `409 no_credentials`; a `user` that is not
+whose keys start the session. Pairing never switches Remote Play on by itself: when it is off on
+the console (or not allowed for the user), `POST /api/ps5/power/pair` changes nothing and answers
+`409` with `"code": "remote_play_off"`; send it again with `"turn_on_remote_play": true` to have it
+switched on and paired. Without keys the answer is `409 no_credentials`; a `user` that is not
 paired answers `409 no_such_user` with the names of those that are. A session for the same console
 is joined rather than started (`"started": false`), unless it signed in another user than the
 `user` asked for (`409 busy_user`: stop it first); a session for another console answers

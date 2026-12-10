@@ -9,7 +9,8 @@ import {
 } from "lucide-react";
 import { Button } from "../../components";
 import { useTr } from "../../state/lang";
-import { pairConsole } from "../../lib/pairConsole";
+import { PairingDeclinedError, pairConsole } from "../../lib/pairConsole";
+import { useAskTurnOnRemotePlay } from "../../lib/useAskTurnOnRemotePlay";
 import { PinPairForm } from "../Play/setup/PinPairForm";
 import { useRosterStore, withConsolePrefix } from "../../state/roster";
 import { pushNotification } from "../../state/notifications";
@@ -116,6 +117,8 @@ export default function WakeSetup({
    *  the right box. Only known just after pairing, so absence is not a fault. */
   const [pairedAs, setPairedAs] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
+  // Pairing with Remote Play off asks before the PS5's setting is changed.
+  const { ask: askTurnOn, dialog: turnOnDialog } = useAskTurnOnRemotePlay();
 
   // Manual fallback drafts.
   const [draft, setDraft] = useState("");
@@ -154,7 +157,7 @@ export default function WakeSetup({
     setPairing(true);
     setPairError(null);
     try {
-      setPairedAs(await pairConsole(host, profileId, addr));
+      setPairedAs(await pairConsole(host, profileId, addr, undefined, askTurnOn));
       pushNotification(
         "success",
         tr("power_wake_ready_toast", undefined, "This console can now be woken"),
@@ -167,6 +170,8 @@ export default function WakeSetup({
         },
       );
     } catch (e) {
+      // "No" to turning Remote Play on: nothing changed, nothing failed.
+      if (e instanceof PairingDeclinedError) return;
       // The engine's pairing errors are already specific and actionable
       // ("no signed-in user with an activated PSN account…"), so show them
       // rather than a house-style "setup failed".
@@ -190,6 +195,7 @@ export default function WakeSetup({
 
   return (
     <div className="mt-2 flex flex-col gap-2">
+      {turnOnDialog}
       <div className="flex items-center gap-1.5 text-xs font-semibold">
         <Moon size={11} />
         {tr("power_wake_setup_title", undefined, "Set up wake-from-standby")}
