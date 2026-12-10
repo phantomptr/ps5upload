@@ -16,6 +16,12 @@ What's new in ps5upload, written for humans.
 - **Phone touchpad & keyboard:** a mouse button or key no longer stays held after a dropped connection, a cancelled touch or leaving the app (#1197).
 - **Phone touchpad & keyboard:** it now says why it isn't working (the helper isn't running, nobody is signed in, another device is using it) and recovers by itself (#1197).
 - **Phone touchpad & keyboard:** a **Paste** key types your copied text on the PS5. You can reverse scrolling, and it remembers whether the keyboard was open. Ctrl, Alt and Shift apply to the next key, and holding an arrow or Del repeats it. Not tested on a PS5 yet (#1197).
+- **Saves:** Move saves from a PS4, Share and save sync keep the user you picked when you look at another screen. Before, the choice could go back to another user, whose save was then replaced. A restore is now refused when the save folder belongs to a different user than the one chosen.
+- **Installing a package:** a package dropped on the app for one PS5 no longer also installs on the next PS5 you select.
+- **Workshop:** looking inside an image keeps your changes, and goes on working, after you visit another screen.
+- **nanoDNS, Shared folders, Files, Accounts and Tailscale:** what you typed or selected is still there when you come back.
+- **Several PS5s:** switching between them no longer repeats old error and "interrupted" notices.
+- **Cheats:** an older search that fails no longer shows its error over your newer one.
 
 ## 13.1.25
 
