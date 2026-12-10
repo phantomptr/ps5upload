@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.25
 
 - **New: your phone as the PS5's touchpad and keyboard, with no stream.** In the phone or tablet app, **Play › Touchpad & keyboard** turns the screen into a touchpad with a keyboard, for a PS5 you watch on its TV. It works in games and apps that take a mouse or keyboard; the PS5's own menus don't use a mouse. Not tested on a console yet (#1192).
 - **Play on a phone or tablet:** the touchpad's keyboard now has the keys a phone lacks: Esc, Tab, Ctrl, Alt, Shift, arrows and F1–F12. The switch is now named **Touchpad & keyboard**, and if your PS5 can't use it yet, a tap says why (#1192).
