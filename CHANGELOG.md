@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.26
 
 - **Clean Up:** removing an update the PS5 never actually deletes no longer holds up the whole clean-up for 5 minutes each. It moves on after a minute and says so. Updates left behind by games that are gone can now be removed. Send the helper again to get this. Not tested on a PS5 yet (#1165).
 - **Notices on the PS5:** "Save backed up", "Upload complete" and Play Room notices are sent in a way the PS5 shows. Before, the PS5 accepted them without showing anything. Send the helper again to get this. Not tested on a PS5 yet (#1187).
