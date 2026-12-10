@@ -1040,9 +1040,19 @@ jobs:
                   if (r.url.toString().startsWith("https://repo.maven.apache.org/maven2")) r.url = uri(mirror)
               }
           }
-          beforeSettings { s -> useMirror(s.pluginManagement.repositories) }
+          // Plugins: the Gradle plugin site forwards most files to Maven Central (a 303), so the
+          // copy is asked first and the plugin site only for what the copy does not hold. This
+          // covers buildSrc too: it has no settings file, so it asked the plugin site alone,
+          // and that is where v13.1.25's build got its 429.
+          beforeSettings { s ->
+              s.pluginManagement.repositories {
+                  maven { url = uri(mirror); name = "MavenCentralCopy" }
+                  gradlePluginPortal()
+              }
+              useMirror(s.pluginManagement.repositories)
+              useMirror(s.buildscript.repositories)
+          }
           settingsEvaluated { s -> useMirror(s.dependencyResolutionManagement.repositories) }
-          beforeSettings { s -> useMirror(s.buildscript.repositories) }
           allprojects { p ->
               useMirror(p.buildscript.repositories)
               useMirror(p.repositories)
