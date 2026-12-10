@@ -180,6 +180,140 @@ pub fn settle_with(host: &str, installer_port: u16, klog_port: u16, max: Duratio
     }
 }
 
+// ── Installing through nexHEN's package installer ───────────────────────────────────────────
+
+/// One package in nexHEN's installer queue (`GET /state` → `items[]`).
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct QueueItem {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub target: String,
+    /// `waiting`, `uploading`, `installing`, `paused`, `done` or `error`.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub pct: f64,
+    #[serde(default)]
+    pub msg: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct QueueState {
+    #[serde(default)]
+    items: Vec<QueueItem>,
+}
+
+/// The queue in a `GET /state` body; empty when it does not read.
+pub fn parse_queue(body: &[u8]) -> Vec<QueueItem> {
+    serde_json::from_slice::<QueueState>(body)
+        .map(|s| s.items)
+        .unwrap_or_default()
+}
+
+/// The newest queue entry for `target`.
+pub fn queue_item<'a>(items: &'a [QueueItem], target: &str) -> Option<&'a QueueItem> {
+    items.iter().rev().find(|i| i.target == target)
+}
+
+/// What nexHEN's installer accepts and we hand it: an absolute `.pkg` path on the console, or an
+/// http(s) link. Never a file of this computer (that would need an upload through it).
+pub fn install_target_ok(target: &str) -> bool {
+    let t = target.trim();
+    if t != target || t.is_empty() || t.contains(['\n', '\r', '"', '\\']) {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    (t.starts_with('/') && lower.ends_with(".pkg") && !t.contains("/../"))
+        || lower.starts_with("http://")
+        || lower.starts_with("https://")
+}
+
+/// Where an install stands, from its queue entry.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InstallProgress {
+    /// Queued, downloading or installing: percent done (0..=100).
+    Running {
+        pct: f64,
+        paused: bool,
+    },
+    Done,
+    Failed(String),
+}
+
+pub fn progress_of(item: &QueueItem) -> InstallProgress {
+    match item.state.as_str() {
+        "done" => InstallProgress::Done,
+        "error" => InstallProgress::Failed(if item.msg.trim().is_empty() {
+            "nexHEN's installer reported an error".to_string()
+        } else {
+            item.msg.trim().to_string()
+        }),
+        s => InstallProgress::Running {
+            pct: item.pct.clamp(0.0, 100.0),
+            paused: s == "paused",
+        },
+    }
+}
+
+/// Queue `target` on nexHEN's installer at `host:port`: `POST /api/install {"target": …}`. No
+/// `Origin` header: nexHEN refuses a request whose origin is not its own page. The installer's
+/// own words on success (`Queued`, `Already queued`), its error text otherwise.
+pub fn submit_install_on(host: &str, port: u16, target: &str) -> Result<String, String> {
+    if !install_target_ok(target) {
+        return Err(format!(
+            "not a package path or link nexHEN can install: {target}"
+        ));
+    }
+    let addr = join_host_port(host, port);
+    let body = serde_json::json!({ "target": target }).to_string();
+    let (status, reply) = crate::payload_manager::http_request_body(
+        &addr,
+        "POST",
+        "/api/install",
+        "application/json",
+        body.as_bytes(),
+        PROBE_CONNECT,
+        Duration::from_secs(10),
+    )?;
+    let text = String::from_utf8_lossy(&reply).trim().to_string();
+    if status == 200 {
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        Ok(v.get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("Queued")
+            .to_string())
+    } else {
+        Err(format!("nexHEN's installer refused it ({status}): {text}"))
+    }
+}
+
+/// [`submit_install_on`] at nexHEN's port.
+pub fn submit_install(host: &str, target: &str) -> Result<String, String> {
+    submit_install_on(host, INSTALLER_PORT, target)
+}
+
+/// The queue now, `None` when the installer does not answer as nexHEN's.
+pub fn queue_on(host: &str, port: u16) -> Option<Vec<QueueItem>> {
+    installer_state_on(host, port).map(|b| parse_queue(&b))
+}
+
+/// Ask nexHEN to cancel queue entry `id` (best effort, when the user stops the install here).
+pub fn cancel_on(host: &str, port: u16, id: i64) {
+    let addr = join_host_port(host, port);
+    let _ = crate::payload_manager::http_request_body(
+        &addr,
+        "POST",
+        &format!("/cancel?id={id}"),
+        "text/plain",
+        b"",
+        PROBE_CONNECT,
+        PROBE_IO,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,5 +422,147 @@ mod tests {
             }
         );
         assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    /// One whole request: the head, then as many body bytes as its Content-Length says (the
+    /// client may write the two separately).
+    fn read_request(s: &mut std::net::TcpStream) -> String {
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            if let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                let want = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if got.len() >= end + 4 + want {
+                    break;
+                }
+            }
+            match s.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+            }
+        }
+        String::from_utf8_lossy(&got).to_string()
+    }
+
+    /// A fake nexHEN installer: answers `/state` from `states` in turn (the last one repeats),
+    /// records each request, and takes `POST /api/install`.
+    fn fake_queue(states: Vec<String>) -> (u16, std::sync::Arc<Mutex<Vec<String>>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            let mut n = 0usize;
+            for s in l.incoming() {
+                let Ok(mut s) = s else { continue };
+                let req = read_request(&mut s);
+                log.lock().unwrap().push(req.clone());
+                let body = if req.starts_with("GET /state") {
+                    let b = states[n.min(states.len() - 1)].clone();
+                    n += 1;
+                    b
+                } else if req.starts_with("POST /api/install") {
+                    r#"{"status":"success","message":"Queued","already_queued":false}"#.to_string()
+                } else {
+                    "{}".to_string()
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (port, seen)
+    }
+
+    fn state(items: &str) -> String {
+        format!(r#"{{"deleteAfter":false,"items":[{items}]}}"#)
+    }
+
+    #[test]
+    fn only_console_paths_and_links_are_handed_over() {
+        assert!(install_target_ok("/data/pkg/Game.PKG"));
+        assert!(install_target_ok("/mnt/usb0/a b/x.pkg"));
+        assert!(install_target_ok("https://example.com/x.pkg"));
+        assert!(install_target_ok("http://10.0.0.2:8000/x"));
+        assert!(!install_target_ok("C:\\Games\\x.pkg"));
+        assert!(!install_target_ok("relative/x.pkg"));
+        assert!(!install_target_ok("/data/x.exfat"));
+        assert!(!install_target_ok("/data/../x.pkg"));
+        assert!(!install_target_ok(" /data/x.pkg"));
+        assert!(!install_target_ok("/data/x\".pkg"));
+    }
+
+    #[test]
+    fn the_queue_reads_into_progress() {
+        let body = state(
+            r#"{"id":1,"label":"a.pkg","target":"/data/a.pkg","state":"done","sent":0,"size":0,"pct":100.0,"msg":""},
+               {"id":2,"label":"b.pkg","target":"/data/b.pkg","state":"installing","sent":0,"size":0,"pct":42.5,"msg":""},
+               {"id":3,"label":"c.pkg","target":"/data/c.pkg","state":"error","sent":0,"size":0,"pct":0.0,"msg":"Install failed: 0x80990085"}"#,
+        );
+        let items = parse_queue(body.as_bytes());
+        assert_eq!(items.len(), 3);
+        assert_eq!(
+            progress_of(queue_item(&items, "/data/a.pkg").unwrap()),
+            InstallProgress::Done
+        );
+        assert_eq!(
+            progress_of(queue_item(&items, "/data/b.pkg").unwrap()),
+            InstallProgress::Running {
+                pct: 42.5,
+                paused: false
+            }
+        );
+        assert_eq!(
+            progress_of(queue_item(&items, "/data/c.pkg").unwrap()),
+            InstallProgress::Failed("Install failed: 0x80990085".into())
+        );
+        assert!(queue_item(&items, "/data/d.pkg").is_none());
+        assert!(parse_queue(b"not json").is_empty());
+    }
+
+    #[test]
+    fn an_install_is_queued_without_an_origin_and_followed_to_its_end() {
+        let t = "/data/pkg/game.pkg";
+        let (port, log) = fake_queue(vec![
+            state(r#"{"id":7,"target":"/data/pkg/game.pkg","state":"waiting","pct":0}"#),
+            state(r#"{"id":7,"target":"/data/pkg/game.pkg","state":"installing","pct":55}"#),
+            state(r#"{"id":7,"target":"/data/pkg/game.pkg","state":"done","pct":100}"#),
+        ]);
+        assert_eq!(submit_install_on("127.0.0.1", port, t).unwrap(), "Queued");
+        let mut seen = Vec::new();
+        loop {
+            let q = queue_on("127.0.0.1", port).expect("installer answers");
+            let p = progress_of(queue_item(&q, t).unwrap());
+            seen.push(p.clone());
+            if p == InstallProgress::Done {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), 3);
+        let reqs = log.lock().unwrap().clone();
+        let post = reqs
+            .iter()
+            .find(|r| r.starts_with("POST /api/install"))
+            .unwrap();
+        assert!(!post.to_ascii_lowercase().contains("\norigin:"), "{post}");
+        assert!(
+            post.contains(r#"{"target":"/data/pkg/game.pkg"}"#),
+            "{post}"
+        );
+        assert!(post.contains("Content-Type: application/json"));
+    }
+
+    #[test]
+    fn a_refused_target_is_never_sent() {
+        let e = submit_install_on("127.0.0.1", 1, "/data/x.exfat").unwrap_err();
+        assert!(e.contains("not a package"));
     }
 }

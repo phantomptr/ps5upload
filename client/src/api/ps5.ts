@@ -6960,6 +6960,9 @@ export interface InstallStatus {
    *  whether it went on asking only for parts it already had, and whether an earlier try of the
    *  same package stopped at the same place. Absent from an older engine. */
   stopped?: InstallStopped | null;
+  /** `"nexhen"`: the helper did not answer (or our installer did not start), and the package,
+   *  already on the PS5 or a link, went through nexHEN's package installer. Absent otherwise. */
+  via?: "nexhen" | null;
   started_at: number;
   updated_at: number;
 }

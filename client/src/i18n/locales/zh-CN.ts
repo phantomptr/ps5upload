@@ -3294,6 +3294,8 @@ library_mount_tooltip_smp: "把此镜像交给 ShadowMount+，由它挂载并注
 "pkg.installing_pct": "PS5 正在安装软件包 — {pct}%",
 "pkg.done_of_total": "{done} / {total}",
 "pkg.verifying": "正在 PS5 上核对已安装的软件包…",
+"pkg.via_nexhen_running": "助手没有响应，因此由 PS5 上 nexHEN 的软件包安装程序安装…",
+"pkg.done_via_nexhen": "已通过 nexHEN 的软件包安装程序安装。",
 "pkg.still_writing_pct": "PS5 仍在写入 {id}（{pct}%）— 正在等待完成…",
 "pkg.still_writing": "PS5 仍在写入 {id} — 正在等待…",
 "pkg.notify_installed": "{label} 已安装",

@@ -3351,6 +3351,8 @@ library_mount_tooltip_smp: "이 이미지를 ShadowMount+에 넘깁니다. 마�
 "pkg.installing_pct": "PS5가 패키지를 설치하는 중 — {pct}%",
 "pkg.done_of_total": "{done} / {total}",
 "pkg.verifying": "PS5에 설치된 패키지를 확인하는 중…",
+"pkg.via_nexhen_running": "헬퍼가 응답하지 않아 PS5의 nexHEN 패키지 설치 프로그램이 설치 중입니다…",
+"pkg.done_via_nexhen": "nexHEN 패키지 설치 프로그램으로 설치했습니다.",
 "pkg.still_writing_pct": "PS5가 아직 {id}을(를) 쓰는 중입니다 ({pct}%) — 끝나기를 기다리는 중…",
 "pkg.still_writing": "PS5가 아직 {id}을(를) 쓰는 중입니다 — 기다리는 중…",
 "pkg.notify_installed": "{label} 설치됨",
