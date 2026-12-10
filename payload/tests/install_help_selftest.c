@@ -116,6 +116,14 @@ static void test_one_install(void) {
     CHECK(list(500) == 200 && has("\"state\":\"taken\""));
     CHECK(report(id, "\"state\":\"running\",\"percent\":42", 3500) > 0);
     CHECK(list(3500) == 200 && has("\"state\":\"running\",\"percent\":42,\"part\":0,\"parts\":1"));
+    /* how far, in bytes, and since when it runs (#1170); without them they are left out */
+    CHECK(!has("bytes_") && has("\"elapsed_s\":0"));
+    CHECK(report(id, "\"state\":\"running\",\"percent\":42,\"bytes_done\":5000000000,\"bytes_total\":12000000000", 3550) > 0);
+    CHECK(list(8600) == 200 && has("\"bytes_done\":5000000000,\"bytes_total\":12000000000,\"elapsed_s\":5"));
+    CHECK(report(id, "\"state\":\"running\",\"bytes_done\":9,\"bytes_total\":8", 3560) > 0);
+    CHECK(list(3560) == 200 && has("\"bytes_done\":8,\"bytes_total\":8"));
+    CHECK(report(id, "\"state\":\"running\",\"bytes_done\":-1,\"bytes_total\":8", 3570) > 0);
+    CHECK(list(3570) == 200 && !has("bytes_"));
     /* a report about another request changes nothing */
     CHECK(report(id + 7, "\"state\":\"failed\"", 3600) > 0 && strcmp(g_out, "{\"ok\":true}") == 0);
     CHECK(list(3600) == 200 && has("\"state\":\"running\""));

@@ -33,6 +33,9 @@ typedef struct {
     int rename_at;
     int rename_all;
     int percent;
+    uint64_t bytes_done; /* of the current package; 0 of 0 while not known */
+    uint64_t bytes_total;
+    long long began_ms; /* the first report that it runs; 0 before */
     int part;
     int cancel;
     char reason[TOKEN_MAX];
@@ -165,18 +168,22 @@ static int web_fail(char *out, size_t cap, int status, const char *token) {
 /* ---- the management method ---- */
 
 /* The engine's word on the request it works on. */
-static void take_report(request_t *r, const char *state, int percent, int part, const char *reason, const char *note,
-                        long long now) {
+static void take_report(request_t *r, const char *state, int percent, int part, uint64_t done, uint64_t total,
+                        const char *reason, const char *note, long long now) {
     int lost = r->state == RS_FAILED && strcmp(r->reason, "lost") == 0;
     if (!active(r) && !lost) return;
     if (percent >= 0) r->percent = percent;
     if (part >= 0 && part < r->nfiles) r->part = part;
+    r->bytes_total = total; /* an engine older than these says neither: not known */
+    r->bytes_done = done > total ? total : done;
     if (note[0]) snprintf(r->note, sizeof r->note, "%s", note);
     r->reason[0] = '\0';
     r->at_ms = now;
     if (strcmp(state, "taken") == 0) r->state = RS_TAKEN;
-    else if (strcmp(state, "running") == 0) r->state = RS_RUNNING;
-    else if (strcmp(state, "done") == 0) {
+    else if (strcmp(state, "running") == 0) {
+        r->state = RS_RUNNING;
+        if (!r->began_ms) r->began_ms = now > 0 ? now : 1;
+    } else if (strcmp(state, "done") == 0) {
         r->state = RS_DONE;
         r->percent = 100;
     } else end_failed(r, reason[0] ? reason : "failed", now);
@@ -206,7 +213,7 @@ int install_help_call(const char *body, size_t n, long long now_ms, char *out, s
     char shares[SMB_SHARES_MAX][SMB_ID_LEN + 1];
     const char *arr = NULL;
     size_t alen = 0, pos = 0;
-    uint64_t req = 0, v;
+    uint64_t req = 0, done = 0, total = 0, v;
     int nshares = 0, percent = -1, part = -1, has_req, k, i;
     slot_t *s;
     sj_buf_t b;
@@ -243,6 +250,8 @@ int install_help_call(const char *body, size_t n, long long now_ms, char *out, s
             return refuse(out, cap, "bad_state");
         if (webui_json_u64(body, n, "percent", &v) == 1) percent = v > 100 ? 100 : (int)v;
         if (webui_json_u64(body, n, "part", &v) == 1 && v < INSTALL_HELP_FILES) part = (int)v;
+        if (webui_json_u64(body, n, "bytes_total", &total) != 1 || webui_json_u64(body, n, "bytes_done", &done) != 1)
+            done = total = 0;
         if (webui_json_str(body, n, "reason", reason, sizeof reason) < 0 || !token_ok(reason)) reason[0] = '\0';
         if (webui_json_str(body, n, "note", note, sizeof note) < 0 || !token_ok(note)) note[0] = '\0';
     }
@@ -263,7 +272,7 @@ int install_help_call(const char *body, size_t n, long long now_ms, char *out, s
     s->nshares = nshares;
     for (i = 0; i < nshares; i++) memcpy(s->shares[i], shares[i], sizeof s->shares[i]);
     if (has_req && s->r.state != RS_NONE && s->r.id == (uint32_t)req) {
-        take_report(&s->r, state, percent, part, reason, note, now_ms);
+        take_report(&s->r, state, percent, part, done, total, reason, note, now_ms);
         /* stopped on the page, or given up on before the engine said it took it */
         if (active(&s->r) ? s->r.cancel : s->r.state == RS_FAILED && strcmp(state, "failed") != 0)
             sj_fmt(&b, ",\"cancel\":%u", (unsigned)s->r.id);
@@ -311,6 +320,12 @@ int install_help_list(long long now_ms, char *out, size_t cap) {
         sj_kv_str(&b, 1, "title", s->r.title);
         sj_kv_str(&b, 1, "state", state_name(s->r.state));
         sj_fmt(&b, ",\"percent\":%d,\"part\":%d,\"parts\":%d", s->r.percent, s->r.part, s->r.nfiles);
+        if (s->r.state == RS_RUNNING) {
+            if (s->r.bytes_total)
+                sj_fmt(&b, ",\"bytes_done\":%llu,\"bytes_total\":%llu", (unsigned long long)s->r.bytes_done,
+                       (unsigned long long)s->r.bytes_total);
+            sj_fmt(&b, ",\"elapsed_s\":%lld", now_ms > s->r.began_ms ? (now_ms - s->r.began_ms) / 1000 : 0LL);
+        }
         sj_kv_str(&b, 1, "reason", s->r.reason);
         sj_kv_str(&b, 1, "note", s->r.note);
         sj_fmt(&b, ",\"stopping\":%s}", s->r.cancel && active(&s->r) ? "true" : "false");

@@ -25,12 +25,21 @@ pub struct Report {
     pub percent: u8,
     /// Which of the request's packages, from 0.
     pub part: usize,
+    /// How much of that package the console has read, and its size (0: not known yet).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub bytes_done: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub bytes_total: u64,
     /// Why it failed: a token (`cancelled`, `busy`, `stream_unreachable`, ...).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub reason: String,
     /// `name_kept`: the new name asked for could not be given.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// What the console page asked this engine to install.
@@ -156,6 +165,8 @@ mod tests {
             state: "running",
             percent: 12,
             part: 0,
+            bytes_done: 12,
+            bytes_total: 100,
             reason: String::new(),
             note: String::new(),
         };
@@ -171,7 +182,7 @@ mod tests {
         assert_eq!(
             seen[0],
             json!({"op":"poll","id":"ab","name":"NAS","shares":["3fa2c1d0"],
-                   "req":6,"state":"running","percent":12,"part":0})
+                   "req":6,"state":"running","percent":12,"part":0,"bytes_done":12,"bytes_total":100})
         );
         assert_eq!(seen[1], json!({"op":"bye","id":"ab"}));
     }

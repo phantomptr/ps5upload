@@ -20,6 +20,7 @@ import { onNavAction } from "../nav";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
 import { formatDate } from "../time";
+import { cardSizeClass, type CardSize } from "../ui/cardSize";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Modal } from "../ui/Modal";
 import { pollWhileVisible } from "../ui/visiblePoll";
@@ -121,6 +122,8 @@ function lastPlayedText(ms: number | null): string {
 export interface GamesViewProps {
   /** Games' Installed / On Drives & Shares switch, under the title. */
   switcher?: ReactNode;
+  /** How big the cards are. */
+  cards?: CardSize;
   data: Installed | null;
   loadError: string | null;
   query: string;
@@ -368,7 +371,7 @@ export function GamesView(p: GamesViewProps) {
     body = <p className="cw-dim">{empty}</p>;
   } else {
     body = (
-      <ul className="cw-games" aria-label={t("cw_games_title")}>
+      <ul className={`cw-games${cardSizeClass(p.cards ?? "large")}`} aria-label={t("cw_games_title")}>
         {shown.map((g) => (
           <li key={g.titleId} className="cw-gcard-item">
             <button
@@ -503,7 +506,7 @@ export async function closeGame(
 }
 
 /** The Games section: the console's installed games, launched, closed, hidden or uninstalled from the controller. */
-export function Games({ ctx, switcher, initialOpen = null }: { ctx: SectionContext; switcher?: ReactNode; initialOpen?: string | null }) {
+export function Games({ ctx, switcher, cards, initialOpen = null }: { ctx: SectionContext; switcher?: ReactNode; cards?: CardSize; initialOpen?: string | null }) {
   const [data, setData] = useState<Installed | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -741,6 +744,7 @@ export function Games({ ctx, switcher, initialOpen = null }: { ctx: SectionConte
         busy={busy}
         askError={askError}
         switcher={switcher}
+        cards={cards}
         onQuery={setQuery}
         onSort={() => setSort((s) => (s === "recent" ? "name" : "recent"))}
         onShow={() => setShow((s) => (s === "all" ? "hidden" : "all"))}

@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { onNavAction, type NavAction } from "../nav";
+import { focusElement, onNavAction, type NavAction } from "../nav";
 import { t } from "../strings";
 import { useBackLevel } from "../backHistory";
-import { useModalFocus } from "./restoreFocus";
+import { focusLost, useModalFocus } from "./restoreFocus";
 import { refreshRoom, roomWarning, useRoom } from "../room/room";
 
 /** While friends play in a Play Room on this console: who, and that this ends it for them too. */
@@ -51,8 +51,17 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   roomNotice,
+  lead,
+  leadKey = "",
+  focusLead = true,
   children,
 }: {
+  /** A better way to say yes than the confirm button: buttons put first, the first of them
+   *  [data-dialog-lead]. They may come and go while the dialog is open; `leadKey` ("" for none) names
+   *  the ones shown. With `focusLead` focus starts there, unless it was moved meanwhile. */
+  lead?: ReactNode;
+  leadKey?: string;
+  focusLead?: boolean;
   /** More of the question, under the body (Install's Name on the PS5). */
   children?: ReactNode;
   /** The action ends the running game (close, stop): names the players of a Play Room here. */
@@ -80,6 +89,12 @@ export function ConfirmDialog({
   // Focus starts on the safe choice; on close it goes back to the opener, or to
   // the row now in its place when the opener is gone (a deleted row).
   useModalFocus(safe);
+  useEffect(() => {
+    const first = focusLead ? root.current?.querySelector<HTMLElement>("[data-dialog-lead]") : null;
+    const lost = focusLost();
+    if (first && (lost || document.activeElement === safe.current)) focusElement(first);
+    else if (lost && safe.current) focusElement(safe.current);
+  }, [leadKey, focusLead]);
   // Open: the browser's Back (○) is "no".
   useBackLevel(true);
 
@@ -106,13 +121,20 @@ export function ConfirmDialog({
             {error}
           </p>
         ) : null}
-        <div className="cw-dialog-buttons">
-          <button ref={safe} type="button" className="cw-focusable cw-button" data-nav-default onClick={onCancel}>
+        <div className={`cw-dialog-buttons${leadKey ? " has-lead" : ""}`}>
+          {lead}
+          <button
+            ref={safe}
+            type="button"
+            className="cw-focusable cw-button cw-dialog-cancel"
+            data-nav-default={leadKey && focusLead ? undefined : ""}
+            onClick={onCancel}
+          >
             <span>{cancelLabel ?? t("cw_dialog_cancel")}</span>
           </button>
           <button
             type="button"
-            className={`cw-focusable cw-button ${danger ? "is-danger" : "is-primary"}`}
+            className={`cw-focusable cw-button ${danger ? "is-danger" : leadKey ? "" : "is-primary"}`}
             aria-busy={busy || undefined}
             onClick={() => {
               if (!busy) onConfirm();
