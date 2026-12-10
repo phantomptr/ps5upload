@@ -2206,6 +2206,11 @@ export interface HwTemps {
    *  read, or the API isn't exported on this firmware). Populated only by
    *  an extended ("Read sensors") read. */
   cpu_usage_pct: number;
+  /** Where `cpu_usage_pct` came from: "all" (the system's usage call), "idle"
+   *  (the idle threads' run times over a short window), "none" (nothing this
+   *  time), "unsupported" (the helper stopped trying until it restarts). Absent
+   *  on a basic read or from an older engine/helper. */
+  cpu_usage_src?: "all" | "idle" | "none" | "unsupported" | "";
   /** Current fan duty, 0–100 (approximate). `-1` = unavailable. Extended
    *  read only. */
   fan_duty_pct: number;

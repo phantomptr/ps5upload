@@ -1707,6 +1707,13 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/cpu_measure_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cpu-measure-selftest
 	@echo "✓ each core measured once on a worker thread, best run wins, cached for 2 s, tried again when no CPU takes the pin"
+	@echo "Running CPU usage (idle threads) self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-cpu-usage-selftest \
+		$(PAYLOAD_DIR)/tests/cpu_usage_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cpu-usage-selftest
+	@echo "✓ CPU usage: idle threads found by name once, busy share per CPU, the getter never told more room than it has, off for the session after a first failure"
 	@echo "Running SIGPIPE guard self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-sigpipe-guard-selftest \

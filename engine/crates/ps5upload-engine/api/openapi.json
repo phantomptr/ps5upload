@@ -7442,6 +7442,10 @@
             "description": "Average CPU usage across cores, 0–100 %. `-1` = unavailable (the\nAPI isn't exported on this firmware, or an older payload that\ndoesn't send the field). Read on demand only.",
             "type": "integer"
           },
+          "cpu_usage_src": {
+            "description": "Where `cpu_usage_pct` came from: `\"all\"` (the system's usage call), `\"idle\"` (the idle\nthreads' run times over a short window), `\"none\"` (asked, nothing this time),\n`\"unsupported\"` (the idle-thread read failed once, so the helper stopped trying until it\nrestarts), or `\"\"` (not asked for, or an older helper).",
+            "type": "string"
+          },
           "extended_error": {
             "description": "Set when only the basic temperatures could be read: why the full read failed. Everything\nbeyond the temperatures then reads as unavailable.",
             "type": [
@@ -7544,6 +7548,7 @@
           "soc_clock_mhz",
           "soc_power_mw",
           "cpu_usage_pct",
+          "cpu_usage_src",
           "fan_duty_pct",
           "product_shape",
           "fan_pinned_c",

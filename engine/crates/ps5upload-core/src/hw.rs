@@ -71,6 +71,12 @@ pub struct HwTemps {
     /// doesn't send the field). Read on demand only.
     #[serde(default = "default_sensor_unavailable")]
     pub cpu_usage_pct: i32,
+    /// Where `cpu_usage_pct` came from: `"all"` (the system's usage call), `"idle"` (the idle
+    /// threads' run times over a short window), `"none"` (asked, nothing this time),
+    /// `"unsupported"` (the idle-thread read failed once, so the helper stopped trying until it
+    /// restarts), or `""` (not asked for, or an older helper).
+    #[serde(default)]
+    pub cpu_usage_src: String,
     /// Current fan duty, 0–100 % (approximate — the raw scale is
     /// firmware-dependent). `-1` = unavailable. Read on demand only.
     #[serde(default = "default_sensor_unavailable")]
@@ -386,14 +392,16 @@ pub fn hw_temps_basic_within(addr: &str, timeout: std::time::Duration) -> Result
 }
 
 /// The HW_TEMPS request body. "ufs" = usage + fan + shape (NOT power — see [`hw_temps`]); each
-/// is independently gated payload-side so this set is the verified-safe one. "c" adds the
-/// clocks; an older helper ignores the letter it does not know.
+/// is independently gated payload-side so this set is the verified-safe one. "i" lets the helper
+/// work CPU usage out from the idle threads when the usage call gives nothing (it switches that
+/// off by itself after a first failure). "c" adds the clocks; an older helper ignores the letter
+/// it does not know.
 fn hw_temps_selector(extended: bool, clocks: bool) -> &'static [u8] {
     match (extended, clocks) {
         (false, false) => b"",
-        (true, false) => b"ufs",
+        (true, false) => b"ufsi",
         (false, true) => b"c",
-        (true, true) => b"ufsc",
+        (true, true) => b"ufsic",
     }
 }
 
@@ -435,6 +443,10 @@ fn parse_hw_temps(body: &[u8]) -> HwTemps {
         fan_duty_pct: get("fan_duty_pct")
             .and_then(|v| v.parse().ok())
             .unwrap_or(-1),
+        cpu_usage_src: get("cpu_usage_src")
+            .filter(|v| matches!(*v, "all" | "idle" | "none" | "unsupported"))
+            .unwrap_or("")
+            .to_string(),
         product_shape: get("product_shape")
             .and_then(|v| v.parse().ok())
             .unwrap_or(-1),
@@ -1026,6 +1038,29 @@ mod tests {
     }
 
     #[test]
+    fn parse_hw_temps_cpu_usage_source() {
+        // The lines exactly as payload/src/hw_info.c writes them for an 'i' read.
+        let t = sanitize_temps(parse_hw_temps(
+            b"cpu_temp=45\ncpu_usage_pct=23\nfan_duty_pct=19\nread_ms=3\nstale=0\ncpu_usage_src=idle\n",
+        ));
+        assert_eq!((t.cpu_usage_pct, t.cpu_usage_src.as_str()), (23, "idle"));
+        let t = sanitize_temps(parse_hw_temps(
+            b"cpu_usage_pct=-1\ncpu_usage_src=unsupported\n",
+        ));
+        assert_eq!(
+            (t.cpu_usage_pct, t.cpu_usage_src.as_str()),
+            (-1, "unsupported")
+        );
+        for src in ["all", "none"] {
+            let body = format!("cpu_usage_src={src}\n");
+            assert_eq!(parse_hw_temps(body.as_bytes()).cpu_usage_src, src);
+        }
+        // An unknown word, and an older helper that sends no line, read as "".
+        assert_eq!(parse_hw_temps(b"cpu_usage_src=<b>\n").cpu_usage_src, "");
+        assert_eq!(parse_hw_temps(b"cpu_temp=36\n").cpu_usage_src, "");
+    }
+
+    #[test]
     fn parse_hw_temps_fan_guard_fields() {
         // The fan lines exactly as payload/src/hw_info.c hw_fan_status_text writes them.
         let body = b"cpu_temp=52\nfan_duty_pct=19\nfan_pinned_c=75\nfan_target_c=75\nfan_stock_c=91\nfan_min_c=45\nfan_max_c=85\nfan_restores=3\nfan_last_restore_s=12\nfan_guard=ok\nfan_filtered_c=47.3\nfan_servo=00000000005b\n";
@@ -1366,9 +1401,9 @@ mod tests {
     #[test]
     fn hw_temps_selector_sends_c_only_when_clocks_are_asked_for() {
         assert_eq!(hw_temps_selector(false, false), b"");
-        assert_eq!(hw_temps_selector(true, false), b"ufs");
+        assert_eq!(hw_temps_selector(true, false), b"ufsi");
         assert_eq!(hw_temps_selector(false, true), b"c");
-        assert_eq!(hw_temps_selector(true, true), b"ufsc");
+        assert_eq!(hw_temps_selector(true, true), b"ufsic");
         // Never the raw-words debug flag, never power.
         for (e, c) in [(false, false), (true, false), (false, true), (true, true)] {
             let s = hw_temps_selector(e, c);

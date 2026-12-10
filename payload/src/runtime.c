@@ -4496,7 +4496,8 @@ static int handle_hw_temps(runtime_state_t *state, const char *request_body, uin
      * engine), or any subset of the chars p/u/f/s to read just those
      * getters — lets the desktop (or a probe) exclude a call that wedges a
      * given firmware. 'c' adds the /dev/mp1 GPU + per-core CPU clock read
-     * and 'd' its raw words; "1" never includes them. Empty body = basic. */
+     * and 'd' its raw words, 'i' CPU usage from the idle threads; "1" never includes
+     * those three. Empty body = basic. */
     int flags = 0;
     if (request_body && body_len >= 1) {
         if (request_body[0] == '1') {
@@ -4510,6 +4511,7 @@ static int handle_hw_temps(runtime_state_t *state, const char *request_body, uin
                     case 's': flags |= HW_EXT_SHAPE; break;
                     case 'c': flags |= HW_EXT_CLOCKS; break;
                     case 'd': flags |= HW_EXT_DEBUG; break;
+                    case 'i': flags |= HW_EXT_IDLE; break;
                     default: break;
                 }
             }

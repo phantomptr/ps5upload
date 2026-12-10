@@ -49,8 +49,11 @@ int hw_info_get_text(char *out, size_t out_cap, size_t *out_written,
 #define HW_EXT_SHAPE  0x8   /* 's' sceKernelGetBasicProductShape    */
 #define HW_EXT_CLOCKS 0x10  /* 'c' GPU + per-core CPU clock (/dev/mp1, mp1_clock.h) */
 #define HW_EXT_DEBUG  0x20  /* 'd' with 'c': also the raw mp1 words (mp1_clk_raw, mp1_core_raw) */
-/* "1" selects HW_EXT_ALL, which deliberately leaves out CLOCKS and DEBUG: the SMU read is
- * new and unverified on most firmware, so it happens only when 'c' is sent explicitly. */
+#define HW_EXT_IDLE   0x40  /* 'i' CPU usage from the idle threads' run times (cpu_usage.h), when
+                             *     sceKernelGetCpuUsageAll gave nothing or 'u' was not sent */
+/* "1" selects HW_EXT_ALL, which deliberately leaves out CLOCKS, DEBUG and IDLE: the SMU read and
+ * the idle-thread read are new and unverified on most firmware, so each happens only when its
+ * letter is sent explicitly. */
 #define HW_EXT_ALL    (HW_EXT_POWER | HW_EXT_USAGE | HW_EXT_FAN | HW_EXT_SHAPE)
 
 /* flags=0 is the BASIC reading (CPU/SoC temp + CPU clock), the only

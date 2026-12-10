@@ -64,7 +64,7 @@ fn hw_info_parses_the_text_reply_it_asked_for() {
 fn hw_temps_sends_its_selector_as_the_body() {
     let (t, _g) = fake(|_, _| reply(b"cpu_temp=50\n"));
     ps5upload_core::hw::hw_temps("a:1", true).unwrap();
-    assert_eq!(t.seen.lock().unwrap()[0].2, b"ufs");
+    assert_eq!(t.seen.lock().unwrap()[0].2, b"ufsi");
 }
 
 #[test]
@@ -75,8 +75,8 @@ fn hw_temps_sends_c_only_when_clocks_are_asked_for() {
     ps5upload_core::hw::hw_temps("a:1", true).unwrap();
     ps5upload_core::hw::hw_temps("a:1", false).unwrap();
     let seen = t.seen.lock().unwrap();
-    assert_eq!(seen[0].2, b"ufsc");
-    assert_eq!(seen[1].2, b"ufs");
+    assert_eq!(seen[0].2, b"ufsic");
+    assert_eq!(seen[1].2, b"ufsi");
     assert_eq!(seen[2].2, b"");
 }
 

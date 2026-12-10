@@ -16,6 +16,7 @@ What's new in ps5upload, written for humans.
 - **Open a game's Game Hub on the PS5 from the app.** A game's page now has **Game Hub on PS5** next to Launch on PS5 for the PS5 you are connected to: it opens that game's page on the TV. Needs the helper from this version. Not tested on a PS5 yet.
 - **"Installed" notice on the TV with an Open button.** When a PS5 game or update you install from the app finishes, the PS5 shows "Installed: <title ID>" with an **Open** button that starts the game. If the PS5 does not take the button, you get the plain notice instead. Not tested on a PS5 yet.
 - **One more way to start a game when the usual ones fail.** If every way the helper starts a game is refused, it now asks the PS5 the way its home screen does, once, before reporting the failure. Not tested on a PS5 yet.
+- **Hardware › Read sensors can now show CPU usage.** It always showed a dash. The helper now works it out from how long each CPU sat idle over a third of a second, read straight from the system with no pause of the home screen. If the PS5 does not allow that read, the helper stops trying until it restarts and the row shows a dash as before. Fan duty, SoC temperature and the CPU clock read as before. Not tested on a PS5 yet.
 
 ## 13.1.21
 
