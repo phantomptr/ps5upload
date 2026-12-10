@@ -609,9 +609,10 @@ pub(crate) const VIEWER_KEY_WAIT: Duration = Duration::from_secs(3);
 pub(crate) const VIEWER_KEY_GAP: Duration = Duration::from_secs(10);
 
 /// How often a page's or phone's socket hears a WebSocket ping. The browser answers it itself,
-/// without the page's timers, which a hidden tab has hardly any of.
+/// without the page's timers, which a hidden tab has hardly any of. (Tests ping faster, but not so
+/// fast that a slowed machine's own pauses pass for a device that vanished: at 100 ms they did.)
 pub(crate) const PEER_PING_EVERY: Duration =
-    Duration::from_millis(if cfg!(test) { 100 } else { 1000 });
+    Duration::from_millis(if cfg!(test) { 400 } else { 1000 });
 /// Pings in a row with nothing back at all: a device that vanished without closing (out of Wi-Fi
 /// range, a laptop lid, a phone asleep). The kernel would take minutes to say so.
 pub(crate) const PEER_QUIET_PINGS: u32 = 5;
