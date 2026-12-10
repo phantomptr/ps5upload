@@ -1014,10 +1014,31 @@ jobs:
         run: |
           mkdir -p "$HOME/.gradle"
           echo "org.gradle.configuration-cache=false" >> "$HOME/.gradle/gradle.properties"
+          # Written here and not kept in scripts/: a rebuild of an older tag checks that tag out.
+          cat > "$GITHUB_WORKSPACE/.maven-mirror.init.gradle" <<'EOF'
+          def mirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+          def useMirror = { repos ->
+              repos.withType(MavenArtifactRepository).configureEach { r ->
+                  if (r.url.toString().startsWith("https://repo.maven.apache.org/maven2")) r.url = uri(mirror)
+              }
+          }
+          beforeSettings { s -> useMirror(s.pluginManagement.repositories) }
+          settingsEvaluated { s -> useMirror(s.dependencyResolutionManagement.repositories) }
+          allprojects { p ->
+              useMirror(p.buildscript.repositories)
+              useMirror(p.repositories)
+          }
+          EOF
           for try in 1 2 3; do
             if npx tauri android build --apk --split-per-abi --target aarch64 --target armv7; then exit 0; fi
             [ "$try" = 3 ] && break
             echo "::warning::Android build failed (try $try of 3), trying again"
+            # Maven Central turns GitHub's machines away at times (429 on v13.1.24, 403 before),
+            # and the Gradle cache can't cover it: CI fills it from a debug build, which never
+            # asks for what only a release build needs. So the next tries take everything that
+            # would come from Maven Central from Google's copy of it.
+            mkdir -p "$HOME/.gradle/init.d"
+            cp "$GITHUB_WORKSPACE/.maven-mirror.init.gradle" "$HOME/.gradle/init.d/maven-mirror.init.gradle"
             sleep $((try * 20))
           done
           exit 1
