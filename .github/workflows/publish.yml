@@ -866,6 +866,9 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   build-android:
     name: build-android
+    # Read by retry-failed: continue-on-error makes a failed job look like a success to it.
+    outputs:
+      failed: ${{ steps.failed.outputs.failed }}
     # Starts with build-payload and waits for its ELFs (see build-client).
     runs-on: ubuntu-24.04
     # Above the payload wait (45, wait-for-artifact.mjs) plus the timed steps below (5 + 25)
@@ -929,8 +932,8 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-android-gradle-${{ steps.gradle-key.outputs.key }}
-          restore-keys: ${{ runner.os }}-android-gradle-
+          key: ${{ runner.os }}-android-gradle-rel-${{ steps.gradle-key.outputs.key }}
+          restore-keys: ${{ runner.os }}-android-gradle-rel-
 
       - name: Setup Rust + Android targets
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -947,7 +950,22 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release/wait-for-artifact.mjs ps5upload-payload build-payload
 
+      # The artifact was not there yet 0.4 s after the wait said so (v13.1.23): asked twice.
       - name: Restore real payload ELF
+        id: payload-elf-1
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ps5upload-payload
+          path: payload
+
+      - name: Wait before asking for the payload ELF again
+        if: steps.payload-elf-1.outcome == 'failure'
+        shell: bash
+        run: sleep 30
+
+      - name: Restore real payload ELF (second try)
+        if: steps.payload-elf-1.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ps5upload-payload
@@ -1024,21 +1042,23 @@ jobs:
           }
           beforeSettings { s -> useMirror(s.pluginManagement.repositories) }
           settingsEvaluated { s -> useMirror(s.dependencyResolutionManagement.repositories) }
+          beforeSettings { s -> useMirror(s.buildscript.repositories) }
           allprojects { p ->
               useMirror(p.buildscript.repositories)
               useMirror(p.repositories)
           }
           EOF
+          # Maven Central turns GitHub's machines away at times (429 on v13.1.19, .20 and .24,
+          # 403 before), and the Gradle cache does not always hold what a release build asks for.
+          # So everything that would come from Maven Central is taken from Google's copy of it;
+          # the last try asks Maven Central itself, in case that copy is the one in trouble.
+          mkdir -p "$HOME/.gradle/init.d"
+          cp "$GITHUB_WORKSPACE/.maven-mirror.init.gradle" "$HOME/.gradle/init.d/maven-mirror.init.gradle"
           for try in 1 2 3; do
+            if [ "$try" = 3 ]; then rm -f "$HOME/.gradle/init.d/maven-mirror.init.gradle"; fi
             if npx tauri android build --apk --split-per-abi --target aarch64 --target armv7; then exit 0; fi
             [ "$try" = 3 ] && break
             echo "::warning::Android build failed (try $try of 3), trying again"
-            # Maven Central turns GitHub's machines away at times (429 on v13.1.24, 403 before),
-            # and the Gradle cache can't cover it: CI fills it from a debug build, which never
-            # asks for what only a release build needs. So the next tries take everything that
-            # would come from Maven Central from Google's copy of it.
-            mkdir -p "$HOME/.gradle/init.d"
-            cp "$GITHUB_WORKSPACE/.maven-mirror.init.gradle" "$HOME/.gradle/init.d/maven-mirror.init.gradle"
             sleep $((try * 20))
           done
           exit 1
@@ -1073,8 +1093,10 @@ jobs:
       # Last on purpose: `if: failure()` looks at the steps BEFORE it, so as
       # the second step it could never fire.
       - name: Warn if Android build fails
+        id: failed
         if: failure()
         run: |
+          echo "failed=true" >> "$GITHUB_OUTPUT"
           echo "::warning::Android APK build failed — release will ship without an Android artifact. Check the build-android job logs."
 
   # ─────────────────────────────────────────────────────────────────────
@@ -1085,6 +1107,9 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   build-ios:
     name: build-ios
+    # Read by retry-failed: continue-on-error makes a failed job look like a success to it.
+    outputs:
+      failed: ${{ steps.failed.outputs.failed }}
     # Starts with build-payload and waits for its ELFs (see build-client).
     runs-on: xcode-27
     # Above the payload wait (45, wait-for-artifact.mjs) plus the timed steps below (10 + 40)
@@ -1133,7 +1158,22 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release/wait-for-artifact.mjs ps5upload-payload build-payload
 
+      # The artifact was not there yet 0.4 s after the wait said so (v13.1.23): asked twice.
       - name: Restore real payload ELF
+        id: payload-elf-2
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ps5upload-payload
+          path: payload
+
+      - name: Wait before asking for the payload ELF again
+        if: steps.payload-elf-2.outcome == 'failure'
+        shell: bash
+        run: sleep 30
+
+      - name: Restore real payload ELF (second try)
+        if: steps.payload-elf-2.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ps5upload-payload
@@ -1185,8 +1225,10 @@ jobs:
 
       # Last on purpose: `if: failure()` looks at the steps before it.
       - name: Warn if iOS build fails
+        id: failed
         if: failure()
         run: |
+          echo "failed=true" >> "$GITHUB_OUTPUT"
           echo "::warning::iOS IPA build failed — release will ship without an iPhone artifact. Check the build-ios job logs."
 
   # The release files' virus scan, beside the builds instead of after them: ClamAV and today's
@@ -1758,8 +1800,15 @@ jobs:
   # Not after a cancel (a newer dispatch for the same tag, or a person): `!cancelled()`.
   retry-failed:
     name: retry-failed
-    needs: create-release
-    if: ${{ !cancelled() && github.run_attempt < 3 && needs.create-release.result != 'success' }}
+    needs:
+      - create-release
+      - build-android
+      - build-ios
+    # Also when only a phone build failed: the release is out by then, and the second attempt adds
+    # the file it lacks (create-release runs again after the job it depends on).
+    if: >-
+      ${{ !cancelled() && github.run_attempt < 3 && (needs.create-release.result != 'success'
+      || needs.build-android.outputs.failed == 'true' || needs.build-ios.outputs.failed == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
