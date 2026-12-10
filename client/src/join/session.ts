@@ -10,6 +10,8 @@ import { useSyncExternalStore } from "react";
 import { JoinClient, type JoinStage } from "../lib/joinClient";
 import type { JoinStatus, ViewerInfo } from "../lib/joinProtocol";
 import { gamepadsOf } from "../lib/nativePad";
+import { SwipePlayer } from "../lib/padSwipe";
+import { installPadTouchReceiver, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
 import { chordKey } from "../lib/room/padChords";
 import { deadzonesFor, profileFor } from "../lib/padProfiles";
 import {
@@ -19,6 +21,7 @@ import {
   PadButton,
   padFromKeys,
   playRumble,
+  swipesFromKeys,
   type PadState,
 } from "../lib/remotePlayStream";
 import { makeWatchPlayer, type MsePlayer, type SoundReport, type WatchPlayer, type WatchProblem } from "../pad/watchPlayer";
@@ -192,6 +195,9 @@ export function withRoute(
   };
 }
 
+/** The swipes of the guest's own keys. */
+const guestSwipes = new SwipePlayer();
+
 /** The pad this device is: connected controllers (each through its profile), the keyboard and the
  *  on-screen one, merged. */
 export function devicePad(): PadState {
@@ -199,10 +205,15 @@ export function devicePad(): PadState {
   if (padChecking) return { ...IDLE_PAD };
   const pads = padFromGamepads(gamepadsOf(typeof navigator === "undefined" ? undefined : navigator), profileFor, deadzonesFor);
   const touch = rpInput.touchPad;
-  const merged = mergePads(mergePads(pads, padFromKeys(guestHeld, guestKeymap())), touch);
+  const keymap = guestKeymap();
+  const merged = mergePads(mergePads(pads, padFromKeys(guestHeld, keymap)), touch);
+  // The controller's own touchpad, which the Gamepad API never gives (lib/padTouchpad.ts), then a
+  // key set to swipe.
+  const pt = padTouchState();
+  const swipe = guestSwipes.read(swipesFromKeys(guestHeld, keymap), performance.now());
   // The page's own PS button (the bar's, the guide's).
-  const buttons = rpInput.ps ? merged.buttons | PadButton.PS : merged.buttons;
-  return { ...merged, buttons, touch: touch.touch ?? null, motion: rpInput.motion ?? null };
+  const buttons = merged.buttons | (rpInput.ps ? PadButton.PS : 0) | (pt.click ? PadButton.TOUCHPAD : 0);
+  return { ...merged, buttons, touch: pt.touch ?? touch.touch ?? swipe, motion: rpInput.motion ?? null };
 }
 
 export class JoinSession {
@@ -526,13 +537,18 @@ export function holdWhileJoined(session: JoinSession): () => void {
     const on = k !== "refused" && k !== "ended";
     setScreenWakeReason("play-together", on);
     // A viewer has no controller: the device's own are left alone.
-    setPadForwardReason("play-together", on && !session.snapshot.viewer);
+    const plays = on && !session.snapshot.viewer;
+    setPadForwardReason("play-together", plays);
+    // …and a DualSense's or DualShock 4's touchpad with them.
+    setPadTouchpad(plays, undefined, "guest");
   };
+  installPadTouchReceiver();
   apply();
   const off = session.subscribe(apply);
   return () => {
     off();
     setScreenWakeReason("play-together", false);
     setPadForwardReason("play-together", false);
+    setPadTouchpad(false, undefined, "guest");
   };
 }

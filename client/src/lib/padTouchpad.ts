@@ -13,14 +13,11 @@
 // events), sent with the pad like a phone's (lib/motion.ts).
 // Read-only here: the only writes (a DualSense-mode session's triggers) are the app's.
 
-import { listen } from "@tauri-apps/api/event";
-
 import type { MotionReading } from "./motion";
 
-import { invoke } from "./invokeLogged";
 import { isMobile } from "./platform";
 import { touchAt } from "./remotePlayStream";
-import { isTauriEnv, safeUnlisten } from "./tauriEnv";
+import { isTauriEnv } from "./tauriEnv";
 
 /** The touchpad as the console gets it: one finger (x 0-1919, y 0-941) and the click. */
 export interface PadTouch {
@@ -154,45 +151,57 @@ export class Follower {
   }
 }
 
+/** Who wants the touchpad read: the stream here, a friend's game, this device as a controller.
+ *  Each turns only its own off, so the stream's "not playing" can't stop a friend's. */
+export type PadTouchOwner = "stream" | "guest" | "pad";
+const owners = new Set<PadTouchOwner>();
+
 // ── The desktop app ────────────────────────────────────────────────────────────────────────
 
-/** What the app was last told; null before the first call, so the off sent at start-up always
- *  reaches it (a reader left running by a page reloaded mid-stream is stopped). */
-let nativeOn: boolean | null = null;
-let nativeUnlisten: (() => unknown) | null = null;
-let motionUnlisten: (() => unknown) | null = null;
-let chain: Promise<unknown> = Promise.resolve();
+/** Starts and stops the desktop app's own reader (lib/padTouchpadNative.ts). Set only in the app:
+ *  the guest's and the phone's pages are built from this file and can't carry the app's calls. */
+let nativeReader: ((on: boolean) => void) | null = null;
 
-function setNative(on: boolean): void {
-  if (on === nativeOn) return;
-  nativeOn = on;
-  chain = chain.then(async () => {
-    try {
-      if (on) {
-        if (!nativeUnlisten) {
-          nativeUnlisten = await listen<{ touch?: [number, number] | null; click?: boolean }>("pad-touchpad", (e) =>
-            update({ touch: touchFromRaw(e.payload?.touch), click: !!e.payload?.click }),
-          );
-        }
-        if (!motionUnlisten) {
-          motionUnlisten = await listen<MotionReading | null>("pad-motion", (e) => {
-            motion = e.payload ?? null;
-          });
-        }
-        await invoke("pad_touchpad_set", { on: true });
-      } else {
-        await invoke("pad_touchpad_set", { on: false });
-        if (nativeUnlisten) safeUnlisten(nativeUnlisten);
-        nativeUnlisten = null;
-        if (motionUnlisten) safeUnlisten(motionUnlisten);
-        motionUnlisten = null;
-        motion = null;
-        update(IDLE);
-      }
-    } catch {
-      // Best effort: the rest of the controller plays the same without it.
-    }
-  });
+export function setNativeTouchpadReader(f: (on: boolean) => void): void {
+  nativeReader = f;
+  f(owners.size > 0);
+}
+
+/** What the desktop reader says. */
+export function applyNativeTouch(raw: { touch?: [number, number] | null; click?: boolean } | null | undefined): void {
+  update({ touch: touchFromRaw(raw?.touch), click: !!raw?.click });
+}
+
+export function applyNativeMotion(m: MotionReading | null): void {
+  motion = m;
+}
+
+/** The desktop reader stopped: no finger, no press, no motion. */
+export function nativeTouchStopped(): void {
+  motion = null;
+  setPadTouchpadLimited(false);
+  update(IDLE);
+}
+
+/** The controller is on Bluetooth in its short report, which has no finger positions (Windows
+ *  leaves a controller there): its touchpad can only be pressed until it is on a cable. */
+let limited = false;
+const limitedListeners = new Set<() => void>();
+
+export function setPadTouchpadLimited(v: boolean): void {
+  if (v === limited) return;
+  limited = v;
+  for (const l of [...limitedListeners]) l();
+}
+
+export function padTouchpadLimited(): boolean {
+  return limited;
+}
+
+/** Called when [`padTouchpadLimited`] changes; returns the unsubscribe. */
+export function onPadTouchpadLimited(l: () => void): () => void {
+  limitedListeners.add(l);
+  return () => void limitedListeners.delete(l);
 }
 
 // ── The Android app ────────────────────────────────────────────────────────────────────────
@@ -277,6 +286,7 @@ interface HidDeviceLike extends EventTarget {
 interface HidLike {
   getDevices(): Promise<HidDeviceLike[]>;
   requestDevice(o: { filters: Array<{ vendorId: number; productId?: number }> }): Promise<HidDeviceLike[]>;
+  addEventListener?(type: "connect" | "disconnect", l: (e: Event) => void): void;
 }
 
 function hid(): HidLike | null {
@@ -290,8 +300,12 @@ export function webHidTouchpadAvailable(): boolean {
   return !isTauriEnv() && !!hid();
 }
 
-const watched = new WeakSet<HidDeviceLike>();
-let hidDevices = 0;
+/** The controllers being read, with what stops it. */
+const watched = new Map<HidDeviceLike, () => void>();
+/** The controller whose finger or press is down now: only its going away lifts it. */
+let hidHolding: HidDeviceLike | null = null;
+/** navigator.hid already followed (a controller unplugged or switched on again). */
+let hidFollowed: HidLike | null = null;
 
 const hasTouchpad = (d: HidDeviceLike) => d.vendorId === SONY_VID && TOUCHPAD_PIDS.includes(d.productId);
 
@@ -302,10 +316,10 @@ async function watch(d: HidDeviceLike): Promise<boolean> {
   } catch {
     return false;
   }
-  watched.add(d);
-  hidDevices++;
+  // Two calls at once (a pick while the granted ones open): the first one has it.
+  if (watched.has(d)) return true;
   const follower = new Follower();
-  d.addEventListener("inputreport", (ev) => {
+  const onReport = (ev: Event) => {
     const e = ev as HidInputReportEventLike;
     const bytes = new Uint8Array(e.data.byteLength + 1);
     bytes[0] = e.reportId;
@@ -313,9 +327,44 @@ async function watch(d: HidDeviceLike): Promise<boolean> {
     const r = parseTouchReport(d.productId, bytes);
     if (!r) return;
     const n = follower.next(r);
+    if (n.touch || n.click) hidHolding = d;
+    // Another controller, idle beside the one in use: its reports must not lift that one's finger.
+    else if (hidHolding !== d) return;
+    else hidHolding = null;
     update({ touch: touchFromRaw(n.touch), click: n.click });
-  });
+  };
+  d.addEventListener("inputreport", onReport);
+  watched.set(d, () => d.removeEventListener("inputreport", onReport));
+  followHid();
   return true;
+}
+
+/** A controller that went away (unplugged, out of range, asleep): let go of what it held, and be
+ *  ready to read it again when it is back. */
+function unwatch(d: HidDeviceLike): void {
+  const stop = watched.get(d);
+  if (!stop) return;
+  stop();
+  watched.delete(d);
+  if (hidHolding === d) {
+    hidHolding = null;
+    update(IDLE);
+  }
+}
+
+function followHid(): void {
+  const h = hid();
+  if (!h || hidFollowed === h) return;
+  hidFollowed = h;
+  h.addEventListener?.("disconnect", (e) => {
+    const d = (e as Event & { device?: HidDeviceLike }).device;
+    if (d) unwatch(d);
+  });
+  // Back again: already allowed on this site, so no question.
+  h.addEventListener?.("connect", (e) => {
+    const d = (e as Event & { device?: HidDeviceLike }).device;
+    if (d && hasTouchpad(d) && owners.size > 0) void watch(d);
+  });
 }
 
 /** The controllers this site was already allowed to read: read them again (no prompt). */
@@ -347,41 +396,49 @@ export async function connectWebHidTouchpad(): Promise<boolean> {
 
 /** A controller's touchpad is being read in this browser. */
 export function webHidTouchpadConnected(): boolean {
-  return hidDevices > 0;
+  return watched.size > 0;
 }
 
 // ── On and off ─────────────────────────────────────────────────────────────────────────────
 
-/** Read the touchpad while a stream plays (on) or stop (off); `onChange` is called on every
- *  change while on. Repeats are dropped. */
 let browserOn = false;
 
-export function setPadTouchpad(on: boolean, onChange?: () => void): void {
+/** Read the touchpad while `owner` plays (on) or stop (off); `onChange` is called on every
+ *  change while on. Repeats are dropped. */
+export function setPadTouchpad(on: boolean, onChange?: () => void, owner: PadTouchOwner = "stream"): void {
   if (onChange) notify = onChange;
+  if (on) owners.add(owner);
+  else owners.delete(owner);
+  const want = owners.size > 0;
   if (isTauriEnv()) {
-    if (!isMobile()) setNative(on);
+    if (!isMobile()) nativeReader?.(want);
     return;
   }
-  if (on === browserOn) return;
-  browserOn = on;
-  if (on && !hidDevices) void reopenGranted();
+  if (want === browserOn) return;
+  browserOn = want;
+  if (want) {
+    followHid();
+    void reopenGranted();
+  }
 }
 
 /** Test hook. */
 export function resetPadTouchpadForTest(): void {
   state = IDLE;
   notify = null;
-  nativeOn = null;
-  nativeUnlisten = null;
-  motionUnlisten = null;
   motion = null;
+  limited = false;
+  nativeReader = null;
+  owners.clear();
   browserOn = false;
-  hidDevices = 0;
+  for (const stop of watched.values()) stop();
+  watched.clear();
+  hidHolding = null;
+  hidFollowed = null;
   nativeFollower = new Follower();
   nativeAt = -Infinity;
   nativeFingerDown = false;
   nativeClick = false;
-  chain = Promise.resolve();
 }
 
 /** Test hook: what an event from the app would do. */

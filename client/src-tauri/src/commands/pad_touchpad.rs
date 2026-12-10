@@ -169,6 +169,19 @@ pub fn parse_touch_report(product: u16, buf: &[u8]) -> Option<TouchReport> {
     }
 }
 
+/// Bluetooth's short report (the mode a pad starts in, and stays in on Windows): buttons and
+/// sticks, but nothing about fingers on the touchpad.
+pub fn is_short_report(product: u16, buf: &[u8]) -> bool {
+    // USB's report has the same id and is 64 bytes; on Windows the short one comes padded to the
+    // pad's longest.
+    buf.first() == Some(&0x01)
+        && if DS4_PIDS.contains(&product) {
+            buf.len() >= 10 && buf.len() != 64
+        } else {
+            (10..64).contains(&buf.len()) || buf.len() == 78
+        }
+}
+
 /// The motion sensors in a DualSense input report (same reports as the touchpad): gyro (pitch,
 /// yaw, roll) and accelerometer (x, y, z), raw, and the sensor clock (0.33 µs ticks, wrapping).
 /// At state bytes 15-26 and 27-30 (SDL `PS5StatePacket_t`).
@@ -371,6 +384,9 @@ pub(crate) mod reader {
     /// Motion readings closer together than this are skipped (the page reads once a frame;
     /// each reading carries its own sensor time, so the console's orientation stays right).
     const MOTION_EVERY: Duration = Duration::from_millis(8);
+    /// Nothing but short reports for this many: the pad stays in that mode (one can come first
+    /// and the full ones a moment later).
+    const SHORT_REPORTS: u32 = 200;
 
     pub fn set(app: AppHandle, on: bool) {
         let mut cur = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
@@ -675,6 +691,8 @@ pub(crate) mod reader {
         let mut transport: Option<Transport> = None;
         let mut end = ReadEnd::Stopped;
         let mut write_failed = false;
+        let mut short_reports = 0u32;
+        let mut limited = false;
         while !stop.load(Ordering::Relaxed) {
             // The console's trigger effects, rumble and light bar, between two reads
             // (pad_dualsense.rs).
@@ -730,6 +748,23 @@ pub(crate) mod reader {
                     break;
                 }
             };
+            if is_short_report(product, &buf[..n]) {
+                short_reports = short_reports.saturating_add(1);
+                if short_reports == SHORT_REPORTS {
+                    limited = true;
+                    pad_dualsense::note(&format!(
+                        "[pad-touchpad] the {} sends Bluetooth's short report: no finger \
+                         positions, so no swipes until it is on a cable",
+                        pad_model(product)
+                    ));
+                    let _ = app.emit("pad-touchpad-limited", true);
+                }
+            } else if short_reports > 0 && parse_touch_report(product, &buf[..n]).is_some() {
+                short_reports = 0;
+                if std::mem::take(&mut limited) {
+                    let _ = app.emit("pad-touchpad-limited", false);
+                }
+            }
             let Some(r) = parse_touch_report(product, &buf[..n]) else {
                 continue;
             };
@@ -782,6 +817,9 @@ pub(crate) mod reader {
         }
         if sent != TouchEvent::default() {
             let _ = app.emit("pad-touchpad", TouchEvent::default());
+        }
+        if limited {
+            let _ = app.emit("pad-touchpad-limited", false);
         }
         if motion_at.is_some() {
             let _ = app.emit("pad-motion", None::<MotionEvent>);
@@ -846,6 +884,30 @@ pub fn pad_touchpad_set(app: tauri::AppHandle, on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_bluetooth_report_is_told_from_a_full_one() {
+        let b = |id: u8, len: usize| {
+            let mut v = vec![0u8; len];
+            v[0] = id;
+            v
+        };
+        for (pid, full_bt) in [
+            (0x09cc, 0x11),
+            (0x05c4, 0x11),
+            (0x0ce6, 0x31),
+            (0x0df2, 0x31),
+        ] {
+            assert!(is_short_report(pid, &b(0x01, 10)), "{pid:x}");
+            assert!(
+                is_short_report(pid, &b(0x01, 78)),
+                "{pid:x} padded by Windows"
+            );
+            assert!(!is_short_report(pid, &b(0x01, 64)), "{pid:x} USB");
+            assert!(!is_short_report(pid, &b(full_bt, 78)), "{pid:x} full");
+            assert!(!is_short_report(pid, &[]), "{pid:x} nothing");
+        }
+    }
 
     #[test]
     fn output_reports_go_to_a_dualshock4_only_on_usb_or_in_its_full_bluetooth_report() {

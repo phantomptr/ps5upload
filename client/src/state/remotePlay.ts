@@ -12,6 +12,7 @@ import {
   mergePads,
   padFromGamepads,
   padFromKeys,
+  swipesFromKeys,
   saveKeymap,
   type KeyAction,
   type PadState,
@@ -31,11 +32,13 @@ import { discardBody } from "../lib/discardBody";
 import { setGameMode } from "../lib/gameMode";
 import { setScreenWakeReason } from "../lib/androidScreenWake";
 import { setPadForwardReason } from "../lib/androidPadBridge";
+import "../lib/padTouchpadNative";
 import { installPadTouchReceiver, padMotion, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
 import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen, PadLight, PadRumble } from "../lib/dualSense";
 import { applyControls } from "../lib/gameControls";
 import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
-import { DEFAULT_BUTTON_MAP, readButtonMap, remapPad, type ButtonMap } from "../lib/rpButtonMap";
+import { SwipePlayer } from "../lib/padSwipe";
+import { DEFAULT_BUTTON_MAP, readButtonMap, remapPad, swipesHeld, type ButtonMap } from "../lib/rpButtonMap";
 import { comboToPs } from "../lib/psButton";
 import type { CodecPref } from "../lib/rpHdr";
 import { nextKeyboard, type RpKeyboardState } from "../lib/rpKeyboard";
@@ -404,21 +407,24 @@ function readPad(): PadState {
   // rule as its buttons, and the click is the touchpad button whatever the browser reports.
   const pt = live ? padTouchState() : null;
   // Controller buttons sent as Settings › Controller buttons says (the keyboard has its own map).
-  const mapped = remapPad(pt?.click ? { ...read, buttons: read.buttons | PadButton.TOUCHPAD } : read, s.prefs.buttonMap);
+  const asRead = pt?.click ? { ...read, buttons: read.buttons | PadButton.TOUCHPAD } : read;
+  const mapped = remapPad(asRead, s.prefs.buttonMap);
   // Create + Options together as PS, when turned on (a controller whose own home button never
   // gets here: lib/psButton.ts).
   const pads = s.prefs.psCombo ? { ...mapped, buttons: comboToPs(mapped.buttons, true) } : mapped;
   const both = mergePads(mergePads(keys, pads), rpInput.touchPad);
+  // Swipes sent by a button or a key (a controller with no touchpad). A real finger comes first.
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const swipe = rpSwipes.read([...swipesHeld(asRead, s.prefs.buttonMap), ...swipesFromKeys(held, s.keymap)], now);
   const merged = {
     ...both,
     // The page's own PS button (the bar's, the menu's).
     buttons: rpInput.ps ? both.buttons | PadButton.PS : both.buttons,
-    touch: rpInput.touch ?? pt?.touch ?? rpInput.touchPad.touch ?? null,
+    touch: rpInput.touch ?? pt?.touch ?? rpInput.touchPad.touch ?? swipe,
     // A phone's motion, else a DualSense's (read with its touchpad, same rule).
     motion: rpInput.motion ?? (live ? padMotion() : null),
   };
   // The running game's turbo, mouse aim and macros (Game panel › Controls).
-  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
   const out = applyControls(merged, controls, rpInput.held, rpControls, now);
   // Which inputs fed the pad this session, for the engine's controller check (lib/padFrom.ts).
   if (padActive(read)) padInputs.add("controller");
@@ -429,6 +435,9 @@ function readPad(): PadState {
   // The host's room shortcuts (TOUCHPAD + L1 / R1 / △) while their Play Room's view is up.
   return hostRoom.padThroughChords(out, chordKey(rpGamepads()), now);
 }
+
+/** The swipes of Settings › Controller buttons and Keyboard controls. */
+const rpSwipes = new SwipePlayer();
 
 /** The inputs that fed the pad since the stream started (lib/padFrom.ts). */
 const padInputs = new Set<PadInput>();

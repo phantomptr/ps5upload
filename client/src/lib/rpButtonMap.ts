@@ -4,6 +4,7 @@
 // so it is the same for every controller: swap ✕ and ○, put Create on a back button's L3...
 // Sticks are left as they are. Saved with the other Remote Play settings (state/remotePlay.ts).
 
+import { SWIPE_DIRS, type SwipeDir } from "./padSwipe";
 import { PadButton, type PadState } from "./remotePlayStream";
 
 /** A controller button, by the PS5 button it is in the standard layout (L2/R2 are analog). */
@@ -29,7 +30,17 @@ export type PadControl =
 
 /** What each controller button sends instead of itself; "none" turns it off. A button not in the
  *  map sends itself, so the empty map is the default. */
-export type ButtonMap = Partial<Record<PadControl, PadControl | "none">>;
+export type ButtonMap = Partial<Record<PadControl, PadTarget>>;
+
+/** What a button can send: another button, a swipe across the touchpad (for a controller without
+ *  one, lib/padSwipe.ts), or nothing. */
+export type PadTarget = PadControl | SwipeTarget | "none";
+export type SwipeTarget = `swipe_${SwipeDir}`;
+
+export const SWIPE_TARGETS: ReadonlyArray<{ id: SwipeTarget; dir: SwipeDir }> = SWIPE_DIRS.map((dir) => ({
+  id: `swipe_${dir}`,
+  dir,
+}));
 
 export const DEFAULT_BUTTON_MAP: ButtonMap = {};
 
@@ -55,7 +66,8 @@ export const PAD_CONTROLS: ReadonlyArray<{ id: PadControl; label: string; bit: n
   { id: "touchpad", label: "Touchpad press", bit: PadButton.TOUCHPAD },
 ];
 
-const BY_ID = new Map(PAD_CONTROLS.map((c) => [c.id, c]));
+const SWIPE_BY_ID = new Map<string, SwipeDir>(SWIPE_TARGETS.map((s) => [s.id, s.dir]));
+const BY_ID = new Map<string, (typeof PAD_CONTROLS)[number]>(PAD_CONTROLS.map((c) => [c.id, c]));
 /** Every button bit a control can carry (the ones the remap rewrites). */
 const MAPPED_BITS = PAD_CONTROLS.reduce((m, c) => m | (c.bit ?? 0), 0);
 
@@ -82,7 +94,7 @@ export function remapPad(p: PadState, map: ButtonMap): PadState {
     const v = level(p, ctl.id);
     if (v <= 0) continue;
     const to = map[ctl.id] ?? ctl.id;
-    if (to === "none") continue;
+    // "none", or a swipe (swipesHeld): the button itself sends nothing.
     const target = BY_ID.get(to);
     if (!target) continue;
     if (target.bit === null) {
@@ -95,8 +107,18 @@ export function remapPad(p: PadState, map: ButtonMap): PadState {
   return out;
 }
 
+/** The swipes `map` has on the buttons and triggers down in `p` (as read, before [`remapPad`]). */
+export function swipesHeld(p: PadState, map: ButtonMap): SwipeDir[] {
+  const out: SwipeDir[] = [];
+  for (const [from, to] of Object.entries(map)) {
+    const dir = SWIPE_BY_ID.get(to);
+    if (dir && level(p, from as PadControl) > 0.5) out.push(dir);
+  }
+  return out;
+}
+
 /** `map` with `from` sending `to` (sending itself is dropped from the map). */
-export function setMapping(map: ButtonMap, from: PadControl, to: PadControl | "none"): ButtonMap {
+export function setMapping(map: ButtonMap, from: PadControl, to: PadTarget): ButtonMap {
   const next = { ...map };
   if (to === from) delete next[from];
   else next[from] = to;
@@ -109,8 +131,8 @@ export function readButtonMap(v: unknown): ButtonMap {
   const out: ButtonMap = {};
   for (const [from, to] of Object.entries(v as Record<string, unknown>)) {
     if (!BY_ID.has(from as PadControl) || typeof to !== "string") continue;
-    if (to !== "none" && !BY_ID.has(to as PadControl)) continue;
-    if (to !== from) out[from as PadControl] = to as PadControl | "none";
+    if (to !== "none" && !BY_ID.has(to) && !SWIPE_BY_ID.has(to)) continue;
+    if (to !== from) out[from as PadControl] = to as PadTarget;
   }
   return out;
 }

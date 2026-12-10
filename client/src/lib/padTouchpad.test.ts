@@ -14,9 +14,11 @@ import {
   parseDualSenseReport,
   parseTouchReport,
   resetPadTouchpadForTest,
+  setNativeTouchpadReader,
   setPadTouchpad,
   touchFromRaw,
   webHidTouchpadAvailable,
+  webHidTouchpadConnected,
 } from "./padTouchpad";
 
 /** A finger's four bytes: up flag + id, then 12-bit x and y. */
@@ -220,6 +222,90 @@ describe("the touchpad state", () => {
     expect(padTouchpadBusy(3000 + 10 * PAD_TOUCH_QUIET_MS)).toBe(true); // held
     applyNativePadTouch({ click: false }, 4000);
     expect(padTouchpadBusy(4000 + PAD_TOUCH_QUIET_MS)).toBe(false);
+  });
+
+  it("keeps a friend's game's touchpad on when the stream here says off", () => {
+    const told: boolean[] = [];
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    try {
+      setNativeTouchpadReader((on) => told.push(on));
+      setPadTouchpad(true, undefined, "guest");
+      setPadTouchpad(false);
+      expect(told).toEqual([false, true, true]);
+      setPadTouchpad(false, undefined, "guest");
+      expect(told[told.length - 1]).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  describe("a browser's controller (WebHID)", () => {
+    class Pad extends EventTarget {
+      opened = false;
+      vendorId = 0x054c;
+      constructor(public productId = 0x09cc) {
+        super();
+      }
+      async open() {
+        this.opened = true;
+      }
+      send(b: Uint8Array) {
+        this.dispatchEvent(Object.assign(new Event("inputreport"), { reportId: b[0], data: new DataView(b.slice(1).buffer) }));
+      }
+    }
+    class Hid extends EventTarget {
+      constructor(public granted: Pad[]) {
+        super();
+      }
+      getDevices = async () => this.granted;
+      requestDevice = async () => this.granted;
+      say(type: "connect" | "disconnect", device: Pad) {
+        this.dispatchEvent(Object.assign(new Event(type), { device }));
+      }
+    }
+    const nav = navigator as Navigator & { hid?: unknown };
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    const down = ds4(0x01, false, finger(true, 3, 960, 100), UP);
+    const up = ds4(0x01, false, UP, UP);
+    afterEach(() => {
+      delete nav.hid;
+    });
+
+    it("lets go of the finger when the controller goes away, and reads it again when it is back", async () => {
+      const pad = new Pad();
+      const h = new Hid([pad]);
+      nav.hid = h;
+      setPadTouchpad(true);
+      await settle();
+      expect(webHidTouchpadConnected()).toBe(true);
+      pad.send(down);
+      expect(padTouchState().touch).not.toBeNull();
+
+      h.say("disconnect", pad);
+      expect(padTouchState()).toEqual({ touch: null, click: false });
+      expect(webHidTouchpadConnected()).toBe(false);
+
+      pad.opened = false;
+      h.say("connect", pad);
+      await settle();
+      pad.send(down);
+      expect(padTouchState().touch).not.toBeNull();
+      pad.send(up);
+      expect(padTouchState().touch).toBeNull();
+    });
+
+    it("is not lifted by another controller lying idle", async () => {
+      const used = new Pad();
+      const idle = new Pad(0x05c4);
+      nav.hid = new Hid([used, idle]);
+      setPadTouchpad(true);
+      await settle();
+      used.send(down);
+      idle.send(up);
+      expect(padTouchState().touch).not.toBeNull();
+      used.send(up);
+      expect(padTouchState().touch).toBeNull();
+    });
   });
 
   it("offers WebHID only in a browser that has it", () => {
