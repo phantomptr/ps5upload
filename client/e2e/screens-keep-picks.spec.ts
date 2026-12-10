@@ -192,3 +192,71 @@ test("the user picked for a PS4's saves stays picked after a look at another scr
   await page.waitForTimeout(1000);
   await expect(user).toHaveValue(String(bob.uid));
 });
+
+test("an image opened in Workshop keeps its changes, and still works, after a look at another screen", async ({ page }) => {
+  const file = (name: string) => ({ name, is_dir: false, size: 10, files: 1 });
+  await mock(page, (path, body) => {
+    if (path === "/api/fpkg/inspect")
+      return {
+        source: "image /games/Astro.exfat",
+        files: 2,
+        bytes: 20,
+        content_id: "UP9000-PPSA01234_00-ASTROBOT00000000",
+        title: "Astro Bot",
+        planned_size: 1 << 20,
+        output_free: 1 << 40,
+        checks: [],
+      };
+    if (path !== "/api/image/browse") return undefined;
+    const dir = (body as { dir?: string }).dir ?? "";
+    return {
+      filesystem: "exfat",
+      compressed: false,
+      editable: true,
+      dir,
+      entries: dir ? [file("inner.bin")] : [{ name: "sub", is_dir: true, size: 10, files: 1 }, file("readme.txt")],
+      total_files: 2,
+      total_bytes: 20,
+      label: "exFAT",
+    };
+  });
+  await page.goto("/workshop?view=inside", { waitUntil: "domcontentloaded" });
+  const main = page.getByRole("main");
+  const source = main.locator("#fpkg-source");
+  await source.fill("/games/Astro.exfat", { timeout: 30_000 });
+  await source.blur();
+  await main.getByRole("button", { name: "Delete readme.txt" }).click({ timeout: 30_000 });
+  await expect(main.getByText("Changes for the edited copy (1)")).toBeVisible();
+  await awayAndBack(page);
+  await expect(main.getByText("Changes for the edited copy (1)")).toBeVisible();
+  await main.getByRole("button", { name: "sub", exact: true }).click();
+  await expect(main.getByText("inner.bin")).toBeVisible();
+});
+
+test("a copy that was cut off is said once, not at every switch of console", async ({ page }) => {
+  await page.addInitScript(
+    (host) =>
+      window.localStorage.setItem(
+        "ps5upload.fsUpload.v1",
+        JSON.stringify({
+          [host]: { why: "interrupted", srcPaths: ["/tmp/a"], destDir: "/data", steps: [], doneSteps: 0 },
+        }),
+      ),
+    A.host,
+  );
+  await mock(page, () => undefined, [A, B]);
+  await page.goto("/faq", { waitUntil: "domcontentloaded" });
+  const tab = (id: string) => page.locator(`[data-console-id="${id}"]:visible`);
+  await expect(tab(A.id)).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+  const told = () =>
+    page.evaluate(
+      () => (window.localStorage.getItem("ps5upload.notifications.v1") ?? "").split("was interrupted").length - 1,
+    );
+  await expect.poll(told).toBe(1);
+  for (const id of [B.id, A.id, B.id]) {
+    await tab(id).click();
+    await expect(tab(id)).toHaveAttribute("aria-current", "page");
+  }
+  await page.waitForTimeout(500);
+  expect(await told()).toBe(1);
+});
