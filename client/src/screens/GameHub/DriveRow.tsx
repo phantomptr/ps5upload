@@ -3511,7 +3511,7 @@ function MountModal({
                     title={p.hint}
                     className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
                       active
-                        ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent-contrast)]"
+                        ? "border-[var(--color-accent)] bg-[var(--color-accent-solid)] text-[var(--color-accent-contrast)]"
                         : "border-[var(--color-border)] hover:bg-[var(--color-surface-3)]"
                     }`}
                   >

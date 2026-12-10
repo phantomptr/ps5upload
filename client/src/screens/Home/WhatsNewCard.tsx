@@ -95,7 +95,7 @@ export function WhatsNewCard() {
             <Link
               to="/play?mode=rooms"
               onClick={dismiss}
-              className="inline-flex items-center rounded-[var(--radius-card)] bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-accent,#fff)] max-md:min-h-11"
+              className="inline-flex items-center rounded-[var(--radius-card)] bg-[var(--color-accent-solid)] px-3 py-1.5 text-xs font-medium text-[var(--color-on-accent,#fff)] max-md:min-h-11"
               data-testid="home-whats-new-rooms"
             >
               {tr("whats_new_13_open", undefined, "Open Play Room")}

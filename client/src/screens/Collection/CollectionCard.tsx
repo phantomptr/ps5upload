@@ -395,7 +395,7 @@ export const CollectionCard = memo(function CollectionCard({
                       aria-hidden
                       className={`grid size-5 place-items-center rounded-full border ${
                         selected
-                          ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
+                          ? "border-[var(--color-accent)] bg-[var(--color-accent-solid)] text-white"
                           : "border-white/70 bg-black/40"
                       }`}
                     >

@@ -52,7 +52,7 @@ function TvButton({
       data-tv-primary={primary ? "" : undefined}
       className={`inline-flex min-h-14 min-w-0 max-w-full items-center justify-center gap-3 rounded-2xl px-6 py-3 text-start text-lg font-semibold transition-colors sm:min-h-16 sm:px-8 sm:text-xl ${
         primary
-          ? "bg-[var(--color-accent)] text-[var(--color-accent-contrast)] hover:brightness-110"
+          ? "bg-[var(--color-accent-solid)] text-[var(--color-accent-contrast)] hover:brightness-110"
           : "border border-[var(--color-border)] bg-[var(--color-surface-3)] text-[var(--color-text)] hover:bg-[var(--color-surface-raised)]"
       }`}
     >

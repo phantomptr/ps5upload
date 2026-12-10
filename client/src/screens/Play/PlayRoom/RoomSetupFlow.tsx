@@ -184,7 +184,7 @@ export function RoomSetupFlow({
               onClick={() => canGoTo(stages, at, s) && setWant(s)}
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
                 s === at
-                  ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-on-accent,#fff)]"
+                  ? "border-[var(--color-accent)] bg-[var(--color-accent-solid)] text-[var(--color-on-accent,#fff)]"
                   : canGoTo(stages, at, s)
                     ? "border-[var(--color-border)] hover:bg-[var(--color-surface-3)]"
                     : "cursor-default border-[var(--color-border)] text-[var(--color-muted)] opacity-60"

@@ -188,7 +188,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   return (
     <section className="min-w-0 flex-1 space-y-2 rounded-lg bg-[var(--color-surface)] p-3" data-testid={`pt-step-${n}`}>
       <h4 className="flex items-center gap-2 text-sm font-semibold">
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent)] text-xs font-bold text-[var(--color-on-accent,#fff)]">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent-solid)] text-xs font-bold text-[var(--color-on-accent,#fff)]">
           {n}
         </span>
         {title}

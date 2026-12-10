@@ -133,7 +133,7 @@ export function ItemRow({
               unavailable
                 ? "bg-[var(--color-surface-2)] text-[var(--color-muted)]"
                 : on
-                  ? "bg-[var(--color-accent)] text-[var(--color-accent-contrast)]"
+                  ? "bg-[var(--color-accent-solid)] text-[var(--color-accent-contrast)]"
                   : "bg-[var(--color-surface-3)] text-[var(--color-text)]",
             ].join(" ")}
             aria-hidden
@@ -166,7 +166,7 @@ export function ItemRow({
               className={[
                 "grid h-6 w-6 shrink-0 place-items-center rounded-full border transition-colors",
                 on
-                  ? "border-transparent bg-[var(--color-accent)] text-[var(--color-accent-contrast)]"
+                  ? "border-transparent bg-[var(--color-accent-solid)] text-[var(--color-accent-contrast)]"
                   : "border-[var(--color-border-strong)] text-transparent",
                 busy ? "animate-pulse" : "",
               ].join(" ")}
