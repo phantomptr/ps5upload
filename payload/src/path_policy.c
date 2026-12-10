@@ -19,6 +19,23 @@ static char g_protected[PATH_MAX] = PROTECTED_DEFAULT;
  * trust store. The helper and the daemon reach it with plain open(2), never through a policy. The
  * test hook (path_policy_set_protected) moves only the trust store; this one is fixed. */
 #define PROTECTED_SMB "/data/ps5upload/smb"
+/* More of the helper's own secrets, reached only with plain open(2) by the modules that own them and
+ * by the apps through those modules' own calls (mesh.doc.*, the tailnet and profile calls):
+ *   tailnet    this console's Tailscale node keys (tailnet_node.h)
+ *   mesh       the shared documents (mesh.h); some hold Remote Play and wake keys
+ *   np-backup  copies of each user's PSN sign-in files (profile.h) */
+#define PROTECTED_TAILNET "/data/ps5upload/tailnet"
+#define PROTECTED_MESH "/data/ps5upload/mesh"
+#define PROTECTED_NP_BACKUP "/data/ps5upload/np-backup"
+
+/* The i-th protected directory, NULL past the last (PATH_PROTECTED_DIRS of them). */
+static const char *protected_dir(int i) {
+    static const char *const fixed[PATH_PROTECTED_DIRS - 1] = {
+        PROTECTED_SMB, PROTECTED_TAILNET, PROTECTED_MESH, PROTECTED_NP_BACKUP,
+    };
+    if (i == 0) return g_protected;
+    return i > 0 && i < PATH_PROTECTED_DIRS ? fixed[i - 1] : NULL;
+}
 
 void path_policy_set_protected(const char *dir) {
     snprintf(g_protected, sizeof g_protected, "%s", dir && dir[0] ? dir : PROTECTED_DEFAULT);
@@ -144,7 +161,9 @@ int path_in_protected(const char *p) {
     if (has_dotdot(p)) return 1;
     lex_normalize(p, norm, sizeof norm);
     canonical_of(p, canon, sizeof canon);
-    return in_dir(norm, canon, g_protected) || in_dir(norm, canon, PROTECTED_SMB);
+    for (int i = 0; i < PATH_PROTECTED_DIRS; i++)
+        if (in_dir(norm, canon, protected_dir(i))) return 1;
+    return 0;
 }
 
 int path_read_allowed(const char *p, int unsafe_read, int (*others)(const char *, int)) {
@@ -157,7 +176,9 @@ int path_contains_protected(const char *p) {
     if (has_dotdot(p)) return 1;
     lex_normalize(p, norm, sizeof norm);
     canonical_of(p, canon, sizeof canon);
-    return contains_dir(norm, canon, g_protected) || contains_dir(norm, canon, PROTECTED_SMB);
+    for (int i = 0; i < PATH_PROTECTED_DIRS; i++)
+        if (contains_dir(norm, canon, protected_dir(i))) return 1;
+    return 0;
 }
 
 int path_resolve_allowed(const char *p, int (*lexical_ok)(const char *)) {
@@ -227,13 +248,12 @@ int path_under_forms(const char *p, const char *lex, const char *canon) {
 }
 
 int path_protected_all_forms(char *forms) {
-    const char *dirs[2] = { g_protected, PROTECTED_SMB };
     int n = 0;
-    for (int d = 0; d < 2; d++) {
+    for (int d = 0; d < PATH_PROTECTED_DIRS; d++) {
         char *lex = forms + (size_t)n * PATH_MAX;
-        lex_normalize(dirs[d], lex, PATH_MAX);
+        lex_normalize(protected_dir(d), lex, PATH_MAX);
         n++;
-        canonical_of(dirs[d], forms + (size_t)n * PATH_MAX, PATH_MAX);
+        canonical_of(protected_dir(d), forms + (size_t)n * PATH_MAX, PATH_MAX);
         n++;
         for (int i = 0; n < PATH_PROTECTED_FORMS && data_alias(lex, i, forms + (size_t)n * PATH_MAX, PATH_MAX); i++)
             n++;

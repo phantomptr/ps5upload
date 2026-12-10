@@ -431,7 +431,7 @@ pub fn finish(addr: &str) -> Result<CheckoutState> {
         if msg.contains("fs_unmount_not_our_mount") {
             // Already unmounted (e.g. the console rebooted mid-session). The
             // image is intact on disk; carry on and put it back.
-        } else if msg.contains("fs_unmount_busy") {
+        } else if msg.contains("fs_unmount_busy") || msg.contains("game_running") {
             return Err(e).context(
                 "the edited image is still in use — close anything reading it on the PS5 \
                  (including a running game) and finish the edit session again",

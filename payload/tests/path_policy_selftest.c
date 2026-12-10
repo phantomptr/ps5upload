@@ -43,6 +43,15 @@ int main(void) {
         "/original_user/data/ps5upload/ava/identity",
         "/original_user/data/ps5upload/smb/daemon.key",
         "/ORIGINAL_USER/data/ps5upload/SMB",
+        /* the Tailscale node keys, the shared documents, the PSN sign-in copies */
+        "/data/ps5upload/tailnet",
+        "/data/ps5upload/tailnet/node.key",
+        "/user/data/ps5upload/tailnet/node.key",
+        "/data/ps5upload/mesh/v1/doc-state",
+        "/data/ps5upload/mesh/v1/doc-consoles",
+        "/original_user/data/ps5upload/MESH/v1/doc-backup-01",
+        "/data/ps5upload/np-backup/0x00000001.txt",
+        "/USER/data/ps5upload/np-backup",
     };
     static const char *const out[] = {
         "/data/ps5upload/avatars/a.png",
@@ -54,6 +63,10 @@ int main(void) {
         "/user/data/ps5upload/ava1_events.log",
         "/user/data/ps5upload/pkg_temp/a.pkg",
         "/user/data/ps5upload/smbx",
+        "/data/ps5upload/tailnet.log",
+        "/data/ps5upload/meshes",
+        "/data/ps5upload/np-backups/x",
+        "/data/ps5upload/backups/x",
         "/user/app/PPSA00000/eboot.bin",
         "/user/home/1/savedata_prospero/x",
         "/original_user/av_contents/photo/a.jpg",
@@ -122,7 +135,7 @@ int main(void) {
     {
         char *forms = malloc((size_t)PATH_PROTECTED_FORMS * PATH_MAX);
         int n = forms ? path_protected_all_forms(forms) : 0;
-        check("path_protected_all_forms", "(count)", n >= 6 && n <= PATH_PROTECTED_FORMS, 1);
+        check("path_protected_all_forms", "(count)", n == PATH_PROTECTED_FORMS, 1);
         for (i = 0; i < sizeof in / sizeof in[0]; i++)
             if (!strstr(in[i], "//") && !strstr(in[i], "/./"))
                 check("path_under_any_form", in[i], path_under_any_form(in[i], forms, n), 1);
