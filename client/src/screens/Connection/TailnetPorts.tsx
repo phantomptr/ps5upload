@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useOnChange } from "../../lib/useOnChange";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "../../components";
 import { useTr } from "../../state/lang";
@@ -29,7 +30,7 @@ export function ExtraPortsSection({
   const tr = useTr();
   const saved = ports?.list ?? "";
   const [text, setText] = useState(saved);
-  useEffect(() => setText(saved), [saved]);
+  useOnChange(saved, () => setText(saved));
   if (!ports) return null;
   const parsed = parseExtraPorts(text);
   const problem = portsProblem(tr, text);

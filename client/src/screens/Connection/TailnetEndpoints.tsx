@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useOnChange } from "../../lib/useOnChange";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "../../components";
 import { useTr } from "../../state/lang";
@@ -38,7 +39,7 @@ export function ExtraEndpointsSection({
   const saved = endpoints?.list ?? "";
   const [text, setText] = useState(saved);
   const [open, setOpen] = useState(saved !== "");
-  useEffect(() => setText(saved), [saved]);
+  useOnChange(saved, () => setText(saved));
   if (!endpoints) return null;
   const parsed = parseExtraEndpoints(text);
   const problem = endpointsProblem(tr, text);

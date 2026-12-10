@@ -5,6 +5,7 @@
 // keeps its own, encrypted; its trusted certificate goes with it).
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useOnChange } from "../../lib/useOnChange";
 import { AlertTriangle, HardDrive, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 import { Button, Card, Input, SegmentedControl, Toggle } from "../../components";
@@ -293,9 +294,13 @@ export function ConsoleShares({ pcServers }: { pcServers: Connection[] }) {
     }
   }, [host, up, tr]);
 
-  useEffect(() => {
+  // Another console only: a helper that missed one status check, or a look at another screen
+  // (the password is in a password manager, say), must not throw away a form being filled in.
+  useOnChange(host, () => {
     setShares(null);
     setForm(null);
+  });
+  useEffect(() => {
     void load();
   }, [load]);
 
