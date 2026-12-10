@@ -121,10 +121,63 @@ static inline int64_t pp_tailnet_hold_s(const pp_state *s) {
  * no failing probe, only the tailnet core noticing), so requiring one would miss real wakes, and a
  * missed wake runs fan and kernel work while the console resumes. Such a step holds background work
  * for the settle minute. */
-/* Did the clocks' movement across one poll say the process was frozen? */
+/* What the clocks' movement across one poll says (pp_classify_clocks). */
+enum {
+    PP_CLK_STEADY = 0,      /* an ordinary poll */
+    PP_CLK_REST = 1,        /* the process was frozen: a rest, for sure */
+    PP_CLK_REST_UNSURE = 2, /* the wall clock ran ahead with no sign of rest first: a rest, or a clock set forward */
+    PP_CLK_WALL_SET = 3,    /* the wall clock moved back against the monotonic one: a clock change, never a rest */
+};
+
+/* The decision, from the clocks' movement across one 5 s poll (seconds) and whether a sign of rest
+ * came first (rest_sign: GOING_DOWN before this poll, or the tailnet core closing itself on it).
+ *
+ *   1. The monotonic clock moved more than PP_FROZEN_POLL_S: REST. Nothing sets the monotonic clock,
+ *      so a clock change never moves it; only a freeze the system counted does (Pro, 13.60: 411 s
+ *      and 284 s were seen). A thread a game throttles stalls seconds, not a minute.
+ *   2. The wall clock ran more than PP_FROZEN_GAP_S ahead of the monotonic one: the monotonic clock
+ *      stopped while the process was frozen (13.60), or the clock was set forward while the process
+ *      ran. The clocks alone cannot tell these apart: FreeBSD's uptime clock is the monotonic one
+ *      (both read the same counter), so on 13.60 no clock but the wall clock counts the rest. A sign of
+ *      rest first makes it REST; without one it is REST_UNSURE, which is handled as a wake (holding
+ *      background work for the settle minute and rebinding listeners is harmless after a clock
+ *      change; missing a wake is not) and logged as unsure. The wake watchdog writes nothing either
+ *      way unless the ucred really changed (wake_watchdog.h).
+ *   3. The wall clock fell more than PP_FROZEN_GAP_S behind the monotonic one (and rule 1 did not
+ *      apply): WALL_SET, the clock was set back. Never a wake.
+ *   4. Both moved more than PP_FROZEN_POLL_S together (the monotonic one past PP_FROZEN_POLL_S -
+ *      PP_FROZEN_GAP_S, so not a clock change): REST.
+ *
+ * The helper's own clock step (the app's time sync) is taken out before this runs
+ * (sys_time_clocks_now). */
+static inline int pp_classify_clocks(int64_t real_elapsed_s, int64_t mono_elapsed_s, int rest_sign) {
+    int64_t gap = real_elapsed_s - mono_elapsed_s;
+    if (mono_elapsed_s > PP_FROZEN_POLL_S) return PP_CLK_REST;
+    if (gap > PP_FROZEN_GAP_S) return rest_sign ? PP_CLK_REST : PP_CLK_REST_UNSURE;
+    if (gap < -PP_FROZEN_GAP_S) return PP_CLK_WALL_SET;
+    if (real_elapsed_s > PP_FROZEN_POLL_S) return PP_CLK_REST;
+    return PP_CLK_STEADY;
+}
+
+/* Is it handled as a wake? */
+static inline int pp_clk_is_wake(int clk) { return clk == PP_CLK_REST || clk == PP_CLK_REST_UNSURE; }
+
+/* How long the console rested, for the logs and the power.woke event: the larger movement (the one
+ * clock that kept counting). */
+static inline int64_t pp_rest_s(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
+    return real_elapsed_s > mono_elapsed_s ? real_elapsed_s : mono_elapsed_s;
+}
+
+/* Did the clocks' movement across one poll say the process was frozen (no sign of rest known)? */
 static inline int pp_clocks_say_frozen(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
-    if (real_elapsed_s - mono_elapsed_s > PP_FROZEN_GAP_S) return 1;
-    return real_elapsed_s > PP_FROZEN_POLL_S || mono_elapsed_s > PP_FROZEN_POLL_S;
+    return pp_clk_is_wake(pp_classify_clocks(real_elapsed_s, mono_elapsed_s, 0));
+}
+
+static inline const char *pp_clk_name(int clk) {
+    return clk == PP_CLK_REST          ? "rest"
+           : clk == PP_CLK_REST_UNSURE ? "rest_or_clock_set_forward"
+           : clk == PP_CLK_WALL_SET    ? "clock_set_back"
+                                       : "steady";
 }
 
 /* Does a failing socket call with this errno say "the network is going away"? Resource limits
@@ -236,12 +289,17 @@ static inline const char *pp_why_name(int why) {
 /* Our power.control standby is about to run. Safe from any thread. */
 void power_phase_note_standby(void);
 /* Called by the wake watchdog after each poll with the clocks' movement across it. Runs the probe,
- * updates the phase (a wake when pp_clocks_say_frozen), pauses/resumes the tailnet node, rotates
+ * updates the phase (a wake when pp_classify_clocks says REST or REST_UNSURE; on a wake it also
+ * emits the console event power.woke {"rest_s","sure","wakes"}), pauses/resumes the tailnet node, rotates
  * stderr.log when it grew too big, and logs transitions. Returns the phase after the update. */
 int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s);
 /* 1 while fan and kernel work should wait (any phase but NORMAL). Lock-free, any thread. */
 int power_phase_quiet(void);
 /* Current phase (PP_*), lock-free. */
 int power_phase_current(void);
+/* Wakes seen since start (each REST or REST_UNSURE poll), lock-free. A listener that compares it
+ * with the count it last saw rebinds when it moved: on 13.60 the process survives rest but its
+ * listeners go deaf. */
+unsigned power_phase_wakes(void);
 
 #endif /* PS5UPLOAD2_POWER_PHASE_H */

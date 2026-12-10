@@ -46,6 +46,18 @@ static void gate(void) {
     check(!wake_watchdog_should_recover(3600, 3600, WAKE_UCRED_UNKNOWN),
           "an unreadable ucred fails closed");
     check(!wake_watchdog_should_look(-3600, 5), "a clock set back does not earn a look");
+    check(!wake_watchdog_should_look(-3600, 60), "set back across a slow poll: still no look");
+
+    /* Every pair the power phase calls a clock change (or nothing) is never a write, whatever the
+     * ucred says; a clock set forward with the ucred as it was is none either. */
+    int bad = 0;
+    for (int64_t real = -7200; real <= 7200; real += 15)
+        for (int64_t mono = 0; mono <= 120; mono += 5) {
+            int clk = pp_classify_clocks(real, mono, 0);
+            if (!pp_clk_is_wake(clk) && wake_watchdog_should_recover(real, mono, WAKE_UCRED_CHANGED)) bad++;
+            if (wake_watchdog_should_recover(real, mono, WAKE_UCRED_SAME)) bad++;
+        }
+    check(bad == 0, "no write on a clock change or an unchanged ucred, over a grid of clock pairs");
 }
 
 static void compare(void) {

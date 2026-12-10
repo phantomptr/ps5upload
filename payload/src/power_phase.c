@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "config.h"
+#include "console_events.h"
 #include "hw_info.h"
 #include "kernel_rw_lock.h"
 #include "sony_api_lock.h"
@@ -30,6 +31,7 @@ static pp_state g_pp = {PP_NORMAL, PP_WHY_NONE, 0, 0, PP_OK_PROBES, 0, 0, 0, 0};
 /* What apply_tailnet_locked last asked the node for (-1 = nothing yet): each change is a line. */
 static int g_tn_want = -1;
 static atomic_int g_phase = PP_NORMAL;
+static atomic_uint g_wakes;
 
 /* Probe failures are logged once per episode, again when the errno or step changes, and at most
  * once a minute otherwise. Under g_mu. */
@@ -203,7 +205,6 @@ void power_phase_note_standby(void) {
 }
 
 int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
-    int jumped = pp_clocks_say_frozen(real_elapsed_s, mono_elapsed_s);
     int err = 0;
     const char *step = "";
     /* Outside the lock: the standby path must never wait on a socket call. */
@@ -217,11 +218,16 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
 
     pthread_mutex_lock(&g_mu);
     int before = g_pp.phase;
+    /* A sign of rest before the clocks jumped apart: going down already, or the tailnet core closing
+     * itself on this very poll (it reports that before the freeze). */
+    int clk = pp_classify_clocks(real_elapsed_s, mono_elapsed_s, before == PP_GOING_DOWN || tn_down);
+    int jumped = pp_clk_is_wake(clk);
     /* Before the wake: a core that closed itself and then froze reports both on this poll, in that
      * order. */
     int tn_changed = tn_down ? pp_on_tailnet_down(&g_pp, now) : 0;
     if (jumped) {
         pp_on_wake(&g_pp, now);
+        atomic_store(&g_wakes, g_pp.wakes);
         g_fail_logged_step = NULL;
         g_fail_count = 0;
     }
@@ -251,12 +257,27 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
     }
 
     if (jumped) {
-        log_transition_locked("woke (process was frozen)", real_elapsed_s, mono_elapsed_s);
+        char what[160];
+        snprintf(what, sizeof what, "woke from rest after %llds (%s)", (long long)pp_rest_s(real_elapsed_s, mono_elapsed_s),
+                 clk == PP_CLK_REST ? "the process was frozen" : "unsure: no sign of rest first, or the clock was set forward");
+        log_transition_locked(what, real_elapsed_s, mono_elapsed_s);
     } else if (changed || before != g_pp.phase) {
         log_transition_locked(g_pp.phase == PP_GOING_DOWN ? "going to rest?" : "settled", real_elapsed_s, mono_elapsed_s);
     }
+    if (clk == PP_CLK_WALL_SET)
+        pp_log(0, "wall clock set back %llds against the monotonic clock: a clock change, not a rest",
+               (long long)(mono_elapsed_s - real_elapsed_s));
     int phase = g_pp.phase;
+    unsigned wakes = g_pp.wakes;
     pthread_mutex_unlock(&g_mu);
+
+    /* The engine's console feed (console_events.h): outside g_mu, the journal has its own leaf lock. */
+    if (jumped) {
+        char data[96];
+        snprintf(data, sizeof data, "\"rest_s\":%lld,\"sure\":%s,\"wakes\":%u",
+                 (long long)pp_rest_s(real_elapsed_s, mono_elapsed_s), clk == PP_CLK_REST ? "true" : "false", wakes);
+        cev_emit("power.woke", data);
+    }
 
     log_size_guard(phase != PP_NORMAL);
     return phase;
@@ -265,3 +286,5 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
 int power_phase_quiet(void) { return atomic_load(&g_phase) != PP_NORMAL; }
 
 int power_phase_current(void) { return atomic_load(&g_phase); }
+
+unsigned power_phase_wakes(void) { return atomic_load(&g_wakes); }

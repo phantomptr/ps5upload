@@ -439,7 +439,7 @@ pub struct ConsoleEvent {
     pub at: u64,
     /// `task.started`, `task.progress`, `task.ended`, `queue.changed`, `lease.taken`,
     /// `lease.released`, `lease.expired`, `library.changed`, `titles.changed`,
-    /// `install.started`, `install.ended`, `helper.stopping`.
+    /// `install.started`, `install.ended`, `helper.stopping`, `power.woke`.
     pub kind: String,
     #[serde(default)]
     pub data: Value,
