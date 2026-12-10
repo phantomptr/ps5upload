@@ -522,6 +522,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/payloads/updates"),
     ("POST", "/api/payloads/updates/apply"),
     ("POST", "/api/payloads/updates/check"),
+    ("DELETE", "/api/payloads/{id}/download"),
     ("POST", "/api/payloads/{id}/download"),
     ("GET", "/api/payloads/{id}/releases"),
     ("GET", "/api/payloads/{id}/releases/latest"),

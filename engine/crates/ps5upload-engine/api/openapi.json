@@ -4078,6 +4078,25 @@
         ],
         "type": "string"
       },
+      "DownloadBody": {
+        "properties": {
+          "file": {
+            "description": "The file of that release. Absent: the one the catalogue picks.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "description": "The release's tag. Absent: the newest stable release.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "DownloadCancelRequest": {
         "properties": {
           "id": {
@@ -35353,8 +35372,8 @@
       }
     },
     "/api/payloads/{id}/download": {
-      "post": {
-        "description": "POST /api/payloads/{id}/download: refused (410 `payload_downloads_removed`). The app no\nlonger downloads payloads; the answer names the payload's project page.",
+      "delete": {
+        "description": "DELETE /api/payloads/{id}/download → {removed}: the payload's copies on this computer.",
         "parameters": [
           {
             "in": "path",
@@ -35373,35 +35392,55 @@
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
           },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Error"
-                    },
-                    {
-                      "properties": {
-                        "code": {},
-                        "error": {
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    }
-                  ]
-                }
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "{removed}: the payload's copies on this computer",
+        "tags": [
+          "payloads"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "none"
+        }
+      },
+      "post": {
+        "description": "POST /api/payloads/{id}/download {tag?, file?} → the copy on this computer, with the file's\nSHA-256: downloads a catalogue payload from its project's release (checked against its size and\nthe release's checksum file when there is one). The copy it replaces stays if anything fails,\nand is kept for a rollback otherwise.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadBody"
               }
-            },
-            "description": "Gone"
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "description": "Success. The handler builds this answer in a way the generator cannot read."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
           },
           "default": {
             "$ref": "#/components/responses/Error",
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Refused (410 `payload_downloads_removed`)",
         "tags": [
           "payloads"
         ],
@@ -39978,7 +40017,7 @@
     },
     "/api/ps5/app/restore/candidates": {
       "get": {
-        "description": "`GET /api/ps5/app/restore/candidates?addr=`: every title with an app folder on the internal\ndrive, USB extended storage or M.2 that app.db does not list, with the helper's check of each\n(`check.state` `restorable` can be put back; `pending` has a restore to finish). Read-only.\napp.db must answer in full: a partial list could make a listed game look missing.",
+        "description": "`GET /api/ps5/app/restore/candidates?addr=`: every title with an app folder on the internal\ndrive, USB extended storage or M.2 that app.db does not list, with the helper's check of each\n(`check.state` `restorable` can be put back; `pending` has a restore to finish). Read-only.\napp.db must answer in full: a partial list could make a listed game look missing.\n\n`leftovers`: titles that still have their info folder (so the installed list shows them) with\nnothing of the game left: not in app.db, no package on any connected drive, not a folder game\n(#1165). Clean Up offers them.",
         "parameters": [
           {
             "in": "query",
@@ -40000,6 +40039,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "leftovers": {},
                     "ok": {
                       "type": "boolean"
                     },
