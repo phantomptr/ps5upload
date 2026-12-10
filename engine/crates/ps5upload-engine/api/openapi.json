@@ -39334,6 +39334,116 @@
         }
       }
     },
+    "/api/ps5/app/hub": {
+      "post": {
+        "description": "Opens a game's Game Hub page on the console's screen (the helper's `app.link`, a console link\nhanded to the system UI). Like a launch it takes the screen: with friends playing through Play\nTogether, 409 `friends_playing` unless confirmed. 501 `unsupported` from a helper too old to\nknow console links; 502 with the reason when the console refuses or its firmware cannot.",
+        "parameters": [
+          {
+            "description": "`1` (or `true`): stop even though friends are playing.",
+            "in": "query",
+            "name": "confirm_friends",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "`1`: go ahead even though friends are playing through Play Together. Without it (or `confirm_friends`), the route answers 409 `friends_playing` while anyone is in.",
+            "in": "header",
+            "name": "X-Confirm-Friends",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppLaunchReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FriendsPlaying"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict. `friends_playing`: friends are playing on this PS5 through Play Together and this would end their game; ask, then send it again confirmed."
+          },
+          "501": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not implemented"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Open a game's Game Hub on the console",
+        "tags": [
+          "games"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "friends_guard": true,
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/ps5/app/launch": {
       "post": {
         "description": "Launch an installed title on the console.\n\nA launch replaces the game running now: with friends playing through Play Together, 409\n`friends_playing` unless confirmed (together_guard.rs).",

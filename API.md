@@ -147,6 +147,7 @@ With nobody in, these routes work as they always did. The engine's own work is n
 | `POST /api/ps5/process/kill` | always |
 | `POST /api/ps5/app/lifecycle` | `kill`, `suspend` (not `resume`, `list`) |
 | `POST /api/ps5/app/launch`, `POST /api/play/app/open` | always (a launch replaces the running game) |
+| `POST /api/ps5/app/hub` | always (the Game Hub takes the screen) |
 | `POST /api/ps5/helper/stop` | always (the helper runs friends' controllers) |
 | `POST /api/ps5/helper/uninstall` | unless `check: true` |
 | `POST /api/payload/send` | when the payload is the helper (the raw-body form takes the header or the query) |

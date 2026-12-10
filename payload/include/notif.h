@@ -27,6 +27,10 @@ int notif_send(const char *msg, int level);
  * see, such as a Remote Play PIN. */
 int notif_send_kept(const char *shown, const char *kept, int level);
 
+/* Keeps `msg` in the ring (and its file) without showing anything: for a notice the caller put on
+ * the TV itself (launch_link_notice). No Sony call. */
+int notif_keep(const char *msg, int level);
+
 /* notif_send plus the sony_api_lock it needs for sceNotificationSend. notif_send itself takes no lock
  * (Remote Play calls it with the lock already held, and the mutex is not recursive); every other caller
  * uses this one. Do not call it with sony_api_lock held. */

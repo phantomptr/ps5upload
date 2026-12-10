@@ -249,6 +249,22 @@ int main(void) {
     }
     printf("✓ a launch of a title not in app.db stops before the ShellUI and fallback routes\n");
 
+    /* The launch by link is the last route: after the in-process ladder, for a signed-in user, once
+     * (never before the no-user, not-in-app.db or final-refusal stops). */
+    {
+        const char *body = fn_body("int launch_title(const char *title_id, const char **err_reason_out,");
+        long refuse = pos_in(body, "\"launch_not_in_database: rc=");
+        long final = pos_in(body, "launch_refusal_is_final(rc_ss)");
+        long ladder = pos_in(body, "rc = g_reg.launch_app_sys(title_id, NULL, NULL);");
+        long gate = pos_in(body, "if (fg_user_is_real(fg_user)) {\n        char uri[64];");
+        long link = pos_in(body, "launch_link_open(");
+        long all = pos_in(body, "\"launch_all_strategies_failed: param=%d null=%d sys=%d\"");
+        assert(refuse >= 0 && final > refuse && ladder > final);
+        assert(gate > ladder && link > gate && all > link);
+        assert(pos_in(body + link + 1, "launch_link_open(") < 0 && "the link is asked once");
+    }
+    printf("✓ the launch by link runs once, last, and only for a signed-in user\n");
+
     free(g_src);
     rm_rf(g_root);
     return 0;

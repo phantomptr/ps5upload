@@ -305,8 +305,20 @@ int notif_send(const char *msg, int level) {
     return notif_send_kept(msg, msg, level);
 }
 
+static int notif_record(const char *shown, const char *msg, int level);
+
 int notif_send_kept(const char *shown, const char *msg, int level) {
     if (!msg || !shown) return -1;
+    return notif_record(shown, msg, level);
+}
+
+int notif_keep(const char *msg, int level) {
+    if (!msg) return -1;
+    return notif_record(NULL, msg, level);
+}
+
+/* Keeps `msg` in the ring and shows `shown` on the TV (NULL: the caller showed it). */
+static int notif_record(const char *shown, const char *msg, int level) {
     if (!valid_level(level)) level = NOTIF_LEVEL_INFO;
 
     size_t msg_len = strlen(msg);
@@ -329,7 +341,7 @@ int notif_send_kept(const char *shown, const char *msg, int level) {
     notif_persist_locked();
     pthread_mutex_unlock(&s_ring_mtx);
 
-    NOTIF_SHOW(shown);
+    if (shown) NOTIF_SHOW(shown);
     return 0;
 }
 

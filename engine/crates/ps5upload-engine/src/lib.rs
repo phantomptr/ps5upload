@@ -3629,6 +3629,45 @@ async fn ps5_app_launch(
     }
 }
 
+/// Opens a game's Game Hub page on the console's screen (the helper's `app.link`, a console link
+/// handed to the system UI). Like a launch it takes the screen: with friends playing through Play
+/// Together, 409 `friends_playing` unless confirmed. 501 `unsupported` from a helper too old to
+/// know console links; 502 with the reason when the console refuses or its firmware cannot.
+async fn ps5_app_hub(
+    headers: HeaderMap,
+    Query(confirm): Query<together_guard::ConfirmQuery>,
+    Json(req): Json<AppLaunchReq>,
+) -> axum::response::Response {
+    let Some(addr) = required_console_addr(req.addr) else {
+        return missing_console_addr();
+    };
+    if let Some(r) =
+        together_guard::check(Some(&addr), &headers, req.confirm_friends || confirm.yes())
+    {
+        return r;
+    }
+    let title_id = req.title_id;
+    if !ps5upload_core::app_lifecycle::link_title_id_ok(&title_id) {
+        return json_err(StatusCode::BAD_REQUEST, "bad_title_id").into_response();
+    }
+    crate::log_at!(Info, "files", "app_hub: addr={addr} title_id={title_id}");
+    let t = title_id.clone();
+    match tokio::task::spawn_blocking(move || {
+        ps5upload_core::app_lifecycle::app_open_hub(&addr, &t)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r)
+    {
+        Ok(true) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Ok(false) => json_err(StatusCode::NOT_IMPLEMENTED, "unsupported").into_response(),
+        Err(e) => {
+            crate::log_at!(Warn, "files", "app_hub failed: {title_id}: {e}");
+            json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+        }
+    }
+}
+
 /// Stage + register a PS5 game folder so Sony's launcher picks it up
 /// in the XMB. `src_path` may live on /data, /mnt/ext*, /mnt/usb*, or
 /// inside a mounted /mnt/ps5upload/ image. Idempotent: re-registering
@@ -14760,6 +14799,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/saves/close", post(ps5_save_close))
         .route("/api/ps5/saves/owner", post(ps5_save_owner))
         .route("/api/ps5/app/launch", post(ps5_app_launch))
+        .route("/api/ps5/app/hub", post(ps5_app_hub))
         .route("/api/ps5/app/register", post(ps5_app_register))
         .route("/api/ps5/app/unregister", post(ps5_app_unregister))
         .route(

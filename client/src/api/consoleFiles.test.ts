@@ -5,6 +5,7 @@ import {
   folderRebindSet,
   importLocalCheat,
   minionSet,
+  openGameHub,
   putAmprEmu,
 } from "./consoleFiles";
 vi.mock("../state/engine", () => ({ getEngineUrl: () => "http://engine" }));
@@ -20,6 +21,16 @@ function reply(body: object, status = 200) {
   return fetcher;
 }
 describe("paired console controls", () => {
+  it("opens a game's Game Hub and tells an older helper apart", async () => {
+    const fetcher = reply({ ok: true });
+    expect(await openGameHub("10.0.0.2", "PPSA01234")).toBe(true);
+    expect(fetcher.mock.calls[0][0]).toBe("http://engine/api/ps5/app/hub");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ addr: "10.0.0.2", title_id: "PPSA01234" });
+    reply({ error: "unsupported" }, 501);
+    expect(await openGameHub("10.0.0.2", "PPSA01234")).toBe(false);
+    reply({ error: "This PS5's firmware cannot open console links" }, 502);
+    await expect(openGameHub("10.0.0.2", "PPSA01234")).rejects.toThrow("firmware");
+  });
   it("reads and sets the folder game re-bind setting (#1184)", async () => {
     const fetcher = reply({ supported: true, enabled: false, mounter: "kraken" });
     expect(await folderRebindSet("10.0.0.2", false)).toEqual({

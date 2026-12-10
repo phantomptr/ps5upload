@@ -64,6 +64,7 @@
 #include "remoteplay.h"
 #include "fan_curve.h"
 #include "notif.h"
+#include "launch_link.h"
 #include "cheats.h"
 #include "activity.h"
 #include "sdk_changer.h"
@@ -449,6 +450,9 @@
 /* the folder re-bind setting, #1184 (folder_rebind.c) */
 #define MGMT_FRAME_FOLDER_REBIND 402u
 #define MGMT_FRAME_FOLDER_REBIND_ACK 403u
+/* console links: a game's Game Hub, a notice with an Open button (launch_link.c) */
+#define MGMT_FRAME_APP_LINK 404u
+#define MGMT_FRAME_APP_LINK_ACK 405u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -10078,6 +10082,16 @@ static int handle_addon_uninstall(runtime_state_t *state, const char *body, uint
 static int sync_folder_rebind(const char *hex, const char *body, size_t n, char *out, size_t cap) {
     (void)hex;
     return folder_rebind_call(body, n, out, cap);
+}
+
+static int sync_app_link(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    (void)hex;
+    return launch_link_call(body, n, out, cap);
+}
+
+static int handle_app_link(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_APP_LINK_ACK, 256, sync_app_link, body, body_len);
 }
 
 static int handle_folder_rebind(runtime_state_t *state, const char *body, uint64_t body_len) {

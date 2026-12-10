@@ -44,6 +44,7 @@
 #include "proc_list.h"
 #include "shellui_rpc.h"
 #include "launch_route.h"
+#include "launch_link.h"
 #include "kernel_rw_lock.h"
 
 /* Serialization mutex `sony_api_lock` and the 200µs post-call grace
@@ -2664,6 +2665,24 @@ int launch_title(const char *title_id, const char **err_reason_out,
                 "(param=%d null=%d sys=%d, last rc=%d)\n",
                 title_id, tried_param, tried_null, tried_sys, rc);
         return 0;
+    }
+
+    /* Last: the home screen's own Play, by its link (psgm:play?id=..., launch_link.h), in our own
+     * process (no ptrace). Only here, after every route above refused and the title still is not
+     * running, and only for a signed-in user: one request, never repeated. A firmware without
+     * libSceShellUIUtil answers "unavailable" and the launch fails as before. NOT TESTED ON A PS5 YET. */
+    if (fg_user_is_real(fg_user)) {
+        char uri[64];
+        int unavailable = 0;
+        if (launch_link_uri(uri, sizeof uri, title_id, LAUNCH_LINK_PLAY) > 0) {
+            int rc_uri = launch_link_open(uri, &unavailable);
+            if (!unavailable) {
+                fprintf(stderr, "[payload2] launch %s: by link after the ladder: 0x%x\n", title_id,
+                        (unsigned)rc_uri);
+                /* Accepted: the system UI starts it (or says on the TV why not). */
+                if (rc_uri == 0 || launch_took_effect(title_id)) return 0;
+            }
+        }
     }
 
     /* All strategies failed. Surface a diagnostic so the engine error

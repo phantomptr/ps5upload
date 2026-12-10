@@ -381,6 +381,7 @@ fn routes_behind_the_friends_guard_say_how_to_confirm() {
         ("/api/ps5/process/kill", "post"),
         ("/api/ps5/app/lifecycle", "post"),
         ("/api/ps5/app/launch", "post"),
+        ("/api/ps5/app/hub", "post"),
         ("/api/play/app/open", "post"),
         ("/api/ps5/helper/stop", "post"),
         ("/api/ps5/helper/uninstall", "post"),

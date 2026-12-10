@@ -261,7 +261,7 @@ USBNET_DEPS := $(wildcard $(USBNET_DIR)/*.c $(USBNET_DIR)/*.h $(USBNET_DIR)/arch
 SRCS :=src/main.c src/life_port.c src/runtime.c src/shell_builtin.c src/takeover.c src/takeover_flag.c src/start_dedupe.c src/start_trace.c src/ownership_record.c src/ava1_stop.c src/register.c src/hw_info.c \
         src/drive_sensors.c src/plog.c src/ava1_ends.c src/klog_relay.c \
         src/proc_list.c src/ptrace_remote.c src/shellui_rpc.c \
-        src/sony_api_lock.c src/kernel_rw_lock.c src/folder_rebind.c src/sys_time.c \
+        src/sony_api_lock.c src/kernel_rw_lock.c src/folder_rebind.c src/launch_link.c src/sys_time.c \
         src/sys_registry.c src/smp_meta.c src/profile.c \
         src/backup.c src/remoteplay.c src/rp_pair.c src/fan_curve.c src/fan_map.c src/fan_servo.c src/mp1_clock.c src/game_fps.c src/cpu_measure.c src/indicator.c src/notif.c \
         src/wake_watchdog.c src/power_phase.c src/icon_keeper.c src/ffpfsc_unpack.c src/cheats.c src/cheats_plan.c src/cheats_guard.c src/cheats_session.c src/cheats_list.c src/game_patch.c src/xml_encoding.c src/activity.c src/sdk_changer.c src/fakelib_overlay.c \

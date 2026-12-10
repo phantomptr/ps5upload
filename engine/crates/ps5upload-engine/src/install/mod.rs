@@ -17,6 +17,8 @@ pub mod relay;
 
 pub mod serve_log;
 
+pub(crate) mod open_notice;
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -113,6 +115,7 @@ impl JobStore {
                 active.remove(&cid);
                 // Once per job: a second finish finds the slot already released.
                 crate::activity::install_ended(&st);
+                open_notice::install_ended(&st);
             }
         }
     }

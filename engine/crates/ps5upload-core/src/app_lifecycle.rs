@@ -133,3 +133,221 @@ pub fn toast_send(addr: &str, req: &ToastRequest) -> Result<ToastSendAck> {
     }
     Ok(parsed)
 }
+
+/// What a console link opens (the helper's `app.link`, payload/src/launch_link.c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// The game itself (`psgm:play`): only as a notice's button; a game is started by `app_launch`.
+    Play,
+    /// The game's Game Hub page (`psgamehub:main`).
+    Hub,
+}
+
+impl LinkTarget {
+    fn as_str(self) -> &'static str {
+        match self {
+            LinkTarget::Play => "play",
+            LinkTarget::Hub => "hub",
+        }
+    }
+}
+
+/// A title id the helper's links take: four capital letters and five digits.
+pub fn link_title_id_ok(t: &str) -> bool {
+    let b = t.as_bytes();
+    b.len() == 9
+        && b[..4].iter().all(u8::is_ascii_uppercase)
+        && b[4..].iter().all(u8::is_ascii_digit)
+}
+
+/// Why a link call failed, in words the app shows.
+fn link_error(v: &serde_json::Value) -> anyhow::Error {
+    let err = v.get("err").and_then(|e| e.as_str()).unwrap_or("");
+    match err {
+        "unavailable" => anyhow::anyhow!("This PS5's firmware cannot open console links"),
+        "refused" => anyhow::anyhow!(
+            "The PS5 refused to open it (code {:#010x})",
+            v.get("code").and_then(|c| c.as_i64()).unwrap_or(0) as u32
+        ),
+        "" => anyhow::anyhow!("The helper did not open it"),
+        e => anyhow::anyhow!("The helper did not open it: {e}"),
+    }
+}
+
+/// Opens `title_id`'s Game Hub on the console's screen. `Ok(false)` when the helper is too old to
+/// know console links.
+pub fn app_open_hub(addr: &str, title_id: &str) -> Result<bool> {
+    anyhow::ensure!(link_title_id_ok(title_id), "Not a title id: {title_id}");
+    let body = serde_json::json!({ "title_id": title_id, "target": LinkTarget::Hub.as_str() });
+    let resp = match mgmt::call(addr, m::APP_LINK, &serde_json::to_vec(&body)?) {
+        Err(e) if crate::console_files::is_unsupported(&e) => return Ok(false),
+        r => r?,
+    };
+    let v: serde_json::Value = serde_json::from_slice(&resp)?;
+    if v.get("ok").and_then(|o| o.as_bool()) != Some(true) {
+        return Err(link_error(&v));
+    }
+    Ok(true)
+}
+
+/// A notice on the console's screen whose `button` opens `target` for `title_id` (the helper shows
+/// it plain when the console refuses the button). `Ok(Some(true))` shown with its button,
+/// `Ok(Some(false))` shown plain, `Ok(None)` the helper is too old to know console links.
+pub fn app_link_notice(
+    addr: &str,
+    title_id: &str,
+    target: LinkTarget,
+    notice: &str,
+    button: Option<&str>,
+) -> Result<Option<bool>> {
+    anyhow::ensure!(link_title_id_ok(title_id), "Not a title id: {title_id}");
+    let mut body = serde_json::json!({
+        "title_id": title_id,
+        "target": target.as_str(),
+        "notice": notice,
+    });
+    if let Some(b) = button {
+        body["button"] = b.into();
+    }
+    let resp = match mgmt::call(addr, m::APP_LINK, &serde_json::to_vec(&body)?) {
+        Err(e) if crate::console_files::is_unsupported(&e) => return Ok(None),
+        r => r?,
+    };
+    let v: serde_json::Value = serde_json::from_slice(&resp)?;
+    if v.get("ok").and_then(|o| o.as_bool()) != Some(true) {
+        return Err(link_error(&v));
+    }
+    Ok(Some(
+        v.get("button").and_then(|b| b.as_bool()) == Some(true),
+    ))
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use crate::console_files::ERR_UNKNOWN_METHOD;
+    use crate::mgmt::{Method, MgmtError, MgmtTransport};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    struct Fake {
+        reply: fn() -> std::result::Result<Vec<u8>, u16>,
+        seen: Mutex<Vec<(u16, String)>>,
+    }
+
+    impl MgmtTransport for Fake {
+        fn call(
+            &self,
+            _addr: &str,
+            method: Method,
+            label: &str,
+            body: &[u8],
+            _timeout: Duration,
+        ) -> Result<Option<Vec<u8>>> {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((method.id, String::from_utf8_lossy(body).into_owned()));
+            match (self.reply)() {
+                Ok(b) => Ok(Some(b)),
+                Err(status) => Err(MgmtError {
+                    label: label.to_string(),
+                    status,
+                    cause: "unknown_method".into(),
+                }
+                .into()),
+            }
+        }
+    }
+
+    fn fake(reply: fn() -> std::result::Result<Vec<u8>, u16>) -> Arc<Fake> {
+        Arc::new(Fake {
+            reply,
+            seen: Mutex::new(Vec::new()),
+        })
+    }
+
+    #[test]
+    fn title_ids_are_checked_before_anything_is_sent() {
+        assert!(link_title_id_ok("PPSA01234"));
+        assert!(link_title_id_ok("CUSA00900"));
+        for bad in [
+            "ppsa01234",
+            "PPSA0123",
+            "PPSA012345",
+            "PPSA0123&",
+            "",
+            "../PPSA0",
+        ] {
+            assert!(!link_title_id_ok(bad), "{bad}");
+        }
+        let f = fake(|| Ok(br#"{"ok":true,"code":0}"#.to_vec()));
+        let _g = mgmt::scoped_transport(f.clone());
+        assert!(app_open_hub("h", "PPSA0123&x").is_err());
+        assert!(f.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn open_hub_sends_the_hub_target_and_reads_the_answer() {
+        let f = fake(|| Ok(br#"{"ok":true,"code":0}"#.to_vec()));
+        let _g = mgmt::scoped_transport(f.clone());
+        assert!(app_open_hub("h", "PPSA01234").unwrap());
+        assert_eq!(
+            f.seen.lock().unwrap()[0],
+            (216, r#"{"target":"hub","title_id":"PPSA01234"}"#.into())
+        );
+        drop(_g);
+        let _g =
+            mgmt::scoped_transport(fake(|| Ok(br#"{"ok":false,"err":"unavailable"}"#.to_vec())));
+        let e = app_open_hub("h", "PPSA01234").unwrap_err().to_string();
+        assert!(e.contains("firmware"), "{e}");
+        drop(_g);
+        let _g = mgmt::scoped_transport(fake(|| {
+            Ok(br#"{"ok":false,"err":"refused","code":-2136997887}"#.to_vec())
+        }));
+        let e = app_open_hub("h", "PPSA01234").unwrap_err().to_string();
+        assert!(e.contains("0x80a00001"), "{e}");
+        drop(_g);
+        // An older helper: not an error, just "cannot".
+        let _g = mgmt::scoped_transport(fake(|| Err(ERR_UNKNOWN_METHOD)));
+        assert!(!app_open_hub("h", "PPSA01234").unwrap());
+    }
+
+    #[test]
+    fn a_notice_carries_its_button_and_says_whether_it_showed() {
+        let f = fake(|| Ok(br#"{"ok":true,"button":true}"#.to_vec()));
+        let _g = mgmt::scoped_transport(f.clone());
+        let shown = app_link_notice(
+            "h",
+            "PPSA01234",
+            LinkTarget::Play,
+            "Installed",
+            Some("Open"),
+        )
+        .unwrap();
+        assert_eq!(shown, Some(true));
+        let sent: serde_json::Value = serde_json::from_str(&f.seen.lock().unwrap()[0].1).unwrap();
+        assert_eq!(sent["target"], "play");
+        assert_eq!(sent["notice"], "Installed");
+        assert_eq!(sent["button"], "Open");
+        drop(_g);
+        let _g = mgmt::scoped_transport(fake(|| Ok(br#"{"ok":true,"button":false}"#.to_vec())));
+        assert_eq!(
+            app_link_notice("h", "PPSA01234", LinkTarget::Hub, "Installed", None).unwrap(),
+            Some(false)
+        );
+        drop(_g);
+        let _g = mgmt::scoped_transport(fake(|| Err(ERR_UNKNOWN_METHOD)));
+        assert_eq!(
+            app_link_notice(
+                "h",
+                "PPSA01234",
+                LinkTarget::Play,
+                "Installed",
+                Some("Open")
+            )
+            .unwrap(),
+            None
+        );
+    }
+}
