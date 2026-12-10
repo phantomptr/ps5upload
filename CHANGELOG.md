@@ -15,6 +15,19 @@ What's new in ps5upload, written for humans.
 - **Payloads › On the PS5:** a running payload's row shows its process, memory and notes again, and links to **All processes and ports** land on it every time.
 - **Payloads:** with the app set to another computer's engine, downloads are no longer offered, since they landed on that computer and could not be sent from here.
 - **Settings › Install for the PS5 page:** an old error no longer stays on screen after it clears.
+- **Safer on the PS5:** the console's Tailscale keys, shared device settings and PSN sign-in backups can no longer be read through file browsing or downloads. Send the helper again to get this.
+- **Safer on the PS5:** you can no longer uninstall a game, or unmount the image it plays from, while that game is running or suspended. Not tested on a console yet.
+- **Upload & Install:** unfinished uploads on the PS5 show again. Cancelling or removing an upload that already sent data asks first, since that data is deleted. Uploading from a second browser tab says the queue runs in the other tab.
+- **Play:** Stop on the TV screen and on the "running on another device" card now really stops the stream when friends are in your Play Room, after asking.
+- **Games:** a game's page refreshes after Delete, Register or Remove from home screen. A blocked Play button says why, and Uninstall is off while the game runs.
+- **Files:** Extract and Decompress progress stays visible after you leave Files and come back. A failed delete, rename or paste shows its own message, deleting no longer says "Renaming", and Verify and CRC32 show they are working.
+- **Files:** the "Extracted" notification opens the folder on the PS5 it was extracted on. On a phone, the row menu now has Paste into this folder, Decompress and Copy path.
+- **Settings:** importing settings and the phone's Reload ask before interrupting a stream or a transfer.
+- **Add a PS5:** a failed Tailscale scan is shown, and an address that can't be one is refused.
+- **Choosing a file:** pressing "Load more" and then opening another folder no longer shows the first folder's files in it.
+- **iPhone:** a picked package still waiting to install is no longer deleted when the app starts. Not tested on an iPhone.
+- **Dark themes:** white text on the blue buttons and badges is easier to read.
+- **Releases:** the Android app no longer goes missing from a release when Maven refuses the build's downloads.
 - **Docker:** you can keep PS5Upload's settings outside `/data`, with `PS5UPLOAD_DATA_DIR=/config`. The FAQ has the steps (#1182).
 
 ## 13.1.24
