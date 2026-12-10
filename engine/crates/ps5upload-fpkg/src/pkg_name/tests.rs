@@ -960,3 +960,25 @@ fn a_package_that_can_not_be_renamed_reports_no_room() {
     assert!(names.refusal.is_some());
     assert_eq!(names.room, None);
 }
+
+#[test]
+fn a_package_read_through_the_patches_has_the_new_name_and_the_file_is_as_it_was() {
+    let t = TempDir::new("reader");
+    let path = ps5_package(t.path(), &pretty_param());
+    let before = std::fs::read(&path).unwrap();
+    let plan = plan_reader(&|| PkgFile::open(&path), "Short", true).unwrap();
+    assert!(!plan.patches.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    // The whole package, read in odd pieces with the patches over each, is the renamed one.
+    let mut served = Vec::new();
+    for at in (0..before.len()).step_by(1009) {
+        let mut piece = before[at..before.len().min(at + 1009)].to_vec();
+        overlay(&mut piece, at as u64, &plan.patches);
+        served.extend(piece);
+    }
+    std::fs::write(&path, &served).unwrap();
+    assert_eq!(read(&path).unwrap().name, "Short");
+    assert!(full_verify(&path).ok());
+    // What can't be renamed says so.
+    assert!(plan_reader(&|| PkgFile::open(&path), "", false).is_err());
+}

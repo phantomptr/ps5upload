@@ -1445,6 +1445,20 @@ pub struct InstallOptions {
     /// this console's transfers. `PS5UPLOAD_USB_STREAM_INSTALL=0` turns it off whatever this says.
     #[serde(default)]
     pub usb_relay: Option<bool>,
+    /// For a package on a saved server: the name it installs with (Name on the PS5). The package
+    /// is served with it; the file on the server is not changed. A name that can't be given
+    /// (`rename_error` in the status) leaves the package's own.
+    #[serde(default)]
+    pub rename: Option<RenameOption>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RenameOption {
+    /// At most 127 bytes of UTF-8.
+    pub name: String,
+    /// Every language's name, not only those that hold the default one.
+    #[serde(default)]
+    pub all_languages: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2023,6 +2037,35 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             );
             remote_title = Some(h.title.clone()).filter(|t| !t.trim().is_empty());
             known_header = Some(h.clone());
+            let mut opened = opened;
+            if let Some(r) = req.options.rename.clone().filter(|r| !r.name.is_empty()) {
+                let (inner, size) = (opened.0.clone(), opened.1);
+                let renamed = unless_stopped(
+                    &state,
+                    &job,
+                    tokio::task::spawn_blocking(move || {
+                        crate::pkg_install::RemotePkg::renamed(
+                            inner,
+                            size,
+                            &r.name,
+                            r.all_languages,
+                        )
+                    }),
+                )
+                .await;
+                match renamed {
+                    Some(Ok(Ok(pkg))) => opened.0 = std::sync::Arc::new(pkg),
+                    Some(Ok(Err(why))) => {
+                        crate::log_at!(
+                            Warn,
+                            "install",
+                            "{tag}: installing with the package's own name: {why}"
+                        );
+                        state.jobs.update(&job, |s| s.rename_error = Some(why));
+                    }
+                    _ => {}
+                }
+            }
             remote_opened = Some((remote, opened));
         }
     }
