@@ -26,6 +26,13 @@ What's new in ps5upload, written for humans.
 - **Add a PS5:** a failed Tailscale scan is shown, and an address that can't be one is refused.
 - **Choosing a file:** pressing "Load more" and then opening another folder no longer shows the first folder's files in it.
 - **iPhone:** a picked package still waiting to install is no longer deleted when the app starts. Not tested on an iPhone.
+- **Files:** an older read of a folder that answers late no longer brings back rows you just deleted.
+- **Play Room:** a long guest name is now checked like any other name, and a guest can no longer put odd text into the log.
+- **Play Room:** a rooms server that keeps refusing no longer makes the app reconnect non-stop.
+- **Play Room:** a friend who cancels a share right after accepting it now shows as cancelled, not as having left.
+- **Remote Play:** stricter checks on packets from the network.
+- **Clean Up** no longer offers or removes a package that a queued install is waiting for.
+- **MCP:** pressing buttons or typing on a Remote Play stream is now marked as needing your confirmation.
 - **Dark themes:** white text on the blue buttons and badges is easier to read.
 - **Releases:** the Android app no longer goes missing from a release when Maven refuses the build's downloads.
 - **Docker:** you can keep PS5Upload's settings outside `/data`, with `PS5UPLOAD_DATA_DIR=/config`. The FAQ has the steps (#1182).

@@ -537,6 +537,7 @@ export default function FileSystemScreen() {
   // Path of the most recent listing request — used to drop a stale (slower)
   // response from a folder the user already navigated away from. See refresh.
   const latestListReqRef = useRef<string>("");
+  const listSeqRef = useRef(0);
   // The console and folder on screen as of the last commit, and that render's `refresh`.
   // An operation that ends after the user moved on still holds the `refresh` of the render
   // it started in; these let it see that and list the folder on screen instead.
@@ -722,7 +723,11 @@ export default function FileSystemScreen() {
       if (latest) await latest();
       return;
     }
+    // The newest read wins, of the same folder too: an older one that answers late (a refresh
+    // before a delete, landing after the refresh that followed it) would bring the old rows back.
+    const seq = ++listSeqRef.current;
     const superseded = () =>
+      listSeqRef.current !== seq ||
       latestListReqRef.current !== probedPath ||
       !listingIsCurrent(probed, placeRef.current);
     latestListReqRef.current = probedPath;
