@@ -40,6 +40,8 @@ import {
 } from "lucide-react";
 
 import { PageHeader, Input, EmptyState } from "../../components";
+import { useConfirm } from "../../components/ConfirmDialog";
+import { reloadWouldInterrupt } from "../../lib/reloadInterrupts";
 import { useTr } from "../../state/lang";
 import { useNavSidebarStore } from "../../state/navSidebar";
 import { useLogsStore } from "../../state/logs";
@@ -277,15 +279,7 @@ export default function MoreScreen() {
               edge of the phone. */}
           <NotificationInbox align="right" />
           {/* The app on a phone has no browser reload: this is it. */}
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            aria-label={tr("topbar_reload_page", undefined, "Reload page")}
-            title={tr("topbar_reload_page", undefined, "Reload page")}
-            className="chip h-11 w-11 justify-center text-[var(--color-muted)]"
-          >
-            <RotateCw size={15} aria-hidden />
-          </button>
+          <MoreReloadButton />
           {isTauriEnv() ? (
             <UpdateCheckButton variant="chip" />
           ) : (
@@ -475,6 +469,44 @@ export function MoreRow({
         </button>
       )}
     </li>
+  );
+}
+
+/** Reload the app. Asks first when a reload would end a stream or lose running work's progress,
+ *  as the top bar's Reload does (layout/AppShell ReloadButton). */
+function MoreReloadButton() {
+  const tr = useTr();
+  const { confirm, dialog } = useConfirm();
+  const reload = async () => {
+    if (reloadWouldInterrupt()) {
+      const ok = await confirm({
+        title: tr("topbar_reload_confirm_title", undefined, "Reload while work is running?"),
+        message: tr(
+          "topbar_reload_confirm_body",
+          undefined,
+          "Reloading restarts the app window. A Remote Play stream or Play Room ends, and running tasks disappear from this window until the app finds them again.",
+        ),
+        confirmLabel: tr("topbar_reload_page", undefined, "Reload page"),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    window.location.reload();
+  };
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void reload()}
+        aria-label={tr("topbar_reload_page", undefined, "Reload page")}
+        title={tr("topbar_reload_page", undefined, "Reload page")}
+        className="chip h-11 w-11 justify-center text-[var(--color-muted)]"
+        data-testid="more-reload"
+      >
+        <RotateCw size={15} aria-hidden />
+      </button>
+      {dialog}
+    </>
   );
 }
 

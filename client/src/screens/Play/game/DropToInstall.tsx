@@ -111,7 +111,7 @@ export function DropChoice({ consoleName }: { consoleName: string }) {
           type="button"
           autoFocus
           onClick={() => decide("later")}
-          className="h-8 rounded-full bg-[var(--color-accent)] px-3 text-xs font-medium text-white hover:brightness-110"
+          className="h-8 rounded-full bg-[var(--color-accent-solid)] px-3 text-xs font-medium text-white hover:brightness-110"
           data-testid="rp-drop-later"
         >
           {tr("rp_drop_later", undefined, "When I stop playing")}

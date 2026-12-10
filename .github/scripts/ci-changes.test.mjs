@@ -46,6 +46,12 @@ test("desktop shell only: desktop, android, and the client tests that read it", 
   assert.deepEqual(on(["client/src-tauri/src/commands/agent_mcp.rs"]), ["android", "client", "desktop"]);
 });
 
+// The browser tests run under the app's content security policy, read from tauri.conf.json: a PR
+// that changes only that file must still run them (the client lane is the unit and browser tests).
+test("the app's CSP alone runs the client lane, and so the browser tests", () => {
+  assert.equal(classify(["client/src-tauri/tauri.conf.json"]).lanes.client, true);
+});
+
 test("engine only: the engine and everything that links it or reads its sources", () => {
   assert.deepEqual(on(["engine/crates/ps5upload-engine/src/join_net/mod.rs"]), [
     "android",

@@ -222,7 +222,7 @@ function FriendsRooms({
                   onClick={() =>
                     onJoin({ origin: "", invite: null, name: f.host, room: { lobby: f.lobby!, hub, via: "friends", pk: s.pk, password: null, tag: f.tag } })
                   }
-                  className="rounded-full bg-[var(--color-accent)] px-3 py-1 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40"
+                  className="rounded-full bg-[var(--color-accent-solid)] px-3 py-1 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40"
                   data-testid="rooms-friend-join"
                 >
                   {full ? tr("rooms_full", undefined, "Full") : tr("rooms_join", undefined, "Join")}
@@ -260,7 +260,7 @@ function NearbyGames({ onJoin }: { onJoin: (l: JoinLink) => void }) {
                 type="button"
                 disabled={!link}
                 onClick={() => link && onJoin(link)}
-                className="rounded-full bg-[var(--color-accent)] px-3 py-1 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40"
+                className="rounded-full bg-[var(--color-accent-solid)] px-3 py-1 text-xs font-semibold text-[var(--color-on-accent,#fff)] disabled:opacity-40"
               >
                 {tr("rooms_ask", undefined, "Ask to join")}
               </button>

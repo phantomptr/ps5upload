@@ -1069,9 +1069,9 @@ impl Bridge {
                             }
                             "closed" => return Err(Fail::Why("no_room")),
                             "error" => {
-                                let why = v.get("why").and_then(|x| x.as_str()).unwrap_or("");
+                                let why = super::hub::why_word(v.get("why").and_then(|x| x.as_str()).unwrap_or(""));
                                 crate::log_at!(Debug, "together", "join bridge: the hub says {why}");
-                                return Err(Fail::Why(match why {
+                                return Err(Fail::Why(match why.as_str() {
                                     "no_room" => "no_room",
                                     "room_full" => "room_full",
                                     "too_many_seats" => "too_many_seats",

@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "webui_codec.h"
 
@@ -47,6 +48,36 @@ int cq_install_waits(const char *err) {
 
 int cq_stream_falls_back(const char *err) {
     return err && !strncmp(err, "pkg_install_stream_unavailable", 30);
+}
+
+/* "/user/data/x" is "/data/x": the part after "/user" when it is. */
+static const char *data_alias(const char *p) {
+    return (!strncmp(p, "/user/data", 10) && (p[10] == '/' || !p[10])) ? p + 5 : p;
+}
+
+/* `p` is `dir` or lies inside it. */
+static int at_or_under(const char *p, const char *dir) {
+    size_t n;
+    p = data_alias(p);
+    dir = data_alias(dir);
+    n = strlen(dir);
+    while (n > 1 && dir[n - 1] == '/') n--;
+    if (!n || strncasecmp(p, dir, n) != 0) return 0;
+    return p[n] == '\0' || p[n] == '/';
+}
+
+int cq_needs_path(const char *path) {
+    unsigned i;
+    int hit = 0;
+    if (!path || path[0] != '/') return 0;
+    pthread_mutex_lock(&g_mu);
+    for (i = 0; i < CQ_MAX && !hit; i++) {
+        const cq_item_t *it = &g_items[i];
+        if (it->state != CQ_PENDING && it->state != CQ_RUNNING) continue;
+        hit = (it->src[0] == '/' && at_or_under(it->src, path)) || (it->dest[0] == '/' && at_or_under(it->dest, path));
+    }
+    pthread_mutex_unlock(&g_mu);
+    return hit;
 }
 
 static cq_item_t *find_locked(uint32_t id) {

@@ -466,6 +466,13 @@ export function humanizePs5Error(
     return te("err_launch_not_in_database");
   }
 
+  // ─── The game is running ────────────────────────────────────────────
+  // The helper refuses to uninstall or delete a game that is running (`game_running`): its
+  // files are in use. The same words as the buttons that are disabled for it.
+  if (/(^|[^\w])game_running\b/i.test(raw)) {
+    return te("library_close_game_first");
+  }
+
   // ─── Sony launcher error codes (after 2.2.32 auto-retry) ──────────
   // launch_title surfaces sceLncUtilLaunchApp's return value as
   // `launch_sony_error_0xNNNNNNNN`. The codes below are the ones we

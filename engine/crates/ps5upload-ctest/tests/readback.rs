@@ -259,8 +259,11 @@ fn a_console_that_reads_back_slower_than_it_writes_holds_the_data_and_still_find
     let rig = Rig::new("rb-pace", true);
     let src = rig.src(&[("big.bin", 48 * MIB + 7), ("small.txt", 1000)]);
     let holds = unsafe { ava1_test_readback_pace_holds() };
-    // Six read-back threads at 2 s a read read back far slower than any build sends (the sanitized
-    // one included), so the read-back falls more than 4 MiB behind whatever the machine.
+    // Two read-back threads at 2 s a read read back far slower than any build sends (the sanitized
+    // one included), so the read-back falls more than 4 MiB behind whatever the machine. That
+    // needs the reads to start with the first durable range (`Rig::new` sets the piece size and
+    // the lag to 0): with AVA1 1.0.17's defaults nothing of a 48 MiB file is read before its last
+    // byte, and a hold was taken only if a read-back thread got to the file before its commit.
     let _p = Pace::new(4 * MIB as u64, 2000);
     unsafe { ava1_test_readback_corrupt(1, 40 * MIB as u64 + 3) };
     let r = rig.upload(&src, true, 0x87).expect("the upload ends OK");

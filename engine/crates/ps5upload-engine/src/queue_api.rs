@@ -752,6 +752,21 @@ impl QueueState {
         let _ = self.0.api.set(api);
     }
 
+    /// The packages on the console at `addr` that an install item still has to read: its
+    /// `source.console_path`, while the item waits (queued or paused) or runs. Console clean-up
+    /// leaves them alone: nothing on the console knows this queue.
+    pub(crate) fn console_packages_wanted(&self, addr: &str) -> Vec<String> {
+        let console = crate::helper_stop::console_key(addr);
+        self.book()
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Install && !item.status.finished())
+            .filter(|item| crate::helper_stop::console_key(&item.console) == console)
+            .filter_map(|item| item.request.get("source")?.get("console_path")?.as_str())
+            .map(str::to_string)
+            .collect()
+    }
+
     /// Gives the queue the engine's API and starts what was waiting.
     pub(crate) fn attach(&self, api: Router, installs: PkgInstallStateHandle) {
         let _ = self.0.api.set(api);
@@ -1983,6 +1998,50 @@ mod tests {
             secrets,
             intent: None,
         }
+    }
+
+    /// Console clean-up is told the packages on a console that installs still in the queue will
+    /// read: this console's, waiting or running, and only those that are on the console.
+    #[test]
+    fn the_packages_queued_installs_wait_for_are_named() {
+        let queue = QueueState::for_test(
+            None,
+            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            Timing::default(),
+        );
+        let item = |console: &str, status: Status, request: Value| {
+            let mut it = test_item(ItemKind::Install, request, Secrets::default());
+            it.console = console.into();
+            it.status = status;
+            it
+        };
+        let on_console = |p: &str| json!({"ps5_addr": "10.0.0.2", "source": {"console_path": p}});
+        queue.book().items = vec![
+            item("10.0.0.2", Status::Queued, on_console("/data/pkg/a.pkg")),
+            item("10.0.0.2", Status::Paused, on_console("/data/pkg/b.pkg")),
+            item("10.0.0.2", Status::Running, on_console("/data/pkg/c.pkg")),
+            item("10.0.0.2", Status::Done, on_console("/data/pkg/done.pkg")),
+            item(
+                "10.0.0.2",
+                Status::Failed,
+                on_console("/data/pkg/failed.pkg"),
+            ),
+            item(
+                "10.0.0.3",
+                Status::Queued,
+                on_console("/data/pkg/other.pkg"),
+            ),
+            item(
+                "10.0.0.2",
+                Status::Queued,
+                json!({"ps5_addr": "10.0.0.2", "source": {"host_file": "/Users/me/x.pkg"}}),
+            ),
+        ];
+        assert_eq!(
+            queue.console_packages_wanted("10.0.0.2:9120"),
+            vec!["/data/pkg/a.pkg", "/data/pkg/b.pkg", "/data/pkg/c.pkg"]
+        );
+        assert!(queue.console_packages_wanted("10.0.0.9").is_empty());
     }
 
     /// Removing an install item frees its package for a rename (`pkg_install::serving`): it names

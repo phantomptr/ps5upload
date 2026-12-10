@@ -68,7 +68,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           each with its `frame_id`, and stops at the first step that fails or when \
                           the stream ends (`stopped` says where and why). At most 60 steps, 10 \
                           pictures and 120 s.",
-            kind: Kind::Write { idempotent: false },
+            // Destructive: its steps are rp_input's presses.
+            kind: Kind::Destructive { idempotent: false },
             schema: object(
                 json!({
                     "console": {

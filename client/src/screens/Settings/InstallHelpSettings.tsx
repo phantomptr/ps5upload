@@ -21,7 +21,9 @@ export function InstallHelpSettings({ host }: { host: string }) {
     const read = () =>
       installHelpGet(host).then(
         (s) => {
-          if (!gone) setState(s);
+          if (gone) return;
+          setState(s);
+          setError(null);
         },
         (e) => {
           if (!gone) setError(humanizeCaught(e));

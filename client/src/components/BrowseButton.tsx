@@ -236,7 +236,7 @@ export function BrowseButton(props: BrowseButtonProps) {
   };
 
   const tone = props.primary
-    ? "border-transparent bg-[var(--color-accent)] bg-[image:var(--accent-fill)] text-[var(--color-accent-contrast)] shadow-[var(--accent-glow)] hover:brightness-105"
+    ? "border-transparent bg-[var(--color-accent-solid)] bg-[image:var(--accent-fill)] text-[var(--color-accent-contrast)] shadow-[var(--accent-glow)] hover:brightness-105"
     : "border-[var(--glass-edge)] bg-[var(--color-surface-raised)] shadow-[var(--edge-highlight),var(--shadow-1)] hover:bg-[var(--color-float)]";
   const base = `inline-flex min-h-9 items-center gap-1.5 border ${tone} px-4 text-sm font-medium disabled:opacity-50`;
   const label = props.label ?? tr("browse", undefined, "Browse…");

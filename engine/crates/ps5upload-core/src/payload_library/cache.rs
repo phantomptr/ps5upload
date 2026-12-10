@@ -67,22 +67,6 @@ pub(super) fn cached_elf_name(id: &str, asset_name_hint: &str, asset_url: &str) 
     format!("{id}.elf")
 }
 
-/// Remove every `.elf` in a payload's cache folder except `keep`: a copy cached under an earlier
-/// name would be picked up just as well as the new one.
-pub(super) fn remove_other_elfs(dir: &Path, keep: &str) {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for f in read.flatten() {
-        let p = f.path();
-        if p.extension().and_then(|e| e.to_str()) == Some("elf")
-            && f.file_name().to_str() != Some(keep)
-        {
-            let _ = std::fs::remove_file(&p);
-        }
-    }
-}
-
 /// A local copy must be a payload before it is sent: an `.elf` starts with the ELF magic, and a
 /// `.bin` (or any other name) is not empty. An HTML error page saved under the payload's name
 /// would otherwise be sent to the console.
@@ -202,7 +186,7 @@ mod tests {
         for name in ["custom-0a.elf", "kstuff.elf", "VERSION", "notes.txt"] {
             std::fs::write(d.0.join(name), b"x").unwrap();
         }
-        remove_other_elfs(&d.0, "kstuff.elf");
+        super::super::user_sources::remove_other_payload_files(&d.0, "kstuff.elf");
         assert_eq!(files_in(&d.0), ["VERSION", "kstuff.elf", "notes.txt"]);
     }
 

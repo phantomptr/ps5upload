@@ -11,7 +11,9 @@
 //! The destructive calls (apply, cancel) need an explicit `addr`. Apply is also refused (409
 //! `busy`) while this engine installs to that console or runs a job against it: the helper
 //! refuses on its own while the console has an install queued, but cannot see an install this
-//! engine is still preparing.
+//! engine is still preparing. A package an install item of this engine's queue still has to read
+//! (`source.console_path`, waiting or running) is not offered by the scan and is left out of an
+//! apply (`install_running` when nothing else was asked for).
 //!
 //! Errors are `{error, reason}`: `reason` is the helper's token (`busy`, `install_running`,
 //! `unknown_scan`, `scan_expired`, `scan_not_done`, `unknown_apply`, `bad_request`), `kraken`
@@ -116,13 +118,25 @@ pub(crate) async fn scan(State(state): State<AppState>, Json(req): Json<AddrBody
 }
 
 pub(crate) async fn scan_status(
+    queue: crate::queue_api::QueueState,
     State(state): State<AppState>,
     Path(id): Path<u32>,
     Query(q): Query<AddrQuery>,
 ) -> Response {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
     run(move || {
-        let v = cc::scan_status_marked(&addr, id)?;
+        let mut v = cc::scan_status_marked(&addr, id)?;
+        // A package a queued install still has to read is not offered (the helper knows only
+        // the installs the console itself has).
+        let waited = cc::drop_wanted(&mut v, &queue.console_packages_wanted(&addr));
+        if !waited.is_empty() {
+            crate::log_at!(
+                Info,
+                "cleanup",
+                "cleanup scan {id} {addr}: {} item(s) not offered, a queued install waits for them",
+                waited.len()
+            );
+        }
         // The folders it sized show their size in Files (#974).
         crate::folder_sizes::record_cleanup_scan(&addr, &v);
         Ok(v)
@@ -132,6 +146,7 @@ pub(crate) async fn scan_status(
 
 pub(crate) async fn apply(
     installs: crate::pkg_install::PkgInstallStateHandle,
+    queue: crate::queue_api::QueueState,
     id: u32,
     req: ApplyBody,
 ) -> Response {
@@ -168,7 +183,7 @@ pub(crate) async fn apply(
         if let Ok(scan) = cc::scan_status(&addr, id) {
             crate::folder_sizes::changed(&addr, &cleanup_paths(&scan, &ids));
         }
-        cc::apply_start_guarded(&addr, id, &ids)
+        cc::apply_start_guarded(&addr, id, &ids, &queue.console_packages_wanted(&addr))
     })
     .await
 }

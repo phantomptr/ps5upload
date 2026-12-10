@@ -4082,6 +4082,54 @@ static int handle_fs_mount(runtime_state_t *state, const char *request_body,
     return rc;
 }
 
+/* ── Running games ──
+ *
+ * The PROCESS_LIST body (malloc'd, NUL-terminated), NULL when it cannot be read. The same list, judged
+ * by the same webui_proc_game_running, as the console page's own guard before an uninstall. A suspended
+ * game is in it too. */
+static char *running_process_json(size_t *len) {
+    const size_t cap = 256u * 1024u;
+    char *buf = malloc(cap);
+    const char *err = NULL;
+    *len = 0;
+    if (buf && proc_list_get_json_ex(buf, cap, len, &err) != 0) {
+        free(buf);
+        buf = NULL;
+    }
+    return buf;
+}
+
+/* 1 when the game `title_id` runs. Not being able to tell is no reason to refuse. */
+static int title_is_running(const char *title_id) {
+    size_t n = 0;
+    char *json = running_process_json(&n);
+    int r = json != NULL && webui_proc_game_running(json, n, title_id, 0) == 1;
+    free(json);
+    return r;
+}
+
+/* 1 when a running game plays from `mount_point` (mount_feeds_title); its title id in `tid`. The
+ * process list is read only when some title is bound from there at all. */
+static int mount_used_by_running_game(const char *mount_point, char *tid, size_t cap) {
+    struct statfs *mnts = NULL;
+    int n = mntinfo_snapshot(&mnts), used = 0, asked = 0;
+    size_t len = 0;
+    char *json = NULL;
+    for (int i = 0; i < n && mnts != NULL && !used; i++) {
+        if (!mount_feeds_title(mount_point, mnts[i].f_mntfromname, mnts[i].f_mntonname, tid, cap))
+            continue;
+        if (!asked) {
+            asked = 1;
+            json = running_process_json(&len);
+        }
+        if (!json) break;
+        used = webui_proc_game_running(json, len, tid, 0) == 1;
+    }
+    free(json);
+    free(mnts);
+    return used;
+}
+
 /* ── FS_UNMOUNT handler ─────────────────────────────────────────────────
  *
  * Only lets callers unmount things under /mnt/ps5upload/ so a malicious
@@ -4156,6 +4204,16 @@ static int fs_unmount_request(runtime_state_t *state, const char *request_body,
         struct statfs on;
         if (fs_mounted_on(mount_point, &on) && !image_mount_tracker_trusted(mount_point, on.f_mntfromname)) {
             return mgmt_reply(MGMT_FRAME_ERROR, "fs_unmount_not_our_mount", 24);
+        }
+    }
+
+    /* Never from under a running game: the unmount below forces a busy mount. A sandbox's library
+     * overlay is left out: clearing one off is how a crashed backport is recovered. */
+    if (!sandbox_overlay) {
+        char tid[32];
+        if (mount_used_by_running_game(mount_point, tid, sizeof tid)) {
+            fprintf(stderr, "[mount] unmount %s refused: %s is running from it\n", mount_point, tid);
+            return mgmt_reply(MGMT_FRAME_ERROR, "game_running", 12);
         }
     }
 
@@ -4353,6 +4411,11 @@ static int handle_app_unregister(runtime_state_t *state, const char *request_bod
         }
         pop_notification("PS5Upload tile removed");
         return mgmt_reply(MGMT_FRAME_APP_UNREGISTER_ACK, ack, (uint64_t)(sizeof ack - 1));
+    }
+    /* Not while it runs: the teardown forces its bind off, and the game loses its files. */
+    if (title_is_running(title_id)) {
+        fprintf(stderr, "[register] unregister %s refused: it is running\n", title_id);
+        return mgmt_reply(MGMT_FRAME_ERROR, "game_running", 12);
     }
     /* #884: a folder or image row removing its registration sends registration_only, and then
      * an install of the console's own is refused instead of uninstalled. */

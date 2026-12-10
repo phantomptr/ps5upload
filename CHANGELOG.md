@@ -6,6 +6,39 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **New: your phone as the PS5's touchpad and keyboard, with no stream.** In the phone or tablet app, **Play › Touchpad & keyboard** turns the screen into a touchpad with a keyboard, for a PS5 you watch on its TV. It works in games and apps that take a mouse or keyboard; the PS5's own menus don't use a mouse. Not tested on a console yet (#1192).
+- **Play on a phone or tablet:** the touchpad's keyboard now has the keys a phone lacks: Esc, Tab, Ctrl, Alt, Shift, arrows and F1–F12. The switch is now named **Touchpad & keyboard**, and if your PS5 can't use it yet, a tap says why (#1192).
+- **Payloads:** rolling back works for payloads that come as a .bin file (etaHEN). Before, it always failed.
+- **Payloads:** a slow download no longer holds up rolling back or deleting another payload.
+- **Payloads:** choosing a release's other file no longer shows a false "Update available", and a project that replaces a file under the same version downloads correctly.
+- **Payloads › Library:** the ⋯ menu was cut off in short groups. Two quick **Load at boot** clicks no longer lose one, "loads at boot" no longer shows while boot loading is off, and turning it on asks first when the list already has other payloads.
+- **Payloads › On the PS5:** a running payload's row shows its notes again, its process and memory are in its ⋯ menu, and links to **All processes and ports** land on it every time.
+- **Payloads:** with the app set to another computer's engine, downloads are no longer offered, since they landed on that computer and could not be sent from here.
+- **Settings › Install for the PS5 page:** an old error no longer stays on screen after it clears.
+- **Safer on the PS5:** the console's Tailscale keys, shared device settings and PSN sign-in backups can no longer be read through file browsing or downloads. Send the helper again to get this.
+- **Safer on the PS5:** you can no longer uninstall a game, or unmount the image it plays from, while that game is running or suspended. Not tested on a console yet.
+- **Upload & Install:** unfinished uploads on the PS5 show again. Cancelling or removing an upload that already sent data asks first, since that data is deleted. Uploading from a second browser tab says the queue runs in the other tab.
+- **Play:** Stop on the TV screen and on the "running on another device" card now really stops the stream when friends are in your Play Room, after asking.
+- **Games:** a game's page refreshes after Delete, Register or Remove from home screen. A blocked Play button says why, and Uninstall is off while the game runs.
+- **Files:** Extract and Decompress progress stays visible after you leave Files and come back. A failed delete, rename or paste shows its own message, deleting no longer says "Renaming", and Verify and CRC32 show they are working.
+- **Files:** the "Extracted" notification opens the folder on the PS5 it was extracted on. On a phone, the row menu now has Paste into this folder, Decompress and Copy path.
+- **Settings:** importing settings and the phone's Reload ask before interrupting a stream or a transfer.
+- **Add a PS5:** a failed Tailscale scan is shown, and an address that can't be one is refused.
+- **Choosing a file:** pressing "Load more" and then opening another folder no longer shows the first folder's files in it.
+- **iPhone:** a picked package still waiting to install is no longer deleted when the app starts. Not tested on an iPhone.
+- **Files:** an older read of a folder that answers late no longer brings back rows you just deleted.
+- **Play Room:** a long guest name is now checked like any other name, and a guest can no longer put odd text into the log.
+- **Play Room:** a rooms server that keeps refusing no longer makes the app reconnect non-stop.
+- **Play Room:** a friend who cancels a share right after accepting it now shows as cancelled, not as having left.
+- **Remote Play:** stricter checks on packets from the network.
+- **Clean Up** no longer offers or removes a package that a queued install is waiting for.
+- **MCP:** pressing buttons or typing on a Remote Play stream is now marked as needing your confirmation.
+- **Dark themes:** white text on the blue buttons and badges is easier to read.
+- **Releases:** the Android app no longer goes missing from a release when Maven refuses the build's downloads.
+- **Docker:** you can keep PS5Upload's settings outside `/data`, with `PS5UPLOAD_DATA_DIR=/config`. The FAQ has the steps (#1182).
+
+## 13.1.24
+
 - **Payloads, redesigned:** three tabs, one job each. **Library** lists every payload once, grouped by what it's for; **On the PS5** shows what's saved in Payload Manager and what's running; **Send payload** sends your own file. The separate updates list and the Running tab are gone.
 - **Payloads:** download a payload in the app, any version including pre-releases, and update it with one button. You choose what to download; the app checks each file before keeping it. You can go back to the version you had.
 - **Payloads:** add a downloaded payload, or a file of yours, to Payload Manager, and remove it, update it or load it at boot from the same place.

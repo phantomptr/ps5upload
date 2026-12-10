@@ -29,6 +29,28 @@ static int failures = 0;
 #define DENY(p, t)  CHECK(sandbox_union_unmount_allowed((p), (t)) == 0)
 
 int main(void) {
+    /* Which title plays from a mount (the running-game refusal). */
+    {
+        char tid[32];
+        const char *mp = "/mnt/ps5upload/game";
+        CHECK(mount_feeds_title(mp, mp, "/system_ex/app/PPSA01234", tid, sizeof tid) == 1);
+        CHECK(strcmp(tid, "PPSA01234") == 0);
+        CHECK(mount_feeds_title(mp, "/mnt/ps5upload/game/sub", "/system_ex/app/CUSA00900", tid, sizeof tid) == 1);
+        CHECK(mount_feeds_title("/mnt/ps5upload/game/", mp, "/system_ex/app/FAKE99261", tid, sizeof tid) == 1);
+        CHECK(strcmp(tid, "FAKE99261") == 0);
+        CHECK(mount_feeds_title(mp, mp, "/mnt/sandbox/PPSA25411_000/app0", tid, sizeof tid) == 1);
+        CHECK(strcmp(tid, "PPSA25411") == 0);
+        /* another mount with the same start, another image, a drive, a system app's sandbox */
+        CHECK(mount_feeds_title(mp, "/mnt/ps5upload/game2", "/system_ex/app/PPSA01234", tid, sizeof tid) == 0);
+        CHECK(mount_feeds_title(mp, "/data/homebrew/x", "/system_ex/app/PPSA01234", tid, sizeof tid) == 0);
+        CHECK(mount_feeds_title(mp, "/dev/lvd0", mp, tid, sizeof tid) == 0);
+        CHECK(mount_feeds_title(mp, mp, "/mnt/sandbox/NPXS40087_000/app0", tid, sizeof tid) == 0);
+        CHECK(mount_feeds_title(mp, mp, "/system_ex/app/", tid, sizeof tid) == 0);
+        CHECK(mount_feeds_title("/", "/data", "/system_ex/app/PPSA01234", tid, sizeof tid) == 0);
+        CHECK(mount_feeds_title("", "/data", "/system_ex/app/PPSA01234", tid, sizeof tid) == 0);
+        CHECK(mount_feeds_title(mp, mp, "/system_ex/app/PPSA01234", tid, 9) == 0);
+    }
+
     /* The shape actually observed on hardware. */
     ALLOW("/mnt/sandbox/PPSA25411_000/jv2WjLTopA/common/lib", "unionfs");
     ALLOW("/mnt/sandbox/CUSA00900_007/0BhkDyNjRW/common/lib", "unionfs");

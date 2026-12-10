@@ -107,7 +107,7 @@ function ArchiveChoiceField({
             className={
               "px-2 py-0.5 " +
               (choice === value
-                ? "bg-[var(--color-accent)] text-[var(--color-accent-contrast)]"
+                ? "bg-[var(--color-accent-solid)] text-[var(--color-accent-contrast)]"
                 : "text-[var(--color-muted)] hover:bg-[var(--color-surface-3)]")
             }
           >

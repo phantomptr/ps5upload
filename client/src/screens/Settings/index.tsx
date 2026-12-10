@@ -58,6 +58,7 @@ import {
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { Button, ErrorCard } from "../../components";
 import { invoke } from "../../lib/invokeLogged";
+import { reloadWouldInterrupt } from "../../lib/reloadInterrupts";
 import { formatBytes } from "../../lib/format";
 import { clearIconMemoryCache } from "../../lib/iconMemoryCache";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -1226,6 +1227,7 @@ function BackupRestorePanel() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { confirm, dialog } = useConfirm();
 
   // The bundle is every `ps5upload.` key (lib/settingsBackup): a prefix scan, so a new store is
   // captured without a list to keep up to date.
@@ -1274,13 +1276,28 @@ function BackupRestorePanel() {
   }
 
   /** Validate-and-apply for an import's raw JSON text (native and browser read paths). A copy
-   *  of the current settings is kept first, so an import can be undone from the list below. */
-  async function applyBundleText(text: string): Promise<number> {
+   *  of the current settings is kept first, so an import can be undone from the list below.
+   *  Null: the person kept what is running (the import reloads the window), nothing changed. */
+  async function applyBundleText(text: string): Promise<number | null> {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
       throw new Error(tr("settings_backup_not_json", undefined, "That file is not a settings bundle (it is not JSON)."));
+    }
+    // The import reloads the window, as the top bar's Reload does: the same question first.
+    if (reloadWouldInterrupt()) {
+      const go = await confirm({
+        title: tr("topbar_reload_confirm_title", undefined, "Reload while work is running?"),
+        message: tr(
+          "topbar_reload_confirm_body",
+          undefined,
+          "Reloading restarts the app window. A Remote Play stream or Play Room ends, and running tasks disappear from this window until the app finds them again.",
+        ),
+        confirmLabel: tr("join_confirm_continue", undefined, "Continue"),
+        destructive: true,
+      });
+      if (!go) return null;
     }
     // Best effort here: the user holds the file they import, and asked for exactly this.
     await backupBeforeChange("before-restore").catch(() => {});
@@ -1312,7 +1329,7 @@ function BackupRestorePanel() {
       if (!src) return;
       const text = await readTextFileFromPath(src);
       const restored = await applyBundleText(text);
-      setInfo(restoredMessage(restored));
+      if (restored !== null) setInfo(restoredMessage(restored));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1332,7 +1349,7 @@ function BackupRestorePanel() {
     try {
       const text = await file.text();
       const restored = await applyBundleText(text);
-      setInfo(restoredMessage(restored));
+      if (restored !== null) setInfo(restoredMessage(restored));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1388,6 +1405,7 @@ function BackupRestorePanel() {
       <div className="border-t border-[var(--color-border)] pt-3">
         <SettingsBackups />
       </div>
+      {dialog}
     </div>
   );
 }
@@ -1892,7 +1910,7 @@ function UpdatesPanel() {
                 type="button"
                 disabled={installing || phase.kind === "downloading"}
                 onClick={() => void retryInstall()}
-                className="inline-flex items-center gap-1.5 rounded-[var(--radius-card)] bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-contrast)] disabled:opacity-60 max-md:min-h-11"
+                className="inline-flex items-center gap-1.5 rounded-[var(--radius-card)] bg-[var(--color-accent-solid)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-contrast)] disabled:opacity-60 max-md:min-h-11"
               >
                 {installing || phase.kind === "downloading" ? (
                   <Spinner size={12} tone="inherit" />
@@ -1980,7 +1998,7 @@ function UpdatesPanel() {
                 type="button"
                 disabled={installing}
                 onClick={() => void install()}
-                className="inline-flex items-center gap-1.5 rounded-[var(--radius-card)] bg-[var(--color-accent)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-contrast)] disabled:opacity-60 max-md:min-h-11"
+                className="inline-flex items-center gap-1.5 rounded-[var(--radius-card)] bg-[var(--color-accent-solid)] px-3 py-1.5 text-xs font-medium text-[var(--color-accent-contrast)] disabled:opacity-60 max-md:min-h-11"
               >
                 {installing ? <Spinner size={12} tone="inherit" /> : <RefreshCw size={12} />}
                 {tr("update_install_restart", undefined, "Install and restart")}

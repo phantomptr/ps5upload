@@ -345,6 +345,17 @@ test.describe("phone, nothing attached", () => {
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Enter");
     await expect.poll(() => engine.reports.filter((r) => keysOf(r).length).map((r) => keysOf(r)[0])).toEqual([0x2a, 0x28]);
+    // The extra keys (#1192): Ctrl stays down for the next key only, and the keyboard stays open.
+    engine.reports.length = 0;
+    const extra = page.getByTestId("rp-tp-extra-keys");
+    await extra.getByRole("button", { name: "Ctrl" }).tap();
+    await extra.getByRole("button", { name: "Esc" }).tap();
+    await expect(page.getByTestId("rp-tp-keyboard-input")).toBeFocused();
+    await page.keyboard.type("a");
+    await expect.poll(() => engine.reports.filter((r) => keysOf(r).length).map((r) => [r[1], keysOf(r)[0]])).toEqual([
+      [0x01, 0x29], // Ctrl+Esc
+      [0x00, 0x04], // a
+    ]);
     // A letter the PS5 keyboard has no key for: a hint, nothing sent.
     engine.reports.length = 0;
     await page.keyboard.insertText("é");
@@ -364,7 +375,16 @@ test.describe("phone, nothing attached", () => {
     await expect(tp).toHaveAttribute("aria-disabled", "true");
     await expect(tp).toHaveAttribute("title", /isn't available on this console yet/);
     await tp.tap({ force: true });
+    await expect(page.getByTestId("rp-touch-mode-why")).toHaveText(/isn't available on this console yet/);
     await expect(page.getByTestId("rp-touch")).toBeVisible();
     await expect(page.getByTestId("rp-touchpad")).toHaveCount(0);
+  });
+
+  test("in a browser, the page with no stream says it needs the app (#1192)", async ({ page }) => {
+    await mockConsole(page);
+    await page.goto("/play/keyboard", { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("keyboard-mouse-status")).toContainText("works in the PS5Upload app", { timeout: 30_000 });
+    await page.getByTestId("keyboard-mouse-close").tap();
+    await expect(page).toHaveURL(/\/play$/);
   });
 });

@@ -173,7 +173,7 @@ function Connecting() {
 function FromHeader({ from, title, sub }: { from: string; title: string; sub?: ReactNode }) {
   return (
     <div className="flex items-center gap-3">
-      <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--color-accent)] text-base font-semibold text-[var(--color-accent-contrast)]">
+      <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--color-accent-solid)] text-base font-semibold text-[var(--color-accent-contrast)]">
         {(from.trim()[0] ?? "?").toUpperCase()}
       </span>
       <div className="min-w-0">

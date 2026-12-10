@@ -1787,8 +1787,8 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-android-gradle-${{ steps.gradle-key.outputs.key }}
-          restore-keys: ${{ runner.os }}-android-gradle-
+          key: ${{ runner.os }}-android-gradle-rel-${{ steps.gradle-key.outputs.key }}
+          restore-keys: ${{ runner.os }}-android-gradle-rel-
 
       - name: Install client deps
         working-directory: client
@@ -1879,6 +1879,16 @@ jobs:
             ~/.cargo/git
             client/src-tauri/target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      # A release build asks Gradle for more than a debug one (release classpaths, lint), and
+      # publish.yml only reads this cache: so the copy saved holds a release build's files too.
+      # v13.1.24's APK failed on a file only a release build needs. Only when the cache is saved.
+      - name: Fetch what a release build needs (for the Gradle cache)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        working-directory: client
+        timeout-minutes: 40
+        continue-on-error: true
+        run: npx tauri android build --apk --target aarch64
 
       - name: Save Gradle dependencies
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'

@@ -361,7 +361,7 @@ fn is_safe_payload_id(id: &str) -> bool {
         || sources::is_valid_list_payload_id(id)
 }
 
-/// The payload in a payload's cache folder (there is one per payload; see `remove_other_elfs`):
+/// The payload in a payload's cache folder (there is one per payload; see `remove_other_payload_files`):
 /// its `.elf`, else a `.bin` (a source the user added may publish one).
 fn elf_in_dir(dir: &Path) -> Option<PathBuf> {
     let files: Vec<PathBuf> = std::fs::read_dir(dir)

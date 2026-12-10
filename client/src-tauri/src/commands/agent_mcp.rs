@@ -753,7 +753,6 @@ mod tests {
     #[cfg(unix)]
     mod with_programs {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         fn scratch(name: &str) -> PathBuf {
             let dir = crate::test_tmp::temp_path(format!(
@@ -764,26 +763,28 @@ mod tests {
             dir
         }
 
+        /// Writes an executable script without this process ever holding it open for writing.
+        ///
+        /// Linux refuses to run a file that anyone has open for writing (ETXTBSY). Written with
+        /// `std::fs::write`, the script was open in this process for a moment, and a test thread
+        /// that forked in that moment kept the descriptor in its child until the child's exec.
+        /// Running the script then failed, and not only where a test could try again:
+        /// `status_of` takes a read that cannot start for "not set up", so `add_keeping` skipped
+        /// the remove and the put-back, and the test found no `added` file. A shell writes the
+        /// file instead: the descriptor exists in that child alone, and is gone when it ends.
         fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
             let path = dir.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let wrote = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod 755 "$1""#)
+                .arg("sh")
+                .arg(&path)
+                .arg(body)
+                .stdin(Stdio::null())
+                .status()
+                .unwrap();
+            assert!(wrote.success(), "could not write {}", path.display());
             path
-        }
-
-        /// `run`, tried again while Linux says the script is busy: another test thread that
-        /// forks while this one still has the script open for writing holds it open in its child
-        /// until that child execs, and running it then fails with ETXTBSY.
-        fn run_written(program: &Path, dir: &Path, limit: Duration) -> Result<RunOutput, String> {
-            for _ in 0..50 {
-                match run(program, &[], None, dir, limit) {
-                    Err(e) if e.contains("Text file busy") => {
-                        std::thread::sleep(Duration::from_millis(20))
-                    }
-                    other => return other,
-                }
-            }
-            run(program, &[], None, dir, limit)
         }
 
         #[test]
@@ -803,7 +804,7 @@ mod tests {
             let dir = scratch("hang");
             let program = script(&dir, "slow", "sleep 30");
             let started = Instant::now();
-            let answer = run_written(&program, &dir, Duration::from_millis(200));
+            let answer = run(&program, &[], None, &dir, Duration::from_millis(200));
             assert_eq!(answer.unwrap_err(), "timed_out");
             assert!(started.elapsed() < Duration::from_secs(10));
             let _ = std::fs::remove_dir_all(&dir);
@@ -832,16 +833,8 @@ exit 2"#
             );
             script(&dir, "claude", &body);
             let path = std::env::join_paths([&dir]).unwrap();
-            let mut tries = 0;
-            let e = loop {
-                match add_keeping(Agent::ClaudeCode, "http://new.lan:2/mcp", &path, || None) {
-                    Err(e) if e.contains("Text file busy") && tries < 50 => {
-                        tries += 1;
-                        std::thread::sleep(Duration::from_millis(20));
-                    }
-                    other => break other.unwrap_err(),
-                }
-            };
+            let e =
+                add_keeping(Agent::ClaudeCode, "http://new.lan:2/mcp", &path, || None).unwrap_err();
             assert_eq!(e, "cannot reach the new address");
             let saved = std::fs::read_to_string(dir.join("added")).unwrap();
             assert_eq!(saved.trim(), "http://old.lan:1/mcp");
@@ -874,17 +867,9 @@ exit 2"#
             );
             script(&dir, "claude", &body);
             let path = std::env::join_paths([&dir]).unwrap();
-            let mut tries = 0;
-            let e = loop {
-                let read = || Some(entry.to_string());
-                match add_keeping(Agent::ClaudeCode, "http://new.lan:2/mcp", &path, read) {
-                    Err(e) if e.contains("Text file busy") && tries < 50 => {
-                        tries += 1;
-                        std::thread::sleep(Duration::from_millis(20));
-                    }
-                    other => break other.unwrap_err(),
-                }
-            };
+            let read = || Some(entry.to_string());
+            let e =
+                add_keeping(Agent::ClaudeCode, "http://new.lan:2/mcp", &path, read).unwrap_err();
             assert_eq!(e, "cannot reach the new address");
             assert_eq!(
                 std::fs::read_to_string(dir.join("restored")).unwrap(),
@@ -900,7 +885,7 @@ exit 2"#
         fn output_and_exit_status_come_back() {
             let dir = scratch("out");
             let program = script(&dir, "says", "echo out; echo err >&2; exit 3");
-            let answer = run_written(&program, &dir, Duration::from_secs(10)).unwrap();
+            let answer = run(&program, &[], None, &dir, Duration::from_secs(10)).unwrap();
             assert!(!answer.succeeded);
             assert_eq!(answer.stdout.trim(), "out");
             assert_eq!(answer.stderr.trim(), "err");

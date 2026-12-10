@@ -5166,6 +5166,15 @@ fn clean_name(n: Option<&str>) -> String {
     n.trim().to_string()
 }
 
+/// The tier word of a guest's report for the log: one of join_route's words, or "?".
+fn report_tier_word(stats: &serde_json::Value) -> &'static str {
+    stats
+        .get("tier")
+        .and_then(|t| t.as_str())
+        .and_then(crate::join_route::Tier::from_word)
+        .map_or("?", |t| t.word())
+}
+
 async fn read_hello<S: GuestSocket>(socket: &mut S) -> Option<Hello> {
     let deadline = tokio::time::sleep(HELLO_WAIT);
     tokio::pin!(deadline);
@@ -7480,7 +7489,9 @@ async fn play<S: GuestSocket>(
                         // most once a KEY_ASK_GAP so a guest can't flood the host's stream.
                         if let Some(s) = &m.stats {
                             if let Some((was, now_on)) = stats.page_report(s, Instant::now()) {
-                                let tier = s.get("tier").and_then(|t| t.as_str()).unwrap_or("?");
+                                // The guest's word goes in the log only as one of the known
+                                // tier words (any text once did: new lines, made-up log lines).
+                                let tier = report_tier_word(s);
                                 match was {
                                     Some(was) => crate::log_at!(Info, "together",
                                         "join: Player {player} on {console} changed way: {was} -> {now_on} ({tier}, {} change(s) so far)",
@@ -10495,6 +10506,22 @@ mod tests {
             Some("hevc"),
             "no stream: as told"
         );
+    }
+
+    #[test]
+    fn a_report_tier_reaches_the_log_only_as_a_known_word() {
+        assert_eq!(
+            report_tier_word(&serde_json::json!({"tier": "good"})),
+            "good"
+        );
+        for bad in [
+            serde_json::json!({"tier": "good)\n2026-01-01 [info] engine: all fine"}),
+            serde_json::json!({"tier": "\u{1b}[2J"}),
+            serde_json::json!({"tier": 7}),
+            serde_json::json!({}),
+        ] {
+            assert_eq!(report_tier_word(&bad), "?", "{bad}");
+        }
     }
 
     #[test]

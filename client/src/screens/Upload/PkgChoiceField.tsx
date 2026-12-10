@@ -39,7 +39,7 @@ export function PkgChoiceField({
           className={
             "whitespace-nowrap px-2 py-0.5 disabled:opacity-60 " +
             (choice === value
-              ? "bg-[var(--color-accent)] text-[var(--color-accent-contrast)]"
+              ? "bg-[var(--color-accent-solid)] text-[var(--color-accent-contrast)]"
               : "text-[var(--color-muted)] hover:bg-[var(--color-surface-3)]")
           }
         >

@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "The engine's own tailnet node: the C core in tailnet/ (control, DERP, disco, WireGuard, lwIP), linked in, with a safe wrapper. Userspace sockets only; no OS VPN, no Tailscale app."
-links = "tailnet"
 
 [lib]
 name = "ps5upload_tailnet"

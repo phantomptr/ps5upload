@@ -2,6 +2,8 @@
 // /api/payloads/{id} routes (core payload_library/downloads.rs). Plain fetches against the engine,
 // so the desktop app, the phones and the browser build take the same path.
 
+import { isTauriEnv } from "../lib/tauriEnv";
+import { engineIsOnThisDevice } from "../state/engine";
 import { payloadCall } from "./payloadSources";
 
 export interface PayloadVersion {
@@ -24,6 +26,10 @@ export interface DownloadedPayload {
   /** The version it replaced here; "" for a first download. */
   replaced: string;
 }
+
+/** Whether a download lands where this app reads its payloads: not in the desktop or phone app set
+ *  to another computer's engine, which lists and sends this device's own. */
+export const downloadsHere = (): boolean => !isTauriEnv() || engineIsOnThisDevice();
 
 const at = (id: string) => `/api/payloads/${encodeURIComponent(id)}`;
 

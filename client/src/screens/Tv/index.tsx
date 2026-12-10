@@ -18,6 +18,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { hostOf } from "../../lib/addr";
 import { consoleLight, consoleLightColor, type HostPower } from "../../lib/consolePower";
 import { useScreenBack } from "../../lib/systemBack";
+import { askBeforeStop } from "../../lib/rpStopConfirm";
 import { canLeaveApp, leaveApp } from "../../lib/tvNav";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
@@ -51,7 +52,7 @@ function TvButton({
       data-tv-primary={primary ? "" : undefined}
       className={`inline-flex min-h-14 min-w-0 max-w-full items-center justify-center gap-3 rounded-2xl px-6 py-3 text-start text-lg font-semibold transition-colors sm:min-h-16 sm:px-8 sm:text-xl ${
         primary
-          ? "bg-[var(--color-accent)] text-[var(--color-accent-contrast)] hover:brightness-110"
+          ? "bg-[var(--color-accent-solid)] text-[var(--color-accent-contrast)] hover:brightness-110"
           : "border border-[var(--color-border)] bg-[var(--color-surface-3)] text-[var(--color-text)] hover:bg-[var(--color-surface-raised)]"
       }`}
     >
@@ -216,13 +217,23 @@ export default function TvHome() {
     if (streamingProfile && streamingProfile.id !== profile?.id) setActive(streamingProfile.id);
     navigate("/play");
   };
+  // Stopping Play ends the Play Room for the friends in it: the question says so, and the yes
+  // goes with the stop (the engine keeps the session otherwise, with this page showing stopped).
   const stop = async () => {
-    const ok = await confirm({
-      title: tr("tv_stop_title", { name: playingName }, `Stop playing ${playingName}?`),
-      confirmLabel: tr("rp_stop", undefined, "Stop"),
-      cancelLabel: tr("tv_keep_playing", undefined, "Keep playing"),
-      destructive: true,
-    });
+    const ok = await askBeforeStop(
+      target?.host,
+      (n) =>
+        confirm({
+          title:
+            n > 0
+              ? tr("pt_confirm_stop", { n }, `Stopping Play ends the Play Room for ${n} friend(s). Continue?`)
+              : tr("tv_stop_title", { name: playingName }, `Stop playing ${playingName}?`),
+          confirmLabel: tr("rp_stop", undefined, "Stop"),
+          cancelLabel: tr("tv_keep_playing", undefined, "Keep playing"),
+          destructive: true,
+        }),
+      true,
+    );
     if (ok) useRemotePlayStore.getState().stop();
   };
   const fullApp = () => {

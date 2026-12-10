@@ -495,7 +495,7 @@ async fn a_decline_and_a_cancel_and_a_used_link() {
     assert_eq!(sh.lock().unwrap().state, "declined");
     // The receiver cancels while asking.
     let (sock, link) = wire::mem_pair();
-    tokio::spawn(wire::sender_session(sock, Arc::new(Registry), None));
+    let sender = tokio::spawn(wire::sender_session(sock, Arc::new(Registry), None));
     let sh = Arc::new(Mutex::new(RxShared::default()));
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (sh2, room2) = (sh.clone(), room.clone());
@@ -510,17 +510,13 @@ async fn a_decline_and_a_cancel_and_a_used_link() {
     tx.send(RxCmd::Cancel).unwrap();
     t.await.unwrap();
     assert_eq!(sh.lock().unwrap().state, "cancelled");
-    // The sender reads the cancel, or sees the link close first on a slow machine (`Left`):
-    // either way the request is over for a receiver who quit.
-    let over = |s: ReqState| matches!(s, ReqState::Cancelled | ReqState::Left);
-    for _ in 0..200 {
-        if over(with_share(&id, |e| e.m.request(rid_b).unwrap().state).unwrap()) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let st = with_share(&id, |e| e.m.request(rid_b).unwrap().state).unwrap();
-    assert!(over(st), "{st:?}");
+    // The sender reads the cancel, however early the receiver closed after it (even before the
+    // sender's "asked" went out): never `Left`, which is a friend who went without a word.
+    sender.await.unwrap();
+    assert_eq!(
+        with_share(&id, |e| e.m.request(rid_b).unwrap().state).unwrap(),
+        ReqState::Cancelled
+    );
     // The sender cancels the share: a new friend is refused.
     let _ = cancel(axum::extract::Path(id.clone())).await;
     let (sock, link) = wire::mem_pair();
@@ -532,6 +528,31 @@ async fn a_decline_and_a_cancel_and_a_used_link() {
     let s = sh.lock().unwrap();
     assert_eq!(s.state, "refused");
     assert_eq!(s.error.as_deref(), Some("cancelled"));
+}
+
+/// The receiver accepts, cancels and closes before the sender has run: the sender finds the link
+/// closed when it says "asked", with the cancel still unread behind the accept. On one thread
+/// the order is always this one (it was `Left` one run in many on two).
+#[tokio::test]
+async fn a_cancel_sent_before_the_link_closed_is_read_as_a_cancel() {
+    let app = app_folder("PSUP00003", "");
+    let (id, room) = share_of(json!([{"kind": "app", "path": app}]), true).await;
+    let (sock, mut link) = wire::mem_pair();
+    let sender = tokio::spawn(wire::sender_session(sock, Arc::new(Registry), None));
+    use wire::Link;
+    link.raw(json!({"hello": {"v": 1, "room": room, "name": "B"}}))
+        .await;
+    let offer = link.recv().await.unwrap();
+    assert!(matches!(offer, wire::In::Text(ref t) if t.contains("\"offer\"")));
+    link.raw(json!({"accept": {"items": ["i1"]}})).await;
+    link.raw(json!({"cancel": {}})).await;
+    drop(link);
+    sender.await.unwrap();
+    let states = with_share(&id, |e| {
+        e.m.requests.iter().map(|r| r.state).collect::<Vec<_>>()
+    })
+    .unwrap();
+    assert_eq!(states, [ReqState::Cancelled]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

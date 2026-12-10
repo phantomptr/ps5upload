@@ -62,6 +62,7 @@ import { GameIcon } from "../../components/GameIcon";
 import { PlatformBadge } from "../../components/PlatformBadge";
 import { humanizeJobErrorReason, listVolumes } from "../../api/ps5";
 import { humanizePs5Error, humanizeCaught } from "../../lib/humanizeError";
+import { leftoverDest } from "../../lib/uploadLeftovers";
 import { hostOf, transferAddr } from "../../lib/addr";
 import {
   platformForTitleId,
@@ -982,6 +983,13 @@ const QueueRowEntry = memo(function QueueRowEntry({
   );
 });
 
+/** Cancelling or removing this row deletes data from the PS5: what it has sent of an upload that
+ *  hasn't finished (state/uploadQueue cancelItem and remove, lib/uploadLeftovers). A row that
+ *  never sent anything, a finished one and an install own nothing there. */
+export function rowLosesSentData(item: QueueItem): boolean {
+  return item.bytesSent > 0 && leftoverDest(item) !== null;
+}
+
 export function QueueRow({
   item,
   position,
@@ -1060,6 +1068,32 @@ export function QueueRow({
   // When the console's helper can (#1017), Stop also cancels it on the PS5 (stopRunningInstall).
   const stopInstall = async () => {
     await stopRunningInstall(item, confirm, onCancel);
+  };
+  /** Cancel (the running row) or Remove (any other): asked about first when it deletes what the
+   *  PS5 already has of this upload. */
+  const leave = async (how: "cancel" | "remove") => {
+    if (rowLosesSentData(item)) {
+      const ok = await confirm({
+        title:
+          how === "cancel"
+            ? tr("queue_cancel_sent_title", undefined, "Cancel this upload?")
+            : tr("queue_remove_sent_title", undefined, "Remove this upload?"),
+        message: tr(
+          "queue_sent_deleted_body",
+          { size: formatBytes(item.bytesSent) },
+          "The {size} already sent is deleted from the PS5.",
+        ),
+        confirmLabel:
+          how === "cancel"
+            ? tr("queue_cancel_sent_ok", undefined, "Cancel upload")
+            : tr("queue_remove", undefined, "Remove from queue"),
+        cancelLabel: tr("queue_keep_upload", undefined, "Keep it"),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    if (how === "cancel") onCancel();
+    else onRemove();
   };
   // Game identity for the row — so you can tell what's what at a glance.
   // pkg: title id parsed out of the ContentID drives the cover (appmeta/CDN)
@@ -1394,9 +1428,9 @@ export function QueueRow({
           ) : isActive ? (
             // The actively-uploading row: move/remove are locked (mutating the
             // array under the runner is unsafe). Pause stops it keeping what the console
-            // has and lets the next row go; Cancel aborts THIS upload (partial transfer
-            // stays resumable) and lets the console's other pending jobs keep going —
-            // unlike Stop, which halts the whole console.
+            // has and lets the next row go; Cancel aborts THIS upload and deletes what it
+            // sent from the PS5 (asked about first), and lets the console's other pending
+            // jobs keep going — unlike Stop, which halts the whole console.
             <>
               {/* Once the upload has finished (installing, mounting) there is nothing to pause. */}
               {canPauseItem(item) && (
@@ -1413,8 +1447,14 @@ export function QueueRow({
               )}
               <button
                 type="button"
-                onClick={onCancel}
+                data-testid="queue-cancel"
+                onClick={() => void leave("cancel")}
                 title={tr(
+                  "queue_cancel_item",
+                  undefined,
+                  "Cancel this upload (keeps the rest of the queue going)",
+                )}
+                aria-label={tr(
                   "queue_cancel_item",
                   undefined,
                   "Cancel this upload (keeps the rest of the queue going)",
@@ -1427,7 +1467,8 @@ export function QueueRow({
           ) : (
             <button
               type="button"
-              onClick={onRemove}
+              data-testid="queue-remove"
+              onClick={() => void leave("remove")}
               title={tr("queue_remove", undefined, "Remove from queue")}
               aria-label={tr("queue_remove", undefined, "Remove from queue")}
               className="rounded-full p-1.5 text-[var(--color-muted)] hover:bg-[var(--color-bad)] hover:text-[var(--color-accent-contrast)]"

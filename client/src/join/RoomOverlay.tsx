@@ -480,7 +480,7 @@ export function VoiceHowChoice({ voice, dark = false }: { voice: RoomVoice; dark
   const roomPtt = voice.talk.room === "ptt";
   const how = roomPtt ? "ptt" : voice.talk.how;
   const base = "rounded-full px-3 py-1 text-xs disabled:opacity-50";
-  const on = dark ? "bg-white text-black" : "bg-[var(--color-accent)] text-white";
+  const on = dark ? "bg-white text-black" : "bg-[var(--color-accent-solid)] text-white";
   const off = dark ? "bg-white/15 text-white" : "border border-[var(--color-border)]";
   return (
     <div className="space-y-1" data-testid="room-voice-how">

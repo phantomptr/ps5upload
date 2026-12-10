@@ -393,10 +393,12 @@ pub(crate) async fn sender_session<S: GuestSocket, R: Shares>(
                 return;
             }
         };
-        if s.send(text(json!({"asked": {}}))).await.is_err() {
-            reg.gone(&id, rid, sess, false, "lost");
-            return;
-        }
+        // A send that fails says the receiver's side is closed, not why. A receiver who cancels
+        // right after accepting sends its cancel and closes, and that close can be seen here
+        // before the cancel is read: ending the request here called a friend who had said cancel
+        // one who left without a word. The loop below reads what they sent first: their cancel,
+        // or the end of the link.
+        let told = s.send(text(json!({"asked": {}}))).await.is_ok();
         // The answer. Meanwhile the receiver may cancel or go.
         loop {
             match reg.state(&id, rid) {
@@ -426,7 +428,7 @@ pub(crate) async fn sender_session<S: GuestSocket, R: Shares>(
                         }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(())) => {
-                        reg.gone(&id, rid, sess, false, "left");
+                        reg.gone(&id, rid, sess, false, if told { "left" } else { "lost" });
                         return;
                     }
                     _ => {}

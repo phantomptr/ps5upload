@@ -167,7 +167,8 @@ test("on a TV: the console's card, Play with the remote, full screen, Back to Re
   // Stop, after asking: the card is back to Play.
   await pressUntil(page, "ArrowRight", "tv-stop");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Stop", exact: true }).last().focus();
+  // The question comes once the app has read whether friends are in a Play Room.
+  await page.getByRole("alertdialog").getByRole("button", { name: "Stop", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("tv-console")).toHaveAttribute("data-state", "rest", { timeout: 30_000 });
 });

@@ -92,7 +92,7 @@ export function ControlsTab({ name }: { name: (id: string) => string }) {
                 type="button"
                 aria-pressed={on}
                 onClick={() => set({ turbo: on ? c.turbo & ~b.bit : c.turbo | b.bit })}
-                className={`h-8 min-w-10 rounded-full px-2.5 text-xs font-medium ${on ? "bg-[var(--color-accent)] text-white" : "bg-white/10 hover:bg-white/20"}`}
+                className={`h-8 min-w-10 rounded-full px-2.5 text-xs font-medium ${on ? "bg-[var(--color-accent-solid)] text-white" : "bg-white/10 hover:bg-white/20"}`}
               >
                 {b.name}
               </button>

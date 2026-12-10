@@ -127,3 +127,35 @@ export function textDiff(before: string, after: string): { deleted: number; inse
   while (i < a.length && i < b.length && a[i] === b[i]) i++;
   return { deleted: a.length - i, inserted: b.slice(i).join("") };
 }
+
+/** The keys a phone keyboard lacks, in the order its extra row shows them. A modifier stays down
+ *  until the next key. */
+export const EXTRA_KEYS: ReadonlyArray<{ code: string; label: string; modifier?: boolean }> = [
+  { code: "Escape", label: "Esc" },
+  { code: "Tab", label: "Tab" },
+  { code: "ControlLeft", label: "Ctrl", modifier: true },
+  { code: "AltLeft", label: "Alt", modifier: true },
+  { code: "ShiftLeft", label: "Shift", modifier: true },
+  { code: "MetaLeft", label: "Win", modifier: true },
+  { code: "ArrowLeft", label: "←" },
+  { code: "ArrowUp", label: "↑" },
+  { code: "ArrowDown", label: "↓" },
+  { code: "ArrowRight", label: "→" },
+  { code: "Delete", label: "Del" },
+  { code: "Home", label: "Home" },
+  { code: "End", label: "End" },
+  { code: "PageUp", label: "PgUp" },
+  { code: "PageDown", label: "PgDn" },
+  ...Array.from({ length: 12 }, (_, i) => ({ code: `F${i + 1}`, label: `F${i + 1}` })),
+];
+
+/** Runs `press` with `mods` held down around it. */
+export function withModifiers(sender: KeyTarget, mods: Iterable<string>, press: (s: KeyTarget) => void): void {
+  const held = [...mods];
+  if (!held.length) return press(sender);
+  for (const m of held) sender.key(m, true);
+  press(
+    held.includes("ShiftLeft") ? { key: (c, d) => sender.key(c, d), shiftHeld: () => true } : sender,
+  );
+  for (const m of held.reverse()) sender.key(m, false);
+}

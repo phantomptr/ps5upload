@@ -47,7 +47,7 @@ import {
   type PayloadLocalEntry,
   type PayloadReleaseInfo,
 } from "../../api/ps5";
-import { downloadPayload } from "../../api/payloadDownloads";
+import { downloadPayload, downloadsHere } from "../../api/payloadDownloads";
 import { hostOf } from "../../lib/addr";
 import { openExternalUrl } from "../../lib/openExternalUrl";
 import { defaultRelease } from "../../lib/payloadVersions";
@@ -614,6 +614,7 @@ export default function PayloadManagerPanel({
    *  hand, which catalogue payload it is (Payload Manager keeps no version for it). */
   const offerFor = (p: PmStoredPayload) => {
     const recorded = isRepoManaged(p) ? undefined : records[p.filename];
+    if (!downloadsHere()) return { recorded, matchId: null, to: null };
     const matchId = recorded ? null : catalogueMatch(p, inventory, catalog);
     const to = recorded ? pmUpdateFor(recorded, latest[recorded.id]) : null;
     return { recorded, matchId, to };
@@ -621,7 +622,7 @@ export default function PayloadManagerPanel({
   const row = (p: PmStoredPayload) => {
     const { recorded, matchId, to } = offerFor(p);
     // The catalogue payload this is, when the app stored it or its file name says so.
-    const updateId = recorded?.id ?? matchId;
+    const updateId = downloadsHere() ? (recorded?.id ?? matchId) : null;
     const listed = inList(p);
     // The entry that names it now (slot, file name or path), else the one to add.
     const key = listedEntry(autoload?.list, p) ?? autoloadKey(p);
@@ -649,6 +650,20 @@ export default function PayloadManagerPanel({
       // runs, else Launch), the rest behind ⋯: the same on every screen.
       const stop = live?.canStop ? live : null;
       const more: OverflowMenuItem[] = [
+        // What runs, for telling it apart in the process list: nothing to press.
+        ...(live
+          ? [
+              {
+                label: tr(
+                  "hub_running_detail",
+                  { name: p.filename, pid: live.pid, mb: live.memoryMib.toFixed(1) },
+                  `${p.filename} · pid ${live.pid} · ${live.memoryMib.toFixed(1)} MB`,
+                ),
+                onSelect: () => undefined,
+                disabled: true,
+              },
+            ]
+          : []),
         ...(live?.webUrl
           ? [
               {
@@ -752,6 +767,20 @@ export default function PayloadManagerPanel({
               <Badge tone="good" variant="outline">
                 {tr("pm_autoload_badge", { n: pos + 1 }, `boot #${pos + 1}`)}
               </Badge>
+            )}
+            {live && (live.variants.length > 1 || live.note) && (
+              <div className="basis-full text-xs text-[var(--color-muted)]">
+                {live.variants.length > 1 && (
+                  <div>
+                    {tr(
+                      "hub_variants",
+                      { names: live.variants.join(", ") },
+                      `One of: ${live.variants.join(", ")} — the console can't tell which.`,
+                    )}
+                  </div>
+                )}
+                {live.note}
+              </div>
             )}
           </div>
           {to && updateId && (

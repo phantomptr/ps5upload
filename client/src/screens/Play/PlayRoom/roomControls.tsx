@@ -150,7 +150,7 @@ export function ChoiceRow<T extends string | number>({
             onClick={() => onPick(c.value)}
             className={`rounded-full border px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
               value === c.value
-                ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-on-accent,#fff)]"
+                ? "border-[var(--color-accent)] bg-[var(--color-accent-solid)] text-[var(--color-on-accent,#fff)]"
                 : "border-[var(--color-border)] hover:bg-[var(--color-surface-3)]"
             }`}
             data-testid={`${testId}-${c.value}`}

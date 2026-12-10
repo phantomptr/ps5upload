@@ -15,7 +15,7 @@ import { takeEngineConsole } from "../../../state/rosterShare";
 import { discoverPs5, type DiscoveredHost } from "../../../api/ps5";
 import { addTailnetConsole, tailnetConsoles, type FoundConsoles } from "../../../api/tailnet";
 import { consoleIdentity } from "../../../api/ava1";
-import { cleanConsoleAddress, hostOf } from "../../../lib/addr";
+import { cleanConsoleAddress, hostOf, isConsoleAddress } from "../../../lib/addr";
 import { humanizeCaught } from "../../../lib/humanizeError";
 import { JoinFriendsOnly } from "../../Play/NoPs5";
 import { tvNavActive } from "../../../lib/tvNav";
@@ -235,7 +235,9 @@ export function AddSheetView({
   const notes: string[] = [];
   if (scan.lanDone && scan.lanError) notes.push(tr("cs_add_home_unavailable", undefined, "The home network can't be scanned from here: the desktop and Android apps can. Type the address below."));
   else if (scan.lanDone && scan.lan.length === 0) notes.push(tr("cs_add_home_none", undefined, "Nothing found on the home network. Is the PS5 on, on this network?"));
-  if (scan.tailnet?.backend === "none")
+  if (scan.tailnetError)
+    notes.push(tr("cs_add_ts_failed", { error: scan.tailnetError }, "Tailscale couldn't be scanned: {error}"));
+  else if (scan.tailnet?.backend === "none")
     notes.push(tr("cs_add_ts_off", undefined, "This device isn't on Tailscale (Settings › Tailscale), so only the home network was scanned."));
   else if (scan.tailnet && !scan.tailnet.can_list)
     notes.push(tr("cs_add_ts_no_list", undefined, "Tailscale's device list can't be read here: type the PS5's Tailscale address below."));
@@ -441,7 +443,12 @@ export function AddConsoleSheet({
     const lanP = discoverPs5()
       .then((r) => ({ lan: Array.isArray(r?.candidates) ? r.candidates : [], err: r?.error ?? null }))
       .catch((e) => ({ lan: [] as DiscoveredHost[], err: humanizeCaught(e) }));
-    const tnP = tailnetConsoles(true).catch(() => null);
+    // A failed Tailscale scan is said (below the list), not shown as "nothing found there".
+    let tnErr: string | null = null;
+    const tnP = tailnetConsoles(true).catch((e) => {
+      tnErr = humanizeCaught(e);
+      return null;
+    });
     const lan = await lanP;
     // The console's identity at each home address its helper answers at: what merges it with the
     // same console found on Tailscale or named by an invite.
@@ -458,7 +465,7 @@ export function AddConsoleSheet({
     setScan((s) => ({ ...s, lan: lan.lan, lanError: lan.err, lanDone: true, lanKeys: keys }));
     const tn = await tnP;
     if (gen !== scanGen.current) return;
-    setScan((s) => ({ ...s, scanning: false, tailnet: tn }));
+    setScan((s) => ({ ...s, scanning: false, tailnet: tn, tailnetError: tnErr }));
   }, []);
 
   useEffect(() => {
@@ -586,6 +593,16 @@ export function AddConsoleSheet({
         onAddTyped={() => {
           const v = typed.trim();
           if (!v) return;
+          if (!isConsoleAddress(v)) {
+            setError(
+              tr(
+                "cs_add_type_invalid",
+                undefined,
+                "That isn't an address. Type the PS5's IP address, like 192.168.1.50, or its name on the network.",
+              ),
+            );
+            return;
+          }
           // Cleared only once it is added: after a failure the address is still there to fix
           // or to Add again.
           void addAt(v, "", "typed", false).then((ok) => {

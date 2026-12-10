@@ -69,7 +69,7 @@ const FIELD = "block w-full rounded-lg border border-white/15 bg-black px-3 py-2
 const TONES = {
   dark: { button: BUTTON, field: FIELD, muted: "text-sm text-white/60", back: "w-full rounded-full py-2 text-sm text-white/70 hover:text-white" },
   app: {
-    button: "w-full rounded-full bg-[var(--color-accent)] py-2.5 text-sm font-semibold text-white disabled:opacity-40",
+    button: "w-full rounded-full bg-[var(--color-accent-solid)] py-2.5 text-sm font-semibold text-white disabled:opacity-40",
     field:
       "block w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-text)] outline-none",
     muted: "text-sm text-[var(--color-muted)]",

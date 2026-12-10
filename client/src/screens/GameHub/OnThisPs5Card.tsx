@@ -722,8 +722,10 @@ export function OnThisPs5Card({
           leftIcon={<Trash2 size={13} />}
           loading={busy === "uninstall"}
           // Until the mounter check answers, a Kraken-mounted title reads as installed, and a
-          // plain unregister would be the wrong uninstall for it.
-          disabled={busy !== null || smp.status === "checking"}
+          // plain unregister would be the wrong uninstall for it. Not while the game runs: its
+          // files are in use (the drive rows' Delete says the same).
+          disabled={busy !== null || smp.status === "checking" || running}
+          title={running ? tr("library_close_game_first", undefined, "This game is running. Close it first.") : undefined}
           onClick={() => void uninstall()}
         >
           {tr("installed_uninstall", undefined, "Uninstall")}
