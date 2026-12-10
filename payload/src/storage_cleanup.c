@@ -52,6 +52,9 @@
 #define SC_WALK_DEPTH 24
 /* A Sony update removal is watched this long before it is reported as still going. */
 #define SC_PATCH_WAIT_MS (5u * 60u * 1000u)
+/* ...and given up on sooner when not a byte of it has gone in this long: Sony answers 0 to a
+ * removal it then never starts (#1165: 5 minutes of nothing per update, which looked stuck). */
+#define SC_PATCH_STALL_MS (60u * 1000u)
 /* An orphaned update (B): Sony answers 0 even for a title it has no update of (measured on FW 13.60
  * with a planted /user/patch/<id>, nothing removed), so after this wait its files are deleted. */
 #define SC_ORPHAN_PATCH_WAIT_MS (30u * 1000u)
@@ -497,6 +500,11 @@ static void scan_updates(void) {
             snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
             if (!is_dir_path(path)) continue;
             int inst = installed(e->d_name);
+            /* The game is gone but left its empty app folder (#1165): Sony takes the removal of its
+             * update and never does it. Listed with the games that are gone, never ticked: a game
+             * on a drive that is not connected now looks the same. */
+            int ghost = inst && G.appdb_ok && !title_row(e->d_name) && app_folder_empty(e->d_name);
+            if (ghost) inst = 0;
             sc_item_t *it = item_new(inst ? 'A' : 'B', path, e->d_name);
             if (!it) continue;
             item_size(it);
@@ -548,7 +556,7 @@ static void scan_updates(void) {
             } else {
                 snprintf(it->state, sizeof it->state, "game_gone");
                 it->action = G.can_sony ? 's' : 'd';
-                it->def = 1;
+                it->def = ghost ? 0 : 1;
             }
         }
         closedir(d);
@@ -1146,13 +1154,23 @@ static int unchanged(const sc_item_t *it) {
     return sz.bytes == it->bytes;
 }
 
-/* Waits up to `ms` for `path` to disappear. 1 gone, 0 still there, -1 Stop was asked meanwhile
- * (#714: Stop used to wait out the whole 5 minutes of every update). */
+/* Waits up to `ms` for `path` to disappear, or until it has not shrunk for SC_PATCH_STALL_MS. 1
+ * gone, 0 still there, -1 Stop was asked meanwhile (#714: Stop used to wait out the whole 5
+ * minutes of every update). */
 static int wait_gone(const char *path, uint32_t ms) {
-    uint64_t end = now_ms() + ms;
-    while (now_ms() < end) {
+    uint64_t start = now_ms(), moved = start, last = UINT64_MAX;
+    for (uint64_t t = start; t - start < ms; t = now_ms()) {
+        sc_size_t sz;
         if (!exists_path(path)) return 1;
         if (G.apply_cancel) return -1;
+        if (tree_size(path, &sz) == 0 && sz.bytes != last) {
+            last = sz.bytes;
+            moved = t;
+        }
+        if (t - moved >= SC_PATCH_STALL_MS) {
+            fprintf(stderr, "[cleanup] %s: nothing removed in %u s\n", path, SC_PATCH_STALL_MS / 1000u);
+            break;
+        }
         usleep(500u * 1000u);
     }
     return !exists_path(path);
@@ -1187,7 +1205,9 @@ static void apply_one(sc_item_t *it, int idx) {
         why = "install_running"; /* (or queued since the scan: the queue's install still has to read it) */
     else if ((it->cat == 'B' || it->cat == 'E' || it->cat == 'F') && content_db_has_title(it->title_id) != 0)
         why = "game_installed"; /* came back (or app.db cannot say) since the scan */
-    else if (it->cat == 'F' && strcmp(it->state, "appmeta_no_game") == 0 && !app_folder_empty(it->title_id))
+    else if (((it->cat == 'F' && strcmp(it->state, "appmeta_no_game") == 0) ||
+              (it->cat == 'B' && app_root_of(it->title_id) >= 0)) &&
+             !app_folder_empty(it->title_id))
         why = "game_installed"; /* its drive is connected again, or something is installing */
     if (why) {
         finish_item(it, 2, why, 0);
