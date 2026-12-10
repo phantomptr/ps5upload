@@ -710,6 +710,32 @@ pub struct DriveSensor {
         alias = "accessDenied"
     )]
     pub access_denied: bool,
+    /// Every mounted partition of the disk, in the console's mount-table order. The `fs_*` and
+    /// `mount_point` fields above are the first of them only, which is all a payload before this
+    /// list sent: a drive with a small first partition read as that partition's free space.
+    /// Empty from such a payload, and for a drive with nothing mounted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partitions: Vec<DrivePartition>,
+}
+
+/// One mounted partition of a [`DriveSensor`], as the console's mount table has it.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct DrivePartition {
+    /// Where it is mounted: `/mnt/usb1`.
+    pub mount_point: String,
+    /// The partition's device: `/dev/da1p2`.
+    #[serde(default)]
+    pub mount_from: String,
+    /// The filesystem as the console names it: `exfatfs`, `ufs`.
+    #[serde(default)]
+    pub fs_type: String,
+    #[serde(default)]
+    pub fs_total_bytes: u64,
+    #[serde(default)]
+    pub fs_used_bytes: u64,
+    /// What a writer can take (the system's held-back blocks not counted).
+    #[serde(default)]
+    pub fs_free_bytes: u64,
 }
 
 /// A fixed-storage partition entry (internal SSD, M.2) returned alongside
@@ -854,6 +880,44 @@ pub fn syslog_tail(addr: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drive with two partitions as the helper sends it: each partition comes through, and the
+    /// drive-level fields stay the first partition's.
+    #[test]
+    fn drive_sensors_list_every_partition() {
+        let body = br#"{"drives":[{"device":"/dev/da1","size_bytes":1000204886016,"temp_err":-1,
+            "fs_total_bytes":206472192,"fs_used_bytes":1536,"fs_free_bytes":206470656,
+            "mount_point":"/mnt/usb0","partitions":[
+            {"fs_total_bytes":206472192,"fs_used_bytes":1536,"fs_free_bytes":206470656,
+             "mount_point":"/mnt/usb0","mount_from":"/dev/da1p1","fs_type":"exfatfs"},
+            {"fs_total_bytes":999960870912,"fs_used_bytes":952259182592,"fs_free_bytes":47701688320,
+             "mount_point":"/mnt/usb1","mount_from":"/dev/da1p2","fs_type":"exfatfs"}]}],
+            "storage":[]}"#;
+        let list: DriveSensorList = serde_json::from_slice(body).unwrap();
+        let d = &list.drives[0];
+        assert_eq!(d.fs_free_bytes, Some(206_470_656));
+        assert_eq!(d.partitions.len(), 2);
+        assert_eq!(d.partitions[1].mount_point, "/mnt/usb1");
+        assert_eq!(d.partitions[1].mount_from, "/dev/da1p2");
+        assert_eq!(d.partitions[1].fs_type, "exfatfs");
+        assert_eq!(d.partitions[1].fs_total_bytes, 999_960_870_912);
+        assert_eq!(d.partitions[1].fs_free_bytes, 47_701_688_320);
+        let out = serde_json::to_value(&list).unwrap();
+        assert_eq!(out["drives"][0]["partitions"][1]["fs_type"], "exfatfs");
+    }
+
+    /// A helper from before the partitions list: the drive reads as before, with no list, and the
+    /// reply sent on to the client has no `partitions` key at all.
+    #[test]
+    fn drive_sensors_from_an_older_helper() {
+        let body = br#"{"drives":[{"device":"/dev/da1","size_bytes":1000,"fs_total_bytes":10,
+            "fs_used_bytes":1,"fs_free_bytes":9,"mount_point":"/mnt/usb0"}],"storage":[]}"#;
+        let list: DriveSensorList = serde_json::from_slice(body).unwrap();
+        assert!(list.drives[0].partitions.is_empty());
+        assert_eq!(list.drives[0].mount_point.as_deref(), Some("/mnt/usb0"));
+        let out = serde_json::to_value(&list).unwrap();
+        assert!(out["drives"][0].get("partitions").is_none());
+    }
 
     #[test]
     fn parse_hw_info_body() {

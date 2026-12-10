@@ -4210,6 +4210,45 @@
         ],
         "type": "object"
       },
+      "DrivePartition": {
+        "description": "One mounted partition of a [`DriveSensor`], as the console's mount table has it.",
+        "properties": {
+          "fs_free_bytes": {
+            "description": "What a writer can take (the system's held-back blocks not counted).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fs_total_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fs_type": {
+            "description": "The filesystem as the console names it: `exfatfs`, `ufs`.",
+            "type": "string"
+          },
+          "fs_used_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mount_from": {
+            "description": "The partition's device: `/dev/da1p2`.",
+            "type": "string"
+          },
+          "mount_point": {
+            "description": "Where it is mounted: `/mnt/usb1`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mount_point",
+          "mount_from",
+          "fs_type",
+          "fs_total_bytes",
+          "fs_used_bytes",
+          "fs_free_bytes"
+        ],
+        "type": "object"
+      },
       "DriveSensor": {
         "description": "One physical disk discovered on `/dev/daN`. Temp and usage fields are\noptional because not all drives support LOG SENSE and not all are\nmounted. `access_denied` is surfaced when the device node exists but\nthe payload can't open it (rare, only seen on very locked-down FW).",
         "properties": {
@@ -4251,6 +4290,13 @@
               "string",
               "null"
             ]
+          },
+          "partitions": {
+            "description": "Every mounted partition of the disk, in the console's mount-table order. The `fs_*` and\n`mount_point` fields above are the first of them only, which is all a payload before this\nlist sent: a drive with a small first partition read as that partition's free space.\nEmpty from such a payload, and for a drive with nothing mounted.",
+            "items": {
+              "$ref": "#/components/schemas/DrivePartition"
+            },
+            "type": "array"
           },
           "size_bytes": {
             "minimum": 0,

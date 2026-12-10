@@ -24,11 +24,13 @@ import {
   ErrorCard,
   Button,
   ConnectionGate,
+  ProgressBar,
   Spinner,
 } from "../../components";
 import { useTr } from "../../state/lang";
 import { formatBytes as formatSize } from "../../lib/format";
 import { consoleStorageRows } from "./consoleStorage";
+import { drivePartitionRows, m2PartitionRow, type DrivePartitionRow } from "./drivePartitions";
 import { useConfirm } from "../../components/ConfirmDialog";
 import PowerTelemetryPanel from "./PowerTelemetryPanel";
 import GameFpsPanel from "./GameFpsPanel";
@@ -65,6 +67,7 @@ import {
   type HwPower,
   type HwStorage,
   type HwTemps,
+  type DriveSensor,
   type DriveSensorList,
   type SmpMetaStats,
 } from "../../api/ps5";
@@ -825,7 +828,7 @@ export default function HardwareScreen() {
               Prefixed key — see the note on FanThresholdCard below. */}
           <FwSpoofCard key={`fwspoof-${host ?? ""}`} host={host ?? ""} payloadUp={payloadStatus === "up"} />
 
-          {storage && <ConsoleStorageCard storage={storage} />}
+          {storage && <ConsoleStorageCard storage={storage} m2={m2PartitionRow(drives?.storage)} />}
 
           {/* Drive sensors — USB / extended storage temperatures and
               capacity via SCSI LOG SENSE. Read on demand alongside temps
@@ -833,36 +836,7 @@ export default function HardwareScreen() {
               internal SSD + M.2 summaries below come from the same call's
               `storage` array (statvfs, always safe) so they're available
               even without a Read sensors click if the payload responds. */}
-          {drives && drives.drives.length > 0 && (
-            <SensorCard
-              icon={<HardDrive size={14} />}
-              title={tr("hw_drives_title", undefined, "Drives")}
-            >
-              {drives.drives.map((d) => (
-                <div key={d.device} className="py-1">
-                  <StatRow
-                    label={d.ident || d.device}
-                    value={
-                      d.access_denied
-                        ? tr("hw_drive_access_denied", undefined, "Access denied")
-                        : d.temp_c != null
-                          ? formatTemp(d.temp_c)
-                          : d.temp_err != null
-                            ? tr("hw_drive_no_temp", undefined, "No temp sensor")
-                            : "—"
-                    }
-                    hint={d.size_bytes > 0 ? formatSize(d.size_bytes) : undefined}
-                  />
-                  {d.fs_total_bytes != null && d.fs_total_bytes > 0 && (
-                    <StatRow
-                      label={tr("hw_drive_free", undefined, "Free")}
-                      value={formatSize(d.fs_free_bytes ?? 0)}
-                    />
-                  )}
-                </div>
-              ))}
-            </SensorCard>
-          )}
+          {drives && drives.drives.length > 0 && <DrivesCard drives={drives.drives} />}
 
           <FanThresholdCard
             // key on host so the card's session-local state (lastSetC/draftC,
@@ -944,7 +918,14 @@ export default function HardwareScreen() {
  *  else in the app: the same free space read 175 GB here and 163 GiB on Volumes. And the
  *  comparison does not hold (#944): the PS5's Storage screen can show a smaller drive and less
  *  free. The card says so instead of inviting the comparison. */
-export function ConsoleStorageCard({ storage }: { storage: HwStorage }) {
+export function ConsoleStorageCard({
+  storage,
+  m2 = null,
+}: {
+  storage: HwStorage;
+  /** The M.2 SSD when one is mounted (from the drive read); nothing changes on the card without it. */
+  m2?: DrivePartitionRow | null;
+}) {
   const tr = useTr();
   const rows = consoleStorageRows(storage);
   return (
@@ -952,13 +933,21 @@ export function ConsoleStorageCard({ storage }: { storage: HwStorage }) {
       icon={<HardDrive size={14} />}
       title={tr("hardware_storage", undefined, "Console Storage")}
       footer={
-        <p className="mt-2 text-xs leading-snug text-[var(--color-muted)]" data-testid="hw-storage-note">
+        <>
+          {m2 && (
+            <div className="mt-1 border-t border-[var(--color-border)] pt-3" data-testid="hw-storage-m2">
+              <DriveHeader name={tr("hardware_label_m2", undefined, "M.2 SSD")} sizeBytes={m2.totalBytes} />
+              <PartitionBlock part={m2} />
+            </div>
+          )}
+          <p className="mt-2 text-xs leading-snug text-[var(--color-muted)]" data-testid="hw-storage-note">
           {tr(
             "hw_storage_note",
             undefined,
             "As the drive's filesystem counts it. The PS5's own Storage screen can show less free space: it holds more back for the system.",
           )}
-        </p>
+          </p>
+        </>
       }
     >
       <StatRow label={tr("hw_storage_total", undefined, "Total")} value={formatSize(rows.totalBytes)} />
@@ -972,6 +961,94 @@ export function ConsoleStorageCard({ storage }: { storage: HwStorage }) {
       )}
       <StatRow label={tr("hw_storage_free", undefined, "Free")} value={formatSize(rows.freeBytes)} />
     </SensorCard>
+  );
+}
+
+/** The PS5's USB drives (`/dev/daN`), each with every mounted partition under it.
+ *
+ *  A drive's own `fs_*` fields are only its first mounted partition: this card showed the size of
+ *  the whole disk next to that partition's free space, and the other partitions not at all. */
+export function DrivesCard({ drives }: { drives: DriveSensor[] }) {
+  const tr = useTr();
+  return (
+    <SensorCard icon={<HardDrive size={14} />} title={tr("hw_drives_title", undefined, "Drives")}>
+      {drives.map((d, i) => (
+        <div
+          key={d.device}
+          className={`pb-1 pt-2 ${i > 0 ? "mt-1 border-t border-[var(--color-border)] pt-3" : ""}`}
+        >
+          <DriveHeader
+            name={d.ident || d.device}
+            sizeBytes={d.size_bytes}
+            tempC={d.temp_c}
+            note={d.access_denied ? tr("hw_drive_access_denied", undefined, "Access denied") : undefined}
+          />
+          {drivePartitionRows(d).map((p) => (
+            <PartitionBlock key={p.mountPoint || p.name} part={p} />
+          ))}
+        </div>
+      ))}
+    </SensorCard>
+  );
+}
+
+/** A drive's top line: its name left; its temperature (when it reports one) and size right. */
+function DriveHeader({
+  name,
+  sizeBytes,
+  tempC,
+  note,
+}: {
+  name: string;
+  sizeBytes: number;
+  tempC?: number;
+  /** Shown in place of the size, e.g. "Access denied". */
+  note?: string;
+}) {
+  return (
+    <div className="mb-1.5 flex items-baseline justify-between gap-4 text-[0.8125rem]">
+      <span className="min-w-0 truncate font-semibold">{name}</span>
+      <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">
+        {note ?? (
+          <>
+            {tempC != null && <span className="me-3 text-[var(--color-muted)]">{formatTemp(tempC)}</span>}
+            {sizeBytes > 0 ? formatSize(sizeBytes) : "—"}
+          </>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** One partition: mount point and "X free of Y", a bar, then format · device and "N% used". */
+function PartitionBlock({ part }: { part: DrivePartitionRow }) {
+  const tr = useTr();
+  const meta = [part.fsType, part.name].filter(Boolean).join(" · ");
+  return (
+    <div className="pb-1.5 ps-3 pt-1">
+      <div className="mb-1 flex items-baseline justify-between gap-4 text-[0.8125rem]">
+        <span className="min-w-0 truncate font-mono text-[var(--color-muted)]">
+          {part.mountPoint || tr("hw_drive_free", undefined, "Free")}
+        </span>
+        <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">
+          {tr(
+            "hw_drive_part_free_of",
+            { free: formatSize(part.freeBytes), total: formatSize(part.totalBytes) },
+            "{free} free of {total}",
+          )}
+        </span>
+      </div>
+      <ProgressBar
+        size="sm"
+        value={part.usedFraction}
+        tone={part.usedFraction >= 0.95 ? "bad" : part.usedFraction >= 0.8 ? "warn" : "accent"}
+        label={part.mountPoint || part.name}
+      />
+      <div className="mt-1 flex justify-between gap-4 text-xs text-[var(--color-muted)]">
+        <span className="min-w-0 truncate">{meta}</span>
+        <span className="shrink-0">{tr("hw_drive_part_used", { pct: part.usedPct }, "{pct}% used")}</span>
+      </div>
+    </div>
   );
 }
 
