@@ -226,10 +226,15 @@ fn any_text(value: &Value, found: &dyn Fn(&str) -> bool) -> bool {
 }
 
 /// On the console, what no tool reads: the copy of each user's PSN sign-in files
-/// (payload/include/profile.h), and the helper's AVA1 identity and saved shares' key, which a
-/// helper of this version refuses by itself (payload/src/path_policy.c). By the part below the
+/// (payload/include/profile.h), its Tailscale node's keys, and the helper's AVA1 identity and saved
+/// shares' key. A helper of this version refuses them by itself (payload/src/path_policy.c). By the part below the
 /// drive, since `/user/data` is `/data` under another name.
-const KEY_FOLDERS: &[&str] = &["/ps5upload/np-backup", "/ps5upload/ava", "/ps5upload/smb"];
+const KEY_FOLDERS: &[&str] = &[
+    "/ps5upload/np-backup",
+    "/ps5upload/ava",
+    "/ps5upload/smb",
+    "/ps5upload/tailnet",
+];
 
 /// A console document that holds keys: its backup slots (that console's), `state` and `consoles`
 /// (every console on the roster), `drives` (Mesh Drive password hashes).
@@ -1313,6 +1318,8 @@ mod tests {
             "/data/ps5upload/ava/identity",
             "/user/data/ps5upload/ava",
             "/user/data/ps5upload/smb/shares.key",
+            "/data/ps5upload/tailnet/node.key",
+            "/user/data/ps5upload/tailnet",
         ] {
             let body = json!({"addr": "a", "path": file});
             assert!(

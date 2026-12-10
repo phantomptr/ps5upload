@@ -90,4 +90,38 @@ static inline int sandbox_union_unmount_allowed(const char *mount_point,
     return strcmp(next, SANDBOX_LIB_SUFFIX) == 0;
 }
 
+/* ---- a game that plays from a mount ----
+ *
+ * FS_UNMOUNT forces a busy mount, which takes the files from under a running or suspended game. A
+ * game that plays from an image shows it in the mount table: its bind (a nullfs on
+ * /system_ex/app/<title id>, and the sandbox's own mounts under /mnt/sandbox/<title id>_NNN/) comes
+ * from the image's mount point or a folder below it. 1, with the title id in `tid`, when the mount
+ * `from` -> `on` is such a bind out of `mount_point`; 0 otherwise. Whether that title runs is the
+ * caller's question. */
+#define TITLE_BIND_ROOT "/system_ex/app/"
+
+static inline int mount_feeds_title(const char *mount_point, const char *from, const char *on,
+                                    char *tid, size_t cap) {
+    size_t n, len;
+    const char *t;
+    if (!mount_point || !from || !on || !tid || cap == 0) return 0;
+    n = strlen(mount_point);
+    while (n > 1 && mount_point[n - 1] == '/') n--;
+    if (n <= 1 || strncmp(from, mount_point, n) != 0 || (from[n] != '\0' && from[n] != '/')) return 0;
+    if (strncmp(on, TITLE_BIND_ROOT, sizeof TITLE_BIND_ROOT - 1) == 0) {
+        t = on + sizeof TITLE_BIND_ROOT - 1;
+        len = strcspn(t, "/");
+    } else if (strncmp(on, SANDBOX_ROOT, sizeof SANDBOX_ROOT - 1) == 0) {
+        t = on + sizeof SANDBOX_ROOT - 1;
+        if (!sandbox_dir_name_ok(t, strcspn(t, "/"))) return 0;
+        len = 9;
+    } else {
+        return 0;
+    }
+    if (len == 0 || len >= cap) return 0;
+    memcpy(tid, t, len);
+    tid[len] = '\0';
+    return 1;
+}
+
 #endif

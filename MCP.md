@@ -369,7 +369,7 @@ puts everything back. The same is in the app under Settings › Logs and on the 
 `/user` and `/data`: saves, game data, the console's account data. That is your console's data, not this
 app's, and a file read can't tell a secret in it from anything else, so it isn't filtered. This app keeps
 no keys under `/user` apart from `/user/data`, which is `/data` under another name and is held to the
-same rules (as is `/original_user/data`): the helper refuses file reads of its AVA1 identity and the saved shares' keys, though `stat` and `list-dir` still show their names and sizes, and no tool reads the PSN
+same rules (as is `/original_user/data`): the helper refuses file reads of its AVA1 identity, the saved shares' keys, the console's Tailscale keys, the devices' shared documents and the PSN sign-in copies, though `stat` and `list-dir` still show their names and sizes, and no tool reads the PSN
 sign-in copies in `np-backup`. Those rules go by path, so copying a whole folder to read it elsewhere is
 a step around them; copying is a tool that asks for confirmation for that reason.
 

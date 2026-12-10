@@ -442,7 +442,7 @@ typedef struct {
     fsj_usage_t *u;
     const fsj_hooks_t *h;
     dev_t dev;
-    const char *forms; /* every name of the trust store and the SMB store (path_protected_all_forms) */
+    const char *forms; /* every name of the protected folders (path_protected_all_forms) */
     int nforms;
     uint32_t seen;
 } usage_walk_t;
