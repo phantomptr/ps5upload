@@ -11229,6 +11229,7 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "payloads_pm_add": "Adicionar ao Payload Manager",
 "payloads_pm_update": "Atualizar no Payload Manager",
 "payloads_prerelease": "Pré-lançamento",
+"psrc_err_browser_only": "O site só permite baixar este arquivo por um navegador. Baixe-o na página do projeto e envie em Enviar payload.",
 "payloads_send_now": "Enviar",
 "payloads_tab_library": "Biblioteca",
 "payloads_update_all": "Atualizar tudo ({count})",

@@ -225,7 +225,10 @@ mod tests {
             )
             .as_bytes(),
         );
-        http.ok(&format!("{FILES}/0.4/nanodns.elf"), &elf(4));
+        // As GitHub serves them: from its file host, by a redirect.
+        let cdn = "https://release-assets.githubusercontent.com/x/nanodns.elf?sig=s";
+        http.redirect(&format!("{FILES}/0.4/nanodns.elf"), cdn);
+        http.ok(cdn, &elf(4));
         http.ok(&format!("{FILES}/0.5-test1/nanodns.elf"), &elf(5));
 
         let d = lib.download_payload(ID, None, None).unwrap();
@@ -276,6 +279,18 @@ mod tests {
         http.ok(&format!("{FILES}/0.4/nanodns.elf"), &elf(4));
         // An error page under the payload's name, of the size the release gives.
         http.ok(&format!("{FILES}/0.5/nanodns.elf"), &[b'<'; 64]);
+        // Anywhere else is refused, without its address (it can carry a token).
+        http.ok(
+            &format!("{API}/releases/latest"),
+            release("0.6", false, &[("nanodns.elf", 64)]).as_bytes(),
+        );
+        http.redirect(
+            &format!("{FILES}/0.6/nanodns.elf"),
+            "https://elsewhere.example/nanodns.elf?token=secret",
+        );
+        let e = lib.download_payload(ID, None, None).unwrap_err();
+        assert_eq!(e.code, "redirect_refused");
+        assert!(!e.message.contains("secret"), "{}", e.message);
         lib.download_payload(ID, Some("0.4"), None).unwrap();
 
         let e = lib.download_payload(ID, Some("0.5"), None).unwrap_err();

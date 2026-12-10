@@ -11231,6 +11231,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "payloads_pm_add": "Payload Manager에 추가",
 "payloads_pm_update": "Payload Manager에서 업데이트",
 "payloads_prerelease": "프리릴리스",
+"psrc_err_browser_only": "이 파일은 해당 사이트에서 웹 브라우저로만 다운로드할 수 있습니다. 프로젝트 페이지에서 받은 뒤 페이로드 전송에서 보내세요.",
 "payloads_send_now": "보내기",
 "payloads_tab_library": "라이브러리",
 "payloads_update_all": "모두 업데이트 ({count})",

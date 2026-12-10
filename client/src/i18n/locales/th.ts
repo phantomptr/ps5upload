@@ -11221,6 +11221,7 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "payloads_pm_add": "เพิ่มลงใน Payload Manager",
 "payloads_pm_update": "อัปเดตใน Payload Manager",
 "payloads_prerelease": "รุ่นก่อนวางจำหน่าย",
+"psrc_err_browser_only": "เว็บไซต์ให้ดาวน์โหลดไฟล์นี้ผ่านเว็บเบราว์เซอร์เท่านั้น ดาวน์โหลดจากหน้าโปรเจกต์ แล้วส่งจาก ส่งเพย์โหลด",
 "payloads_send_now": "ส่ง",
 "payloads_tab_library": "ไลบรารี",
 "payloads_update_all": "อัปเดตทั้งหมด ({count})",

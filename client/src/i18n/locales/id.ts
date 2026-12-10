@@ -11223,6 +11223,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "payloads_pm_add": "Tambahkan ke Payload Manager",
 "payloads_pm_update": "Perbarui di Payload Manager",
 "payloads_prerelease": "Pra-rilis",
+"psrc_err_browser_only": "Situsnya hanya mengizinkan file ini diunduh lewat browser web. Ambil dari halaman proyek, lalu kirim di Kirim payload.",
 "payloads_send_now": "Kirim",
 "payloads_tab_library": "Pustaka",
 "payloads_update_all": "Perbarui semua ({count})",

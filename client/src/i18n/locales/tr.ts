@@ -11221,6 +11221,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "payloads_pm_add": "Payload Manager'a ekle",
 "payloads_pm_update": "Payload Manager'da güncelle",
 "payloads_prerelease": "Ön sürüm",
+"psrc_err_browser_only": "Sitesi bu dosyanın yalnızca web tarayıcısıyla indirilmesine izin veriyor. Proje sayfasından indirin, sonra Payload gönder bölümünden gönderin.",
 "payloads_send_now": "Gönder",
 "payloads_tab_library": "Kütüphane",
 "payloads_update_all": "Tümünü güncelle ({count})",

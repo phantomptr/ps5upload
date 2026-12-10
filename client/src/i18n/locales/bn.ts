@@ -11214,6 +11214,7 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "payloads_pm_add": "Payload Manager-এ যোগ করুন",
 "payloads_pm_update": "Payload Manager-এ আপডেট করুন",
 "payloads_prerelease": "প্রি-রিলিজ",
+"psrc_err_browser_only": "এর সাইট শুধু ওয়েব ব্রাউজারে এই ফাইল ডাউনলোড করতে দেয়। প্রকল্পের পাতা থেকে এটি নিন, তারপর পেলোড পাঠান থেকে পাঠান।",
 "payloads_send_now": "পাঠান",
 "payloads_tab_library": "লাইব্রেরি",
 "payloads_update_all": "সব আপডেট করুন ({count})",

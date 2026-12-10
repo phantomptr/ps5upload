@@ -11168,6 +11168,7 @@ backup_restore_partial: "Восстановлено файлов: {count}; не 
 "payloads_pm_add": "Добавить в Payload Manager",
 "payloads_pm_update": "Обновить в Payload Manager",
 "payloads_prerelease": "Предварительный выпуск",
+"psrc_err_browser_only": "Сайт разрешает скачать этот файл только через браузер. Скачайте его со страницы проекта и отправьте в разделе «Отправить payload».",
 "payloads_send_now": "Отправить",
 "payloads_tab_library": "Библиотека",
 "payloads_update_all": "Обновить всё ({count})",

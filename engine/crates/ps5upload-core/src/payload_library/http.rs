@@ -260,7 +260,7 @@ pub(crate) fn host_class(host: &str) -> HostClass {
 /// Always https, and never this computer or a link-local address. A user's own Gitea or Forgejo
 /// server may be on the home network and on any port: its own address and port are allowed as
 /// added. Beyond that, the default port and public names only: the entry's host and its
-/// subdomains; for a source the user added on GitHub, GitHub's release-file hosts too; and for a
+/// subdomains; for a project on GitHub, GitHub's release-file hosts too; and for a
 /// user's own Gitea or Forgejo server any public name, because such a server may answer from
 /// object storage. The user chose to trust that server, and the certificate still has to match
 /// the name. A GitHub repo stays on GitHub.
@@ -287,7 +287,7 @@ pub(crate) fn hop_allowed(entry: &ResolvedEntry, url: &str) -> bool {
         return true;
     }
     if is_github {
-        return entry.is_custom && GITHUB_ASSET_HOSTS.contains(&host.as_str());
+        return GITHUB_ASSET_HOSTS.contains(&host.as_str());
     }
     entry.is_custom
 }
@@ -319,10 +319,15 @@ pub(crate) fn fetch(
     let mut current = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         if !hop_allowed(entry, &current) {
+            // The host only: a release file's address carries a signed token.
+            let to = scheme_and_host(&current).map_or_else(
+                || "an address that can't be read".to_string(),
+                |(scheme, host, _)| format!("{scheme}://{host}"),
+            );
             return Err(LibraryError::new(
                 "redirect_refused",
                 format!(
-                    "{} sent the download to {current}, which is not allowed for this repo",
+                    "{} sent the download to {to}, which is not allowed for this repo",
                     entry.repo_host
                 ),
             ));
@@ -378,6 +383,9 @@ mod tests {
         for ok in [
             "https://github.com/o/n/releases/latest",
             "https://api.github.com/repos/o/n/releases",
+            // Where GitHub keeps release files.
+            "https://release-assets.githubusercontent.com/x?sig=1",
+            "https://objects.githubusercontent.com/x",
         ] {
             assert!(hop_allowed(&e, ok), "{ok}");
         }
@@ -385,8 +393,6 @@ mod tests {
             "http://github.com/o/n",
             "https://evil.example/x",
             "https://github.com.evil.example/x",
-            "https://release-assets.githubusercontent.com/x?sig=1",
-            "https://objects.githubusercontent.com/x",
             "https://notgithub.com/x",
             "https://user@127.0.0.1:19113/api/jobs",
             "http://127.0.0.1:19113/api/jobs",

@@ -11506,6 +11506,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "payloads_pm_add": "Hozzáadás a Payload Managerhez",
 "payloads_pm_update": "Frissítés a Payload Managerben",
 "payloads_prerelease": "Előzetes kiadás",
+"psrc_err_browser_only": "Az oldala csak webböngészőből engedi letölteni ezt a fájlt. Töltsd le a projekt oldaláról, majd küldd el itt: Payload küldése.",
 "payloads_send_now": "Küldés",
 "payloads_tab_library": "Könyvtár",
 "payloads_update_all": "Összes frissítése ({count})",

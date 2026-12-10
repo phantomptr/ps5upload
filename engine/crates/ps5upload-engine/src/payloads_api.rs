@@ -332,8 +332,8 @@ async fn list_sources(State(api): State<Api>) -> Response {
 /// stay listed and can be removed.
 async fn add_source() -> Response {
     downloads_removed(
-        "ps5upload no longer downloads payloads, so payload lists can't be added: get the \
-         payload from its project page and send the file."
+        "payload lists can't be added any more: add the payload's own project with \
+         POST /api/payloads/repos"
             .to_string(),
     )
 }
@@ -341,8 +341,8 @@ async fn add_source() -> Response {
 /// POST /api/payloads/sources/refresh: refused (410 `payload_downloads_removed`).
 async fn refresh_sources() -> Response {
     downloads_removed(
-        "ps5upload no longer downloads payloads or payload lists: get the payload from its \
-         project page and send the file."
+        "payload lists are no longer read: add the payload's own project with \
+         POST /api/payloads/repos"
             .to_string(),
     )
 }

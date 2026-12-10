@@ -35265,7 +35265,7 @@
     },
     "/api/payloads/updates/apply": {
       "post": {
-        "description": "POST /api/payloads/updates/apply: refused (410 `payload_downloads_removed`). ps5upload no\nlonger downloads payloads; a check says what is newer, and the user gets it from the project\npage.",
+        "description": "POST /api/payloads/updates/apply: refused (410 `payload_downloads_removed`): a client downloads\neach payload it wants with `POST /api/payloads/{id}/download`.",
         "responses": {
           "200": {
             "description": "Success. The handler builds this answer in a way the generator cannot read."
@@ -35302,7 +35302,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Refused (410 `payload_downloads_removed`)",
+        "summary": "Refused (410 `payload_downloads_removed`): a client downloads each payload it wants with `POST /api/payloads/{id}/download`",
         "tags": [
           "payloads"
         ],

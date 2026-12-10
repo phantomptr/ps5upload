@@ -11185,6 +11185,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "payloads_pm_add": "添加到 Payload Manager",
 "payloads_pm_update": "在 Payload Manager 中更新",
 "payloads_prerelease": "预发布",
+"psrc_err_browser_only": "它的网站只允许用浏览器下载此文件。请从项目页面下载，然后在“发送 Payload”中发送。",
 "payloads_send_now": "发送",
 "payloads_tab_library": "库",
 "payloads_update_all": "全部更新 ({count})",

@@ -11227,6 +11227,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "payloads_pm_add": "Zum Payload Manager hinzufügen",
 "payloads_pm_update": "Im Payload Manager aktualisieren",
 "payloads_prerelease": "Vorabversion",
+"psrc_err_browser_only": "Die Website lässt diese Datei nur in einem Webbrowser herunterladen. Lade sie von der Projektseite und sende sie unter „Payload senden“.",
 "payloads_send_now": "Senden",
 "payloads_tab_library": "Bibliothek",
 "payloads_update_all": "Alle aktualisieren ({count})",

@@ -11492,6 +11492,7 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "payloads_pm_add": "افزودن به Payload Manager",
 "payloads_pm_update": "به‌روزرسانی در Payload Manager",
 "payloads_prerelease": "نسخه پیش‌انتشار",
+"psrc_err_browser_only": "سایت آن فقط اجازه می‌دهد این فایل با مرورگر وب دانلود شود. آن را از صفحهٔ پروژه بگیرید و از ارسال پی‌لود بفرستید.",
 "payloads_send_now": "ارسال",
 "payloads_tab_library": "کتابخانه",
 "payloads_update_all": "به‌روزرسانی همه ({count})",

@@ -120,14 +120,11 @@ fn parse_or_default<T: serde::de::DeserializeOwned + Default>(
     })
 }
 
-/// POST /api/payloads/updates/apply: refused (410 `payload_downloads_removed`). ps5upload no
-/// longer downloads payloads; a check says what is newer, and the user gets it from the project
-/// page.
+/// POST /api/payloads/updates/apply: refused (410 `payload_downloads_removed`): a client downloads
+/// each payload it wants with `POST /api/payloads/{id}/download`.
 async fn apply() -> Response {
     downloads_removed(
-        "ps5upload no longer downloads payloads, so updates can't be applied: get the new \
-         version from the payload's project page and send the file."
-            .to_string(),
+        "updates are applied one payload at a time: POST /api/payloads/{id}/download".to_string(),
     )
 }
 

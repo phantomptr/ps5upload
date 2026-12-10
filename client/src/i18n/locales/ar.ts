@@ -11214,6 +11214,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "payloads_pm_add": "إضافة إلى Payload Manager",
 "payloads_pm_update": "تحديث في Payload Manager",
 "payloads_prerelease": "إصدار تجريبي",
+"psrc_err_browser_only": "يسمح موقعه بتنزيل هذا الملف من متصفح الويب فقط. نزّله من صفحة المشروع، ثم أرسله من إرسال حمولة.",
 "payloads_send_now": "إرسال",
 "payloads_tab_library": "المكتبة",
 "payloads_update_all": "تحديث الكل ({count})",

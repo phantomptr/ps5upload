@@ -11179,6 +11179,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "payloads_pm_add": "加入 Payload Manager",
 "payloads_pm_update": "在 Payload Manager 中更新",
 "payloads_prerelease": "預先發行",
+"psrc_err_browser_only": "它的網站只允許用網頁瀏覽器下載這個檔案。請從專案頁面下載，再到「傳送 Payload」傳送。",
 "payloads_send_now": "傳送",
 "payloads_tab_library": "資源庫",
 "payloads_update_all": "全部更新 ({count})",

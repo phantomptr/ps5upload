@@ -11216,6 +11216,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "payloads_pm_add": "Thêm vào Payload Manager",
 "payloads_pm_update": "Cập nhật trong Payload Manager",
 "payloads_prerelease": "Bản phát hành thử",
+"psrc_err_browser_only": "Trang của nó chỉ cho tải tệp này bằng trình duyệt web. Hãy lấy tệp từ trang dự án rồi gửi trong Gửi payload.",
 "payloads_send_now": "Gửi",
 "payloads_tab_library": "Thư viện",
 "payloads_update_all": "Cập nhật tất cả ({count})",

@@ -11451,6 +11451,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "payloads_pm_add": "Dodaj do Payload Managera",
 "payloads_pm_update": "Zaktualizuj w Payload Managerze",
 "payloads_prerelease": "Wersja wstępna",
+"psrc_err_browser_only": "Jego strona pozwala pobrać ten plik tylko w przeglądarce. Pobierz go ze strony projektu, a potem wyślij w sekcji „Wyślij payload”.",
 "payloads_send_now": "Wyślij",
 "payloads_tab_library": "Biblioteka",
 "payloads_update_all": "Zaktualizuj wszystko ({count})",

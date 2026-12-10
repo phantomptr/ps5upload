@@ -11168,6 +11168,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "payloads_pm_add": "Aggiungi a Payload Manager",
 "payloads_pm_update": "Aggiorna in Payload Manager",
 "payloads_prerelease": "Pre-rilascio",
+"psrc_err_browser_only": "Il suo sito permette di scaricare questo file solo da un browser. Prendilo dalla pagina del progetto, poi invialo in Invia payload.",
 "payloads_send_now": "Invia",
 "payloads_tab_library": "Libreria",
 "payloads_update_all": "Aggiorna tutto ({count})",

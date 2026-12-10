@@ -11233,6 +11233,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "payloads_pm_add": "Payload Manager に追加",
 "payloads_pm_update": "Payload Manager で更新",
 "payloads_prerelease": "プレリリース",
+"psrc_err_browser_only": "このファイルは、配布サイトの制限によりウェブブラウザからしかダウンロードできません。プロジェクトページで入手し、「ペイロード送信」から送信してください。",
 "payloads_send_now": "送信",
 "payloads_tab_library": "ライブラリ",
 "payloads_update_all": "すべて更新 ({count})",
