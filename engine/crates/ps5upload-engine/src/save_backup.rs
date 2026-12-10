@@ -2862,15 +2862,25 @@ pub(crate) fn folder_of(image: &str) -> &str {
     image.rsplit_once('/').map(|(d, _)| d).unwrap_or(image)
 }
 
-/// Opens `image` decrypted on the console; its mount point.
+/// Opens `image` decrypted on the console; its mount point. `read_only`: the save is only read
+/// (copied out), and closing it writes nothing back over the console's save (#1186); a helper
+/// from before that writes back as it always did, said once in the log.
 ///
 /// Called straight, not through the engine's own `/api/ps5/saves/open`: that route refuses while
 /// a save operation holds the console (Save Data's Open must not close a copy's save part way
 /// through), and the operation calling this is the one holding it.
-pub(crate) fn open_save(host: &str, image: &str) -> Result<String, String> {
+pub(crate) fn open_save(host: &str, image: &str, read_only: bool) -> Result<String, String> {
     let _busy = crate::helper_stop::try_enter(host)
         .ok_or_else(|| crate::helper_stop::STOPPING_MESSAGE.to_string())?;
-    let v = crate::save_open_now(host, image).map_err(|e| format!("{e:#}"))?;
+    let v = crate::save_open_now(host, image, read_only).map_err(|e| format!("{e:#}"))?;
+    if read_only && v.read_only.is_none() {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            crate::log_warn!(
+                "save: the helper on {host} can't open a save read-only (an older helper); reading a save writes it back on close as before until the helper is updated"
+            );
+        }
+    }
     if v.mounted && !v.mount_point.is_empty() {
         Ok(v.mount_point)
     } else {

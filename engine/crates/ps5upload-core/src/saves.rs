@@ -52,6 +52,13 @@ pub struct OpenSave {
     pub was_open: Option<bool>,
     #[serde(default)]
     pub written_back: Option<bool>,
+    /// Opened only to be read: closing it writes nothing back (#1186). None: a helper from
+    /// before read-only opens, which writes back on close whatever was asked.
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    /// The close deleted a read-only save's copy instead of writing it back.
+    #[serde(default)]
+    pub discarded: Option<bool>,
 }
 
 fn open_save_reply(resp: &[u8]) -> Result<OpenSave> {
@@ -70,8 +77,32 @@ fn open_save_reply(resp: &[u8]) -> Result<OpenSave> {
 /// Opens `image` (a save image under /user/home) decrypted at the helper's mount point; an
 /// empty `image` only reports what is open.
 pub fn save_open(addr: &str, image: &str) -> Result<OpenSave> {
-    let body = serde_json::to_vec(&serde_json::json!({ "image": image }))?;
-    open_save_reply(&mgmt::call(addr, m::SAVE_MOUNT, &body)?)
+    open_save_reply(&mgmt::call(
+        addr,
+        m::SAVE_MOUNT,
+        &save_open_body(image, false),
+    )?)
+}
+
+/// [`save_open`] for a save that is only read (#1186): the helper closes it by deleting its
+/// copy, so nothing is ever written back over the console's save. An older helper ignores the
+/// ask (the reply has no `read_only`) and writes back on close as before.
+pub fn save_open_read_only(addr: &str, image: &str) -> Result<OpenSave> {
+    open_save_reply(&mgmt::call(
+        addr,
+        m::SAVE_MOUNT,
+        &save_open_body(image, true),
+    )?)
+}
+
+/// The body of a `save.mount`; `read_only` only sent when asked, so an open to edit is the same
+/// request as ever.
+fn save_open_body(image: &str, read_only: bool) -> Vec<u8> {
+    let mut body = serde_json::json!({ "image": image });
+    if read_only {
+        body["read_only"] = "1".into();
+    }
+    serde_json::to_vec(&body).unwrap_or_default()
 }
 
 /// Closes the open save and writes its image back.
@@ -199,5 +230,40 @@ mod tests {
 
         let empty: ScreenshotList = serde_json::from_str(r#"{"items":[]}"#).unwrap();
         assert!(empty.items.is_empty());
+    }
+
+    /// A read only open asks for it; an open to edit sends the same body as ever (an older
+    /// helper sees no difference), #1186.
+    #[test]
+    fn only_a_read_open_asks_for_read_only() {
+        let ro: serde_json::Value =
+            serde_json::from_slice(&save_open_body("/user/home/x", true)).unwrap();
+        assert_eq!(ro["image"], "/user/home/x");
+        assert_eq!(ro["read_only"], "1");
+        let rw: serde_json::Value =
+            serde_json::from_slice(&save_open_body("/user/home/x", false)).unwrap();
+        assert_eq!(rw, serde_json::json!({ "image": "/user/home/x" }));
+    }
+
+    /// A new helper says how the save was opened and whether a close discarded it; an older
+    /// one says neither (None, so the caller can tell).
+    #[test]
+    fn read_only_and_discarded_are_read_when_there() {
+        let new = open_save_reply(
+            br#"{"ok":true,"err":null,"mounted":true,"image":"/i","mount_point":"/m","kind":"ps5","read_only":true}"#,
+        )
+        .unwrap();
+        assert_eq!(new.read_only, Some(true));
+        let closed = open_save_reply(
+            br#"{"ok":true,"err":null,"mounted":false,"image":"","mount_point":"","kind":"","read_only":false,"was_open":true,"written_back":false,"discarded":true}"#,
+        )
+        .unwrap();
+        assert_eq!(closed.discarded, Some(true));
+        let old = open_save_reply(
+            br#"{"ok":true,"err":null,"mounted":true,"image":"/i","mount_point":"/m","kind":"ps5"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.read_only, None);
+        assert_eq!(old.discarded, None);
     }
 }

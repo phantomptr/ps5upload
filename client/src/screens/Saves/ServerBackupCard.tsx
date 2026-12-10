@@ -15,6 +15,7 @@ import {
   clampHours,
   driveKeep,
   isChosen,
+  serverCloseNoticeSupported,
   serverConsoleCopySupported,
   serverIntervalChoices,
   serverIntervalMinutes,
@@ -222,6 +223,19 @@ export default function ServerBackupCard({
               />
             </label>
           </div>
+          {settings.mode === "after_close" && serverCloseNoticeSupported(settings) && (
+            <div className="mt-3 border-t border-[var(--color-border)] pt-3" data-testid="server-save-backup-notice">
+              <Checkbox
+                label={tr(
+                  "saves_server_close_notice",
+                  undefined,
+                  "Show a notice on the PS5 when a backup check finishes",
+                )}
+                checked={!!settings.close_notice}
+                onChange={(on) => void set({ close_notice: on })}
+              />
+            </div>
+          )}
           {(consoles.length > 1 || userIds.length > 1) && (
             <div className="mt-3 grid gap-3 border-t border-[var(--color-border)] pt-3 sm:grid-cols-2">
               {consoles.length > 1 && (

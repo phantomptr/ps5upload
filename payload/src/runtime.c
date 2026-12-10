@@ -16,6 +16,7 @@
 #include <sys/mount.h>
 #include <sys/sysctl.h>
 #include <sys/mdioctl.h>
+#include <sys/disk.h>
 #include <sys/ioctl.h>
 #include <sys/uio.h>
 #include <sys/socket.h>
@@ -87,6 +88,7 @@
 #include "focus_probe.h"
 #include "proc_list.h"
 #include "proc_identity.h"
+#include "drive_id.h"
 #include "smp_meta.h"
 #include "blake3.h"
 #include "index_glob.h"
@@ -112,6 +114,7 @@
 #include "tailnet_node.h"
 #include "usbnet.h"
 #include "save_owner.h"
+#include "save_readonly.h"
 #include "trophy_fix.h"
 #include "title_restore.h"
 #include "game_fps.h"
@@ -2084,11 +2087,347 @@ static int mount_is_disk_image(const char *path) {
     return image_mount_walk(path, image_mount_statfs, NULL);
 }
 
+/* ── Drive ids for fs.volumes (#1161) ────────────────────────────────────────
+ *
+ * The app lets the user name a drive, and finds the name again by the drive's own id
+ * (drive_id.h) wherever the drive is mounted now. Each mounted drive's id is looked up once, in
+ * drive_id.h's order: the disk serial (DIOCGIDENT on the partition, then on the whole disk, then
+ * the GEOM <ident> in kern.geom.confxml), the file system's serial (the device opened read-only:
+ * 4 KiB boot sector or 8 KiB UFS superblock), then the marker file at the drive's root. The
+ * lookup runs on its own thread and fs.volumes waits for it at most DRIVE_ID_WAIT_MS: a drive
+ * that is slow to answer (a disk spinning up) costs the list that long once, and a read that never
+ * returns leaves that drive without an id (shown by its path) instead of holding the list. The
+ * result is kept for as long as the same mount is there; only a drive still without an id has its
+ * marker file looked at again on each listing (the engine writes one when the user names it).
+ *
+ * Each step's failure goes into the slot's why text (open/ioctl/read errno, a short read, what
+ * the sector held), which fs.volumes sends as drive_id_why and the log gets once per mount. */
+#define DRIVE_ID_SLOTS 16
+#define DRIVE_ID_WAIT_MS 300
+
+enum { DRIVE_ID_EMPTY = 0, DRIVE_ID_PENDING = 1, DRIVE_ID_DONE = 2 };
+
+/* A lookup still running after this long is taken as hung (a dying disk can block in open or
+ * read for good): no listing waits on it again, and it says so. */
+#define DRIVE_ID_HUNG_MS 5000
+
+static uint64_t drive_id_now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+
+typedef struct {
+    int state;
+    unsigned gen;      /* the listing that last saw this mount */
+    unsigned token;    /* which lookup owns the slot */
+    int kind;          /* drive_id_read_kind */
+    char on[96];
+    char from[96];
+    uint32_t fsid0, fsid1;
+    uint64_t blocks;
+    char id[DRIVE_ID_MAX];
+    char why_dev[DRIVE_ID_WHY_MAX];  /* steps 1 and 2 */
+    char why_mark[96];               /* step 3, as last looked at */
+    uint64_t started_ms;             /* when its lookup started (monotonic) */
+} drive_id_slot_t;
+
+static int drive_id_hung(const drive_id_slot_t *s, uint64_t now) {
+    return s->state == DRIVE_ID_PENDING && now - s->started_ms >= DRIVE_ID_HUNG_MS;
+}
+
+static drive_id_slot_t g_drive_ids[DRIVE_ID_SLOTS];
+static pthread_mutex_t g_drive_ids_mtx = PTHREAD_MUTEX_INITIALIZER;
+static unsigned g_drive_ids_gen;
+static unsigned g_drive_ids_token;
+
+typedef struct {
+    int slot;
+    unsigned token;
+    int kind;
+    int marker_only;   /* a drive without an id: look at its marker file again */
+    char on[96];
+    char from[96];
+} drive_id_job_t;
+
+/* The reads drive_id_lookup runs, on the console. */
+static int drive_id_op_ident(void *ctx, const char *dev, char *ident, size_t cap, char *note, size_t ncap) {
+    char buf[DISK_IDENT_SIZE];
+    struct stat st;
+    int fd;
+    (void)ctx;
+    fd = open(dev, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) {
+        const int e = errno;
+        if (stat(dev, &st) != 0) snprintf(note, ncap, "open errno %d, stat errno %d", e, errno);
+        else snprintf(note, ncap, "open errno %d (mode %o)", e, (unsigned)st.st_mode);
+        return -1;
+    }
+    memset(buf, 0, sizeof buf);
+    if (ioctl(fd, DIOCGIDENT, buf) != 0) {
+        snprintf(note, ncap, "ioctl errno %d", errno);
+        close(fd);
+        return -1;
+    }
+    close(fd);
+    buf[sizeof buf - 1] = '\0';
+    snprintf(ident, cap, "%s", buf);
+    return 0;
+}
+
+static int drive_id_op_geom(void *ctx, const char *disk, char *ident, size_t cap, char *note, size_t ncap) {
+    size_t len = 0;
+    char *xml;
+    (void)ctx;
+    if (sysctlbyname("kern.geom.confxml", NULL, &len, NULL, 0) != 0 || len == 0) {
+        snprintf(note, ncap, "sysctl errno %d", errno);
+        return -1;
+    }
+    len += 16384; /* it can grow while we look */
+    xml = (char *)malloc(len + 1);
+    if (!xml) {
+        snprintf(note, ncap, "no memory");
+        return -1;
+    }
+    if (sysctlbyname("kern.geom.confxml", xml, &len, NULL, 0) != 0) {
+        snprintf(note, ncap, "sysctl read errno %d", errno);
+        free(xml);
+        return -1;
+    }
+    xml[len] = '\0';
+    if (drive_id_geom_ident(xml, len, disk, ident, cap) != 0) {
+        snprintf(note, ncap, "no ident in %u bytes", (unsigned)len);
+        free(xml);
+        return -1;
+    }
+    free(xml);
+    return 0;
+}
+
+static long drive_id_op_sector(void *ctx, const char *dev, unsigned long long at, unsigned char *buf, size_t want,
+                               char *note, size_t ncap) {
+    ssize_t got;
+    int fd;
+    (void)ctx;
+    fd = open(dev, O_RDONLY);
+    if (fd < 0) {
+        snprintf(note, ncap, "open errno %d", errno);
+        return -1;
+    }
+    got = pread(fd, buf, want, (off_t)at);
+    if (got < 0) snprintf(note, ncap, "read errno %d", errno);
+    close(fd);
+    return got < 0 ? -1 : (long)got;
+}
+
+static long drive_id_op_marker(void *ctx, const char *path, char *buf, size_t cap, char *note, size_t ncap) {
+    ssize_t got;
+    int fd;
+    (void)ctx;
+    fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        if (errno == ENOENT) snprintf(note, ncap, "none");
+        else snprintf(note, ncap, "open errno %d", errno);
+        return -1;
+    }
+    got = read(fd, buf, cap);
+    if (got < 0) snprintf(note, ncap, "read errno %d", errno);
+    close(fd);
+    return got < 0 ? -1 : (long)got;
+}
+
+static const drive_id_ops_t g_drive_id_ops = {
+    drive_id_op_ident, drive_id_op_geom, drive_id_op_sector, drive_id_op_marker,
+};
+
+static void *drive_id_reader(void *arg) {
+    drive_id_job_t *job = (drive_id_job_t *)arg;
+    char id[DRIVE_ID_MAX] = "";
+    char why_dev[DRIVE_ID_WHY_MAX] = "";
+    char why_mark[96] = "";
+    /* A device read wants a sector-aligned buffer: align by hand inside a larger block. */
+    unsigned char *raw = (unsigned char *)malloc(DRIVE_ID_UFS_BYTES + 4096u);
+    proc_name_set_self(PS5UPLOAD2_PROC_NAME);
+    if (raw) {
+        unsigned char *buf = (unsigned char *)(((uintptr_t)raw + 4095u) & ~(uintptr_t)4095u);
+        (void)drive_id_lookup(&g_drive_id_ops, NULL, job->kind, job->on, job->from, job->marker_only, buf, id,
+                              why_dev, sizeof why_dev, why_mark, sizeof why_mark);
+        free(raw);
+    } else {
+        snprintf(why_dev, sizeof why_dev, "no memory");
+    }
+    if (!job->marker_only) {
+        /* Once per mount, so the next hardware test shows what each step gave. */
+        if (id[0])
+            PLOG(PLOG_INFO, PLOG_FILES, "drive_id %s (%s): %s [%s%s%s]", job->on, job->from, id, why_dev,
+                 why_mark[0] ? "; " : "", why_mark);
+        else
+            PLOG(PLOG_WARN, PLOG_FILES, "drive_id %s (%s): none [%s%s%s]", job->on, job->from, why_dev,
+                 why_mark[0] ? "; " : "", why_mark);
+    } else if (id[0]) {
+        PLOG(PLOG_INFO, PLOG_FILES, "drive_id %s (%s): %s from its marker file", job->on, job->from, id);
+    }
+    pthread_mutex_lock(&g_drive_ids_mtx);
+    if (g_drive_ids[job->slot].state == DRIVE_ID_PENDING && g_drive_ids[job->slot].token == job->token) {
+        drive_id_slot_t *s = &g_drive_ids[job->slot];
+        snprintf(s->id, sizeof s->id, "%s", id);
+        if (!job->marker_only) snprintf(s->why_dev, sizeof s->why_dev, "%s", why_dev);
+        snprintf(s->why_mark, sizeof s->why_mark, "%s", why_mark);
+        s->state = DRIVE_ID_DONE;
+    }
+    pthread_mutex_unlock(&g_drive_ids_mtx);
+    free(job);
+    return NULL;
+}
+
+/* Starts a lookup on slot `s` (the mutex held, the slot filled in). */
+static void drive_id_dispatch(int slot, int marker_only) {
+    drive_id_slot_t *s = &g_drive_ids[slot];
+    drive_id_job_t *job = (drive_id_job_t *)calloc(1, sizeof *job);
+    pthread_t t;
+    if (!job) {
+        s->state = DRIVE_ID_DONE;
+        return;
+    }
+    s->token = ++g_drive_ids_token;
+    s->state = DRIVE_ID_PENDING;
+    s->started_ms = drive_id_now_ms();
+    job->slot = slot;
+    job->token = s->token;
+    job->kind = s->kind;
+    job->marker_only = marker_only;
+    snprintf(job->on, sizeof job->on, "%s", s->on);
+    snprintf(job->from, sizeof job->from, "%s", s->from);
+    if (create_worker_thread(&t, drive_id_reader, job) != 0) {
+        free(job);
+        s->state = DRIVE_ID_DONE; /* no id for now */
+        return;
+    }
+    pthread_detach(t);
+}
+
+/* Starts the lookup of a mount's id unless it is known or under way; a mount still without an id
+ * gets its marker file looked at again. Call with the mutex held. Returns the slot, or -1 (no id
+ * for this mount: not a drive, or no room). */
+static int drive_id_begin(const struct statfs *m, unsigned gen) {
+    const int kind = drive_id_read_kind(m->f_mntonname, m->f_fstypename, m->f_mntfromname);
+    const uint32_t f0 = (uint32_t)m->f_fsid.val[0], f1 = (uint32_t)m->f_fsid.val[1];
+    int free_slot = -1;
+    if (kind == DRIVE_ID_READ_NONE) return -1;
+    if (strlen(m->f_mntonname) >= sizeof g_drive_ids[0].on ||
+        strlen(m->f_mntfromname) >= sizeof g_drive_ids[0].from)
+        return -1;
+    for (int i = 0; i < DRIVE_ID_SLOTS; i++) {
+        drive_id_slot_t *s = &g_drive_ids[i];
+        if (s->state != DRIVE_ID_EMPTY && strcmp(s->on, m->f_mntonname) == 0 &&
+            strcmp(s->from, m->f_mntfromname) == 0 && s->fsid0 == f0 && s->fsid1 == f1 &&
+            s->blocks == (uint64_t)m->f_blocks) {
+            s->gen = gen;
+            if (s->state == DRIVE_ID_DONE && s->id[0] == '\0') drive_id_dispatch(i, 1);
+            return i;
+        }
+    }
+    /* A new mount: an empty slot, else one no recent listing saw (its drive is gone). A slot
+     * still waiting on a lookup is never taken. */
+    for (int i = 0; i < DRIVE_ID_SLOTS && free_slot < 0; i++)
+        if (g_drive_ids[i].state == DRIVE_ID_EMPTY) free_slot = i;
+    for (int i = 0; i < DRIVE_ID_SLOTS && free_slot < 0; i++)
+        if (g_drive_ids[i].state == DRIVE_ID_DONE && g_drive_ids[i].gen != gen) free_slot = i;
+    if (free_slot < 0) return -1;
+    {
+        drive_id_slot_t *s = &g_drive_ids[free_slot];
+        memset(s, 0, sizeof *s);
+        snprintf(s->on, sizeof s->on, "%s", m->f_mntonname);
+        snprintf(s->from, sizeof s->from, "%s", m->f_mntfromname);
+        s->fsid0 = f0;
+        s->fsid1 = f1;
+        s->blocks = (uint64_t)m->f_blocks;
+        s->gen = gen;
+        s->kind = kind;
+        drive_id_dispatch(free_slot, 0);
+    }
+    return free_slot;
+}
+
+/* Fills ids[i] (DRIVE_ID_MAX each) and whys[i] (DRIVE_ID_WHY_MAX each, nmnts of them) for
+ * mnts[i]: "internal" for /data, the drive's id for a drive slot whose lookup finished, ""
+ * otherwise; the why text for every drive slot ("" for the rest). */
+static void drive_ids_for(const struct statfs *mnts, int nmnts, char (*ids)[DRIVE_ID_MAX],
+                          char (*whys)[DRIVE_ID_WHY_MAX]) {
+    int *slots;
+    unsigned gen;
+    if (nmnts <= 0) return;
+    for (int i = 0; i < nmnts; i++) {
+        snprintf(ids[i], DRIVE_ID_MAX, "%s", strcmp(mnts[i].f_mntonname, "/data") == 0 ? "internal" : "");
+        whys[i][0] = '\0';
+    }
+    slots = (int *)malloc((size_t)nmnts * sizeof *slots);
+    if (!slots) return;
+    pthread_mutex_lock(&g_drive_ids_mtx);
+    gen = ++g_drive_ids_gen;
+    for (int i = 0; i < nmnts; i++) slots[i] = drive_id_begin(&mnts[i], gen);
+    /* A mount this listing no longer has is forgotten at once: another drive plugged into the
+     * same port can look the same (same device, fsid and size: two sticks of one model) and must
+     * never get the old drive's id. A lookup still running for it finds its slot taken (token). */
+    for (int i = 0; i < DRIVE_ID_SLOTS; i++)
+        if (g_drive_ids[i].state != DRIVE_ID_EMPTY && g_drive_ids[i].gen != gen)
+            memset(&g_drive_ids[i], 0, sizeof g_drive_ids[i]);
+    pthread_mutex_unlock(&g_drive_ids_mtx);
+    for (int waited = 0;; waited += 10) {
+        int pending = 0;
+        const uint64_t now = drive_id_now_ms();
+        pthread_mutex_lock(&g_drive_ids_mtx);
+        for (int i = 0; i < nmnts; i++)
+            if (slots[i] >= 0 && g_drive_ids[slots[i]].state == DRIVE_ID_PENDING &&
+                !drive_id_hung(&g_drive_ids[slots[i]], now))
+                pending = 1;
+        if (!pending || waited >= DRIVE_ID_WAIT_MS) {
+            for (int i = 0; i < nmnts; i++) {
+                const drive_id_slot_t *s;
+                if (slots[i] < 0) {
+                    const int kind = drive_id_read_kind(mnts[i].f_mntonname, mnts[i].f_fstypename,
+                                                        mnts[i].f_mntfromname);
+                    /* A drive slot that is no drive (an image, a view): say so. */
+                    if (kind == DRIVE_ID_READ_NONE && strncmp(mnts[i].f_mntonname, "/mnt/", 5) == 0)
+                        snprintf(whys[i], DRIVE_ID_WHY_MAX, "not a drive: %s from %s", mnts[i].f_fstypename,
+                                 mnts[i].f_mntfromname);
+                    else if (kind != DRIVE_ID_READ_NONE)
+                        snprintf(whys[i], DRIVE_ID_WHY_MAX, "no room to look it up");
+                    continue;
+                }
+                s = &g_drive_ids[slots[i]];
+                if (s->state == DRIVE_ID_DONE) {
+                    snprintf(ids[i], DRIVE_ID_MAX, "%s", s->id);
+                    snprintf(whys[i], DRIVE_ID_WHY_MAX, "%s%s%s", s->why_dev,
+                             s->why_dev[0] && s->why_mark[0] ? "; " : "", s->why_mark);
+                } else if (drive_id_hung(s, now) && !s->why_dev[0]) {
+                    snprintf(whys[i], DRIVE_ID_WHY_MAX, "the drive did not answer the lookup (over %d s)",
+                             DRIVE_ID_HUNG_MS / 1000);
+                } else if (s->why_dev[0]) {
+                    /* Looking at the marker file again: the last answer stands meanwhile. */
+                    snprintf(whys[i], DRIVE_ID_WHY_MAX, "%s%s%s", s->why_dev, s->why_mark[0] ? "; " : "",
+                             s->why_mark);
+                } else {
+                    snprintf(whys[i], DRIVE_ID_WHY_MAX, "still looking (over %d ms)", DRIVE_ID_WAIT_MS);
+                }
+            }
+            pthread_mutex_unlock(&g_drive_ids_mtx);
+            free(slots);
+            return;
+        }
+        pthread_mutex_unlock(&g_drive_ids_mtx);
+        usleep(10 * 1000);
+    }
+}
+
 static int handle_fs_list_volumes(runtime_state_t *state) {
     const size_t RESP_CAP = 64u * 1024u; /* heap; ~330 B per mount, was 16 KiB */
     char *resp = NULL;
     size_t off = 0;
     struct statfs *mnts = NULL;
+    char (*ids)[DRIVE_ID_MAX] = NULL;
+    char (*whys)[DRIVE_ID_WHY_MAX] = NULL;
     int nmnts;
     int first_volume = 1;
     int i;
@@ -2116,13 +2455,22 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
     }
 
     resp = (char *)malloc(RESP_CAP);
-    if (!resp) {
+    ids = (char (*)[DRIVE_ID_MAX])calloc(nmnts > 0 ? (size_t)nmnts : 1u, DRIVE_ID_MAX);
+    whys = (char (*)[DRIVE_ID_WHY_MAX])calloc(nmnts > 0 ? (size_t)nmnts : 1u, DRIVE_ID_WHY_MAX);
+    if (!resp || !ids || !whys) {
+        free(resp);
+        free(ids);
+        free(whys);
         free(mnts);
         return mgmt_reply(MGMT_FRAME_ERROR, "fs_list_volumes_oom", 19);
     }
+    /* Each drive's own id (drive_id.h), so the app can find a name the user gave it wherever it
+     * is mounted now. Read once per mount; "" when it can't be told (the app then shows the path
+     * alone). */
+    drive_ids_for(mnts, nmnts, ids, whys);
 
     n = snprintf(resp + off, RESP_CAP - off, "{\"volumes\":[");
-    if (n < 0 || (size_t)n >= RESP_CAP - off) { free(resp); free(mnts); return -1; }
+    if (n < 0 || (size_t)n >= RESP_CAP - off) { free(resp); free(ids); free(whys); free(mnts); return -1; }
     off += (size_t)n;
 
     for (i = 0; i < nmnts; i++) {
@@ -2206,7 +2554,9 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
         char path_esc[256];
         char from_esc[128];
         char source_esc[1100] = "";
+        char why_esc[DRIVE_ID_WHY_MAX * 2] = "";
         json_escape_into(mnt_on,   path_esc, sizeof(path_esc));
+        if (!is_ours) json_escape_into(whys[i], why_esc, sizeof(why_esc));
         json_escape_into(mnt_from, from_esc, sizeof(from_esc));
 
         /* For our own mounts, look up the .src tracker to surface the
@@ -2232,7 +2582,7 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
                      "\"safety_reserve_bytes\":%llu,"
                      "\"allocatable_bytes\":%llu,"
                      "\"writable\":%s,\"is_placeholder\":false,"
-                     "\"source_image\":\"%s\"}",
+                     "\"source_image\":\"%s\",\"drive_id\":\"%s\",\"drive_id_why\":\"%s\"}",
                      first_volume ? "" : ",",
                      path_esc,
                      from_esc,
@@ -2242,7 +2592,9 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
                      (unsigned long long)safety_reserve,
                      (unsigned long long)allocatable,
                      writable ? "true" : "false",
-                     source_esc);
+                     source_esc,
+                     is_ours ? "" : ids[i],
+                     why_esc);
         if (n < 0 || (size_t)n >= RESP_CAP - off) {
             /* Never answer with a clipped list (SPEC.md §7.3): the old `break`
              * sent the volumes that fit as a success and silently dropped the
@@ -2250,6 +2602,8 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
             fprintf(stderr, "[payload2] fs_list_volumes: response buffer full at %d/%d mounts\n",
                     i, nmnts);
             free(resp);
+            free(ids);
+            free(whys);
             free(mnts);
             return mgmt_reply(MGMT_FRAME_ERROR, "fs_list_volumes_reply_truncated", 31);
         }
@@ -2267,6 +2621,10 @@ static int handle_fs_list_volumes(runtime_state_t *state) {
      * trailer/return paths below need to. */
     free(mnts);
     mnts = NULL;
+    free(ids);
+    ids = NULL;
+    free(whys);
+    whys = NULL;
 
     /* Reserve room for the "]}" trailer — if a previous iteration
      * landed on the boundary, leave space for the close-array tokens. */
@@ -7870,6 +8228,9 @@ static char g_save_image[1024];      /* the real image, under /user/home */
 static char g_save_copy[1024];       /* the copy that is mounted */
 static char g_save_copy_key[1024];   /* PS4: the copied .bin, "" for PS5 */
 static int g_save_is_ps4 = 0;
+/* Opened only to be read (save.mount {"read_only":"1"}, #1186): closing deletes the copy and
+ * writes nothing back, so the real save folder is never touched (save_readonly.h). */
+static int g_save_read_only = 0;
 /* The mounted copy's mtime and size right after mounting: unchanged at unmount means the
  * save was only looked at, and the real image is left as it was. */
 static time_t g_save_copy_mtime;
@@ -7956,6 +8317,7 @@ static void save_clear_state(void) {
     g_save_mounted = 0;
     g_save_unmounted = 0;
     g_save_wb_failures = 0;
+    g_save_read_only = 0;
     g_save_image[0] = g_save_copy[0] = g_save_copy_key[0] = 0;
 }
 
@@ -7965,9 +8327,12 @@ static void save_clear_state(void) {
  * -3 the write-back failed a second time: the save is closed so the person is not stuck, and
  * the edited copy is kept beside the others as `<copy>.unsaved` (its path in `kept`).
  * -4 the real image changed since the open (the game saved, or the save was restored): writing
- * back would undo that, so it stays, the save is closed and the copy is kept the same way. */
-static int save_do_unmount(int *written_back, char *kept, size_t kept_sz) {
+ * back would undo that, so it stays, the save is closed and the copy is kept the same way.
+ * A save opened read-only is closed by deleting its copy (`*discarded` 1): nothing is compared or
+ * written, and nothing in the real save folder is opened, stat'ed or replaced. */
+static int save_do_unmount(int *written_back, int *discarded, char *kept, size_t kept_sz) {
     *written_back = 0;
+    *discarded = 0;
     if (kept_sz) kept[0] = 0;
     if (!g_save_mounted) return 0;
     if (!g_save_unmounted) {
@@ -7990,6 +8355,15 @@ static int save_do_unmount(int *written_back, char *kept, size_t kept_sz) {
             return -1;
         }
         g_save_unmounted = 1;
+    }
+    if (g_save_read_only) {
+        if (save_ro_discard(SAVE_COPY_DIR, g_save_copy, g_save_copy_key) != 0)
+            fprintf(stderr, "[payload2] save: the read-only copy %s could not be deleted: %s (the save "
+                            "itself is untouched)\n", g_save_copy, strerror(errno));
+        sync();
+        save_clear_state();
+        *discarded = 1;
+        return 0;
     }
     if (g_save_copy[0] && g_save_image[0]) {
         struct stat cst;
@@ -8102,7 +8476,11 @@ static int save_release_orphan(void) {
     return 0;
 }
 
-static int save_do_mount(const char *image, char *err, size_t err_sz, int *is_ps4_out) {
+/* Mounts a copy of `image` (made in SAVE_COPY_DIR; the save folder is only read: the image and,
+ * for a PS4 save, its key file beside it). `read_only`: closing it deletes the copy instead of
+ * writing it back. */
+static int save_do_mount(const char *image, int read_only, char *err, size_t err_sz,
+                         int *is_ps4_out) {
     const char *bname = strrchr(image, '/');
     bname = bname ? bname + 1 : image;
     if (strncmp(image, "/user/home/", 11) != 0 || strstr(image, "/../") != NULL ||
@@ -8211,6 +8589,7 @@ static int save_do_mount(const char *image, char *err, size_t err_sz, int *is_ps
     g_save_unmounted = 0;
     g_save_wb_failures = 0;
     g_save_is_ps4 = is_ps4;
+    g_save_read_only = read_only ? 1 : 0;
     g_save_image_mtime = st.st_mtime;
     g_save_image_size = st.st_size;
     {
@@ -8240,32 +8619,40 @@ static int save_status_json(char *resp, size_t sz, const char *extra) {
     json_escape_into(g_save_image, esc, sizeof esc);
     return snprintf(resp, sz,
                     "{\"ok\":true,\"err\":null,\"mounted\":%s,\"image\":\"%s\","
-                    "\"mount_point\":\"%s\",\"kind\":\"%s\"%s}",
+                    "\"mount_point\":\"%s\",\"kind\":\"%s\",\"read_only\":%s%s}",
                     open_now ? "true" : "false", open_now ? esc : "",
                     open_now ? SAVE_MOUNT_POINT : "",
                     open_now ? (g_save_is_ps4 ? "ps4" : "ps5") : "",
-                    extra ? extra : "");
+                    open_now && g_save_read_only ? "true" : "false", extra ? extra : "");
 }
 
-/* save.mount {image}: opens the save, replacing one already open (which is closed and
- * written back first). An empty `image` only reports what is open. */
+/* save.mount {image, read_only}: opens the save, replacing one already open (which is closed and
+ * written back first). An empty `image` only reports what is open. `read_only` "1": the save is
+ * only read, and closing it writes nothing back (#1186); every answer says `read_only`, which an
+ * older helper leaves out (it writes back on close as before). */
 static int handle_save_mount(runtime_state_t *state, const char *body, uint64_t body_len) {
     if (!state) return -1;
     char image[1024] = {0};
     char resp[2600];
     int n;
+    char ro[8] = {0};
     (void)parse_json_string_field_local(body, body_len, "image", image, sizeof(image));
+    (void)parse_json_string_field_local(body, body_len, "read_only", ro, sizeof(ro));
+    int want_ro = strcmp(ro, "1") == 0 || strcmp(ro, "true") == 0;
     pthread_mutex_lock(&g_save_mtx);
     if (image[0] == 0) {
         n = save_status_json(resp, sizeof resp, NULL);
     } else if (save_is_open() && strcmp(image, g_save_image) == 0) {
-        /* (With the write-back still owed it falls through: written back, then opened again.) */
+        /* (With the write-back still owed it falls through: written back, then opened again.)
+         * Open to edit wins: a read-only open keeps an edit's write-back, and an open to edit of
+         * a save open read-only gets one. */
+        g_save_read_only = save_ro_after_open(1, g_save_read_only, want_ro);
         n = save_status_json(resp, sizeof resp, NULL);
     } else {
         char err[512] = {0};
         char kept[1100];
-        int wb = 0;
-        int urc = g_save_mounted ? save_do_unmount(&wb, kept, sizeof kept) : 0;
+        int wb = 0, dropped = 0;
+        int urc = g_save_mounted ? save_do_unmount(&wb, &dropped, kept, sizeof kept) : 0;
         if (urc == -4) {
             char kesc[1200];
             json_escape_into(kept, kesc, sizeof kesc);
@@ -8290,7 +8677,7 @@ static int handle_save_mount(runtime_state_t *state, const char *body, uint64_t 
                          "{\"ok\":false,\"err\":\"save_unmount_failed: the open save could not be closed\"}");
         } else {
             int is_ps4 = 0;
-            if (save_do_mount(image, err, sizeof err, &is_ps4) != 0) {
+            if (save_do_mount(image, save_ro_after_open(0, 0, want_ro), err, sizeof err, &is_ps4) != 0) {
                 char eesc[1100];
                 json_escape_into(err, eesc, sizeof eesc);
                 n = snprintf(resp, sizeof resp, "{\"ok\":false,\"err\":\"%s\"}", eesc);
@@ -8307,7 +8694,8 @@ static int handle_save_mount(runtime_state_t *state, const char *body, uint64_t 
     return rc;
 }
 
-/* save.unmount {}: closes the open save and writes the image back. */
+/* save.unmount {}: closes the open save and writes the image back when it changed; a save opened
+ * read-only is closed with its copy deleted and nothing written (`discarded` true). */
 static int handle_save_unmount(runtime_state_t *state, const char *body, uint64_t body_len) {
     (void)body;
     (void)body_len;
@@ -8315,10 +8703,10 @@ static int handle_save_unmount(runtime_state_t *state, const char *body, uint64_
     char resp[2600];
     int n;
     pthread_mutex_lock(&g_save_mtx);
-    int wb = 0;
+    int wb = 0, dropped = 0;
     int was = g_save_mounted;
     char kept[1100];
-    int urc = save_do_unmount(&wb, kept, sizeof kept);
+    int urc = save_do_unmount(&wb, &dropped, kept, sizeof kept);
     if (urc == -4) {
         char kesc[1200];
         json_escape_into(kept, kesc, sizeof kesc);
@@ -8342,9 +8730,9 @@ static int handle_save_unmount(runtime_state_t *state, const char *body, uint64_
         n = snprintf(resp, sizeof resp,
                      "{\"ok\":false,\"err\":\"save_unmount_failed: the save is still in use (a game open?)\"}");
     } else {
-        char extra[64];
-        snprintf(extra, sizeof extra, ",\"was_open\":%s,\"written_back\":%s", was ? "true" : "false",
-                 wb ? "true" : "false");
+        char extra[96];
+        snprintf(extra, sizeof extra, ",\"was_open\":%s,\"written_back\":%s,\"discarded\":%s",
+                 was ? "true" : "false", wb ? "true" : "false", dropped ? "true" : "false");
         n = save_status_json(resp, sizeof resp, extra);
     }
     pthread_mutex_unlock(&g_save_mtx);
@@ -9345,7 +9733,8 @@ static int handle_save_owner(runtime_state_t *state, const char *body, uint64_t 
         if (want_mount) {
             char err[512] = {0};
             int is_ps4 = 0;
-            if (save_do_mount(image, err, sizeof err, &is_ps4) != 0) {
+            /* Only looked at (deep info): read-only, so the close writes nothing back (#1186). */
+            if (save_do_mount(image, !set, err, sizeof err, &is_ps4) != 0) {
                 snprintf(failbuf, sizeof failbuf, "%s", err);
                 fail = failbuf;
                 break;
@@ -9372,9 +9761,9 @@ static int handle_save_owner(runtime_state_t *state, const char *body, uint64_t 
                     /* prc != 0: this copy lacks the fields; the block carries them (checked above). */
                 }
             }
-            int wb = 0;
+            int wb = 0, dropped = 0;
             char kept[1100];
-            int urc = save_do_unmount(&wb, kept, sizeof kept);
+            int urc = save_do_unmount(&wb, &dropped, kept, sizeof kept);
             if (urc != 0) {
                 snprintf(failbuf, sizeof failbuf,
                          "save_unmount_failed: the save could not be closed and written back (%d); close "

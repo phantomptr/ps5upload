@@ -62,3 +62,22 @@ describe("Move to…: saved servers (#953)", () => {
     );
   });
 });
+
+describe("Move to…: drive names (#1161)", () => {
+  it("names the drives and says which drive the destination is on", () => {
+    const usb0 = { ...data, path: "/mnt/usb0", fs_type: "exfatfs", drive_id: "exfat-2-1", drive_name: "Backup HDD" } as Volume;
+    const usb1 = { ...data, path: "/mnt/usb1", fs_type: "exfatfs", drive_id: "exfat-1-1", drive_name: "Games SSD" } as Volume;
+    const html = renderToStaticMarkup(
+      <MoveToDialog {...base} volumes={[data, usb0, usb1]} startPath="/mnt/usb0/homebrew" />,
+    );
+    expect(html).toContain("Backup HDD");
+    expect(html).toContain("Games SSD");
+    expect(html).toContain('data-testid="move-dest-drive"');
+    expect(html).toContain("To Backup HDD (/mnt/usb0).");
+  });
+
+  it("says nothing about a drive without a name", () => {
+    const html = renderToStaticMarkup(<MoveToDialog {...base} startPath="/data/homebrew" />);
+    expect(html).not.toContain("move-dest-drive");
+  });
+});

@@ -61,6 +61,12 @@ impl Rig {
     /// A data server that advertises the read-back (`cap`) or not, and an engine pool paired with it.
     fn new(tag: &str, cap: bool) -> Rig {
         let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        // These tests are about what the read-back finds and how it paces the sender, with files
+        // of a few MiB: read each range as soon as it is durable, as before AVA1 1.0.17 (its
+        // default waits for 32 MiB pieces 256 MiB behind the writes, which these files never
+        // reach). Read when each job's read-back starts.
+        std::env::set_var("AVA1_READBACK_MIN_MIB", "0");
+        std::env::set_var("AVA1_READBACK_LAG_MIB", "0");
         unsafe {
             ava1_test_readback_cap(cap as i32);
             ava1_test_readback_corrupt(0, 0);

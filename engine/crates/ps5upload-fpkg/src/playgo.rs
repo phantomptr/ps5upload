@@ -124,6 +124,11 @@ pub struct PlayGo {
     pub chunks: Vec<Vec<u32>>,
     /// Each mchunk's `(offset, size)` in the mount image.
     pub mchunks: Vec<(u64, u64)>,
+    /// The game's own play modes, when the tables keep its layout (see [`OwnLayout`]); `None`
+    /// for the one scenario a generated table declares.
+    pub scenarios: Option<Vec<Scenario>>,
+    /// The scenario the game starts in.
+    pub default_scenario: u16,
 }
 
 impl PlayGo {
@@ -148,6 +153,19 @@ pub fn build(
     cnt_offset: u64,
     chunk_count: u16,
 ) -> Result<PlayGo> {
+    build_with(content_id, files, cnt_offset, chunk_count, None)
+}
+
+/// [`build`], keeping the game's own chunks and play modes when `own` is given (see
+/// [`OwnLayout`]). The image then has to carry a placeholder for each chunk past 0 after the
+/// game's data ([`placeholders`]), and `chunk_count` is the game's own.
+pub fn build_with(
+    content_id: &str,
+    files: &[(String, u64, u64)],
+    cnt_offset: u64,
+    chunk_count: u16,
+    own: Option<&OwnLayout>,
+) -> Result<PlayGo> {
     if content_id.len() != 36 {
         return format_err(format!(
             "content id must be 36 characters, got {}",
@@ -166,6 +184,9 @@ pub fn build(
         .unwrap_or(0)
         .next_multiple_of(BLOCK)
         .clamp(BLOCK, cnt_offset.max(BLOCK));
+    if let Some(own) = own {
+        return own_shape(content_id, files, cnt_offset, own);
+    }
     if chunk_count > 1 {
         if let Some(p) = placeholder_shape(content_id, files, cnt_offset, chunk_count) {
             return Ok(p);
@@ -211,6 +232,8 @@ pub fn build(
         ficm: ficm(&entries),
         chunks,
         mchunks,
+        scenarios: None,
+        default_scenario: 0,
     })
 }
 
@@ -226,6 +249,54 @@ fn placeholder_shape(
     cnt_offset: u64,
     chunk_count: u16,
 ) -> Option<PlayGo> {
+    let (chunks, mchunks, langs) = placeholder_placement(files, cnt_offset, chunk_count)?;
+    let game_mask = langs
+        .iter()
+        .flatten()
+        .map(|l| language_bit(l))
+        .fold(0u64, |a, b| a | b);
+    let game_mask = if game_mask == 0 { u64::MAX } else { game_mask };
+    let masks: Vec<u64> = langs
+        .iter()
+        .map(|l| l.map_or(game_mask, language_bit))
+        .collect();
+
+    let entries = placeholder_entries(files);
+    let mut chunk_dat = chunk_dat(content_id, &chunks, &mchunks, true);
+    set_placeholder_fields(&mut chunk_dat, game_mask, &masks);
+    Some(PlayGo {
+        chunk_dat,
+        hash_table: hash_table(&entries),
+        ficm: ficm(&entries),
+        chunks,
+        mchunks,
+        scenarios: None,
+        default_scenario: 0,
+    })
+}
+
+/// The file map of a placeholder layout, in the hash table's order: each placeholder in its
+/// chunk, every other file in chunk 0.
+fn placeholder_entries(files: &[(String, u64, u64)]) -> Vec<(u64, u16)> {
+    let mut entries: Vec<(u64, u16)> = files
+        .iter()
+        .map(|(path, _, _)| {
+            let chunk = placeholder_chunk(path).map_or(0, |(k, _)| k);
+            (flt::hash_path(path), chunk)
+        })
+        .collect();
+    entries.sort_by_key(|(hash, _)| *hash);
+    entries
+}
+
+/// Where a placeholder layout's chunks lie (see [`placeholder_shape`]): each chunk's mchunks,
+/// the mchunks, and each chunk's language from its placeholder's name.
+#[allow(clippy::type_complexity)]
+fn placeholder_placement(
+    files: &[(String, u64, u64)],
+    cnt_offset: u64,
+    chunk_count: u16,
+) -> Option<(Vec<Vec<u32>>, Vec<(u64, u64)>, Vec<Option<&str>>)> {
     let n = chunk_count as usize;
     let mut placed: Vec<Option<(u64, u64, Option<&str>)>> = vec![None; n];
     let mut game_end = 0u64;
@@ -270,34 +341,7 @@ fn placeholder_shape(
         mchunks.push((last_end, cnt_offset - last_end));
         chunks[0].push(n as u32);
     }
-    let game_mask = langs
-        .iter()
-        .flatten()
-        .map(|l| language_bit(l))
-        .fold(0u64, |a, b| a | b);
-    let game_mask = if game_mask == 0 { u64::MAX } else { game_mask };
-    let masks: Vec<u64> = langs
-        .iter()
-        .map(|l| l.map_or(game_mask, language_bit))
-        .collect();
-
-    let mut entries: Vec<(u64, u16)> = files
-        .iter()
-        .map(|(path, _, _)| {
-            let chunk = placeholder_chunk(path).map_or(0, |(k, _)| k);
-            (flt::hash_path(path), chunk)
-        })
-        .collect();
-    entries.sort_by_key(|(hash, _)| *hash);
-    let mut chunk_dat = chunk_dat(content_id, &chunks, &mchunks, true);
-    set_placeholder_fields(&mut chunk_dat, game_mask, &masks);
-    Some(PlayGo {
-        chunk_dat,
-        hash_table: hash_table(&entries),
-        ficm: ficm(&entries),
-        chunks,
-        mchunks,
-    })
+    Some((chunks, mchunks, langs))
 }
 
 /// What [`placeholder_shape`] sets past [`chunk_dat`]'s fields: the game's language mask, each
@@ -385,6 +429,294 @@ pub fn chunks_for_game<'a>(
     floor.max(own).max(unreal).clamp(1, MAX_CHUNKS)
 }
 
+/// One of a game's play modes: a scenario of its own `playgo-chunk.dat`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scenario {
+    /// The scenario's type byte (`0x21` in every table seen so far).
+    pub kind: u8,
+    /// How many of `chunks`, from the first, it needs before it starts.
+    pub initial: u16,
+    /// Its chunks, in the table's order.
+    pub chunks: Vec<u16>,
+}
+
+/// A game's own PlayGo layout, read from the `sce_sys/playgo-chunk.dat` its dump carries, for a
+/// game with more than one play mode (#1122).
+///
+/// A game like Uncharted: Legacy of Thieves (Uncharted 4 and The Lost Legacy) or The Last of Us
+/// Part I (the campaign and Left Behind) declares one scenario per play mode in its
+/// `playgo-scenario.json` and its chunk table; a package declaring one scenario lets the first
+/// mode play and black-screens or closes the second. A package that keeps the game's
+/// scenarios and chunk table plays both (reported on FW 13.60).
+///
+/// What is kept is the game's logical layout: its chunk count, each chunk's attribute record
+/// (flags, install locus, language mask) and label, its scenarios (type, initial chunks,
+/// chunk lists, labels), the default scenario and the language mask. What is not kept is where
+/// the chunks lay in the game's own image, which says nothing about ours: chunk 0 holds the
+/// game's files and the tail before the container, and every other chunk its 1 MiB placeholder
+/// ([`placeholders`]), as in the generated layout. Every chunk of a package installs whole, so
+/// each chunk any play mode asks about reads as installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnLayout {
+    chunk_attrs: Vec<[u8; 0x20]>,
+    chunk_labels: Vec<u8>,
+    scenario_attrs: Vec<[u8; 0x20]>,
+    scenario_chunks: Vec<u8>,
+    scenario_labels: Vec<u8>,
+    default_scenario: u16,
+    language_mask: u64,
+    /// The play modes, in the table's order.
+    pub scenarios: Vec<Scenario>,
+}
+
+impl OwnLayout {
+    /// The game's own chunk table, when its tables are whole and agree with each other.
+    pub fn parse(d: &[u8]) -> std::result::Result<OwnLayout, String> {
+        if d.len() < 0x100 || &d[..4] != b"plgx" {
+            return Err("it is not a PS5 chunk table".into());
+        }
+        let u16_at = |at: usize| u16::from_le_bytes([d[at], d[at + 1]]);
+        let u32_at = |d: &[u8], at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap());
+        let n = usize::from(u16_at(0x0A));
+        let s = usize::from(u16_at(0x0E));
+        if n == 0 || n > usize::from(MAX_CHUNKS) {
+            return Err(format!("it declares {n} chunks"));
+        }
+        if s == 0 {
+            return Err("it declares no scenarios".into());
+        }
+        let default_scenario = u16_at(0x14);
+        if usize::from(default_scenario) >= s {
+            return Err(format!(
+                "its default scenario {default_scenario} is not one of its {s}"
+            ));
+        }
+        let table = |i: usize| -> std::result::Result<&[u8], String> {
+            let at = u32_at(d, 0xC0 + i * 8) as usize;
+            let len = u32_at(d, 0xC4 + i * 8) as usize;
+            d.get(at..at.checked_add(len).ok_or("a table overflows")?)
+                .ok_or_else(|| format!("table {i} runs past its end"))
+        };
+        let attrs = table(0)?;
+        let chunk_labels = table(2)?;
+        let scenario_attrs = table(4)?;
+        let scenario_chunks = table(5)?;
+        let scenario_labels = table(6)?;
+        if attrs.len() < n * 0x20 || scenario_attrs.len() < s * 0x20 {
+            return Err("its chunk or scenario records are short".into());
+        }
+        let label_ok = |labels: &[u8], at: u32| (at as usize) < labels.len() || at == 0;
+        let chunk_attrs: Vec<[u8; 0x20]> = attrs[..n * 0x20]
+            .chunks(0x20)
+            .map(|r| r.try_into().unwrap())
+            .collect();
+        if let Some(k) = chunk_attrs
+            .iter()
+            .position(|r| !label_ok(chunk_labels, u32_at(r, 0x1C)))
+        {
+            return Err(format!("chunk {k}'s label is outside the table"));
+        }
+        let scenario_attrs: Vec<[u8; 0x20]> = scenario_attrs[..s * 0x20]
+            .chunks(0x20)
+            .map(|r| r.try_into().unwrap())
+            .collect();
+        let mut scenarios = Vec::with_capacity(s);
+        for (i, r) in scenario_attrs.iter().enumerate() {
+            let initial = u16::from_le_bytes([r[0x14], r[0x15]]);
+            let count = usize::from(u16::from_le_bytes([r[0x16], r[0x17]]));
+            let at = u32_at(r, 0x18) as usize;
+            let list = scenario_chunks
+                .get(at..at + count * 2)
+                .filter(|_| count > 0 && usize::from(initial) <= count)
+                .ok_or_else(|| format!("scenario {i}'s chunk list is not in the table"))?;
+            let chunks: Vec<u16> = list
+                .chunks(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            if let Some(bad) = chunks.iter().find(|&&k| usize::from(k) >= n) {
+                return Err(format!("scenario {i} names chunk {bad} of {n}"));
+            }
+            if !label_ok(scenario_labels, u32_at(r, 0x1C)) {
+                return Err(format!("scenario {i}'s label is outside the table"));
+            }
+            scenarios.push(Scenario {
+                kind: r[0],
+                initial,
+                chunks,
+            });
+        }
+        Ok(OwnLayout {
+            chunk_attrs,
+            chunk_labels: chunk_labels.to_vec(),
+            scenario_attrs,
+            scenario_chunks: scenario_chunks.to_vec(),
+            scenario_labels: scenario_labels.to_vec(),
+            default_scenario,
+            language_mask: u64::from_le_bytes(d[0x38..0x40].try_into().unwrap()),
+            scenarios,
+        })
+    }
+
+    /// How many chunks the game declares.
+    pub fn chunk_count(&self) -> u16 {
+        self.chunk_attrs.len() as u16
+    }
+
+    /// The scenario the game starts in.
+    pub fn default_scenario(&self) -> u16 {
+        self.default_scenario
+    }
+
+    /// Declares `languages` (in [`crate::cnt_write::SCENARIO_LANGUAGES`] order) instead of the
+    /// game's own mask, for a build told which languages to declare.
+    pub fn declare_languages(&mut self, languages: &[&str]) {
+        let mask = languages
+            .iter()
+            .map(|l| language_bit(l))
+            .fold(0u64, |a, b| a | b);
+        if mask != 0 {
+            self.language_mask = mask;
+        }
+    }
+}
+
+/// The game's own PlayGo layout when it has more than one play mode: `Ok(None)` for a game with
+/// one (or with no `playgo-scenario.json`), which keeps the generated layout; `Err` with the
+/// reason when it declares several but its chunk table can't be kept, which then also keeps the
+/// generated layout (one play mode).
+///
+/// `scenario_json` and `chunk_dat` are the dump's `sce_sys/playgo-scenario.json` and
+/// `sce_sys/playgo-chunk.dat`; `paths` the files packaged.
+pub fn own_play_modes<'a>(
+    scenario_json: &[u8],
+    chunk_dat: &[u8],
+    paths: impl IntoIterator<Item = &'a str>,
+) -> std::result::Result<Option<OwnLayout>, String> {
+    let modes = scenario_count(scenario_json);
+    if modes <= 1 {
+        return Ok(None);
+    }
+    if chunk_dat.is_empty() {
+        return Err(format!(
+            "the game declares {modes} play modes but its dump has no sce_sys/playgo-chunk.dat"
+        ));
+    }
+    let own = OwnLayout::parse(chunk_dat).map_err(|why| {
+        format!(
+            "the game declares {modes} play modes but its playgo-chunk.dat can't be used: {why}"
+        )
+    })?;
+    if own.scenarios.len() != modes {
+        return Err(format!(
+            "the game's playgo-scenario.json declares {modes} play modes and its playgo-chunk.dat {}",
+            own.scenarios.len()
+        ));
+    }
+    if let Some(pak) = unreal_pak_chunk_max(paths).filter(|&k| k >= own.chunk_count()) {
+        return Err(format!(
+            "the game's Unreal pak chunk {pak} is past the {} chunks its playgo-chunk.dat declares",
+            own.chunk_count()
+        ));
+    }
+    Ok(Some(own))
+}
+
+/// How many scenarios a `playgo-scenario.json` declares: the length of its `scenarios` list,
+/// or its `scenarioCount` when it has no list; 0 when it is not one.
+pub fn scenario_count(scenario_json: &[u8]) -> usize {
+    let Some(v) = crate::source::parse_param_json(scenario_json) else {
+        return 0;
+    };
+    match v.get("scenarios").and_then(|a| a.as_array()) {
+        Some(list) => list.len(),
+        None => v
+            .get("scenarioCount")
+            .and_then(serde_json::Value::as_u64)
+            .map_or(0, |c| c as usize),
+    }
+}
+
+/// The tables keeping `own`'s chunks and play modes (see [`OwnLayout`]).
+fn own_shape(
+    content_id: &str,
+    files: &[(String, u64, u64)],
+    cnt_offset: u64,
+    own: &OwnLayout,
+) -> Result<PlayGo> {
+    let n = own.chunk_count();
+    let (chunks, mchunks) = if n == 1 {
+        (vec![vec![0u32]], vec![(0, cnt_offset)])
+    } else {
+        let Some((chunks, mchunks, _)) = placeholder_placement(files, cnt_offset, n) else {
+            return format_err(format!(
+                "the image does not hold a PlayGo placeholder for each of the game's {n} chunks after its data"
+            ));
+        };
+        (chunks, mchunks)
+    };
+    let entries = placeholder_entries(files);
+    Ok(PlayGo {
+        chunk_dat: own_chunk_dat(content_id, own, &chunks, &mchunks),
+        hash_table: hash_table(&entries),
+        ficm: ficm(&entries),
+        chunks,
+        mchunks,
+        scenarios: Some(own.scenarios.clone()),
+        default_scenario: own.default_scenario,
+    })
+}
+
+/// `playgo-chunk.dat` with `own`'s chunks and scenarios over `chunks` and `mchunks`.
+fn own_chunk_dat(
+    content_id: &str,
+    own: &OwnLayout,
+    chunks: &[Vec<u32>],
+    mchunks: &[(u64, u64)],
+) -> Vec<u8> {
+    let mchunk_list: Vec<u32> = chunks.iter().flatten().copied().collect();
+    let sizes = [
+        own.chunk_attrs.len() * 0x20,
+        mchunk_list.len() * 4,
+        own.chunk_labels.len(),
+        mchunks.len() * 0x10,
+        own.scenario_attrs.len() * 0x20,
+        own.scenario_chunks.len(),
+        own.scenario_labels.len(),
+    ];
+    let (mut d, offsets) = header(
+        content_id,
+        own.chunk_attrs.len(),
+        own.scenario_attrs.len(),
+        mchunks.len(),
+        &sizes,
+    );
+    put16(&mut d, 0x14, own.default_scenario);
+    put64(&mut d, 0x38, own.language_mask);
+    let mut list_at = 0u32;
+    for (k, (record, owned)) in own.chunk_attrs.iter().zip(chunks).enumerate() {
+        let r = offsets[0] + k * 0x20;
+        d[r..r + 0x20].copy_from_slice(record);
+        put32(&mut d, r + 4, owned.len() as u32);
+        put32(&mut d, r + 0x18, list_at);
+        list_at += owned.len() as u32 * 4;
+    }
+    for (i, m) in mchunk_list.iter().enumerate() {
+        put32(&mut d, offsets[1] + i * 4, *m);
+    }
+    d[offsets[2]..offsets[2] + own.chunk_labels.len()].copy_from_slice(&own.chunk_labels);
+    for (i, (offset, size)) in mchunks.iter().enumerate() {
+        put64(&mut d, offsets[3] + i * 0x10, *offset);
+        put64(&mut d, offsets[3] + i * 0x10 + 8, *size);
+    }
+    for (i, record) in own.scenario_attrs.iter().enumerate() {
+        let r = offsets[4] + i * 0x20;
+        d[r..r + 0x20].copy_from_slice(record);
+    }
+    d[offsets[5]..offsets[5] + own.scenario_chunks.len()].copy_from_slice(&own.scenario_chunks);
+    d[offsets[6]..offsets[6] + own.scenario_labels.len()].copy_from_slice(&own.scenario_labels);
+    d
+}
+
 fn put16(d: &mut [u8], at: usize, v: u16) {
     d[at..at + 2].copy_from_slice(&v.to_le_bytes());
 }
@@ -433,35 +765,7 @@ pub fn chunk_dat(
         n * 2,                 // scenario chunks
         scenario_label.len(),  // scenario labels
     ];
-    let mut offsets = Vec::with_capacity(sizes.len());
-    let mut at = 0x100usize;
-    for size in sizes {
-        offsets.push(at);
-        at = (at + size).next_multiple_of(16);
-    }
-    let total = at;
-
-    let mut d = vec![0u8; total];
-    d[0x00..0x04].copy_from_slice(b"plgx");
-    put16(&mut d, 0x04, 0x1000);
-    put16(&mut d, 0x08, 1); // images
-    put16(&mut d, 0x0A, n as u16);
-    put16(&mut d, 0x0E, 1); // scenarios
-    put32(&mut d, 0x10, total as u32);
-    put16(&mut d, 0x16, 1);
-    d[0x1E] = 0x85;
-    // The mchunk count. It has to agree with the mchunk table's length: a package that
-    // declares two while carrying one leaves the console reading a phantom pair out of the
-    // record that follows, and it refuses to transfer.
-    put16(&mut d, 0x20, mchunks.len() as u16);
-    d[0x24] = 0x01;
-    d[0x30] = 0x11;
-    d[0x38..0x40].fill(0xFF);
-    d[0x40..0x40 + content_id.len()].copy_from_slice(content_id.as_bytes());
-    for (i, (offset, size)) in offsets.iter().zip(sizes).enumerate() {
-        put32(&mut d, 0xC0 + i * 8, *offset as u32);
-        put32(&mut d, 0xC4 + i * 8, size as u32);
-    }
+    let (mut d, offsets) = header(content_id, n, 1, mchunks.len(), &sizes);
 
     let mut list_at = 0u32;
     for (k, owned) in chunks.iter().enumerate() {
@@ -493,6 +797,48 @@ pub fn chunk_dat(
     }
     d[offsets[6]..offsets[6] + scenario_label.len()].copy_from_slice(scenario_label);
     d
+}
+
+/// A `playgo-chunk.dat` with its header filled in and its tables (of `sizes` bytes, in the
+/// header's order) laid out after it, each on a 16-byte boundary, still empty; and where each
+/// table starts. Every language is declared (`0x38`) and scenario 0 is the default.
+fn header(
+    content_id: &str,
+    chunk_count: usize,
+    scenario_count: usize,
+    mchunk_count: usize,
+    sizes: &[usize; 7],
+) -> (Vec<u8>, Vec<usize>) {
+    let mut offsets = Vec::with_capacity(sizes.len());
+    let mut at = 0x100usize;
+    for size in sizes {
+        offsets.push(at);
+        at = (at + size).next_multiple_of(16);
+    }
+    let total = at;
+
+    let mut d = vec![0u8; total];
+    d[0x00..0x04].copy_from_slice(b"plgx");
+    put16(&mut d, 0x04, 0x1000);
+    put16(&mut d, 0x08, 1); // images
+    put16(&mut d, 0x0A, chunk_count as u16);
+    put16(&mut d, 0x0E, scenario_count as u16);
+    put32(&mut d, 0x10, total as u32);
+    put16(&mut d, 0x16, 1);
+    d[0x1E] = 0x85;
+    // The mchunk count. It has to agree with the mchunk table's length: a package that
+    // declares two while carrying one leaves the console reading a phantom pair out of the
+    // record that follows, and it refuses to transfer.
+    put16(&mut d, 0x20, mchunk_count as u16);
+    d[0x24] = 0x01;
+    d[0x30] = 0x11;
+    d[0x38..0x40].fill(0xFF);
+    d[0x40..0x40 + content_id.len()].copy_from_slice(content_id.as_bytes());
+    for (i, (offset, size)) in offsets.iter().zip(sizes).enumerate() {
+        put32(&mut d, 0xC0 + i * 8, *offset as u32);
+        put32(&mut d, 0xC4 + i * 8, *size as u32);
+    }
+    (d, offsets)
 }
 
 /// `playgo-hash-table.dat`: a `\x7FFLT` header and the sorted path hashes.
@@ -529,6 +875,232 @@ mod tests {
     use super::*;
 
     const ID: &str = "UP0000-PPSA01234_00-TESTGAME00000000";
+
+    /// A game's own chunk table with `n` chunks and two play modes, as Uncharted: Legacy of
+    /// Thieves declares them: scenario 0 is chunks `0..split`, scenario 1 chunk 0 and
+    /// `split..n`, the second one the default. Its own image's mchunks (one per chunk, at offsets
+    /// of its own), labels and an `en-US`-only language mask, with chunk 2 a `fr-FR` one.
+    pub(crate) fn two_mode_table(n: u16, split: u16) -> Vec<u8> {
+        let chunks: Vec<Vec<u32>> = (0..u32::from(n)).map(|k| vec![k]).collect();
+        let mchunks: Vec<(u64, u64)> = (0..u64::from(n))
+            .map(|k| (k * 0x30_0000, 0x30_0000))
+            .collect();
+        let mut d = chunk_dat(ID, &chunks, &mchunks, true);
+        let table = |d: &[u8], i: usize| {
+            u32::from_le_bytes(d[0xC0 + i * 8..0xC4 + i * 8].try_into().unwrap()) as usize
+        };
+        put64(&mut d, 0x38, 0x4000_0000_0000_0000);
+        let chunk2 = table(&d, 0) + 2 * 0x20 + 0x10;
+        put64(&mut d, chunk2, 0x2000_0000_0000_0000);
+        // The scenario tables, rewritten at the end.
+        let at = table(&d, 4);
+        d.truncate(at);
+        let first: Vec<u16> = (0..split).collect();
+        let second: Vec<u16> = std::iter::once(0).chain(split..n).collect();
+        let labels = b"Uncharted 4\0The Lost Legacy\0";
+        let mut attrs = vec![0u8; 0x40];
+        for (i, (list, label_at)) in [(&first, 0u32), (&second, 12)].iter().enumerate() {
+            let r = i * 0x20;
+            attrs[r] = 0x21;
+            put16(&mut attrs, r + 0x14, 1);
+            put16(&mut attrs, r + 0x16, list.len() as u16);
+            let offset = if i == 0 { 0 } else { first.len() as u32 * 2 };
+            put32(&mut attrs, r + 0x18, offset);
+            put32(&mut attrs, r + 0x1C, *label_at);
+        }
+        let ids: Vec<u8> = first
+            .iter()
+            .chain(&second)
+            .flat_map(|k| k.to_le_bytes())
+            .collect();
+        for (i, part) in [&attrs[..], &ids[..], &labels[..]].iter().enumerate() {
+            let at = d.len();
+            put32(&mut d, 0xC0 + (4 + i) * 8, at as u32);
+            put32(&mut d, 0xC4 + (4 + i) * 8, part.len() as u32);
+            d.extend_from_slice(part);
+            d.resize(d.len().next_multiple_of(16), 0);
+        }
+        put16(&mut d, 0x0E, 2);
+        put16(&mut d, 0x14, 1);
+        let total = d.len() as u32;
+        put32(&mut d, 0x10, total);
+        d
+    }
+
+    const TWO_MODES: &str = r#"{"scenarioCount":2,"scenarioDefaultId":1,"scenarios":[{"id":0,"type":"playmode"},{"id":1,"type":"playmode"}],"chunkDefaultLanguage":"en-US","chunkSupportedLanguages":["en-US"]}"#;
+
+    /// A game with two play modes keeps its own: the scenario count, each scenario's chunks
+    /// and labels, the default, each chunk's record and label, the language mask. Only where
+    /// the chunks lie is ours: the game in chunk 0, each placeholder in its own.
+    #[test]
+    fn two_play_modes_keep_the_games_own_layout() {
+        let own_dat = two_mode_table(6, 3);
+        let own = own_play_modes(TWO_MODES.as_bytes(), &own_dat, ["eboot.bin"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(own.chunk_count(), 6);
+        assert_eq!(own.default_scenario(), 1);
+        assert_eq!(own.scenarios.len(), 2);
+        assert_eq!(own.scenarios[0].chunks, vec![0, 1, 2]);
+        assert_eq!(own.scenarios[1].chunks, vec![0, 3, 4, 5]);
+        assert_eq!(own.scenarios[1].initial, 1);
+        assert_eq!(own.scenarios[1].kind, 0x21);
+
+        let mut files: Vec<(String, u64, u64)> = vec![
+            ("eboot.bin".into(), BLOCK, 5 * BLOCK + 7),
+            ("a.pak".into(), 7 * BLOCK, 3),
+        ];
+        for (i, path) in placeholders(6, &[]).into_iter().enumerate() {
+            files.push((path, (8 + i as u64 * 16) * BLOCK, PLACEHOLDER_LEN));
+        }
+        let cnt = 96 * BLOCK;
+        let p = build_with(ID, &files, cnt, 6, Some(&own)).unwrap();
+        assert_eq!(p.scenarios.as_deref(), Some(&own.scenarios[..]));
+        assert_eq!(p.default_scenario, 1);
+        assert_eq!(p.mchunks[0], (0, 8 * BLOCK));
+        assert_eq!(p.mchunks[5], (72 * BLOCK, PLACEHOLDER_LEN));
+        assert_eq!(p.mchunks[6], (88 * BLOCK, 8 * BLOCK));
+        assert_eq!(p.chunks[0], vec![0, 6]);
+        let covered: u64 = p.mchunks.iter().map(|m| m.1).sum();
+        assert_eq!(covered, cnt);
+
+        // The written table reads back as the same layout, over our mchunks.
+        let d = &p.chunk_dat;
+        // Everything but each chunk's mchunk count and list offset is the game's.
+        let placeless = |mut l: OwnLayout| {
+            for r in &mut l.chunk_attrs {
+                r[4..8].fill(0);
+                r[0x18..0x1C].fill(0);
+            }
+            l
+        };
+        assert_eq!(
+            placeless(OwnLayout::parse(d).unwrap()),
+            placeless(own.clone())
+        );
+        assert_eq!(source_chunk_count(d), Some(6));
+        assert_eq!(language_mask(d), Some(0x4000_0000_0000_0000));
+        let table =
+            |i: usize| u32::from_le_bytes(d[0xC0 + i * 8..0xC4 + i * 8].try_into().unwrap());
+        assert_eq!(u16::from_le_bytes([d[0x20], d[0x21]]), 7, "mchunk count");
+        assert_eq!(
+            u32::from_le_bytes(d[0x10..0x14].try_into().unwrap()) as usize,
+            d.len()
+        );
+        let label = |at: usize| {
+            let end = d[at..].iter().position(|b| *b == 0).unwrap();
+            std::str::from_utf8(&d[at..at + end]).unwrap().to_string()
+        };
+        let attrs = table(0) as usize;
+        let chunk_label = |k: usize| {
+            label(
+                table(2) as usize
+                    + u32::from_le_bytes(
+                        d[attrs + k * 0x20 + 0x1C..attrs + k * 0x20 + 0x20]
+                            .try_into()
+                            .unwrap(),
+                    ) as usize,
+            )
+        };
+        assert_eq!(chunk_label(4), "Chunk #4");
+        let s = table(4) as usize;
+        let scenario_label = |i: usize| {
+            label(
+                table(6) as usize
+                    + u32::from_le_bytes(
+                        d[s + i * 0x20 + 0x1C..s + i * 0x20 + 0x20]
+                            .try_into()
+                            .unwrap(),
+                    ) as usize,
+            )
+        };
+        assert_eq!(scenario_label(0), "Uncharted 4");
+        assert_eq!(scenario_label(1), "The Lost Legacy");
+        // Chunk 2 keeps its own language; each chunk owns its own mchunks.
+        let word = |at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+        assert_eq!(word(attrs + 2 * 0x20 + 0x10), 0x2000_0000_0000_0000);
+        let list = table(1) as usize;
+        let mchunk_of = |k: usize| {
+            let off = u32::from_le_bytes(
+                d[attrs + k * 0x20 + 0x18..attrs + k * 0x20 + 0x1C]
+                    .try_into()
+                    .unwrap(),
+            ) as usize;
+            u32::from_le_bytes(d[list + off..list + off + 4].try_into().unwrap())
+        };
+        assert_eq!(
+            (0..6).map(mchunk_of).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4, 5]
+        );
+        assert_eq!(
+            u32::from_le_bytes(d[attrs + 4..attrs + 8].try_into().unwrap()),
+            2
+        );
+
+        // The file map: the game in chunk 0, each placeholder in its own.
+        let mut map: Vec<u16> = p.ficm[0x10..]
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        map.sort();
+        assert_eq!(map, vec![0, 0, 1, 2, 3, 4, 5]);
+
+        // A build told one language declares it alone.
+        let mut fr = own.clone();
+        fr.declare_languages(&["fr-FR"]);
+        let p = build_with(ID, &files, cnt, 6, Some(&fr)).unwrap();
+        assert_eq!(language_mask(&p.chunk_dat), Some(0x2000_0000_0000_0000));
+
+        // Placeholders missing: no table that leaves the play modes out.
+        files.pop();
+        assert!(build_with(ID, &files, cnt, 6, Some(&own)).is_err());
+    }
+
+    /// One play mode, or none declared, keeps the generated layout; several with a chunk table
+    /// that can't be kept do too, with the reason.
+    #[test]
+    fn only_a_usable_table_with_several_play_modes_is_kept() {
+        let own_dat = two_mode_table(6, 3);
+        let one = r#"{"scenarioCount":1,"scenarios":[{"id":0,"type":"playmode"}]}"#;
+        assert_eq!(
+            own_play_modes(one.as_bytes(), &own_dat, ["eboot.bin"]),
+            Ok(None)
+        );
+        assert_eq!(own_play_modes(b"", &own_dat, ["eboot.bin"]), Ok(None));
+        assert_eq!(
+            own_play_modes(b"not json", &own_dat, ["eboot.bin"]),
+            Ok(None)
+        );
+        assert_eq!(scenario_count(br#"{"scenarioCount":3}"#), 3);
+
+        let two = TWO_MODES.as_bytes();
+        let err = |dat: &[u8]| own_play_modes(two, dat, ["eboot.bin"]).unwrap_err();
+        assert!(
+            err(b"").contains("no sce_sys/playgo-chunk.dat"),
+            "{}",
+            err(b"")
+        );
+        assert!(err(b"plgx").contains("can't be used"));
+        // A table with one scenario disagrees with the document's two.
+        let single = build(ID, &files(), 0x80_0000, 4).unwrap().chunk_dat;
+        assert!(err(&single).contains("declares 2 play modes and its playgo-chunk.dat 1"));
+        // A scenario naming a chunk past the table's.
+        let mut bad = own_dat.clone();
+        let ids = u32::from_le_bytes(bad[0xE8..0xEC].try_into().unwrap()) as usize;
+        put16(&mut bad, ids + 2, 6);
+        assert!(err(&bad).contains("names chunk 6 of 6"), "{}", err(&bad));
+        // A table running past its end.
+        assert!(err(&own_dat[..own_dat.len() - 32]).contains("past its end"));
+        // Unreal pak chunks past the table's chunks.
+        let why =
+            own_play_modes(two, &own_dat, ["Game/Content/Paks/pakchunk6-ps5.pak"]).unwrap_err();
+        assert!(why.contains("pak chunk 6"), "{why}");
+        assert!(
+            own_play_modes(two, &own_dat, ["Game/Content/Paks/pakchunk5-ps5.pak"])
+                .unwrap()
+                .is_some()
+        );
+    }
 
     /// A game's own chunk table and its Unreal pak chunks each set a floor on the chunk count.
     #[test]

@@ -3,10 +3,12 @@ import { entryFromCatalog, normProcName } from "./registry";
 
 /** Catalogue payloads that must not run at the same time: sending one while the other runs
  *  makes it refuse to start, or worse (OnionHEN checks for etaHEN and stops; two homebrew
- *  enablers both hook the system). Only pairs that are known, both ways. */
+ *  enablers both hook the system; etaHEN and nexHEN both take port 9028). Only pairs that are
+ *  known, both ways. */
 export const CLASHES: Readonly<Record<string, readonly string[]>> = {
-  etahen: ["onionhen"],
+  etahen: ["onionhen", "nexhen"],
   onionhen: ["etahen"],
+  nexhen: ["etahen"],
 };
 
 /** The display names of the payloads running now that clash with `id`. Empty when none does,

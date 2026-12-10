@@ -508,6 +508,9 @@ mod tests {
             safety_reserve_bytes: 0,
             allocatable_bytes: 0,
             likely_fits_bytes: 0,
+            drive_id: String::new(),
+            drive_id_why: String::new(),
+            drive_name: None,
         }
     }
 

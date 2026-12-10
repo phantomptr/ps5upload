@@ -21,7 +21,9 @@ export function runningChainPayloads(
   const found = new Set<ChainPayload>();
   for (const p of processes) {
     const names = `${p.name} ${p.comm ?? ""}`.toLowerCase();
-    if (names.includes("kstuff")) found.add("kstuff");
+    // nexHEN loads a kstuff of its own when none runs, so its daemon means one is active:
+    // a second kstuff sent after it would load over it.
+    if (names.includes("kstuff") || names.includes("nexhen daemon")) found.add("kstuff");
     if (
       names.includes("shadowmount") ||
       names.includes("hyperhen_mount") ||

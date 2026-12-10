@@ -160,6 +160,9 @@ export interface ServerBackupSettings {
   decrypted_copy?: boolean;
   /** Folders on the PS5 backed up with the saves (#899); absent from an older engine. */
   folders?: string[];
+  /** "After a game is closed": a notice on the PS5 when the check that follows ends (#1187);
+   *  absent from an engine before 13.1.22. */
+  close_notice?: boolean;
 }
 
 export interface ServerBackupVerified {

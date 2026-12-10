@@ -4210,6 +4210,30 @@
         ],
         "type": "object"
       },
+      "DriveNameBody": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "drive_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "description": "The drive's mount path, for a drive without an id (`drive_id` empty): naming it writes a\nmarker file there ([`mark_drive`]).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "DriveSensor": {
         "description": "One physical disk discovered on `/dev/daN`. Temp and usage fields are\noptional because not all drives support LOG SENSE and not all are\nmounted. `access_denied` is surfaced when the device node exists but\nthe payload can't open it (rare, only seen on very locked-down FW).",
         "properties": {
@@ -11611,6 +11635,13 @@
       "OpenSave": {
         "description": "What the helper has open (`save.mount` / `save.unmount`).",
         "properties": {
+          "discarded": {
+            "description": "The close deleted a read-only save's copy instead of writing it back.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "image": {
             "description": "The real image under /user/home (\"\" when nothing is open).",
             "type": "string"
@@ -11623,6 +11654,13 @@
           },
           "mounted": {
             "type": "boolean"
+          },
+          "read_only": {
+            "description": "Opened only to be read: closing it writes nothing back (#1186). None: a helper from\nbefore read-only opens, which writes back on close whatever was asked.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "was_open": {
             "type": [
@@ -11643,7 +11681,9 @@
           "mount_point",
           "kind",
           "was_open",
-          "written_back"
+          "written_back",
+          "read_only",
+          "discarded"
         ],
         "type": "object"
       },
@@ -12116,6 +12156,13 @@
       },
       "Patch": {
         "properties": {
+          "close_notice": {
+            "description": "\"After a game is closed\": a notice on the PS5 when the check that follows ends (#1187).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "console_drive": {
             "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none (#885).",
             "type": [
@@ -19744,6 +19791,21 @@
             "description": "Bytes considered safe for a new allocation after the reserve above.\nThis is advisory telemetry; callers should use `allocatable_bytes()` so\nresponses from older payloads remain safe too.",
             "minimum": 0,
             "type": "integer"
+          },
+          "drive_id": {
+            "description": "The drive's own id, found by the payload: the disk serial (\"disk-…\"), else the file\nsystem's serial with its size (\"exfat-…\", \"fat32-…\", \"ufs-…\"), else the marker file the\nengine writes when the user names a drive neither identifies (\"mark-…\"). The same drive\nkeeps it wherever it is mounted, so `/mnt/usb0` and `/mnt/usb1` swapping does not swap\ntheir names (#1161). \"internal\" for internal storage. Empty when the drive can't be told\napart, and from older payloads.",
+            "type": "string"
+          },
+          "drive_id_why": {
+            "description": "For a drive slot (`/mnt/usbN`, `/mnt/extN`), what each step of the id lookup gave\n(\"ident /dev/da1p1: open errno 1; boot /dev/da1p1: ok\"), for diagnosing a drive without\nan id. Its presence also says the payload reads marker files. Empty elsewhere and from\nolder payloads.",
+            "type": "string"
+          },
+          "drive_name": {
+            "description": "The name the user gave this drive. Filled in by the engine for the app (only when\n`drive_id` names one drive among those mounted); a payload never sends it.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "free_bytes": {
             "minimum": 0,
@@ -43371,6 +43433,83 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "described"
+        }
+      }
+    },
+    "/api/ps5/drive-name": {
+      "put": {
+        "description": "PUT /api/ps5/drive-name — `{addr, drive_id, name, path}`: names the drive with that id\n(`drive_id` from `/api/ps5/volumes`); an empty name forgets it. For a drive without an id,\nsend `drive_id` empty and its `path`: a marker file is written at its root and the name is\nfiled under it. Answers `{drive_id, name}`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveNameBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "drive_id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{addr, drive_id, name, path}`: names the drive with that id (`drive_id` from `/api/ps5/volumes`); an empty name forgets it",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
         }
       }
     },

@@ -129,6 +129,10 @@ pub struct ServerSettings {
     /// keep (`save_folders`); empty: none.
     #[serde(default)]
     pub folders: Vec<String>,
+    /// "After a game is closed": a notice on the PS5's screen when the check that follows the
+    /// close ends (#1187): backed up and verified, nothing new, or failed. Off unless chosen.
+    #[serde(default)]
+    pub close_notice: bool,
 }
 
 impl ServerSettings {
@@ -184,6 +188,7 @@ impl Default for ServerSettings {
             game_names: false,
             decrypted_copy: false,
             folders: Vec::new(),
+            close_notice: false,
         }
     }
 }
@@ -414,6 +419,9 @@ struct Shared {
     pending_saved: Pending,
     /// When a console's pending games were last tried and one failed (Unix ms): console → time.
     pending_tried: BTreeMap<String, u64>,
+    /// Games closed whose check has not ended yet, with the PS5 notice asked for (#1187):
+    /// console → titles. One notice when the check ends, never again for that close.
+    notice_due: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn shared() -> &'static Mutex<Shared> {
@@ -428,6 +436,7 @@ fn shared() -> &'static Mutex<Shared> {
             pending_saved: pending.clone(),
             pending,
             pending_tried: BTreeMap::new(),
+            notice_due: BTreeMap::new(),
         })
     })
 }
@@ -1135,6 +1144,86 @@ fn keep_missing(s: &ServerSettings, out: &ShareOut, now: u64) {
     persist_pending(&mut g);
 }
 
+// ── the notice on the PS5 after a game is closed (#1187) ─────────────────
+
+/// How the check that followed a game's close ended on a console.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CheckEnd {
+    /// A new or changed save was backed up and read back whole.
+    Saved,
+    /// Nothing had changed.
+    NoChanges,
+    /// The console could not be looked at, or a save did not get where it goes.
+    Failed,
+}
+
+/// How the pass `out` ended for `host`.
+pub(crate) fn check_end(out: &ShareOut, host: &str) -> CheckEnd {
+    let count = out.saves.get(host).copied().unwrap_or_default();
+    if !out.answered.contains(host) || out.missing.contains_key(host) || count.failed > 0 {
+        CheckEnd::Failed
+    } else if count.verified > 0 {
+        CheckEnd::Saved
+    } else {
+        CheckEnd::NoChanges
+    }
+}
+
+/// The notice's words, with the game's name when it is known.
+pub(crate) fn notice_text(end: CheckEnd, game: Option<&str>) -> String {
+    let game = game.map(str::trim).filter(|g| !g.is_empty());
+    match (end, game) {
+        (CheckEnd::Saved, None) => "Save backed up and verified.".to_string(),
+        (CheckEnd::Saved, Some(g)) => format!("{g}: save backed up and verified."),
+        (CheckEnd::NoChanges, None) => "Backup check complete. No new changes.".to_string(),
+        (CheckEnd::NoChanges, Some(g)) => format!("{g}: backup check complete. No new changes."),
+        (CheckEnd::Failed, None) => "Save backup failed. Check PS5Upload.".to_string(),
+        (CheckEnd::Failed, Some(g)) => format!("{g}: save backup failed. Check PS5Upload."),
+    }
+}
+
+/// The notices owed after a pass: one per console the pass looked at (`work`) that has a game
+/// closed with its notice still due (`due`), with that game when it is the only one. None when
+/// the notice is not chosen, or the pass is not one that follows a game's close.
+pub(crate) fn closed_notices(
+    s: &ServerSettings,
+    due: &BTreeMap<String, BTreeSet<String>>,
+    work: &[(String, Option<String>)],
+    out: &ShareOut,
+) -> Vec<(String, Option<String>, CheckEnd)> {
+    if !s.close_notice || s.mode != Mode::AfterClose {
+        return Vec::new();
+    }
+    let hosts: BTreeSet<&String> = work.iter().map(|(h, _)| h).collect();
+    hosts
+        .into_iter()
+        .filter_map(|host| {
+            let titles = due.get(host).filter(|t| !t.is_empty())?;
+            let one = (titles.len() == 1)
+                .then(|| titles.iter().next().cloned())
+                .flatten();
+            Some((host.clone(), one, check_end(out, host)))
+        })
+        .collect()
+}
+
+/// Puts the notices on the consoles' screens. Best effort: a notice that does not go is logged,
+/// never a reason the backup failed.
+fn send_closed_notices(notices: Vec<(String, Option<String>, CheckEnd)>) {
+    for (host, title, end) in notices {
+        let name = title.as_deref().and_then(|t| crate::title_name(&host, t));
+        let req = ps5upload_core::app_lifecycle::ToastRequest {
+            title: notice_text(end, name.as_deref()),
+            subtitle: String::new(),
+            icon: String::new(),
+            action_url: String::new(),
+        };
+        if let Err(e) = ps5upload_core::app_lifecycle::toast_send(&host, &req) {
+            crate::log_info!("save backup to server: the notice on {host} did not go: {e:#}");
+        }
+    }
+}
+
 /// One look: the running games (after-close mode) and any pass that is due.
 pub fn tick() {
     let s = settings();
@@ -1169,6 +1258,12 @@ pub fn tick() {
                         g.pending_tried.remove(&host);
                     }
                     let any_closed = !closed.is_empty();
+                    if s.close_notice && any_closed {
+                        g.notice_due
+                            .entry(host.clone())
+                            .or_default()
+                            .extend(closed.iter().cloned());
+                    }
                     g.pending.entry(host.clone()).or_default().extend(closed);
                     g.seen.insert(host.clone(), titles);
                     if any_closed {
@@ -1225,7 +1320,7 @@ pub fn tick() {
         // Nothing had changed: no run to show for it.
         journal.discard(Which::Share);
     }
-    {
+    let notices = {
         let mut g = lock();
         for (host, title) in &work {
             let missing = out.missing.get(host);
@@ -1265,8 +1360,15 @@ pub fn tick() {
             persist_pending(&mut g);
         }
         persist(&g);
-    }
+        // One notice per close: the check ended (whichever way), so its notice is not due again.
+        let n = closed_notices(&s, &g.notice_due, &work, &out);
+        for (host, _) in &work {
+            g.notice_due.remove(host);
+        }
+        n
+    };
     finish(trigger, &out, decrypted);
+    send_closed_notices(notices);
 }
 
 /// "Back up now": every chosen console's changed saves, whatever the mode.
@@ -1425,6 +1527,8 @@ pub struct Patch {
     pub decrypted_copy: Option<bool>,
     /// Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.
     pub folders: Option<Vec<String>>,
+    /// "After a game is closed": a notice on the PS5 when the check that follows ends (#1187).
+    pub close_notice: Option<bool>,
 }
 
 /// Whether the engine can write in `target`: the folder is made, a small file written there
@@ -1510,6 +1614,9 @@ pub async fn put_settings(Json(p): Json<Patch>) -> Response {
     }
     if let Some(d) = p.decrypted_copy {
         next.decrypted_copy = d;
+    }
+    if let Some(n) = p.close_notice {
+        next.close_notice = n;
     }
     if let Some(f) = p.folders {
         match crate::save_folders::folders_ok(&f) {
@@ -2502,6 +2609,7 @@ mod tests {
             missing: [(host.to_string(), ["PPSA01234".to_string()].into())].into(),
             copies: None,
             last_verified: None,
+            saves: BTreeMap::new(),
         };
         let interval = ServerSettings {
             mode: Mode::Interval,
@@ -2528,5 +2636,149 @@ mod tests {
         // Not at once (the server may be away for the night), but after RETRY_MS.
         assert!(!pending_due(tried, 1_000 + 60_000));
         assert!(pending_due(tried, 1_000 + RETRY_MS));
+    }
+
+    /// A pass's end for the notice tests: `answered`, the titles left off the share, and the
+    /// console's saves verified / failed.
+    fn pass_out(
+        host: &str,
+        answered: bool,
+        missing: &[&str],
+        verified: u32,
+        failed: u32,
+    ) -> ShareOut {
+        let mut out = ShareOut {
+            summary: runs::Summary::default(),
+            answered: BTreeSet::new(),
+            missing: BTreeMap::new(),
+            copies: None,
+            last_verified: None,
+            saves: BTreeMap::new(),
+        };
+        if answered {
+            out.answered.insert(host.to_string());
+        }
+        if !missing.is_empty() {
+            out.missing.insert(
+                host.to_string(),
+                missing.iter().map(|t| t.to_string()).collect(),
+            );
+        }
+        if verified + failed > 0 {
+            out.saves
+                .insert(host.to_string(), pass::SaveCount { verified, failed });
+        }
+        out
+    }
+
+    fn notice_on() -> ServerSettings {
+        ServerSettings {
+            mode: Mode::AfterClose,
+            target: "remote://a/b".into(),
+            close_notice: true,
+            ..ServerSettings::default()
+        }
+    }
+
+    /// #1187: one notice when the check after a game's close ends, saying how it went.
+    #[test]
+    fn a_closed_game_gets_one_notice_saying_how_the_check_went() {
+        let h = "10.88.0.21";
+        let due: BTreeMap<String, BTreeSet<String>> =
+            [(h.to_string(), ["PPSA01234".to_string()].into())].into();
+        let work = vec![(h.to_string(), Some("PPSA01234".to_string()))];
+        let s = notice_on();
+        let one = |out: &ShareOut| closed_notices(&s, &due, &work, out);
+        assert_eq!(
+            one(&pass_out(h, true, &[], 1, 0)),
+            vec![(
+                h.to_string(),
+                Some("PPSA01234".to_string()),
+                CheckEnd::Saved
+            )]
+        );
+        assert_eq!(one(&pass_out(h, true, &[], 0, 0))[0].2, CheckEnd::NoChanges);
+        assert_eq!(
+            one(&pass_out(h, true, &["PPSA01234"], 0, 1))[0].2,
+            CheckEnd::Failed
+        );
+        // Verified on the share, failed on the PS5 drive: still a failure to look at.
+        assert_eq!(one(&pass_out(h, true, &[], 1, 1))[0].2, CheckEnd::Failed);
+        // The console did not answer: the check failed.
+        assert_eq!(one(&pass_out(h, false, &[], 0, 0))[0].2, CheckEnd::Failed);
+    }
+
+    #[test]
+    fn no_notice_when_it_is_off_on_an_interval_or_with_no_close_due() {
+        let h = "10.88.0.22";
+        let due: BTreeMap<String, BTreeSet<String>> =
+            [(h.to_string(), ["PPSA01234".to_string()].into())].into();
+        let work = vec![(h.to_string(), Some("PPSA01234".to_string()))];
+        let out = pass_out(h, true, &[], 1, 0);
+        let off = ServerSettings {
+            close_notice: false,
+            ..notice_on()
+        };
+        assert!(closed_notices(&off, &due, &work, &out).is_empty());
+        // Interval passes never notify, even with the setting on.
+        let interval = ServerSettings {
+            mode: Mode::Interval,
+            ..notice_on()
+        };
+        let all = vec![(h.to_string(), None)];
+        assert!(closed_notices(&interval, &due, &all, &out).is_empty());
+        // A retry of a game whose notice already went (nothing due): no second notice.
+        assert!(closed_notices(&notice_on(), &BTreeMap::new(), &work, &out).is_empty());
+        // A console the pass did not look at keeps its notice for later.
+        assert!(closed_notices(&notice_on(), &due, &[], &out).is_empty());
+    }
+
+    #[test]
+    fn two_games_closed_on_one_console_get_one_notice_without_a_name() {
+        let h = "10.88.0.23";
+        let due: BTreeMap<String, BTreeSet<String>> = [(
+            h.to_string(),
+            ["PPSA01234".to_string(), "CUSA00001".to_string()].into(),
+        )]
+        .into();
+        let work = vec![
+            (h.to_string(), Some("PPSA01234".to_string())),
+            (h.to_string(), Some("CUSA00001".to_string())),
+        ];
+        let n = closed_notices(&notice_on(), &due, &work, &pass_out(h, true, &[], 2, 0));
+        assert_eq!(n, vec![(h.to_string(), None, CheckEnd::Saved)]);
+    }
+
+    #[test]
+    fn the_notice_names_the_game_when_known() {
+        assert_eq!(
+            notice_text(CheckEnd::Saved, Some("LEGO 2K Drive")),
+            "LEGO 2K Drive: save backed up and verified."
+        );
+        assert_eq!(
+            notice_text(CheckEnd::Saved, None),
+            "Save backed up and verified."
+        );
+        assert_eq!(
+            notice_text(CheckEnd::NoChanges, Some("  ")),
+            "Backup check complete. No new changes."
+        );
+        assert_eq!(
+            notice_text(CheckEnd::Failed, None),
+            "Save backup failed. Check PS5Upload."
+        );
+    }
+
+    #[test]
+    fn the_notice_setting_is_off_by_default_and_kept() {
+        assert!(!ServerSettings::default().close_notice);
+        let old: ServerSettings =
+            serde_json::from_str(r#"{"mode":"after_close","target":"remote://a/b"}"#).unwrap();
+        assert!(!old.close_notice);
+        let on: ServerSettings = serde_json::from_str(
+            r#"{"mode":"after_close","target":"remote://a/b","close_notice":true}"#,
+        )
+        .unwrap();
+        assert!(on.close_notice);
     }
 }

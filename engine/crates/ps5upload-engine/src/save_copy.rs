@@ -129,8 +129,9 @@ pub trait Console {
     fn back_up(&self, entry: &SaveEntry, tag: &str) -> Result<PathBuf, String>;
     /// Whether a save is open now; Err when the console could not be asked.
     fn open_now(&self) -> Result<bool, String>;
-    /// Opens the save image `image` decrypted (one at a time); its mount point.
-    fn open_image(&self, image: &str) -> Result<String, String>;
+    /// Opens the save image `image` decrypted (one at a time); its mount point. `read_only`: it
+    /// is only read, and its close writes nothing back over the console's save (#1186).
+    fn open_image(&self, image: &str, read_only: bool) -> Result<String, String>;
     /// Copies the files of the open save at `mount` into the new local folder `dest`.
     fn copy_out(&self, mount: &str, dest: &Path) -> Result<(), String>;
     /// Empties the open save at `mount` but for sce_sys and fills it from `src`.
@@ -234,10 +235,10 @@ const IMAGE_OPEN_FAILED: &str = "the save image would not open";
 /// `dest`; closed again after.
 fn read_image(c: &dyn Console, image: &str, dest: &Path) -> Result<(), String> {
     let mount = c
-        .open_image(image)
+        .open_image(image, true)
         .map_err(|e| format!("{IMAGE_OPEN_FAILED} ({e})"))?;
     let copied = c.copy_out(&mount, dest);
-    // Read only: closing it changes nothing on the console.
+    // Opened read-only: closing it changes nothing on the console (#1186).
     let closed = close_save(c, false);
     copied?;
     closed
@@ -297,7 +298,7 @@ fn replace_files(
     src: &Path,
 ) -> Result<(), String> {
     let need = local_bytes(src)?;
-    let mount = c.open_image(image)?;
+    let mount = c.open_image(image, false)?;
     let room = (|| {
         let Some(size) = c.image_size(image)? else {
             return Ok(());
@@ -1451,8 +1452,8 @@ impl Console for Live<'_> {
     fn open_now(&self) -> Result<bool, String> {
         local::save_open_state(self.host)
     }
-    fn open_image(&self, image: &str) -> Result<String, String> {
-        local::open_save(self.host, image)
+    fn open_image(&self, image: &str, read_only: bool) -> Result<String, String> {
+        local::open_save(self.host, image, read_only)
     }
     fn copy_out(&self, mount: &str, dest: &Path) -> Result<(), String> {
         let dl = make_temp_dir("share")?;
@@ -2310,6 +2311,8 @@ mod tests {
         replaced: RefCell<BTreeMap<String, Vec<u8>>>,
         /// What a backup of the save a copy sends whole (`copysource`) gives: a real zip.
         source_zip: Option<PathBuf>,
+        /// Every open: the image's name and whether it was read-only.
+        opens: RefCell<Vec<(String, bool)>>,
     }
 
     impl Fake {
@@ -2338,6 +2341,7 @@ mod tests {
                 calls: RefCell::default(),
                 replaced: RefCell::default(),
                 source_zip: None,
+                opens: RefCell::default(),
             }
         }
         fn both(images: &[&str]) -> Self {
@@ -2402,7 +2406,10 @@ mod tests {
             }
             Ok(self.mounted.borrow().is_some())
         }
-        fn open_image(&self, image: &str) -> Result<String, String> {
+        fn open_image(&self, image: &str, read_only: bool) -> Result<String, String> {
+            self.opens
+                .borrow_mut()
+                .push((image.rsplit('/').next().unwrap().to_string(), read_only));
             // One at a time, as the helper.
             assert!(
                 self.mounted.borrow().is_none(),
@@ -2631,6 +2638,26 @@ mod tests {
         let r = c.replaced.borrow();
         assert_eq!(r[MAIN], format!("{}/{MAIN}", folder(A)).into_bytes());
         assert_eq!(r[STAR], format!("{}/{STAR}", folder(A)).into_bytes());
+    }
+
+    /// A save only read (shared, or the source of a copy, as the decrypted copy of a backup)
+    /// opens read-only, so its close writes nothing over the console's save; a save files are
+    /// put in opens to be written back (#1186).
+    #[test]
+    fn reads_open_read_only_and_writes_do_not() {
+        let c = Fake::both(&[MAIN, STAR]);
+        share(&c, &folder(A)).unwrap();
+        assert_eq!(
+            *c.opens.borrow(),
+            vec![(MAIN.to_string(), true), (STAR.to_string(), true)]
+        );
+        let c = Fake::both(&[MAIN, STAR]);
+        copy_to_user(&c, &body(A, B)).unwrap();
+        let opens = c.opens.borrow();
+        // Each part read from A (read-only), then put into B (written back).
+        assert_eq!(opens.len(), 4, "{opens:?}");
+        assert!(opens[..2].iter().all(|(_, ro)| *ro), "{opens:?}");
+        assert!(opens[2..].iter().all(|(_, ro)| !*ro), "{opens:?}");
     }
 
     /// With a helper that can't change a save's owner, a part the target lacks refuses the copy

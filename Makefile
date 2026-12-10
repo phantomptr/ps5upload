@@ -1644,6 +1644,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/image_mount_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-image-mount-selftest
 	@echo "✓ a title's nullfs link to a disk image keeps no drive margin, so edits to the game fit its spare room"
+	@echo "Running drive id self-test (host build)..."
+	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-drive-id-selftest \
+		$(PAYLOAD_DIR)/tests/drive_id_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-drive-id-selftest
+	@echo "✓ a drive is named by its disk serial, else its file system serial, else the marker file naming writes; never by its mount path, and each failed step says why"
 	@echo "Checking per-console isolation..."
 	@./scripts/check-per-console-isolation.sh
 	@echo "✓ one console's data cannot be shown under another's name"
@@ -1778,6 +1784,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/save_sfo_selftest.c $(PAYLOAD_DIR)/src/save_sfo.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-save-sfo-selftest
 	@echo "✓ a save's param.sfo: fields read, the owner written in place, damaged files refused"
+	@echo "Running save read-only close self-test (host build, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-save-readonly-selftest \
+		$(PAYLOAD_DIR)/tests/save_readonly_selftest.c $(PAYLOAD_DIR)/src/save_readonly.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-save-readonly-selftest
+	@echo "✓ a save opened read-only closes with its copy deleted and the save folder untouched (#1186)"
 	@echo "Running process-identity self-test (host build)..."
 	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-proc-identity-selftest \

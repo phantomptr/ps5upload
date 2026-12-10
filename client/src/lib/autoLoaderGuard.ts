@@ -96,7 +96,7 @@ export function rememberAutoRun(host: string, record: AutoRunRecord): void {
 // A playlist someone starts with Run sends everything, as before.
 
 /** Payloads that patch the kernel: a second copy on a running one can panic the console. */
-export const KERNEL_PATCHERS = ["kstuff", "etahen", "hyperhen", "byepervisor"] as const;
+export const KERNEL_PATCHERS = ["kstuff", "etahen", "hyperhen", "byepervisor", "nexhen"] as const;
 
 /** Names that say nothing about which payload runs (loaders' generic names, ours). */
 const GENERIC_NAMES = new Set(["payload", "a.out", "elfldr", "ps5upload", "ps5upload-installer"]);

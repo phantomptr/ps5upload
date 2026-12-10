@@ -71,3 +71,23 @@ describe("Mount: the packed-image check", () => {
     expect(await packedWithin(new Promise<string>(() => undefined), 10)).toBeNull();
   });
 });
+
+describe("game row: which drive a delete is on (#1161)", () => {
+  it("names the drive when it has a name, so the backup copy is not the one deleted", () => {
+    const html = renderToStaticMarkup(
+      <ConfirmRow
+        confirm={confirm}
+        tied={false}
+        drive="Backup HDD (/mnt/usb0)"
+        busy={false}
+        onCancel={() => undefined}
+        onRun={() => undefined}
+      />,
+    );
+    expect(html).toContain("On Backup HDD (/mnt/usb0).");
+  });
+
+  it("says nothing more for a drive without a name", () => {
+    expect(row(false)).not.toContain("On ");
+  });
+});

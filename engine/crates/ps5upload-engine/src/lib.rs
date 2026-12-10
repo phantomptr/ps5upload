@@ -61,6 +61,7 @@ mod convert_source;
 mod diag_api;
 mod disk_usage;
 mod download_relay;
+mod drive_names;
 mod elfldr_guard;
 mod emulator_saves;
 mod engine_log;
@@ -4915,7 +4916,8 @@ async fn ps5_save_open(Json(req): Json<SaveOpenReq>) -> impl IntoResponse {
         } else {
             Some(save_backup::try_save_op(&addr).ok_or(SaveJobRunning)?)
         };
-        save_open_now(&addr, &image)
+        // Save Data's Open: the person may edit the files, so the close writes them back.
+        save_open_now(&addr, &image, false)
     })
     .await
     .map_err(anyhow::Error::from)
@@ -4950,17 +4952,23 @@ fn save_route_reply(
 /// Opens the save image `image` on the helper (an empty one only reports what is open), refused
 /// while its game runs: the open copy is written back over the real image on close, so a game
 /// writing the save meanwhile would lose what it wrote. For the route above and for the engine's
-/// own save operations, which hold the console's save themselves.
+/// own save operations, which hold the console's save themselves. `read_only`: the save is only
+/// read, and the helper's close writes nothing back (#1186).
 pub(crate) fn save_open_now(
     addr: &str,
     image: &str,
+    read_only: bool,
 ) -> anyhow::Result<ps5upload_core::saves::OpenSave> {
     if let Some(title) = save_backup::title_of_save_image(image) {
         if save_backup::title_running(addr, title).map_err(anyhow::Error::msg)? {
             anyhow::bail!("{title} is running on the PS5. Close the game, then open its save.");
         }
     }
-    ps5upload_core::saves::save_open(addr, image)
+    if read_only {
+        ps5upload_core::saves::save_open_read_only(addr, image)
+    } else {
+        ps5upload_core::saves::save_open(addr, image)
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -7647,6 +7655,8 @@ async fn ps5_volumes(
             for vol in &mut v.volumes {
                 vol.likely_fits_bytes = vol.likely_fits_bytes();
             }
+            // The names the user gave the drives, found by each drive's own id (#1161).
+            drive_names::apply(&console, &mut v.volumes);
             (StatusCode::OK, Json(v)).into_response()
         }
         Err(e) => api_types::payload_error(StatusCode::BAD_GATEWAY, &e),
@@ -14324,6 +14334,7 @@ fn build_app_and_mcp(
         )
         .route("/api/ps5/cleanup", post(ps5_cleanup))
         .route("/api/ps5/volumes", get(ps5_volumes))
+        .route("/api/ps5/drive-name", axum::routing::put(drive_names::put))
         .route("/api/ps5/pkg/scan-external", get(ps5_pkg_scan_external))
         .route("/api/ps5/pkg/metadata", get(ps5_pkg_metadata))
         .route("/api/ps5/list-dir", get(ps5_list_dir))

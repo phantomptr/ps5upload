@@ -40,6 +40,10 @@ describe("runningChainPayloads", () => {
     ).toBe(0);
   });
 
+  it("counts nexHEN's daemon as a kstuff, since nexHEN loads one itself", () => {
+    expect([...runningChainPayloads([{ name: "nexHEN Daemon", comm: "x" }])]).toEqual(["kstuff"]);
+  });
+
   it("counts the embedded build under the name HyperHEN's docs give it", () => {
     expect([...runningChainPayloads([{ name: "hyperhen_automount.elf" }])]).toEqual(["shadowmount"]);
   });

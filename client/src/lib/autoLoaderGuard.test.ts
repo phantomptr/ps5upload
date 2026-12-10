@@ -77,6 +77,8 @@ describe("an automatic run decides each step", () => {
     expect(kernelPatcherOf(kstuff)).toBe("kstuff");
     expect(kernelPatcherOf({ path: "", payloadId: "kstuff-echostretch" })).toBe("kstuff");
     expect(kernelPatcherOf({ path: "C:\\elf\\etaHEN-2.0.bin" })).toBe("etahen");
+    // nexHEN loads a kstuff of its own when none runs.
+    expect(kernelPatcherOf({ path: "/x/nexHEN-PS5.elf" })).toBe("nexhen");
     expect(kernelPatcherOf(smp)).toBeNull();
   });
 
