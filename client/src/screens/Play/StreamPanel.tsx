@@ -113,7 +113,7 @@ import { mouseMoved } from "../../lib/gameControls";
 import { captureDelta, engage, isCaptured, releaseCapture, requestCapture, subscribeCapture } from "../../lib/pointerCapture";
 import { padTouchpadBusy } from "../../lib/padTouchpad";
 import { installCaptureSafety } from "../../lib/captureSafety";
-import { kbmBlockText, kbmModeLabel, useNativeKbm } from "./useNativeKbm";
+import { kbmBlockText, kbmModeLabel, kbmProblemText, useNativeKbm } from "./useNativeKbm";
 import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput";
 import { shortcutLabel } from "../../lib/kbmShortcuts";
 import { keysFor } from "../../lib/remotePlayStream";
@@ -704,6 +704,7 @@ export function StreamPanel({
   }, [running, runningTitles, setControlsTitle]);
   // Native keyboard & mouse (useNativeKbm.ts): the running game's mode routes keys and the mouse.
   const controlsTitle = useGameControlsStore((s) => s.title);
+  const kbmStatus = useKbmStore((s) => s.status);
   const kbm = useNativeKbm({
     stream,
     owner: playing,
@@ -1804,6 +1805,10 @@ export function StreamPanel({
             <TouchpadOverlay
               input={kbm.touch}
               speed={prefs.touchpadSpeed}
+              reverseScroll={prefs.touchpadReverseScroll}
+              keyboardOpen={prefs.touchpadKeyboard}
+              onKeyboardOpen={(v) => setPrefs({ touchpadKeyboard: v })}
+              problem={kbmProblemText(tr, kbmStatus)}
               deck={touchLayout === "deck"}
               deckTop={`calc(${PICTURE_TOP} + 56.25vw)`}
               onMenu={touchMenu ? () => setMenuOpen(true) : undefined}

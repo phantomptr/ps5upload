@@ -114,4 +114,13 @@ describe("the extra keys", () => {
   it("are all keys the PS5's keyboard has", () => {
     for (const k of EXTRA_KEYS) expect(HID_USAGE[k.code] ?? MODIFIER_BITS[k.code], k.code).toBeDefined();
   });
+
+  it("are held for the first key alone, and wait for one that is typed", () => {
+    const { log, sender } = record();
+    expect(withModifiers(sender, ["ControlLeft"], (s) => void typeText(s, "aB"))).toBe(true);
+    expect(log).toEqual(["+ControlLeft", "+KeyA", "-KeyA", "-ControlLeft", "+ShiftLeft", "+KeyB", "-KeyB", "-ShiftLeft"]);
+    log.length = 0;
+    expect(withModifiers(sender, ["ControlLeft"], (s) => void typeText(s, "é"))).toBe(false);
+    expect(log).toEqual([]);
+  });
 });

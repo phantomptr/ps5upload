@@ -104,4 +104,20 @@ describe("TouchpadGestures", () => {
     g.cancel();
     expect(log).toEqual(["0↓", "0↑", "0↓", "0↑"]);
   });
+
+  it("a lost pointer lets go and leaves no finger behind; after a lift it is nothing", () => {
+    const { g, log, moves } = pad();
+    g.down(1, 100, 100, 0);
+    g.up(1, 50);
+    g.lost(1); // the browser's own, after every lift
+    g.down(1, 100, 100, 100);
+    expect(g.busy).toBe(true);
+    g.lost(1);
+    expect(g.busy).toBe(false);
+    expect(log).toEqual(["0↓", "0↑", "0↓", "0↑"]);
+    // The next finger is one finger: it moves the pointer.
+    g.down(2, 100, 100, 5000);
+    g.move(2, 150, 100);
+    expect(moves.length).toBe(1);
+  });
 });

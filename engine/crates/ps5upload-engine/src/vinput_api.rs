@@ -204,6 +204,9 @@ pub(crate) struct LinkState<P: Port> {
     retry_at: Option<Instant>,
     pending: Vec<Report>,
     last_sent: Option<String>,
+    /// What the owner holds, when the console answered the report of it with an error: said again
+    /// with the next heartbeat, or a button let go of then would stay down on the console.
+    unsettled: Option<Report>,
     /// When the link last had an owner.
     owned_at: Instant,
     /// Turned off: the devices are removed at this time unless it is turned on again.
@@ -229,6 +232,7 @@ impl<P: Port> LinkState<P> {
             retry_at: None,
             pending: Vec::new(),
             last_sent: None,
+            unsettled: None,
             owned_at: now,
             linger_until: None,
             sent: Sent::default(),
@@ -277,6 +281,7 @@ impl<P: Port> LinkState<P> {
             let _ = self.port.session(&self.host, SessionOp::Close, self.token);
         }
         self.pending.clear();
+        self.unsettled = None;
         self.helper = SessionState::default();
         self.want = None;
         self.asked = None;
@@ -306,6 +311,13 @@ impl<P: Port> LinkState<P> {
                 self.asked = None;
                 self.retry_at = Some(now + STARTING_RETRY);
             }
+            Ok(Some(s)) if s.err.as_deref() == Some("vinput_no_user") && !s.open => {
+                // Nobody is signed in on the PS5 yet: ask again, for when someone is.
+                self.err = s.err.clone();
+                self.helper = s;
+                self.asked = None;
+                self.retry_at = Some(now + RETRY_AFTER);
+            }
             Ok(Some(s)) => {
                 self.err = s.err.clone();
                 self.helper = s;
@@ -331,6 +343,7 @@ impl<P: Port> LinkState<P> {
         self.helper = SessionState::default();
         self.asked = None;
         self.pending.clear();
+        self.unsettled = None;
         self.err = err;
     }
 
@@ -405,9 +418,14 @@ impl<P: Port> LinkState<P> {
     /// [`LINGER`].
     fn linger(&mut self, now: Instant) {
         self.pending.clear();
-        let _ = self
+        // A refusal is said again (`unsettled`): the devices stay, and so would what was held.
+        self.unsettled = match self
             .port
-            .report(&self.host, self.token, &[Report::RELEASED]);
+            .report(&self.host, self.token, &[Report::RELEASED])
+        {
+            Ok(Some(a)) if a.ok => None,
+            _ => Some(Report::RELEASED),
+        };
         self.want = None;
         self.linger_until = Some(now + LINGER);
         self.helper_hb = now;
@@ -439,6 +457,9 @@ impl<P: Port> LinkState<P> {
         if !self.helper.open {
             return;
         }
+        if self.pending.is_empty() && now.duration_since(self.helper_hb) >= vinput::HEARTBEAT {
+            self.pending.extend(self.unsettled);
+        }
         if !self.pending.is_empty() {
             let batch = coalesce(self.pending.drain(..));
             let answer = self.port.report(&self.host, self.token, &batch);
@@ -450,6 +471,7 @@ impl<P: Port> LinkState<P> {
                 Ok(Some(a)) if a.ok => {
                     self.helper_hb = now;
                     self.err = None;
+                    self.unsettled = None;
                 }
                 Ok(Some(a)) => {
                     let err = a.err.unwrap_or_else(|| "vinput_failed".into());
@@ -458,6 +480,13 @@ impl<P: Port> LinkState<P> {
                     } else {
                         self.err = Some(err);
                         self.helper_hb = now;
+                        self.unsettled = batch.last().map(|r| Report {
+                            dx: 0,
+                            dy: 0,
+                            wheel: 0,
+                            hwheel: 0,
+                            ..*r
+                        });
                     }
                 }
                 Ok(None) => self.lost(Some("vinput_helper_old".into())),
@@ -1275,6 +1304,8 @@ mod tests {
         starting: Mutex<u32>,
         /// Heartbeats say the process is being started again.
         restarting: Mutex<bool>,
+        /// Nobody is signed in on the console.
+        no_user: Mutex<bool>,
         /// Reports are answered with an error.
         refuse: Mutex<bool>,
     }
@@ -1304,6 +1335,10 @@ mod tests {
                         ..Default::default()
                     }
                 }
+                SessionOp::Open { .. } if *self.no_user.lock().unwrap() => SessionState {
+                    err: Some("vinput_no_user".into()),
+                    ..Default::default()
+                },
                 SessionOp::Heartbeat if *self.restarting.lock().unwrap() => SessionState {
                     ok: true,
                     open: true,
@@ -1441,6 +1476,115 @@ mod tests {
         );
         l.tick(now);
         assert!(seen.lock().unwrap().last().unwrap()["err"].is_null());
+    }
+
+    #[test]
+    fn someone_signing_in_on_the_console_turns_the_devices_on() {
+        let port = Arc::new(Fake::default());
+        *port.can.lock().unwrap() = (true, true);
+        *port.no_user.lock().unwrap() = true;
+        let t0 = Instant::now();
+        let mut l = LinkState::new("h", port.clone(), t0);
+        let (st, seen) = sink();
+        l.on_cmd(want_cmd(P1, true, true, &st), t0);
+        assert_eq!(
+            seen.lock().unwrap().last().unwrap()["err"],
+            "vinput_no_user"
+        );
+        // Not asked for every heartbeat.
+        let soon = t0 + Duration::from_millis(500);
+        l.on_cmd(want_cmd(P1, true, true, &st), soon);
+        l.tick(soon);
+        assert_eq!(port.log().len(), 1);
+        *port.no_user.lock().unwrap() = false;
+        let later = t0 + RETRY_AFTER;
+        l.on_cmd(want_cmd(P1, true, true, &st), later);
+        l.tick(later);
+        let s = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(s["mouse"], true);
+        assert!(s["err"].is_null());
+    }
+
+    #[test]
+    fn a_release_the_console_refused_is_said_again() {
+        let port = Arc::new(Fake::default());
+        *port.can.lock().unwrap() = (true, true);
+        let t0 = Instant::now();
+        let mut l = LinkState::new("h", port.clone(), t0);
+        let (st, _) = sink();
+        l.on_cmd(want_cmd(P1, true, true, &st), t0);
+        let held = |buttons, dx| Cmd::Report {
+            owner: P1,
+            report: rep(buttons, dx),
+        };
+        l.on_cmd(held(1, 0), t0);
+        l.tick(t0);
+        port.log();
+        *port.refuse.lock().unwrap() = true;
+        l.on_cmd(held(0, 5), t0);
+        l.tick(t0);
+        l.tick(t0 + Duration::from_millis(50));
+        assert_eq!(port.log().len(), 1, "not again at once");
+        *port.refuse.lock().unwrap() = false;
+        let mut now = t0 + vinput::HEARTBEAT;
+        l.tick(now);
+        // Let go, without the motion a second time; then only heartbeats.
+        assert_eq!(
+            port.log(),
+            vec![format!("report {}", vinput::to_hex(&[rep(0, 0)]))]
+        );
+        now += vinput::HEARTBEAT;
+        l.tick(now);
+        assert_eq!(port.log(), vec!["Heartbeat".to_string()]);
+        // Turned off while something is held: the same.
+        l.on_cmd(want_cmd(P1, true, true, &st), now);
+        l.on_cmd(held(1, 0), now);
+        l.tick(now);
+        *port.refuse.lock().unwrap() = true;
+        l.on_cmd(
+            Cmd::Off {
+                owner: P1,
+                why: "off",
+            },
+            now,
+        );
+        *port.refuse.lock().unwrap() = false;
+        port.log();
+        l.tick(now + vinput::HEARTBEAT);
+        assert_eq!(
+            port.log(),
+            vec![format!("report {}", vinput::to_hex(&[Report::RELEASED]))]
+        );
+    }
+
+    /// Whatever ends a client (its socket, the stream, another one), what it held goes with the
+    /// session: the helper lets go of everything on close.
+    #[test]
+    fn a_client_that_leaves_with_a_button_held_closes_the_session() {
+        for why in ["left", "timeout", "taken"] {
+            let port = Arc::new(Fake::default());
+            *port.can.lock().unwrap() = (true, true);
+            let t0 = Instant::now();
+            let mut l = LinkState::new("h", port.clone(), t0);
+            let (st, seen) = sink();
+            l.on_cmd(want_cmd(P1, true, true, &st), t0);
+            l.on_cmd(
+                Cmd::Report {
+                    owner: P1,
+                    report: rep(1, 0),
+                },
+                t0,
+            );
+            l.tick(t0);
+            port.log();
+            match why {
+                "left" => l.on_cmd(Cmd::Off { owner: P1, why }, t0),
+                "timeout" => l.tick(t0 + vinput::TIMEOUT + Duration::from_millis(1)),
+                _ => l.on_cmd(want_cmd(Owner::Page(2), true, true, &st), t0),
+            }
+            assert_eq!(port.log()[0], "Close", "{why}");
+            assert!(seen.lock().unwrap().iter().any(|v| v["reason"] == why));
+        }
     }
 
     #[test]

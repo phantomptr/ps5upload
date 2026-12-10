@@ -105,6 +105,17 @@ export class TouchpadGestures {
     if (b === 0) this.lastTap = { t, x: f.x, y: f.y };
   }
 
+  /** Fingers on the touchpad. */
+  get busy(): boolean {
+    return this.fingers.size > 0;
+  }
+
+  /** The surface no longer hears `id` (its pointer capture ended): a finger still down would never
+   *  be heard lifting. After an ordinary lift this is nothing. */
+  lost(id: number): void {
+    if (this.fingers.has(id)) this.cancel();
+  }
+
   /** The touch was taken away (pointercancel): let go of everything. */
   cancel(): void {
     this.fingers.clear();

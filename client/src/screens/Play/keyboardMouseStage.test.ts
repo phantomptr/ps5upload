@@ -21,6 +21,11 @@ describe("what the Keyboard & mouse page shows", () => {
     expect(keyboardMouseStage({ ...base, ...over })).toBe(stage);
   });
 
+  it("says why when the mouse went away under it, instead of Connecting for ever", () => {
+    const status = { ...on, mouse: false, keyboard: false, err: "unreachable" };
+    expect(keyboardMouseStage({ ...base, status })).toEqual({ blocked: "unreachable" });
+  });
+
   it("says why when this PS5 has no mouse", () => {
     expect(keyboardMouseStage({ ...base, caps: { ...caps, mouse: false } })).toEqual({ blocked: "unavailable" });
   });

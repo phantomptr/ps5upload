@@ -4,9 +4,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { X } from "lucide-react";
+import { Settings2, X } from "lucide-react";
 
 import { Button } from "../../components";
+import { onAway } from "../../lib/away";
 import { kbmBlockReason, type KbmStatus } from "../../lib/kbmInput";
 import { KeyboardMouseLink } from "../../lib/keyboardMouseLink";
 import { useScreenBack } from "../../lib/systemBack";
@@ -51,6 +52,10 @@ export default function KeyboardMouse() {
   const navigate = useNavigate();
   const host = useConnectionStore((s) => s.host)?.trim() ?? "";
   const speed = useRemotePlayStore((s) => s.prefs.touchpadSpeed);
+  const reverseScroll = useRemotePlayStore((s) => s.prefs.touchpadReverseScroll);
+  const keyboardOpen = useRemotePlayStore((s) => s.prefs.touchpadKeyboard);
+  const setPrefs = useRemotePlayStore((s) => s.setPrefs);
+  const [settings, setSettings] = useState(false);
   const here = engineIsOnThisDevice();
   const [read, setCaps] = useState<KbmConsoleCaps | null>(null);
   const [status, setStatus] = useState<KbmStatus | null>(null);
@@ -92,7 +97,8 @@ export default function KeyboardMouse() {
     () =>
       link?.start((next) => {
         setStatus(next);
-        if (next?.reason === "taken") setTaken(true);
+        // Another page or app on this device, or another device.
+        if (next?.reason === "taken" || next?.err === "vinput_taken") setTaken(true);
       }),
     [link],
   );
@@ -102,12 +108,12 @@ export default function KeyboardMouse() {
   const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
   useEffect(() => {
     const on = () => {
-      if (document.visibilityState === "hidden") sender?.releaseAll();
       setVisible(document.visibilityState !== "hidden");
     };
     document.addEventListener("visibilitychange", on);
     return () => document.removeEventListener("visibilitychange", on);
-  }, [sender]);
+  }, []);
+  useEffect(() => (sender ? onAway(() => sender.releaseAll()) : undefined), [sender]);
   const want = usable && visible && !taken;
   useEffect(() => {
     sender?.setWant({ mouse: want, keyboard: want && keyboard });
@@ -130,7 +136,7 @@ export default function KeyboardMouse() {
   const ready = stage === "ready";
   return (
     <div className="fixed inset-0 z-[200] select-none bg-black text-white [-webkit-touch-callout:none]" data-testid="keyboard-mouse">
-      <TouchpadSurface sink={ready ? input : null} speed={speed} className="absolute inset-0" testId="keyboard-mouse-pad">
+      <TouchpadSurface sink={ready ? input : null} speed={speed} reverseScroll={reverseScroll} className="absolute inset-0" testId="keyboard-mouse-pad">
         <div className="pointer-events-none absolute inset-x-6 top-1/2 mx-auto max-w-md -translate-y-1/2 space-y-3 text-center text-sm leading-6 text-white/70">
           {text ? (
             <p role="status" data-testid="keyboard-mouse-status">
@@ -154,6 +160,13 @@ export default function KeyboardMouse() {
               </p>
             </>
           )}
+          {(stage === "no_ps5" || typeof stage === "object") && (
+            <div className="pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
+              <Button variant="primary" size="md" onClick={() => navigate("/connection")}>
+                {tr("upload_go_to_connection", undefined, "Go to Connection")}
+              </Button>
+            </div>
+          )}
           {stage === "taken" && (
             <div className="pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
               <Button variant="primary" size="md" onClick={() => setTaken(false)}>
@@ -166,7 +179,11 @@ export default function KeyboardMouse() {
           className="absolute"
           style={{ right: "max(12px, env(safe-area-inset-right))", bottom: "max(12px, env(safe-area-inset-bottom))" }}
         >
-          <PhoneKeyboardButton sink={ready && keyboard ? input : null} />
+          <PhoneKeyboardButton
+            sink={ready && keyboard ? input : null}
+            remembered={keyboardOpen}
+            onRemember={(v) => setPrefs({ touchpadKeyboard: v })}
+          />
         </div>
       </TouchpadSurface>
       <button
@@ -179,6 +196,46 @@ export default function KeyboardMouse() {
       >
         <X size={18} aria-hidden />
       </button>
+      <button
+        type="button"
+        onClick={() => setSettings((v) => !v)}
+        aria-label={tr("settings", undefined, "Settings")}
+        aria-expanded={settings}
+        className="absolute flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-black/45"
+        style={{ left: "calc(max(12px, env(safe-area-inset-left)) + 3.5rem)", bottom: "max(12px, env(safe-area-inset-bottom))" }}
+        data-testid="keyboard-mouse-settings"
+      >
+        <Settings2 size={18} aria-hidden />
+      </button>
+      {settings && (
+        <div
+          className="absolute w-64 max-w-[calc(100%-1.5rem)] space-y-3 rounded-2xl border border-white/20 bg-neutral-900 p-4 text-sm"
+          style={{ left: "max(12px, env(safe-area-inset-left))", bottom: "calc(max(12px, env(safe-area-inset-bottom)) + 3.5rem)" }}
+          data-testid="keyboard-mouse-settings-panel"
+        >
+          <label className="flex flex-col gap-1">
+            {tr("rp_tp_speed", undefined, "Touchpad speed")}
+            <input
+              type="range"
+              min={0.5}
+              max={4}
+              step={0.25}
+              value={speed}
+              onChange={(e) => setPrefs({ touchpadSpeed: Number(e.target.value) })}
+              className="h-9 accent-white"
+            />
+          </label>
+          <label className="flex min-h-9 items-center justify-between gap-3">
+            {tr("rp_tp_reverse_scroll", undefined, "Reverse touchpad scrolling")}
+            <input
+              type="checkbox"
+              checked={reverseScroll}
+              onChange={(e) => setPrefs({ touchpadReverseScroll: e.target.checked })}
+              className="h-5 w-5 shrink-0 accent-white"
+            />
+          </label>
+        </div>
+      )}
     </div>
   );
 }

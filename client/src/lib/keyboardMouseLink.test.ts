@@ -53,4 +53,20 @@ describe("the PS5's mouse and keyboard with no stream", () => {
     vi.advanceTimersByTime(10_000);
     expect(FakeSocket.all).toHaveLength(2);
   });
+
+  it("a drop with a button held does not press it again on the new socket", () => {
+    const link = new KeyboardMouseLink("ws://x");
+    const stop = link.start(() => {});
+    link.sender.setWant({ mouse: true, keyboard: true });
+    link.sender.button(0, true);
+    link.sender.key("ShiftLeft", true);
+    FakeSocket.all[0].close();
+    expect(link.sender.holding).toBe(false);
+    vi.advanceTimersByTime(2600);
+    link.sender.move(5, 0);
+    link.sender.flush();
+    const r = FakeSocket.all[1].sent.filter((m): m is Uint8Array => m instanceof Uint8Array).slice(-1)[0];
+    expect([r[1], r[2], r[3]]).toEqual([0, 0, 5]); // no button, no modifier, the motion
+    stop();
+  });
 });
