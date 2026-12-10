@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { RotateCcw } from "lucide-react";
+import { Eraser, RotateCcw } from "lucide-react";
+import { Link } from "react-router";
 
-import { restoreCandidates, type RestoreCandidate } from "../../api/titleRestore";
+import { restoreCandidatesAndLeftovers, type LeftoverTitle, type RestoreCandidate } from "../../api/titleRestore";
 import { Button } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { hostOf } from "../../lib/addr";
@@ -24,15 +25,23 @@ export function RestoreAllBanner({ host, helperUp }: { host: string; helperUp: b
   const start = useTitleRestoreStore((s) => s.start);
   const busy = useRestoreBusy(host);
   const [found, setFound] = useState<RestoreCandidate[]>([]);
+  const [leftovers, setLeftovers] = useState<LeftoverTitle[]>([]);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setFound([]);
+    setLeftovers([]);
     if (!helperUp || !host.trim() || busy) return;
-    restoreCandidates(host)
-      .then((list) => {
-        if (cancelled || !Array.isArray(list)) return;
+    restoreCandidatesAndLeftovers(host)
+      .then(({ titles: list, leftovers: gone }) => {
+        if (cancelled) return;
+        setLeftovers(
+          gone
+            .filter((g) => !!g && typeof g.title_id === "string")
+            .map((g) => ({ title_id: g.title_id, title_name: typeof g.title_name === "string" ? g.title_name : "" })),
+        );
+        if (!Array.isArray(list)) return;
         // Only well-formed entries: one odd row must not take the Games list down with it.
         setFound(
           list.filter(
@@ -53,7 +62,36 @@ export function RestoreAllBanner({ host, helperUp }: { host: string; helperUp: b
     };
   }, [host, helperUp, busy]);
 
-  if (found.length === 0 && !busy) return null;
+  if (found.length === 0 && leftovers.length === 0 && !busy) return null;
+
+  const leftoverBanner = leftovers.length > 0 && !busy && (
+    <div
+      className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-xs"
+      data-testid="leftover-titles-banner"
+    >
+      <span className="min-w-0 flex-1">
+        {tr(
+          "games_leftovers_found",
+          {
+            count: leftovers.length,
+            names: leftovers
+              .map((l) => (l.title_name && l.title_name !== l.title_id ? `${l.title_name} (${l.title_id})` : l.title_id))
+              .join(", "),
+          },
+          "Removed games still listed ({count}): {names}. No game file was found on any connected drive. If one of them is on a drive you unplugged, connect it first. Otherwise, tick them in Clean Up to remove them from the list.",
+        )}
+      </span>
+      <Link
+        to="/cleanup"
+        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-border)] px-3 py-1.5 font-medium hover:bg-[var(--color-surface-3)]"
+        data-testid="leftover-titles-cleanup"
+      >
+        <Eraser size={13} aria-hidden />
+        {tr("games_leftovers_open", undefined, "Open Clean Up")}
+      </Link>
+    </div>
+  );
+  if (found.length === 0 && !busy) return <>{leftoverBanner}</>;
 
   const onRestoreAll = async () => {
     const total = found.reduce((n, c) => n + (c.check.size ?? 0), 0);
@@ -90,6 +128,8 @@ export function RestoreAllBanner({ host, helperUp }: { host: string; helperUp: b
   };
 
   return (
+    <>
+    {leftoverBanner}
     <div
       className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-3 py-2 text-xs"
       data-testid="restore-all-banner"
@@ -119,5 +159,6 @@ export function RestoreAllBanner({ host, helperUp }: { host: string; helperUp: b
         </Button>
       )}
     </div>
+    </>
   );
 }

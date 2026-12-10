@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "ফাইলে দেখান",
   "cw_cleanup_size_on": "{drive}-এ {size}",
   "cw_cleanup_state_addcont_orphan": "সরানো গেমের অ্যাড-অন",
+  "cw_cleanup_state_appmeta_no_game": "ইনস্টল করা বলে তালিকায় আছে, কিন্তু গেমের ফাইল পাওয়া যায়নি। খুলে রাখা ড্রাইভে থাকলে আগে সেটি লাগান।",
   "cw_cleanup_state_appmeta_orphan": "সরানো গেমের হোম-স্ক্রিন ডেটা",
   "cw_cleanup_state_dlc_installed": "এই অ্যাড-অন ইনস্টল আছে",
   "cw_cleanup_state_dlc_not_installed": "এই অ্যাড-অন ইনস্টল নেই",

@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "In Dateien anzeigen",
   "cw_cleanup_size_on": "{size} auf {drive}",
   "cw_cleanup_state_addcont_orphan": "Add-ons eines entfernten Spiels",
+  "cw_cleanup_state_appmeta_no_game": "Als installiert aufgeführt, aber es wurde keine Spieldatei gefunden. Liegt es auf einem abgezogenen Laufwerk, schließe dieses zuerst an.",
   "cw_cleanup_state_appmeta_orphan": "Startbildschirmdaten eines entfernten Spiels",
   "cw_cleanup_state_dlc_installed": "Dieses Add-on ist installiert",
   "cw_cleanup_state_dlc_not_installed": "Dieses Add-on ist nicht installiert",

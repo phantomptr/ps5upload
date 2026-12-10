@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Games:** games you removed that still show as installed are now pointed out at the top of Games, and **Clean Up** can take them off the list. This happens when Rebuild Database and a formatted drive leave a game's folders behind. They are never ticked for you, in case the game is on a drive that isn't connected (#1165).
 - **Play:** touchpad swipes (up, down, left, right) can be set to any controller button or keyboard key, for games that ask for a swipe when your controller has no touchpad. **Settings › Controller buttons** and **Keyboard controls**.
 - **Play Together and phone controllers:** a friend's own DualSense or DualShock 4 touchpad now works, in the desktop app and in Chrome and Edge. A controller connected to a phone or computer used as a controller sends its touchpad too.
 - **Play:** in Chrome and Edge, a controller that disconnects no longer leaves its touchpad finger held down, and its touchpad works again when it reconnects.

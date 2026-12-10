@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "在檔案中顯示",
   "cw_cleanup_size_on": "{drive}上的 {size}",
   "cw_cleanup_state_addcont_orphan": "已移除遊戲的附加內容",
+  "cw_cleanup_state_appmeta_no_game": "顯示為已安裝，但找不到遊戲檔案。如果在已拔除的磁碟機上，請先接回。",
   "cw_cleanup_state_appmeta_orphan": "已移除遊戲的主畫面資料",
   "cw_cleanup_state_dlc_installed": "此附加內容已安裝",
   "cw_cleanup_state_dlc_not_installed": "此附加內容未安裝",

@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "نمایش در فایل‌ها",
   "cw_cleanup_size_on": "{size} روی {drive}",
   "cw_cleanup_state_addcont_orphan": "افزونه‌های یک بازی حذف‌شده",
+  "cw_cleanup_state_appmeta_no_game": "نصب‌شده نشان داده می‌شود، اما فایل بازی پیدا نشد. اگر روی درایو جداشده است، اول آن را وصل کنید.",
   "cw_cleanup_state_appmeta_orphan": "داده‌ی صفحهٔ اصلی یک بازی حذف‌شده",
   "cw_cleanup_state_dlc_installed": "این افزونه نصب است",
   "cw_cleanup_state_dlc_not_installed": "این افزونه نصب نیست",

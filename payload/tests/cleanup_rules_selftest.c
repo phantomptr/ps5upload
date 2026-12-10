@@ -298,6 +298,18 @@ int main(void) {
     }
 
     if (fails) return 1;
+    /* #1165: what in a title's app folder is a game */
+    CHECK(scr_app_file_is_game("app.pkg"));
+    CHECK(scr_app_file_is_game("APP_SC.PKG"));
+    CHECK(scr_app_file_is_game("mount.lnk"));
+    CHECK(scr_app_file_is_game("mount_img.lnk"));
+    CHECK(scr_app_file_is_game("eboot.bin"));
+    CHECK(!scr_app_file_is_game("sce_sys"));
+    CHECK(!scr_app_file_is_game("app.json"));
+    CHECK(!scr_app_file_is_game(".pkg"));
+    CHECK(!scr_app_file_is_game(""));
+    CHECK(!scr_app_file_is_game(NULL));
+
     printf("cleanup rules selftest: ok\n");
     return 0;
 }

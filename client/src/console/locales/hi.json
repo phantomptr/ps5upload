@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "फ़ाइलें में दिखाएँ",
   "cw_cleanup_size_on": "{drive} पर {size}",
   "cw_cleanup_state_addcont_orphan": "हटाए गए गेम के ऐड-ऑन",
+  "cw_cleanup_state_appmeta_no_game": "इंस्टॉल दिखता है, लेकिन गेम की फ़ाइल नहीं मिली। अगर यह निकाली हुई ड्राइव पर है, तो पहले उसे लगाएँ।",
   "cw_cleanup_state_appmeta_orphan": "हटाए गए गेम का होम-स्क्रीन डेटा",
   "cw_cleanup_state_dlc_installed": "यह ऐड-ऑन इंस्टॉल है",
   "cw_cleanup_state_dlc_not_installed": "यह ऐड-ऑन इंस्टॉल नहीं है",

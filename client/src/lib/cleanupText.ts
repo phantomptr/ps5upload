@@ -97,6 +97,8 @@ export function stateText(t: CleanupT, item: CleanupItem): string {
       return t("cw_cleanup_state_recent");
     case "appmeta_orphan":
       return t("cw_cleanup_state_appmeta_orphan");
+    case "appmeta_no_game":
+      return t("cw_cleanup_state_appmeta_no_game");
     case "playgo_orphan":
       return t("cw_cleanup_state_playgo_orphan");
     case "duplicate":

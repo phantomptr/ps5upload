@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "Afficher dans Fichiers",
   "cw_cleanup_size_on": "{size} sur {drive}",
   "cw_cleanup_state_addcont_orphan": "Contenus additionnels d'un jeu supprimé",
+  "cw_cleanup_state_appmeta_no_game": "Indiqué comme installé, mais aucun fichier de jeu n'a été trouvé. S'il est sur un disque débranché, rebranchez-le d'abord.",
   "cw_cleanup_state_appmeta_orphan": "Données d'écran d'accueil d'un jeu supprimé",
   "cw_cleanup_state_dlc_installed": "Ce contenu additionnel est installé",
   "cw_cleanup_state_dlc_not_installed": "Ce contenu additionnel n'est pas installé",

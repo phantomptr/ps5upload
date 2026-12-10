@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "ファイルで表示",
   "cw_cleanup_size_on": "{drive}の{size}",
   "cw_cleanup_state_addcont_orphan": "削除済みゲームの追加コンテンツ",
+  "cw_cleanup_state_appmeta_no_game": "インストール済みと表示されますが、ゲームファイルが見つかりません。取り外したドライブにある場合は、先に接続してください。",
   "cw_cleanup_state_appmeta_orphan": "削除済みゲームのホーム画面データ",
   "cw_cleanup_state_dlc_installed": "この追加コンテンツはインストール済み",
   "cw_cleanup_state_dlc_not_installed": "この追加コンテンツは未インストール",

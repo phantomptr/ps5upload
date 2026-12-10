@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "Hiện trong Tệp",
   "cw_cleanup_size_on": "{size} trên {drive}",
   "cw_cleanup_state_addcont_orphan": "Add-on của game đã gỡ",
+  "cw_cleanup_state_appmeta_no_game": "Được liệt kê là đã cài, nhưng không tìm thấy tệp trò chơi. Nếu nằm trên ổ đã rút, hãy cắm lại trước.",
   "cw_cleanup_state_appmeta_orphan": "Dữ liệu màn hình chính của game đã gỡ",
   "cw_cleanup_state_dlc_installed": "Add-on này đã được cài",
   "cw_cleanup_state_dlc_not_installed": "Add-on này chưa được cài",

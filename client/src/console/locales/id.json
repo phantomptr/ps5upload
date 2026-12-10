@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "Tampilkan di File",
   "cw_cleanup_size_on": "{size} di {drive}",
   "cw_cleanup_state_addcont_orphan": "Add-on dari game yang dihapus",
+  "cw_cleanup_state_appmeta_no_game": "Terdaftar sebagai terpasang, tetapi file gamenya tidak ditemukan. Jika ada di drive yang dilepas, sambungkan dulu.",
   "cw_cleanup_state_appmeta_orphan": "Data layar utama dari game yang dihapus",
   "cw_cleanup_state_dlc_installed": "Add-on ini terpasang",
   "cw_cleanup_state_dlc_not_installed": "Add-on ini tidak terpasang",

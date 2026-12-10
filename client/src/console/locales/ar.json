@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "إظهار في الملفات",
   "cw_cleanup_size_on": "{size} على {drive}",
   "cw_cleanup_state_addcont_orphan": "إضافات للعبة محذوفة",
+  "cw_cleanup_state_appmeta_no_game": "مدرجة كمثبتة، لكن لم يُعثر على ملف اللعبة. إذا كانت على محرك مفصول، فأعد توصيله أولاً.",
   "cw_cleanup_state_appmeta_orphan": "بيانات الشاشة الرئيسية للعبة محذوفة",
   "cw_cleanup_state_dlc_installed": "هذه الإضافة مثبّتة",
   "cw_cleanup_state_dlc_not_installed": "هذه الإضافة غير مثبّتة",

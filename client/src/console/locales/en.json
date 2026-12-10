@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "Show in Files",
   "cw_cleanup_size_on": "{size} on {drive}",
   "cw_cleanup_state_addcont_orphan": "Add-ons of a removed game",
+  "cw_cleanup_state_appmeta_no_game": "Listed as installed, but no game file was found. If it's on an unplugged drive, connect that first.",
   "cw_cleanup_state_appmeta_orphan": "Home-screen data of a removed game",
   "cw_cleanup_state_dlc_installed": "This add-on is installed",
   "cw_cleanup_state_dlc_not_installed": "This add-on is not installed",

@@ -369,6 +369,38 @@ static int installed(const char *tid) {
     return G.appdb_ok ? 0 : 1;
 }
 
+/* An app folder bigger than this holds something, whatever its files are called. */
+#define SC_EMPTY_APP_MAX (64ull << 20)
+
+/* 1 when title `tid` has an app folder and nothing of the game is left (#1165): after Rebuild
+ * Database and a formatted M.2 drive the folder stays on the console, so the title reads as
+ * installed and keeps its place in the app's Games. Asked of app.db itself, so the apply can ask
+ * again. Anything unsure answers 0: app.db unreadable or still naming it, an install queued or
+ * running, a restore of it waiting, a folder that can't be read, or any file of a game. */
+static int app_folder_empty(const char *tid) {
+    char p[SC_PATH];
+    if (app_root_of(tid) < 0 || content_db_has_title(tid) != 0 || bgft_busy()) return 0;
+    for (size_t i = 0; i < N_USER_ROOTS; i++) {
+        char vol[32];
+        snprintf(vol, sizeof vol, "%s", k_user_roots[i]);
+        if (i > 0) vol[strlen(vol) - 5] = '\0'; /* "/mnt/ext0/user" -> "/mnt/ext0" */
+        snprintf(p, sizeof p, "%s/ps5upload/restore/%s", vol, tid); /* title_restore.c */
+        if (exists_path(p)) return 0;
+        snprintf(p, sizeof p, "%s/app/%s", k_user_roots[i], tid);
+        if (!exists_path(p)) continue;
+        sc_size_t sz;
+        if (tree_size(p, &sz) != 0 || sz.bytes > SC_EMPTY_APP_MAX) return 0;
+        DIR *d = opendir(p);
+        if (!d) return 0;
+        struct dirent *e;
+        int game = 0;
+        while (!game && (e = readdir(d)) != NULL) game = scr_app_file_is_game(e->d_name);
+        closedir(d);
+        if (game) return 0;
+    }
+    return 1;
+}
+
 /* Installed versions from appinfo.db (CONTENT_VERSION, else the higher of VERSION and APP_VER:
  * appinfo_version.h). */
 typedef struct {
@@ -755,15 +787,21 @@ static void scan_leftovers(void) {
         if (d) {
             struct dirent *e;
             while ((e = readdir(d)) != NULL && !G.scan_cancel) {
-                if (!scr_is_title_id(e->d_name) || scr_is_system_title(e->d_name) || installed(e->d_name)) continue;
+                if (!scr_is_title_id(e->d_name) || scr_is_system_title(e->d_name)) continue;
+                int empty = 0;
+                if (installed(e->d_name)) {
+                    empty = G.appdb_ok && !title_row(e->d_name) && app_folder_empty(e->d_name);
+                    if (!empty) continue;
+                }
                 snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
                 if (!is_dir_path(p)) continue;
                 sc_item_t *it = item_new('F', p, e->d_name);
                 if (!it) continue;
                 item_size(it);
                 it->action = 'd';
-                it->def = 1;
-                snprintf(it->state, sizeof it->state, "appmeta_orphan");
+                /* Never ticked: a game on a drive that is not connected now looks the same. */
+                it->def = empty ? 0 : 1;
+                snprintf(it->state, sizeof it->state, empty ? "appmeta_no_game" : "appmeta_orphan");
             }
             closedir(d);
         }
@@ -1143,6 +1181,8 @@ static void apply_one(sc_item_t *it, int idx) {
         why = "install_running";
     else if ((it->cat == 'B' || it->cat == 'E' || it->cat == 'F') && content_db_has_title(it->title_id) != 0)
         why = "game_installed"; /* came back (or app.db cannot say) since the scan */
+    else if (it->cat == 'F' && strcmp(it->state, "appmeta_no_game") == 0 && !app_folder_empty(it->title_id))
+        why = "game_installed"; /* its drive is connected again, or something is installing */
     if (why) {
         finish_item(it, 2, why, 0);
         return;

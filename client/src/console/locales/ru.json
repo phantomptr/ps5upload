@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "Показать в Файлах",
   "cw_cleanup_size_on": "{size} на {drive}",
   "cw_cleanup_state_addcont_orphan": "Дополнения удалённой игры",
+  "cw_cleanup_state_appmeta_no_game": "Числится установленной, но файлов игры не найдено. Если она на отключённом накопителе, сначала подключите его.",
   "cw_cleanup_state_appmeta_orphan": "Данные главного экрана удалённой игры",
   "cw_cleanup_state_dlc_installed": "Это дополнение установлено",
   "cw_cleanup_state_dlc_not_installed": "Это дополнение не установлено",

@@ -99,4 +99,9 @@ int scr_kraken_keeps(const char *path, const char (*roots)[SCR_KRAKEN_ROOT_LEN],
  * file in its roots is not its game. */
 int scr_kraken_mountable(const char *path, int is_dir);
 
+/* A file named `name` in a title's app folder (user/app/<id>) means a game is there: a package, a
+ * folder game's tracker (*.lnk) or the game's own program. A folder with none of these is what a
+ * removed game left behind (#1165). */
+int scr_app_file_is_game(const char *name);
+
 #endif

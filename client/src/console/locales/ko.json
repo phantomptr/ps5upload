@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "파일에서 보기",
   "cw_cleanup_size_on": "{drive}의 {size}",
   "cw_cleanup_state_addcont_orphan": "삭제된 게임의 추가 콘텐츠",
+  "cw_cleanup_state_appmeta_no_game": "설치된 것으로 표시되지만 게임 파일을 찾지 못했습니다. 분리한 드라이브에 있다면 먼저 연결하세요.",
   "cw_cleanup_state_appmeta_orphan": "삭제된 게임의 홈 화면 데이터",
   "cw_cleanup_state_dlc_installed": "이 추가 콘텐츠가 설치되어 있음",
   "cw_cleanup_state_dlc_not_installed": "이 추가 콘텐츠가 설치되어 있지 않음",

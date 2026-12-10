@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "Pokaż w Plikach",
   "cw_cleanup_size_on": "{size} na {drive}",
   "cw_cleanup_state_addcont_orphan": "Dodatki usuniętej gry",
+  "cw_cleanup_state_appmeta_no_game": "Widnieje jako zainstalowana, ale nie znaleziono plików gry. Jeśli jest na odłączonym dysku, najpierw go podłącz.",
   "cw_cleanup_state_appmeta_orphan": "Dane ekranu głównego usuniętej gry",
   "cw_cleanup_state_dlc_installed": "Ten dodatek jest zainstalowany",
   "cw_cleanup_state_dlc_not_installed": "Ten dodatek nie jest zainstalowany",

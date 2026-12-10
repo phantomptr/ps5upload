@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "แสดงในไฟล์",
   "cw_cleanup_size_on": "{size} บน {drive}",
   "cw_cleanup_state_addcont_orphan": "ส่วนเสริมของเกมที่ลบแล้ว",
+  "cw_cleanup_state_appmeta_no_game": "แสดงว่าติดตั้งแล้ว แต่ไม่พบไฟล์เกม หากอยู่ในไดรฟ์ที่ถอดออก ให้ต่อกลับก่อน",
   "cw_cleanup_state_appmeta_orphan": "ข้อมูลหน้าจอหลักของเกมที่ลบแล้ว",
   "cw_cleanup_state_dlc_installed": "ติดตั้งส่วนเสริมนี้แล้ว",
   "cw_cleanup_state_dlc_not_installed": "ยังไม่ได้ติดตั้งส่วนเสริมนี้",

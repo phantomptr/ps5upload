@@ -202,6 +202,7 @@
   "cw_cleanup_show_in_files": "Megjelenítés a Fájlokban",
   "cw_cleanup_size_on": "{size} itt: {drive}",
   "cw_cleanup_state_addcont_orphan": "Eltávolított játék kiegészítői",
+  "cw_cleanup_state_appmeta_no_game": "Telepítettként szerepel, de nem található játékfájl. Ha leválasztott meghajtón van, előbb csatlakoztasd azt.",
   "cw_cleanup_state_appmeta_orphan": "Eltávolított játék kezdőképernyős adatai",
   "cw_cleanup_state_dlc_installed": "Ez a kiegészítő telepítve van",
   "cw_cleanup_state_dlc_not_installed": "Ez a kiegészítő nincs telepítve",
