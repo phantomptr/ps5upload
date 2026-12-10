@@ -9,10 +9,14 @@
  *     allowlist (scr_path_allowed) and against what the scan saw (type, size, time), and skips it
  *     while an upload writes there or the game is running; the whole apply is refused while the
  *     console has an install queued (/user/bgft/task);
+ *   - a package, or a leftover folder, that an item of the console's own queue (console_queue.h)
+ *     still has to read is not listed by the scan and is skipped by the apply (cq_needs_path): a
+ *     queued install waits there before Sony knows of it;
  *   - an installed update is only ever removed through Sony (uninstall_patch, sony_api_lock), never
  *     by deleting files, and the removal is watched for minutes (installs are asynchronous);
  *   - deletes are unlink/rmdir in place: nothing is moved, nothing is renamed across mounts. */
 #include "storage_cleanup.h"
+#include "console_queue.h"
 #include "leases.h"
 #include "plog.h"
 
@@ -434,6 +438,8 @@ static sc_item_t *item_new(char cat, const char *path, const char *tid) {
         return NULL;
     }
     if (strlen(path) >= SC_PATH) return NULL;
+    /* a package (or a leftover folder) an item of the console's queue still has to read: not offered */
+    if ((cat == 'C' || cat == 'D') && cq_needs_path(path)) return NULL;
     sc_item_t it;
     memset(&it, 0, sizeof it);
     it.cat = cat;
@@ -1177,8 +1183,8 @@ static void apply_one(sc_item_t *it, int idx) {
     else if ((it->cat == 'A' || it->cat == 'B' || it->cat == 'F' || it->cat == 'E') && it->title_id[0] &&
              proc_find_pid_by_title_id(it->title_id) > 0)
         why = "game_running";
-    else if (it->cat == 'E' && bgft_busy())
-        why = "install_running";
+    else if ((it->cat == 'E' && bgft_busy()) || cq_needs_path(it->path))
+        why = "install_running"; /* (or queued since the scan: the queue's install still has to read it) */
     else if ((it->cat == 'B' || it->cat == 'E' || it->cat == 'F') && content_db_has_title(it->title_id) != 0)
         why = "game_installed"; /* came back (or app.db cannot say) since the scan */
     else if (it->cat == 'F' && strcmp(it->state, "appmeta_no_game") == 0 && !app_folder_empty(it->title_id))

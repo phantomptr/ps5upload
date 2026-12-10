@@ -199,6 +199,13 @@ int cq_deserialize(const char *text, size_t n, int64_t now);
  * file cannot point the clean-up's unlink anywhere else). 1 yes, 0 no. */
 int cq_own_stage(const char *path, const char *prefix);
 
+/* An item still to run or running (pending, running) reads or writes `path`: its src or dest is
+ * `path` itself or lies inside the folder `path`. "/user/data/.." and "/data/.." are one place, and
+ * names compare without case (the extended and USB drives do not keep it apart; a path kept that
+ * need not have been costs nothing). Console clean-up asks before it lists or removes a package or
+ * a leftover folder: the queue's waiting install must still find its package. 1 yes, 0 no. */
+int cq_needs_path(const char *path);
+
 /* Tests only. */
 void cq_reset(void);
 

@@ -165,7 +165,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
             title: "Type on the console",
             description: "Types into the console's on-screen keyboard while it is open, on a \
                           stream started with `keyboard: true`.",
-            kind: Kind::Write { idempotent: false },
+            // Destructive: what it types goes wherever the console's keyboard is open (a
+            // message, a search, a purchase form).
+            kind: Kind::Destructive { idempotent: false },
             schema: object(
                 json!({
                     "console": console_of_session(),
@@ -220,7 +222,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           newer input replaces the held one. It answers when the input is sent, \
                           not when the game reacts: take a newer frame to see what happened. After \
                           a failure, look at a frame before sending it again.",
-            kind: Kind::Write { idempotent: false },
+            // Destructive, as console_pad is: a press can do anything a controller can (delete a
+            // game, change a setting, buy something), so a client asks first.
+            kind: Kind::Destructive { idempotent: false },
             schema: object(
                 json!({
                     "console": {

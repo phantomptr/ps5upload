@@ -300,6 +300,7 @@ clients let you allow tools one by one, so keep these on "ask".
 | `cleanup_apply`, `health_fix` | Delete what a scan found, and apply repairs |
 | `rp_stop` | End the Remote Play session someone may be playing |
 | `console_pad` | Press buttons on the console, which can do anything a controller can (delete a game, change a setting) |
+| `rp_input`, `rp_sequence`, `rp_keyboard` | Press buttons and type on a Remote Play stream, which can do anything a controller or keyboard can |
 | `together_kick`, `together_close` | Send friends out of the game |
 | `together_owner_access` | Let a friend play as your own PS5 profile (your saves and trophies): Player 1 on the stream's controller, or your profile for a guest player. `together_settings` refuses both |
 | `golive_start` | Stream your session in public |
@@ -315,7 +316,7 @@ when you say go ahead.
 
 Some tools aren't marked destructive but still matter: `install_pkg`, `games_launch`, `games_restore`,
 `games_restore_finish`,
-`rp_input`, `rp_start`, `together_invite`, `together_decide`, `settings_set`,
+`rp_start`, `rp_passcode`, `together_invite`, `together_decide`, `settings_set`,
 `console_settings_set`.
 
 **App settings and each console's own.** `settings_get` / `settings_set` are the app's settings.

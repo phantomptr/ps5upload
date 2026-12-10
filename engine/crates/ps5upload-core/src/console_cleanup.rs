@@ -219,6 +219,41 @@ pub fn scan_status_marked(addr: &str, scan_id: u32) -> Result<Value> {
     Ok(v)
 }
 
+/// The ids of a scan's items that removing would take a package in `wanted` away with: the
+/// package itself, or a folder it sits in. `wanted`: packages on the console that an install
+/// still waiting in a queue will read (the helper cannot see a queue the engine holds).
+pub fn wanted_ids(reply: &Value, wanted: &[String]) -> Vec<u32> {
+    let wanted: Vec<String> = wanted.iter().map(|w| norm(w).to_lowercase()).collect();
+    reply
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|it| {
+            let path = norm(it.get("path").and_then(Value::as_str).unwrap_or("")).to_lowercase();
+            wanted.iter().any(|w| *w == path || inside(w, &path))
+        })
+        .filter_map(|it| it.get("id").and_then(Value::as_u64))
+        .map(|id| id as u32)
+        .collect()
+}
+
+/// Takes the items [`wanted_ids`] names out of a scan reply, so they are not offered. Their ids.
+pub fn drop_wanted(reply: &mut Value, wanted: &[String]) -> Vec<u32> {
+    let ids = wanted_ids(reply, wanted);
+    if ids.is_empty() {
+        return ids;
+    }
+    if let Some(items) = reply.get_mut("items").and_then(Value::as_array_mut) {
+        items.retain(|it| {
+            it.get("id")
+                .and_then(Value::as_u64)
+                .is_none_or(|id| !ids.contains(&(id as u32)))
+        });
+    }
+    ids
+}
+
 /// The ids of `item_ids` that may be removed: the kept ones left out.
 pub fn without_kept(item_ids: &[u32], kept: &[u32]) -> Vec<u32> {
     item_ids
@@ -229,9 +264,34 @@ pub fn without_kept(item_ids: &[u32], kept: &[u32]) -> Vec<u32> {
 }
 
 /// [`apply_start`] for the items Kraken Mount does not use, checked against the scan and Kraken
-/// Mount now. Refused with `kraken` when every item asked for is one of its games.
-pub fn apply_start_guarded(addr: &str, scan_id: u32, item_ids: &[u32]) -> Result<Value> {
+/// Mount now. Refused with `kraken` when every item asked for is one of its games. The packages
+/// in `wanted` (a queued install will read them, [`wanted_ids`]) are left out too, asked for or
+/// not when the scan was made: `install_running` when nothing else was asked for.
+pub fn apply_start_guarded(
+    addr: &str,
+    scan_id: u32,
+    item_ids: &[u32],
+    wanted: &[String],
+) -> Result<Value> {
     let mut scan = scan_status(addr, scan_id)?;
+    let queued = wanted_ids(&scan, wanted);
+    let asked = item_ids;
+    let item_ids = &without_kept(asked, &queued);
+    if item_ids.len() < asked.len() {
+        crate::clog!(
+            Warn,
+            "cleanup",
+            "apply of scan {scan_id} {addr}: {} item(s) left out, a queued install waits for them",
+            asked.len() - item_ids.len()
+        );
+    }
+    if item_ids.is_empty() {
+        bail!(mgmt::MgmtError {
+            label: m::CLEANUP_APPLY.label.into(),
+            status: 1,
+            cause: r#"{"ok":false,"err":"install_running"}"#.into(),
+        });
+    }
     let kept = mark_kept(&mut scan, &kraken_keep(addr));
     let ids = without_kept(item_ids, &kept);
     if ids.len() < item_ids.len() {
@@ -365,5 +425,36 @@ mod tests {
         assert_eq!(reply["items"][1]["action"], "delete");
         assert_eq!(without_kept(&[1, 2, 3], &kept), vec![2]);
         assert!(without_kept(&[1], &kept).is_empty());
+    }
+
+    /// A package an install in the queue still has to read is not offered, nor is a folder it
+    /// sits in, and an apply that names them leaves them out.
+    #[test]
+    fn a_package_a_queued_install_waits_for_is_not_offered() {
+        let mut reply = serde_json::json!({
+            "ok": true, "state": "done",
+            "items": [
+                {"id": 1, "cat": "C", "path": "/data/pkg/Game.pkg", "is_dir": false},
+                {"id": 2, "cat": "C", "path": "/data/pkg/Other.pkg", "is_dir": false},
+                {"id": 3, "cat": "D", "path": "/mnt/usb0/ps5upload/pkg_temp/job1", "is_dir": true},
+                {"id": 4, "cat": "C", "path": "/data/pkg/Game.pkg.part", "is_dir": false},
+            ]
+        });
+        let wanted = vec![
+            "/user/data/pkg/game.pkg".to_string(),
+            "/mnt/usb0/ps5upload/pkg_temp/job1/a.pkg".to_string(),
+        ];
+        assert_eq!(wanted_ids(&reply, &wanted), vec![1, 3]);
+        assert_eq!(without_kept(&[1, 2, 3], &[1, 3]), vec![2]);
+        assert_eq!(drop_wanted(&mut reply, &wanted), vec![1, 3]);
+        let left: Vec<u64> = reply["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|it| it["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(left, vec![2, 4]);
+        assert!(drop_wanted(&mut reply, &[]).is_empty());
+        assert_eq!(reply["items"].as_array().unwrap().len(), 2);
     }
 }

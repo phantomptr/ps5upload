@@ -479,8 +479,43 @@ static void test_own_stage(void) {
     CHECK(cq_own_stage("", pre) == 0);
 }
 
+/* Console clean-up leaves alone what an item still to run needs: its package, its staged copy, and
+ * any folder they sit in. A finished item needs nothing. */
+static void test_needs_path(void) {
+    cq_item_t it;
+    long a, b;
+    cq_reset();
+    CHECK(cq_needs_path("/data/pkg/Game.pkg") == 0);
+    a = cq_add(CQ_INSTALL, "/data/pkg/Game.pkg", "", "Game", "", 0, 1);
+    b = cq_add(CQ_INSTALL, "smb://nas/share/Other.pkg", "", "Other", "", 0, 1);
+    CHECK(a > 0 && b > 0);
+    CHECK(cq_needs_path("/data/pkg/Game.pkg") == 1);
+    CHECK(cq_needs_path("/user/data/pkg/Game.pkg") == 1);
+    CHECK(cq_needs_path("/data/pkg/game.PKG") == 1);
+    CHECK(cq_needs_path("/data/pkg") == 1);
+    CHECK(cq_needs_path("/data/pkg/") == 1);
+    CHECK(cq_needs_path("/data/pk") == 0);
+    CHECK(cq_needs_path("/data/pkg/Game.pkg.part") == 0);
+    CHECK(cq_needs_path("/data/pkg/Game2.pkg") == 0);
+    CHECK(cq_needs_path("/data/ps5upload/pkg_temp") == 0);
+    CHECK(cq_needs_path("smb://nas/share/Other.pkg") == 0);
+    CHECK(cq_needs_path("") == 0 && cq_needs_path(NULL) == 0);
+    /* running still needs it; done does not */
+    CHECK(cq_take_next(&it, 2, 0) == 1 && (long)it.id == a);
+    CHECK(cq_needs_path("/data/pkg/Game.pkg") == 1);
+    cq_finish((uint32_t)a, CQ_DONE, "", 3);
+    CHECK(cq_needs_path("/data/pkg/Game.pkg") == 0);
+    /* the copy a running install from a share stages */
+    CHECK(cq_take_next(&it, 4, 0) == 1 && (long)it.id == b);
+    cq_set_dest((uint32_t)b, "/user/data/ps5upload/pkg_temp/queue-2-1.pkg");
+    CHECK(cq_needs_path("/data/ps5upload/pkg_temp/queue-2-1.pkg") == 1);
+    CHECK(cq_needs_path("/data/ps5upload/pkg_temp") == 1);
+    cq_reset();
+}
+
 int main(void) {
     test_own_stage();
+    test_needs_path();
     test_replace();
     test_rename();
     test_stream_and_waits();

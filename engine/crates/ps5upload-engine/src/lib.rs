@@ -14436,16 +14436,24 @@ fn build_app_and_mcp(
         .route("/api/tailnet/consoles/add", post(tailnet_discover::add))
         .route(
             "/api/ps5/cleanup/scan/{id}",
-            get(console_cleanup_api::scan_status),
+            get({
+                let queue = queue.clone();
+                move |state: State<AppState>,
+                      path: axum::extract::Path<u32>,
+                      q: Query<console_cleanup_api::AddrQuery>| {
+                    console_cleanup_api::scan_status(queue.clone(), state, path, q)
+                }
+            }),
         )
         .route(
             "/api/ps5/cleanup/scan/{id}/apply",
-            post(
+            post({
+                let queue = queue.clone();
                 move |axum::extract::Path(id): axum::extract::Path<u32>,
                       Json(req): Json<console_cleanup_api::ApplyBody>| {
-                    console_cleanup_api::apply(cleanup_installs.clone(), id, req)
-                },
-            ),
+                    console_cleanup_api::apply(cleanup_installs.clone(), queue.clone(), id, req)
+                }
+            }),
         )
         .route(
             "/api/ps5/cleanup/apply/{id}",
