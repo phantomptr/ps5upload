@@ -44,6 +44,14 @@ updates:
     cooldown:
       default-days: 3
     open-pull-requests-limit: 5
+    ignore:
+      # 3.6 moves TLS from ring to aws-lc-rs: cmake on every platform, and two providers in one
+      # binary leave rustls without a default.
+      - dependency-name: "ureq"
+        versions: [">=3.6.0"]
+      # 1.27.0 does not compile with MSVC ("C atomics require C11 or later").
+      - dependency-name: "libdeflate*"
+        versions: ["1.27.0"]
     groups:
       engine:
         patterns: ["*"]

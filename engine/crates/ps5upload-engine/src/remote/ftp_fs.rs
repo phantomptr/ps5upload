@@ -362,7 +362,7 @@ impl rustls::client::danger::ServerCertVerifier for Tofu {
 /// stops there, before anything is sent.
 pub(super) async fn certificate_fingerprint(addr: &str) -> Result<String, RemoteError> {
     let seen = Arc::new(StdMutex::new(None));
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::tls_provider::ring());
     let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .map_err(|e| RemoteError::Io(e.to_string()))?
@@ -405,7 +405,7 @@ async fn sign_in(t: &Target) -> Result<Ftp, RemoteError> {
     let addr = addr_of(&t.conn);
     let seen: Arc<StdMutex<Option<String>>> = Arc::new(StdMutex::new(None));
     let connector = |seen: &Arc<StdMutex<Option<String>>>| -> Result<_, RemoteError> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crate::tls_provider::ring());
         // TLS 1.2: vsftpd (behind many NAS FTP servers) requires each data connection to resume
         // the control connection's TLS session, and that check fails under TLS 1.3 — curl
         // cannot list such a server either. Resumption under 1.2 satisfies it.

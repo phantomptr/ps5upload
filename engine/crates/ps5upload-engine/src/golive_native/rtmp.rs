@@ -192,13 +192,11 @@ pub(crate) fn public_tls() -> Option<tokio_rustls::TlsConnector> {
 }
 
 pub(crate) fn tls_with_roots(roots: rustls::RootCertStore) -> Option<tokio_rustls::TlsConnector> {
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .ok()?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(crate::tls_provider::ring()))
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     Some(tokio_rustls::TlsConnector::from(Arc::new(config)))
 }
 

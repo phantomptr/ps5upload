@@ -1,6 +1,6 @@
 [package]
 name = "ps5upload-desktop"
-version = "13.1.27"
+version = "13.1.28"
 description = "The all-in-one PS5 companion app."
 license = "GPL-3.0-or-later"
 edition = "2021"
@@ -165,7 +165,7 @@ block2 = "0.6"
 # (commands/game_mode.rs). Already in the tree through tauri-plugin-notification
 # (notify-rust), default features and all, so this adds no new crate.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5"
+zbus = "6"
 # Linux: game controllers read from /dev/input (commands/pad_native.rs), for a WebKitGTK built
 # without libmanette, whose Gamepad API sees none. Pure Rust (ioctls through nix), no system
 # library to build or run. MIT OR Apache-2.0.

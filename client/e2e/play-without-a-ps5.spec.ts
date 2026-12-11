@@ -85,7 +85,7 @@ async function askToJoinThenWatch(page: Page, knocks: Knock[]) {
 
   // Cancel, back to the list, and watch the room whose seats are all taken.
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("radio", { name: "Rooms" }).click();
+  await page.getByTestId("play-modes").getByRole("radio", { name: "Rooms" }).click();
   await expect(card(page, 1).getByTestId("room-card-full")).toBeVisible({ timeout: 30_000 });
   await card(page, 1).getByTestId("room-card-watch").click();
   await page.getByTestId("room-knock-go").click();
@@ -112,7 +112,7 @@ for (const vp of VIEWPORTS) {
     await skip.click();
     await expect(page).toHaveURL(/\/play/);
     // Play opens on Rooms with no PS5, hosting explained.
-    await expect(page.getByRole("radio", { name: "Rooms" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("play-modes").getByRole("radio", { name: "Rooms" })).toHaveAttribute("aria-checked", "true");
     await askToJoinThenWatch(page, knocks);
     // Play my PS5 / Your room: what needs a PS5, said calmly, and the ways in that don't.
     await page.getByRole("button", { name: "Cancel" }).click();
@@ -154,7 +154,7 @@ for (const vp of VIEWPORTS) {
     // Nothing in the way: no dialog over the screen.
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByRole("radio", { name: "Play Room" }).click();
-    await page.getByRole("radio", { name: "Rooms" }).click();
+    await page.getByTestId("play-modes").getByRole("radio", { name: "Rooms" }).click();
     await askToJoinThenWatch(page, knocks);
   });
 }

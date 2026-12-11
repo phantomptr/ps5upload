@@ -42,11 +42,27 @@ pub struct SystemTs {
     pub ipv4: Option<Ipv4Addr>,
 }
 
+/// A cellular or Wi-Fi interface, by name. Mobile carriers (and some Wi-Fi) give a device an
+/// address in 100.64.0.0/10 too, the range Tailscale uses: on an iPhone's `pdp_ip0` it says nothing
+/// about Tailscale (#1055). Tailscale's own is a tunnel (utun, tun0, tailscale0, "Tailscale").
+fn carrier_iface(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["pdp_ip", "rmnet", "v4-", "ccmni", "wwan", "wwp", "wlan"]
+        .iter()
+        .any(|p| n.starts_with(p))
+        || n.strip_prefix("en")
+            .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Detection from a list of (interface, address): the pure part, tested with fake interfaces.
 pub fn detect_from(ifaces: &[(String, IpAddr)]) -> SystemTs {
     let mut out = SystemTs::default();
     for (name, ip) in ifaces {
         if !is_tailscale_ip(ip) || ip.is_loopback() {
+            continue;
+        }
+        // The IPv6 range is Tailscale's alone.
+        if ip.is_ipv4() && carrier_iface(name) {
             continue;
         }
         if !out.detected {
@@ -434,6 +450,33 @@ mod tests {
         let v6 = detect_from(&[("tailscale0".into(), "fd7a:115c:a1e0::1234".parse().unwrap())]);
         assert!(v6.detected && v6.ipv4.is_none());
         assert!(!detect_from(&[("x".into(), "fd7a:115c:a1e1::1".parse().unwrap())]).detected);
+    }
+
+    /// #1055: a carrier's 100.64.0.0/10 address is not Tailscale.
+    #[test]
+    fn a_carriers_address_is_not_tailscale() {
+        let cgnat: IpAddr = "100.101.102.103".parse().unwrap();
+        for iface in [
+            "pdp_ip0",
+            "rmnet_data1",
+            "v4-rmnet0",
+            "ccmni1",
+            "wwan0",
+            "wlan0",
+            "en0",
+        ] {
+            assert!(!detect_from(&[(iface.into(), cgnat)]).detected, "{iface}");
+            // the Tailscale app beside it is still found, with its own address
+            let both = detect_from(&[
+                (iface.into(), cgnat),
+                ("utun4".into(), "100.64.0.9".parse().unwrap()),
+            ]);
+            assert_eq!(both.iface, "utun4");
+            assert_eq!(both.ipv4, Some(Ipv4Addr::new(100, 64, 0, 9)));
+        }
+        for iface in ["utun4", "tun0", "tailscale0", "Tailscale"] {
+            assert!(detect_from(&[(iface.into(), cgnat)]).detected, "{iface}");
+        }
     }
 
     #[test]

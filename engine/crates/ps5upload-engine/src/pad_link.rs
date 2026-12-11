@@ -1661,7 +1661,7 @@ pub(crate) fn relay_tls() -> Option<tokio_rustls::TlsConnector> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-        rustls::crypto::ring::default_provider(),
+        crate::tls_provider::ring(),
     ))
     .with_safe_default_protocol_versions()
     .ok()?
