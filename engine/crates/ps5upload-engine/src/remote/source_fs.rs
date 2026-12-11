@@ -252,7 +252,9 @@ impl RemoteSourceFs {
         Ok(out)
     }
 
-    fn listed(&self, dir: &str) -> std::io::Result<Vec<super::Entry>> {
+    /// `dir`'s entries with whatever names the server gives: enough to add up sizes, never to
+    /// copy or convert by (see [`Self::entries`]).
+    pub fn listed(&self, dir: &str) -> std::io::Result<Vec<super::Entry>> {
         let mut out = Vec::new();
         let mut cursor = None;
         loop {

@@ -373,6 +373,19 @@ pub fn inspect_local(path: &Path) -> Result<GameInspection> {
     }
 }
 
+/// What names the game at `path`, as [`inspect_local`] says it, without listing everything a
+/// game folder on a server holds (the file count and size are then not the whole game's).
+pub fn inspect_identity(path: &Path) -> Result<GameInspection> {
+    if remote_source::is_remote(path) && format_of(path)? != "pkg" {
+        return inspect_opened(
+            path,
+            format_of(path)?,
+            remote_source::open_path_shallow(path)?,
+        );
+    }
+    inspect_local(path)
+}
+
 fn inspect_pkg(path: &Path) -> Result<GameInspection> {
     // A split set is found by its sibling files, which only a local package has.
     let split = if remote_source::is_remote(path) {
@@ -481,7 +494,14 @@ fn inspect_pkg(path: &Path) -> Result<GameInspection> {
 }
 
 fn inspect_tree(path: &Path, format: &str) -> Result<GameInspection> {
-    let mut tree = ps5upload_fpkg::source::open(path)?;
+    inspect_opened(path, format, ps5upload_fpkg::source::open(path)?)
+}
+
+fn inspect_opened(
+    path: &Path,
+    format: &str,
+    mut tree: Box<dyn ps5upload_fpkg::source::SourceTree>,
+) -> Result<GameInspection> {
     let files = tree.files().to_vec();
     let has = |p: &str| files.iter().any(|f| f.path == p);
     let mut too_large = Vec::new();
@@ -590,7 +610,11 @@ pub fn read_image(path: &Path, format: &str, name: &str) -> Result<Vec<u8>> {
         };
         return Ok(read_pkg_entry_from(&mut r, e, MAX_IMAGE_BYTES)?);
     }
-    let mut tree = ps5upload_fpkg::source::open(path)?;
+    let mut tree = if remote_source::is_remote(path) {
+        remote_source::open_path_shallow(path)?
+    } else {
+        ps5upload_fpkg::source::open(path)?
+    };
     let p = format!("sce_sys/{name}");
     match tree.files().iter().find(|f| f.path == p) {
         None => bail!("no {name} in this game"),

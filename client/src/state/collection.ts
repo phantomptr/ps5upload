@@ -63,32 +63,36 @@ export const useCollectionStore = create<CollectionState>((set) => ({
 
 const store = () => useCollectionStore.getState();
 
-let polling: ReturnType<typeof setTimeout> | null = null;
+/** A scan is being followed: from the first wait to the last read, the reads included, so a
+ *  second caller while one is under way does not start a second chain of reads. */
+let following = false;
 
 /** Follows a running scan, and reloads the library when it ends. */
 function pollScan(): void {
-  if (polling) return;
+  if (following) return;
+  following = true;
   let readFailed = false;
   const tick = async () => {
-    polling = null;
     try {
       const st = await collection.scanStatus();
       store().set(readFailed ? { scan: st, error: null } : { scan: st });
       readFailed = false;
       if (st.running) {
-        polling = setTimeout(() => void tick(), 1000);
+        setTimeout(() => void tick(), 1000);
         return;
       }
+      following = false;
       await reloadLibrary();
     } catch (e) {
       store().set({ error: e instanceof Error ? e.message : String(e) });
       // Whether the scan runs on is what this could not read: keep looking, or the screen says
       // "running" until it is reloaded. A scan that is done says so on the next read.
       readFailed = true;
-      if (store().scan?.running) polling = setTimeout(() => void tick(), 5000);
+      if (store().scan?.running) setTimeout(() => void tick(), 5000);
+      else following = false;
     }
   };
-  polling = setTimeout(() => void tick(), 600);
+  setTimeout(() => void tick(), 600);
 }
 
 async function reloadLibrary(): Promise<void> {

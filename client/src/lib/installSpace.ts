@@ -73,6 +73,21 @@ export function shortInstallDrives(
   );
 }
 
+/** Whether a short drive is worth stopping to ask about. Which drive the PS5 installs to is not
+ *  known, so with room on any of them it may well fit: that is said, not asked, or a nearly full
+ *  M.2 drive stopped every install meant for internal storage (#1213). Asked when no drive has
+ *  room, or internal storage can't even hold the copy written there first. */
+export function spaceNeedsAsking(
+  drives: readonly InstallDrive[],
+  pkgBytes: number,
+  extraInternalBytes = 0,
+): boolean {
+  const short = shortInstallDrives(drives, pkgBytes, extraInternalBytes);
+  if (short.length === 0) return false;
+  if (short.length === drives.length) return true;
+  return extraInternalBytes > 0 && short.some((d) => d.kind === "internal" && d.freeBytes < extraInternalBytes);
+}
+
 /** The drive's name as the PS5's Storage screen says it. */
 export function installDriveName(kind: InstallDriveKind): string {
   if (kind === "internal") return trStatic("pkg.space_drive_internal", "Internal storage");

@@ -44,6 +44,16 @@ fn failed(why: impl Into<String>) -> PkgInfo {
     }
 }
 
+/// [`failed`] for a folder or an image. On a server a failed read is as likely the connection as
+/// the game, and its readers do not tell the two apart: not kept, so it is read again next scan.
+/// Kept, a game folder whose listing failed once stayed unnamed for good (#1093).
+fn failed_at(path: &Path, why: impl Into<String>) -> PkgInfo {
+    if ps5upload_fpkg::remote_source::is_remote(path) {
+        return failed(READ_FAILED);
+    }
+    failed(why)
+}
+
 /// The version a source delivers. A PS4 PARAM.SFO raises APP_VER in a patch but leaves
 /// VERSION at the release, while some base games do the opposite, so the higher of the two;
 /// a PS5 param.json says `contentVersion`.
@@ -309,11 +319,11 @@ fn pfs_image(path: &Path) -> PkgInfo {
     let mut tree =
         match ps5_dump_forge_pfs::PfsSource::from_reader(reader, path.display().to_string()) {
             Ok(t) => t,
-            Err(e) => return failed(e.to_string()),
+            Err(e) => return failed_at(path, e.to_string()),
         };
     // Never more than a param.json may be, whatever size the image gives it.
     let Ok(bytes) = read_small(&mut tree, "sce_sys/param.json", MAX_PARAM_BYTES) else {
-        return failed("no sce_sys/param.json in this image");
+        return failed_at(path, "no sce_sys/param.json in this image");
     };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
         return failed("sce_sys/param.json is not JSON");
@@ -355,12 +365,12 @@ fn identify_raw(path: &Path, kind: &str) -> Option<PkgInfo> {
         "pkg" => Some(package(path, None)),
         "mount.ffpfs" => Some(pfs_image(path)),
         "folder" | "mount.exfat" | "mount.ffpkg" | "mount.ffpfsc" => {
-            Some(match crate::inspect::inspect_local(path) {
+            Some(match crate::inspect::inspect_identity(path) {
                 Ok(g) if g.partial && g.identity.title_id.is_empty() => {
-                    failed("no readable sce_sys/param.json or param.sfo")
+                    failed_at(path, "no readable sce_sys/param.json or param.sfo")
                 }
                 Ok(g) => from_inspection(&g),
-                Err(e) => failed(format!("{e:#}")),
+                Err(e) => failed_at(path, format!("{e:#}")),
             })
         }
         _ => None,
