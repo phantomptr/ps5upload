@@ -775,6 +775,11 @@ impl TailnetEngine {
             let mut st = lock(&self.state);
             let s = st.entry(host.clone()).or_default();
             s.forced_until = until;
+            if until.is_some() {
+                // Asked to try now: what an earlier try away from home said must not stop it, and
+                // at home nothing asks the tailnet address again.
+                s.tail_ok = None;
+            }
         }
         self.note_path(&host);
         Ok(())
@@ -1427,6 +1432,28 @@ mod tests {
     }
 
     const IP: Ipv4Addr = Ipv4Addr::new(100, 64, 0, 9);
+
+    /// #1055: a failed try away from home left "not online", and "Try Tailscale now" at home then
+    /// stayed on the home network.
+    #[test]
+    fn trying_tailscale_now_forgets_an_earlier_refusal() {
+        let tmp = tmp("trynow");
+        let mut e = engine_in(&tmp);
+        e.connects = tailnet_silent_too;
+        *lock(&e.fake_backend) = Some(Backend::System);
+        e.remember("192.0.2.7", IP, "den-ps5u");
+        {
+            let mut st = lock(&e.state);
+            let s = st.entry("192.0.2.7".into()).or_default();
+            s.lan_ok = Some(true);
+            s.tail_ok = Some(false);
+        }
+        e.test_path("192.0.2.7", 60).unwrap();
+        assert_eq!(e.decision("192.0.2.7"), Decision::System(IP));
+        e.test_path("192.0.2.7", 0).unwrap();
+        assert_eq!(e.decision("192.0.2.7"), Decision::Lan);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     fn at(lan: Option<bool>, ip: Option<Ipv4Addr>, online: Option<bool>) -> Inputs {
         Inputs {
