@@ -188,6 +188,7 @@ pub(crate) mod tailnet_system;
 mod telemetry;
 mod title_meta_api;
 mod title_restore_api;
+mod tls_provider;
 mod together_guard;
 mod trophy_fix_routes;
 mod unfinished_api;

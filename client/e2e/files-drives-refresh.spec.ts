@@ -61,14 +61,18 @@ async function fakeEngine(page: Page, fake: Fake) {
           ],
         });
       }
-      if (p === "/api/ps5/list-dir")
+      if (p === "/api/ps5/list-dir") {
+        const path = url.searchParams.get("path") ?? "/data";
+        // Only /data holds the folder: its row on screen means the list is back at /data.
+        const entries = path === "/data" ? [{ name: "homebrew", kind: "dir", size: 0, mtime: 1791360199 }] : [];
         return json(route, {
-          path: url.searchParams.get("path") ?? "/data",
-          entries: [{ name: "homebrew", kind: "dir", size: 0, mtime: 1791360199 }],
+          path,
+          entries,
           truncated: false,
-          total_scanned: 1,
-          returned: 1,
+          total_scanned: entries.length,
+          returned: entries.length,
         });
+      }
       if (p === "/api/local/storage-roots") return json(route, [PC_DIR]);
       if (p === "/api/local/list-dir")
         return json(route, [{ name: "big.exfat", path: PC_FILE, is_dir: false, size: TOTAL }]);
@@ -160,10 +164,10 @@ test("opening folders does not read the drives each time", async ({ page }) => {
   const homebrew = page.locator('[data-fs-name="homebrew"]');
   for (let i = 0; i < 3; i++) {
     await homebrew.locator("button[data-fs-open]").click();
-    await expect(page.getByRole("button", { name: "homebrew", exact: true }).first()).toBeVisible();
+    await expect(homebrew).toHaveCount(0, { timeout: 10_000 });
     await page.locator("body").click({ position: { x: 1, y: 1 } });
     await page.keyboard.press("Backspace");
-    await expect(homebrew).toHaveAttribute("data-fs-revealed", "", { timeout: 10_000 });
+    await expect(homebrew).toBeVisible({ timeout: 10_000 });
   }
   // A reading of a moment ago is kept while browsing.
   expect(fake.volumeReads).toBe(before);

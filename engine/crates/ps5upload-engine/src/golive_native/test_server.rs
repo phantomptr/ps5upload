@@ -102,17 +102,15 @@ pub(crate) fn tls_pair() -> (tokio_rustls::TlsAcceptor, rustls::RootCertStore) {
     let der = cert.der().clone();
     let mut roots = rustls::RootCertStore::empty();
     roots.add(der.clone()).unwrap();
-    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![der],
-        rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into()),
-    )
-    .unwrap();
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(crate::tls_provider::ring()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![der],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into()),
+        )
+        .unwrap();
     (tokio_rustls::TlsAcceptor::from(Arc::new(cfg)), roots)
 }
 

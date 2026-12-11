@@ -244,7 +244,7 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAny {
 
 /// The client config: trusting the engine's certificate, or (`None`) anything.
 fn client_config(trust: Option<&Identity>) -> Arc<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::tls_provider::ring());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .unwrap();
