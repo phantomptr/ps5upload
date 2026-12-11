@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.29
 
 - **Tailscale away from home:** on some mobile networks the app took the phone's mobile address for the Tailscale app and never made a real Tailscale connection. It now asks you to sign in instead. **Try Tailscale now** also works again at home after a failed try away. Not tested on a phone yet (#1055).
 - **Security and upkeep:** the libraries PS5Upload is built with are up to date.
