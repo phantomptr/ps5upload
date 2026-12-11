@@ -104,7 +104,7 @@ export function ConfirmDialog({
     <div className="cw-scrim">
       <div
         ref={root}
-        className="cw-dialog"
+        className="cw-dialog cw-confirm"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="cw-dialog-title"
@@ -112,10 +112,12 @@ export function ConfirmDialog({
         aria-busy={busy ? true : undefined}
         data-nav-modal
       >
-        <h2 id="cw-dialog-title">{title}</h2>
-        {body ? <p id="cw-dialog-body">{body}</p> : null}
-        {children}
-        {roomNotice ? <RoomWarning /> : null}
+        <div className="cw-confirm-body">
+          <h2 id="cw-dialog-title">{title}</h2>
+          {body ? <p id="cw-dialog-body">{body}</p> : null}
+          {children}
+          {roomNotice ? <RoomWarning /> : null}
+        </div>
         {error ? (
           <p className="cw-field-error" role="alert">
             {error}
