@@ -126,6 +126,14 @@ CHANGED="$(git diff --name-only origin/main...HEAD)"
 has() { printf '%s\n' "$CHANGED" | grep -qE "$1"; }
 check i18n node scripts/i18n-coverage.mjs
 check no-ftx2 make check-no-ftx2
+if has 'Cargo\.(toml|lock)$'; then
+  # The lockfiles release-tag resolves after the merge, and the hub's copy of the engine's: a stale
+  # one stopped 13.1.29 at the gate and again at the tag.
+  for d in engine engine/fuzz client/src-tauri; do
+    check "lock-${d//\//-}" cargo metadata --locked --format-version 1 --manifest-path "$d/Cargo.toml"
+  done
+  check lock-hub bash -c "HUB_LOCK_ONLINE=1 sh engine/crates/ps5upload-hub/deploy/refresh-lock.sh && git diff --exit-code -- engine/crates/ps5upload-hub/deploy/Cargo.lock"
+fi
 if has '^client/src/i18n/locales/en\.ts$'; then
   # English this branch removed or changed, still expected by a test (12.6.2 shipped a red e2e
   # spec this way: the fast path skips e2e). Seconds, not a test run.
