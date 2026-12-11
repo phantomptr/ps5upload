@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.30
 
 - **Library on a network share:** game folders and disk images no longer go missing after one failed read. The app now tries them again on the next scan, so their duplicates should show up again (#1093).
 - **Library scans on a network share:** the first scan of a game folder should be faster, because the app no longer lists the whole folder a second time to find its name. Not timed on a real share yet (#1093).

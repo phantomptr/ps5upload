@@ -4584,7 +4584,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-exfat"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -4593,14 +4593,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -4609,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -4618,7 +4618,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.3",
@@ -4629,7 +4629,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -4639,7 +4639,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ava1"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "anyhow",
  "ava1",
@@ -4658,7 +4658,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert-core"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "blake3",
  "libc",
@@ -4675,7 +4675,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -4709,7 +4709,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-desktop"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "anyhow",
  "ava1",
@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-engine"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -4820,7 +4820,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "aes",
  "crc32fast",
@@ -4843,7 +4843,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-hub"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4857,7 +4857,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "aes",
  "blake3",
@@ -4869,7 +4869,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-tailnet"
-version = "13.1.29"
+version = "13.1.30"
 dependencies = [
  "cc",
 ]
