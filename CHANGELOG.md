@@ -10,6 +10,11 @@ What's new in ps5upload, written for humans.
 - **Library scans on a network share:** the first scan of a game folder should be faster, because the app no longer lists the whole folder a second time to find its name. Not timed on a real share yet (#1093).
 - **Installing with one drive nearly full:** PS5Upload no longer stops to ask about space when another drive has enough room. It shows a note and starts the install (#1213).
 
+## 13.1.29
+
+- **Tailscale away from home:** on some mobile networks the app took the phone's mobile address for the Tailscale app and never made a real Tailscale connection. It now asks you to sign in instead. **Try Tailscale now** also works again at home after a failed try away. Not tested on a phone yet (#1055).
+- **Security and upkeep:** the libraries PS5Upload is built with are up to date.
+
 ## 13.1.28
 
 - **Play Rooms on firmware 4.03:** friends' controllers now work, not just connect. Reported to work on one 4.03 PS5; thanks to mindofkairo (#1202).
