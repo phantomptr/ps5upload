@@ -202,6 +202,7 @@ mod web_pages;
 #[cfg(feature = "webui")]
 mod webui;
 mod win_net;
+mod work_dir;
 mod workshop_api;
 mod zstd_packs;
 mod zstd_runtime;

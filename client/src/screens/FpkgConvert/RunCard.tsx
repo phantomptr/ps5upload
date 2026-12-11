@@ -56,6 +56,7 @@ const LABEL: Record<PipelineStage, [string, string]> = {
   compress: ["fpkg.stage.compress", "Compress"],
   write: ["fpkg.stage.write", "Write package"],
   verify: ["fpkg.stage.verify", "Verify"],
+  move: ["fpkg.stage.move", "Move to output"],
   park: ["fpkg.stage.park", "Set the dump aside"],
   send: ["fpkg.stage.send", "Send to PS5"],
   install: ["fpkg.stage.install", "Install on PS5"],

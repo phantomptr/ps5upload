@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The run reports into the real task store, which persists through `window.localStorage`;
 // vitest's node env has no window.
@@ -106,10 +106,12 @@ import {
   archiveStem,
   failureText,
   pausedSoFar,
+  sameFolder,
   sourceNoteOf,
   stagePausedSoFar,
   useFpkgConversion,
 } from "./fpkgConversion";
+import { useConvertPrefs } from "./convertPrefs";
 import { commandTask, taskCapabilities } from "./taskControls";
 import { interruptedAtLoad, useTaskStore } from "./tasks";
 
@@ -1478,6 +1480,124 @@ describe("fpkg pipeline", () => {
     expect(useFpkgConversion.getState().pipeline).toMatchObject({ phase: "failed", message: "disk full" });
     expect(cleanupFetched).toHaveBeenCalledWith("/out/.ps5upload-source/r/g.zip");
     expect(cleanupExtract).toHaveBeenCalledWith(game);
+  });
+
+  describe("with a work folder", () => {
+    beforeEach(() => useConvertPrefs.setState({ workDir: "/work" }));
+    afterEach(() => useConvertPrefs.setState({ workDir: "" }));
+    const asked = () => build.mock.calls.filter(([r]) => (r as { resumeOnly?: boolean }).resumeOnly);
+
+    it("asks for a build a stopped move left before copying, and only follows the move", async () => {
+      build.mockResolvedValueOnce({ job_id: "m1" });
+      jobStatus.mockResolvedValueOnce({ status: "done", dest: "/out/UP0000-PPSA01234_00-X.pkg", bytes_sent: 1 });
+      await useFpkgConversion
+        .getState()
+        .start({ source: "remote://nas-1/dl/g.zip", outputDir: "/out" }, { install: false, host: null });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(build).toHaveBeenCalledTimes(1);
+      expect(build).toHaveBeenCalledWith(
+        expect.objectContaining({ source: "remote://nas-1/dl/g.zip", resumeOnly: true }),
+      );
+      expect(remoteFetch).not.toHaveBeenCalled();
+      expect(extract).not.toHaveBeenCalled();
+      await tick();
+      expect(useFpkgConversion.getState().pipeline).toMatchObject({
+        phase: "done",
+        packagePath: "/out/UP0000-PPSA01234_00-X.pkg",
+      });
+    });
+
+    it("with nothing kept, copies into the work folder, unpacks, and names the server archive as the origin", async () => {
+      build.mockResolvedValueOnce({ kept: false }).mockResolvedValueOnce({ job_id: "j1" });
+      const game = "/work/ps5upload-work/h/.ps5upload-extract-x1/G";
+      jobStatus
+        .mockResolvedValueOnce({ status: "done", dest: "/work/ps5upload-work/.ps5upload-source/r/g.zip", bytes_sent: 1 })
+        .mockResolvedValueOnce({ status: "done", dest: game, bytes_sent: 1 })
+        .mockResolvedValueOnce({ status: "done", dest: "/out/a.pkg", bytes_sent: 1 });
+      await useFpkgConversion
+        .getState()
+        .start({ source: "remote://nas-1/dl/g.zip", outputDir: "/out" }, { install: false, host: null });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(String(remoteFetch.mock.calls[0][1])).toMatch(/^\/work\/ps5upload-work\/\.ps5upload-source\//);
+      for (let i = 0; i < 6; i++) await tick();
+      expect(asked()).toHaveLength(1);
+      expect(build).toHaveBeenLastCalledWith(
+        expect.objectContaining({ source: game, origin: "remote://nas-1/dl/g.zip" }),
+      );
+      expect(build.mock.calls[1][0]).not.toHaveProperty("resumeOnly");
+      expect(useFpkgConversion.getState().pipeline).toMatchObject({ phase: "done", packagePath: "/out/a.pkg" });
+    });
+
+    it("asks before unpacking a local archive; an image read in place from one asks nothing", async () => {
+      build.mockResolvedValueOnce({ kept: false });
+      jobStatus.mockResolvedValue({ status: "failed", error: "stop" });
+      await useFpkgConversion.getState().start({ source: "/dl/g.7z", outputDir: "/out" }, { install: false, host: null });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(asked()).toHaveLength(1);
+      expect(extract).toHaveBeenCalledWith("/dl/g.7z", "/out", undefined);
+
+      useFpkgConversion.setState({ pipeline: { phase: "idle" } });
+      const buildImage = vi.fn().mockResolvedValue({ job_id: "i1" });
+      const { fpkg } = await import("../api/fpkg");
+      (fpkg as unknown as { buildImage: unknown }).buildImage = buildImage;
+      await useFpkgConversion.getState().buildImage("/dl/G.zip", "/out", false, "exfat");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(buildImage).toHaveBeenCalledTimes(1);
+      const run = (a: unknown) => !!a && typeof a === "object" && ("resumeOnly" in a || "origin" in a);
+      expect(buildImage.mock.calls[0].some(run)).toBe(false);
+    });
+
+    it("asks nothing for an image sent straight to a server", async () => {
+      const buildImage = vi.fn().mockResolvedValue({ job_id: "i1" });
+      const { fpkg } = await import("../api/fpkg");
+      (fpkg as unknown as { buildImage: unknown }).buildImage = buildImage;
+      jobStatus.mockResolvedValue({ status: "failed", error: "stop" });
+      await useFpkgConversion
+        .getState()
+        .buildImage("remote://nas-1/dl/G.zip", "/out", false, "exfat", undefined, undefined, undefined, undefined, {
+          toServer: "remote://nas1/games/ps5",
+        });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(buildImage).not.toHaveBeenCalled();
+      expect(remoteFetch).toHaveBeenCalled();
+    });
+
+    it("an answer it can't give (an engine refusing the question) goes on with the run", async () => {
+      build.mockRejectedValueOnce(new Error("bad request")).mockResolvedValueOnce({ job_id: "j1" });
+      jobStatus.mockResolvedValue({ status: "failed", error: "stop" });
+      await useFpkgConversion.getState().start({ source: "/dl/g.7z", outputDir: "/out" }, { install: false, host: null });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(extract).toHaveBeenCalled();
+    });
+
+    it("a work folder that is the output folder is none: the copy goes where it went before", async () => {
+      useConvertPrefs.setState({ workDir: "/out/" });
+      jobStatus.mockResolvedValue({ status: "failed", error: "x" });
+      build.mockResolvedValueOnce({ kept: false });
+      await useFpkgConversion
+        .getState()
+        .start({ source: "remote://nas-1/dl/a.zip", outputDir: "/out" }, { install: false, host: null });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(String(remoteFetch.mock.calls[0][1]).startsWith("/out/.ps5upload-source/")).toBe(true);
+    });
+  });
+
+  it("without a work folder, asks nothing and names no origin for a source it reads itself", async () => {
+    jobStatus.mockResolvedValueOnce({ status: "done", dest: "/out/a.pkg", bytes_sent: 1 });
+    await useFpkgConversion
+      .getState()
+      .start({ source: "remote://nas-1/games/a", outputDir: "/out" }, { install: false, host: null });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(build.mock.calls[0][0]).not.toHaveProperty("origin");
+    expect(build.mock.calls[0][0]).not.toHaveProperty("resumeOnly");
+  });
+
+  it("tells the same folder written two ways", () => {
+    expect(sameFolder("/out/", "/out")).toBe(true);
+    expect(sameFolder("C:\\Games\\Out\\", "c:/games/out")).toBe(true);
+    expect(sameFolder("/Out", "/out")).toBe(false);
+    expect(sameFolder("/out/work", "/out")).toBe(false);
+    expect(sameFolder("", "/out")).toBe(false);
   });
 
   it("passes a RAR password, and says plainly when one is needed", async () => {

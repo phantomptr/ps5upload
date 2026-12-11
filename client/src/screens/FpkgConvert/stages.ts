@@ -39,6 +39,7 @@ const WEIGHT: Record<PipelineStage, number> = {
   compress: 55,
   write: 20,
   verify: 6,
+  move: 12,
   park: 3,
   send: 10,
   install: 5,
@@ -81,6 +82,13 @@ function stagesFor(
   }
 }
 
+/** Inserts "move" after "verify" when the run reported a move. */
+function withMove(stages: readonly PipelineStage[], moved: boolean): readonly PipelineStage[] {
+  const at = stages.indexOf("verify");
+  if (!moved || at < 0) return stages;
+  return [...stages.slice(0, at + 1), "move", ...stages.slice(at + 1)];
+}
+
 /** Sending while the console is still pulling the package; installing once it has it all. */
 function installStage(task: Task | null): PipelineStage {
   const p = task?.progress;
@@ -93,7 +101,8 @@ export function stageRows(p: Pipeline, installTask: Task | null): StageRow[] {
   const packs = ("stage" in p && p.stage === "pack") || p.stageMs.pack !== undefined;
   // A folder from an archive unpacks it only when it must; the row shows once it has.
   const unpacked = ("stage" in p && p.stage === "extract") || p.stageMs.extract !== undefined;
-  const stages = stagesFor(p.mode, p.source, packs, unpacked);
+  const moved = ("stage" in p && p.stage === "move") || p.stageMs.move !== undefined;
+  const stages = withMove(stagesFor(p.mode, p.source, packs, unpacked), moved);
   const withMs = (stage: PipelineStage, state: RowState): StageRow =>
     p.stageMs[stage] !== undefined ? { stage, state, ms: p.stageMs[stage] } : { stage, state };
   if (p.phase === "done") return stages.map((s) => withMs(s, "done"));

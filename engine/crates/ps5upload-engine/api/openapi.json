@@ -1736,6 +1736,13 @@
               "null"
             ]
           },
+          "origin": {
+            "description": "The source this run started from when `source` is a copy of it made for this run (a\nserver archive copied here, an archive unpacked): it names the request in place of\n`source` (see `work_dir::fingerprint`), whose path is new every run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "output_dir": {
             "type": [
               "string",
@@ -1756,6 +1763,10 @@
             "description": "Leave the backport libraries in the game's `fakelib`/`fakelib2` out of the package, the\nemulators there kept (the inspection's `backport` lists both), as an image or folder\nbuild's `remove_backport` does. For a console whose own firmware runs the game: some\nbackport libraries stop saving from working there (CE-107098-5). Refused (400), with the\nreason, when the backport lowered `eboot.bin`'s SDK, or the game stays in asset packs\n(without `unpack_packs`) whose own list names them. A game with no backport library is\npackaged as it is. Not for a PS4 game.",
             "type": "boolean"
           },
+          "resume_only": {
+            "description": "Only ask: if this request's build is in the work folder from a run whose move failed,\nanswer a job that moves it, else `{\"kept\": false}`. Sent before a source is copied or\nunpacked, so a stopped move isn't preceded by doing all that again.",
+            "type": "boolean"
+          },
           "source": {
             "type": "string"
           },
@@ -1765,6 +1776,13 @@
           },
           "update": {
             "description": "A PS4 update to merge into the PS4 game `source` first (`ps5upload_fpkg::ps4_merge`):\nthe package is the game at the update's version.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "work_dir": {
+            "description": "Where to build before moving the result to `output_dir` (see `work_dir`).",
             "type": [
               "string",
               "null"
@@ -4803,6 +4821,13 @@
               "null"
             ]
           },
+          "origin": {
+            "description": "The source this run started from when `source` is a copy of it made for this run (a\nserver archive copied here, an archive unpacked): it names the request in place of\n`source` (see `work_dir::fingerprint`), whose path is new every run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "output_dir": {
             "description": "Where the image goes; the converter's output folder by default.",
             "type": [
@@ -4816,6 +4841,10 @@
           },
           "remove_backport": {
             "description": "Leave the backport libraries in the game's `fakelib`/`fakelib2` out of the image, the\nemulators there kept (the inspection's `backport` lists both). Refused, with the reason,\nwhen they can't go: the backport lowered `eboot.bin`'s SDK (nothing here restores it),\nor the game stays in asset packs whose own list names them. A game with no backport\nlibrary is converted as it is. Not with `edits`.",
+            "type": "boolean"
+          },
+          "resume_only": {
+            "description": "Only ask: if this request's build is in the work folder from a run whose move failed,\nanswer a job that moves it, else `{\"kept\": false}`. Sent before a source is copied or\nunpacked, so a stopped move isn't preceded by doing all that again.",
             "type": "boolean"
           },
           "source": {
@@ -4838,6 +4867,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "work_dir": {
+            "description": "Where to build before moving the result to `output_dir` (see `work_dir`).",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -4960,6 +4996,13 @@
           "source": {
             "description": "A `.zip`, `.7z` or `.rar` (the first volume of a multi-part set).",
             "type": "string"
+          },
+          "work_dir": {
+            "description": "Where to unpack instead of `output_dir` (see `work_dir`). Not with `free_archive`: that\nunpack is the game's only copy, and stays in the output folder.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5547,6 +5590,13 @@
               "null"
             ]
           },
+          "origin": {
+            "description": "The source this run started from when `source` is a copy of it made for this run (a\nserver archive copied here, an archive unpacked): it names the request in place of\n`source` (see `work_dir::fingerprint`), whose path is new every run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "output_dir": {
             "type": [
               "string",
@@ -5555,6 +5605,10 @@
           },
           "remove_backport": {
             "description": "Leave the game's backport libraries out of the folder, as an image build's\n`remove_backport` does, with the same refusals. Not with `entry`.",
+            "type": "boolean"
+          },
+          "resume_only": {
+            "description": "Only ask: if this request's build is in the work folder from a run whose move failed,\nanswer a job that moves it, else `{\"kept\": false}`. Sent before a source is copied or\nunpacked, so a stopped move isn't preceded by doing all that again.",
             "type": "boolean"
           },
           "source": {
@@ -5567,6 +5621,13 @@
           },
           "update": {
             "description": "A PS4 update merged into the PS4 game `source`, as an image build's `update`; the game\nmay then also be a folder. Not with `entry`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "work_dir": {
+            "description": "Where to build before moving the result to `output_dir` (see `work_dir`).",
             "type": [
               "string",
               "null"
@@ -8149,6 +8210,14 @@
               "plain_ampr_emu": {
                 "description": "Present for a PS5 game that is not in asset packs and carries an AMPR emulator in its\nfakelib: what a package's `leave_out_ampr_emu` would leave out, and why it can't when\nit can't (`refusal`).",
                 "x-rust-type": "crate::plain_emulator::PlainEmulator"
+              },
+              "work_free": {
+                "description": "Free bytes in the work folder, if one is set.",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -20819,6 +20888,13 @@
               "string",
               "null"
             ]
+          },
+          "work_dir": {
+            "description": "The work folder; its free space is answered as `work_free`.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -26768,6 +26844,21 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kept": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
           "202": {
             "content": {
               "application/json": {
@@ -27385,6 +27476,21 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kept": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
           "202": {
             "content": {
               "application/json": {
@@ -27427,7 +27533,7 @@
             "id_field": "job_id",
             "status": "/api/jobs/{id}"
           },
-          "response_schema": "struct"
+          "response_schema": "mixed"
         }
       }
     },
@@ -27544,6 +27650,21 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kept": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
           "202": {
             "content": {
               "application/json": {
@@ -27586,7 +27707,7 @@
             "id_field": "job_id",
             "status": "/api/jobs/{id}"
           },
-          "response_schema": "struct"
+          "response_schema": "mixed"
         }
       }
     },

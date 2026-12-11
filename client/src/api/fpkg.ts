@@ -6,7 +6,7 @@
 // browser build reaches the same routes through lib/browserInvoke.ts.
 
 import { invoke } from "../lib/invokeLogged";
-import { useConvertPrefs, type AmprEmuBuild, type ZstdRuntime } from "../state/convertPrefs";
+import { useConvertPrefs, workDirPref, type AmprEmuBuild, type ZstdRuntime } from "../state/convertPrefs";
 
 /** The game image filesystems the engine writes: UFS2 (`.ffpkg`, what ShadowMount+
  *  recommends), exFAT, or PFS (`.ffpfs`, experimental in ShadowMount+ 1.7). */
@@ -69,6 +69,8 @@ export interface FpkgInspection {
   planned_size: number;
   /** Bytes free where the output goes; null where the platform does not say. */
   output_free?: number | null;
+  /** Free bytes in the work folder, if one was sent. */
+  work_free?: number | null;
   checks: FpkgCheck[];
   /** Present for a title that reads its files through libSceAmpr: whether a game image can
    *  carry AMPR LZ4 asset packs, which the game's own ampr_emu (fakelib) must serve. */
@@ -141,8 +143,17 @@ export interface BackportInfo {
   needs_firmware?: string | null;
 }
 
+/** How this run came by its source: `origin` is what the user chose when the build reads a copy
+ *  made for this run (a server archive copied here, an archive unpacked); the engine names the
+ *  request by it, so a later run finds a build a stopped move left in the work folder.
+ *  `resumeOnly` only asks for that: a job moving it, or `{ kept: false }` with nothing started. */
+export interface RunSource {
+  origin?: string;
+  resumeOnly?: boolean;
+}
+
 /** Choices of one image or folder build that are off unless asked for. */
-export interface BuildExtras {
+export interface BuildExtras extends RunSource {
   /** Leave the backport libraries in the game's fakelib out of what is made. */
   removeBackport?: boolean;
   /** Once the output is read back in full and in place, move the source to the Trash. The
@@ -223,7 +234,7 @@ function amprZstd(level: number, runtime: ZstdRuntime | undefined, profileToml?:
   };
 }
 
-export interface FpkgBuildRequest {
+export interface FpkgBuildRequest extends RunSource {
   /** A game folder, an .exfat / .ffpkg / .ffpfsc image, or a .zip / .7z / .rar holding one. */
   source: string;
   /** Defaults to ~/Downloads/fpkgs in the engine. */
@@ -311,12 +322,13 @@ export const fpkg = {
   /** With `update`, the PS4 game `source` with that update merged in, or why they don't go
    *  together. */
   inspect: (source: string, outputDir?: string, update?: string) =>
-    invoke<FpkgInspection>("fpkg_inspect", { source, outputDir, update }),
+    invoke<FpkgInspection>("fpkg_inspect", { source, outputDir, update, workDir: workDirPref() }),
   /** Starts a job; poll it with jobStatus from api/ps5. */
   build: (req: FpkgBuildRequest) =>
     invoke<{ job_id: string }>("fpkg_build", {
       source: req.source,
       outputDir: req.outputDir,
+      workDir: workDirPref(),
       contentId: req.contentId,
       name: req.name,
       compression: req.compression,
@@ -340,6 +352,8 @@ export const fpkg = {
           : {}),
       ...(req.removeBackport ? { removeBackport: true } : {}),
       ...(req.ps4WholeGame ? { ps4WholeGame: true } : {}),
+      origin: req.origin,
+      resumeOnly: req.resumeOnly || undefined,
     }),
   /** Unpack a .zip / .7z / .rar into an unpack folder in `outputDir`, as a job; the job's
    *  `dest` is the game found inside. A RAR's password goes with it, never stored. With
@@ -350,6 +364,7 @@ export const fpkg = {
       source,
       outputDir,
       password,
+      workDir: workDirPref(),
       ...(freeArchive ? { freeArchive: true } : {}),
     }),
   /** Whether an archive can be unpacked with its own space given back, and how. Changes
@@ -414,8 +429,11 @@ export const fpkg = {
       removeBackport: extra?.removeBackport || undefined,
       deleteSource: extra?.deleteSource || undefined,
       archivePassword: extra?.archivePassword || undefined,
+      origin: extra?.origin,
+      resumeOnly: extra?.resumeOnly || undefined,
       source,
       outputDir,
+      workDir: workDirPref(),
       format,
       compress,
       amprZstd: lz4?.zstdLevel ? amprZstd(lz4.zstdLevel, lz4.zstdRuntime, lz4.profileToml) : undefined,
@@ -467,9 +485,12 @@ export const fpkg = {
       removeBackport: extra?.removeBackport || undefined,
       deleteSource: extra?.deleteSource || undefined,
       archivePassword: extra?.archivePassword || undefined,
+      origin: extra?.origin,
+      resumeOnly: extra?.resumeOnly || undefined,
       destination,
       source,
       outputDir,
+      workDir: workDirPref(),
       name,
       fullVerify,
       entry,

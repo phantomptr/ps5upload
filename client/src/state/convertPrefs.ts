@@ -23,6 +23,7 @@ const KEY_IMAGE_COMPRESS = "ps5upload.convert.image_compress";
 const KEY_IMAGE_LEVEL = "ps5upload.convert.image_level";
 const KEY_ZSTD_RUNTIME = "ps5upload.convert.zstd_runtime";
 const KEY_SERVER_DIR = "ps5upload.convert.server_dir";
+const KEY_WORK_DIR = "ps5upload.convert.work_dir";
 const IMAGE_LEVELS: readonly FfpfscLevel[] = ["fast", "balanced", "smallest"];
 const IMAGE_FORMATS: readonly ImageFormat[] = ["ffpkg", "exfat", "ffpfs"];
 const LEVELS: readonly FpkgCompression[] = ["stored", "fast", "balanced", "smallest"];
@@ -39,6 +40,10 @@ export type MakeKind = "pkg" | "image" | "folder";
 
 interface ConvertPrefs {
   outputDir: string;
+  /** Where a build writes and checks before the result goes to the Output folder (on the
+   *  engine's computer). Empty: everything happens in the Output folder. */
+  workDir: string;
+  setWorkDir: (dir: string) => void;
   /** In the Output folder (the default), or next to each game's own source. */
   outputPlace: OutputPlace;
   setOutputPlace: (place: OutputPlace) => void;
@@ -128,6 +133,11 @@ export function parseImageFormat(v: string | null): ImageFormat {
 
 export const useConvertPrefs = create<ConvertPrefs>((set) => ({
   outputDir: safeGetItem(KEY_DIR) ?? "",
+  workDir: safeGetItem(KEY_WORK_DIR) ?? "",
+  setWorkDir: (dir) => {
+    safeSetItem(KEY_WORK_DIR, dir);
+    set({ workDir: dir });
+  },
   outputPlace: parseOutputPlace(safeGetItem(KEY_PLACE)),
   setOutputPlace: (place) => {
     const v = parseOutputPlace(place);
@@ -207,10 +217,11 @@ export const useConvertPrefs = create<ConvertPrefs>((set) => ({
 
 // A change synced from another device shows at once (lib/liveSettings).
 registerSettingReload(
-  [KEY_DIR, KEY_PLACE, KEY_VERIFY_CHUNK, KEY_FULL_VERIFY, KEY_ADD_AMPR_EMU, KEY_AMPR_EMU_BUILD, KEY_MAKE, KEY_IMAGE_FORMAT, KEY_IMAGE_COMPRESS, KEY_IMAGE_LEVEL, KEY_ZSTD_RUNTIME, KEY_SERVER_DIR, "ps5upload.convert.compression"],
+  [KEY_DIR, KEY_WORK_DIR, KEY_PLACE, KEY_VERIFY_CHUNK, KEY_FULL_VERIFY, KEY_ADD_AMPR_EMU, KEY_AMPR_EMU_BUILD, KEY_MAKE, KEY_IMAGE_FORMAT, KEY_IMAGE_COMPRESS, KEY_IMAGE_LEVEL, KEY_ZSTD_RUNTIME, KEY_SERVER_DIR, "ps5upload.convert.compression"],
   () =>
     useConvertPrefs.setState({
       outputDir: safeGetItem(KEY_DIR) ?? "",
+      workDir: safeGetItem(KEY_WORK_DIR) ?? "",
       outputPlace: parseOutputPlace(safeGetItem(KEY_PLACE)),
       compression: storedLevel(),
       verifyChunkKib: parseVerifyChunkKib(safeGetItem(KEY_VERIFY_CHUNK)),
@@ -225,3 +236,9 @@ registerSettingReload(
       serverDir: parseServerDir(safeGetItem(KEY_SERVER_DIR)),
     }),
 );
+
+/** The work folder to send with a build, or undefined when blank. */
+export function workDirPref(): string | undefined {
+  const dir = useConvertPrefs.getState().workDir.trim();
+  return dir || undefined;
+}

@@ -156,6 +156,17 @@ const STAGES: [build::Stage; 5] = [
     build::Stage::Verify,
 ];
 
+/// Stage index of the move to the output folder, after the build's own stages.
+const MOVE_AT: u64 = build::STAGE_COUNT as u64;
+
+/// A package build's stage (id, index) at `at`.
+fn build_stage_at(at: u64) -> Option<(&'static str, u32)> {
+    if at == MOVE_AT {
+        return Some((crate::work_dir::MOVE_STAGE, build::STAGE_COUNT));
+    }
+    STAGES.get(at as usize).map(|s| (s.id(), s.index()))
+}
+
 #[derive(Deserialize)]
 pub(crate) struct InspectReq {
     /// A game folder, or a `.exfat` / `.ffpkg` / `.ffpfsc` mount image.
@@ -164,6 +175,9 @@ pub(crate) struct InspectReq {
     /// the room left.
     #[serde(default)]
     output_dir: Option<String>,
+    /// The work folder; its free space is answered as `work_free`.
+    #[serde(default)]
+    work_dir: Option<String>,
     /// A PS4 update to look at merged into the game `source` (see `ps5upload_fpkg::ps4_merge`):
     /// the answer is the merged game's, or why the two don't go together.
     #[serde(default)]
@@ -172,11 +186,24 @@ pub(crate) struct InspectReq {
 
 pub(crate) use ps5upload_convert_core::refusal::{patch_refusal, ps4_refusal};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub(crate) struct BuildReq {
     source: String,
     #[serde(default)]
     output_dir: Option<String>,
+    /// Where to build before moving the result to `output_dir` (see `work_dir`).
+    #[serde(default)]
+    work_dir: Option<String>,
+    /// The source this run started from when `source` is a copy of it made for this run (a
+    /// server archive copied here, an archive unpacked): it names the request in place of
+    /// `source` (see `work_dir::fingerprint`), whose path is new every run.
+    #[serde(default)]
+    origin: Option<String>,
+    /// Only ask: if this request's build is in the work folder from a run whose move failed,
+    /// answer a job that moves it, else `{"kept": false}`. Sent before a source is copied or
+    /// unpacked, so a stopped move isn't preceded by doing all that again.
+    #[serde(default)]
+    resume_only: bool,
     /// Overrides the content id `param.json` declares.
     #[serde(default)]
     content_id: Option<String>,
@@ -428,6 +455,9 @@ struct InspectResponse {
     /// Trash. Absent when it could.
     #[serde(skip_serializing_if = "Option::is_none")]
     delete_source_refusal: Option<String>,
+    /// Free bytes in the work folder, if one is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work_free: Option<u64>,
 }
 
 fn min_firmware_of(source: &Path, declared: Option<&str>) -> Option<String> {
@@ -517,7 +547,11 @@ pub(crate) async fn fpkg_inspect_handler(
         .to_string_lossy()
         .into_owned();
     let update = update_path(req.update.as_deref());
+    let work = crate::work_dir::resolve(req.work_dir.as_deref())
+        .ok()
+        .flatten();
     let result = tokio::task::spawn_blocking(move || {
+        let work_free = work.as_deref().and_then(build::free_bytes);
         // A game folder on a NAS share the OS mounted: names the share made up would become
         // the package's file names (see smb_fs::samba_renamed_message).
         let dir = Path::new(&source);
@@ -541,6 +575,7 @@ pub(crate) async fn fpkg_inspect_handler(
             backport,
             plain_ampr_emu,
             delete_source_refusal: crate::source_removal::source_refusal(Path::new(&source)),
+            work_free,
         })
     })
     .await;
@@ -606,19 +641,13 @@ fn delete_built_with(
 }
 
 /// [`folder_build::keep_both_stem`] off the request threads: every try looks at the output
-/// folder (twice), up to 999 tries, on a drive that may be asleep or a network mount.
-async fn free_stem(
-    stem: String,
-    path_of: impl Fn(&str) -> PathBuf + Send + 'static,
-) -> Option<String> {
-    tokio::task::spawn_blocking(move || {
-        crate::folder_build::keep_both_stem(&stem, |c| {
-            crate::folder_build::name_in_use(&path_of(c))
-        })
-    })
-    .await
-    .ok()
-    .flatten()
+/// folder (and the work folder), up to 999 tries, on a drive that may be asleep or a network
+/// mount. `taken` says whether a candidate stem is in use.
+async fn free_stem(stem: String, taken: impl Fn(&str) -> bool + Send + 'static) -> Option<String> {
+    tokio::task::spawn_blocking(move || crate::folder_build::keep_both_stem(&stem, taken))
+        .await
+        .ok()
+        .flatten()
 }
 
 #[derive(Deserialize)]
@@ -956,10 +985,32 @@ pub(crate) async fn fpkg_build_handler(
     Json(req): Json<BuildReq>,
 ) -> impl IntoResponse {
     let out = output_dir(req.output_dir.as_deref());
+    let fingerprint = crate::work_dir::fingerprint_off_thread(&req).await;
+    if req.resume_only {
+        let work = req.work_dir.clone();
+        let source = req.source.clone();
+        return resume_only(
+            &state,
+            "package",
+            work,
+            out,
+            &source,
+            req.full_verify,
+            &fingerprint,
+        )
+        .await;
+    }
     let source = resolve_engine_path(&req.source)
         .to_string_lossy()
         .into_owned();
     let source_path = PathBuf::from(&source);
+    let place = match prepare_work(req.work_dir.clone(), &out, Some(&source_path)).await {
+        Ok(place) => place,
+        Err((code, why)) => return json_err(code, why).into_response(),
+    };
+    let build_dir = place
+        .as_ref()
+        .map_or_else(|| out.clone(), |p| p.dir.clone());
     // Registered as reading its source from before the inspection reads it to the job's end:
     // an in-place edit of it can't start meanwhile, nor this while one runs.
     let reading = match crate::image_edit_in_place::Reading::take(&source_path) {
@@ -1051,7 +1102,18 @@ pub(crate) async fn fpkg_build_handler(
     // A PS4 game (or one with its update merged in) becomes a PS4 package; without param.json
     // there is no PS5 title to package (#596).
     if inspection.ps4_game || inspection.ps4_kind.is_some() || update.is_some() {
-        return ps4_package_build(state, req, out, source_path, update, inspection, reading).await;
+        return ps4_package_build(
+            state,
+            req,
+            fingerprint,
+            out,
+            place,
+            source_path,
+            update,
+            inspection,
+            reading,
+        )
+        .await;
     }
     if inspection
         .checks
@@ -1082,17 +1144,60 @@ pub(crate) async fn fpkg_build_handler(
         });
     let stem = match stem {
         Some(s) if req.keep_both => {
-            let dir = out.clone();
+            let (dir, job) = (out.clone(), place.as_ref().map(|p| p.dir.clone()));
             Some(
-                free_stem(s.clone(), move |c| dir.join(format!("{c}.pkg")))
-                    .await
-                    .unwrap_or(s),
+                free_stem(s.clone(), move |c| {
+                    crate::work_dir::name_taken(&dir, job.as_deref(), &format!("{c}.pkg"))
+                })
+                .await
+                .unwrap_or(s),
             )
         }
         other => other,
     };
     let chosen_name = stem.clone().filter(|_| req.keep_both);
-    let partial = match stem.map(|stem| out.join(format!("{stem}.pkg.partial"))) {
+    if let Some(p) = &place {
+        // The build only checks its own folder for the name.
+        if let Some(stem) = stem.as_deref() {
+            let final_path = out.join(format!("{stem}.pkg"));
+            if final_path.exists() {
+                return json_err(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "output already exists: {}; choose another output folder or name",
+                        final_path.display()
+                    ),
+                )
+                .into_response();
+            }
+            let kept = KeptBuild {
+                kind: "package",
+                source: source_path.clone(),
+                built: build_dir.join(format!("{stem}.pkg")),
+                target: final_path,
+                place: p.clone(),
+                full_check: req.full_verify,
+                content_id: req
+                    .content_id
+                    .clone()
+                    .filter(|c| !c.trim().is_empty())
+                    .or_else(|| inspection.content_id.clone()),
+                delete_source: false,
+            };
+            if let Some(response) = resume_kept(&state, kept, &fingerprint).await {
+                return response;
+            }
+        }
+    }
+    if let Some(why) = place
+        .as_ref()
+        .filter(|p| p.moves)
+        .and_then(|_| build::free_bytes(&out))
+        .and_then(|free| crate::folder_build::shortfall(free, inspection.planned_size, &out))
+    {
+        return json_err(StatusCode::BAD_REQUEST, why).into_response();
+    }
+    let partial = match stem.map(|stem| build_dir.join(format!("{stem}.pkg.partial"))) {
         Some(path) => match claim_off_thread(path.clone()).await {
             Some(w) => Some(w),
             None => return already_building(&path),
@@ -1135,6 +1240,7 @@ pub(crate) async fn fpkg_build_handler(
     let tick_bytes = bytes.clone();
     let tick_total = total.clone();
     let tick_stage = stage.clone();
+    let stage_count = build::STAGE_COUNT + u32::from(place.as_ref().is_some_and(|p| p.moves));
     let ticker = tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1153,16 +1259,16 @@ pub(crate) async fn fpkg_build_handler(
                         tick_total.load(Ordering::Relaxed),
                     );
                     let at = tick_stage.load(Ordering::Relaxed);
-                    *stage = STAGES.get(at as usize).map(|s| JobStage {
-                        id: s.id().to_string(),
-                        index: s.index(),
-                        count: build::STAGE_COUNT,
+                    let named = build_stage_at(at);
+                    *stage = named.map(|(id, index)| JobStage {
+                        id: id.to_string(),
+                        index,
+                        count: stage_count,
                         done,
                         total: of,
                     });
-                    if let Some(s) = STAGES.get(at as usize) {
-                        let overall =
-                            overall_progress(job_total, s.index(), build::STAGE_COUNT, done, of);
+                    if let Some((_, index)) = named {
+                        let overall = overall_progress(job_total, index, stage_count, done, of);
                         *bytes_sent = (*bytes_sent).max(overall);
                     }
                     *total_bytes = job_total;
@@ -1199,7 +1305,8 @@ pub(crate) async fn fpkg_build_handler(
             started_at_ms,
         );
         sweep_output_leftovers(&out);
-        let mut request = BuildRequest::new(&request_source, &out);
+        crate::work_dir::sweep_for(place.as_ref());
+        let mut request = BuildRequest::new(&request_source, &build_dir);
         request.content_id = req.content_id.filter(|id| !id.trim().is_empty());
         request.file_name = chosen_name.or(req.name.filter(|name| !name.trim().is_empty()));
         if let Some(passcode) = req.passcode.filter(|p| !p.is_empty()) {
@@ -1237,9 +1344,39 @@ pub(crate) async fn fpkg_build_handler(
             crate::engine_log::record("info", format!("fpkg: {line}"));
         };
         let outcome = build::build_controlled(&request, &mut phase, &mut control);
+        // `partial` stays claimed during the move, so a retry can't move it concurrently.
+        let outcome = match (outcome, &place) {
+            (Ok(mut report), Some(p)) => {
+                crate::work_dir::note_request(&report.path, &fingerprint, Some(&report.content_id));
+                let target = out.join(report.path.file_name().unwrap_or_default());
+                if p.moves {
+                    stage.store(MOVE_AT, Ordering::Relaxed);
+                    bytes.store(0, Ordering::Relaxed);
+                    total.store(report.size, Ordering::Relaxed);
+                }
+                match crate::work_dir::place(
+                    &report.path,
+                    &target,
+                    req.full_verify,
+                    &cancel,
+                    &mut |done, of| {
+                        bytes.store(done, Ordering::Relaxed);
+                        total.store(of, Ordering::Relaxed);
+                    },
+                ) {
+                    Ok(()) => {
+                        report.path = target;
+                        Ok(report)
+                    }
+                    Err(why) => Err(ps5upload_fpkg::Error::Format(why)),
+                }
+            }
+            (outcome, _) => outcome,
+        };
         drop(partial);
         if outcome.is_err() {
             sweep_output_leftovers(&out);
+            crate::work_dir::sweep_for(place.as_ref());
         }
         let completed_at_ms = now_ms();
         drop(ticker);
@@ -1311,10 +1448,13 @@ pub(crate) async fn fpkg_build_handler(
 /// A PS4 game, or a PS4 game with its update merged in, as a PS4 fake package
 /// (`ps5upload_fpkg::ps4_pkg_write`), then read back with our PS4 reader and compared file by
 /// file. Its files go in as they are: no case fixes and no signing, which are a PS5 package's.
+#[allow(clippy::too_many_arguments)]
 async fn ps4_package_build(
     state: AppState,
     req: BuildReq,
+    fingerprint: String,
     out: PathBuf,
+    place: Option<crate::work_dir::Place>,
     source_path: PathBuf,
     update: Option<PathBuf>,
     inspection: build::Inspection,
@@ -1422,10 +1562,12 @@ async fn ps4_package_build(
         })
         .unwrap_or_else(|| "ps4-game".to_string());
     let stem = if req.keep_both {
-        let dir = out.clone();
-        free_stem(stem.clone(), move |c| dir.join(format!("{c}.pkg")))
-            .await
-            .unwrap_or(stem)
+        let (dir, job) = (out.clone(), place.as_ref().map(|p| p.dir.clone()));
+        free_stem(stem.clone(), move |c| {
+            crate::work_dir::name_taken(&dir, job.as_deref(), &format!("{c}.pkg"))
+        })
+        .await
+        .unwrap_or(stem)
     } else {
         stem
     };
@@ -1440,7 +1582,34 @@ async fn ps4_package_build(
         )
         .into_response();
     }
-    let partial_path = out.join(format!("{stem}.pkg.partial"));
+    let moves = place.as_ref().is_some_and(|p| p.moves);
+    if let Some(why) = moves
+        .then(|| build::free_bytes(&out))
+        .flatten()
+        .and_then(|free| crate::folder_build::shortfall(free, inspection.bytes, &out))
+    {
+        return json_err(StatusCode::BAD_REQUEST, why).into_response();
+    }
+    let build_dir = place
+        .as_ref()
+        .map_or_else(|| out.clone(), |p| p.dir.clone());
+    let built_path = build_dir.join(format!("{stem}.pkg"));
+    if let Some(p) = &place {
+        let kept = KeptBuild {
+            kind: "package",
+            source: source_path.clone(),
+            built: built_path.clone(),
+            target: final_path.clone(),
+            place: p.clone(),
+            full_check: req.full_verify,
+            content_id: inspection.content_id.clone(),
+            delete_source: false,
+        };
+        if let Some(response) = resume_kept(&state, kept, &fingerprint).await {
+            return response;
+        }
+    }
+    let partial_path = build_dir.join(format!("{stem}.pkg.partial"));
     let partial = match claim_off_thread(partial_path.clone()).await {
         Some(w) => w,
         None => return already_building(&partial_path),
@@ -1495,18 +1664,19 @@ async fn ps4_package_build(
                         tick_total.load(Ordering::Relaxed),
                     );
                     let at = tick_stage.load(Ordering::Relaxed);
-                    *stage = STAGES.get(at as usize).map(|s| JobStage {
-                        id: s.id().to_string(),
-                        index: s.index(),
-                        count: build::STAGE_COUNT,
+                    let named = build_stage_at(at);
+                    *stage = named.map(|(id, index)| JobStage {
+                        id: id.to_string(),
+                        index,
+                        count: build::STAGE_COUNT + u32::from(moves),
                         done,
                         total: of,
                     });
-                    if let Some(s) = STAGES.get(at as usize) {
+                    if let Some((_, index)) = named {
                         let overall = overall_progress(
                             job_total,
-                            s.index().saturating_sub(build::Stage::Write.index()),
-                            2,
+                            index.saturating_sub(build::Stage::Write.index()),
+                            2 + u32::from(moves),
                             done,
                             of,
                         );
@@ -1541,9 +1711,12 @@ async fn ps4_package_build(
             started_at_ms,
         );
         sweep_output_leftovers(&out);
+        crate::work_dir::sweep_for(place.as_ref());
         let outcome = (|| -> Result<ps4w::Written, String> {
             std::fs::create_dir_all(&out)
                 .map_err(|e| ps5upload_fpkg::finish::write_error(&out, &e))?;
+            std::fs::create_dir_all(&build_dir)
+                .map_err(|e| ps5upload_fpkg::finish::write_error(&build_dir, &e))?;
             let mut file = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -1595,14 +1768,32 @@ async fn ps4_package_build(
             let mut kept = false;
             ps5upload_convert_core::safe_write::name_finished(
                 &partial_path,
-                &final_path,
+                &built_path,
                 &mut kept,
             )?;
+            if place.is_some() {
+                crate::work_dir::note_request(&built_path, &fingerprint, Some(&written.content_id));
+                if moves {
+                    stage.store(MOVE_AT, Ordering::Relaxed);
+                    bytes.store(0, Ordering::Relaxed);
+                }
+                crate::work_dir::place(
+                    &built_path,
+                    &final_path,
+                    req.full_verify,
+                    &cancel,
+                    &mut |done, of| {
+                        bytes.store(done, Ordering::Relaxed);
+                        total.store(of, Ordering::Relaxed);
+                    },
+                )?;
+            }
             Ok(written)
         })();
         drop(partial);
         if outcome.is_err() {
             sweep_output_leftovers(&out);
+            crate::work_dir::sweep_for(place.as_ref());
         }
         let completed_at_ms = now_ms();
         drop(ticker);
@@ -1760,7 +1951,7 @@ mod path_tests {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub(crate) struct ExfatBuildReq {
     /// A game folder (one with `sce_sys` in it) or image, on this computer, a saved server
     /// (`remote://`) or a console (`ps5://`); or a `.zip`, `.7z` or `.rar` on this computer (a
@@ -1772,6 +1963,19 @@ pub(crate) struct ExfatBuildReq {
     /// Where the image goes; the converter's output folder by default.
     #[serde(default)]
     output_dir: Option<String>,
+    /// Where to build before moving the result to `output_dir` (see `work_dir`).
+    #[serde(default)]
+    work_dir: Option<String>,
+    /// The source this run started from when `source` is a copy of it made for this run (a
+    /// server archive copied here, an archive unpacked): it names the request in place of
+    /// `source` (see `work_dir::fingerprint`), whose path is new every run.
+    #[serde(default)]
+    origin: Option<String>,
+    /// Only ask: if this request's build is in the work folder from a run whose move failed,
+    /// answer a job that moves it, else `{"kept": false}`. Sent before a source is copied or
+    /// unpacked, so a stopped move isn't preceded by doing all that again.
+    #[serde(default)]
+    resume_only: bool,
     /// `exfat` (the default), `ffpkg` (UFS2, what ShadowMountPlus recommends) or `ffpfs`
     /// (PFS, experimental in ShadowMountPlus 1.7).
     #[serde(default)]
@@ -1881,7 +2085,7 @@ pub(crate) struct ExfatBuildReq {
 }
 
 /// Where an image build puts the image.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum ImageDestinationReq {
     /// This computer: `output_dir`.
@@ -2264,7 +2468,7 @@ fn update_path(update: Option<&str>) -> Option<PathBuf> {
         .map(resolve_engine_path)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, serde::Serialize)]
 pub(crate) struct AmprZstdReq {
     /// 1 to 22; 5 when absent.
     #[serde(default)]
@@ -2358,7 +2562,7 @@ fn open_unpacked_without_emulator() -> OpenUnpacked {
 /// computer at `path`, replacing what is there; `{"op":"rename","from":…,"to":…}` renames or
 /// moves a file or folder to a path nothing is at yet; `{"op":"mkdir","path":…}` makes a new
 /// empty folder. They are applied in order, each seeing what the ones before it did.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, serde::Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(crate) enum ImageEditReq {
     Delete { path: String },
@@ -2422,7 +2626,7 @@ pub(crate) fn open_edited(source: &Path, edits: &[ImageEditReq]) -> Result<Edite
     })
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, serde::Serialize, Default)]
 pub(crate) struct AmprLz4Req {
     /// 1 (fastest) to 12 (smallest); 9 when absent.
     #[serde(default)]
@@ -2533,6 +2737,26 @@ pub(crate) async fn exfat_build_handler(
     State(state): State<AppState>,
     Json(mut req): Json<ExfatBuildReq>,
 ) -> impl IntoResponse {
+    let fingerprint = crate::work_dir::fingerprint_off_thread(&req).await; // Before `req` is changed below.
+    if req.resume_only {
+        // Only a build into the output folder has a work folder; an edited copy is never
+        // made from a copied or unpacked source.
+        let here = matches!(req.destination, None | Some(ImageDestinationReq::Local));
+        if !here || req.in_place || !req.edits.is_empty() {
+            return (StatusCode::OK, Json(serde_json::json!({ "kept": false }))).into_response();
+        }
+        let out = output_dir(req.output_dir.as_deref());
+        return resume_only(
+            &state,
+            "image",
+            req.work_dir.clone(),
+            out,
+            &req.source,
+            req.full_verify || req.delete_source,
+            &fingerprint,
+        )
+        .await;
+    }
     let source = resolve_engine_path(&req.source);
     if req.in_place && req.edits.is_empty() {
         return json_err(
@@ -2780,9 +3004,10 @@ pub(crate) async fn exfat_build_handler(
     // asked there).
     let named = if req.keep_both && !straight {
         let dir = out_dir.clone();
+        let job = crate::work_dir::job_dir_for(req.work_dir.as_deref(), &out_dir);
         free_stem(crate::image_build::stem_of(&named), move |stem| {
             let (name, _) = crate::image_build::output_names(Path::new(stem), format, compress);
-            dir.join(name)
+            crate::work_dir::name_taken(&dir, job.as_deref(), &name)
         })
         .await
         .map_or(named, PathBuf::from)
@@ -2821,6 +3046,35 @@ pub(crate) async fn exfat_build_handler(
         )
         .into_response();
     }
+    let place = if straight {
+        None
+    } else {
+        match prepare_work(req.work_dir.clone(), &out_dir, Some(&source)).await {
+            Ok(place) => place,
+            Err((code, why)) => return json_err(code, why).into_response(),
+        }
+    };
+    let build_at = place
+        .as_ref()
+        .map_or_else(|| output.clone(), |p| p.dir.join(&out_name));
+    // Deleting the source implies a full verify; the copy to the output folder gets one too.
+    let full_check = req.full_verify || req.delete_source;
+    if let Some(p) = &place {
+        let kept = KeptBuild {
+            kind: "image",
+            source: source.clone(),
+            built: build_at.clone(),
+            target: output.clone(),
+            place: p.clone(),
+            full_check,
+            content_id: None,
+            delete_source: req.delete_source,
+        };
+        if let Some(response) = resume_kept(&state, kept, &fingerprint).await {
+            return response;
+        }
+    }
+    let moves = place.as_ref().is_some_and(|p| p.moves);
     // "Move the source to the Trash once the output is verified": refused here, with the
     // reason, when it could not be honoured, and what the source is now is noted before
     // anything reads it.
@@ -3038,15 +3292,26 @@ pub(crate) async fn exfat_build_handler(
         // rather than filling the drive and failing near the end. A compressed one or LZ4 packs may
         // well fit in less, so the screen warns and it goes ahead.
         // Straight to a console, the console's own room is checked once the image's size is planned.
-        let partial_out = PathBuf::from(format!("{}.partial", output.display()));
+        let partial_out = PathBuf::from(format!("{}.partial", build_at.display()));
         if !straight && !compress && packs.is_none() && zstd_level.is_none() {
             // What a build that stopped part way left is room too: the build goes on from it or
             // clears it. Counted as taken, a retry of a 100 GB image stopped at 60 GB was refused
             // for the 60 GB its own partial held, every time, until that file was deleted by hand.
             let held = leftover_bytes(&partial_out);
-            if let Some(why) = build::free_bytes(&out_dir).and_then(|free| {
-                crate::folder_build::shortfall(free.saturating_add(held), total, &out_dir)
+            let build_dir = place
+                .as_ref()
+                .map_or(out_dir.as_path(), |p| p.dir.as_path());
+            if let Some(why) = build::free_bytes(build_dir).and_then(|free| {
+                crate::folder_build::shortfall(free.saturating_add(held), total, build_dir)
             }) {
+                return json_err(StatusCode::BAD_REQUEST, why).into_response();
+            }
+            // When copied, the output folder needs the room too.
+            if let Some(why) = moves
+                .then(|| build::free_bytes(&out_dir))
+                .flatten()
+                .and_then(|free| crate::folder_build::shortfall(free, total, &out_dir))
+            {
                 return json_err(StatusCode::BAD_REQUEST, why).into_response();
             }
         }
@@ -3065,7 +3330,7 @@ pub(crate) async fn exfat_build_handler(
         let spool = if straight {
             crate::image_build::stream_spool(&claimed)
         } else {
-            crate::image_build::lz4_spool(&output)
+            crate::image_build::lz4_spool(&build_at)
         };
         let spooling = match straight && packs.is_none() {
             true => None,
@@ -3147,6 +3412,7 @@ pub(crate) async fn exfat_build_handler(
             );
             if !straight {
                 sweep_output_leftovers(&out_dir);
+                crate::work_dir::sweep_for(place.as_ref());
             } else if packs.is_some() {
                 // What killed builds left in the data folder's spools, none of them running.
                 if let Some(dir) = spool.parent() {
@@ -3163,6 +3429,9 @@ pub(crate) async fn exfat_build_handler(
                 (false, true) => &["plan", "compress", "write", "verify"],
                 (false, false) => &["plan", "write", "verify"],
             };
+            let stages: Vec<&str> = (stages.iter().copied())
+                .chain(moves.then_some(crate::work_dir::MOVE_STAGE))
+                .collect();
             // The job's bytes are the whole build's (see `overall_progress`); the stage's own are in
             // its `stage`.
             let job_total = total;
@@ -3257,7 +3526,7 @@ pub(crate) async fn exfat_build_handler(
                                 zstd_rules.as_deref(),
                                 runtime.insert(r),
                                 tree,
-                                &output,
+                                &build_at,
                                 mode,
                                 verify_chunk,
                                 &cancel,
@@ -3270,7 +3539,7 @@ pub(crate) async fn exfat_build_handler(
                         inner_name.as_deref(),
                         level,
                         tree,
-                        &output,
+                        &build_at,
                         packs,
                         mode,
                         verify_chunk,
@@ -3289,7 +3558,7 @@ pub(crate) async fn exfat_build_handler(
                                 level,
                                 stamp,
                                 &mut indexed,
-                                &output,
+                                &build_at,
                                 mode,
                                 verify_chunk,
                                 &cancel,
@@ -3301,7 +3570,7 @@ pub(crate) async fn exfat_build_handler(
                                 level,
                                 stamp,
                                 tree,
-                                &output,
+                                &build_at,
                                 mode,
                                 verify_chunk,
                                 &cancel,
@@ -3312,10 +3581,31 @@ pub(crate) async fn exfat_build_handler(
                     }
                 }),
             };
+            let ended = match ended {
+                Ended::Local(Ok(built)) if place.is_some() => {
+                    crate::work_dir::note_request(&build_at, &fingerprint, None);
+                    Ended::Local(
+                        crate::work_dir::place(
+                            &build_at,
+                            &output,
+                            full_check,
+                            &cancel,
+                            &mut |done, of| {
+                                if moves {
+                                    report(crate::work_dir::MOVE_STAGE, done, of)
+                                }
+                            },
+                        )
+                        .map(|()| built),
+                    )
+                }
+                other => other,
+            };
             drop(writing);
             drop(spooling);
             if matches!(ended, Ended::Local(Err(_))) {
                 sweep_output_leftovers(&out_dir);
+                crate::work_dir::sweep_for(place.as_ref());
             }
             let completed_at_ms = now_ms();
             drop(ticker);
@@ -3530,7 +3820,7 @@ pub(crate) async fn exfat_build_handler(
     answer_or_hand_off(&handoff_state, job_id, rest).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub(crate) struct FolderBuildReq {
     /// A game image (`.exfat`, `.ffpkg`/`.ufs2`, `.ffpfs`, `.ffpfsc`) or a debug-key `.pkg`,
     /// on this computer, a saved server (`remote://`) or a console (`ps5://`); or a `.zip`,
@@ -3539,6 +3829,19 @@ pub(crate) struct FolderBuildReq {
     source: String,
     #[serde(default)]
     output_dir: Option<String>,
+    /// Where to build before moving the result to `output_dir` (see `work_dir`).
+    #[serde(default)]
+    work_dir: Option<String>,
+    /// The source this run started from when `source` is a copy of it made for this run (a
+    /// server archive copied here, an archive unpacked): it names the request in place of
+    /// `source` (see `work_dir::fingerprint`), whose path is new every run.
+    #[serde(default)]
+    origin: Option<String>,
+    /// Only ask: if this request's build is in the work folder from a run whose move failed,
+    /// answer a job that moves it, else `{"kept": false}`. Sent before a source is copied or
+    /// unpacked, so a stopped move isn't preceded by doing all that again.
+    #[serde(default)]
+    resume_only: bool,
     /// The folder's name; the source file's name without its extension when absent.
     #[serde(default)]
     name: Option<String>,
@@ -3770,6 +4073,27 @@ pub(crate) async fn folder_build_handler(
     Json(mut req): Json<FolderBuildReq>,
 ) -> impl IntoResponse {
     use crate::folder_build;
+    let fingerprint = crate::work_dir::fingerprint_off_thread(&req).await; // Before `req` is changed below.
+    if req.resume_only {
+        // A folder written straight to a server has no work folder.
+        if matches!(
+            req.destination,
+            Some(ImageDestinationReq::Console { .. } | ImageDestinationReq::Server { .. })
+        ) {
+            return (StatusCode::OK, Json(serde_json::json!({ "kept": false }))).into_response();
+        }
+        let out = output_dir(req.output_dir.as_deref());
+        return resume_only(
+            &state,
+            "folder",
+            req.work_dir.clone(),
+            out,
+            &req.source,
+            req.full_verify || req.delete_source,
+            &fingerprint,
+        )
+        .await;
+    }
     let source = resolve_engine_path(&req.source);
     // Registered as reading its source from before its first read to the job's end: an
     // in-place edit of it can't start meanwhile, nor this while one runs.
@@ -3994,9 +4318,12 @@ pub(crate) async fn folder_build_handler(
     // On a server, a name already taken is refused when the job starts (it is asked there).
     let name = if req.keep_both && to_server.is_none() {
         let dir = out_dir.clone();
-        free_stem(name.clone(), move |c| dir.join(c))
-            .await
-            .unwrap_or(name)
+        let job = crate::work_dir::job_dir_for(req.work_dir.as_deref(), &out_dir);
+        free_stem(name.clone(), move |c| {
+            crate::work_dir::name_taken(&dir, job.as_deref(), c)
+        })
+        .await
+        .unwrap_or(name)
     } else {
         name
     };
@@ -4046,6 +4373,35 @@ pub(crate) async fn folder_build_handler(
         )
         .into_response();
     }
+    let place = if to_server.is_some() {
+        None
+    } else {
+        match prepare_work(req.work_dir.clone(), &out_dir, Some(&source)).await {
+            Ok(place) => place,
+            Err((code, why)) => return json_err(code, why).into_response(),
+        }
+    };
+    let build_target = place
+        .as_ref()
+        .map_or_else(|| target.clone(), |p| p.dir.join(&name));
+    // Deleting the source implies a full verify; the copy to the output folder gets one too.
+    let full_check = req.full_verify || req.delete_source;
+    if let Some(p) = &place {
+        let kept = KeptBuild {
+            kind: "folder",
+            source: source.clone(),
+            built: build_target.clone(),
+            target: target.clone(),
+            place: p.clone(),
+            full_check,
+            content_id: None,
+            delete_source: req.delete_source,
+        };
+        if let Some(response) = resume_kept(&state, kept, &fingerprint).await {
+            return response;
+        }
+    }
+    let moves = place.as_ref().is_some_and(|p| p.moves);
     // As for an image: refused here when the source could not go afterwards.
     let removal = if req.delete_source {
         let why = if entry.is_some() {
@@ -4228,16 +4584,28 @@ pub(crate) async fn folder_build_handler(
         };
         // Packs may well fit in less, as for an image: no refusal before the first write. On a
         // server, the server's own room is asked once the job starts.
-        if let Some(why) = build::free_bytes(&out_dir)
-            .and_then(|free| crate::folder_build::shortfall(free, total, &out_dir))
+        let build_dir = place
+            .as_ref()
+            .map_or(out_dir.as_path(), |p| p.dir.as_path());
+        if let Some(why) = build::free_bytes(build_dir)
+            .and_then(|free| crate::folder_build::shortfall(free, total, build_dir))
             .filter(|_| zstd.is_none() && lz4.is_none() && to_server.is_none())
+        {
+            return json_err(StatusCode::BAD_REQUEST, why).into_response();
+        }
+        // When copied, the output folder needs the room too.
+        if let Some(why) = moves
+            .then(|| build::free_bytes(&out_dir))
+            .flatten()
+            .and_then(|free| crate::folder_build::shortfall(free, total, &out_dir))
+            .filter(|_| zstd.is_none() && lz4.is_none())
         {
             return json_err(StatusCode::BAD_REQUEST, why).into_response();
         }
         // Two builds into one server folder would wreck each other, as two into one folder here.
         let claimed = match &to_server {
             Some(d) => PathBuf::from(d.url(&d.path_of(&name))),
-            None => partial.clone(),
+            None => folder_build::partial_of(&build_target),
         };
         let Some(writing) = claim_off_thread(claimed.clone()).await else {
             return already_building(&claimed);
@@ -4246,7 +4614,7 @@ pub(crate) async fn folder_build_handler(
         // engine's data folder.
         let spool = match &to_server {
             Some(_) => crate::image_build::stream_spool(&claimed),
-            None => crate::image_build::lz4_spool(&target),
+            None => crate::image_build::lz4_spool(&build_target),
         };
         let spooling = match lz4.is_some() {
             false => None,
@@ -4335,12 +4703,16 @@ pub(crate) async fn folder_build_handler(
                     sweep_output_leftovers(dir);
                 }
             }
+            crate::work_dir::sweep_for(place.as_ref());
             // Packs are made first: the stage list says so.
             let stages: &[&str] = if zstd.is_some() || lz4.is_some() {
                 &["pack", "write", "verify"]
             } else {
                 &["write", "verify"]
             };
+            let stages: Vec<&str> = (stages.iter().copied())
+                .chain(moves.then_some(crate::work_dir::MOVE_STAGE))
+                .collect();
             // The job's bytes are the whole build's (see `overall_progress`); the stage's own are in
             // its `stage`.
             let job_total = total;
@@ -4409,9 +4781,13 @@ pub(crate) async fn folder_build_handler(
                 });
             let out = match &on_server {
                 Some(s) => folder_build::FolderOut::Server(s),
-                None => folder_build::FolderOut::Local(&target),
+                None => folder_build::FolderOut::Local(&build_target),
             };
-            let shown = out.describe();
+            // Name the final location, not the work folder.
+            let shown = match &place {
+                Some(_) => target.display().to_string(),
+                None => out.describe(),
+            };
             let outcome = match unpacked {
                 Unpacked::Tree(mut tree) => match zstd {
                     None if lz4.is_some() => match &lz4 {
@@ -4466,15 +4842,36 @@ pub(crate) async fn folder_build_handler(
                     &path,
                     size,
                     &reopen,
-                    &target,
+                    &build_target,
                     &cancel,
                     &mut report,
                 ),
+            };
+            let outcome = match outcome {
+                Ok(built) if place.is_some() => {
+                    crate::work_dir::note_request(&build_target, &fingerprint, None);
+                    crate::work_dir::place(
+                        &build_target,
+                        &target,
+                        full_check,
+                        &cancel,
+                        &mut |done, of| {
+                            if moves {
+                                report(crate::work_dir::MOVE_STAGE, done, of)
+                            }
+                        },
+                    )
+                    .map(|()| built)
+                }
+                other => other,
             };
             drop(writing);
             drop(spooling);
             if outcome.is_err() && sweep {
                 sweep_output_leftovers(&out_dir);
+            }
+            if outcome.is_err() {
+                crate::work_dir::sweep_for(place.as_ref());
             }
             let completed_at_ms = now_ms();
             drop(ticker);
@@ -4607,6 +5004,325 @@ use ps5upload_convert_core::writing::{
     active_partials, claimed_elsewhere, has_download_sidecar, has_fresh_checkpoint, is_our_partial,
     is_unchecked_package, sweep_dead_claims,
 };
+
+/// A request's build path in the work folder and where its result goes.
+struct KeptBuild {
+    /// Run kind for the Workshop list: `package`, `image` or `folder`.
+    kind: &'static str,
+    source: PathBuf,
+    built: PathBuf,
+    target: PathBuf,
+    place: crate::work_dir::Place,
+    full_check: bool,
+    /// Reported as the job's `tx_id_hex`, from which the app reads the title id.
+    content_id: Option<String>,
+    delete_source: bool,
+}
+
+/// [`crate::work_dir::prepare_for`] on a blocking thread. `source`, a game folder the build
+/// reads, may not hold the work folder.
+async fn prepare_work(
+    work: Option<String>,
+    out: &Path,
+    source: Option<&Path>,
+) -> Result<Option<crate::work_dir::Place>, (StatusCode, String)> {
+    let out = out.to_path_buf();
+    let source = source.map(Path::to_path_buf);
+    match tokio::task::spawn_blocking(move || {
+        crate::work_dir::prepare_for(work.as_deref(), &out, source.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(place)) => Ok(place),
+        Ok(Err(why)) => Err((StatusCode::BAD_REQUEST, why)),
+        Err(join) => Err((StatusCode::INTERNAL_SERVER_ERROR, join.to_string())),
+    }
+}
+
+/// If an earlier run of this same request left its build in the work folder (whatever "keep
+/// both" named it), a job that only moves it. Whatever else is in the way is cleared, never
+/// left for the user: this request's build whose name is now taken in the output folder (it
+/// can't go there; the build is made anew, or refused for the name as without a work folder),
+/// and another request's build, or an unnoted one, at `kept.built`. `None` to build as usual.
+async fn resume_kept(
+    state: &AppState,
+    mut kept: KeptBuild,
+    fingerprint: &str,
+) -> Option<axum::response::Response> {
+    enum Found {
+        Same(PathBuf, crate::work_dir::Note),
+        Busy(PathBuf),
+        Stuck(String),
+    }
+    let (dir, fp) = (kept.place.dir.clone(), fingerprint.to_string());
+    let (built, target) = (kept.built.clone(), kept.target.clone());
+    let found = tokio::task::spawn_blocking(move || {
+        // Each claimed as a build of it is, so a build or move of it running now is left alone.
+        let cleared = |path: &Path, clear: &dyn Fn() -> Result<(), String>| {
+            let claimed = ps5upload_convert_core::folder_build::partial_of(path);
+            let Some(_claim) = Writing::claim(claimed.clone()) else {
+                return Err(Found::Busy(claimed));
+            };
+            clear().map_err(Found::Stuck)
+        };
+        if let Some((same, note)) = crate::work_dir::find_same(&dir, &fp) {
+            let to = target.with_file_name(same.file_name().unwrap_or_default());
+            if to.symlink_metadata().is_err() {
+                return Some(Found::Same(same, note));
+            }
+            let why = "its name is taken in the output folder";
+            if let Err(f) = cleared(&same, &|| crate::work_dir::discard(&same, why)) {
+                return Some(f);
+            }
+        }
+        cleared(&built, &|| crate::work_dir::clear_other(&built, &fp)).err()
+    })
+    .await
+    .unwrap_or(None);
+    match found? {
+        Found::Same(built, note) => {
+            if let Some(name) = built.file_name() {
+                kept.target = kept.target.with_file_name(name);
+            }
+            kept.built = built;
+            kept.content_id = note.content_id.or(kept.content_id);
+            Some(finish_kept(state.clone(), kept).await)
+        }
+        Found::Busy(claimed) => Some(already_building(&claimed)),
+        Found::Stuck(why) => Some(json_err(StatusCode::INTERNAL_SERVER_ERROR, why).into_response()),
+    }
+}
+
+/// A `resume_only` request: a job moving this request's kept build, or `{"kept": false}`.
+/// Nothing is made when there is none.
+async fn resume_only(
+    state: &AppState,
+    kind: &'static str,
+    work: Option<String>,
+    out: PathBuf,
+    source: &str,
+    full_check: bool,
+    fingerprint: &str,
+) -> axum::response::Response {
+    let none = || (StatusCode::OK, Json(serde_json::json!({ "kept": false }))).into_response();
+    let Some(job) = crate::work_dir::job_dir_for(work.as_deref(), &out) else {
+        return none();
+    };
+    let fp = fingerprint.to_string();
+    let found = tokio::task::spawn_blocking(move || crate::work_dir::find_same(&job, &fp))
+        .await
+        .ok()
+        .flatten();
+    let Some((built, _)) = found else {
+        return none();
+    };
+    let place = match prepare_work(work, &out, None).await {
+        Ok(Some(place)) => place,
+        Ok(None) => return none(),
+        Err((code, why)) => return json_err(code, why).into_response(),
+    };
+    let kept = KeptBuild {
+        kind,
+        source: resolve_engine_path(source),
+        target: out.join(built.file_name().unwrap_or_default()),
+        built,
+        place,
+        full_check,
+        content_id: None,
+        delete_source: false,
+    };
+    resume_kept(state, kept, fingerprint)
+        .await
+        .unwrap_or_else(none)
+}
+
+/// Moves a kept build to its target as a job, reported as the `move` stage. The source is never
+/// deleted here: this run did not verify the build against it.
+async fn finish_kept(state: AppState, kept: KeptBuild) -> axum::response::Response {
+    // Same claim a build of this name holds, so neither runs alongside the other.
+    let claimed = ps5upload_convert_core::folder_build::partial_of(&kept.built);
+    let Some(claim) = claim_off_thread(claimed.clone()).await else {
+        return already_building(&claimed);
+    };
+    let measured = {
+        let built = kept.built.clone();
+        tokio::task::spawn_blocking(move || crate::work_dir::measure(&built)).await
+    };
+    let (size, files) = match measured {
+        Ok(Ok(m)) => m,
+        Ok(Err(e)) => {
+            return json_err(
+                StatusCode::CONFLICT,
+                format!("{}: {e}", kept.built.display()),
+            )
+            .into_response()
+        }
+        Err(join) => {
+            return json_err(StatusCode::INTERNAL_SERVER_ERROR, join.to_string()).into_response()
+        }
+    };
+    let out_dir = kept
+        .target
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_path_buf);
+    let moves = kept.place.moves;
+    if let Some(why) = moves
+        .then(|| build::free_bytes(&out_dir))
+        .flatten()
+        .and_then(|free| crate::folder_build::shortfall(free, size, &out_dir))
+    {
+        return json_err(StatusCode::BAD_REQUEST, why).into_response();
+    }
+
+    let job_id = Uuid::new_v4();
+    crate::workshop_api::note_run(job_id, kept.kind, &kept.source);
+    let cancel = register_workshop_job(job_id);
+    let done = Arc::new(AtomicU64::new(0));
+    // A rename has no stage to show.
+    let stage_at = move |d: u64| {
+        moves.then(|| JobStage {
+            id: crate::work_dir::MOVE_STAGE.to_string(),
+            index: 0,
+            count: 1,
+            done: d,
+            total: size,
+        })
+    };
+    let started_at_ms = now_ms();
+    set_job(
+        &state.jobs,
+        &state.events_tx,
+        job_id,
+        JobState::Running {
+            stage: stage_at(0),
+            started_at_ms,
+            bytes_sent: 0,
+            total_bytes: size,
+            files: Default::default(),
+            skipped_files: 0,
+            skipped_bytes: 0,
+            files_processing: 0,
+            files_finalized: 0,
+            files_finalizing_total: 0,
+            bytes_finalized: 0,
+        },
+    );
+    let ticker = {
+        let (jobs, events_tx, done) = (state.jobs.clone(), state.events_tx.clone(), done.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let mut g = jobs.lock().unwrap_or_else(|e| e.into_inner());
+                match g.get_mut(&job_id) {
+                    Some(JobState::Running {
+                        bytes_sent, stage, ..
+                    }) => {
+                        let d = done.load(Ordering::Relaxed);
+                        *bytes_sent = (*bytes_sent).max(d);
+                        *stage = stage_at(d);
+                        let state = crate::event_bus::tick_wanted(&events_tx)
+                            .then(|| g.get(&job_id).map(|st| serde_json::json!(st)))
+                            .flatten();
+                        drop(g);
+                        if let Some(state) = state {
+                            let msg = serde_json::json!({ "job_id": job_id.to_string(), "job": crate::with_live_notes(job_id, state) });
+                            let _ = events_tx.send(msg.to_string());
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        })
+    };
+    let ticker = JobTicker(ticker.abort_handle());
+    let state_for_job = state.clone();
+    spawn_workshop_job(move || {
+        let mut fail = JobFailOnDropGuard::new(
+            state_for_job.jobs.clone(),
+            state_for_job.events_tx.clone(),
+            job_id,
+            started_at_ms,
+        );
+        crate::engine_log::record(
+            "info",
+            format!(
+                "{}: {} was built and checked by an earlier run; moving it to {}",
+                kept.kind,
+                kept.built.display(),
+                kept.target.display()
+            ),
+        );
+        let moved = crate::work_dir::place(
+            &kept.built,
+            &kept.target,
+            kept.full_check,
+            &cancel,
+            &mut |d, _| done.store(d, Ordering::Relaxed),
+        );
+        drop(claim);
+        let completed_at_ms = now_ms();
+        drop(ticker);
+        let state = match moved {
+            Ok(()) => {
+                if kept.target.is_file() {
+                    built_packages()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(kept.target.clone());
+                }
+                let removal = kept.delete_source.then(|| crate::source_removal::Outcome {
+                    removed: false,
+                    note: "source kept: this run only moved an earlier run's build".to_string(),
+                });
+                crate::engine_log::record(
+                    "info",
+                    format!(
+                        "{}: {} -> {} ({files} files, {size} bytes, built by an earlier run)",
+                        kept.kind,
+                        kept.source.display(),
+                        kept.target.display()
+                    ),
+                );
+                JobState::Done {
+                    started_at_ms,
+                    completed_at_ms,
+                    elapsed_ms: completed_at_ms.saturating_sub(started_at_ms),
+                    tx_id_hex: kept.content_id.unwrap_or_default(),
+                    bytes_sent: size,
+                    dest: kept.target.display().to_string(),
+                    files_sent: files,
+                    skipped_files: 0,
+                    skipped_bytes: 0,
+                    commit_ack: crate::source_removal::ack(None, removal.as_ref()),
+                }
+            }
+            Err(error) => {
+                sweep_output_leftovers(&out_dir);
+                crate::work_dir::sweep_for(Some(&kept.place));
+                crate::engine_log::record("warn", format!("{}: {error}", kept.kind));
+                JobState::Failed {
+                    started_at_ms,
+                    completed_at_ms,
+                    elapsed_ms: completed_at_ms.saturating_sub(started_at_ms),
+                    error,
+                    error_reason: None,
+                    error_detail: None,
+                    error_console: None,
+                    error_space: None,
+                }
+            }
+        };
+        set_job(&state_for_job.jobs, &state_for_job.events_tx, job_id, state);
+        fail.mark_succeeded();
+    });
+    (
+        StatusCode::ACCEPTED,
+        Json(JobCreated {
+            job_id: job_id.to_string(),
+        }),
+    )
+        .into_response()
+}
 
 /// [`Writing::claim`] on a blocking thread: clearing a leftover can mean removing a whole pack
 /// spool.
@@ -4760,11 +5476,11 @@ impl ActiveExtracts {
 
 /// Unpacking needs room for the files and, after them, for a package about as large on the
 /// same drive; the 1% is the margin the build's own check keeps.
-fn extract_shortfall(free: u64, unpacked: u64) -> Option<String> {
+fn extract_shortfall(free: u64, unpacked: u64, room: &str) -> Option<String> {
     let needed = unpacked.saturating_mul(2).saturating_add(unpacked / 100);
     (free < needed).then(|| {
         format!(
-            "only {:.1} GiB free in the output folder; unpacking this archive and building from it needs about {:.1} GiB",
+            "only {:.1} GiB free in {room}; unpacking this archive and building from it needs about {:.1} GiB",
             free as f64 / (1u64 << 30) as f64,
             needed as f64 / (1u64 << 30) as f64,
         )
@@ -4825,6 +5541,10 @@ pub(crate) struct ExtractReq {
     source: String,
     #[serde(default)]
     output_dir: Option<String>,
+    /// Where to unpack instead of `output_dir` (see `work_dir`). Not with `free_archive`: that
+    /// unpack is the game's only copy, and stays in the output folder.
+    #[serde(default)]
+    work_dir: Option<String>,
     /// RAR only; never logged.
     #[serde(default)]
     password: Option<String>,
@@ -4872,11 +5592,26 @@ pub(crate) async fn fpkg_extract_handler(
         )
         .into_response();
     }
+    // An unpack that frees its archive is the game's only copy: it stays in the output folder,
+    // where free-check measured it and the user finds it, never in the work folder, whose sweep
+    // removes what no run came back for.
+    let work = req.work_dir.clone().filter(|_| !req.free_archive);
+    let place = match prepare_work(work, &out, None).await {
+        Ok(place) => place,
+        Err((code, why)) => return json_err(code, why).into_response(),
+    };
+    let out = place.as_ref().map_or(out, |p| p.dir.clone());
+    let room = match &place {
+        Some(_) => "the work folder",
+        None => "the output folder",
+    };
     let password = req.password.filter(|p| !p.is_empty());
     // The archive given up as it unpacks: checked and claimed whole before anything starts.
     let freeing = if req.free_archive {
-        let (source, password, out) = (source.clone(), password.clone(), out.clone());
+        let (source, password, out, place) =
+            (source.clone(), password.clone(), out.clone(), place.clone());
         let prepared = tokio::task::spawn_blocking(move || {
+            crate::work_dir::sweep_for(place.as_ref());
             sweep_output_leftovers(&out);
             crate::archive_free::Freeing::prepare(&source, password.as_deref(), &out)
         })
@@ -4910,6 +5645,7 @@ pub(crate) async fn fpkg_extract_handler(
         let size = {
             let (source, password, out) = (source.clone(), password.clone(), out.clone());
             tokio::task::spawn_blocking(move || {
+                crate::work_dir::sweep_for(place.as_ref());
                 sweep_output_leftovers(&out);
                 archive_extract::unpacked_size(&source, password.as_deref())
             })
@@ -4929,7 +5665,7 @@ pub(crate) async fn fpkg_extract_handler(
             }
         };
         if let Some(message) =
-            build::free_bytes(&out).and_then(|free| extract_shortfall(free, total))
+            build::free_bytes(&out).and_then(|free| extract_shortfall(free, total, room))
         {
             return json_err(StatusCode::BAD_REQUEST, message).into_response();
         }
@@ -5293,8 +6029,8 @@ mod extract_tests {
     #[test]
     fn space_for_the_files_and_then_the_package() {
         let gib = 1u64 << 30;
-        assert!(extract_shortfall(21 * gib, 10 * gib).is_none());
-        let m = extract_shortfall(15 * gib, 10 * gib).unwrap();
+        assert!(extract_shortfall(21 * gib, 10 * gib, "the output folder").is_none());
+        let m = extract_shortfall(15 * gib, 10 * gib, "the work folder").unwrap();
         assert!(m.contains("15.0 GiB") && m.contains("20.1 GiB"), "{m}");
     }
 
