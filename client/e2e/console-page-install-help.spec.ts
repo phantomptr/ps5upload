@@ -108,6 +108,33 @@ test("a computer that offers is the first and focused choice; it shows how far i
   expect(errors).toEqual([]);
 });
 
+// The page zooms with L3/R3: the TV's 1080 lines then hold far fewer of the page's.
+for (const [width, height] of [[960, 540], [1280, 720], [800, 450]]) {
+  test.describe(`${width}x${height}`, () => {
+  test.use({ viewport: { width, height } });
+  test(`the install dialog fits the page, its buttons in sight`, async ({ page }) => {
+    const { errors } = await open(page);
+    await page.locator("[data-lib-key]").first().click();
+    await page.locator('[data-action="lib-install-game"]').click();
+    const through = page.locator('[data-action="lib-install-through"]');
+    await expect(through).toBeFocused();
+    await expect(page.locator("[data-pkg-name-input]")).toBeAttached();
+    const dialog = page.getByRole("alertdialog");
+    const box = (await dialog.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    await expect(through).toBeInViewport({ ratio: 1 });
+    // the name field is still reached, and then the buttons again
+    await page.locator("[data-pkg-name-input]").focus();
+    await page.locator("[data-pkg-name-input]").scrollIntoViewIfNeeded();
+    await expect(page.locator("[data-pkg-name-input]")).toBeInViewport();
+    await through.focus();
+    await expect(through).toBeInViewport({ ratio: 1 });
+    expect(errors).toEqual([]);
+  });
+  });
+}
+
 test("a computer that goes away leaves the PS5's own install", async ({ page }) => {
   const { c, errors } = await open(page);
   await page.locator("[data-lib-key]").first().click();

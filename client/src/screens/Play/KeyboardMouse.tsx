@@ -17,7 +17,7 @@ import { useConnectionStore } from "../../state/connection";
 import { useRemotePlayStore } from "../../state/remotePlay";
 import { useTr, type Translator } from "../../state/lang";
 import { holdPageStill } from "./immersive";
-import { PhoneKeyboardButton, TouchpadSurface } from "./TouchpadOverlay";
+import { PhoneKeyboardButton, TouchpadSurface, useHardwareKeys } from "./TouchpadOverlay";
 import { kbmBlockText } from "./useNativeKbm";
 import { keyboardMouseStage, type KeyboardMouseStage } from "./keyboardMouseStage";
 
@@ -134,6 +134,7 @@ export default function KeyboardMouse() {
   const stage = keyboardMouseStage({ host, here, caps, status, taken, blocked: kbmBlockReason(caps) });
   const text = stageText(tr, stage);
   const ready = stage === "ready";
+  useHardwareKeys(ready && keyboard ? input : null);
   return (
     <div className="fixed inset-0 z-[200] select-none bg-black text-white [-webkit-touch-callout:none]" data-testid="keyboard-mouse">
       <TouchpadSurface sink={ready ? input : null} speed={speed} reverseScroll={reverseScroll} className="absolute inset-0" testId="keyboard-mouse-pad">

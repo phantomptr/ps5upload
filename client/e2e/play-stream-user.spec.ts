@@ -199,7 +199,7 @@ test("the room warns before the couch, and the end says the stream's own user wa
   await page.getByTestId("rp-start").click();
   await expect(page.getByTestId("rp-toolbar")).toContainText("Living room", { timeout: 20_000 });
   // The start says which account the pairing is for.
-  expect(starts[0]?.account_id).toBe(MAIN);
+  await expect.poll(() => starts[0]?.account_id).toBe(MAIN);
   // No room or Go live open: nothing to warn about yet.
   await expect(page.getByTestId("rp-same-user")).toHaveCount(0);
   await page.getByTestId("rp-toolbar").hover();

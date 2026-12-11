@@ -580,6 +580,28 @@ test.describe("phone, nothing attached", () => {
       await pad.tap({ position: { x: 100, y: 100 } });
       await expect.poll(() => reports.map((r) => r[0])).toEqual([1, 0]);
 
+      // A real mouse and keyboard on the phone (#1200): it moves with no button held, its buttons
+      // and wheel are the PS5's, and so is every key for as long as it is held.
+      reports.length = 0;
+      await page.mouse.move(120, 120);
+      await page.mouse.move(150, 110);
+      await expect.poll(() => reports.reduce((n, r) => n + new Int8Array([r[2]])[0], 0)).toBe(30);
+      expect(reports.every((r) => r[0] === 0)).toBe(true);
+      await page.mouse.down({ button: "right" });
+      await expect.poll(() => reports.at(-1)?.[0]).toBe(2);
+      await page.mouse.up({ button: "right" });
+      await expect.poll(() => reports.at(-1)?.[0]).toBe(0);
+      reports.length = 0;
+      await page.mouse.wheel(0, 100);
+      await expect.poll(() => reports.some((r) => r[6] === 255)).toBe(true);
+      await page.keyboard.down("Alt");
+      await page.keyboard.down("Escape");
+      await expect.poll(() => [reports.at(-1)?.[1], reports.at(-1)?.[8]]).toEqual([0x04, 0x29]);
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await expect.poll(() => [reports.at(-1)?.[1], reports.at(-1)?.[8]]).toEqual([0, 0]);
+      await page.keyboard.up("Escape");
+      await page.keyboard.up("Alt");
+
       // The settings fit, and the choice is kept.
       await page.getByTestId("keyboard-mouse-settings").tap();
       const panel = page.getByTestId("keyboard-mouse-settings-panel");

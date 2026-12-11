@@ -225,7 +225,7 @@ else
   # the template and is patched again.
   python3 - "$mainactivity" <<'PY'
 import sys
-REV = "// ps5upload-patch-rev: 5\n"
+REV = "// ps5upload-patch-rev: 6\n"
 TEMPLATE = """package com.phantomptr.ps5upload
 
 import android.os.Bundle
@@ -1105,8 +1105,18 @@ src = src.replace(anchor, anchor + '''    padWebView = webView
     }, "PS5UploadPad")
     // The controller's touchpad while the app holds the pointer (padCaptureUpdate).
     if (android.os.Build.VERSION.SDK_INT >= 26) {
-      webView.setOnCapturedPointerListener { _, event -> padTouchEvent(event) }
+      webView.setOnCapturedPointerListener { _, event -> mouseEvent(event) || padTouchEvent(event) }
     }
+    // A real mouse while the page is the PS5's touchpad (client/src/lib/androidMouse.ts).
+    webView.addJavascriptInterface(object {
+      @android.webkit.JavascriptInterface
+      fun setActive(active: Boolean) {
+        runOnUiThread {
+          mouseActive = active
+          padCaptureUpdate()
+        }
+      }
+    }, "PS5UploadMouse")
 ''', 1)
 members = '''
   // Controllers forwarded to the page (step 9 of android-postinit-patch.sh). UI thread only.
@@ -1215,6 +1225,15 @@ members = '''
   }
 
   override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    if (mouseActive && event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+      // The mouse's side button, which Android also calls Back: the PS5 gets the button.
+      if (hasSource(event.source, android.view.InputDevice.SOURCE_MOUSE)) return true
+      // A keyboard's Esc, where Android makes it Back (its scan code is still Esc's).
+      if (event.scanCode == 1) {
+        if (event.repeatCount == 0) mouseJs("{key:'Escape',down:${event.action == android.view.KeyEvent.ACTION_DOWN}}")
+        return true
+      }
+    }
     // A pad key the page did not use comes back from the WebView as Android's fallback for it
     // (WebViewClient.onUnhandledKeyEvent; measured: BUTTON_B moved the page back here even when
     // this function answered true for the key itself).
@@ -1329,7 +1348,7 @@ members = '''
   private fun padCaptureUpdate() {
     if (android.os.Build.VERSION.SDK_INT < 26) return
     val w = padWebView ?: return
-    if (padCaptureWanted()) {
+    if (mouseCaptureWanted() || padCaptureWanted()) {
       if (!w.hasPointerCapture()) {
         // Captured events go to the focused view.
         w.requestFocus()
@@ -1340,6 +1359,55 @@ members = '''
       padCaptured = false
       if (w.hasPointerCapture()) w.releasePointerCapture()
     }
+  }
+
+  // A real mouse while the page is the PS5's touchpad: the app holds the pointer (Android 8+), so
+  // there is no cursor to stop at the edge of the screen, and its movement, buttons and wheel go
+  // to the page (window.__ps5uMouse). Fingers go on working as they are.
+  private var mouseActive = false
+
+  private fun mouseJs(body: String) {
+    padWebView?.evaluateJavascript("window.__ps5uMouse&&window.__ps5uMouse($body)", null)
+  }
+
+  // Not with a touchpad connected: one that is held says where its fingers are, not how far they
+  // moved. It keeps its cursor. A controller's touchpad is not a mouse either.
+  private fun mouseCaptureWanted(): Boolean {
+    if (!mouseActive || !hasWindowFocus() || padWebView == null) return false
+    var mouse = false
+    for (id in android.view.InputDevice.getDeviceIds()) {
+      val d = android.view.InputDevice.getDevice(id) ?: continue
+      if (d.isVirtual || d.vendorId == sonyVendor) continue
+      if (hasSource(d.sources, android.view.InputDevice.SOURCE_TOUCHPAD)) return false
+      if (hasSource(d.sources, android.view.InputDevice.SOURCE_MOUSE)) mouse = true
+    }
+    return mouse
+  }
+
+  private fun mouseEvent(event: android.view.MotionEvent): Boolean {
+    if (!mouseActive || !hasSource(event.source, android.view.InputDevice.SOURCE_MOUSE_RELATIVE)) return false
+    if (event.device?.vendorId == sonyVendor) return false
+    var dx = 0f
+    var dy = 0f
+    var v = 0f
+    var h = 0f
+    when (event.actionMasked) {
+      android.view.MotionEvent.ACTION_MOVE -> {
+        dx = event.x
+        dy = event.y
+        // Several moves come as one event.
+        for (i in 0 until event.historySize) {
+          dx += event.getHistoricalX(i)
+          dy += event.getHistoricalY(i)
+        }
+      }
+      android.view.MotionEvent.ACTION_SCROLL -> {
+        v = event.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
+        h = event.getAxisValue(android.view.MotionEvent.AXIS_HSCROLL)
+      }
+    }
+    mouseJs("{dx:$dx,dy:$dy,b:${event.buttonState and 31},v:$v,h:$h}")
+    return true
   }
 
   // Android lets the pointer go when the window loses focus: take it again on the way back.

@@ -366,6 +366,27 @@ button {
   background: var(--color-float);
   border: 1px solid var(--color-border-strong);
   box-shadow: var(--shadow-3);
+  /* Never taller than the screen, however far the page is zoomed. */
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+}
+/* A question's buttons stay on screen: what is above them scrolls (#1170). When even the buttons
+   leave no room, the dialog scrolls as a whole. */
+.cw-confirm {
+  display: flex;
+  flex-direction: column;
+}
+.cw-confirm-body {
+  flex: 1 1 auto;
+  min-height: 5rem;
+  overflow-y: auto;
+  /* room for the focus ring of what is inside, which a scroll box would cut */
+  margin: 0 -0.5rem;
+  padding: 0 0.5rem;
+}
+.cw-confirm > .cw-field-error,
+.cw-confirm > .cw-dialog-buttons {
+  flex: none;
 }
 .cw-dialog h2 {
   margin: 0 0 0.4rem;

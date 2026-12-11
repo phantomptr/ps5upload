@@ -6,6 +6,13 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **PS5 page:** the install window no longer runs off the TV when it has a lot to show. It scrolls, and its buttons stay in sight (#1170).
+- **Installing a PS4 game you renamed:** it no longer sits at 100% for several minutes before finishing or starting its update. Not tested on a PS5 yet (#1170).
+- **Phone touchpad & keyboard:** a Bluetooth or USB mouse and keyboard on the phone or tablet now work as real ones. The mouse moves without holding a button and no longer stops at the edge of the screen (Android 8 and newer). Alt, Esc, Ctrl and the other keys reach the PS5. Not tested with a real mouse and keyboard yet (#1200).
+- **App updates:** starting a transfer while a downloaded update is still being checked no longer lets that update install when you quit.
+
+## 13.1.26
+
 - **Clean Up:** removing an update the PS5 never actually deletes no longer holds up the whole clean-up for 5 minutes each. It moves on after a minute and says so. Updates left behind by games that are gone can now be removed. Send the helper again to get this. Not tested on a PS5 yet (#1165).
 - **Notices on the PS5:** "Save backed up", "Upload complete" and Play Room notices are sent in a way the PS5 shows. Before, the PS5 accepted them without showing anything. Send the helper again to get this. Not tested on a PS5 yet (#1187).
 - **Upload:** you can save your own destination folders next to the presets, and remove them (#986).

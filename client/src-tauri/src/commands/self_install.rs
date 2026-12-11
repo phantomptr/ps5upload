@@ -55,6 +55,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use tauri::AppHandle;
@@ -1329,6 +1330,31 @@ struct Armed {
 
 static ON_QUIT: Mutex<Option<Armed>> = Mutex::new(None);
 
+/// Counts what was asked of install-on-quit. Arming hashes the file first, which takes a while: it
+/// only counts when nothing was asked since, or turning it off meanwhile would be undone.
+static ON_QUIT_ASKS: AtomicU64 = AtomicU64::new(0);
+
+fn ask_on_quit() -> u64 {
+    ON_QUIT_ASKS.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Puts `armed` in, unless something was asked after `ask`. Whether it did.
+fn arm_if_latest(ask: u64, armed: Option<Armed>) -> bool {
+    // Looked at under the slot's lock: a disarm counts itself before it takes it.
+    let mut slot = on_quit_slot();
+    if ON_QUIT_ASKS.load(Ordering::SeqCst) != ask {
+        return false;
+    }
+    *slot = armed;
+    slot.is_some()
+}
+
+/// Nothing installs on quit, and an arming under way doesn't either.
+fn disarm_on_quit() {
+    ask_on_quit();
+    *on_quit_slot() = None;
+}
+
 fn on_quit_slot() -> std::sync::MutexGuard<'static, Option<Armed>> {
     ON_QUIT.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -1357,9 +1383,10 @@ pub async fn update_install_on_quit(
     version: Option<String>,
 ) -> Result<bool, String> {
     let Some(path) = path else {
-        *on_quit_slot() = None;
+        disarm_on_quit();
         return Ok(false);
     };
+    let ask = ask_on_quit();
     let (download, dir) = downloaded_update(&app, &path)?;
     // Off the main thread: this runs whenever a transfer starts or ends while an update waits,
     // the file is hashed again (only a download that matched its release is ever armed), and the
@@ -1371,12 +1398,14 @@ pub async fn update_install_on_quit(
     .await
     .map_err(|e| format!("update_install_on_quit: {e}"))??;
     let record = record_for(&app, &download, version.as_deref());
-    *on_quit_slot() = armed.then_some(Armed {
-        download,
-        dir,
-        record,
-    });
-    Ok(armed)
+    Ok(arm_if_latest(
+        ask,
+        armed.then_some(Armed {
+            download,
+            dir,
+            record,
+        }),
+    ))
 }
 
 /// The app is quitting (lib.rs, `RunEvent::Exit`): start the armed update, if any, without
@@ -1412,7 +1441,7 @@ pub fn install_armed_on_quit() {
 /// armed, or an install on quit would be replacing the app at the same time.
 #[tauri::command]
 pub fn update_quit_for_manual_install(app: AppHandle) {
-    *on_quit_slot() = None;
+    disarm_on_quit();
     app.exit(0);
 }
 
@@ -1445,7 +1474,7 @@ pub async fn update_install(
         run_pkexec(*manager, package).await?;
     }
     // This install replaces any armed for the quit.
-    *on_quit_slot() = None;
+    disarm_on_quit();
     let record = record_for(&app, &download, version.as_deref());
     record_and_start(&plan, true, &dir, &record)?;
     // Let the reply reach the window before the app goes.
@@ -1467,6 +1496,34 @@ mod tests {
     use super::*;
 
     const YES: &dyn Fn(&Path) -> bool = &|_: &Path| true;
+
+    /// Turning install-on-quit off while the download was still being hashed was lost: the hash
+    /// ended and armed it again.
+    #[test]
+    fn turning_install_on_quit_off_during_the_check_holds() {
+        let armed = || {
+            Some(Armed {
+                download: PathBuf::from("/x/update.zip"),
+                dir: PathBuf::from("/x"),
+                record: crate::commands::update_files::InstallRecord {
+                    from: "1.0.0".into(),
+                    to: "1.0.1".into(),
+                    file: PathBuf::from("/x/update.zip"),
+                    error: None,
+                    reported: false,
+                },
+            })
+        };
+        let ask = ask_on_quit();
+        disarm_on_quit();
+        assert!(!arm_if_latest(ask, armed()));
+        assert!(on_quit_slot().is_none());
+        let ask = ask_on_quit();
+        assert!(arm_if_latest(ask, armed()));
+        assert!(on_quit_slot().is_some());
+        disarm_on_quit();
+        assert!(on_quit_slot().is_none());
+    }
 
     /// A licence agreement in the installer waits for an answer. On a Mac the updater can't give
     /// one, so every update failed from 11.1.0 on ("could not open the .dmg").

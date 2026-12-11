@@ -4,7 +4,7 @@ import { Expand, RotateCw, Volume2 } from "lucide-react";
 import { askMotion, motionAvailable, startMotion } from "../lib/motion";
 import { PadClient, type PadLinkStage } from "../lib/padClient";
 import { TouchControls } from "../screens/Play/TouchControls";
-import { PhoneKeyboardButton, TouchModeToggle, TouchpadSurface, TouchpadTips } from "../screens/Play/TouchpadOverlay";
+import { PhoneKeyboardButton, TouchModeToggle, TouchpadSurface, TouchpadTips, useHardwareKeys } from "../screens/Play/TouchpadOverlay";
 import { KBM_BLOCK_TEXT, KbmSender, kbmBlockReason } from "../lib/kbmInput";
 import { onAway } from "../lib/away";
 import { useTr } from "../state/lang";
@@ -150,6 +150,7 @@ function PadTouchpad({ client, caps }: { client: PadClient; caps: KbmCapsMsg }) 
     }),
     [sender],
   );
+  useHardwareKeys(caps.keyboard ? input : null);
   return (
     <TouchpadSurface sink={input} speed={1.5} className="absolute inset-0 z-10" testId="pad-touchpad">
       <TouchpadTips className="inset-x-6 text-white/50" />

@@ -2054,7 +2054,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 )
                 .await;
                 match renamed {
-                    Some(Ok(Ok(pkg))) => opened.0 = std::sync::Arc::new(pkg),
+                    Some(Ok(Ok((pkg, fingerprint)))) => {
+                        opened.0 = std::sync::Arc::new(pkg);
+                        opened.3 = fingerprint;
+                    }
                     Some(Ok(Err(why))) => {
                         crate::log_at!(
                             Warn,
