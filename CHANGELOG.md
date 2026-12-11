@@ -6,8 +6,9 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
-- **Tailscale away from home:** on some mobile networks the app took the phone's mobile address for the Tailscale app and never made a real Tailscale connection. It now asks you to sign in instead. **Try Tailscale now** also works again at home after a failed try away. Not tested on a phone yet (#1055).
-- **Security and upkeep:** the libraries PS5Upload is built with are up to date.
+- **Library on a network share:** game folders and disk images no longer go missing after one failed read. The app now tries them again on the next scan, so their duplicates should show up again (#1093).
+- **Library scans on a network share:** the first scan of a game folder should be faster, because the app no longer lists the whole folder a second time to find its name. Not timed on a real share yet (#1093).
+- **Installing with one drive nearly full:** PS5Upload no longer stops to ask about space when another drive has enough room. It shows a note and starts the install (#1213).
 
 ## 13.1.28
 

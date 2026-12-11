@@ -824,9 +824,18 @@ describe("declinedForSpace (#1050)", () => {
     expect(useToastStore.getState().toasts).toHaveLength(0);
   });
 
+  it("only notes a short drive when another has room (#1213: a full M.2 drive stopped every install)", async () => {
+    vi.mocked(listVolumes).mockResolvedValue([vol("/user", 200 * GB), vol("/mnt/ext1", 20 * GB)] as never);
+    expect(await declinedForSpace("192.168.1.2", "Game", 60 * GB)).toBeNull();
+    expect(useInstallAskStore.getState().pending).toHaveLength(0);
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].message).toMatch(/Not enough on: M\.2 drive/);
+  });
+
   it("logs the answer when the estimate is short and the person is asked", async () => {
     const end = registerInstallAskHost();
-    vi.mocked(listVolumes).mockResolvedValue([vol("/user", 340 * GB), vol("/mnt/ext1", 5.8 * GB)] as never);
+    vi.mocked(listVolumes).mockResolvedValue([vol("/user", 34 * GB), vol("/mnt/ext1", 5.8 * GB)] as never);
     const run = declinedForSpace("192.168.1.2", "GTA", 221.6 * GB, 0, 320);
     await vi.waitFor(() => expect(useInstallAskStore.getState().pending).toHaveLength(1));
     // The note rides along in the question instead of a second message.

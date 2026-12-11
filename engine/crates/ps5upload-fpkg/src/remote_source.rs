@@ -184,6 +184,53 @@ pub fn open_path(path: &Path) -> Result<Box<dyn SourceTree>> {
     open_remote(files, &inner)
 }
 
+/// What names a game: for a folder, the files directly in it and in its `sce_sys`, two listings
+/// however many folders the game has; for an image, the image (as [`open_path`]). A whole walk
+/// is thousands of round trips on a game of many folders, and one listing the server would not
+/// give anywhere in it left the game unnamed (#1093).
+pub fn open_path_shallow(path: &Path) -> Result<Box<dyn SourceTree>> {
+    let url = path.to_string_lossy();
+    let (files, inner) = {
+        let guard = OPENER.read().unwrap_or_else(|e| e.into_inner());
+        let Some(open) = guard.as_ref() else {
+            return format_err(format!("{url}: this build cannot read saved servers"));
+        };
+        open(&url)?
+    };
+    let (_, is_dir) = files.stat(&inner).map_err(|e| io(&inner, e))?;
+    if !is_dir {
+        return open_remote(files, &inner);
+    }
+    let mut list = Vec::new();
+    let mut sys = None;
+    for (name, is_dir, size) in files.list(&inner).map_err(|e| io(&inner, e))? {
+        if !is_dir {
+            list.push(SourceFile { path: name, size });
+        } else if name == "sce_sys" {
+            sys = Some(name);
+        }
+    }
+    if let Some(sys) = sys {
+        let dir = join(&inner, &sys);
+        for (name, is_dir, size) in files.list(&dir).map_err(|e| io(&dir, e))? {
+            if !is_dir {
+                list.push(SourceFile {
+                    path: format!("{sys}/{name}"),
+                    size,
+                });
+            }
+        }
+    }
+    list.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Box::new(RemoteFolder {
+        files,
+        root: inner.trim_end_matches('/').to_string(),
+        list,
+        empty_dirs: Vec::new(),
+        open: None,
+    }))
+}
+
 /// One file a `remote://` or `ps5://` path names, and its size (a package the viewer reads).
 pub fn open_file(path: &Path) -> Result<(Box<dyn ReadSeek>, u64)> {
     let url = path.to_string_lossy();

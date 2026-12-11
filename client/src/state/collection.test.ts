@@ -61,3 +61,33 @@ describe("startCollectionScan", () => {
     vi.useRealTimers();
   });
 });
+
+describe("following a scan", () => {
+  it("reads the progress once a second however many callers ask (#1093)", async () => {
+    vi.useFakeTimers();
+    api.scanStatus.mockReset();
+    // A module of its own: the tests above leave one following a scan that never ended.
+    vi.resetModules();
+    const { followEngineScan } = await import("./collection");
+    let calls = 0;
+    let running = true;
+    // A slow answer: every caller below arrives while a read is under way.
+    api.scanStatus.mockImplementation(async () => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 500));
+      return { ...RUNNING, running };
+    });
+    api.library.mockResolvedValue({ games: [] });
+    for (let i = 0; i < 5; i++) {
+      void followEngineScan();
+      await vi.advanceTimersByTimeAsync(700);
+    }
+    calls = 0;
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(calls).toBeGreaterThan(2);
+    expect(calls).toBeLessThanOrEqual(5);
+    running = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.useRealTimers();
+  });
+});

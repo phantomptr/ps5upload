@@ -40,6 +40,7 @@ import {
   installDrives,
   installSpaceFailureText,
   installSpaceWarningText,
+  spaceNeedsAsking,
   SONY_NO_SPACE,
   SPACE_SUSPECT_CODES,
   spaceCheckLogLine,
@@ -536,8 +537,9 @@ export async function declinedForSpace(
   const drives = await readInstallDrives(host);
   const warning = drives ? installSpaceWarningText(label, drives, pkgBytes, extraInternalBytes) : null;
   const hint = drives ? appSizeHintText(label, drives, appSizeGib) : null;
-  if (!warning) {
-    if (hint) useToastStore.getState().push({ tone: "warn", message: hint, duration: 15000 });
+  if (!warning || !spaceNeedsAsking(drives ?? [], pkgBytes, extraInternalBytes)) {
+    const note = [warning, hint].filter(Boolean).join("\n\n");
+    if (note) useToastStore.getState().push({ tone: "warn", message: note, duration: 15000 });
     log.info("install", spaceCheckLogLine(label, pkgBytes, drives, appSizeGib, "not_shown", !!hint));
     return null;
   }
