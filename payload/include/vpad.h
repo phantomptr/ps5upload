@@ -156,6 +156,10 @@ typedef struct {
 
 /* The device layer in use: NULL restores /dev/hid. Removes every pad first and clears a vpad_stop. */
 void vpad_set_hid(const vpad_hid_t *h);
+/* Call before making pads. FW 4.03 uses a 16-byte insert ioctl; other 4.xx and 5.xx use the
+ * 24-byte one unless the console refuses it and takes the 16-byte one; all others keep the
+ * 24-byte ABI. Returns -EBUSY with a pad open. */
+int vpad_set_firmware(const char *firmware);
 
 /* Who a new pad is for: a signed-in user id, 0 when nobody. */
 typedef uint32_t (*vpad_user_fn)(void);
