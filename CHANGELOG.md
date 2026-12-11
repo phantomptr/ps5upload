@@ -8,6 +8,9 @@ What's new in ps5upload, written for humans.
 
 - **Tailscale away from home:** on some mobile networks the app took the phone's mobile address for the Tailscale app and never made a real Tailscale connection. It now asks you to sign in instead. **Try Tailscale now** also works again at home after a failed try away. Not tested on a phone yet (#1055).
 - **Security and upkeep:** the libraries PS5Upload is built with are up to date.
+
+## 13.1.28
+
 - **Play Rooms on firmware 4.03:** friends' controllers now work, not just connect. Reported to work on one 4.03 PS5; thanks to mindofkairo (#1202).
 - **Play Rooms on firmware 4.xx and 5.xx:** when the PS5 refuses a friend's controller, PS5Upload now tries the way that works on 4.03. Not tested on these versions yet (#1177).
 
