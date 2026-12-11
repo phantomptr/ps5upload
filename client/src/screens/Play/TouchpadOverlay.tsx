@@ -9,6 +9,9 @@ import { Gamepad2, Keyboard, Menu, Mouse, X } from "lucide-react";
 import { useTr } from "../../state/lang";
 import { onAway } from "../../lib/away";
 import { PasteTyper, readPaste } from "../../lib/pasteTyper";
+import { takeAndroidMouse } from "../../lib/androidMouse";
+import { mouseButtons, takeHardwareKeys, wheelPx } from "../../lib/hardwareKbm";
+import { isAndroid } from "../../lib/platform";
 import { TouchpadGestures, type TouchpadSink } from "../../lib/touchpadGestures";
 import { EXTRA_KEYS, namedKey, pressKey, textDiff, typeText, withModifiers, type KeyTarget } from "../../lib/charToHid";
 
@@ -21,7 +24,20 @@ export interface KeySink {
 
 export type TouchpadInput = TouchpadSink & KeySink;
 
-/** The surface: fingers on it move, click and scroll the PS5's mouse. */
+/** A real keyboard connected to the phone: its keys go to `sink` while the page is open. */
+export function useHardwareKeys(sink: KeySink | null): void {
+  useEffect(() => {
+    if (!sink) return;
+    const keys = takeHardwareKeys((code, down) => sink.key(code, down), isAndroid());
+    const off = onAway(keys.letGo);
+    return () => {
+      off();
+      keys.stop();
+    };
+  }, [sink]);
+}
+
+/** The surface: fingers on it move, click and scroll the PS5's mouse, and so does a real mouse. */
 export function TouchpadSurface({
   sink,
   speed,
@@ -66,6 +82,43 @@ export function TouchpadSurface({
   }, [sink]);
   // ...and when the page is put away, where a finger lifting is not heard at all.
   useEffect(() => onAway(() => made.current?.cancel()), []);
+  // A real mouse moves with no button held, and clicks as it is pressed (#1200).
+  const mouse = useRef<{ x: number; y: number; pressed: boolean } | null>(null);
+  const held = useRef<ReturnType<typeof mouseButtons> | null>(null);
+  const mouseHeld = () => (held.current ??= mouseButtons({ button: (b, d) => sinkRef.current?.button(b, d) }));
+  const mouseLetGo = () => {
+    held.current?.set(0);
+    mouse.current = null;
+  };
+  const mouseTo = (e: React.PointerEvent, pressed: boolean) => {
+    const was = mouse.current;
+    mouse.current = { x: e.clientX, y: e.clientY, pressed: pressed || (!!was?.pressed && e.buttons !== 0) };
+    if (was) {
+      const dx = e.clientX - was.x;
+      const dy = e.clientY - was.y;
+      if (dx || dy) sinkRef.current?.move(dx, dy);
+    }
+    // A press that began on a button of the page is that button's.
+    if (mouse.current.pressed) mouseHeld().set(e.buttons);
+    else held.current?.set(0);
+  };
+  useEffect(() => {
+    if (!sink) return;
+    const keys = sink as Partial<KeySink>;
+    const native = takeAndroidMouse(sink, (code, down) => keys.key?.(code, down));
+    const letGo = () => {
+      held.current?.set(0);
+      mouse.current = null;
+      native.letGo();
+    };
+    const off = onAway(letGo);
+    return () => {
+      off();
+      held.current?.set(0);
+      mouse.current = null;
+      native.stop();
+    };
+  }, [sink]);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
     <div
@@ -79,21 +132,32 @@ export function TouchpadSurface({
         } catch {
           // A pointer that cannot be captured still moves while over the surface.
         }
+        if (e.pointerType === "mouse") return mouseTo(e, true);
         // The only finger on the screen: one still counted here lifted unheard.
         if (e.isPrimary && e.pointerType === "touch" && gestures().busy) gestures().cancel();
         gestures().down(e.pointerId, e.clientX, e.clientY, e.timeStamp);
       }}
       onPointerMove={(e) => {
         stop(e);
+        if (e.pointerType === "mouse") return mouseTo(e, false);
         gestures().move(e.pointerId, e.clientX, e.clientY);
       }}
       onPointerUp={(e) => {
         stop(e);
+        if (e.pointerType === "mouse") return mouseTo(e, false);
         gestures().up(e.pointerId, e.timeStamp);
       }}
       onPointerCancel={(e) => {
         stop(e);
+        if (e.pointerType === "mouse") return mouseLetGo();
         gestures().cancel();
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") mouseLetGo();
+      }}
+      onWheel={(e) => {
+        stop(e);
+        sinkRef.current?.scroll(wheelPx(e.deltaY, e.deltaMode), wheelPx(e.deltaX, e.deltaMode));
       }}
       onLostPointerCapture={(e) => made.current?.lost(e.pointerId)}
       onMouseDown={(e) => {
@@ -345,6 +409,7 @@ export function PhoneKeyboardButton({
         className="pointer-events-none fixed bottom-0 left-1/2 h-px w-px opacity-0"
         data-testid="rp-tp-keyboard-input"
         data-rp-typing=""
+        data-rp-keys=""
         onFocus={() => setOpen(true)}
         onBlur={(e) => {
           setOpen(false);
