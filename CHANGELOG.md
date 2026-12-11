@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.27
 
 - **PS5 page:** the install window no longer runs off the TV when it has a lot to show. It scrolls, and its buttons stay in sight (#1170).
 - **Installing a PS4 game you renamed:** it no longer sits at 100% for several minutes before finishing or starting its update. Not tested on a PS5 yet (#1170).
