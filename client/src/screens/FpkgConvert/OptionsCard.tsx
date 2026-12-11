@@ -48,6 +48,12 @@ export interface OptionsCardProps {
   compressedFrom?: number;
   /** Room on the output drive; absent where the platform does not say. */
   outputFree?: number | null;
+  /** The work folder; the field is hidden without `onWorkDirTyped`. */
+  workDir?: string;
+  onWorkDirTyped?: (value: string) => void;
+  onChangeWorkDir?: () => void;
+  /** Free bytes in the work folder, from the last inspection. */
+  workFree?: number | null;
   /** The language the package declares to PlayGo: "" keeps the game's own, "all" declares
    *  every one. */
   language?: string;
@@ -193,6 +199,39 @@ export function OptionsCard(props: OptionsCardProps) {
               )}
             </div>
           )}
+        {props.onWorkDirTyped && (
+          <div className="flex flex-col gap-1" data-testid="options-work-dir">
+            <label htmlFor="fpkg-work-dir" className="text-[var(--color-muted)]">
+              {tr("fpkg.workDir", undefined, "Work folder (optional)")}
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="fpkg-work-dir"
+                className="input min-w-0 flex-1"
+                value={props.workDir ?? ""}
+                disabled={props.locked}
+                onChange={(e) => props.onWorkDirTyped?.(e.target.value)}
+              />
+              {props.canBrowse && props.onChangeWorkDir && (
+                <Button onClick={props.onChangeWorkDir} disabled={props.locked}>
+                  {tr("fpkg.change", undefined, "Change")}
+                </Button>
+              )}
+            </div>
+            <div className="text-xs text-[var(--color-muted)]">
+              {tr(
+                "fpkg.workDirHint",
+                undefined,
+                "Builds and checks here, then moves the result to the Output folder. Use a fast drive with room for the whole result. Empty: everything happens in the Output folder.",
+              )}
+            </div>
+            {props.workDir?.trim() && props.workFree != null && (
+              <div className="text-xs text-[var(--color-muted)]" data-testid="work-free">
+                {tr("fpkg.free", undefined, "Free")}: {prettyBytes(props.workFree)}
+              </div>
+            )}
+          </div>
+        )}
         {props.make === "image" ? (
           <div className="flex flex-col gap-1" data-testid="options-image">
             <div className="text-[var(--color-muted)]">{tr("fpkg.options.image", undefined, "Image")}</div>

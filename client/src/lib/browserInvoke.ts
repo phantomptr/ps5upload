@@ -960,10 +960,11 @@ export async function browserInvoke<T>(
       return { base64: btoa(bin) } as T;
     }
     case "fpkg_inspect": {
-      // TS caller: { source, outputDir, update }
+      // TS caller: { source, outputDir, update, workDir }
       return postJson<T>("/api/fpkg/inspect", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
         update: args["update"],
       }, true);
     }
@@ -971,6 +972,9 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/fpkg/build", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
+        origin: args["origin"],
+        resume_only: args["resumeOnly"],
         content_id: args["contentId"],
         name: args["name"],
         compression: args["compression"],
@@ -1032,6 +1036,7 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/fpkg/extract", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
         password: args["password"],
         // Deletes the archive as it unpacks: only ever set by a confirmed choice.
         ...(args["freeArchive"] === true ? { free_archive: true } : {}),
@@ -1057,6 +1062,9 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/exfat/build", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
+        origin: args["origin"],
+        resume_only: args["resumeOnly"],
         format: args["format"],
         compress: args["compress"] ?? false,
         ampr_lz4: args["amprLz4"],
@@ -1083,6 +1091,9 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/folder/build", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
+        origin: args["origin"],
+        resume_only: args["resumeOnly"],
         name: args["name"],
         full_verify: args["fullVerify"] ?? false,
         entry: args["entry"],

@@ -28,7 +28,7 @@ const LIMIT: u64 = 16 << 20;
 const REMEMBER_LATEST: Duration = Duration::from_secs(30 * 60);
 
 /// Which ampr-emu-ng goes into a packed game.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RuntimeChoice {
     /// The newest release, verified against GitHub's digest; the pinned one when it can't be.

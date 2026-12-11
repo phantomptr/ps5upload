@@ -174,6 +174,8 @@ export default function WorkshopScreen() {
 
   const outputDir = useConvertPrefs((s) => s.outputDir);
   const setOutputDir = useConvertPrefs((s) => s.setOutputDir);
+  const workDir = useConvertPrefs((s) => s.workDir);
+  const setWorkDir = useConvertPrefs((s) => s.setWorkDir);
   // In the Output folder, or next to each game's own source (remembered).
   const outputPlace = useConvertPrefs((s) => s.outputPlace);
   const setOutputPlace = useConvertPrefs((s) => s.setOutputPlace);
@@ -676,6 +678,10 @@ export default function WorkshopScreen() {
     const picked = await pickOutput();
     if (picked) setOutputDir(picked);
   }, [pickOutput, setOutputDir]);
+  const browseWorkDir = useCallback(async () => {
+    const picked = await pickOutput();
+    if (picked) setWorkDir(picked);
+  }, [pickOutput, setWorkDir]);
 
   /** Convert the current game as chosen under ③. */
   const run = () => {
@@ -1404,6 +1410,10 @@ export default function WorkshopScreen() {
             ps4={!locked && ps4}
             plannedSize={locked ? undefined : inspection?.planned_size}
             outputFree={locked ? undefined : inspection?.output_free}
+            workDir={workDir}
+            onWorkDirTyped={setWorkDir}
+            onChangeWorkDir={() => void browseWorkDir()}
+            workFree={locked ? undefined : inspection?.work_free}
             compressedFrom={
               !locked && build.kind === "image" && build.compress
                 ? inspection?.bytes

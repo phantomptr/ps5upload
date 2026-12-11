@@ -2641,12 +2641,19 @@ pub async fn fpkg_inspect(
     output_dir: Option<String>,
     // A PS4 update to look at merged into the game `source`.
     update: Option<String>,
+    // The work folder, whose free room the answer reports too.
+    work_dir: Option<String>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/fpkg/inspect");
     post_json_long(
         &url,
-        &serde_json::json!({ "source": source, "output_dir": output_dir, "update": update }),
+        &serde_json::json!({
+            "source": source,
+            "output_dir": output_dir,
+            "update": update,
+            "work_dir": work_dir,
+        }),
     )
     .await
 }
@@ -2683,6 +2690,14 @@ pub async fn fpkg_build(
     remove_backport: Option<bool>,
     // A PS4 folder or image that says update is the whole game: a game package at its version.
     ps4_whole_game: Option<bool>,
+    // The work folder: built and checked there, then placed in the output folder.
+    work_dir: Option<String>,
+    // What the user chose, when `source` is a copy made for this run (see the engine's
+    // `work_dir::fingerprint`).
+    origin: Option<String>,
+    // Only ask for a build a stopped move left in the work folder: a job moving it, or
+    // `{"kept": false}`.
+    resume_only: Option<bool>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/fpkg/build");
@@ -2691,6 +2706,9 @@ pub async fn fpkg_build(
         &serde_json::json!({
             "source": source,
             "output_dir": output_dir,
+            "work_dir": work_dir,
+            "origin": origin,
+            "resume_only": resume_only.unwrap_or(false),
             "content_id": content_id,
             "name": name,
             "compression": compression,
@@ -2830,6 +2848,8 @@ pub async fn fpkg_extract(
     output_dir: Option<String>,
     password: Option<String>,
     free_archive: Option<bool>,
+    // The work folder: the archive is unpacked there instead of in the output folder.
+    work_dir: Option<String>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/fpkg/extract");
@@ -2838,6 +2858,7 @@ pub async fn fpkg_extract(
         &serde_json::json!({
             "source": source,
             "output_dir": output_dir,
+            "work_dir": work_dir,
             "password": password,
             "free_archive": free_archive.unwrap_or(false),
         }),
@@ -2929,6 +2950,14 @@ pub async fn exfat_build(
     in_place: Option<bool>,
     // The password of a .rar source read in place; passed through, never logged.
     archive_password: Option<String>,
+    // The work folder: built and checked there, then placed in the output folder.
+    work_dir: Option<String>,
+    // What the user chose, when `source` is a copy made for this run (see the engine's
+    // `work_dir::fingerprint`).
+    origin: Option<String>,
+    // Only ask for a build a stopped move left in the work folder: a job moving it, or
+    // `{"kept": false}`.
+    resume_only: Option<bool>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/exfat/build");
@@ -2937,6 +2966,9 @@ pub async fn exfat_build(
         &serde_json::json!({
             "source": source,
             "output_dir": output_dir,
+            "work_dir": work_dir,
+            "origin": origin,
+            "resume_only": resume_only.unwrap_or(false),
             "format": format,
             "compress": compress.unwrap_or(false),
             "ampr_lz4": ampr_lz4,
@@ -2993,6 +3025,14 @@ pub async fn folder_build(
     ampr_emu_build: Option<String>,
     // The password of a .rar source read in place; passed through, never logged.
     archive_password: Option<String>,
+    // The work folder: built and checked there, then placed in the output folder.
+    work_dir: Option<String>,
+    // What the user chose, when `source` is a copy made for this run (see the engine's
+    // `work_dir::fingerprint`).
+    origin: Option<String>,
+    // Only ask for a build a stopped move left in the work folder: a job moving it, or
+    // `{"kept": false}`.
+    resume_only: Option<bool>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/folder/build");
@@ -3001,6 +3041,9 @@ pub async fn folder_build(
         &serde_json::json!({
             "source": source,
             "output_dir": output_dir,
+            "work_dir": work_dir,
+            "origin": origin,
+            "resume_only": resume_only.unwrap_or(false),
             "name": name,
             "full_verify": full_verify.unwrap_or(false),
             "entry": entry,

@@ -2986,6 +2986,22 @@ Both (12.0.0).
   stopped; FTP and WebDAV start the file over. Images work as plain `.exfat`, `.ffpkg` or `.ffpfs`,
   or `.exfat` with zstd packs.
 
+**Q: Can Workshop do its work on another drive, so the output drive isn't doing everything?**
+Yes. Set **Work folder** under **③ Options** to a fast drive with room for the whole result (in
+Docker, a folder mounted into the container). Server copies, unpacked archives, LZ4 packs and the
+build with its read-back all happen there; only the checked result goes to the **Output folder**:
+a rename on the same drive, otherwise a copy shown as **Move to output** (read back in full with
+**Full verify**). If the move fails or is stopped, the result stays in `ps5upload-work/` and
+converting the same game again with the same settings only finishes the move: a server archive
+isn't copied again and an archive isn't unpacked again, and **Full verify** or **keep both**
+doesn't count as other settings. You never have to clear it by hand: converting with other
+settings, or a game on this computer changed since, removes it and builds anew, and one no
+conversion comes back for is removed after 7 days. Empty, or the same folder as the Output folder,
+everything happens in the Output folder. A work folder inside the game folder being converted is
+refused. Builds sent straight to a PS5 or a server don't use it, and neither does an archive
+unpacked with **Free the archive's space while it unpacks**: once the archive is gone, that
+folder is the game's only copy, so it stays in the Output folder.
+
 **Q: How do I convert a game to zstd packs (the smallest size)?**
 It's in **Convert**, in every desktop build (Windows, macOS, Linux) and the Docker image; no extra
 tool is needed, and Minion's **Convert** section does it on the PS5 itself. Pick the game under
