@@ -50,7 +50,7 @@ updates:
       - dependency-name: "ureq"
         versions: [">=3.6.0"]
       # 1.27.0 does not compile with MSVC ("C atomics require C11 or later").
-      - dependency-name: "libdeflater"
+      - dependency-name: "libdeflate*"
         versions: ["1.27.0"]
     groups:
       engine:
