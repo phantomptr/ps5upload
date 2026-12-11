@@ -85,6 +85,7 @@
 #include "install_help.h"
 #include "vinput.h"
 #include "vinput_ps5.h"
+#include "ps5_firmware.h"
 #include "vinput_relay.h"
 #include "vinput_wire.h"
 #include "vpad.h"
@@ -9345,6 +9346,12 @@ static const vpad_binder_t VPAD_BINDER = {vpad_bind_hold, vpad_bind_signed_in, v
 
 static pthread_once_t g_vpad_binder_once = PTHREAD_ONCE_INIT;
 static void vpad_binder_install(void) {
+    char kv[256] = {0}, fw[32];
+    size_t len = sizeof kv;
+    if (sysctlbyname("kern.version", kv, &len, NULL, 0) != 0) kv[0] = '\0';
+    kv[sizeof kv - 1] = '\0';
+    ps5_firmware_from_kernel(kv, fw, sizeof fw);
+    (void)vpad_set_firmware(fw);
     vpad_set_binder(&VPAD_BINDER);
 }
 

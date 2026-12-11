@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Play Rooms on firmware 4.03:** friends' controllers now work, not just connect. Reported to work on one 4.03 PS5; thanks to mindofkairo (#1202).
+
+## 13.1.27
+
 - **PS5 page:** the install window no longer runs off the TV when it has a lot to show. It scrolls, and its buttons stay in sight (#1170).
 - **Installing a PS4 game you renamed:** it no longer sits at 100% for several minutes before finishing or starting its update. Not tested on a PS5 yet (#1170).
 - **Phone touchpad & keyboard:** a Bluetooth or USB mouse and keyboard on the phone or tablet now work as real ones. The mouse moves without holding a button and no longer stops at the edge of the screen (Android 8 and newer). Alt, Esc, Ctrl and the other keys reach the PS5. Not tested with a real mouse and keyboard yet (#1200).

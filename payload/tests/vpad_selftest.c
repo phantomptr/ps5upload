@@ -12,6 +12,8 @@
 #include <unistd.h>
 
 #include "vpad.h"
+#include "vpad_insert_abi.h"
+#include "ps5_firmware.h"
 
 static int failures = 0;
 
@@ -48,6 +50,7 @@ static fake_pad_t f_pads[MAXH];
 static int f_next_handle = 1, f_next_fd = 100;
 static int f_open_err, f_add_err, f_insert_err, f_output_err;
 static int f_opens, f_closes, f_adds, f_deletes;
+static unsigned long f_expect_insert = VPAD_IOCTL_INSERT, f_last_insert;
 static uint8_t f_motors[2] = {10, 20}, f_color[3] = {1, 2, 3};
 
 static void fake_reset(void) {
@@ -56,6 +59,8 @@ static void fake_reset(void) {
     f_next_handle = 1;
     f_open_err = f_add_err = f_insert_err = f_output_err = 0;
     f_opens = f_closes = f_adds = f_deletes = 0;
+    f_expect_insert = VPAD_IOCTL_INSERT;
+    f_last_insert = 0;
     pthread_mutex_unlock(&f_mtx);
 }
 
@@ -100,10 +105,12 @@ static int f_ioctl(int fd, unsigned long req, void *arg) {
             p->subtype = desc[0x20];
             *h = f_next_handle++;
         }
-    } else if (req == VPAD_IOCTL_INSERT) {
+    } else if (req == VPAD_IOCTL_INSERT || req == VPAD_INSERT_IOCTL_403) {
         /* {u32 handle; pad; u64 state*; u8 0} */
         uint32_t h = rd32(a);
-        if (f_insert_err) rc = f_insert_err;
+        f_last_insert = req;
+        if (req != f_expect_insert) rc = -EIO;
+        else if (f_insert_err) rc = f_insert_err;
         else if (h >= MAXH || !f_pads[h].live) rc = -ENOENT;
         else {
             memcpy(f_pads[h].block, (const uint8_t *)(uintptr_t)rd64(a + 8), VPAD_BLOCK);
@@ -183,6 +190,7 @@ static int block_is_neutral(const uint8_t *b) {
 
 static void fresh(void) {
     vpad_set_hid(&FAKE); /* removes every pad and clears a stop */
+    CHECK(vpad_set_firmware("unknown") == 0);
     fake_reset();
     g_picks = 0;
     g_pick_uid = 0x10000002;
@@ -811,12 +819,41 @@ static void test_owners(void) {
     fresh();
 }
 
+static void test_fw403_insert(void) {
+    char firmware[32];
+    fresh();
+    ps5_firmware_from_kernel("FreeBSD 11.0-RELEASE-p0 #1 releases/04.03: build", firmware, sizeof firmware);
+    CHECK(strcmp(firmware, "4.03") == 0);
+    CHECK(vpad_set_firmware(firmware) == 0);
+    f_expect_insert = VPAD_INSERT_IOCTL_403;
+    CHECK(vopen("{\"slot\":2,\"token\":\"" TOK_A "\"}", 0) > 0);
+    CHECK(f_last_insert == VPAD_INSERT_IOCTL_403 && f_pads[1].inserts == 1);
+    CHECK(block_is_neutral(f_pads[1].block));
+    CHECK(vpad_set_firmware("13.60") == -EBUSY);
+    CHECK(vstate("{\"slot\":2,\"token\":\"" TOK_A "\",\"seq\":1,\"buttons\":16384}", 1) > 0);
+    CHECK(f_last_insert == VPAD_INSERT_IOCTL_403 && rd32(f_pads[1].block + 0x0C) == VPAD_BTN_CROSS);
+    vpad_stop();
+    CHECK(f_deletes == 1 && f_pads[1].live == 0);
+    fresh();
+    CHECK(vpad_set_firmware("13.60") == 0);
+    CHECK(vopen("{\"slot\":2,\"token\":\"" TOK_A "\"}", 0) > 0);
+    CHECK(f_last_insert == VPAD_IOCTL_INSERT);
+    vpad_stop();
+    fresh();
+    CHECK(vpad_set_firmware(NULL) == 0);
+    CHECK(vopen("{\"slot\":2,\"token\":\"" TOK_A "\"}", 0) > 0);
+    CHECK(f_last_insert == VPAD_IOCTL_INSERT);
+    vpad_stop();
+    fresh();
+}
+
 int main(void) {
     vpad_test_no_watchdog(1);
     test_encode();
     test_home_user();
     test_open_resume_busy();
     test_state_and_seq();
+    test_fw403_insert();
     test_batch();
     test_watchdog_by_hand();
     test_close_output_status();
