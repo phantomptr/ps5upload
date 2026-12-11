@@ -389,7 +389,7 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-registry-
 
       - name: Install sccache
-        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: sccache@0.18.0
 
