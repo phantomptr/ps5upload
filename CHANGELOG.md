@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Play Rooms on firmware 4.03:** friends' controllers now work, not just connect. Reported to work on one 4.03 PS5; thanks to mindofkairo (#1202).
+- **Play Rooms on firmware 4.xx and 5.xx:** when the PS5 refuses a friend's controller, PS5Upload now tries the way that works on 4.03. Not tested on these versions yet (#1177).
 
 ## 13.1.27
 

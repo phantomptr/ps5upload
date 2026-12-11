@@ -39,4 +39,12 @@ static inline unsigned long vpad_insert_ioctl_for_firmware(const char *firmware)
         ? VPAD_INSERT_IOCTL_403 : VPAD_INSERT_IOCTL_MODERN;
 }
 
+/* 4.xx and 5.xx: whether the console wants the 16-byte request is only known for 4.03. 5.10 refuses
+ * the 24-byte one with EIO (#1177), the same way 4.03 does, but nobody has read its library. There
+ * the 24-byte request goes first and the 16-byte one only after a refusal (vpad.c). */
+static inline int vpad_insert_try_both(const char *firmware) {
+    return firmware && (firmware[0] == '4' || firmware[0] == '5') && firmware[1] == '.' &&
+           strcmp(firmware, "4.03") != 0;
+}
+
 #endif

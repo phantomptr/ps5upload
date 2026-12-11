@@ -6,8 +6,11 @@ were refused. The inspected native libScePad uses ioctl `0x8010482c`, whose
 encoded request size is 16 bytes; the helper uses `0x8018482c`, with a 24-byte
 request. Both layouts place the handle at offset 0 and the state pointer at 8.
 
-The helper chooses a zero-initialized 16-byte request only when its existing
-kernel-version parser reports exactly `4.03`. Other or unknown versions retain
+The helper chooses a zero-initialized 16-byte request at once only when its
+existing kernel-version parser reports exactly `4.03`. On other 4.xx and 5.xx
+firmware it sends the 24-byte request first, and the 16-byte one only when that
+is refused (5.10 refuses it with EIO, #1177); the first one the console takes is
+kept. This is not tested on those versions yet. Newer or unknown versions retain
 the existing 24-byte request. Selection happens once during virtual-pad binder
 initialization, before controller creation. Changing it while any controller
 is open returns `-EBUSY`.

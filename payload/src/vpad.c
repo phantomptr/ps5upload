@@ -172,6 +172,7 @@ static const vpad_hid_t *g_hid = &HID;
 static const vpad_binder_t *g_binder;
 static int g_stopped;
 static unsigned long g_insert_ioctl = VPAD_IOCTL_INSERT;
+static int g_insert_try_both; /* 4.xx/5.xx until the console takes one of the two requests */
 static int g_wd_running;
 static int g_no_watchdog;
 
@@ -185,20 +186,35 @@ static int player_of(const slot_t *s) {
     return (int)(s - g_slots) + VPAD_FIRST_SLOT;
 }
 
-static int insert_locked(slot_t *s, const vpad_state_t *st) {
-    uint8_t block[VPAD_BLOCK];
+static int insert_as_locked(slot_t *s, unsigned long req, const uint8_t block[VPAD_BLOCK]) {
     insert_req_t r;
-    vpad_state_encode(st, block);
+    if (req == VPAD_INSERT_IOCTL_403) {
+        vpad_insert_403_t legacy = {0};
+        legacy.handle = (uint32_t)s->handle;
+        legacy.state = (uint64_t)(uintptr_t)block;
+        return g_hid->ioctl_hid(s->fd, req, &legacy);
+    }
     memset(&r, 0, sizeof r);
     r.handle = (uint32_t)s->handle;
     r.state = (uint64_t)(uintptr_t)block;
-    if (g_insert_ioctl == VPAD_INSERT_IOCTL_403) {
-        vpad_insert_403_t legacy = {0};
-        legacy.handle = r.handle;
-        legacy.state = r.state;
-        return g_hid->ioctl_hid(s->fd, g_insert_ioctl, &legacy);
+    return g_hid->ioctl_hid(s->fd, req, &r);
+}
+
+static int insert_locked(slot_t *s, const vpad_state_t *st) {
+    uint8_t block[VPAD_BLOCK];
+    int rc;
+    vpad_state_encode(st, block);
+    rc = insert_as_locked(s, g_insert_ioctl, block);
+    if (!g_insert_try_both) return rc;
+    if (rc == 0) {
+        g_insert_try_both = 0; /* taken: this is the one for good */
+        return 0;
     }
-    return g_hid->ioctl_hid(s->fd, g_insert_ioctl, &r);
+    if (insert_as_locked(s, VPAD_INSERT_IOCTL_403, block) != 0) return rc; /* the first refusal's code */
+    g_insert_ioctl = VPAD_INSERT_IOCTL_403;
+    g_insert_try_both = 0;
+    fprintf(stderr, "[vpad] controller input: refused (errno %d), taken as the 16-byte request: using that one\n", rc);
+    return 0;
 }
 
 static int rest_locked(slot_t *s) {
@@ -243,6 +259,7 @@ int vpad_set_firmware(const char *firmware) {
         return -EBUSY;
     }
     g_insert_ioctl = vpad_insert_ioctl_for_firmware(firmware);
+    g_insert_try_both = vpad_insert_try_both(firmware);
     pthread_mutex_unlock(&g_lock);
     return 0;
 }

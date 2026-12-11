@@ -51,6 +51,7 @@ static int f_next_handle = 1, f_next_fd = 100;
 static int f_open_err, f_add_err, f_insert_err, f_output_err;
 static int f_opens, f_closes, f_adds, f_deletes;
 static unsigned long f_expect_insert = VPAD_IOCTL_INSERT, f_last_insert;
+static int f_old_tries; /* 24-byte inserts sent */
 static uint8_t f_motors[2] = {10, 20}, f_color[3] = {1, 2, 3};
 
 static void fake_reset(void) {
@@ -109,6 +110,7 @@ static int f_ioctl(int fd, unsigned long req, void *arg) {
         /* {u32 handle; pad; u64 state*; u8 0} */
         uint32_t h = rd32(a);
         f_last_insert = req;
+        f_old_tries += req == VPAD_IOCTL_INSERT;
         if (req != f_expect_insert) rc = -EIO;
         else if (f_insert_err) rc = f_insert_err;
         else if (h >= MAXH || !f_pads[h].live) rc = -ENOENT;
@@ -847,6 +849,49 @@ static void test_fw403_insert(void) {
     fresh();
 }
 
+/* 4.xx/5.xx other than 4.03: the 24-byte request first, the 16-byte one only when refused. */
+static void test_old_firmware_tries_both(void) {
+    static const char *const OLD[] = {"4.00", "4.50", "4.51", "5.00", "5.10", "5.50"};
+    static const char *const NEWER[] = {"6.00", "9.60", "13.60", "40.00", "unknown", "4", "", NULL};
+    for (size_t i = 0; i < sizeof OLD / sizeof OLD[0]; i++) {
+        /* refuses the 24-byte one: the open itself finds the other, and it stays */
+        fresh();
+        CHECK(vpad_set_firmware(OLD[i]) == 0);
+        f_expect_insert = VPAD_INSERT_IOCTL_403;
+        CHECK(vopen("{\"slot\":2,\"token\":\"" TOK_A "\"}", 0) > 0 && f_pads[1].inserts == 1);
+        f_old_tries = 0;
+        CHECK(vstate("{\"slot\":2,\"token\":\"" TOK_A "\",\"seq\":1,\"buttons\":16384}", 1) > 0);
+        CHECK(rd32(f_pads[1].block + 0x0C) == VPAD_BTN_CROSS && f_old_tries == 0);
+        vpad_stop();
+        /* takes the 24-byte one: the 16-byte one is never sent, even when a later one fails */
+        fresh();
+        CHECK(vpad_set_firmware(OLD[i]) == 0);
+        CHECK(vopen("{\"slot\":2,\"token\":\"" TOK_A "\"}", 0) > 0 && f_pads[1].inserts == 1);
+        f_insert_err = -EIO;
+        CHECK(vstate("{\"slot\":2,\"token\":\"" TOK_A "\",\"seq\":1}", 1) > 0 && HAS("\"code\":-5"));
+        CHECK(f_last_insert == VPAD_IOCTL_INSERT);
+        vpad_stop();
+        /* refuses both: the first refusal's code, and no wrong choice is kept */
+        fresh();
+        CHECK(vpad_set_firmware(OLD[i]) == 0);
+        f_insert_err = -EIO;
+        (void)vopen("{\"slot\":2,\"token\":\"" TOK_A "\"}", 0);
+        f_insert_err = 0;
+        CHECK(vstate("{\"slot\":2,\"token\":\"" TOK_A "\",\"seq\":1}", 1) > 0 && !HAS("\"err\""));
+        CHECK(f_last_insert == VPAD_IOCTL_INSERT);
+        vpad_stop();
+    }
+    for (size_t i = 0; i < sizeof NEWER / sizeof NEWER[0]; i++) {
+        fresh();
+        CHECK(vpad_set_firmware(NEWER[i]) == 0);
+        f_insert_err = -EIO;
+        (void)vopen("{\"slot\":2,\"token\":\"" TOK_A "\"}", 0);
+        CHECK(f_last_insert == VPAD_IOCTL_INSERT);
+        vpad_stop();
+    }
+    fresh();
+}
+
 int main(void) {
     vpad_test_no_watchdog(1);
     test_encode();
@@ -854,6 +899,7 @@ int main(void) {
     test_open_resume_busy();
     test_state_and_seq();
     test_fw403_insert();
+    test_old_firmware_tries_both();
     test_batch();
     test_watchdog_by_hand();
     test_close_output_status();
