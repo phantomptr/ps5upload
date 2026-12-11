@@ -76,7 +76,7 @@ thiserror.workspace = true
 ureq = { version = "3.5", features = ["rustls"] }  # 3.5: timeout_per_read (payload_library)
 # Console discovery's interface list and mDNS browse (discover.rs). if-addrs is already in the
 # engine's tree; mdns-sd is pure Rust, with no system avahi or bonjour.
-if-addrs = "0.15"
+if-addrs = "0.16"
 mdns-sd = { version = "0.22", default-features = false, optional = true }
 # Decode user-supplied avatar images (profile.rs). Pure-Rust decoders only
 # (png/jpeg/webp/bmp/gif) — no C deps, so the Android cross-compile stays
