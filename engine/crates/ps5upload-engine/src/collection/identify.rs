@@ -155,11 +155,56 @@ impl<R: Seek> Seek for Noted<R> {
     }
 }
 
+/// A content ID (`UP0102-PPSA02530_00-PRAGMATA00000000`) in a file name, upper case.
+fn content_id_in(name: &str) -> Option<String> {
+    let b = name.as_bytes();
+    (0..b.len().saturating_sub(35)).find_map(|i| {
+        let w = &b[i..i + 36];
+        let ok = w[..2].iter().all(u8::is_ascii_alphabetic)
+            && w[2..6].iter().all(u8::is_ascii_digit)
+            && w[6] == b'-'
+            && w[7..11].iter().all(u8::is_ascii_alphabetic)
+            && w[11..16].iter().all(u8::is_ascii_digit)
+            && w[16] == b'_'
+            && w[17..19].iter().all(u8::is_ascii_digit)
+            && w[19] == b'-'
+            && w[20..36].iter().all(u8::is_ascii_alphanumeric)
+            && (i == 0 || !b[i - 1].is_ascii_alphanumeric());
+        ok.then(|| String::from_utf8_lossy(w).to_ascii_uppercase())
+    })
+}
+
 /// A PS5 patch package (`\x7FLIH`): an update by its format alone. The param.json it carries
 /// is the patched game's, `applicationCategoryType` 0 like any game's, and it has no container
 /// header at its start to say otherwise: it was named a game, so a second copy of it (#1093).
 fn patch_package(path: &Path) -> PkgInfo {
     let why = "a PS5 patch package (\\x7FLIH): an update by its format".to_string();
+    // What it names is read by reading the whole package (every block it stores is hashed). On
+    // a server that is minutes for a backport of a few hundred MB, and the scan sat on it
+    // (#1093): there, its name says which game it is.
+    if ps5upload_fpkg::remote_source::is_remote(path) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let content_id = content_id_in(&name).unwrap_or_default();
+        let title_id = if content_id.is_empty() {
+            super::game_id_in(&name).unwrap_or_default()
+        } else {
+            ps5upload_pkg::kind::title_id_of_content_id(&content_id)
+        };
+        return PkgInfo {
+            platform: "PS5".into(),
+            region: region_of_content_id(&content_id),
+            title_id,
+            content_id,
+            kind: Kind::Patch.as_str().into(),
+            kind_confident: true,
+            kind_reason: format!("{why}; on a server, named by its file name"),
+            complete: true,
+            ..PkgInfo::default()
+        };
+    }
     let mut info = match crate::inspect::inspect_local(path) {
         Ok(g) => from_inspection(&g),
         // Reading what it names failed: still an update. Over a connection, read it again next
@@ -810,6 +855,23 @@ mod tests {
         };
         let info = package_from(path, Box::new(f), whole5.len() as u64, None);
         assert_eq!(info.error.as_deref(), Some(READ_FAILED), "{info:?}");
+    }
+
+    #[test]
+    fn a_content_id_is_found_in_a_file_name() {
+        assert_eq!(
+            content_id_in("backport/UP8103-PPSA25063_00-0363341581108235-4xx.pkg").as_deref(),
+            Some("UP8103-PPSA25063_00-0363341581108235")
+        );
+        assert_eq!(
+            content_id_in("up0102-ppsa02530_00-pragmata00000000.pkg").as_deref(),
+            Some("UP0102-PPSA02530_00-PRAGMATA00000000")
+        );
+        assert_eq!(content_id_in("PPSA02530-patch.pkg"), None);
+        assert_eq!(
+            content_id_in("XUP0102-PPSA02530_00-PRAGMATA00000000.pkg"),
+            None
+        );
     }
 
     /// The same packages read from a saved server, in place: the same kinds as from this

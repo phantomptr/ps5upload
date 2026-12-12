@@ -173,20 +173,33 @@ async function saveSettings(next: CollectionSettings): Promise<boolean> {
   }
 }
 
-/** Adds a folder and scans it. */
-export async function addCollectionRoot(path: string): Promise<void> {
+/** Folders were added or removed in the Folders window: one scan when it closes, not one per
+ *  change, so several folders can be set up before the (long) scan starts (#1093). */
+let rootsChanged = false;
+
+/** Whether folders changed since the last call; the flag is cleared. */
+export function takeRootsChanged(): boolean {
+  const was = rootsChanged;
+  rootsChanged = false;
+  return was;
+}
+
+/** Adds a folder and scans it, or (`scan` false) only notes that a scan is due. */
+export async function addCollectionRoot(path: string, scan = true): Promise<void> {
   const s = store().settings;
   if (!s || s.roots.includes(path)) return;
   if (await saveSettings({ ...s, roots: [...s.roots, path] })) {
-    await startCollectionScan(false);
+    if (scan) await startCollectionScan(false);
+    else rootsChanged = true;
   }
 }
 
-export async function removeCollectionRoot(path: string): Promise<void> {
+export async function removeCollectionRoot(path: string, scan = true): Promise<void> {
   const s = store().settings;
   if (!s) return;
   if (await saveSettings({ ...s, roots: s.roots.filter((r) => r !== path) })) {
-    await startCollectionScan(false);
+    if (scan) await startCollectionScan(false);
+    else rootsChanged = true;
   }
 }
 

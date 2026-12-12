@@ -6,6 +6,9 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Library on a network share:** a backport (PS5 update) package on a share is now named from its file name instead of being read in full, so scans no longer sit on it for minutes. A game folder that can't be read completely is no longer walked again on every scan. **Stop scan** now stops sooner (#1093).
+- **Library folders:** adding or removing several folders in the Folders window now starts one scan when you close it, instead of one scan per change (#1093).
+
 - **Workshop: PS4 games with an update merged in:** when the update's trophy file is encrypted, the Workshop now keeps the game's own one. Before, the PS4 could refuse to start the game ("The data is corrupted"). The Workshop also warns before building when a game's trophy file isn't readable. Not tested on a console yet; thanks to Casaca87 for finding the cause (#1222).
 
 - **Workshop: work folder (optional):** you can set a **Work folder** under **Options**. Builds then happen there, for example on a fast internal drive, and only the finished result is moved to your output folder. Useful when the output folder is on a slow USB disk or a network drive. Off unless you set one, so builds work as before. Thanks to r4yan2 (#1219).

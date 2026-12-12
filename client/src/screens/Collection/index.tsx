@@ -477,9 +477,10 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     undefined,
     "Choose the folder that holds your games",
   );
-  async function addFolder() {
+  /** `fromFolders`: picked in the Folders window, which scans once when it closes. */
+  async function addFolder(fromFolders = false) {
     const path = await pickPath({ purpose: "sources", mode: "folder", title: pickFolderTitle });
-    if (path) await addCollectionRoot(path);
+    if (path) await addCollectionRoot(path, !fromFolders);
   }
   /** "Add a folder", with a ▾ for a folder on a saved server (NAS, FTP, SFTP, WebDAV). The
    *  plain button picked this device's folders only, so on a phone a NAS could not be added
@@ -1289,7 +1290,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
       <FoldersModal
         open={foldersOpen}
         onClose={() => setFoldersOpen(false)}
-        onAdd={() => void addFolder()}
+        onAdd={() => void addFolder(true)}
       />
     </div>
   );
