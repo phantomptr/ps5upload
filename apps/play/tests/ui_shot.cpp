@@ -245,7 +245,7 @@ int main(int argc, char **argv)
     {
         App::Fake e = f;
         e.found = 1;
-        e.answers[0].ip_be = 0x1456a8c0;
+        e.answers[0].ip_be = 0x1401a8c0;
         std::snprintf(e.answers[0].info.name, sizeof e.answers[0].info.name, "Living room PC");
         e.answers[0].info.port = 19113;
         e.answers[0].info.together = 1;
@@ -262,7 +262,7 @@ int main(int argc, char **argv)
         shot("home-easy-off", App::Screen::home, e);
     }
     f.found = 1;
-    f.answers[0].ip_be = 0x1456a8c0; // 192.168.86.20
+    f.answers[0].ip_be = 0x1401a8c0; // 192.168.1.20
     std::snprintf(f.answers[0].info.name, sizeof f.answers[0].info.name, "Living room PC");
     f.answers[0].info.port = 19113;
     shot("pick", App::Screen::pick, f);
@@ -275,7 +275,7 @@ int main(int argc, char **argv)
     }
     shot("address", App::Screen::address, f);
     f.guest.phase = GuestView::asking;
-    std::snprintf(f.guest.engine, sizeof f.guest.engine, "192.168.86.20:19113");
+    std::snprintf(f.guest.engine, sizeof f.guest.engine, "192.168.1.20:19113");
     shot("asking", App::Screen::joining, f);
     f.guest.phase = GuestView::refused;
     std::snprintf(f.guest.why, sizeof f.guest.why, "not_playing");
@@ -283,7 +283,7 @@ int main(int argc, char **argv)
     // An internet invite through this home's PS5Upload that is too old for the bridge.
     f.guest.phase = GuestView::failed;
     std::snprintf(f.guest.why, sizeof f.guest.why, "bridge_old");
-    std::snprintf(f.guest.bridge_at, sizeof f.guest.bridge_at, "192.168.86.31:19113");
+    std::snprintf(f.guest.bridge_at, sizeof f.guest.bridge_at, "192.168.1.31:19113");
     shot("failed-bridge", App::Screen::joining, f);
     f.guest.bridge_at[0] = 0;
     f.guest.phase = GuestView::joined;
@@ -367,7 +367,7 @@ int main(int argc, char **argv)
     std::snprintf(d.codec, sizeof d.codec, "h265");
     d.bitrate_kbps = 15000;
     std::snprintf(d.code_display, sizeof d.code_display, "ABC-DEF");
-    std::snprintf(d.url, sizeof d.url, "http://192.168.86.20:19113/join#i=0123456789abcdef0123456789abcdef");
+    std::snprintf(d.url, sizeof d.url, "http://192.168.1.20:19113/join#i=0123456789abcdef0123456789abcdef");
     std::snprintf(d.works, sizeof d.works, "wifi");
     d.invite_left_s = 1700;
     d.n_asks = 1;
@@ -461,7 +461,7 @@ int main(int argc, char **argv)
             b.in = 1, b.max = 2, b.age_s = 2 * 3600 + 5 * 60;
         }
         r.found = 1;
-        r.answers[0].ip_be = 0x1456a8c0;
+        r.answers[0].ip_be = 0x1401a8c0;
         std::snprintf(r.answers[0].info.name, sizeof r.answers[0].info.name, "Dad's PC");
         r.answers[0].info.port = 19113;
         r.answers[0].info.together = 1;

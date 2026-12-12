@@ -955,10 +955,10 @@ mod tests {
     #[test]
     fn reads_a_registration_reply() {
         let reply = "PS5-RegistKey: 3161326233633464\r\nRP-Key: 0011223344556677\r\n\
-                     PS5-Mac: 5C843CA8AE72\r\nPS5-Nickname: Living Room PS5\r\n";
+                     PS5-Mac: F5E4D3C2B1A0\r\nPS5-Nickname: Living Room PS5\r\n";
         let r = parse_registration(reply.as_bytes()).unwrap();
         assert_eq!(r.regist_key, "3161326233633464");
-        assert_eq!(r.mac, "5C843CA8AE72");
+        assert_eq!(r.mac, "F5E4D3C2B1A0");
         assert_eq!(r.nickname, "Living Room PS5");
         assert_eq!(
             credential_from_regist_key(&r.regist_key).unwrap(),

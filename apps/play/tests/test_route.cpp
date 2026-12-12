@@ -348,7 +348,7 @@ void test_switch_backoff()
 
 void test_kinds()
 {
-    CHECK(kind_of_addr("192.168.86.100") == Kind::lan);
+    CHECK(kind_of_addr("192.168.1.100") == Kind::lan);
     CHECK(kind_of_addr("10.1.2.3") == Kind::lan);
     CHECK(kind_of_addr("172.20.0.1") == Kind::lan);
     CHECK(kind_of_addr("172.32.0.1") == Kind::internet);

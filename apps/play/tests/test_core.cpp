@@ -587,9 +587,9 @@ void test_settings()
     CHECK(t.recent(list, 8) == 8 && !std::strcmp(list[0]->addr, "10.1.1.11"));
     char addr[64];
     std::uint16_t port;
-    CHECK(split_address("192.168.86.20:19200", addr, sizeof addr, &port, 19113) && port == 19200 &&
-          !std::strcmp(addr, "192.168.86.20"));
-    CHECK(split_address("192.168.86.20", addr, sizeof addr, &port, 19113) && port == 19113);
+    CHECK(split_address("192.168.1.20:19200", addr, sizeof addr, &port, 19113) && port == 19200 &&
+          !std::strcmp(addr, "192.168.1.20"));
+    CHECK(split_address("192.168.1.20", addr, sizeof addr, &port, 19113) && port == 19113);
     CHECK(!split_address("1.2.3.4:99999", addr, sizeof addr, &port, 19113));
     CHECK(!split_address("bad/addr", addr, sizeof addr, &port, 19113));
 }

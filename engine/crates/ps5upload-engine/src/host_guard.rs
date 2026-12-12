@@ -550,7 +550,7 @@ mod tests {
         }
         assert!(!local_or_admitted(lo, &HeaderMap::new(), &[]));
         // Another peer is judged by the allowlist alone, whatever name it uses.
-        let lan: IpAddr = "192.168.86.20".parse().unwrap();
+        let lan: IpAddr = "192.168.1.20".parse().unwrap();
         assert!(!local_or_admitted(
             lan,
             &with_host("my-mac.tail1234.ts.net"),
