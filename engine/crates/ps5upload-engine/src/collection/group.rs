@@ -504,6 +504,90 @@ mod tests {
         assert_eq!(summarize(&games).reclaimable_bytes, 4890 + 4000);
     }
 
+    /// #1093: Pragmata's page said "7 copies": the reporter's seven items, as their screenshots
+    /// list them. The game's package (1.300) and folder (1.200) are full copies, and so is the
+    /// 26.68 GB 7z of the game; the update, the DLC unlocker and the two 46 MB backport 7z
+    /// files are not. One release (1.200) is stored twice: two copies.
+    #[test]
+    fn pragmata_counts_only_its_full_copies() {
+        const MB: u64 = 1 << 20;
+        const CID: &str = "UP0102-PPSA02530_00-PRAGMATA00000000";
+        let pkg = |path: &str, size: u64, kind: &str, cid: &str, version: &str| {
+            let mut l = with_cid(loc(path, "pkg", size, Some(kind), 1), cid);
+            l.pkg.as_mut().unwrap().version = version.into();
+            l
+        };
+        let mut folder = loc(
+            "folders_images/Pragmata PPSA02530-app",
+            "folder",
+            0,
+            None,
+            1,
+        );
+        folder.size_bytes = 83_750 * MB;
+        folder.pkg = Some(PkgInfo {
+            kind: "base".into(),
+            content_id: CID.into(),
+            version: "01.200".into(),
+            ..PkgInfo::default()
+        });
+        let bp = "folders_images/[PS5] PRAGMATA (2026) (PPSA02530) (US) v1.200/[5.xx+] [BestPig] Backport(backpork) for v1.200";
+        let items = vec![
+            pkg(
+                "PKGs/PRAGMATA PPSA02530-Compressed/original files (11.xx+)/UP0102-PPSA02530_00-PRAGMATA00000000-original.pkg",
+                371 * MB,
+                "patch",
+                CID,
+                "01.300.001",
+            ),
+            pkg(
+                "PKGs/PRAGMATA PPSA02530-Compressed/UP0102-PPSA02530_00-PRAGMATA00000000.pkg",
+                31_290 * MB,
+                "base",
+                CID,
+                "01.300.000",
+            ),
+            folder,
+            loc(&format!("{bp}/Original_files(before backport(backpork)) for v1.200.7z"), "7z", 46 * MB, None, 1),
+            loc(&format!("{bp}/[5.xx+] Backport(backpork) for v1.200.7z"), "7z", 46 * MB, None, 1),
+            loc(
+                "folders_images/[PS5] PRAGMATA (2026) (PPSA02530) (US) v1.200/Pragmata [PPSA02530].7z",
+                "7z",
+                26_680 * MB,
+                None,
+                1,
+            ),
+            pkg(
+                "folders_images/Deluxe Edition/3. Unlock/Deluxe.Edition.pkg",
+                MB,
+                "dlc",
+                "UP0102-PPSA02530_00-PRGMATADLCDUPLEX",
+                "01.000",
+            ),
+        ];
+        let mut games = BTreeMap::new();
+        for l in items {
+            place(&mut games, "PPSA02530", l);
+        }
+        finish(games.get_mut("PPSA02530").unwrap());
+        let g = &games["PPSA02530"];
+        assert_eq!(g.locations.len(), 7);
+        let full: Vec<&str> = copy_sets(&g.locations)
+            .into_iter()
+            .flatten()
+            .map(|l| l.name.as_str())
+            .collect();
+        assert_eq!(full.len(), 3, "{full:?}");
+        assert!(
+            full.iter().all(|n| !n.contains("ackport")
+                && !n.contains("original")
+                && !n.contains("Deluxe")),
+            "{full:?}"
+        );
+        assert_eq!((g.copies, g.is_duplicate), (2, true));
+        assert_eq!(summarize(&games).reclaimable_bytes, 26_680 * MB);
+    }
+
     #[test]
     fn covers_come_from_folders_then_images_then_base_packages() {
         let mut ls = [

@@ -143,3 +143,31 @@ describe("network-share backups: a notice on the PS5 after a game is closed (#11
     expect(renderToStaticMarkup(<ServerBackupCard owners={[]} />)).not.toContain("server-save-backup-notice");
   });
 });
+
+describe("network-share backups: the last check (#1187)", () => {
+  afterEach(() => useServerBackupStore.setState({ settings: null, status: null, error: null }));
+  const status = {
+    running: false,
+    last_at: Date.UTC(2026, 11, 9, 12, 0),
+    last_trigger: "closed" as const,
+    backed_up: 1,
+    verified: 1,
+    failed: 0,
+    last_error: null,
+    last_verified: null,
+    last_check_at: Date.UTC(2026, 11, 12, 12, 0),
+  };
+
+  it("says a check that came after the last backup found no new changes", () => {
+    useServerBackupStore.setState({ settings: base, status });
+    const html = renderToStaticMarkup(<ServerBackupCard owners={[]} />);
+    expect(html).toContain("server-save-backup-last-check");
+    expect(html).toContain("no new changes");
+  });
+
+  it("says nothing more when the last check was the backup itself", () => {
+    useServerBackupStore.setState({ settings: base, status: { ...status, last_check_at: status.last_at } });
+    const html = renderToStaticMarkup(<ServerBackupCard owners={[]} />);
+    expect(html).not.toContain("server-save-backup-last-check");
+  });
+});

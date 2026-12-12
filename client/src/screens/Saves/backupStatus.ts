@@ -57,3 +57,21 @@ export function nowStepText(
       return null;
   }
 }
+
+/** A network-share check that came after the last backup: when it ran (Unix ms), the consoles
+ *  having answered with nothing new to copy (#1187). Null when the last check is that backup's
+ *  own, or no console was ever looked at. */
+export function shareCheckedNothingNew(
+  status: { last_at: number; last_check_at?: number } | null | undefined,
+): number | null {
+  const at = status?.last_check_at ?? 0;
+  return at > 0 && at > (status?.last_at ?? 0) ? at : null;
+}
+
+/** A backup-folder round that copied nothing, failed nothing and has no error: "Last check:
+ *  {when}, no new changes" rather than "0 backed up, 0 failed" (#1187). */
+export function roundFoundNothingNew(
+  status: { last_at: number; backed_up: number; failed: number; last_error?: string | null } | null | undefined,
+): boolean {
+  return !!status && status.last_at > 0 && status.backed_up === 0 && status.failed === 0 && !status.last_error;
+}
