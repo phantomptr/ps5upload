@@ -21,6 +21,7 @@ import { useTr } from "../../state/lang";
 import { AutoBackupConsoles } from "./AutoBackupConsoles";
 import { BackupLayoutChoice, layoutSupported } from "./BackupLayoutChoice";
 import { BackupProgressModal, BackupRunBar, useBackupRuns } from "./BackupProgress";
+import { roundFoundNothingNew } from "./backupStatus";
 import { FolderBackupChoice, foldersSupported } from "./FolderBackupChoice";
 
 type Tr = ReturnType<typeof useTr>;
@@ -459,7 +460,13 @@ export default function AutoBackupCard({
         <p className="mt-2 text-xs text-[var(--color-muted)]">
           {running
             ? tr("saves_auto_running", undefined, "Backing up now…")
-            : tr(
+            : roundFoundNothingNew(status)
+              ? tr(
+                  "saves_last_check_none",
+                  { when: formatDate(new Date(status!.last_at)) },
+                  "Last check: {when}, no new changes.",
+                )
+              : tr(
                 "saves_auto_last_at",
                 {
                   when: formatDate(new Date(status!.last_at)),

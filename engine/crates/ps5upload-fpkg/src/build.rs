@@ -2088,6 +2088,26 @@ pub fn inspect_with_update(
                 });
             }
         }
+        // Trophy files against the sets npbind.dat names (#1222).
+        match crate::ps4_trophy::check(tree.as_mut()) {
+            crate::ps4_trophy::TrophyFiles::Match => {}
+            crate::ps4_trophy::TrophyFiles::Extra(path) => checks.push(source::Check {
+                name: "trophy files".into(),
+                ok: true,
+                detail: format!(
+                    "{path} is a second copy of the game's first trophy file that the dump \
+                     added: npbind.dat doesn't list it, so the PS4 package leaves it out (with \
+                     it, the console refuses to start the game with \"The data is corrupted\")."
+                ),
+                applies_to: None,
+            }),
+            crate::ps4_trophy::TrophyFiles::Mismatch(detail) => checks.push(source::Check {
+                name: "trophy files".into(),
+                ok: false,
+                detail,
+                applies_to: None,
+            }),
+        }
     }
     let sfo = if ps4_game {
         source::read_small(tree.as_mut(), "sce_sys/param.sfo", source::MAX_PARAM_BYTES)

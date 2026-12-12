@@ -31,6 +31,7 @@ import { ConsoleCopyChoice, intervalLabel, useConsoleDrives } from "./AutoBackup
 import { BackupLayoutChoice, layoutSupported } from "./BackupLayoutChoice";
 import { BackupProgressModal, BackupRunBar, useBackupRuns } from "./BackupProgress";
 import { FolderBackupChoice, foldersSupported } from "./FolderBackupChoice";
+import { shareCheckedNothingNew } from "./backupStatus";
 
 /** Backups to a network share (#592): where, when (on a schedule, from 10 minutes to a day, or after a game is closed),
  *  which consoles and users, and how the last one went. The engine runs them and verifies each
@@ -353,6 +354,15 @@ export default function ServerBackupCard({
             </p>
           ) : (
             <p>{tr("saves_server_none_yet", undefined, "No backup yet.")}</p>
+          )}
+          {!running && shareCheckedNothingNew(status) !== null && (
+            <p data-testid="server-save-backup-last-check">
+              {tr(
+                "saves_last_check_none",
+                { when: formatDate(new Date(shareCheckedNothingNew(status)!)) },
+                "Last check: {when}, no new changes.",
+              )}
+            </p>
           )}
           {!running && status?.last_verified && (
             <p className="break-all" title={status.last_verified.sha256}>

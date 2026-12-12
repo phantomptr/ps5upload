@@ -13,7 +13,9 @@
 //!   the keys, the image key wrapped under the fake key, digests, names, the PlayGo files, a
 //!   debug licence, `param.sfo` (its `PUBTOOLINFO` and `PUBTOOLVER` rewritten), and every file
 //!   directly in `sce_sys` that has an entry name (`icon0.png`, `pic1.png`, `nptitle.dat`...),
-//!   and each `sce_sys/trophy/trophyNN.trp` (also kept in the image);
+//!   and each `sce_sys/trophy/trophyNN.trp` (also kept in the image), but for the extra
+//!   `trophy00.trp` a dump adds to a game whose trophy files start at `trophy01.trp`
+//!   ([`crate::ps4_trophy`]);
 //! - from the next 512 KiB on, an outer PFS of 64 KiB blocks, signed and encrypted (AES-XTS per
 //!   4 KiB sector) with keys from the content ID and the all-zero passcode, its seed all zeros;
 //! - its one file, `pfs_image.dat`: a version-6 PFSC whose blocks are stored, around an
@@ -1986,9 +1988,15 @@ pub fn write(
 
     // The game's folders, the top sce_sys spelt as the console spells it.
     let mut root = Node::default();
+    // A trophy file a dump added that the game doesn't list stops it at start (#1222).
+    let extra_trophy = match crate::ps4_trophy::check(tree) {
+        crate::ps4_trophy::TrophyFiles::Extra(path) => Some(path),
+        _ => None,
+    };
     let listed: Vec<(String, u64)> = tree
         .files()
         .iter()
+        .filter(|f| extra_trophy.as_deref() != Some(f.path.as_str()))
         .map(|f| (f.path.clone(), f.size))
         .collect();
     let canonical = |path: &str| -> Vec<String> {
@@ -3223,6 +3231,57 @@ mod tests {
             .filter(|f| f.path == "sce_sys/trophy/trophy00.trp")
             .count();
         assert_eq!(trophies, 1);
+        read_back(&path, &w, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// #1222: a dump of a game with three trophy sets (trophy01 to trophy03) carries a
+    /// trophy00 the dumper added, a copy of trophy01; the package leaves it out, the others
+    /// stay entries and files.
+    #[test]
+    fn a_dumps_extra_trophy00_is_left_out() {
+        use crate::ps4_trophy::tests::{npbind, trp};
+        let dir = scratch("trophy-extra");
+        let game = dir.join("game");
+        game_folder(&game);
+        std::fs::create_dir_all(game.join("sce_sys/trophy")).unwrap();
+        std::fs::write(
+            game.join("sce_sys/npbind.dat"),
+            npbind(&["NPWR08924_00", "NPWR08925_00", "NPWR08926_00"]),
+        )
+        .unwrap();
+        for (n, len) in [(0, 900), (1, 900), (2, 700), (3, 800)] {
+            std::fs::write(
+                game.join(format!("sce_sys/trophy/trophy0{n}.trp")),
+                trp(len, n.max(1) as u8),
+            )
+            .unwrap();
+        }
+        let mut tree = crate::source::FolderSource::open(&game).unwrap();
+        let path = dir.join("t.pkg");
+        let w = build(&mut tree, Some(1_600_000_000), &path).unwrap();
+        let pkg = std::fs::read(&path).unwrap();
+        let count = crate::be32(&pkg, 0x10) as usize;
+        let table = crate::be32(&pkg, 0x18) as usize;
+        let ids: Vec<u32> = (0..count)
+            .map(|i| crate::be32(&pkg, table + i * 32))
+            .filter(|id| (0x1400..0x1500).contains(id))
+            .collect();
+        assert_eq!(ids, [0x1401, 0x1402, 0x1403]);
+        let trophies: Vec<&str> = w
+            .files
+            .iter()
+            .map(|f| f.path.as_str())
+            .filter(|p| p.starts_with("sce_sys/trophy/"))
+            .collect();
+        assert_eq!(
+            trophies,
+            [
+                "sce_sys/trophy/trophy01.trp",
+                "sce_sys/trophy/trophy02.trp",
+                "sce_sys/trophy/trophy03.trp"
+            ]
+        );
         read_back(&path, &w, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }

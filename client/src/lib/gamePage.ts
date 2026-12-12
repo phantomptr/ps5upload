@@ -5,6 +5,7 @@ import type { CollectionLocation, CollectionOffer } from "../api/collection";
 import type { ConsoleEntry, GameView } from "../api/games";
 import { hostOf } from "./addr";
 import { sendKind } from "./collectionSend";
+import { copySets } from "./extraCopies";
 
 type Tr = (key: string, vars: Record<string, string | number> | undefined, fallback: string) => string;
 
@@ -79,7 +80,9 @@ export function summaryLine(view: GameView, names: Record<string, string>, tr: T
       ? tr("game_summary_on_v", { name, v: c.version }, "Installed on {name} ({v})")
       : tr("game_summary_on", { name }, "Installed on {name}");
   });
-  const n = view.copies.length;
+  // Full copies of the game, counted as the library counts them: the most of any one release.
+  // Updates, DLC and small archives beside the game (a backport's files) are no copy (#1093).
+  const n = Math.max(0, ...copySets({ locations: view.copies }).map((s) => s.length));
   if (n === 1) parts.push(tr("game_summary_copy", undefined, "1 copy on your drives"));
   else if (n > 1) parts.push(tr("game_summary_copies", { n }, "{n} copies on your drives"));
   return parts.join(" · ");
