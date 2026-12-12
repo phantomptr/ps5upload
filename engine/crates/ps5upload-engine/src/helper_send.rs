@@ -816,7 +816,7 @@ mod tests {
     fn the_record_survives_a_restart_as_json() {
         let mut b = Book::default();
         note_sent(&mut b, Mode::Auto, 5, Some(7));
-        b.host_id = Some("D4F7D5D36123".into());
+        b.host_id = Some("A0B1C2D3E4F5".into());
         let back: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
         assert_eq!(back, b);
         // An older file without the newer fields still reads.

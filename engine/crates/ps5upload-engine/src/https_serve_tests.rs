@@ -53,7 +53,7 @@ fn the_certificate_covers_this_computer_its_addresses_and_the_operators_names() 
         ],
         Some("Living-Room-PC"),
         "ps5.example.com, *.home.example, *, Evil Name!, [::1]:19113",
-        " 192.168.86.199 ",
+        " 192.168.1.199 ",
     );
     assert_eq!(
         names,
@@ -61,8 +61,8 @@ fn the_certificate_covers_this_computer_its_addresses_and_the_operators_names() 
             "*.home.example",
             "100.101.102.103",
             "127.0.0.1",
+            "192.168.1.199",
             "192.168.1.20",
-            "192.168.86.199",
             "::1",
             "fd7a:115c:a1e0::1",
             "living-room-pc",

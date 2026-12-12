@@ -4032,17 +4032,17 @@ mod tests {
             zip_folder_noted(&tmp, "PPSA01234", &z, &backup_note(console, None)).unwrap();
             z
         };
-        let here = made("a.zip", Some("D4F7D5D36123"));
-        assert_eq!(backup_console(&here).as_deref(), Some("D4F7D5D36123"));
-        assert!(same_console(&here, Some("d4f7d5d36123")).is_ok());
+        let here = made("a.zip", Some("A0B1C2D3E4F5"));
+        assert_eq!(backup_console(&here).as_deref(), Some("A0B1C2D3E4F5"));
+        assert!(same_console(&here, Some("a0b1c2d3e4f5")).is_ok());
         assert!(same_console(&here, None).is_ok());
         assert_eq!(
-            same_console(&here, Some("5C843CA8AE72")).unwrap_err(),
+            same_console(&here, Some("F5E4D3C2B1A0")).unwrap_err(),
             OTHER_CONSOLE_ERROR
         );
         let old = made("b.zip", None);
         assert_eq!(backup_console(&old), None);
-        assert!(same_console(&old, Some("5C843CA8AE72")).is_ok());
+        assert!(same_console(&old, Some("F5E4D3C2B1A0")).is_ok());
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 

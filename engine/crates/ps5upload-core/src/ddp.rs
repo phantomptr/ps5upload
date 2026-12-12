@@ -481,7 +481,7 @@ mod tests {
     use super::*;
 
     /// A real reply from a PS5.
-    const AWAKE: &str = "HTTP/1.1 200 Ok\nhost-id:D4F7D5D36123\nhost-type:PS5\n\
+    const AWAKE: &str = "HTTP/1.1 200 Ok\nhost-id:A0B1C2D3E4F5\nhost-type:PS5\n\
 host-name:Living Room PS5\nhost-request-port:997\n\
 device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
 
@@ -500,14 +500,14 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         // Discovery already carries the MAC, and works whether or not the
         // payload is running — so nothing else needs to look it up.
         let s = parse_reply(AWAKE).unwrap();
-        assert_eq!(s.host_id, "D4F7D5D36123");
+        assert_eq!(s.host_id, "A0B1C2D3E4F5");
         assert_eq!(s.host_id.len(), 12);
     }
 
     #[test]
     fn reads_a_standby_reply_and_the_running_game() {
         let s = parse_reply(
-            "HTTP/1.1 620 Server Standby\nhost-id:5C843CA8AE72\nhost-type:PS5\n\
+            "HTTP/1.1 620 Server Standby\nhost-id:F5E4D3C2B1A0\nhost-type:PS5\n\
              running-app-name:Black Myth: Wukong\nrunning-app-titleid:PPSA23226\n",
         )
         .unwrap();

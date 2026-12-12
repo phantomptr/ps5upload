@@ -3208,7 +3208,7 @@ mod tests {
     #[test]
     fn a_backup_from_another_ps5_goes_ahead() {
         let tmp = make_temp_dir("restoretest").unwrap();
-        let zip = backup_zip_from(&tmp, &[MAIN, STAR], Some("D4F7D5D36123"));
+        let zip = backup_zip_from(&tmp, &[MAIN, STAR], Some("A0B1C2D3E4F5"));
         let file = zip.file_name().unwrap().to_string_lossy().into_owned();
         let c = Fake::both(&[MAIN, STAR]);
         assert!(restore_to_user(&c, T, &file, &zip, B).is_ok());
