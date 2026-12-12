@@ -100,6 +100,39 @@ describe("summaryLine", () => {
       "Installed on Pro (01.004) · not on Phat · 2 copies on your drives",
     );
   });
+  it("counts full copies, not the update, DLC or a backport's files beside the game (#1093)", () => {
+    // Pragmata as the reporter's page listed it: seven items, "7 copies".
+    const MB = 1 << 20;
+    const cid = "UP0102-PPSA02530_00-PRAGMATA00000000";
+    const item = (type: string, size: number, kind?: string, version = "", content_id = cid) =>
+      ({
+        type,
+        absolute_path: `/x/${type}-${size}`,
+        size_bytes: size,
+        pkg: kind ? { kind, content_id, version } : undefined,
+      }) as unknown as CollectionLocation;
+    const view: GameView = {
+      title_id: "PPSA02530",
+      title: "PRAGMATA",
+      platform: "PS5",
+      cover: null,
+      copies: [
+        item("pkg", 371 * MB, "patch", "01.300.001"),
+        item("pkg", 31_290 * MB, "base", "01.300.000"),
+        item("folder", 83_750 * MB, "base", "01.200"),
+        item("7z", 46 * MB),
+        item("7z", 46 * MB),
+        item("7z", 26_680 * MB),
+        item("pkg", MB, "dlc", "01.000", "UP0102-PPSA02530_00-PRGMATADLCDUPLEX"),
+      ],
+      consoles: [entry({ host: "1.1.1.1" })],
+    };
+    expect(summaryLine(view, { "1.1.1.1": "PS5" }, tr)).toBe("not on PS5 · 2 copies on your drives");
+    // Only add-ons on the drives: no copy to count.
+    expect(summaryLine({ ...view, copies: [view.copies[0], view.copies[6]] }, { "1.1.1.1": "PS5" }, tr)).toBe(
+      "not on PS5",
+    );
+  });
 });
 
 describe("ids", () => {
