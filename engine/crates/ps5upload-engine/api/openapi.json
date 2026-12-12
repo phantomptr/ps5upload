@@ -10974,6 +10974,13 @@
             "description": "The game's `APP_VER` and the update's.",
             "type": "string"
           },
+          "kept_game_trophies": {
+            "description": "Trophy files the update carries that are no trophy file (encrypted, as some update dumps\nhave them): the game's own are kept instead (#1222).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "replaced": {
             "description": "Files of the game the update replaces, and files it adds.",
             "minimum": 0,

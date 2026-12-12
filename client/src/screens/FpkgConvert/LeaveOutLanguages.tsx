@@ -77,7 +77,7 @@ export function LeaveOutLanguages({
       <summary className="cursor-pointer select-none">
         {tr("fpkg.langs.title", undefined, "Leave out languages (advanced)")}
         {picked.length > 0 && (
-          <span className="ml-2 text-xs text-[var(--color-warn)]" data-testid="leave-out-languages-count">
+          <span className="ms-2 text-xs text-[var(--color-warn)]" data-testid="leave-out-languages-count">
             {tr("fpkg.langs.picked", { names: pickedNames(picked, found, uiLang) }, "Leaving out: {names}")}
           </span>
         )}
