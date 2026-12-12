@@ -372,6 +372,131 @@ async fn a_zip_becomes_an_image_and_a_folder_with_nothing_unpacked() {
     let _ = std::fs::remove_dir_all(&r);
 }
 
+/// Every file under `dir`, as paths relative to it.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push(p.strip_prefix(dir).unwrap().to_path_buf());
+            }
+        }
+    }
+    out
+}
+
+/// Only the result lands in the output folder, and the work folder is left empty.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_work_folder_builds_there_and_leaves_only_the_result_in_the_output() {
+    let r = root("work-dir");
+    let (out, work) = (r.join("out"), r.join("work"));
+    let archive = r.join("Game.zip");
+    write_zip(&archive, &entries("PPSA01234-app/"), None);
+    for image in [true, false] {
+        let (status, body, end) = run(
+            image,
+            serde_json::json!({
+                "source": archive.display().to_string(),
+                "output_dir": out.display().to_string(),
+                "work_dir": work.display().to_string(),
+                "full_verify": true,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let built = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+        assert_eq!(built.parent(), Some(out.as_path()), "{}", built.display());
+        read_back(&built, false);
+        assert_eq!(
+            files_under(&work.join(crate::work_dir::SUBDIR)),
+            Vec::<PathBuf>::new(),
+            "the work folder keeps nothing"
+        );
+    }
+    let left: Vec<String> = std::fs::read_dir(&out)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let mut left = left;
+    left.sort();
+    assert_eq!(
+        left,
+        ["Game", "Game.exfat"],
+        "only the results in the output"
+    );
+    let _ = std::fs::remove_dir_all(&r);
+}
+
+/// #1221: an image and a folder built with a language picked leave its files out (and their
+/// read-back agrees); one built with none picked keeps every file, as before; an unknown code
+/// is refused before a job.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_language_is_left_out_of_an_image_and_a_folder() {
+    let r = root("languages");
+    let out = r.join("out");
+    let archive = r.join("Game.zip");
+    let mut files = entries("PPSA01234-app/");
+    files.push((
+        "PPSA01234-app/Localization/fr-FR/text.bin".into(),
+        vec![1; 5000],
+    ));
+    files.push((
+        "PPSA01234-app/Localization/de-DE/text.bin".into(),
+        vec![2; 4000],
+    ));
+    write_zip(&archive, &files, None);
+    for (image, picked) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut body = serde_json::json!({
+            "source": archive.display().to_string(),
+            "output_dir": out.display().to_string(),
+            "full_verify": true,
+        });
+        if picked {
+            body["leave_out_languages"] = serde_json::json!(["fr"]);
+        }
+        let (status, text, end) = run(image, body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let built = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+        let tree = ps5upload_fpkg::source::open(&built).unwrap();
+        let paths: Vec<&str> = tree.files().iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths.contains(&"Localization/fr-FR/text.bin"),
+            !picked,
+            "image {image}, picked {picked}: {paths:?}"
+        );
+        for kept in ["Localization/de-DE/text.bin", "data/a.bin", "eboot.bin"] {
+            assert!(paths.contains(&kept), "{kept}: {paths:?}");
+        }
+        assert_eq!(paths.len(), game().len() + 2 - usize::from(picked));
+        drop(tree);
+        if image {
+            std::fs::remove_file(&built).unwrap();
+        } else {
+            std::fs::remove_dir_all(&built).unwrap();
+        }
+    }
+    for image in [true, false] {
+        let (status, text, end) = run(
+            image,
+            serde_json::json!({
+                "source": archive.display().to_string(),
+                "output_dir": out.display().to_string(),
+                "leave_out_languages": ["klingon"],
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+        assert!(text.contains("klingon"), "{text}");
+        assert!(end.is_none());
+    }
+    let _ = std::fs::remove_dir_all(&r);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_7z_solid_or_not_becomes_an_image_and_a_folder() {
     for solid in [false, true] {
@@ -559,10 +684,25 @@ mod free {
         serde_json::Value,
         Option<Result<String, (String, Option<String>)>>,
     ) {
+        unpack_with(archive, out, free_archive, None).await
+    }
+
+    /// [`unpack`] with a work folder.
+    async fn unpack_with(
+        archive: &Path,
+        out: &Path,
+        free_archive: bool,
+        work: Option<&Path>,
+    ) -> (
+        StatusCode,
+        serde_json::Value,
+        Option<Result<String, (String, Option<String>)>>,
+    ) {
         let (state, jobs) = state();
         let req: ExtractReq = serde_json::from_value(serde_json::json!({
             "source": archive.display().to_string(),
             "output_dir": out.display().to_string(),
+            "work_dir": work.map(|w| w.display().to_string()),
             "free_archive": free_archive,
         }))
         .unwrap();
@@ -654,6 +794,31 @@ mod free {
         assert!(!kept.exists());
         // A second ask finds nothing of ours there.
         assert_eq!(cleanup(&game, true).await, StatusCode::BAD_REQUEST);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// The unpack of an archive given up is the game's only copy: with a work folder set, it
+    /// still goes to the output folder (where the check measured it and the user finds it),
+    /// never into the work folder, whose sweep removes what no run came back for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_freed_archive_unpacks_into_the_output_folder_even_with_a_work_folder() {
+        let r = root("free-work");
+        let (out, dl, work) = (r.join("out"), r.join("dl"), r.join("work"));
+        std::fs::create_dir_all(&dl).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let archive = dl.join("Game.zip");
+        write_zip(&archive, &entries("PPSA01234-app/"), None);
+        let (status, body, end) = unpack_with(&archive, &out, true, Some(&work)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let game = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e:?}")));
+        assert_eq!(game, out.join("Game.unpacked").join("PPSA01234-app"));
+        read_back(&game, false);
+        assert_eq!(names(&dl), Vec::<String>::new());
+        assert!(
+            !work.join("ps5upload-work").exists(),
+            "nothing made in the work folder"
+        );
+        assert_eq!(cleanup(&game, true).await, StatusCode::OK);
         let _ = std::fs::remove_dir_all(&r);
     }
 
@@ -772,5 +937,220 @@ mod free {
         read_back(&game, false);
         assert_eq!(names(&dl), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&r);
+    }
+}
+
+/// The fingerprint a build of `body` notes beside its result.
+fn fingerprint_of(image: bool, body: &serde_json::Value) -> String {
+    if image {
+        crate::work_dir::fingerprint(
+            &serde_json::from_value::<ExfatBuildReq>(body.clone()).unwrap(),
+        )
+    } else {
+        crate::work_dir::fingerprint(
+            &serde_json::from_value::<FolderBuildReq>(body.clone()).unwrap(),
+        )
+    }
+}
+
+/// Builds `body`, then puts the result back in the work folder with its note, as a move that
+/// failed or was stopped leaves it. The result's path in the output folder, and in the work one.
+async fn build_then_unmove(
+    image: bool,
+    body: &serde_json::Value,
+    job: &Path,
+) -> (PathBuf, PathBuf) {
+    let (status, text, end) = run(image, body.clone()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+    let built = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+    let kept = job.join(built.file_name().unwrap());
+    std::fs::rename(&built, &kept).unwrap();
+    crate::work_dir::note_request(&kept, &fingerprint_of(image, body), None);
+    (built, kept)
+}
+
+/// A stopped move is finished by the same request, Full verify or not and with "keep both" on;
+/// a build with other settings, or one without a note, is removed and the build made anew.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_request_again_finishes_a_stopped_move() {
+    let r = root("work-dir-finish");
+    let (out, work) = (r.join("out"), r.join("work"));
+    let archive = r.join("Game.zip");
+    write_zip(&archive, &entries("PPSA01234-app/"), None);
+    let job = crate::work_dir::job_dir(&work, &out);
+    let empty = |work: &Path| files_under(&work.join(crate::work_dir::SUBDIR));
+    for image in [true, false] {
+        let body = serde_json::json!({
+            "source": archive.display().to_string(),
+            "output_dir": out.display().to_string(),
+            "work_dir": work.display().to_string(),
+        });
+        let (built, kept) = build_then_unmove(image, &body, &job).await;
+
+        // Another request's build at this name, then one without a note: removed, and this
+        // build made anew; nothing for the user to clear by hand.
+        let note = job.join(format!(
+            ".{}.ps5upload-request",
+            kept.file_name().unwrap().to_string_lossy()
+        ));
+        crate::work_dir::note_request(&kept, "another request", None);
+        for _ in ["other settings", "no note"] {
+            let (status, text, end) = run(image, body.clone()).await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+            let made = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+            assert_eq!(made, built);
+            assert!(!kept.exists() && !note.exists());
+            // As a build an earlier run left without a note.
+            std::fs::rename(&built, &kept).unwrap();
+        }
+        assert!(kept.exists() && !built.exists());
+
+        // The same request with Full verify on: only how hard it is checked differs.
+        crate::work_dir::note_request(&kept, &fingerprint_of(image, &body), None);
+        let mut verified = body.clone();
+        verified["full_verify"] = serde_json::json!(true);
+        let (status, text, end) = run(image, verified).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let moved = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+        assert_eq!(moved, built);
+        read_back(&moved, false);
+        assert!(!kept.exists());
+        assert_eq!(
+            empty(&work),
+            Vec::<PathBuf>::new(),
+            "its request note included"
+        );
+        remove(&moved);
+
+        // "Keep both" would name this run's build around the kept one: the kept one is moved
+        // to its own name instead of being built again.
+        let (_, kept) = build_then_unmove(image, &body, &job).await;
+        let mut both = body.clone();
+        both["keep_both"] = serde_json::json!(true);
+        let (status, text, end) = run(image, both).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let moved = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+        assert_eq!(moved, built, "moved to its own name, not a keep-both one");
+        assert!(!kept.exists());
+        assert_eq!(empty(&work), Vec::<PathBuf>::new());
+        remove(&moved);
+    }
+    let _ = std::fs::remove_dir_all(&r);
+}
+
+/// A run that copies or unpacks its source first names it by `origin`: asked before that work
+/// (`resume_only`), the build a stopped move left is moved; asked with nothing kept, nothing is
+/// made. A build from another copy of the same origin is the same request too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copied_source_finds_its_kept_build_by_origin() {
+    let r = root("work-dir-origin");
+    let (out, work) = (r.join("out"), r.join("work"));
+    let origin = "remote://nas/games/Game.zip";
+    let job = crate::work_dir::job_dir(&work, &out);
+    for image in [true, false] {
+        // Nothing kept: nothing made, not even the work folder.
+        let ask = serde_json::json!({
+            "source": origin,
+            "output_dir": out.display().to_string(),
+            "work_dir": work.display().to_string(),
+            "resume_only": true,
+        });
+        let (status, text, _) = run(image, ask.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(text.contains(r#""kept":false"#), "{text}");
+        assert!(!work.exists(), "asking makes nothing");
+
+        // This run's copy of the server archive, named as a run names it.
+        let copy = r.join(format!("copy-{image}/.ps5upload-source/run1/Game.zip"));
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        write_zip(&copy, &entries("PPSA01234-app/"), None);
+        let body = serde_json::json!({
+            "source": copy.display().to_string(),
+            "origin": origin,
+            "output_dir": out.display().to_string(),
+            "work_dir": work.display().to_string(),
+        });
+        let (built, kept) = build_then_unmove(image, &body, &job).await;
+
+        // The next run asks with the server path before copying anything.
+        let (status, text, end) = run(image, ask.clone()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let moved = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+        assert_eq!(moved, built);
+        read_back(&moved, false);
+        assert!(!kept.exists());
+        std::fs::rename(&moved, &kept).unwrap();
+        crate::work_dir::note_request(&kept, &fingerprint_of(image, &body), None);
+
+        // A build from another run's copy of it: moved, not built again.
+        let copy2 = r.join(format!("copy-{image}/.ps5upload-source/run2/Game.zip"));
+        std::fs::create_dir_all(copy2.parent().unwrap()).unwrap();
+        std::fs::copy(&copy, &copy2).unwrap();
+        let mut again = body.clone();
+        again["source"] = serde_json::json!(copy2.display().to_string());
+        let (status, text, end) = run(image, again).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        assert_eq!(PathBuf::from(end.unwrap().unwrap()), built);
+        assert!(!kept.exists());
+        assert_eq!(
+            files_under(&work.join(crate::work_dir::SUBDIR)),
+            Vec::<PathBuf>::new()
+        );
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    let _ = std::fs::remove_dir_all(&r);
+}
+
+/// The output folder given as the work folder is no work folder: built there as without one.
+/// A work folder inside the game folder being read is refused before anything is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_output_folder_as_work_folder_and_one_inside_the_game() {
+    let r = root("work-dir-where");
+    let out = r.join("out");
+    let archive = r.join("Game.zip");
+    write_zip(&archive, &entries("PPSA01234-app/"), None);
+    for image in [true, false] {
+        let (status, text, end) = run(
+            image,
+            serde_json::json!({
+                "source": archive.display().to_string(),
+                "output_dir": out.display().to_string(),
+                "work_dir": format!("{}/", out.display()),
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let built = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+        assert_eq!(built.parent(), Some(out.as_path()));
+        assert!(!out.join(crate::work_dir::SUBDIR).exists());
+    }
+
+    // An image of a game folder, with the work folder inside that game.
+    let dir = r.join("PPSA01234-app");
+    for (p, d) in game() {
+        let path = dir.join(&p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, d).unwrap();
+    }
+    let (status, text, _) = run(
+        true,
+        serde_json::json!({
+            "source": dir.display().to_string(),
+            "output_dir": r.join("out2").display().to_string(),
+            "work_dir": dir.join("scratch").display().to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("inside the game folder"), "{text}");
+    assert!(!dir.join("scratch").exists());
+    let _ = std::fs::remove_dir_all(&r);
+}
+
+fn remove(p: &Path) {
+    if p.is_dir() {
+        std::fs::remove_dir_all(p).unwrap();
+    } else {
+        std::fs::remove_file(p).unwrap();
     }
 }

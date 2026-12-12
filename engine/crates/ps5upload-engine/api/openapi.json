@@ -1729,8 +1729,22 @@
             "description": "Leave the AMPR emulator out of the package (every `libSceAmpr.sprx` in `fakelib` and\n`fakelib2`, and a kept `.orig` copy), so the game reads its plain files through the\nconsole's own libSceAmpr. With `unpack_packs`, for a game in asset packs: `add_ampr_emu`\nand `ampr_emu_build` then do nothing. Without it, for a game that is not in packs and\ncarries an emulator (the inspection's `plain_ampr_emu`): the emulator's other files go\ntoo (our trace marker, `ampr_emu.index`, a run's journal and logs), and every other\nfakelib stays. A libSceAmpr game still gets a fresh `ampr_emu.index`. Off by default:\none backported game played from a package without its emulator on FW 5.10, which is not\nevery game on every firmware. Refused (400) for a game in packs without `unpack_packs`\n(packs are read only through the emulator), and for a plain game where\n`plain_ampr_emu` says why not.",
             "type": "boolean"
           },
+          "leave_out_languages": {
+            "description": "Languages whose files stay out (of the package; not for a PS4 game): `fr`, `pt-BR`, `zh-Hans`, … as\n`/api/fpkg/languages` lists them (#1221). Only names are matched, so a game that needs a\nfile left out may crash, freeze or lose voices or text. Absent or empty (the default):\nevery file goes in and nothing looks at languages. An unknown code is refused (400).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Output file stem; the content id by default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "description": "The source this run started from when `source` is a copy of it made for this run (a\nserver archive copied here, an archive unpacked): it names the request in place of\n`source` (see `work_dir::fingerprint`), whose path is new every run.",
             "type": [
               "string",
               "null"
@@ -1756,6 +1770,10 @@
             "description": "Leave the backport libraries in the game's `fakelib`/`fakelib2` out of the package, the\nemulators there kept (the inspection's `backport` lists both), as an image or folder\nbuild's `remove_backport` does. For a console whose own firmware runs the game: some\nbackport libraries stop saving from working there (CE-107098-5). Refused (400), with the\nreason, when the backport lowered `eboot.bin`'s SDK, or the game stays in asset packs\n(without `unpack_packs`) whose own list names them. A game with no backport library is\npackaged as it is. Not for a PS4 game.",
             "type": "boolean"
           },
+          "resume_only": {
+            "description": "Only ask: if this request's build is in the work folder from a run whose move failed,\nanswer a job that moves it, else `{\"kept\": false}`. Sent before a source is copied or\nunpacked, so a stopped move isn't preceded by doing all that again.",
+            "type": "boolean"
+          },
           "source": {
             "type": "string"
           },
@@ -1765,6 +1783,13 @@
           },
           "update": {
             "description": "A PS4 update to merge into the PS4 game `source` first (`ps5upload_fpkg::ps4_merge`):\nthe package is the game at the update's version.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "work_dir": {
+            "description": "Where to build before moving the result to `output_dir` (see `work_dir`).",
             "type": [
               "string",
               "null"
@@ -4796,8 +4821,22 @@
             "description": "When the image's name is taken in the output folder, add ` (2)` (and so on) instead of\nrefusing (see `BuildReq::keep_both`).",
             "type": "boolean"
           },
+          "leave_out_languages": {
+            "description": "Languages whose files stay out (of the image; not with `edits`): `fr`, `pt-BR`, `zh-Hans`, … as\n`/api/fpkg/languages` lists them (#1221). Only names are matched, so a game that needs a\nfile left out may crash, freeze or lose voices or text. Absent or empty (the default):\nevery file goes in and nothing looks at languages. An unknown code is refused (400).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "What to call the image instead of the source's own name: a game unpacked from an\narchive is named after the archive (its unpack folder's name means nothing).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "description": "The source this run started from when `source` is a copy of it made for this run (a\nserver archive copied here, an archive unpacked): it names the request in place of\n`source` (see `work_dir::fingerprint`), whose path is new every run.",
             "type": [
               "string",
               "null"
@@ -4816,6 +4855,10 @@
           },
           "remove_backport": {
             "description": "Leave the backport libraries in the game's `fakelib`/`fakelib2` out of the image, the\nemulators there kept (the inspection's `backport` lists both). Refused, with the reason,\nwhen they can't go: the backport lowered `eboot.bin`'s SDK (nothing here restores it),\nor the game stays in asset packs whose own list names them. A game with no backport\nlibrary is converted as it is. Not with `edits`.",
+            "type": "boolean"
+          },
+          "resume_only": {
+            "description": "Only ask: if this request's build is in the work folder from a run whose move failed,\nanswer a job that moves it, else `{\"kept\": false}`. Sent before a source is copied or\nunpacked, so a stopped move isn't preceded by doing all that again.",
             "type": "boolean"
           },
           "source": {
@@ -4838,6 +4881,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "work_dir": {
+            "description": "Where to build before moving the result to `output_dir` (see `work_dir`).",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -4960,6 +5010,13 @@
           "source": {
             "description": "A `.zip`, `.7z` or `.rar` (the first volume of a multi-part set).",
             "type": "string"
+          },
+          "work_dir": {
+            "description": "Where to unpack instead of `output_dir` (see `work_dir`). Not with `free_archive`: that\nunpack is the game's only copy, and stays in the output folder.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5540,8 +5597,22 @@
             "description": "When the folder's name is taken in the output folder, add ` (2)` (and so on) instead of\nrefusing (see `BuildReq::keep_both`).",
             "type": "boolean"
           },
+          "leave_out_languages": {
+            "description": "Languages whose files stay out of the folder, as an image build's\n`leave_out_languages` (#1221). Not with `entry`. Absent or empty (the default): every\nfile goes in and nothing looks at languages.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "The folder's name; the source file's name without its extension when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "description": "The source this run started from when `source` is a copy of it made for this run (a\nserver archive copied here, an archive unpacked): it names the request in place of\n`source` (see `work_dir::fingerprint`), whose path is new every run.",
             "type": [
               "string",
               "null"
@@ -5557,6 +5628,10 @@
             "description": "Leave the game's backport libraries out of the folder, as an image build's\n`remove_backport` does, with the same refusals. Not with `entry`.",
             "type": "boolean"
           },
+          "resume_only": {
+            "description": "Only ask: if this request's build is in the work folder from a run whose move failed,\nanswer a job that moves it, else `{\"kept\": false}`. Sent before a source is copied or\nunpacked, so a stopped move isn't preceded by doing all that again.",
+            "type": "boolean"
+          },
           "source": {
             "description": "A game image (`.exfat`, `.ffpkg`/`.ufs2`, `.ffpfs`, `.ffpfsc`) or a debug-key `.pkg`,\non this computer, a saved server (`remote://`) or a console (`ps5://`); or a `.zip`,\n`.7z` or `.rar` on this computer holding one game folder, read in place as an image\nbuild reads it (and refused with `archive_needs_unpack` the same way).",
             "type": "string"
@@ -5567,6 +5642,13 @@
           },
           "update": {
             "description": "A PS4 update merged into the PS4 game `source`, as an image build's `update`; the game\nmay then also be a folder. Not with `entry`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "work_dir": {
+            "description": "Where to build before moving the result to `output_dir` (see `work_dir`).",
             "type": [
               "string",
               "null"
@@ -8149,6 +8231,14 @@
               "plain_ampr_emu": {
                 "description": "Present for a PS5 game that is not in asset packs and carries an AMPR emulator in its\nfakelib: what a package's `leave_out_ampr_emu` would leave out, and why it can't when\nit can't (`refusal`).",
                 "x-rust-type": "crate::plain_emulator::PlainEmulator"
+              },
+              "work_free": {
+                "description": "Free bytes in the work folder, if one is set.",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -9633,6 +9723,44 @@
         ],
         "type": "object"
       },
+      "LanguageGroup": {
+        "description": "The files of one language in a game.",
+        "properties": {
+          "bytes": {
+            "description": "Their total size in bytes.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "code": {
+            "description": "The language's code, as a build's `leave_out_languages` names it: `fr`, `pt-BR`,\n`zh-Hans`, …",
+            "type": "string"
+          },
+          "examples": {
+            "description": "A few of the paths, the largest first, so the user can see what matched.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "files": {
+            "description": "How many files.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its English name, for a log or a client with no name of its own for the code.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "files",
+          "bytes",
+          "examples"
+        ],
+        "type": "object"
+      },
       "LanguageRoom": {
         "description": "One name's share of [`Room`], in stored bytes ([`stored_len`]).",
         "properties": {
@@ -9654,6 +9782,46 @@
           "key",
           "used",
           "max"
+        ],
+        "type": "object"
+      },
+      "LanguagesReq": {
+        "properties": {
+          "archive_password": {
+            "description": "The password of a `.rar` `source`; never logged or kept.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "A game as a build takes it: a folder, image or package on this computer, a saved server\n(`remote://`), a console (`ps5://`), or a `.zip`/`.7z`/`.rar` read in place.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object"
+      },
+      "LanguagesResponse": {
+        "properties": {
+          "languages": {
+            "description": "The languages the game's file and folder names name, the largest first; empty when\nnone do.",
+            "items": {
+              "$ref": "#/components/schemas/LanguageGroup"
+            },
+            "type": "array"
+          },
+          "total_bytes": {
+            "description": "The game's size in bytes, every file counted.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "languages",
+          "total_bytes"
         ],
         "type": "object"
       },
@@ -10805,6 +10973,13 @@
           "game_version": {
             "description": "The game's `APP_VER` and the update's.",
             "type": "string"
+          },
+          "kept_game_trophies": {
+            "description": "Trophy files the update carries that are no trophy file (encrypted, as some update dumps\nhave them): the game's own are kept instead (#1222).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "replaced": {
             "description": "Files of the game the update replaces, and files it adds.",
@@ -20819,6 +20994,13 @@
               "string",
               "null"
             ]
+          },
+          "work_dir": {
+            "description": "The work folder; its free space is answered as `work_free`.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -26768,6 +26950,21 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kept": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
           "202": {
             "content": {
               "application/json": {
@@ -27385,6 +27582,21 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kept": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
           "202": {
             "content": {
               "application/json": {
@@ -27427,7 +27639,7 @@
             "id_field": "job_id",
             "status": "/api/jobs/{id}"
           },
-          "response_schema": "struct"
+          "response_schema": "mixed"
         }
       }
     },
@@ -27544,6 +27756,21 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "kept": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
           "202": {
             "content": {
               "application/json": {
@@ -27586,7 +27813,7 @@
             "id_field": "job_id",
             "status": "/api/jobs/{id}"
           },
-          "response_schema": "struct"
+          "response_schema": "mixed"
         }
       }
     },
@@ -27975,6 +28202,57 @@
           }
         },
         "summary": "Read a game folder or package before converting it",
+        "tags": [
+          "workshop"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "struct"
+        }
+      }
+    },
+    "/api/fpkg/languages": {
+      "post": {
+        "description": "POST /api/fpkg/languages — the languages a game's files are named for, each with its size,\nfile count and a few example paths (#1221): what a build's `leave_out_languages` can leave\nout. Read-only: names are matched, file contents are not looked at.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanguagesReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanguagesResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The languages a game's files are named for, each with its size, file count and a few example paths (#1221): what a build's `leave_out_languages` can leave out",
         "tags": [
           "workshop"
         ],

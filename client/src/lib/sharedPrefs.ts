@@ -67,6 +67,7 @@ export const SHARED_KEYS: readonly string[] = [
   "ps5upload.convert.make",
   "ps5upload.convert.output_dir",
   "ps5upload.convert.verify_chunk_kib",
+  "ps5upload.convert.work_dir",
   // Everything else that is set-up rather than taste.
   "ps5upload.save_path",
   "ps5upload.auto_save_backup",
@@ -97,6 +98,7 @@ export const MESH_KEYS: readonly string[] = SHARED_KEYS.filter(
   (k) =>
     k !== "ps5upload.bandwidth_cap_mbps" &&
     k !== "ps5upload.convert.output_dir" &&
+    k !== "ps5upload.convert.work_dir" &&
     k !== "ps5upload.save_path" &&
     k !== "ps5upload.log_level" &&
     // Measuring folder sizes in the background is this engine's work: shared, every device that

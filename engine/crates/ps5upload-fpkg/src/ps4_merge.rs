@@ -53,6 +53,10 @@ pub struct MergeInfo {
     /// Files of the game the update replaces, and files it adds.
     pub replaced: usize,
     pub added: usize,
+    /// Trophy files the update carries that are no trophy file (encrypted, as some update dumps
+    /// have them): the game's own are kept instead (#1222).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept_game_trophies: Vec<String>,
 }
 
 /// See the module docs.
@@ -135,6 +139,23 @@ pub fn with_category(sfo: &[u8], category: &str) -> Result<Vec<u8>> {
     Err(bad())
 }
 
+/// A PS4 trophy file's start (`DC A2 4D 00`).
+pub const TRP_MAGIC: [u8; 4] = [0xDC, 0xA2, 0x4D, 0x00];
+
+/// `sce_sys/trophy/trophyNN.trp`, in any letter case.
+pub fn is_trophy_file(path: &str) -> bool {
+    let low = path.to_ascii_lowercase();
+    low.strip_prefix("sce_sys/trophy/trophy")
+        .and_then(|r| r.strip_suffix(".trp"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `path` in `tree` starts as a trophy file does.
+pub fn is_trp(tree: &mut dyn SourceTree, path: &str) -> bool {
+    tree.read_range(path, 0, 4)
+        .is_ok_and(|head| head.as_slice() == TRP_MAGIC)
+}
+
 impl Ps4Merged {
     /// `update` merged over `game`, after the checks in the module docs.
     pub fn new(mut game: Box<dyn SourceTree>, mut update: Box<dyn SourceTree>) -> Result<Self> {
@@ -206,11 +227,24 @@ impl Ps4Merged {
             files.push(f.clone());
         }
         let (mut replaced, mut added) = (0, 0);
-        for f in update.files() {
+        let mut kept_game_trophies = Vec::new();
+        let update_files = update.files().to_vec();
+        for f in &update_files {
             if UPDATE_ONLY.iter().any(|p| f.path.eq_ignore_ascii_case(p)) {
                 continue;
             }
             match index.get(&f.path.to_ascii_lowercase()) {
+                // A trophy file the update carries encrypted would replace the game's good one,
+                // and the console then refuses to start the game ("The data is corrupted",
+                // 0x80551616 in its log): the game's is kept (#1222).
+                Some(&i)
+                    if is_trophy_file(&f.path)
+                        && !is_trp(&mut *update, &f.path)
+                        && is_trp(&mut *game, &files[i].path) =>
+                {
+                    kept_game_trophies.push(f.path.clone());
+                    continue;
+                }
                 Some(&i) => {
                     from.remove(&files[i].path);
                     files[i] = f.clone();
@@ -224,6 +258,7 @@ impl Ps4Merged {
             }
             from.insert(f.path.clone(), (Side::Update, f.path.clone()));
         }
+
         let sfo = with_category(&update_sfo, "gd")?;
         if let Some(f) = files.iter_mut().find(|f| f.path == update_sfo_path) {
             f.size = sfo.len() as u64;
@@ -243,6 +278,7 @@ impl Ps4Merged {
             update_version,
             replaced,
             added,
+            kept_game_trophies,
         };
         Ok(Self {
             game,
@@ -540,6 +576,58 @@ mod tests {
         let info = m.info();
         assert_eq!((info.replaced, info.added), (3, 2));
         assert_eq!(info.title_id, "CUSA99990");
+    }
+
+    /// #1222: an update dump carried its trophy file encrypted; merged over the game it replaced
+    /// the game's good one, and the console refused to start the game ("The data is corrupted").
+    #[test]
+    fn an_encrypted_trophy_file_in_the_update_keeps_the_games() {
+        let good: &[u8] = &[0xDC, 0xA2, 0x4D, 0x00, 1, 2, 3, 4];
+        let sealed: &[u8] = &[0x9E, 0x11, 0x42, 0x07, 5, 6, 7, 8];
+        let game_sfo = sfo(&[
+            ("CATEGORY", "gd"),
+            ("APP_VER", "01.00"),
+            ("TITLE_ID", "CUSA03979"),
+        ]);
+        let update_sfo = sfo(&[
+            ("CATEGORY", "gp"),
+            ("APP_VER", "01.03"),
+            ("TITLE_ID", "CUSA03979"),
+        ]);
+        let game = |trp: &[u8]| {
+            Mem::tree(
+                &[
+                    ("eboot.bin", b"e"),
+                    ("sce_sys/param.sfo", &game_sfo),
+                    ("sce_sys/trophy/trophy00.trp", trp),
+                ],
+                &[],
+            )
+        };
+        let update = |trp: &[u8]| {
+            Mem::tree(
+                &[
+                    ("sce_sys/param.sfo", &update_sfo),
+                    ("sce_sys/trophy/trophy00.trp", trp),
+                ],
+                &[],
+            )
+        };
+        let mut m = Ps4Merged::new(game(good), update(sealed)).unwrap();
+        assert_eq!(m.read("sce_sys/trophy/trophy00.trp").unwrap(), good);
+        assert_eq!(m.info().kept_game_trophies, ["sce_sys/trophy/trophy00.trp"]);
+        assert!(is_trp(&mut m, "sce_sys/trophy/trophy00.trp"));
+        // A good one in the update still wins, as every other file of it does.
+        let newer: &[u8] = &[0xDC, 0xA2, 0x4D, 0x00, 9, 9, 9, 9];
+        let mut m = Ps4Merged::new(game(good), update(newer)).unwrap();
+        assert_eq!(m.read("sce_sys/trophy/trophy00.trp").unwrap(), newer);
+        assert!(m.info().kept_game_trophies.is_empty());
+        // Neither readable: nothing better to keep, and the build's check says so.
+        let mut m = Ps4Merged::new(game(sealed), update(sealed)).unwrap();
+        assert!(!is_trp(&mut m, "sce_sys/trophy/trophy00.trp"));
+        assert!(is_trophy_file("sce_sys/Trophy/TROPHY01.TRP"));
+        assert!(!is_trophy_file("sce_sys/trophy/trophy.trp"));
+        assert!(!is_trophy_file("sce_sys/trophy/trophy00.trp.bak"));
     }
 
     #[test]

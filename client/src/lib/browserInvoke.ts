@@ -960,10 +960,11 @@ export async function browserInvoke<T>(
       return { base64: btoa(bin) } as T;
     }
     case "fpkg_inspect": {
-      // TS caller: { source, outputDir, update }
+      // TS caller: { source, outputDir, update, workDir }
       return postJson<T>("/api/fpkg/inspect", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
         update: args["update"],
       }, true);
     }
@@ -971,6 +972,9 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/fpkg/build", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
+        origin: args["origin"],
+        resume_only: args["resumeOnly"],
         content_id: args["contentId"],
         name: args["name"],
         compression: args["compression"],
@@ -986,6 +990,15 @@ export async function browserInvoke<T>(
         leave_out_ampr_emu: args["leaveOutAmprEmu"] ?? false,
         remove_backport: args["removeBackport"] ?? false,
         ps4_whole_game: args["ps4WholeGame"] ?? false,
+        // Absent unless languages were picked (#1221): the request is then as it always was.
+        leave_out_languages: args["leaveOutLanguages"],
+      }, true);
+    }
+    case "fpkg_languages": {
+      // TS caller: { source, archivePassword }
+      return postJson<T>("/api/fpkg/languages", {
+        source: args["source"],
+        archive_password: args["archivePassword"],
       }, true);
     }
     case "ps5_elfldr_health": {
@@ -1032,6 +1045,7 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/fpkg/extract", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
         password: args["password"],
         // Deletes the archive as it unpacks: only ever set by a confirmed choice.
         ...(args["freeArchive"] === true ? { free_archive: true } : {}),
@@ -1057,6 +1071,9 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/exfat/build", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
+        origin: args["origin"],
+        resume_only: args["resumeOnly"],
         format: args["format"],
         compress: args["compress"] ?? false,
         ampr_lz4: args["amprLz4"],
@@ -1077,12 +1094,16 @@ export async function browserInvoke<T>(
         unpack_packs: args["unpackPacks"] ?? false,
         in_place: args["inPlace"] ?? false,
         archive_password: args["archivePassword"],
+        leave_out_languages: args["leaveOutLanguages"],
       });
     }
     case "folder_build": {
       return postJson<T>("/api/folder/build", {
         source: args["source"],
         output_dir: args["outputDir"],
+        work_dir: args["workDir"],
+        origin: args["origin"],
+        resume_only: args["resumeOnly"],
         name: args["name"],
         full_verify: args["fullVerify"] ?? false,
         entry: args["entry"],
@@ -1097,6 +1118,7 @@ export async function browserInvoke<T>(
         add_ampr_emu: args["addAmprEmu"] ?? true,
         ampr_emu_build: args["amprEmuBuild"],
         archive_password: args["archivePassword"],
+        leave_out_languages: args["leaveOutLanguages"],
       });
     }
     case "image_edit_check": {

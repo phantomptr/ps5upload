@@ -1532,6 +1532,166 @@ async fn a_package_leaves_the_backport_out() {
     assert!(!out.join("again.pkg").exists());
 }
 
+/// A PS5 and a PS4 package with a work folder: built and checked there, only the package left
+/// in the output folder. A move that was stopped is finished by the same request, asked first
+/// (`resume_only`, as a run that would copy or unpack its source does) or as a build, and the
+/// job reports the package's content id as the build did. Another request's build at the name
+/// is refused.
+#[tokio::test]
+async fn packages_build_in_a_work_folder_and_a_stopped_move_is_finished() {
+    let app = app();
+    let root = crate::test_tmp::temp_path(format!("ps5upload-pkg-work-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let ps5 = root.join("PPSA01234-app");
+    std::fs::create_dir_all(ps5.join("sce_sys")).unwrap();
+    std::fs::write(ps5.join("eboot.bin"), b"eboot").unwrap();
+    std::fs::write(
+        ps5.join("sce_sys/param.json"),
+        br#"{"contentId":"UP0000-PPSA01234_00-WORKDIRTEST00000","contentVersion":"01.000.000","titleId":"PPSA01234","applicationCategoryType":0}"#,
+    )
+    .unwrap();
+    let ps4 = root.join("ps4.pkg");
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(
+            &include_bytes!("../../ps5upload-fpkg/tests/fixtures/ps4/synthetic.pkg.gz")[..],
+        ),
+        &mut bytes,
+    )
+    .unwrap();
+    std::fs::write(&ps4, bytes).unwrap();
+    let (out, work) = (root.join("out"), root.join("work"));
+    let job = crate::work_dir::job_dir(&work, &out);
+    let finished = |id: String| {
+        let app = app.clone();
+        async move {
+            for _ in 0..3000 {
+                let v = json_of(get(&app, &format!("/api/jobs/{id}")).await).await;
+                if v["status"] != "running" {
+                    return v;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("job {id} never finished");
+        }
+    };
+    let build = |body: Value| {
+        let app = app.clone();
+        async move {
+            let r = post_json(&app, "/api/fpkg/build", &body.to_string()).await;
+            let status = r.status();
+            let v = json_of(r).await;
+            if status != StatusCode::ACCEPTED {
+                return (status, v);
+            }
+            (
+                status,
+                finished(v["job_id"].as_str().unwrap().to_string()).await,
+            )
+        }
+    };
+    let work_files = || {
+        let mut left = Vec::new();
+        let mut stack = vec![work.join(crate::work_dir::SUBDIR)];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    stack.push(e.path());
+                } else {
+                    left.push(e.path());
+                }
+            }
+        }
+        left
+    };
+
+    for (source, cid) in [
+        (&ps5, "UP0000-PPSA01234_00-WORKDIRTEST00000"),
+        (&ps4, "UP0000-CUSA99990_00-TESTGAME00000000"),
+    ] {
+        let body = json!({ "source": source, "output_dir": out, "work_dir": work });
+        let (status, done) = build(body.clone()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{done}");
+        assert_eq!(done["status"], "done", "{done}");
+        assert_eq!(done["tx_id_hex"], cid);
+        let made = std::path::PathBuf::from(done["dest"].as_str().unwrap());
+        assert_eq!(made, out.join(format!("{cid}.pkg")));
+        ps5upload_fpkg::source::open(&made).unwrap();
+        assert_eq!(work_files(), Vec::<std::path::PathBuf>::new(), "{cid}");
+
+        // As a stopped move leaves it: in the work folder, noted.
+        let kept = job.join(made.file_name().unwrap());
+        let fingerprint = crate::work_dir::fingerprint(
+            &serde_json::from_value::<fpkg_api::BuildReq>(body.clone()).unwrap(),
+        );
+        let unmove = || {
+            std::fs::rename(&made, &kept).unwrap();
+            crate::work_dir::note_request(&kept, &fingerprint, Some(cid));
+        };
+        unmove();
+
+        // Asked before any copy or unpack: moved.
+        let mut ask = body.clone();
+        ask["resume_only"] = json!(true);
+        let (status, done) = build(ask.clone()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{done}");
+        assert_eq!(done["status"], "done", "{done}");
+        assert_eq!(done["tx_id_hex"], cid, "the content id from the note");
+        assert_eq!(done["dest"].as_str().unwrap(), made.display().to_string());
+        assert!(!kept.exists());
+        // Nothing kept now: asking starts nothing.
+        let r = post_json(&app, "/api/fpkg/build", &ask.to_string()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(json_of(r).await["kept"], false);
+
+        // Asked with Full verify on, a build kept from a sampled check is not that build.
+        unmove();
+        let mut stricter = ask.clone();
+        stricter["full_verify"] = json!(true);
+        let r = post_json(&app, "/api/fpkg/build", &stricter.to_string()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(json_of(r).await["kept"], false);
+        std::fs::rename(&kept, &made).unwrap();
+
+        // As a build, keep-both on: moved to its own name, not built as another.
+        unmove();
+        let mut both = body.clone();
+        both["keep_both"] = json!(true);
+        let (status, done) = build(both).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{done}");
+        assert_eq!(done["status"], "done", "{done}");
+        assert_eq!(done["dest"].as_str().unwrap(), made.display().to_string());
+        assert_eq!(done["tx_id_hex"], cid);
+        assert_eq!(work_files(), Vec::<std::path::PathBuf>::new());
+
+        // Another request's build at this name: removed, and this one built anew.
+        std::fs::rename(&made, &kept).unwrap();
+        crate::work_dir::note_request(&kept, "another request", None);
+        let (status, done) = build(body.clone()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{done}");
+        assert_eq!(done["status"], "done", "{done}");
+        assert_eq!(done["dest"].as_str().unwrap(), made.display().to_string());
+        ps5upload_fpkg::source::open(&made).unwrap();
+        assert_eq!(work_files(), Vec::<std::path::PathBuf>::new());
+
+        // This request's own kept build while its name is taken in the output folder: refused
+        // for the name as without a work folder, the kept build left; once the name is free,
+        // the same request moves it.
+        std::fs::copy(&made, &kept).unwrap();
+        crate::work_dir::note_request(&kept, &fingerprint, Some(cid));
+        let (status, v) = build(body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{v}");
+        assert!(kept.exists());
+        std::fs::remove_file(&made).unwrap();
+        let (status, done) = build(body.clone()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{done}");
+        assert_eq!(done["dest"].as_str().unwrap(), made.display().to_string());
+        assert_eq!(work_files(), Vec::<std::path::PathBuf>::new());
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A packed folder build: a game folder is a source only with `ampr_zstd`, and the request is
 /// refused before any job when its options cannot work. Nothing here starts a build.
 #[tokio::test]
@@ -2012,4 +2172,69 @@ async fn title_meta_fetch_refuses_anything_but_a_title_page_before_fetching() {
         .await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{url}");
     }
+}
+
+/// #1221: `/api/fpkg/languages` lists a game's languages by size with their files, matching
+/// names only; a package build refuses a code it doesn't know before a job.
+#[tokio::test]
+async fn languages_are_listed_and_an_unknown_one_is_refused() {
+    let root = crate::test_tmp::temp_path(format!("ps5upload-languages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let game = root.join("PPSA01234");
+    for (path, len) in [
+        ("eboot.bin", 10usize),
+        ("sce_sys/param.json", 20),
+        ("archive/pc/content/lang_fr_voice.archive", 3000),
+        ("archive/pc/content/lang_de_voice.archive", 5000),
+        ("Localization/fr-FR/text.bin", 100),
+        ("data/frame.bin", 7),
+    ] {
+        let full = game.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, vec![0u8; len]).unwrap();
+    }
+    let app = app();
+    let source = game.display().to_string();
+    let r = post_json(
+        &app,
+        "/api/fpkg/languages",
+        &json!({ "source": source }).to_string(),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let v = json_of(r).await;
+    assert_eq!(v["total_bytes"], 8137);
+    let langs = v["languages"].as_array().unwrap();
+    assert_eq!(langs.len(), 2, "{v}");
+    assert_eq!(langs[0]["code"], "de");
+    assert_eq!(langs[0]["bytes"], 5000);
+    assert_eq!(langs[1]["code"], "fr");
+    assert_eq!(langs[1]["name"], "French");
+    assert_eq!(langs[1]["files"], 2);
+    assert_eq!(langs[1]["bytes"], 3100);
+    assert_eq!(
+        langs[1]["examples"],
+        json!([
+            "archive/pc/content/lang_fr_voice.archive",
+            "Localization/fr-FR/text.bin"
+        ])
+    );
+    let r = post_json(
+        &app,
+        "/api/fpkg/build",
+        &json!({
+            "source": source,
+            "output_dir": root.join("out").display().to_string(),
+            "leave_out_languages": ["xx"],
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    let text = json_of(r).await["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(text.contains("xx"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
 }

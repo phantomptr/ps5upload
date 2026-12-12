@@ -365,6 +365,19 @@ describe("engine-backed commands the web UI depends on (#300)", () => {
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ host: "10.0.0.2", path: "/data/k.elf" });
   });
 
+  it("sends leave_out_languages only when languages were picked (#1221)", async () => {
+    const calls = captureFetch({ job_id: "j" });
+    await browserInvoke("fpkg_build", { source: "/g" });
+    await browserInvoke("exfat_build", { source: "/g" });
+    await browserInvoke("folder_build", { source: "/g.exfat" });
+    for (const c of calls) expect(JSON.parse(String(c.init.body))).not.toHaveProperty("leave_out_languages");
+    await browserInvoke("fpkg_build", { source: "/g", leaveOutLanguages: ["fr"] });
+    expect(JSON.parse(String(calls[3].init.body)).leave_out_languages).toEqual(["fr"]);
+    await browserInvoke("fpkg_languages", { source: "/g" });
+    expect(calls[4].url).toBe(`${B}/api/fpkg/languages`);
+    expect(JSON.parse(String(calls[4].init.body))).toEqual({ source: "/g" });
+  });
+
   it("tells the estimate where the package would go", async () => {
     const calls = captureFetch({});
     await browserInvoke("fpkg_estimate", { source: "/g", outputDir: "/out" });

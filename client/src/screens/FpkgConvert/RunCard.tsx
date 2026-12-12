@@ -56,6 +56,7 @@ const LABEL: Record<PipelineStage, [string, string]> = {
   compress: ["fpkg.stage.compress", "Compress"],
   write: ["fpkg.stage.write", "Write package"],
   verify: ["fpkg.stage.verify", "Verify"],
+  move: ["fpkg.stage.move", "Move to output"],
   park: ["fpkg.stage.park", "Set the dump aside"],
   send: ["fpkg.stage.send", "Send to PS5"],
   install: ["fpkg.stage.install", "Install on PS5"],
@@ -114,6 +115,8 @@ export interface RunCardProps {
   isFolderSource?: boolean;
   /** One line saying what the run makes, of which game, where (from ① to ③). */
   summary?: string;
+  /** The languages this run leaves out (#1221), by name; nothing shown when absent. */
+  leftOutLanguages?: string;
   /** Add the current game to the queue, with the same choice. */
   onQueue?: () => void;
   canQueue?: boolean;
@@ -250,9 +253,16 @@ export function RunCard(props: RunCardProps) {
   };
 
   const title = (
-    <div className="text-sm font-medium">
-      {tr("fpkg.card.run_v2", undefined, "④ Build & install")}
-    </div>
+    <>
+      <div className="text-sm font-medium">
+        {tr("fpkg.card.run_v2", undefined, "④ Build & install")}
+      </div>
+      {props.leftOutLanguages && (
+        <div className="text-xs text-[var(--color-warn)]" data-testid="run-left-out-languages">
+          {tr("fpkg.langs.picked", { names: props.leftOutLanguages }, "Leaving out: {names}")}
+        </div>
+      )}
+    </>
   );
 
   if (p.phase === "idle") {

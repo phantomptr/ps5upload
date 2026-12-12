@@ -294,6 +294,13 @@ const SETTINGS: &[Setting] = &[
         description: "Convert's output folder, on the computer the engine runs on.",
     },
     Setting {
+        name: "convert_work_dir",
+        key: "ps5upload.convert.work_dir",
+        kind: Kind::Text,
+        default: Default_::Str(""),
+        description: "Where Convert builds and checks before the result goes to the output folder; empty builds in the output folder.",
+    },
+    Setting {
         name: "convert_verify_chunk_kib",
         key: "ps5upload.convert.verify_chunk_kib",
         kind: Kind::Number {

@@ -6,6 +6,14 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Workshop: PS4 games with an update merged in:** when the update's trophy file is encrypted, the Workshop now keeps the game's own one. Before, the PS4 could refuse to start the game ("The data is corrupted"). The Workshop also warns before building when a game's trophy file isn't readable. Not tested on a console yet; thanks to Casaca87 for finding the cause (#1222).
+
+- **Workshop: work folder (optional):** you can set a **Work folder** under **Options**. Builds then happen there, for example on a fast internal drive, and only the finished result is moved to your output folder. Useful when the output folder is on a slow USB disk or a network drive. Off unless you set one, so builds work as before. Thanks to r4yan2 (#1219).
+
+- **Workshop: leave out languages (optional):** under **③ Options**, **Leave out languages (advanced)** finds the voice and text files a game names after a language, with their sizes, and can leave the ones you tick out of the package, image or folder to save space. Nothing changes unless you tick one. It goes by file names only, so a game that needs a file left out may crash, freeze while loading or lose voices or text, also after a PS5 language change or a game update. Not tested on a PS5 yet (#1221).
+
+## 13.1.30
+
 - **Library on a network share:** game folders and disk images no longer go missing after one failed read. The app now tries them again on the next scan, so their duplicates should show up again (#1093).
 - **Library scans on a network share:** the first scan of a game folder should be faster, because the app no longer lists the whole folder a second time to find its name. Not timed on a real share yet (#1093).
 - **Installing with one drive nearly full:** PS5Upload no longer stops to ask about space when another drive has enough room. It shows a note and starts the install (#1213).

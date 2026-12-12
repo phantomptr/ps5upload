@@ -8,7 +8,7 @@ import { create } from "zustand";
 
 import { t as translate } from "../i18n";
 import { useLangStore } from "./lang";
-import { useConvertPrefs, type AmprEmuBuild } from "./convertPrefs";
+import { useConvertPrefs, workDirPref, type AmprEmuBuild } from "./convertPrefs";
 
 import {
   DEFAULT_IMAGE_SUBPATH,
@@ -18,7 +18,7 @@ import {
   type ImageUploadPlan,
 } from "../lib/imageUpload";
 import { resolveUploadDest } from "../lib/uploadDest";
-import type { BuildExtras, ImageDestination, UncheckedPackage } from "../api/fpkg";
+import type { BuildExtras, ImageDestination, RunSource, UncheckedPackage } from "../api/fpkg";
 import { useUploadQueueStore } from "./uploadQueue";
 
 import {
@@ -55,6 +55,8 @@ export type PipelineStage =
   | "compress"
   | "write"
   | "verify"
+  /** Copy from the work folder to the output folder on another drive. */
+  | "move"
   | "park"
   | "send"
   | "install";
@@ -232,6 +234,8 @@ export interface ConversionState {
       update?: string;
       /** Leave the backport libraries in the game's fakelib out of the image. */
       removeBackport?: boolean;
+      /** Leave these languages' files out of the image (#1221). */
+      leaveOutLanguages?: string[];
       /** Move `source` to the Trash once the image is verified and in place. For an archive
        *  only when it is read in place (one `.zip`, `.7z` or `.rar` on this computer). */
       deleteSource?: boolean;
@@ -260,6 +264,8 @@ export interface ConversionState {
       toServer?: string;
       /** Leave the backport libraries in the game's fakelib out of the folder. */
       removeBackport?: boolean;
+      /** Leave these languages' files out of the folder (#1221). */
+      leaveOutLanguages?: string[];
       /** Move `source` to the Trash once the folder is verified and in place. */
       deleteSource?: boolean;
       /** A game in asset packs is written as plain files again, with this emulator choice
@@ -310,7 +316,7 @@ const MAX_POLL_FAILURES = 5;
 export const LOST_AFTER_MS = 3 * 60_000;
 /** The wait before asking again after a read that failed. */
 const WAIT_AFTER_MISS_MS = 2_000;
-const BUILD_STAGES: readonly PipelineStage[] = ["check", "pack", "plan", "compress", "write", "verify"];
+const BUILD_STAGES: readonly PipelineStage[] = ["check", "pack", "plan", "compress", "write", "verify", "move"];
 
 type Running = Extract<Pipeline, { phase: "running" }>;
 
@@ -326,6 +332,7 @@ function stageLabel(stage: PipelineStage): string {
     compress: "Compress",
     write: "Write package",
     verify: "Verify",
+    move: "Move to output",
     park: "Set the dump aside",
     send: "Send to PS5",
     install: "Install on PS5",
@@ -1070,20 +1077,39 @@ function needsPrep(source: string): boolean {
   return isArchiveSource(source);
 }
 
+/** A build's job on `local`, told how this run came by it (see `RunSource`). */
+type StartJob = (local: string, run: RunSource) => Promise<{ job_id: string }>;
+
 /** Get a source ready for the build, as stages of this run (each with progress and Cancel):
- *  a server archive is copied into the output folder, an archive is unpacked there. Then start
- *  the job `startJob` makes on what that left. With `inPlace`, a `.zip`, `.7z` or `.rar` is
- *  not unpacked: that job reads it as it is, unless the engine says it has to be unpacked. */
+ *  a server archive is copied into the work or output folder, an archive is unpacked there.
+ *  Then start the job `startJob` makes on what that left, naming `source` as its origin when it
+ *  builds in a work folder. With `inPlace`, a `.zip`, `.7z` or `.rar` is not unpacked: that job
+ *  reads it as it is, unless the engine says it has to be unpacked. With a work folder and
+ *  `canResume` (a build kept on this computer), the engine is asked first for a build a stopped
+ *  move left there, so that only the move is done again, not the copy and the unpack. */
 async function prepareThenStart(
   source: string,
   outputDir: string | undefined,
-  startJob: (local: string) => Promise<{ job_id: string }>,
+  startJob: StartJob,
   install: InstallMethod | null,
   password?: string,
-  inPlace?: (local: string) => Promise<{ job_id: string }>,
+  inPlace?: StartJob,
   /** Delete the archive as it unpacks (the user's own archive only, and only when unpacked). */
   free?: boolean,
+  canResume = true,
 ) {
+  // Only a build in a work folder is named by it: without one, the call stays as it was.
+  const runOf = (local: string): RunSource => (local !== source && workDirPref() ? { origin: source } : {});
+  // Asked once, before the first copy or unpack. A local archive read in place copies and
+  // unpacks nothing: its own build finds a kept one, unless the engine says it must be unpacked.
+  let asked = !canResume || !workDirPref();
+  const askFirst = async () => {
+    if (asked) return false;
+    asked = true;
+    return resumeKept(source, startJob, install);
+  };
+  if (!asked && (isRemotePath(source) || !(inPlace && isInPlaceArchive(source))) && (await askFirst())) return;
+  if (!running()) return;
   let local = source;
   if (isRemotePath(source)) {
     if (!(await copyFromServer(source, outputDir))) return;
@@ -1092,7 +1118,7 @@ async function prepareThenStart(
   if (inPlace && isInPlaceArchive(local)) {
     enterStage("check");
     try {
-      const { job_id } = await inPlace(local);
+      const { job_id } = await inPlace(local, runOf(local));
       follow(job_id, "build");
       poll(job_id, install);
       return;
@@ -1107,6 +1133,7 @@ async function prepareThenStart(
     if (!running()) return;
   }
   if (isArchiveSource(local)) {
+    if (!asked && ((await askFirst()) || !running())) return;
     enterStage("extract");
     // Only ever the archive that was chosen, never a copy fetched from a server.
     const freeing = !!free && local === source;
@@ -1126,7 +1153,7 @@ async function prepareThenStart(
   }
   enterStage("check");
   try {
-    const { job_id } = await startJob(local);
+    const { job_id } = await startJob(local, runOf(local));
     follow(job_id, "build");
     poll(job_id, install);
   } catch (error) {
@@ -1134,15 +1161,39 @@ async function prepareThenStart(
   }
 }
 
-/** Copy a server source into the output folder; false (the run already failed) if it didn't. */
+/** Asks the engine for a build of this same request that a stopped move left in the work
+ *  folder; when there is one, follows the job moving it and answers true. Any failure to ask
+ *  (an engine without the question included) goes on with the run as before. */
+async function resumeKept(source: string, ask: StartJob, install: InstallMethod | null): Promise<boolean> {
+  let answer: { job_id?: string };
+  try {
+    answer = await ask(source, { resumeOnly: true });
+  } catch {
+    return false;
+  }
+  if (!answer?.job_id) return false;
+  if (!running()) {
+    void jobCancel(answer.job_id).catch(() => {});
+    return true;
+  }
+  enterStage("check");
+  follow(answer.job_id, "build");
+  poll(answer.job_id, install);
+  return true;
+}
+
+/** Copy a server source into the work or output folder; false (the run already failed) if it didn't. */
 async function copyFromServer(source: string, outputDir: string | undefined): Promise<boolean> {
   let local: string;
+  // The engine sweeps `.ps5upload-source/` in the output folder and in `<work>/ps5upload-work/`.
+  // A work folder that is the output folder is none (the engine builds there as without one).
+  const work = workDirPref();
+  const out = outputDir?.replace(/[\\/]+$/, "");
+  const root = work && !sameFolder(work, outputDir) ? `${work.replace(/[\\/]+$/, "")}/ps5upload-work` : out;
   try {
     local = await fetchRemote(source, {
       // A folder per run, so a copy left by one run never blocks the next.
-      destDir: outputDir
-        ? `${outputDir.replace(/[\\/]+$/, "")}/.ps5upload-source/${runFolder()}`
-        : undefined,
+      destDir: root ? `${root}/.ps5upload-source/${runFolder()}` : undefined,
       pollMs: POLL_MS,
       onJob: (id) => update({ jobId: id }),
       onProgress: (done, total) => enterStage("copy", done, total),
@@ -1154,6 +1205,17 @@ async function copyFromServer(source: string, outputDir: string | undefined): Pr
   if (!running()) return false;
   update({ copiedSource: local, jobId: null });
   return true;
+}
+
+/** The same folder written two ways: trailing separators, `\` for `/`, and case on Windows
+ *  aside. Links are not followed; the engine settles those. */
+export function sameFolder(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  const norm = (p: string) => {
+    const s = p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    return /^[a-z]:/i.test(s) ? s.toLowerCase() : s;
+  };
+  return norm(a) === norm(b);
 }
 
 function runFolder(): string {
@@ -1311,7 +1373,9 @@ function buildTail(
  *  source: what it reads is the copy. `amprEmu` (a folder build's emulator choice) goes along
  *  only when the packs are unpacked; `archivePassword` with an archive read in place. */
 function extrasOf(
-  own: { removeBackport?: boolean; deleteSource?: boolean; unpackPacks?: boolean } | undefined,
+  own:
+    | { removeBackport?: boolean; deleteSource?: boolean; unpackPacks?: boolean; leaveOutLanguages?: string[] }
+    | undefined,
   scratch = false,
   amprEmu?: { add: boolean; build: AmprEmuBuild },
   archivePassword?: string,
@@ -1319,13 +1383,20 @@ function extrasOf(
   const removeBackport = !!own?.removeBackport;
   const deleteSource = !!own?.deleteSource && !scratch;
   const unpackPacks = !!own?.unpackPacks;
-  if (!removeBackport && !deleteSource && !unpackPacks && !archivePassword) return undefined;
+  const leaveOutLanguages = own?.leaveOutLanguages?.length ? own.leaveOutLanguages : undefined;
+  if (!removeBackport && !deleteSource && !unpackPacks && !archivePassword && !leaveOutLanguages) return undefined;
   return {
     ...(removeBackport ? { removeBackport } : {}),
+    ...(leaveOutLanguages ? { leaveOutLanguages } : {}),
     ...(deleteSource ? { deleteSource } : {}),
     ...(unpackPacks ? { unpackPacks, ...(amprEmu ? { amprEmu } : {}) } : {}),
     ...(archivePassword ? { archivePassword } : {}),
   };
+}
+
+/** `extra` with how this run came by its source, when that says anything. */
+function withRun(extra: BuildExtras | undefined, run: RunSource): BuildExtras | undefined {
+  return run.origin || run.resumeOnly ? { ...extra, ...run } : extra;
 }
 
 /** A folder build's trailing `update`, `destination` and extras arguments, without the empty
@@ -1364,7 +1435,7 @@ export const useFpkgConversion = create<ConversionState>((set, get) => ({
       void prepareThenStart(
         req.source,
         req.outputDir,
-        (local) => fpkg.build({ ...req, source: local, fullVerify }),
+        (local, run) => fpkg.build({ ...req, ...run, source: local, fullVerify }),
         then,
         password,
         undefined,
@@ -1432,13 +1503,16 @@ export const useFpkgConversion = create<ConversionState>((set, get) => ({
       void prepareThenStart(
         source,
         outputDir,
-        (local) => job(local, extrasOf(own, true)),
+        (local, run) => job(local, withRun(extrasOf(own, true), run)),
         null,
         password,
         inPlace
-          ? (local) => job(local, extrasOf(own, isRemotePath(source), undefined, password || undefined))
+          ? (local, run) =>
+              job(local, withRun(extrasOf(own, isRemotePath(source), undefined, password || undefined), run))
           : undefined,
         own?.freeArchive,
+        // Straight to a PS5 or a server, nothing is built in the work folder.
+        !toConsole && !toServer,
       );
       return;
     }
@@ -1493,11 +1567,13 @@ export const useFpkgConversion = create<ConversionState>((set, get) => ({
       void prepareThenStart(
         source,
         outputDir,
-        (local) => job(local, extrasOf(own, true, amprEmu)),
+        (local, run) => job(local, withRun(extrasOf(own, true, amprEmu), run)),
         null,
         own?.password,
-        (local) => job(local, extrasOf(own, isRemotePath(source), amprEmu, own?.password || undefined)),
+        (local, run) =>
+          job(local, withRun(extrasOf(own, isRemotePath(source), amprEmu, own?.password || undefined), run)),
         own?.freeArchive,
+        !dest,
       );
       return;
     }

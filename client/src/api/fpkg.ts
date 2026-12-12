@@ -6,7 +6,7 @@
 // browser build reaches the same routes through lib/browserInvoke.ts.
 
 import { invoke } from "../lib/invokeLogged";
-import { useConvertPrefs, type AmprEmuBuild, type ZstdRuntime } from "../state/convertPrefs";
+import { useConvertPrefs, workDirPref, type AmprEmuBuild, type ZstdRuntime } from "../state/convertPrefs";
 
 /** The game image filesystems the engine writes: UFS2 (`.ffpkg`, what ShadowMount+
  *  recommends), exFAT, or PFS (`.ffpfs`, experimental in ShadowMount+ 1.7). */
@@ -69,6 +69,8 @@ export interface FpkgInspection {
   planned_size: number;
   /** Bytes free where the output goes; null where the platform does not say. */
   output_free?: number | null;
+  /** Free bytes in the work folder, if one was sent. */
+  work_free?: number | null;
   checks: FpkgCheck[];
   /** Present for a title that reads its files through libSceAmpr: whether a game image can
    *  carry AMPR LZ4 asset packs, which the game's own ampr_emu (fakelib) must serve. */
@@ -141,10 +143,33 @@ export interface BackportInfo {
   needs_firmware?: string | null;
 }
 
+/** How this run came by its source: `origin` is what the user chose when the build reads a copy
+ *  made for this run (a server archive copied here, an archive unpacked); the engine names the
+ *  request by it, so a later run finds a build a stopped move left in the work folder.
+ *  `resumeOnly` only asks for that: a job moving it, or `{ kept: false }` with nothing started. */
+export interface RunSource {
+  origin?: string;
+  resumeOnly?: boolean;
+}
+
+/** One language a game's file and folder names name (#1221), as `fpkg.languages` lists it. */
+export interface LanguageGroup {
+  /** What a build's `leaveOutLanguages` names it by: `fr`, `pt-BR`, `zh-Hans`, … */
+  code: string;
+  /** Its English name, for when the browser has none of its own. */
+  name: string;
+  files: number;
+  bytes: number;
+  /** A few of its paths, the largest first, so the user can see what matched. */
+  examples: string[];
+}
+
 /** Choices of one image or folder build that are off unless asked for. */
-export interface BuildExtras {
+export interface BuildExtras extends RunSource {
   /** Leave the backport libraries in the game's fakelib out of what is made. */
   removeBackport?: boolean;
+  /** Leave these languages' files out of what is made (#1221); only sent when not empty. */
+  leaveOutLanguages?: string[];
   /** Once the output is read back in full and in place, move the source to the Trash. The
    *  finished job's `commit_ack` says whether it went (`source_removed`, `source_note`). */
   deleteSource?: boolean;
@@ -223,7 +248,7 @@ function amprZstd(level: number, runtime: ZstdRuntime | undefined, profileToml?:
   };
 }
 
-export interface FpkgBuildRequest {
+export interface FpkgBuildRequest extends RunSource {
   /** A game folder, an .exfat / .ffpkg / .ffpfsc image, or a .zip / .7z / .rar holding one. */
   source: string;
   /** Defaults to ~/Downloads/fpkgs in the engine. */
@@ -263,6 +288,8 @@ export interface FpkgBuildRequest {
   /** A PS4 folder or image whose param.sfo says update is the whole game, dumped with its update
    *  installed: a PS4 package of the game at its version (CATEGORY gd). */
   ps4WholeGame?: boolean;
+  /** Leave these languages' files out of the package (#1221); only sent when not empty. */
+  leaveOutLanguages?: string[];
 }
 
 /** `stored` = no compression: the fallback for a console that refuses a compressed package. */
@@ -311,12 +338,13 @@ export const fpkg = {
   /** With `update`, the PS4 game `source` with that update merged in, or why they don't go
    *  together. */
   inspect: (source: string, outputDir?: string, update?: string) =>
-    invoke<FpkgInspection>("fpkg_inspect", { source, outputDir, update }),
+    invoke<FpkgInspection>("fpkg_inspect", { source, outputDir, update, workDir: workDirPref() }),
   /** Starts a job; poll it with jobStatus from api/ps5. */
   build: (req: FpkgBuildRequest) =>
     invoke<{ job_id: string }>("fpkg_build", {
       source: req.source,
       outputDir: req.outputDir,
+      workDir: workDirPref(),
       contentId: req.contentId,
       name: req.name,
       compression: req.compression,
@@ -340,6 +368,10 @@ export const fpkg = {
           : {}),
       ...(req.removeBackport ? { removeBackport: true } : {}),
       ...(req.ps4WholeGame ? { ps4WholeGame: true } : {}),
+      // Nothing picked: the call stays exactly as it was.
+      ...(req.leaveOutLanguages?.length ? { leaveOutLanguages: req.leaveOutLanguages } : {}),
+      origin: req.origin,
+      resumeOnly: req.resumeOnly || undefined,
     }),
   /** Unpack a .zip / .7z / .rar into an unpack folder in `outputDir`, as a job; the job's
    *  `dest` is the game found inside. A RAR's password goes with it, never stored. With
@@ -350,6 +382,7 @@ export const fpkg = {
       source,
       outputDir,
       password,
+      workDir: workDirPref(),
       ...(freeArchive ? { freeArchive: true } : {}),
     }),
   /** Whether an archive can be unpacked with its own space given back, and how. Changes
@@ -364,6 +397,13 @@ export const fpkg = {
    *  since sampling a large game on a slow drive takes a while. */
   estimate: (source: string, outputDir?: string) =>
     invoke<FpkgEstimates>("fpkg_estimate", { source, outputDir }),
+  /** The languages a game's file and folder names name, the largest first (#1221). Only when
+   *  the user asks ("Find languages"): never part of a normal check or build. */
+  languages: (source: string, archivePassword?: string) =>
+    invoke<{ languages: LanguageGroup[]; total_bytes: number }>("fpkg_languages", {
+      source,
+      ...(archivePassword ? { archivePassword } : {}),
+    }),
   /** Delete a package this engine built (the Convert screen's Delete package); the engine
    *  refuses any other file. */
   deletePackage: (path: string) => invoke<{ ok: boolean }>("fpkg_delete", { path }),
@@ -412,10 +452,14 @@ export const fpkg = {
       unpackPacks: extra?.unpackPacks || undefined,
       update,
       removeBackport: extra?.removeBackport || undefined,
+      ...(extra?.leaveOutLanguages?.length ? { leaveOutLanguages: extra.leaveOutLanguages } : {}),
       deleteSource: extra?.deleteSource || undefined,
       archivePassword: extra?.archivePassword || undefined,
+      origin: extra?.origin,
+      resumeOnly: extra?.resumeOnly || undefined,
       source,
       outputDir,
+      workDir: workDirPref(),
       format,
       compress,
       amprZstd: lz4?.zstdLevel ? amprZstd(lz4.zstdLevel, lz4.zstdRuntime, lz4.profileToml) : undefined,
@@ -465,11 +509,15 @@ export const fpkg = {
         : {}),
       update,
       removeBackport: extra?.removeBackport || undefined,
+      ...(extra?.leaveOutLanguages?.length ? { leaveOutLanguages: extra.leaveOutLanguages } : {}),
       deleteSource: extra?.deleteSource || undefined,
       archivePassword: extra?.archivePassword || undefined,
+      origin: extra?.origin,
+      resumeOnly: extra?.resumeOnly || undefined,
       destination,
       source,
       outputDir,
+      workDir: workDirPref(),
       name,
       fullVerify,
       entry,
