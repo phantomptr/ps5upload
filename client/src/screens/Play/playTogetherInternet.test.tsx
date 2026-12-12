@@ -230,6 +230,13 @@ describe("what the host is told", () => {
     expect(routerNote(tr, at({ state: "none", via: null, port: null, local_port: 41234 }))?.text).toContain("UPnP");
     expect(routerNote(tr, at({ state: "off", via: null, port: null, local_port: 41234 }))?.id).toBe("pt-router-off");
     expect(routerNote(tr, at({ state: "weird" }))).toBeNull();
+    // An engine in Docker Desktop: its VM never reaches the router, so the note says that instead.
+    const docker = routerNote(tr, at({ state: "none", via: null, port: null, local_port: 41234, docker_desktop: true }));
+    expect(docker?.id).toBe("pt-router-docker");
+    expect(docker?.tone).toBe("warn");
+    expect(docker?.text).toContain("Docker Desktop");
+    expect(docker?.text).toContain("PS5Upload app");
+    expect(routerNote(tr, at({ state: "none", via: null, port: null, local_port: 41234, docker_desktop: false }))?.id).toBe("pt-router-none");
   });
 
   it("peers: those connecting, one failure notice until dismissed", () => {

@@ -9,6 +9,8 @@ What's new in ps5upload, written for humans.
 - **Automatic save backups:** the Saves screen now shows when the last check ran, even when nothing had changed, so it is clear backups are still running (#1187).
 - **Library: copies of a game:** a game's page counted every file it found as a copy, updates, DLC and a backport's small files too, so a game could say "7 copies on your drives" with two. It now counts full copies the way the library list does (#1093).
 - **Workshop: PS4 games with several trophy lists:** a dump can hold an extra `trophy00.trp`, a second copy of the game's first trophy file, which the game doesn't list. With it in the package, the PS5 refused to start the game ("The data is corrupted"). The Workshop now leaves that file out of PS4 packages, and warns before building when the trophy files don't match the trophy lists the game names. Not tested on a console yet; thanks to Casaca87 for finding the cause (#1222).
+- **Play Rooms from Docker Desktop:** when PS5Upload runs in Docker Desktop on a Mac or Windows PC, it can't open a port on your router, so friends on mobile data may not get in. The connection check and the invite now say so, and suggest hosting from the PS5Upload app on that computer or running the Docker version on a Linux server.
+- **Joining from a Tesla:** the join page has a Full screen button that hides the car browser's address bar, and a tip for pairing a controller in the car. Not tested in a car yet.
 
 ## 13.1.32
 

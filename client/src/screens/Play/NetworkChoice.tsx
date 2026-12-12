@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router";
 
+import { dockerDesktopText } from "../../lib/room/netWhyText";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 import { useTr } from "../../state/lang";
 import type { NetInvite } from "./playTogetherState";
@@ -60,6 +61,9 @@ export function routerNote(
 ): { text: string; tone: "warn" | "muted"; id: string } | null {
   const r = net?.router;
   if (!r) return null;
+  // Docker Desktop's VM never reaches the router: say so instead of sending the host to its
+  // router's settings.
+  if (r.dockerDesktop && r.state !== "open") return { id: "pt-router-docker", tone: "warn", text: dockerDesktopText(tr) };
   // The texts below name the port to forward: without one (sockets not bound yet) say nothing.
   if (r.state !== "open" && r.localPort == null) return null;
   const port = r.localPort ?? "";

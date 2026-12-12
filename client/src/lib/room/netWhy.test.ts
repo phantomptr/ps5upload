@@ -174,6 +174,18 @@ describe("the connection check's report", () => {
     expect(of({ port: { wanted: 0, local: 0, taken: false } }).body).toContain("5000");
     for (const t of ["open", "moderate", "strict", "unknown"] as NetTier[]) expect(netTierLabel(tr, t)).toBeTruthy();
   });
+
+  it("an engine in Docker Desktop: says so, and sends nobody to the router's settings", () => {
+    expect(readNetCheck(REPORT)!.dockerDesktop).toBe(false);
+    const c = readNetCheck({ ...REPORT, docker_desktop: true })!;
+    expect(c.dockerDesktop).toBe(true);
+    const notes = checkLines(tr, c).notes;
+    const docker = notes.find((n) => n.id === "docker")!;
+    expect(docker.warn).toBe(true);
+    expect(docker.text).toContain("Docker Desktop");
+    expect(docker.text).toContain("Linux server");
+    expect(notes.some((n) => n.id === "router" || n.id === "shared")).toBe(false);
+  });
 });
 
 describe("the Rooms list and the host's network", () => {

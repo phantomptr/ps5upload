@@ -14,6 +14,7 @@ import {
   useTurns,
 } from "../lib/pageFill";
 import { registerBackDismiss } from "../lib/focusTrap";
+import { isTesla, teslaFullscreen, teslaTripWanted } from "./tesla";
 import { tvNavActive } from "../lib/tvNav";
 import { gamepadsOf } from "../lib/nativePad";
 import { isWeak8BitDo, padPlatform, type PadKind } from "../lib/padMappings";
@@ -522,6 +523,36 @@ const TONE_COLOR = {
   none: "rgba(255,255,255,.5)",
 } as const;
 
+/** In a Tesla (join/tesla.ts): Full screen before the game starts (its trip reloads the page, so
+ *  it is best taken here), and with `tip`, how to get a controller seen. */
+export function TeslaBar({ onFull, tip }: { onFull: () => void; tip: boolean }) {
+  const tr = useTr();
+  // Its address bar stays over a page's own full screen: out through YouTube and back, once.
+  const go = () => (teslaTripWanted() ? teslaFullscreen() : onFull());
+  return (
+    <div className="flex max-w-sm flex-col items-center gap-2 text-center" data-testid="join-tesla">
+      <button
+        type="button"
+        onClick={go}
+        className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-sm hover:bg-white/25"
+        data-testid="join-tesla-full"
+      >
+        <Expand size={15} />
+        {tr("pad_fill", undefined, "Full screen")}
+      </button>
+      {tip && (
+        <p className="text-xs text-white/60" data-testid="join-tesla-pad-tip">
+          {tr(
+            "join_tesla_pad_tip",
+            undefined,
+            "Pair a controller in the car's Bluetooth settings (or plug it in by USB), then press a button so the page sees it.",
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** "Waiting for {host} to let you in", calmly. */
 function Waiting({ text, body, onCancel }: { text: string; body?: string; onCancel: () => void }) {
   const tr = useTr();
@@ -972,6 +1003,7 @@ export function JoinView({
           body={stage.kind === "asking" ? tr("room_waiting_body", { host }, `${host} sees your name on their screen and taps Let in.`) : undefined}
           onCancel={leave}
         />
+        {!inApp && isTesla() && <TeslaBar onFull={() => void onFullscreen?.(true)} tip={!session.opts.role} />}
       </div>
     );
   }
@@ -1191,6 +1223,8 @@ export function JoinView({
         <button
           type="button"
           onClick={() => {
+            // A Tesla: only a page opened through YouTube hides the address bar (join/tesla.ts).
+            if (!inApp && !full && teslaTripWanted()) return teslaFullscreen();
             // No Fullscreen API (every iPhone browser): the page's full layout, and once the tip.
             if (!inApp && !hasFullscreenApi() && !full) homeTip.showIfNeeded();
             void toggleFull();

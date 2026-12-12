@@ -57,6 +57,16 @@ export function hostWhyText(tr: Tr, r: NetReason | null): string | null {
   }
 }
 
+/** The engine runs in Docker Desktop (netcheck `docker_desktop`): the same words in the check and
+ *  the invite panel. */
+export function dockerDesktopText(tr: Tr): string {
+  return tr(
+    "pt_docker_desktop",
+    undefined,
+    "PS5Upload is running in Docker Desktop, which can't open a port on your router, so friends on mobile data may not get in. Host the room from the PS5Upload app on this computer, or run the Docker version on a Linux server.",
+  );
+}
+
 export interface CheckLines {
   /** What the word means for friends, with what to do about it. */
   body: string;
@@ -102,7 +112,11 @@ export function checkLines(tr: Tr, c: NetCheck, fallbackPort: number | null = nu
       ),
     });
   }
-  if (c.router.shared) {
+  if (c.dockerDesktop) {
+    // The router is never reached from Docker Desktop's VM: the router lines below would only
+    // send the host to settings that can't help.
+    notes.push({ id: "docker", warn: true, text: dockerDesktopText(tr) });
+  } else if (c.router.shared) {
     notes.push({
       id: "shared",
       warn: true,

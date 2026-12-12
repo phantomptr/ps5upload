@@ -264,6 +264,8 @@ export interface NetRouter {
   state: "open" | "shared" | "none" | "off" | "asking";
   /** The UDP port to forward to this computer by hand. */
   localPort: number | null;
+  /** The engine runs in Docker Desktop's virtual machine, which can't reach the home router. */
+  dockerDesktop: boolean;
 }
 
 const ROUTER_STATES = ["open", "shared", "none", "off", "asking"] as const;
@@ -274,7 +276,7 @@ function readRouter(v: unknown): NetRouter | null {
   const state = ROUTER_STATES.find((x) => x === o.state);
   if (!state) return null;
   const p = o.local_port;
-  return { state, localPort: typeof p === "number" && p > 0 ? p : null };
+  return { state, localPort: typeof p === "number" && p > 0 ? p : null, dockerDesktop: o.docker_desktop === true };
 }
 
 /** The one link to share (POST /api/join/invite `share`): where it works, and why it is the

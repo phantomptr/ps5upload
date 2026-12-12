@@ -24,9 +24,13 @@ import { parseRoomFragment, roomFragment, type RoomFragment } from "./roomFragme
 import { friendKeys } from "../lib/room/played";
 import { langReady } from "./joinLang";
 import { useTr } from "../state/lang";
+import { restoreTeslaFragment } from "./tesla";
 
 // A TV's remote (#926): the arrows move from button to button, OK presses one.
 installArrowNav();
+// Back from Full screen in a Tesla (join/tesla.ts): the link's fragment, kept on this device for
+// the trip, goes back in the address before anything reads it.
+restoreTeslaFragment();
 
 const hash = new URLSearchParams(location.hash.slice(1));
 const host = hash.get("n")?.trim() || null;

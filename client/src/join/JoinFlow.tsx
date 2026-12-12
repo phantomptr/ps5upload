@@ -4,7 +4,8 @@ import { Users } from "lucide-react";
 import { useTr } from "../state/lang";
 import { tokenKey } from "../lib/joinClient";
 import { joinAppLink } from "../lib/joinProtocol";
-import { JoinView, coarsePointer } from "./JoinView";
+import { JoinView, TeslaBar, coarsePointer } from "./JoinView";
+import { isTesla } from "./tesla";
 import { holdWhileJoined, JoinSession, restartsAfterCache } from "./session";
 import type { JoinTransport } from "./rtcTransport";
 import type { NetPath } from "./netPath";
@@ -351,6 +352,11 @@ export function JoinFlow({
           </button>
         )}
         {hubDown && lanUrl && <OpenOnWifi href={lanUrl} />}
+        {isTesla() && (
+          <div className="flex justify-center">
+            <TeslaBar onFull={() => void pageFullscreen(true)} tip={false} />
+          </div>
+        )}
         {room && (
           <button type="button" className="block w-full text-center text-xs text-white/60 underline" onClick={notice.show} data-testid="room-rules">
             {tr("room_notice_link", undefined, "Rules & responsibility")}

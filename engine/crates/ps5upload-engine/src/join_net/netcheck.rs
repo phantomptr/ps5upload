@@ -312,6 +312,9 @@ pub(crate) struct Report {
     pub port: PortSeen,
     /// An internet room is open on this engine now.
     pub room_open: bool,
+    /// The engine runs in Docker Desktop's virtual machine (Mac, Windows): even its host
+    /// networking is the VM's, so it can't open a port on the home router (see `docker_desktop()`).
+    pub docker_desktop: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -443,6 +446,7 @@ pub(crate) fn set_last(tier: Option<Tier>) {
                 },
                 port: PortSeen::default(),
                 room_open: false,
+                docker_desktop: false,
             },
             Instant::now(),
         )
@@ -512,7 +516,9 @@ pub struct RunQuery {
 /// `GET /api/join/netcheck?run=1`: Play Rooms' connection check, for friends on other networks
 /// (this computer only). Answers the last report: `{"ran": true, "age_s": n, "tier": "open" |
 /// "moderate" | "strict" | "unknown", "open_by", "tell", "stun", "router", "ipv6", "firewall",
-/// "port", "room_open"}`, or `{"ran": false}` before the first check. With `run=1` it checks first.
+/// "port", "room_open", "docker_desktop"}`, or `{"ran": false}` before the first check
+/// (`docker_desktop`: the engine runs in Docker Desktop's VM and can't open a port on the router).
+/// With `run=1` it checks first.
 /// Read-only: nothing is changed on the router or the computer, and no address is in the answer.
 pub(crate) async fn route(
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
@@ -948,7 +954,29 @@ pub(crate) async fn run_with(cfg: &Cfg) -> Report {
             taken,
         },
         room_open,
+        docker_desktop: docker_desktop_here(),
     }
+}
+
+/// [`docker_desktop`] for this engine (asked once: a container keeps its VM for its life).
+pub(crate) fn docker_desktop_here() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let ask = || docker_desktop(crate::pkg_install::in_container(), &rtc::local_ips());
+    if cfg!(test) {
+        return ask();
+    }
+    *ONCE.get_or_init(ask)
+}
+
+/// Docker Desktop's virtual machine hands its containers addresses in 192.168.65.0/24, host
+/// networking included: an engine in a container with one of those runs behind Docker Desktop
+/// (Mac, Windows), whose VM can't reach the home router's UPnP or NAT-PMP. A container on a
+/// Linux server with host networking has the server's own addresses instead.
+pub(crate) fn docker_desktop(in_container: bool, ips: &[IpAddr]) -> bool {
+    in_container
+        && ips
+            .iter()
+            .any(|ip| matches!(ip, IpAddr::V4(v4) if v4.octets()[..3] == [192, 168, 65]))
 }
 
 // ── The computer's own firewall ──────────────────────────────────────────────────────────────────
@@ -1014,6 +1042,24 @@ pub(crate) fn mac_firewall(global: &str, block_all: &str, app: &str) -> &'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_desktop_needs_a_container_and_its_vm_address() {
+        let vm: IpAddr = "192.168.65.3".parse().unwrap();
+        let lan: IpAddr = "192.168.1.20".parse().unwrap();
+        let v6: IpAddr = "fd00::65".parse().unwrap();
+        // Docker Desktop: in a container, with the VM's address (the LAN one may be there too).
+        assert!(docker_desktop(true, &[lan, vm]));
+        assert!(docker_desktop(true, &[vm]));
+        // A container on a Linux server with host networking: only the server's own addresses.
+        assert!(!docker_desktop(true, &[lan, v6]));
+        assert!(!docker_desktop(true, &[]));
+        // Not in a container: a home network that happens to use 192.168.65.x is just a LAN.
+        assert!(!docker_desktop(false, &[vm]));
+        // Next door to the range is not in it.
+        assert!(!docker_desktop(true, &["192.168.64.3".parse().unwrap()]));
+        assert!(!docker_desktop(true, &["192.168.66.3".parse().unwrap()]));
+    }
 
     fn a(s: &str) -> SocketAddr {
         s.parse().unwrap()

@@ -180,6 +180,9 @@ export interface NetCheck {
   ipv6: { address: boolean; works: boolean | null };
   firewall: { state: "allowed" | "blocked" | "no_rule" | "off" | "unknown"; program: string };
   port: { wanted: number; local: number; taken: boolean };
+  /** The engine runs in Docker Desktop's virtual machine (Mac, Windows), which can't open a port
+   *  on the home router; false from an engine before it. */
+  dockerDesktop: boolean;
   ageS: number;
 }
 
@@ -208,6 +211,7 @@ export function readNetCheck(v: unknown): NetCheck | null {
       program: typeof fw.program === "string" ? fw.program.slice(0, 80) : "",
     },
     port: { wanted: num(p.wanted), local: num(p.local), taken: p.taken === true },
+    dockerDesktop: o.docker_desktop === true,
     ageS: num(o.age_s),
   };
 }
