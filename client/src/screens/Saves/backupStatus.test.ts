@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { backupAgo, backupKey, nowStepText, stampMs } from "./backupStatus";
+import {
+  backupAgo,
+  backupKey,
+  nowStepText,
+  roundFoundNothingNew,
+  shareCheckedNothingNew,
+  stampMs,
+} from "./backupStatus";
 
 describe("Back up now's step (#1039)", () => {
   const tr = (_k: string, vars: Record<string, string> | undefined, fallback: string) =>
@@ -38,5 +45,26 @@ describe("Backed up … line", () => {
   it("keys a game and user", () => {
     expect(backupKey("ppsa01650", 0x10000001)).toBe("PPSA01650:10000001");
     expect(backupKey("PPSA01650", -1)).toBe("PPSA01650:ffffffff");
+  });
+});
+
+describe("the last check that found nothing new (#1187)", () => {
+  it("a network-share check after the last backup is shown; the backup's own check is not", () => {
+    expect(shareCheckedNothingNew({ last_at: 1000, last_check_at: 5000 })).toBe(5000);
+    expect(shareCheckedNothingNew({ last_at: 0, last_check_at: 5000 })).toBe(5000);
+    expect(shareCheckedNothingNew({ last_at: 5000, last_check_at: 5000 })).toBeNull();
+    expect(shareCheckedNothingNew({ last_at: 0, last_check_at: 0 })).toBeNull();
+    expect(shareCheckedNothingNew({ last_at: 0 })).toBeNull();
+    expect(shareCheckedNothingNew(null)).toBeNull();
+  });
+
+  it("a backup-folder round with nothing copied, failed or wrong", () => {
+    const st = { last_at: 5000, backed_up: 0, failed: 0, last_error: null };
+    expect(roundFoundNothingNew(st)).toBe(true);
+    expect(roundFoundNothingNew({ ...st, backed_up: 2 })).toBe(false);
+    expect(roundFoundNothingNew({ ...st, failed: 1 })).toBe(false);
+    expect(roundFoundNothingNew({ ...st, last_error: "the PS5 is not answering" })).toBe(false);
+    expect(roundFoundNothingNew({ ...st, last_at: 0 })).toBe(false);
+    expect(roundFoundNothingNew(null)).toBe(false);
   });
 });

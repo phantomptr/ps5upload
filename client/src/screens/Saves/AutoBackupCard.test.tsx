@@ -214,3 +214,24 @@ describe("automatic backups: which consoles (#1047)", () => {
     expect(counting).toMatch(/<button[^>]*disabled=""[^>]*>.*Start backup/);
   });
 });
+
+describe("automatic backups: a round with nothing new (#1187)", () => {
+  const settings = { enabled: true, dir: "/data/save-backups", keep: 5, hosts: [], skipped_hosts: [] as string[] };
+  const status = { running: false, last_at: Date.UTC(2026, 11, 12, 12, 0), backed_up: 0, failed: 0, last_error: null };
+  afterEach(() => useAutoSaveBackupStore.setState({ settings: null, status: null, error: null }));
+
+  it("shows when it last checked, and that nothing had changed", () => {
+    useAutoSaveBackupStore.setState({ settings, status } as never);
+    const html = renderToStaticMarkup(<AutoBackupCard />);
+    expect(html).toContain("Last check:");
+    expect(html).toContain("no new changes");
+    expect(html).not.toContain("0 backed up");
+  });
+
+  it("keeps the counts for a round that copied something", () => {
+    useAutoSaveBackupStore.setState({ settings, status: { ...status, backed_up: 3 } } as never);
+    const html = renderToStaticMarkup(<AutoBackupCard />);
+    expect(html).toContain("3 backed up");
+    expect(html).not.toContain("no new changes");
+  });
+});

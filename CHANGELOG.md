@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Automatic save backups:** the Saves screen now shows when the last check ran, even when nothing had changed, so it is clear backups are still running (#1187).
 - **Library on a network share:** a backport (PS5 update) package on a share is now named from its file name instead of being read in full, so scans no longer sit on it for minutes. A game folder that can't be read completely is no longer walked again on every scan. **Stop scan** now stops sooner (#1093).
 - **Library folders:** adding or removing several folders in the Folders window now starts one scan when you close it, instead of one scan per change (#1093).
 
