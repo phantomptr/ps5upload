@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Workshop: work folder (optional):** you can set a **Work folder** under **Options**. Builds then happen there, for example on a fast internal drive, and only the finished result is moved to your output folder. Useful when the output folder is on a slow USB disk or a network drive. Off unless you set one, so builds work as before. Thanks to r4yan2 (#1219).
+
 - **Library on a network share:** game folders and disk images no longer go missing after one failed read. The app now tries them again on the next scan, so their duplicates should show up again (#1093).
 - **Library scans on a network share:** the first scan of a game folder should be faster, because the app no longer lists the whole folder a second time to find its name. Not timed on a real share yet (#1093).
 - **Installing with one drive nearly full:** PS5Upload no longer stops to ask about space when another drive has enough room. It shows a note and starts the install (#1213).
