@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.33
 
 - **Automatic save backups:** the Saves screen now shows when the last check ran, even when nothing had changed, so it is clear backups are still running (#1187).
 - **Library: copies of a game:** a game's page counted every file it found as a copy, updates, DLC and a backport's small files too, so a game could say "7 copies on your drives" with two. It now counts full copies the way the library list does (#1093).
