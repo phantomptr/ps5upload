@@ -1630,10 +1630,9 @@ async fn packages_build_in_a_work_folder_and_a_stopped_move_is_finished() {
         };
         unmove();
 
-        // Asked before any copy or unpack, with Full verify on: moved.
+        // Asked before any copy or unpack: moved.
         let mut ask = body.clone();
         ask["resume_only"] = json!(true);
-        ask["full_verify"] = json!(true);
         let (status, done) = build(ask.clone()).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{done}");
         assert_eq!(done["status"], "done", "{done}");
@@ -1644,6 +1643,15 @@ async fn packages_build_in_a_work_folder_and_a_stopped_move_is_finished() {
         let r = post_json(&app, "/api/fpkg/build", &ask.to_string()).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(json_of(r).await["kept"], false);
+
+        // Asked with Full verify on, a build kept from a sampled check is not that build.
+        unmove();
+        let mut stricter = ask.clone();
+        stricter["full_verify"] = json!(true);
+        let r = post_json(&app, "/api/fpkg/build", &stricter.to_string()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(json_of(r).await["kept"], false);
+        std::fs::rename(&kept, &made).unwrap();
 
         // As a build, keep-both on: moved to its own name, not built as another.
         unmove();

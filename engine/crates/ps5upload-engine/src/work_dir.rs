@@ -190,15 +190,14 @@ pub(crate) fn discard(built: &Path, why: &str) -> Result<(), String> {
 }
 
 /// Fields that don't change what a build makes, and so don't make it another request: where it
-/// goes, how hard it is checked, and what happens to the source afterwards.
-const NOT_THE_RESULT: [&str; 9] = [
+/// goes and what happens to the source afterwards. How hard it is checked does count: a build
+/// kept from a sampled check is never moved for a request that asked to read every byte.
+const NOT_THE_RESULT: [&str; 7] = [
     "output_dir",
     "work_dir",
     "keep_both",
     "delete_source",
     "archive_password",
-    "full_verify",
-    "verify_chunk_kib",
     "origin",
     "resume_only",
 ];
@@ -237,11 +236,21 @@ fn fingerprint_of(mut v: serde_json::Value) -> String {
             .and_then(|v| v.as_str())
             .is_some_and(|w| !w.trim().is_empty());
         for k in ["source", "update"].into_iter().filter(|_| working) {
-            let stamp = o.get(k).and_then(|v| v.as_str()).and_then(stamp_of);
-            if let Some(stamp) = stamp {
+            let Some(path) = o.get(k).and_then(|v| v.as_str()).map(str::to_string) else {
+                continue;
+            };
+            // A file on a server counts by the size and time the server gives, so an archive
+            // replaced at the same address is built anew; a server that can't be asked now
+            // leaves the address alone to name it, as before.
+            if let Some(stamp) = stamp_of(&path).or_else(|| server_stamp(&path)) {
                 o.insert(format!("{k}_stamp"), serde_json::Value::String(stamp));
             }
         }
+        // A kept build is the engine's that made it: a fixed builder makes a new one.
+        o.insert(
+            "engine_version".into(),
+            serde_json::Value::String(env!("CARGO_PKG_VERSION").into()),
+        );
         for k in NOT_THE_RESULT {
             o.remove(k);
         }
@@ -272,6 +281,30 @@ fn stamp_of(path: &str) -> Option<String> {
     let mut s = (0, 0, 0);
     walk(&crate::fpkg_api::resolve_engine_path(path), &mut s).ok()?;
     Some(format!("{}:{}:{}", s.0, s.1, s.2))
+}
+
+/// Size and time of a file on a saved server, when the server answers. Runs on a blocking
+/// thread of the engine's runtime.
+fn server_stamp(path: &str) -> Option<String> {
+    use ps5upload_core::source_fs::SourceFs;
+    if !path.starts_with("remote://") {
+        return None;
+    }
+    let handle = tokio::runtime::Handle::try_current().ok()?;
+    // On a thread of its own: this may be called where blocking on the runtime is not allowed.
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            let (fs, at) = handle
+                .block_on(crate::remote::source_fs::RemoteSourceFs::for_path(path))
+                .ok()?;
+            let meta = fs.metadata(&at).ok()?;
+            let time = fs.mtime(&at).unwrap_or(0);
+            Some(format!("server:{}:{time}", meta.len))
+        })
+        .join()
+        .ok()
+        .flatten()
+    })
 }
 
 /// What a build's note records: the request that made it, and the package's content id.
@@ -958,12 +991,18 @@ mod tests {
     }
 
     #[test]
-    fn the_fingerprint_names_what_is_made_not_how_it_is_checked_or_copied() {
+    fn the_fingerprint_names_what_is_made_and_how_it_was_checked_not_how_it_is_copied() {
         let plain = fingerprint(&req("/games/G.zip", None));
-        // How hard it is checked, and the asking, are not another request.
+        // The asking is not another request.
         let mut r = req("/games/G.zip", None);
-        (r.full_verify, r.verify_chunk_kib, r.resume_only) = (true, Some(4096), true);
+        r.resume_only = true;
         assert_eq!(fingerprint(&r), plain);
+        // How hard it is checked is: a sampled build is never moved for a full-check request.
+        r.full_verify = true;
+        assert_ne!(fingerprint(&r), plain);
+        let mut r = req("/games/G.zip", None);
+        r.verify_chunk_kib = Some(4096);
+        assert_ne!(fingerprint(&r), plain);
         // A copy made for this run stands for where it came from, whatever this run named it.
         assert_eq!(
             fingerprint(&req(
