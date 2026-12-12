@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.31
 
 - **Workshop: PS4 games with an update merged in:** when the update's trophy file is encrypted, the Workshop now keeps the game's own one. Before, the PS4 could refuse to start the game ("The data is corrupted"). The Workshop also warns before building when a game's trophy file isn't readable. Not tested on a console yet; thanks to Casaca87 for finding the cause (#1222).
 
