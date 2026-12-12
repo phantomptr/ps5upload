@@ -11,6 +11,8 @@ import {
   addCollectionRoot,
   removeCollectionRoot,
   setCollectionPermanentDelete,
+  startCollectionScan,
+  takeRootsChanged,
   setCollectionRefresh,
   useCollectionStore,
 } from "../../state/collection";
@@ -27,6 +29,11 @@ export function FoldersModal({
   onAdd: () => void;
 }) {
   const tr = useTr();
+  // Folders added or removed here are scanned once, when the window closes (#1093).
+  const close = () => {
+    if (takeRootsChanged()) void startCollectionScan(false);
+    onClose();
+  };
   const navigate = useNavigate();
   const [servers, setServers] = useState<Connection[]>([]);
   useEffect(() => {
@@ -53,7 +60,7 @@ export function FoldersModal({
       ),
       source: { connectionId: c.id },
     });
-    if (path) await addCollectionRoot(path);
+    if (path) await addCollectionRoot(path, false);
   };
   const settings = useCollectionStore((s) => s.settings);
   const library = useCollectionStore((s) => s.library);
@@ -72,7 +79,7 @@ export function FoldersModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={close}
       size="lg"
       title={tr("collection.folders_title", undefined, "Collection folders")}
       bodyClassName="p-4 sm:p-5"
@@ -112,7 +119,7 @@ export function FoldersModal({
             </div>
             <button
               type="button"
-              onClick={() => void removeCollectionRoot(r)}
+              onClick={() => void removeCollectionRoot(r, false)}
               className="shrink-0 rounded p-1 text-[var(--color-muted)] hover:text-[var(--color-bad)]"
               title={tr(
                 "collection.remove_folder",
@@ -160,7 +167,7 @@ export function FoldersModal({
           variant="ghost"
           leftIcon={<Plus size={14} />}
           onClick={() => {
-            onClose();
+            close();
             navigate("/shared-folders?add=1");
           }}
         >

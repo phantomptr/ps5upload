@@ -561,11 +561,21 @@ fn folder_signature(entries: &[Ent]) -> String {
 
 /// The bytes under a folder, and whether every folder in it could be read (otherwise the total
 /// is short).
+#[cfg(test)]
 fn deep_size(fs: &Fsys, path: &str) -> (u64, bool) {
+    deep_size_until(fs, path, &AtomicBool::new(false))
+}
+
+/// [`deep_size`], given up (not whole) as soon as `cancel` is set: a folder of thousands on a
+/// share kept Stop waiting for minutes (#1093).
+fn deep_size_until(fs: &Fsys, path: &str, cancel: &AtomicBool) -> (u64, bool) {
     let mut total = 0u64;
     let mut whole = true;
     let mut stack = vec![path.to_string()];
     while let Some(dir) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return (total, false);
+        }
         let Ok(entries) = fs.list_as(&dir, true) else {
             whole = false;
             continue;
@@ -800,18 +810,27 @@ pub fn scan(
                             c.size
                         }
                         _ => {
-                            let (size, whole) = deep_size(&fs, &it.abs);
+                            let (size, whole) = deep_size_until(&fs, &it.abs, cancel);
+                            if cancel.load(Ordering::Relaxed) {
+                                return Err("cancelled".into());
+                            }
                             if whole {
                                 lib.folder_cache
                                     .insert(key.clone(), FolderCacheEntry { sig, size });
                                 size
                             } else {
-                                // Short by what could not be read: not remembered, read again
-                                // next scan, and until then the last whole count stands.
+                                // Short by what could not be read: the last whole count stands,
+                                // or what could be counted. Remembered all the same: walked
+                                // again on every scan, one such folder on a share held each scan
+                                // for minutes (#1093). It is counted again when its own files
+                                // change, and on a deep scan.
                                 crate::log_warn!(
                                     "collection: {name}: part of it could not be read"
                                 );
-                                known.map_or(size, |c| c.size)
+                                let size = known.map_or(size, |c| c.size.max(size));
+                                lib.folder_cache
+                                    .insert(key.clone(), FolderCacheEntry { sig, size });
+                                size
                             }
                         }
                     }
