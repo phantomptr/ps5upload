@@ -2067,6 +2067,28 @@ pub fn inspect_with_update(
     // A PS4 game: param.sfo, no param.json. What a PS5 package needs is no warning for it.
     let has = |name: &str| files.iter().any(|f| f.path.eq_ignore_ascii_case(name));
     let ps4_game = has("sce_sys/param.sfo") && !has("sce_sys/param.json");
+    // A trophy file that is no trophy file (an update dump's encrypted one) makes the console
+    // refuse to start the game: "The data is corrupted" (#1222).
+    if ps4_game {
+        for f in files
+            .iter()
+            .filter(|f| crate::ps4_merge::is_trophy_file(&f.path))
+        {
+            if !crate::ps4_merge::is_trp(tree.as_mut(), &f.path) {
+                checks.push(source::Check {
+                    name: "trophy files".into(),
+                    ok: false,
+                    detail: format!(
+                        "{} isn't a readable trophy file (it may be encrypted): the console may \
+                         refuse to start the game with \"The data is corrupted\". Put the game's \
+                         own trophy file there (from the base game) before building.",
+                        f.path
+                    ),
+                    applies_to: None,
+                });
+            }
+        }
+    }
     let sfo = if ps4_game {
         source::read_small(tree.as_mut(), "sce_sys/param.sfo", source::MAX_PARAM_BYTES)
             .ok()
