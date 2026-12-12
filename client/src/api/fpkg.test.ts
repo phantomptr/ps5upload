@@ -93,3 +93,31 @@ describe("fpkg.build", () => {
     }
   });
 });
+
+describe("leaving out languages (#1221)", () => {
+  // Nothing picked: every build call is what it was, with no languages key at all.
+  it("sends no languages when none are picked, and the picked ones when some are", async () => {
+    const calls = vi.mocked(invoke);
+    await fpkg.build({ source: "/g", outputDir: "/out" });
+    await fpkg.build({ source: "/g", outputDir: "/out", leaveOutLanguages: [] });
+    await fpkg.buildImage("/g", "/out");
+    await fpkg.buildImage("/g", "/out", "exfat", false, undefined, undefined, false, undefined, undefined, false, undefined, undefined, undefined, { leaveOutLanguages: [] });
+    await fpkg.buildFolder("/g.exfat", "/out");
+    for (const call of calls.mock.calls.slice(-5)) {
+      expect(call[1]).not.toHaveProperty("leaveOutLanguages");
+    }
+    await fpkg.build({ source: "/g", outputDir: "/out", leaveOutLanguages: ["fr", "de"] });
+    expect(invoke).toHaveBeenLastCalledWith("fpkg_build", expect.objectContaining({ leaveOutLanguages: ["fr", "de"] }));
+    await fpkg.buildImage("/g", "/out", "exfat", false, undefined, undefined, false, undefined, undefined, false, undefined, undefined, undefined, { leaveOutLanguages: ["fr"] });
+    expect(invoke).toHaveBeenLastCalledWith("exfat_build", expect.objectContaining({ leaveOutLanguages: ["fr"] }));
+    await fpkg.buildFolder("/g.exfat", "/out", undefined, false, undefined, false, undefined, undefined, undefined, { leaveOutLanguages: ["fr"] });
+    expect(invoke).toHaveBeenLastCalledWith("folder_build", expect.objectContaining({ leaveOutLanguages: ["fr"] }));
+  });
+
+  it("lists a game's languages only when asked", async () => {
+    await fpkg.languages("/g");
+    expect(invoke).toHaveBeenLastCalledWith("fpkg_languages", { source: "/g" });
+    await fpkg.languages("/g.rar", "pw");
+    expect(invoke).toHaveBeenLastCalledWith("fpkg_languages", { source: "/g.rar", archivePassword: "pw" });
+  });
+});

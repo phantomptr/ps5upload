@@ -1729,6 +1729,13 @@
             "description": "Leave the AMPR emulator out of the package (every `libSceAmpr.sprx` in `fakelib` and\n`fakelib2`, and a kept `.orig` copy), so the game reads its plain files through the\nconsole's own libSceAmpr. With `unpack_packs`, for a game in asset packs: `add_ampr_emu`\nand `ampr_emu_build` then do nothing. Without it, for a game that is not in packs and\ncarries an emulator (the inspection's `plain_ampr_emu`): the emulator's other files go\ntoo (our trace marker, `ampr_emu.index`, a run's journal and logs), and every other\nfakelib stays. A libSceAmpr game still gets a fresh `ampr_emu.index`. Off by default:\none backported game played from a package without its emulator on FW 5.10, which is not\nevery game on every firmware. Refused (400) for a game in packs without `unpack_packs`\n(packs are read only through the emulator), and for a plain game where\n`plain_ampr_emu` says why not.",
             "type": "boolean"
           },
+          "leave_out_languages": {
+            "description": "Languages whose files stay out (of the package; not for a PS4 game): `fr`, `pt-BR`, `zh-Hans`, … as\n`/api/fpkg/languages` lists them (#1221). Only names are matched, so a game that needs a\nfile left out may crash, freeze or lose voices or text. Absent or empty (the default):\nevery file goes in and nothing looks at languages. An unknown code is refused (400).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "Output file stem; the content id by default.",
             "type": [
@@ -4814,6 +4821,13 @@
             "description": "When the image's name is taken in the output folder, add ` (2)` (and so on) instead of\nrefusing (see `BuildReq::keep_both`).",
             "type": "boolean"
           },
+          "leave_out_languages": {
+            "description": "Languages whose files stay out (of the image; not with `edits`): `fr`, `pt-BR`, `zh-Hans`, … as\n`/api/fpkg/languages` lists them (#1221). Only names are matched, so a game that needs a\nfile left out may crash, freeze or lose voices or text. Absent or empty (the default):\nevery file goes in and nothing looks at languages. An unknown code is refused (400).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "What to call the image instead of the source's own name: a game unpacked from an\narchive is named after the archive (its unpack folder's name means nothing).",
             "type": [
@@ -5582,6 +5596,13 @@
           "keep_both": {
             "description": "When the folder's name is taken in the output folder, add ` (2)` (and so on) instead of\nrefusing (see `BuildReq::keep_both`).",
             "type": "boolean"
+          },
+          "leave_out_languages": {
+            "description": "Languages whose files stay out of the folder, as an image build's\n`leave_out_languages` (#1221). Not with `entry`. Absent or empty (the default): every\nfile goes in and nothing looks at languages.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "name": {
             "description": "The folder's name; the source file's name without its extension when absent.",
@@ -9702,6 +9723,44 @@
         ],
         "type": "object"
       },
+      "LanguageGroup": {
+        "description": "The files of one language in a game.",
+        "properties": {
+          "bytes": {
+            "description": "Their total size in bytes.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "code": {
+            "description": "The language's code, as a build's `leave_out_languages` names it: `fr`, `pt-BR`,\n`zh-Hans`, …",
+            "type": "string"
+          },
+          "examples": {
+            "description": "A few of the paths, the largest first, so the user can see what matched.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "files": {
+            "description": "How many files.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its English name, for a log or a client with no name of its own for the code.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "files",
+          "bytes",
+          "examples"
+        ],
+        "type": "object"
+      },
       "LanguageRoom": {
         "description": "One name's share of [`Room`], in stored bytes ([`stored_len`]).",
         "properties": {
@@ -9723,6 +9782,46 @@
           "key",
           "used",
           "max"
+        ],
+        "type": "object"
+      },
+      "LanguagesReq": {
+        "properties": {
+          "archive_password": {
+            "description": "The password of a `.rar` `source`; never logged or kept.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "A game as a build takes it: a folder, image or package on this computer, a saved server\n(`remote://`), a console (`ps5://`), or a `.zip`/`.7z`/`.rar` read in place.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object"
+      },
+      "LanguagesResponse": {
+        "properties": {
+          "languages": {
+            "description": "The languages the game's file and folder names name, the largest first; empty when\nnone do.",
+            "items": {
+              "$ref": "#/components/schemas/LanguageGroup"
+            },
+            "type": "array"
+          },
+          "total_bytes": {
+            "description": "The game's size in bytes, every file counted.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "languages",
+          "total_bytes"
         ],
         "type": "object"
       },
@@ -28096,6 +28195,57 @@
           }
         },
         "summary": "Read a game folder or package before converting it",
+        "tags": [
+          "workshop"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "struct"
+        }
+      }
+    },
+    "/api/fpkg/languages": {
+      "post": {
+        "description": "POST /api/fpkg/languages — the languages a game's files are named for, each with its size,\nfile count and a few example paths (#1221): what a build's `leave_out_languages` can leave\nout. Read-only: names are matched, file contents are not looked at.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LanguagesReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanguagesResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The languages a game's files are named for, each with its size, file count and a few example paths (#1221): what a build's `leave_out_languages` can leave out",
         "tags": [
           "workshop"
         ],

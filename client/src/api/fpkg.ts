@@ -152,10 +152,24 @@ export interface RunSource {
   resumeOnly?: boolean;
 }
 
+/** One language a game's file and folder names name (#1221), as `fpkg.languages` lists it. */
+export interface LanguageGroup {
+  /** What a build's `leaveOutLanguages` names it by: `fr`, `pt-BR`, `zh-Hans`, … */
+  code: string;
+  /** Its English name, for when the browser has none of its own. */
+  name: string;
+  files: number;
+  bytes: number;
+  /** A few of its paths, the largest first, so the user can see what matched. */
+  examples: string[];
+}
+
 /** Choices of one image or folder build that are off unless asked for. */
 export interface BuildExtras extends RunSource {
   /** Leave the backport libraries in the game's fakelib out of what is made. */
   removeBackport?: boolean;
+  /** Leave these languages' files out of what is made (#1221); only sent when not empty. */
+  leaveOutLanguages?: string[];
   /** Once the output is read back in full and in place, move the source to the Trash. The
    *  finished job's `commit_ack` says whether it went (`source_removed`, `source_note`). */
   deleteSource?: boolean;
@@ -274,6 +288,8 @@ export interface FpkgBuildRequest extends RunSource {
   /** A PS4 folder or image whose param.sfo says update is the whole game, dumped with its update
    *  installed: a PS4 package of the game at its version (CATEGORY gd). */
   ps4WholeGame?: boolean;
+  /** Leave these languages' files out of the package (#1221); only sent when not empty. */
+  leaveOutLanguages?: string[];
 }
 
 /** `stored` = no compression: the fallback for a console that refuses a compressed package. */
@@ -352,6 +368,8 @@ export const fpkg = {
           : {}),
       ...(req.removeBackport ? { removeBackport: true } : {}),
       ...(req.ps4WholeGame ? { ps4WholeGame: true } : {}),
+      // Nothing picked: the call stays exactly as it was.
+      ...(req.leaveOutLanguages?.length ? { leaveOutLanguages: req.leaveOutLanguages } : {}),
       origin: req.origin,
       resumeOnly: req.resumeOnly || undefined,
     }),
@@ -379,6 +397,13 @@ export const fpkg = {
    *  since sampling a large game on a slow drive takes a while. */
   estimate: (source: string, outputDir?: string) =>
     invoke<FpkgEstimates>("fpkg_estimate", { source, outputDir }),
+  /** The languages a game's file and folder names name, the largest first (#1221). Only when
+   *  the user asks ("Find languages"): never part of a normal check or build. */
+  languages: (source: string, archivePassword?: string) =>
+    invoke<{ languages: LanguageGroup[]; total_bytes: number }>("fpkg_languages", {
+      source,
+      ...(archivePassword ? { archivePassword } : {}),
+    }),
   /** Delete a package this engine built (the Convert screen's Delete package); the engine
    *  refuses any other file. */
   deletePackage: (path: string) => invoke<{ ok: boolean }>("fpkg_delete", { path }),
@@ -427,6 +452,7 @@ export const fpkg = {
       unpackPacks: extra?.unpackPacks || undefined,
       update,
       removeBackport: extra?.removeBackport || undefined,
+      ...(extra?.leaveOutLanguages?.length ? { leaveOutLanguages: extra.leaveOutLanguages } : {}),
       deleteSource: extra?.deleteSource || undefined,
       archivePassword: extra?.archivePassword || undefined,
       origin: extra?.origin,
@@ -483,6 +509,7 @@ export const fpkg = {
         : {}),
       update,
       removeBackport: extra?.removeBackport || undefined,
+      ...(extra?.leaveOutLanguages?.length ? { leaveOutLanguages: extra.leaveOutLanguages } : {}),
       deleteSource: extra?.deleteSource || undefined,
       archivePassword: extra?.archivePassword || undefined,
       origin: extra?.origin,

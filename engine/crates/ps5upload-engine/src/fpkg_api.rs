@@ -289,6 +289,12 @@ pub(crate) struct BuildReq {
     /// for a source whose CATEGORY isn't `gp`.
     #[serde(default)]
     ps4_whole_game: bool,
+    /// Languages whose files stay out (of the package; not for a PS4 game): `fr`, `pt-BR`, `zh-Hans`, … as
+    /// `/api/fpkg/languages` lists them (#1221). Only names are matched, so a game that needs a
+    /// file left out may crash, freeze or lose voices or text. Absent or empty (the default):
+    /// every file goes in and nothing looks at languages. An unknown code is refused (400).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    leave_out_languages: Vec<String>,
 }
 
 /// Why a package of `source` can't leave its backport out (`remove_backport`), in a sentence;
@@ -585,6 +591,58 @@ pub(crate) async fn fpkg_inspect_handler(
         Err(join) => json_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("the inspection task failed: {join}"),
+        )
+        .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LanguagesReq {
+    /// A game as a build takes it: a folder, image or package on this computer, a saved server
+    /// (`remote://`), a console (`ps5://`), or a `.zip`/`.7z`/`.rar` read in place.
+    source: String,
+    /// The password of a `.rar` `source`; never logged or kept.
+    #[serde(default)]
+    archive_password: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct LanguagesResponse {
+    /// The languages the game's file and folder names name, the largest first; empty when
+    /// none do.
+    languages: Vec<ps5upload_fpkg::languages::LanguageGroup>,
+    /// The game's size in bytes, every file counted.
+    total_bytes: u64,
+}
+
+/// POST /api/fpkg/languages — the languages a game's files are named for, each with its size,
+/// file count and a few example paths (#1221): what a build's `leave_out_languages` can leave
+/// out. Read-only: names are matched, file contents are not looked at.
+pub(crate) async fn fpkg_languages_handler(
+    State(_): State<AppState>,
+    Json(req): Json<LanguagesReq>,
+) -> impl IntoResponse {
+    let source = resolve_engine_path(&req.source);
+    let archive =
+        crate::archive_tree::reads_in_place(&source).then(|| crate::archive_tree::ArchiveSource {
+            password: req.archive_password.filter(|p| !p.is_empty()),
+            cancel: Default::default(),
+        });
+    let result = tokio::task::spawn_blocking(move || {
+        let (tree, _, _) = open_game(&source, None, archive.as_ref())?;
+        let files = tree.files();
+        Ok::<_, String>(LanguagesResponse {
+            languages: ps5upload_fpkg::languages::find(files),
+            total_bytes: files.iter().map(|f| f.size).sum(),
+        })
+    })
+    .await;
+    match result {
+        Ok(Ok(response)) => (StatusCode::OK, Json(response)).into_response(),
+        Ok(Err(error)) => json_err(StatusCode::BAD_REQUEST, error).into_response(),
+        Err(join) => json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("the language search failed: {join}"),
         )
         .into_response(),
     }
@@ -1099,9 +1157,21 @@ pub(crate) async fn fpkg_build_handler(
         reader
     };
 
+    if !req.leave_out_languages.is_empty() {
+        if let Err(why) = ps5upload_fpkg::languages::known_codes(&req.leave_out_languages) {
+            return json_err(StatusCode::BAD_REQUEST, why).into_response();
+        }
+    }
     // A PS4 game (or one with its update merged in) becomes a PS4 package; without param.json
     // there is no PS5 title to package (#596).
     if inspection.ps4_game || inspection.ps4_kind.is_some() || update.is_some() {
+        if !req.leave_out_languages.is_empty() {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "leaving out languages is for PS5 games only".to_string(),
+            )
+            .into_response();
+        }
         return ps4_package_build(
             state,
             req,
@@ -1320,6 +1390,7 @@ pub(crate) async fn fpkg_build_handler(
                 min_firmware_of(&request_source, inspection.required_firmware.as_deref());
         }
         request.language = language_of(req.language);
+        request.leave_out_languages = req.leave_out_languages;
         if let Some(level) = req.compression.as_deref().and_then(|v| v.parse().ok()) {
             request.level = level;
         }
@@ -1387,6 +1458,9 @@ pub(crate) async fn fpkg_build_handler(
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(report.path.clone());
                 let warnings = report.warnings.len();
+                if let Some(line) = &report.left_out_languages {
+                    crate::engine_log::record("info", format!("fpkg: languages: {line}"));
+                }
                 crate::engine_log::record(
                     "info",
                     format!(
@@ -2082,6 +2156,12 @@ pub(crate) struct ExfatBuildReq {
     /// The password of a `.rar` `source` (an archive read in place); never logged or kept.
     #[serde(default)]
     archive_password: Option<String>,
+    /// Languages whose files stay out (of the image; not with `edits`): `fr`, `pt-BR`, `zh-Hans`, … as
+    /// `/api/fpkg/languages` lists them (#1221). Only names are matched, so a game that needs a
+    /// file left out may crash, freeze or lose voices or text. Absent or empty (the default):
+    /// every file goes in and nothing looks at languages. An unknown code is refused (400).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    leave_out_languages: Vec<String>,
 }
 
 /// Where an image build puts the image.
@@ -2758,6 +2838,9 @@ pub(crate) async fn exfat_build_handler(
         .await;
     }
     let source = resolve_engine_path(&req.source);
+    if let Err(why) = ps5upload_fpkg::languages::known_codes(&req.leave_out_languages) {
+        return json_err(StatusCode::BAD_REQUEST, why).into_response();
+    }
     if req.in_place && req.edits.is_empty() {
         return json_err(
             StatusCode::BAD_REQUEST,
@@ -2849,6 +2932,13 @@ pub(crate) async fn exfat_build_handler(
             return json_err(
                 StatusCode::BAD_REQUEST,
                 "an edited copy does not remove the backport: delete its files instead",
+            )
+            .into_response();
+        }
+        if !req.leave_out_languages.is_empty() {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "an edited copy does not leave out languages: delete their files instead",
             )
             .into_response();
         }
@@ -3132,6 +3222,7 @@ pub(crate) async fn exfat_build_handler(
         let edited_tree = edited.map(|e| e.tree);
         let scan_update = update.clone();
         let remove_backport = req.remove_backport;
+        let leave_out_languages = req.leave_out_languages.clone();
         let scan_archive = archive.clone();
         // What the source's reader left out (`SourceTree::notes`): it keeps a source that goes.
         let source_notes: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
@@ -3194,6 +3285,12 @@ pub(crate) async fn exfat_build_handler(
             if remove_backport {
                 let libs = crate::remove_backport::removable(&mut *tree)?;
                 tree = crate::remove_backport::without(tree, &libs);
+            }
+            // The languages the user picked (#1221); nothing asked, nothing is looked at.
+            let (without, lines) = ps5upload_fpkg::languages::without(tree, &leave_out_languages)?;
+            tree = without;
+            for line in lines {
+                crate::log_at!(Info, "convert", "image build: {line}");
             }
             if !check_packs && zstd_level.is_none() && add_ampr_emu {
                 // Some libSceAmpr games with no emulator fail to start from an image, and
@@ -3906,6 +4003,11 @@ pub(crate) struct FolderBuildReq {
     /// The password of a `.rar` `source` (an archive read in place); never logged or kept.
     #[serde(default)]
     archive_password: Option<String>,
+    /// Languages whose files stay out of the folder, as an image build's
+    /// `leave_out_languages` (#1221). Not with `entry`. Absent or empty (the default): every
+    /// file goes in and nothing looks at languages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    leave_out_languages: Vec<String>,
 }
 
 /// What a folder build reads: the whole image, one folder of it, or one file.
@@ -4246,6 +4348,23 @@ pub(crate) async fn folder_build_handler(
         .into_response();
     }
     let remove_backport = req.remove_backport;
+    if !req.leave_out_languages.is_empty() {
+        if req
+            .entry
+            .as_deref()
+            .is_some_and(|e| !e.trim().trim_matches('/').is_empty())
+        {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "languages are left out of a whole game, not one file or folder of it",
+            )
+            .into_response();
+        }
+        if let Err(why) = ps5upload_fpkg::languages::known_codes(&req.leave_out_languages) {
+            return json_err(StatusCode::BAD_REQUEST, why).into_response();
+        }
+    }
+    let leave_out_languages = req.leave_out_languages.clone();
     let local_dir = !remote && tokio::fs::metadata(&source).await.is_ok_and(|m| m.is_dir());
     // A game folder with an update merged in is a new folder, and so is one unpacked.
     if local_dir && zstd.is_none() && lz4.is_none() && update.is_none() && unpack.is_none() {
@@ -4457,6 +4576,7 @@ pub(crate) async fn folder_build_handler(
         // The backport libraries left out, found once: the read-back leaves the same ones out.
         let left_out: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         let scan_left_out = left_out.clone();
+        let scan_languages = leave_out_languages.clone();
         let scan_unpack = unpack.clone();
         let scan_archive = archive.clone();
         // What the source's reader left out (`SourceTree::notes`): it keeps a source that goes.
@@ -4473,13 +4593,17 @@ pub(crate) async fn folder_build_handler(
                 return open_entry(&scan_source, &entry);
             }
             // `tree` (packs already decoded when new ones are made) without its backport.
+            // Then without the languages the user picked (#1221).
             let strip = |mut tree: Box<dyn ps5upload_fpkg::source::SourceTree>| {
-                if !remove_backport {
-                    return Ok(tree);
+                if remove_backport {
+                    let libs = crate::remove_backport::removable(&mut *tree)?;
+                    tree = crate::remove_backport::without(tree, &libs);
+                    *scan_left_out.lock().unwrap_or_else(|e| e.into_inner()) = libs;
                 }
-                let libs = crate::remove_backport::removable(&mut *tree)?;
-                let tree = crate::remove_backport::without(tree, &libs);
-                *scan_left_out.lock().unwrap_or_else(|e| e.into_inner()) = libs;
+                let (tree, lines) = ps5upload_fpkg::languages::without(tree, &scan_languages)?;
+                for line in lines {
+                    crate::log_at!(Info, "convert", "folder build: {line}");
+                }
                 Ok::<_, String>(tree)
             };
             if packing {
@@ -4739,6 +4863,10 @@ pub(crate) async fn folder_build_handler(
             // (or, for a part of the image, the same part; for packs, decoded the same way; with an
             // update, merged the same way).
             let left_out = std::mem::take(&mut *left_out.lock().unwrap_or_else(|e| e.into_inner()));
+            let reopen_languages = leave_out_languages.clone();
+            let without_languages = move |t: Box<dyn ps5upload_fpkg::source::SourceTree>| {
+                ps5upload_fpkg::languages::without(t, &reopen_languages).map(|(t, _)| t)
+            };
             let reopen = move || match &reopen_entry {
                 Some(e) => open_entry(&reopen_source, e).map(|u| match u {
                     Unpacked::Tree(t) | Unpacked::File { tree: t, .. } => t,
@@ -4749,13 +4877,15 @@ pub(crate) async fn folder_build_handler(
                     reopen_archive.as_ref(),
                 )
                 .map(|(t, _)| crate::remove_backport::without(t, &left_out))
+                .and_then(&without_languages)
                 .and_then(|t| lz4_ready(t, install_runtime)),
                 None if packing => open_for_packing(
                     &reopen_source,
                     reopen_update.as_deref(),
                     reopen_archive.as_ref(),
                 )
-                .map(|(t, _)| crate::remove_backport::without(t, &left_out)),
+                .map(|(t, _)| crate::remove_backport::without(t, &left_out))
+                .and_then(&without_languages),
                 None => open_game(
                     &reopen_source,
                     reopen_update.as_deref(),
@@ -4767,8 +4897,9 @@ pub(crate) async fn folder_build_handler(
                     Some(open) => open(t),
                     None => Ok(t),
                 })
-                // Then the same backport libraries left out.
-                .map(|t| crate::remove_backport::without(t, &left_out)),
+                // Then the same backport libraries and languages left out.
+                .map(|t| crate::remove_backport::without(t, &left_out))
+                .and_then(&without_languages),
             };
             // zstd packs: the emulator that goes in, fetched here (off the request) and recorded.
             let mut runtime = None;

@@ -407,6 +407,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/fpkg/extract/free-check"),
     ("POST", "/api/fpkg/finish"),
     ("POST", "/api/fpkg/inspect"),
+    ("POST", "/api/fpkg/languages"),
     ("GET", "/api/fpkg/unchecked"),
     ("POST", "/api/fpkg/zstd-runtime"),
     ("POST", "/api/game/inspect"),

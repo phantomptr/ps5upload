@@ -515,6 +515,7 @@ pub fn run() {
             commands::ps5_smp_emulator,
             commands::fpkg_ampr_index,
             commands::fpkg_estimate,
+            commands::fpkg_languages,
             commands::ps5_elfldr_health,
             commands::ps5_elfldr_ensure,
             commands::ps5_payload_load_console,

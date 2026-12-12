@@ -432,6 +432,71 @@ async fn a_work_folder_builds_there_and_leaves_only_the_result_in_the_output() {
     let _ = std::fs::remove_dir_all(&r);
 }
 
+/// #1221: an image and a folder built with a language picked leave its files out (and their
+/// read-back agrees); one built with none picked keeps every file, as before; an unknown code
+/// is refused before a job.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picked_language_is_left_out_of_an_image_and_a_folder() {
+    let r = root("languages");
+    let out = r.join("out");
+    let archive = r.join("Game.zip");
+    let mut files = entries("PPSA01234-app/");
+    files.push((
+        "PPSA01234-app/Localization/fr-FR/text.bin".into(),
+        vec![1; 5000],
+    ));
+    files.push((
+        "PPSA01234-app/Localization/de-DE/text.bin".into(),
+        vec![2; 4000],
+    ));
+    write_zip(&archive, &files, None);
+    for (image, picked) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut body = serde_json::json!({
+            "source": archive.display().to_string(),
+            "output_dir": out.display().to_string(),
+            "full_verify": true,
+        });
+        if picked {
+            body["leave_out_languages"] = serde_json::json!(["fr"]);
+        }
+        let (status, text, end) = run(image, body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let built = PathBuf::from(end.unwrap().unwrap_or_else(|e| panic!("{e}")));
+        let tree = ps5upload_fpkg::source::open(&built).unwrap();
+        let paths: Vec<&str> = tree.files().iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths.contains(&"Localization/fr-FR/text.bin"),
+            !picked,
+            "image {image}, picked {picked}: {paths:?}"
+        );
+        for kept in ["Localization/de-DE/text.bin", "data/a.bin", "eboot.bin"] {
+            assert!(paths.contains(&kept), "{kept}: {paths:?}");
+        }
+        assert_eq!(paths.len(), game().len() + 2 - usize::from(picked));
+        drop(tree);
+        if image {
+            std::fs::remove_file(&built).unwrap();
+        } else {
+            std::fs::remove_dir_all(&built).unwrap();
+        }
+    }
+    for image in [true, false] {
+        let (status, text, end) = run(
+            image,
+            serde_json::json!({
+                "source": archive.display().to_string(),
+                "output_dir": out.display().to_string(),
+                "leave_out_languages": ["klingon"],
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+        assert!(text.contains("klingon"), "{text}");
+        assert!(end.is_none());
+    }
+    let _ = std::fs::remove_dir_all(&r);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_7z_solid_or_not_becomes_an_image_and_a_folder() {
     for solid in [false, true] {

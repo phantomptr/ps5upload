@@ -990,6 +990,15 @@ export async function browserInvoke<T>(
         leave_out_ampr_emu: args["leaveOutAmprEmu"] ?? false,
         remove_backport: args["removeBackport"] ?? false,
         ps4_whole_game: args["ps4WholeGame"] ?? false,
+        // Absent unless languages were picked (#1221): the request is then as it always was.
+        leave_out_languages: args["leaveOutLanguages"],
+      }, true);
+    }
+    case "fpkg_languages": {
+      // TS caller: { source, archivePassword }
+      return postJson<T>("/api/fpkg/languages", {
+        source: args["source"],
+        archive_password: args["archivePassword"],
       }, true);
     }
     case "ps5_elfldr_health": {
@@ -1085,6 +1094,7 @@ export async function browserInvoke<T>(
         unpack_packs: args["unpackPacks"] ?? false,
         in_place: args["inPlace"] ?? false,
         archive_password: args["archivePassword"],
+        leave_out_languages: args["leaveOutLanguages"],
       });
     }
     case "folder_build": {
@@ -1108,6 +1118,7 @@ export async function browserInvoke<T>(
         add_ampr_emu: args["addAmprEmu"] ?? true,
         ampr_emu_build: args["amprEmuBuild"],
         archive_password: args["archivePassword"],
+        leave_out_languages: args["leaveOutLanguages"],
       });
     }
     case "image_edit_check": {

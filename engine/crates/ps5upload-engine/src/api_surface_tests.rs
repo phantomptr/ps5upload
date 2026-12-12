@@ -2173,3 +2173,68 @@ async fn title_meta_fetch_refuses_anything_but_a_title_page_before_fetching() {
         assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{url}");
     }
 }
+
+/// #1221: `/api/fpkg/languages` lists a game's languages by size with their files, matching
+/// names only; a package build refuses a code it doesn't know before a job.
+#[tokio::test]
+async fn languages_are_listed_and_an_unknown_one_is_refused() {
+    let root = crate::test_tmp::temp_path(format!("ps5upload-languages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let game = root.join("PPSA01234");
+    for (path, len) in [
+        ("eboot.bin", 10usize),
+        ("sce_sys/param.json", 20),
+        ("archive/pc/content/lang_fr_voice.archive", 3000),
+        ("archive/pc/content/lang_de_voice.archive", 5000),
+        ("Localization/fr-FR/text.bin", 100),
+        ("data/frame.bin", 7),
+    ] {
+        let full = game.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, vec![0u8; len]).unwrap();
+    }
+    let app = app();
+    let source = game.display().to_string();
+    let r = post_json(
+        &app,
+        "/api/fpkg/languages",
+        &json!({ "source": source }).to_string(),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let v = json_of(r).await;
+    assert_eq!(v["total_bytes"], 8137);
+    let langs = v["languages"].as_array().unwrap();
+    assert_eq!(langs.len(), 2, "{v}");
+    assert_eq!(langs[0]["code"], "de");
+    assert_eq!(langs[0]["bytes"], 5000);
+    assert_eq!(langs[1]["code"], "fr");
+    assert_eq!(langs[1]["name"], "French");
+    assert_eq!(langs[1]["files"], 2);
+    assert_eq!(langs[1]["bytes"], 3100);
+    assert_eq!(
+        langs[1]["examples"],
+        json!([
+            "archive/pc/content/lang_fr_voice.archive",
+            "Localization/fr-FR/text.bin"
+        ])
+    );
+    let r = post_json(
+        &app,
+        "/api/fpkg/build",
+        &json!({
+            "source": source,
+            "output_dir": root.join("out").display().to_string(),
+            "leave_out_languages": ["xx"],
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    let text = json_of(r).await["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(text.contains("xx"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -3002,6 +3002,17 @@ refused. Builds sent straight to a PS5 or a server don't use it, and neither doe
 unpacked with **Free the archive's space while it unpacks**: once the archive is gone, that
 folder is the game's only copy, so it stays in the Output folder.
 
+**Q: Can Workshop leave out languages I don't use, to make a game smaller?**
+Yes, but it's a risk. Under **③ Options**, open **Leave out languages (advanced)** and press **Find
+languages**: it lists the languages the game's file and folder names point to (like
+`lang_fr_voice.archive`, `pakchunk1-fr.pak` or `Localization/fr-FR/`), each with its size, file
+count and a few example files. Nothing is ticked; tick the ones to leave out and it shows about how
+much that saves. Only names are matched, never what is in the files, so check the examples. A game
+that needs a file you left out may crash, freeze while loading, or have no voices or text, also if
+the PS5's language is changed later; a game update may fail or need the files back. Your game
+folder is not changed, so keep it and convert again with nothing ticked if the game misbehaves. The
+choice is for that one build only. Not for PS4 games.
+
 **Q: How do I convert a game to zstd packs (the smallest size)?**
 It's in **Convert**, in every desktop build (Windows, macOS, Linux) and the Docker image; no extra
 tool is needed, and Minion's **Convert** section does it on the PS5 itself. Pick the game under

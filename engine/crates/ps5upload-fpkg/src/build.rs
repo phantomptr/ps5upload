@@ -76,6 +76,10 @@ pub struct BuildRequest {
     /// The firmware the package's size is checked against before any work (see
     /// [`crate::package_limit::check`]): a package the console can't open is refused.
     pub size_target: crate::package_limit::SizeTarget,
+    /// Languages whose files stay out of the package (`fr`, `pt-BR`, …, as
+    /// [`crate::languages::find`] names them; #1221). Empty, the default: every file goes in,
+    /// and nothing looks at languages at all.
+    pub leave_out_languages: Vec<String>,
 }
 
 /// The game as the build reads it, made from the source as it was opened, or why it can't be.
@@ -119,6 +123,7 @@ impl BuildRequest {
             language: None,
             reader: None,
             size_target: Default::default(),
+            leave_out_languages: Vec::new(),
         }
     }
 }
@@ -221,6 +226,9 @@ pub struct BuildReport {
     /// `naps_pkg_layout.dat`'s length, which the header records as `napsMetadataSize` and the
     /// console allocates whole to mount the package (see [`crate::package_limit`]).
     pub layout_index: u64,
+    /// What [`BuildRequest::leave_out_languages`] left out, in one line; `None` when nothing
+    /// was asked.
+    pub left_out_languages: Option<String>,
 }
 
 /// The stages a build goes through, in order: what a caller shows as a stage list.
@@ -401,6 +409,8 @@ fn build_mode(
             before - files.len()
         ));
     }
+    let left_out_languages =
+        leave_out_languages(&mut files, &request.leave_out_languages, progress)?;
     // A package the console can't open for its size is refused here, before the walk below
     // reads a byte of the game (on a large game that walk alone takes minutes).
     let early_param =
@@ -1201,7 +1211,42 @@ fn build_mode(
         verify: report,
         warnings,
         layout_index,
+        left_out_languages,
     })
+}
+
+/// Drops the files of the languages `asked` names from `files`, with a line per language and
+/// a total; the total is returned for the report. Nothing asked, nothing is looked at.
+fn leave_out_languages(
+    files: &mut Vec<SourceFile>,
+    asked: &[String],
+    progress: &mut dyn FnMut(&str),
+) -> Result<Option<String>> {
+    if asked.is_empty() {
+        return Ok(None);
+    }
+    let codes = crate::languages::known_codes(asked).map_err(crate::Error::Format)?;
+    if codes.is_empty() {
+        return Ok(None);
+    }
+    for code in &codes {
+        let one = crate::languages::matching(files, std::slice::from_ref(code));
+        let bytes: u64 = one.iter().map(|f| f.size).sum();
+        progress(&format!(
+            "leaving out {}: {} file(s), {}",
+            crate::languages::name_of(code).unwrap_or(code),
+            one.len(),
+            crate::languages::human(bytes)
+        ));
+    }
+    let left = crate::languages::matching(files, &codes);
+    let line = crate::languages::summary(&left, &codes);
+    files.retain(|f| !crate::languages::is_left_out(&f.path, &codes));
+    if files.is_empty() {
+        return format_err("leaving out those languages would leave no files");
+    }
+    progress(&line);
+    Ok(Some(line))
 }
 
 /// The name a build's `<name>.pkg.partial` gets once it is checked, or `None` for any other
@@ -1261,6 +1306,7 @@ pub fn finish_written(
         verify: report,
         warnings: Vec::new(),
         layout_index: 0,
+        left_out_languages: None,
     })
 }
 

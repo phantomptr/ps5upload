@@ -209,6 +209,9 @@ export interface ConvertItem {
   /** Leave the backport libraries in this game's fakelib out of its package, image or folder:
    *  on for this game when it was added (never set for a game that was not checked). */
   removeBackport?: boolean;
+  /** Leave these languages' files out of this game's package, image or folder (#1221): picked
+   *  for this game when it was added, never for the others added with it. */
+  leaveOutLanguages?: string[];
   /** A PS4 folder or image that says update, ticked as the whole game dumped with its update
    *  installed when it was added: a PS4 package of the game at its version. */
   ps4WholeGame?: boolean;

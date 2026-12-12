@@ -14539,6 +14539,10 @@ fn build_app_and_mcp(
             post(ampr_index_api::ampr_index_handler),
         )
         .route("/api/fpkg/estimate", post(fpkg_api::fpkg_estimate_handler))
+        .route(
+            "/api/fpkg/languages",
+            post(fpkg_api::fpkg_languages_handler),
+        )
         .route("/api/fpkg/extract", post(fpkg_api::fpkg_extract_handler))
         .route(
             "/api/fpkg/extract/free-check",

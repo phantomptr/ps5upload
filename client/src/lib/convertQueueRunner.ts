@@ -97,6 +97,7 @@ async function build(item: ConvertItem) {
       ...(item.build.lz4 ? { lz4: item.build.lz4 } : {}),
       ...(item.toServer ? { toServer: item.toServer } : {}),
       ...(item.removeBackport ? { removeBackport: true } : {}),
+      ...(item.leaveOutLanguages?.length ? { leaveOutLanguages: item.leaveOutLanguages } : {}),
       ...(item.build.unpackPacks
         ? { unpackPacks: true, addAmprEmu: item.addAmprEmu, amprEmuBuild: item.amprEmuBuild }
         : {}),
@@ -134,6 +135,7 @@ async function build(item: ConvertItem) {
         amprEmuBuild: item.amprEmuBuild,
         ...(item.toServer ? { toServer: item.toServer } : {}),
         ...(item.removeBackport ? { removeBackport: true } : {}),
+        ...(item.leaveOutLanguages?.length ? { leaveOutLanguages: item.leaveOutLanguages } : {}),
         ...(item.build.unpackPacks ? { unpackPacks: true } : {}),
         ...(freesArchive(item) ? { freeArchive: true } : {}),
       },
@@ -174,6 +176,7 @@ async function build(item: ConvertItem) {
           : {}),
       ...(item.removeBackport ? { removeBackport: true } : {}),
       ...(item.ps4WholeGame ? { ps4WholeGame: true } : {}),
+      ...(item.leaveOutLanguages?.length ? { leaveOutLanguages: item.leaveOutLanguages } : {}),
     },
     {
       install: swap,

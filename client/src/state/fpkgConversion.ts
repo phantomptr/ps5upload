@@ -234,6 +234,8 @@ export interface ConversionState {
       update?: string;
       /** Leave the backport libraries in the game's fakelib out of the image. */
       removeBackport?: boolean;
+      /** Leave these languages' files out of the image (#1221). */
+      leaveOutLanguages?: string[];
       /** Move `source` to the Trash once the image is verified and in place. For an archive
        *  only when it is read in place (one `.zip`, `.7z` or `.rar` on this computer). */
       deleteSource?: boolean;
@@ -262,6 +264,8 @@ export interface ConversionState {
       toServer?: string;
       /** Leave the backport libraries in the game's fakelib out of the folder. */
       removeBackport?: boolean;
+      /** Leave these languages' files out of the folder (#1221). */
+      leaveOutLanguages?: string[];
       /** Move `source` to the Trash once the folder is verified and in place. */
       deleteSource?: boolean;
       /** A game in asset packs is written as plain files again, with this emulator choice
@@ -1369,7 +1373,9 @@ function buildTail(
  *  source: what it reads is the copy. `amprEmu` (a folder build's emulator choice) goes along
  *  only when the packs are unpacked; `archivePassword` with an archive read in place. */
 function extrasOf(
-  own: { removeBackport?: boolean; deleteSource?: boolean; unpackPacks?: boolean } | undefined,
+  own:
+    | { removeBackport?: boolean; deleteSource?: boolean; unpackPacks?: boolean; leaveOutLanguages?: string[] }
+    | undefined,
   scratch = false,
   amprEmu?: { add: boolean; build: AmprEmuBuild },
   archivePassword?: string,
@@ -1377,9 +1383,11 @@ function extrasOf(
   const removeBackport = !!own?.removeBackport;
   const deleteSource = !!own?.deleteSource && !scratch;
   const unpackPacks = !!own?.unpackPacks;
-  if (!removeBackport && !deleteSource && !unpackPacks && !archivePassword) return undefined;
+  const leaveOutLanguages = own?.leaveOutLanguages?.length ? own.leaveOutLanguages : undefined;
+  if (!removeBackport && !deleteSource && !unpackPacks && !archivePassword && !leaveOutLanguages) return undefined;
   return {
     ...(removeBackport ? { removeBackport } : {}),
+    ...(leaveOutLanguages ? { leaveOutLanguages } : {}),
     ...(deleteSource ? { deleteSource } : {}),
     ...(unpackPacks ? { unpackPacks, ...(amprEmu ? { amprEmu } : {}) } : {}),
     ...(archivePassword ? { archivePassword } : {}),

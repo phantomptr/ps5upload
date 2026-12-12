@@ -1378,6 +1378,149 @@ fn a_compressed_package_that_wont_shrink_enough_is_refused_before_any_work() {
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
 }
 
+/// `write_tree` plus voice and text files for three languages, and one file whose name only
+/// looks like a language (`frame.bin`).
+fn write_language_tree(root: &Path) {
+    write_tree(root);
+    for (path, len) in [
+        ("Localization/fr-FR/strings.bin", 3000usize),
+        ("Localization/de-DE/strings.bin", 2000),
+        ("audio/lang_fr_voice.pck", 70_000),
+        ("audio/lang_en_voice.pck", 50_000),
+        ("data/frame.bin", 500),
+    ] {
+        let full = root.join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(&full, vec![(len % 251) as u8; len]).unwrap();
+    }
+}
+
+fn packaged_paths(pkg: &Path) -> Vec<String> {
+    let tree = source::open(pkg).unwrap();
+    let mut paths: Vec<String> = tree.files().iter().map(|f| f.path.clone()).collect();
+    paths.sort();
+    paths
+}
+
+fn language_request(source: &Path, out: &Path) -> BuildRequest {
+    BuildRequest {
+        time: Some((1_700_000_000, 0)),
+        seed: Some([0x42; 16]),
+        ..BuildRequest::new(source, out)
+    }
+}
+
+/// #1221: nothing picked is today's build. The same game built with no languages asked and
+/// with an empty list gives the same package byte for byte, every file in it.
+#[test]
+fn leaving_out_no_language_builds_the_same_package() {
+    let source_dir = TempDir::new("lang-same-src");
+    write_language_tree(source_dir.path());
+    let (out_a, out_b) = (TempDir::new("lang-same-a"), TempDir::new("lang-same-b"));
+    let plain = language_request(source_dir.path(), out_a.path());
+    assert!(
+        plain.leave_out_languages.is_empty(),
+        "nothing is left out by default"
+    );
+    let mut lines_a = Vec::new();
+    let a = build::build(&plain, &mut |l| lines_a.push(l.to_string())).unwrap();
+    let empty = BuildRequest {
+        leave_out_languages: Vec::new(),
+        ..language_request(source_dir.path(), out_b.path())
+    };
+    let mut lines_b = Vec::new();
+    let b = build::build(&empty, &mut |l| lines_b.push(l.to_string())).unwrap();
+    assert!(a.verify.ok() && b.verify.ok());
+    assert_eq!(a.left_out_languages, None);
+    assert_eq!(b.left_out_languages, None);
+    let (bytes_a, bytes_b) = (
+        std::fs::read(&a.path).unwrap(),
+        std::fs::read(&b.path).unwrap(),
+    );
+    assert!(bytes_a == bytes_b, "the two packages differ");
+    eprintln!(
+        "no-language package: {} bytes, sha3-256 {}",
+        bytes_a.len(),
+        hex(&ps5upload_fpkg::crypto::sha3(&bytes_a))
+    );
+    assert_eq!(lines_a, lines_b);
+    assert!(
+        !lines_a.iter().any(|l| l.contains("leaving out")),
+        "{lines_a:?}"
+    );
+    let paths = packaged_paths(&a.path);
+    for path in [
+        "Localization/fr-FR/strings.bin",
+        "Localization/de-DE/strings.bin",
+        "audio/lang_fr_voice.pck",
+        "audio/lang_en_voice.pck",
+        "data/frame.bin",
+    ] {
+        assert!(paths.iter().any(|p| p == path), "{path} missing: {paths:?}");
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// #1221: a picked language's files are not in the package, the others' are, and the build
+/// says what it left out.
+#[test]
+fn a_picked_language_is_left_out_of_the_package() {
+    let source_dir = TempDir::new("lang-out-src");
+    write_language_tree(source_dir.path());
+    let out = TempDir::new("lang-out");
+    let request = BuildRequest {
+        leave_out_languages: vec!["FR".to_string()],
+        ..language_request(source_dir.path(), out.path())
+    };
+    let mut lines = Vec::new();
+    let report = build::build(&request, &mut |l| lines.push(l.to_string())).unwrap();
+    assert!(report.verify.ok(), "{}", report.verify);
+    let paths = packaged_paths(&report.path);
+    // The game's own French files; the build's PlayGo placeholders (`playgo-languages/`) are
+    // not the game's.
+    for gone in ["Localization/fr-FR/strings.bin", "audio/lang_fr_voice.pck"] {
+        assert!(!paths.iter().any(|p| p == gone), "{gone}: {paths:?}");
+    }
+    for path in [
+        "Localization/de-DE/strings.bin",
+        "audio/lang_en_voice.pck",
+        "data/frame.bin",
+        "eboot.bin",
+    ] {
+        assert!(paths.iter().any(|p| p == path), "{path} missing: {paths:?}");
+    }
+    assert_eq!(
+        report.left_out_languages.as_deref(),
+        Some("left out 2 file(s), 73 KB of French")
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "leaving out French: 2 file(s), 73 KB"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_language_the_app_does_not_know_is_refused() {
+    let source_dir = TempDir::new("lang-bad-src");
+    write_language_tree(source_dir.path());
+    let out = TempDir::new("lang-bad");
+    let request = BuildRequest {
+        leave_out_languages: vec!["klingon".to_string()],
+        ..language_request(source_dir.path(), out.path())
+    };
+    let err = build::build(&request, &mut |_| {})
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("klingon"), "{err}");
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+}
+
 // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
 #[path = "../../../test-support/test_tmp.rs"]
 mod test_tmp;

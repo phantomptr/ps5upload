@@ -2698,33 +2698,63 @@ pub async fn fpkg_build(
     // Only ask for a build a stopped move left in the work folder: a job moving it, or
     // `{"kept": false}`.
     resume_only: Option<bool>,
+    // Languages whose files stay out (#1221); sent only when some were picked.
+    leave_out_languages: Option<Vec<String>>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/fpkg/build");
     post_json_long(
         &url,
-        &serde_json::json!({
-            "source": source,
-            "output_dir": output_dir,
-            "work_dir": work_dir,
-            "origin": origin,
-            "resume_only": resume_only.unwrap_or(false),
-            "content_id": content_id,
-            "name": name,
-            "compression": compression,
-            "firmware": firmware,
-            "console_firmware": console_firmware,
-            "language": language,
-            "full_verify": full_verify.unwrap_or(false),
-            "keep_both": keep_both.unwrap_or(false),
-            "update": update,
-            "unpack_packs": unpack_packs.unwrap_or(false),
-            "add_ampr_emu": add_ampr_emu.unwrap_or(true),
-            "ampr_emu_build": ampr_emu_build,
-            "leave_out_ampr_emu": leave_out_ampr_emu.unwrap_or(false),
-            "remove_backport": remove_backport.unwrap_or(false),
-            "ps4_whole_game": ps4_whole_game.unwrap_or(false),
-        }),
+        &with_languages(
+            serde_json::json!({
+                "source": source,
+                "output_dir": output_dir,
+                "work_dir": work_dir,
+                "origin": origin,
+                "resume_only": resume_only.unwrap_or(false),
+                "content_id": content_id,
+                "name": name,
+                "compression": compression,
+                "firmware": firmware,
+                "console_firmware": console_firmware,
+                "language": language,
+                "full_verify": full_verify.unwrap_or(false),
+                "keep_both": keep_both.unwrap_or(false),
+                "update": update,
+                "unpack_packs": unpack_packs.unwrap_or(false),
+                "add_ampr_emu": add_ampr_emu.unwrap_or(true),
+                "ampr_emu_build": ampr_emu_build,
+                "leave_out_ampr_emu": leave_out_ampr_emu.unwrap_or(false),
+                "remove_backport": remove_backport.unwrap_or(false),
+                "ps4_whole_game": ps4_whole_game.unwrap_or(false),
+            }),
+            leave_out_languages,
+        ),
+    )
+    .await
+}
+
+/// `body` with `leave_out_languages` when some were picked; as it was otherwise, so a build
+/// with none picked sends exactly what it always did (#1221).
+fn with_languages(mut body: JsonValue, languages: Option<Vec<String>>) -> JsonValue {
+    if let Some(codes) = languages.filter(|c| !c.is_empty()) {
+        body["leave_out_languages"] = serde_json::json!(codes);
+    }
+    body
+}
+
+/// The languages a game's file and folder names name, with sizes (#1221).
+/// POST /api/fpkg/languages.
+#[tauri::command]
+pub async fn fpkg_languages(
+    source: String,
+    archive_password: Option<String>,
+) -> Result<JsonValue, String> {
+    let base = engine::url();
+    let url = format!("{base}/api/fpkg/languages");
+    post_json_long(
+        &url,
+        &serde_json::json!({ "source": source, "archive_password": archive_password }),
     )
     .await
 }
@@ -2958,38 +2988,43 @@ pub async fn exfat_build(
     // Only ask for a build a stopped move left in the work folder: a job moving it, or
     // `{"kept": false}`.
     resume_only: Option<bool>,
+    // Languages whose files stay out (#1221); sent only when some were picked.
+    leave_out_languages: Option<Vec<String>>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/exfat/build");
     post_json(
         &url,
-        &serde_json::json!({
-            "source": source,
-            "output_dir": output_dir,
-            "work_dir": work_dir,
-            "origin": origin,
-            "resume_only": resume_only.unwrap_or(false),
-            "format": format,
-            "compress": compress.unwrap_or(false),
-            "ampr_lz4": ampr_lz4,
-            "verify_chunk_kib": verify_chunk_kib,
-            "full_verify": full_verify.unwrap_or(false),
-            "name": name,
-            "ffpfsc_level": ffpfsc_level,
-            "edits": edits.unwrap_or_else(|| serde_json::json!([])),
-            "keep_both": keep_both.unwrap_or(false),
-            "rebuild_ampr_index": rebuild_ampr_index.unwrap_or(false),
-            "add_ampr_emu": add_ampr_emu.unwrap_or(true),
-            "ampr_zstd": ampr_zstd,
-            "ampr_emu_build": ampr_emu_build,
-            "destination": destination,
-            "update": update,
-            "remove_backport": remove_backport.unwrap_or(false),
-            "delete_source": delete_source.unwrap_or(false),
-            "unpack_packs": unpack_packs.unwrap_or(false),
-            "in_place": in_place.unwrap_or(false),
-            "archive_password": archive_password,
-        }),
+        &with_languages(
+            serde_json::json!({
+                "source": source,
+                "output_dir": output_dir,
+                "work_dir": work_dir,
+                "origin": origin,
+                "resume_only": resume_only.unwrap_or(false),
+                "format": format,
+                "compress": compress.unwrap_or(false),
+                "ampr_lz4": ampr_lz4,
+                "verify_chunk_kib": verify_chunk_kib,
+                "full_verify": full_verify.unwrap_or(false),
+                "name": name,
+                "ffpfsc_level": ffpfsc_level,
+                "edits": edits.unwrap_or_else(|| serde_json::json!([])),
+                "keep_both": keep_both.unwrap_or(false),
+                "rebuild_ampr_index": rebuild_ampr_index.unwrap_or(false),
+                "add_ampr_emu": add_ampr_emu.unwrap_or(true),
+                "ampr_zstd": ampr_zstd,
+                "ampr_emu_build": ampr_emu_build,
+                "destination": destination,
+                "update": update,
+                "remove_backport": remove_backport.unwrap_or(false),
+                "delete_source": delete_source.unwrap_or(false),
+                "unpack_packs": unpack_packs.unwrap_or(false),
+                "in_place": in_place.unwrap_or(false),
+                "archive_password": archive_password,
+            }),
+            leave_out_languages,
+        ),
     )
     .await
 }
@@ -3033,32 +3068,37 @@ pub async fn folder_build(
     // Only ask for a build a stopped move left in the work folder: a job moving it, or
     // `{"kept": false}`.
     resume_only: Option<bool>,
+    // Languages whose files stay out (#1221); sent only when some were picked.
+    leave_out_languages: Option<Vec<String>>,
 ) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/folder/build");
     post_json(
         &url,
-        &serde_json::json!({
-            "source": source,
-            "output_dir": output_dir,
-            "work_dir": work_dir,
-            "origin": origin,
-            "resume_only": resume_only.unwrap_or(false),
-            "name": name,
-            "full_verify": full_verify.unwrap_or(false),
-            "entry": entry,
-            "keep_both": keep_both.unwrap_or(false),
-            "ampr_zstd": ampr_zstd,
-            "ampr_lz4": ampr_lz4,
-            "update": update,
-            "destination": destination,
-            "remove_backport": remove_backport.unwrap_or(false),
-            "delete_source": delete_source.unwrap_or(false),
-            "unpack_packs": unpack_packs.unwrap_or(false),
-            "add_ampr_emu": add_ampr_emu.unwrap_or(true),
-            "ampr_emu_build": ampr_emu_build,
-            "archive_password": archive_password,
-        }),
+        &with_languages(
+            serde_json::json!({
+                "source": source,
+                "output_dir": output_dir,
+                "work_dir": work_dir,
+                "origin": origin,
+                "resume_only": resume_only.unwrap_or(false),
+                "name": name,
+                "full_verify": full_verify.unwrap_or(false),
+                "entry": entry,
+                "keep_both": keep_both.unwrap_or(false),
+                "ampr_zstd": ampr_zstd,
+                "ampr_lz4": ampr_lz4,
+                "update": update,
+                "destination": destination,
+                "remove_backport": remove_backport.unwrap_or(false),
+                "delete_source": delete_source.unwrap_or(false),
+                "unpack_packs": unpack_packs.unwrap_or(false),
+                "add_ampr_emu": add_ampr_emu.unwrap_or(true),
+                "ampr_emu_build": ampr_emu_build,
+                "archive_password": archive_password,
+            }),
+            leave_out_languages,
+        ),
     )
     .await
 }
