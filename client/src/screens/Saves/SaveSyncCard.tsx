@@ -609,7 +609,9 @@ function PairView({
             const open = unfolded[g] || searching;
             return (
               <div key={g} className="flex flex-col gap-1.5" data-testid={`save-sync-group-${g}`}>
-                {g !== "needs_you" && (
+                {/* While searching, only the matching games show: a count of the whole group would
+                    not match what is listed. */}
+                {g !== "needs_you" && !searching && (
                   <button
                     type="button"
                     aria-expanded={open}
