@@ -3938,6 +3938,8 @@ mod tests {
     /// the host's last page left; then it ends as any page-less session does.
     #[test]
     fn friends_playing_hold_the_session_for_up_to_four_hours() {
+        // (A Go live test's run would hold this session too.)
+        let _turn = LIVE_TEST_LOCK.blocking_lock();
         let host = "10.0.77.3";
         let live = Arc::new(Live::new(host.into(), false, Duration::from_millis(0)));
         *live.alone_since.lock().unwrap() = Some(Instant::now() - Duration::from_secs(5));

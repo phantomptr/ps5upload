@@ -4130,7 +4130,8 @@ pub(crate) fn friends_playing_any() -> Vec<(String, Vec<String>)> {
 fn friend_names(p: &Party) -> Vec<String> {
     p.guests
         .iter()
-        .filter(|g| g.active())
+        // The host's own device whose page closed only keeps its place: nobody is cut off.
+        .filter(|g| g.active() && (g.conn.is_some() || !(g.meta.owner && g.meta.self_play)))
         .map(|g| match g.name.trim() {
             "" => "Friend".to_string(),
             n => n.to_string(),
