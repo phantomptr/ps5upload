@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.35
 
 - **Play from another device:** under Play, **Play from another device** gives you a short address (ps5upload.phantomptr.com/me) and a code to type on your other device, such as your car's browser, to play your PS5 as yourself. No Play Room needed; the code works once, for 10 minutes. Choose **Remember** to come straight in next time, and forget a device from home at any time. Not tested on a PS5 or in a car yet.
 - **A page for your car:** bookmark ps5upload.phantomptr.com/car in your car's browser. It has two big buttons, **Play my PS5** and **Join a room** (with a friend's room code), plus Full screen and a tip for pairing a controller. Not tested in a car yet.
