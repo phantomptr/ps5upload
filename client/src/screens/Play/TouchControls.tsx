@@ -412,6 +412,7 @@ export function TouchControls({
         {/* The touchpad: a faint wide panel, top middle (between the shoulders when upright). */}
         <div
           aria-label={tr("rp_touch_touchpad", undefined, "Touchpad")}
+          data-touchpad-strip=""
           onPointerDown={(e) =>
             down(e, (el) => ({ kind: "touchpad", rect: el.getBoundingClientRect(), x0: e.clientX, y0: e.clientY, pressed: true }))
           }

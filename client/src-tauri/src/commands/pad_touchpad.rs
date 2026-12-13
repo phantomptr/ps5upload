@@ -1075,7 +1075,14 @@ mod tests {
         assert_eq!(ev(&mut f, one.clone()).touch, None);
         assert_eq!(ev(&mut f, one).touch, Some([1500, 900]));
         // All up.
-        assert_eq!(ev(&mut f, usb(false, UP, UP)), TouchEvent::default());
+        // (The made-up reports hold PS.)
+        assert_eq!(
+            ev(&mut f, usb(false, UP, UP)),
+            TouchEvent {
+                ps: true,
+                ..Default::default()
+            }
+        );
     }
 
     /// macOS can stop passing the PS button on to the web view: it comes from here.

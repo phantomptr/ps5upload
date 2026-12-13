@@ -17,7 +17,10 @@ async function insets(page: Page, i: { top: number; right: number; bottom: numbe
   await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: i } as never);
 }
 
-async function mockConsole(page: Page) {
+/** The host's own Play Room, with chat and voice on (what the engine says on the stream's socket). */
+const ROOM = { comms: { you: 1, voice: "open", chat: "on", caps: ["chat", "voice"], accepted: true, people: [{ sid: 1, name: "Ann", player: 1 }] } };
+
+async function mockConsole(page: Page, room = false) {
   await seedConsole(page);
   await routeEngine(page, (path) => {
     let body: unknown = {};
@@ -29,6 +32,7 @@ async function mockConsole(page: Page) {
     ws.onMessage((m) => {
       const msg = JSON.parse(String(m)) as Record<string, unknown>;
       if ("host" in msg) ws.send(JSON.stringify({ stage: "first_frame" }));
+      if ("host" in msg && room) ws.send(JSON.stringify(ROOM));
     });
   });
 }
@@ -134,6 +138,27 @@ for (const screen of [...SCREENS, ...SCREENS.map(sideways)]) {
         expect(p.bottom, `${p.name}`).toBeLessThanOrEqual(screen.height + 1);
       }
       await shot(page, screen.name);
+    });
+
+    test("the room's chat and mic sit on none of the controller's buttons", async ({ page }) => {
+      await mockConsole(page, true);
+      await insets(page, screen.i);
+      await playFull(page);
+      const strip = page.getByTestId("room-strip");
+      await expect(strip).toHaveAttribute("data-pad", screen.width > screen.height ? "under" : "above");
+      // (It looks where the controller is twice a second.)
+      await expect(async () => {
+        const all = await parts(page);
+        for (const id of ["room-strip-chat", "room-big-mic"]) {
+          const b = (await page.getByTestId(id).boundingBox())!;
+          const box: Box = { name: id, x: b.x, y: b.y, right: b.x + b.width, bottom: b.y + b.height };
+          expect(all.filter((o) => overlap(box, o)).map((o) => o.name), id).toEqual([]);
+          expect(b.width, id).toBeGreaterThanOrEqual(44);
+          expect(box.right).toBeLessThanOrEqual(screen.width);
+          expect(box.bottom).toBeLessThanOrEqual(screen.height);
+        }
+      }).toPass({ timeout: 5000 });
+      await shot(page, `${screen.name} room`);
     });
   });
 }
