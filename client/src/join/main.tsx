@@ -24,12 +24,19 @@ import { parseRoomFragment, roomFragment, type RoomFragment } from "./roomFragme
 import { friendKeys } from "../lib/room/played";
 import { langReady } from "./joinLang";
 import { useTr } from "../state/lang";
+import { restoreTeslaFragment } from "./tesla";
 
 // A TV's remote (#926): the arrows move from button to button, OK presses one.
 installArrowNav();
+// Back from Full screen in a Tesla (join/tesla.ts): the link's fragment, kept on this device for
+// the trip, goes back in the address before anything reads it.
+restoreTeslaFragment();
 
 const hash = new URLSearchParams(location.hash.slice(1));
 const host = hash.get("n")?.trim() || null;
+// "Play as me" (`&me=1`): the host's own private link, made for their own device. Joined at once
+// (no name to type, nothing to ask), and never offered to a PS5 like a friend's invite.
+const me = hash.get("me") === "1";
 // "Play on my PS5 / PS4" (ps5Handoff.ts): the QR code on PS5Upload Play's screen (`#ps5=…`), or an
 // invite page on the home network handing its link over (`#play=<link>`).
 const ps5 = parsePs5Fragment(location.hash);
@@ -45,7 +52,7 @@ const net = handoff ? null : parseInternetFragment(location.hash);
 // A Play Room from the website's Rooms page (or a friend's room): the same join, knocking first.
 const roomFrag = handoff || net ? null : parseRoomFragment(location.hash);
 // An invite opened on this phone: offered to the PS5 scanned on it (for 30 minutes).
-if (net || hash.get("i")) saveInvite(location.href);
+if ((net || hash.get("i")) && !me) saveInvite(location.href);
 // The hub's socket first, before React draws anything: in the room by the time the friend has
 // read the page and typed their name, so Join goes straight to the offer.
 if (net) prejoinHub(net);
@@ -69,6 +76,7 @@ if (handoff) {
       transport={transport}
       lanUrl={lan ? lanTarget(lan, { key: net.key }) : null}
       hostKeys={friendKeys({ fp: net.fp })}
+      me={me}
     />,
   );
 } else if (location.origin === SITE && !hash.get("i")) {
@@ -149,6 +157,7 @@ function lanFlow() {
       transport={transport}
       internet={false}
       hostKeys={friendKeys({ ws: url, fp: fpOf(hash.get("fp")) })}
+      me={me}
     />,
   );
 }

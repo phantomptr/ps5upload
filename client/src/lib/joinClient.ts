@@ -42,7 +42,9 @@ export type JoinStage =
   | { kind: "connecting" }
   /** Waiting for the host to allow this guest. */
   | { kind: "asking" }
-  | { kind: "joined"; player: number; hevc: boolean }
+  /** `owner`: "Play as me", the host's own private link: this device plays as the host (their
+   *  name, when the engine said it). */
+  | { kind: "joined"; player: number; hevc: boolean; owner?: { host: string | null } }
   /** The socket dropped; trying again until `deadline` (ms, the client's clock). `hostStopped`:
    *  the host stopped playing, and the guest waits for them to start again. */
   | { kind: "reconnecting"; player: number; attempt: number; deadline: number; hostStopped?: boolean }
@@ -374,7 +376,7 @@ export class JoinClient {
           this.o.onCodec?.(m.hevc, media, !!media && m.audio && !!media.audio);
         }
         if (m.friend) this.o.onFriendPass?.(m.friend);
-        this.setStage({ kind: "joined", player: m.player, hevc: m.hevc });
+        this.setStage({ kind: "joined", player: m.player, hevc: m.hevc, ...(m.owner ? { owner: m.owner } : {}) });
         this.sendPad(true);
         return;
       case "refused":

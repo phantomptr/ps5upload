@@ -322,6 +322,11 @@ struct Live {
     /// watching here ([`pass_seat`], #1076). While that guest has it, the picture on here does
     /// not take it back: only the host's "Take back", a phone that plays, or a new session does.
     passed_to: AtomicU64,
+    /// The host playing from another device of theirs through their private "Play as me" link
+    /// (join.rs `Meta::owner`; their guest id, 0: none). Their input is one more source merged
+    /// into the stream's controller beside the page's: the host's own controller here keeps
+    /// working, nobody is locked out, and nothing of theirs goes near a helper pad.
+    owner: AtomicU64,
     stop: AtomicBool,
     viewer: Mutex<Option<Viewer>>,
     /// Since when no page has been attached.
@@ -792,6 +797,7 @@ fn source_label(source: u64) -> String {
     match source {
         PAGE_SOURCE => "page".to_string(),
         GUEST_SEAT_SOURCE => "guest".to_string(),
+        OWNER_SOURCE => "owner".to_string(),
         automation::AUTOMATION_SOURCE => "automation".to_string(),
         n => format!("phone {n}"),
     }
@@ -811,6 +817,8 @@ pub async fn controller() -> Json<serde_json::Value> {
 }
 /// A Play Together guest on the stream's own controller (join.rs `STREAM_SEAT`).
 const GUEST_SEAT_SOURCE: u64 = u64::MAX - 1;
+/// The host's own other device on their "Play as me" link (join.rs `Meta::owner`).
+const OWNER_SOURCE: u64 = u64::MAX - 2;
 
 fn live() -> Option<Arc<Live>> {
     LIVE.lock().ok().and_then(|g| g.clone())
@@ -850,6 +858,7 @@ pub(crate) fn stream_seat_free_for_owner(host: &str) -> bool {
     live_on(host).is_some_and(|l| {
         l.seat_free()
             || (l.away_for().is_some()
+                && !l.owner_in()
                 && !l.seat_held()
                 && l.sources.is_empty()
                 && !crate::pad_link::phones_playing())
@@ -861,7 +870,7 @@ pub(crate) fn stream_seat_free_for_owner(host: &str) -> bool {
 pub(crate) fn stream_seat_kept_for_owner(host: &str) -> bool {
     live_on(host).is_some_and(|l| {
         let phones = crate::pad_link::phones_playing();
-        l.seat_kept_given(phones) || (l.away_for().is_some() && !phones)
+        l.seat_kept_given(phones) || (l.away_for().is_some() && !phones && !l.owner_in())
     })
 }
 
@@ -978,6 +987,23 @@ pub(crate) fn seat_passable(host: &str) -> bool {
 pub(crate) fn push_guest_pad(host: &str, guest: u64, state: Option<ControllerState>) {
     if let Some(l) = live_on(host) {
         l.push_guest_pad(guest, state);
+    }
+}
+
+/// "Play as me": guest `guest` is the host on another device of theirs (None: nobody is). Their
+/// input then lands on the stream's controller beside the page's ([`push_owner_pad`]); whoever
+/// had it before has what they held let go.
+pub(crate) fn owner_seat(host: &str, guest: Option<u64>) {
+    if let Some(l) = live_on(host) {
+        l.set_owner(guest);
+    }
+}
+
+/// "Play as me": the host's own other device's state on the stream's controller (None: let go).
+/// Dropped unless `guest` is the one [`owner_seat`] named: an ended link's late input never lands.
+pub(crate) fn push_owner_pad(host: &str, guest: u64, state: Option<ControllerState>) {
+    if let Some(l) = live_on(host) {
+        l.push_owner_pad(guest, state);
     }
 }
 
@@ -1443,6 +1469,7 @@ impl Live {
             sources: Default::default(),
             guest_seat: AtomicU64::new(0),
             passed_to: AtomicU64::new(0),
+            owner: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             viewer: Mutex::new(None),
             alone_since: Mutex::new(None),
@@ -1663,10 +1690,47 @@ impl Live {
         self.seat_kept_given(phones_playing) && !self.seat_held() && self.sources.is_empty()
     }
 
+    /// The host plays from another device of theirs ("Play as me"): the stream's controller is
+    /// theirs, never a friend's.
+    fn owner_in(&self) -> bool {
+        self.owner.load(Ordering::Relaxed) != 0
+    }
+
+    /// See [`owner_seat`].
+    fn set_owner(&self, guest: Option<u64>) {
+        let id = guest.unwrap_or(0);
+        let had = self.owner.swap(id, Ordering::Relaxed);
+        if had == id {
+            // The tick says so every 250 ms: an ended guest's state that raced the end is let
+            // go here.
+            if id == 0 && self.sources.contains(OWNER_SOURCE) {
+                self.push_pad(OWNER_SOURCE, None);
+            }
+            return;
+        }
+        // Whatever the one before held is let go: nothing stays pressed on the PS5.
+        self.push_pad(OWNER_SOURCE, None);
+        crate::log_at!(
+            Info,
+            "rp",
+            "rp_stream: {}: the host {} from another device of theirs (Play as me)",
+            self.host,
+            if id != 0 { "plays" } else { "no longer plays" }
+        );
+    }
+
+    /// See [`push_owner_pad`].
+    fn push_owner_pad(&self, guest: u64, state: Option<ControllerState>) {
+        if guest == 0 || self.owner.load(Ordering::Relaxed) != guest {
+            return;
+        }
+        self.push_pad(OWNER_SOURCE, state);
+    }
+
     /// The guest on the stream's controller may keep it: the picture is still off here and no
     /// linked phone plays.
     fn seat_kept_given(&self, phones_playing: bool) -> bool {
-        (self.picture_off() || self.seat_passed()) && !phones_playing
+        (self.picture_off() || self.seat_passed()) && !phones_playing && !self.owner_in()
     }
 
     /// The guest on the stream's controller has it because the host passed it to them while
@@ -3177,6 +3241,21 @@ pub(crate) mod test_live {
             self.0.sources.set(u64::MAX - 1, None)
         }
 
+        /// The pad the console would get now, nothing let go on the way (see [`Self::merged`]).
+        pub(crate) fn merged_all(&self) -> ControllerState {
+            self.0.sources.set(u64::MAX - 7, None)
+        }
+
+        /// The "Play as me" guest the session knows (0: none).
+        pub(crate) fn owner(&self) -> u64 {
+            self.0.owner.load(Ordering::Relaxed)
+        }
+
+        /// The session was told to stop.
+        pub(crate) fn stopping(&self) -> bool {
+            self.0.stop.load(Ordering::Relaxed)
+        }
+
         /// A picture (`kind` 1, an access unit) as the console's stream hands it to watchers and
         /// players.
         pub(crate) fn picture(&self, au: &[u8], key: bool) {
@@ -3590,6 +3669,60 @@ mod tests {
             !l.seat_held(),
             "the picture on takes a plain hand-over back"
         );
+    }
+
+    /// "Play as me": the host on another device of theirs and the host's own controller here both
+    /// drive Player 1 (nobody is locked out); a friend never gets or keeps the seat meanwhile;
+    /// the end lets go of what the owner held, and their late input never lands.
+    #[test]
+    fn the_owner_and_the_host_page_both_drive_player_one() {
+        let l = Live::new("10.0.0.9".into(), false, Duration::from_secs(60));
+        l.playing.store(true, Ordering::Relaxed);
+        let pressed = |b: u32| ControllerState {
+            buttons: b,
+            ..Default::default()
+        };
+        let last = |l: &Live| l.pad.lock().unwrap().back().map(|p| p.buttons);
+        l.push_pad(PAGE_SOURCE, Some(pressed(1)));
+        l.set_owner(Some(9));
+        l.push_owner_pad(9, Some(pressed(2)));
+        assert_eq!(
+            last(&l),
+            Some(3),
+            "both the page and the owner reach the console"
+        );
+        assert!(l.page_pad_open(), "the host's own controller still counts");
+        l.push_owner_pad(8, Some(pressed(4)));
+        assert_eq!(last(&l), Some(3), "only the owner the session knows");
+
+        // A friend never gets the stream's controller while the owner plays, picture off or not.
+        l.set_picture(false);
+        assert!(!l.seat_free_given(false));
+        assert!(!l.seat_kept_given(false));
+
+        // Ended (or dropped): what they held is let go at once; late input is dropped.
+        l.push_pad(PAGE_SOURCE, Some(pressed(1)));
+        l.set_owner(None);
+        assert!(!l.sources.contains(OWNER_SOURCE));
+        l.push_owner_pad(9, Some(pressed(2)));
+        assert!(
+            !l.sources.contains(OWNER_SOURCE),
+            "an ended owner's late input never lands"
+        );
+        assert!(
+            !l.stop.load(Ordering::Relaxed),
+            "the host's session goes on"
+        );
+
+        // A friend on the stream's controller gives it back when the owner presses something.
+        l.set_guest_seat(Some(7));
+        l.set_owner(Some(9));
+        l.push_owner_pad(9, Some(pressed(2)));
+        assert!(
+            !l.seat_held(),
+            "the owner's input takes Player 1 back from a friend"
+        );
+        assert_eq!(source_label(OWNER_SOURCE), "owner");
     }
 
     #[test]

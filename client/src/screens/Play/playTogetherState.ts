@@ -264,6 +264,8 @@ export interface NetRouter {
   state: "open" | "shared" | "none" | "off" | "asking";
   /** The UDP port to forward to this computer by hand. */
   localPort: number | null;
+  /** The engine runs in Docker Desktop's virtual machine, which can't reach the home router. */
+  dockerDesktop: boolean;
 }
 
 const ROUTER_STATES = ["open", "shared", "none", "off", "asking"] as const;
@@ -274,7 +276,7 @@ function readRouter(v: unknown): NetRouter | null {
   const state = ROUTER_STATES.find((x) => x === o.state);
   if (!state) return null;
   const p = o.local_port;
-  return { state, localPort: typeof p === "number" && p > 0 ? p : null };
+  return { state, localPort: typeof p === "number" && p > 0 ? p : null, dockerDesktop: o.docker_desktop === true };
 }
 
 /** The one link to share (POST /api/join/invite `share`): where it works, and why it is the
@@ -367,6 +369,38 @@ export interface JoinHostState {
   /** The host's stream ended while a room was open (engine `stream_end`, 13.1.13); kept after the
    *  room closes by itself, until a stream starts again or the host closes the room. */
   streamEnd?: StreamEnd | null;
+  /** "Play as me": the host's private link for their own device (engine `owner_link`); null:
+   *  none made (or an engine from before it). */
+  ownerLink?: OwnerLink | null;
+}
+
+/** "Play as me" (engine `owner_link`): a private link whose device plays as the host (Player 1,
+ *  their own account), and who is on it now. */
+export interface OwnerLink {
+  /** The link to open on the host's own device. */
+  url: string;
+  /** `anywhere`: the internet link; `wifi`: the home network's only. */
+  works: "anywhere" | "wifi";
+  /** A device has opened it: it works on that device only now. */
+  opened: boolean;
+  /** Who plays on it now (null: nobody). */
+  guest: { id: number; name: string; connected: boolean; sinceS: number } | null;
+}
+
+export function readOwnerLink(v: unknown): OwnerLink | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.url !== "string" || !o.url) return null;
+  const g = o.guest && typeof o.guest === "object" ? (o.guest as Record<string, unknown>) : null;
+  return {
+    url: o.url,
+    works: o.works === "anywhere" ? "anywhere" : "wifi",
+    opened: o.opened === true,
+    guest:
+      g && typeof g.id === "number"
+        ? { id: g.id, name: typeof g.name === "string" ? g.name : "", connected: g.connected !== false, sinceS: num(g.since_s) ?? 0 }
+        : null,
+  };
 }
 
 /** Why and when the host's stream ended with a room open: `host_pick`, a player picked the host's
@@ -574,6 +608,8 @@ export function readJoinState(v: unknown): JoinHostState {
     .filter((g) => typeof g.id === "number" || typeof g.id === "string")
     // A viewer has no seat: never among the players, even if an engine listed one there.
     .filter((g) => g.role !== "viewer")
+    // "Play as me" is the host on their own device: shown with its link (PlayAsMe), not as a friend.
+    .filter((g) => g.owner !== true && g.role !== "owner")
     .map((g) => ({
       id: Number(g.id),
       // Empty: they gave no name, the panel says "Friend" in this app's language.
@@ -674,6 +710,7 @@ export function readJoinState(v: unknown): JoinHostState {
     hostFix: o.host_fix && typeof o.host_fix === "object" ? { user: str((o.host_fix as Record<string, unknown>).user) } : null,
     usersFull: o.users_full === true,
     streamEnd: readStreamEnd(o.stream_end),
+    ownerLink: readOwnerLink(o.owner_link),
   };
 }
 
@@ -1173,6 +1210,11 @@ export const joinApi = {
   },
   decide: (addr: string, id: number, allow: boolean) => change("/api/join/decide", addr, { id, allow }),
   kick: (addr: string, player: number) => change("/api/join/kick", addr, { player }),
+  /** "Play as me": a new private link for the host's own device (POST /api/join/owner); the old
+   *  one and whoever is on it end. A refusal says why (`closed`, `engine`: an older engine). */
+  ownerLink: (addr: string) => changeOrWhy("/api/join/owner", addr, {}),
+  /** Ends the "Play as me" link (POST /api/join/owner/end): the device on it is out. */
+  ownerEnd: (addr: string) => changeOrWhy("/api/join/owner/end", addr, {}),
   /** Gives one player a PS5 user (POST /api/join/assign); a refusal says why (`signed_out`,
    *  `host_user`, `host_unknown`, `in_use`, `not_waiting`, `no_guest`). */
   assign: (addr: string, id: number, user: number) => changeOrWhy("/api/join/assign", addr, { id, user }),

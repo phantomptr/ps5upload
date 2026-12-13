@@ -708,8 +708,15 @@ impl Sel {
         )
     }
 
-    /// The guest it names, still in. A player number never names a viewer (theirs is 0).
+    /// The guest it names, still in. A player number never names a viewer (theirs is 0). Never
+    /// the host on their own device ("Play as me"): no seat move, pass, user or pad is theirs to
+    /// be given; only [`Sel::pick_any`] (remove) and the host's End reach them.
     pub(crate) fn pick<'a>(&self, p: &'a Party) -> Option<&'a Guest> {
+        self.pick_any(p).filter(|g| !g.meta.owner)
+    }
+
+    /// [`Sel::pick`], the "Play as me" guest included (by id only: they have no player number).
+    pub(crate) fn pick_any<'a>(&self, p: &'a Party) -> Option<&'a Guest> {
         p.guests.iter().find(|g| {
             g.active()
                 && match *self {
@@ -749,7 +756,7 @@ pub(crate) fn kick_sel(addr: &str, who: Sel, block: Option<bool>) -> bool {
     let now = Instant::now();
     let mut pass = None;
     let fx = with_party(&host_key(addr), |p| {
-        let g = who.pick(p)?;
+        let g = who.pick_any(p)?;
         let id = g.id;
         // Removed (or blocked): their friend pass no longer asks to play again.
         pass = g.meta.friend.clone();

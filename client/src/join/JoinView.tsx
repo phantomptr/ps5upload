@@ -14,6 +14,7 @@ import {
   useTurns,
 } from "../lib/pageFill";
 import { registerBackDismiss } from "../lib/focusTrap";
+import { isTesla, teslaFullscreen, teslaTripWanted } from "./tesla";
 import { tvNavActive } from "../lib/tvNav";
 import { gamepadsOf } from "../lib/nativePad";
 import { isWeak8BitDo, padPlatform, type PadKind } from "../lib/padMappings";
@@ -168,7 +169,12 @@ function seatTakenText(tr: Tr, host: string): string {
 
 /** The message for a guest who is not (or no longer) in the game. `internet`: an internet invite
  *  (WebRTC), where "the same network" is not the advice. */
-export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false, room = false): string {
+export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false, room = false, owner = false): string {
+  // "Play as me": the host's own link, so the advice is the host's own to follow.
+  if (owner && stage.kind === "refused" && stage.why === "key")
+    return tr("join_owner_key", undefined, "This link no longer works, or another device already uses it. Make a new one in PS5Upload.");
+  if (stage.kind === "ended" && stage.why === "ended")
+    return tr("join_owner_ended", undefined, "Play as me was ended in PS5Upload. Make a new link there to play again.");
   if (stage.kind === "refused") {
     // Asked to watch: "full" is about the viewers' places.
     if (watch && stage.why === "full") return tr("join_watch_full", undefined, "No more viewers fit in this room right now.");
@@ -522,6 +528,36 @@ const TONE_COLOR = {
   none: "rgba(255,255,255,.5)",
 } as const;
 
+/** In a Tesla (join/tesla.ts): Full screen before the game starts (its trip reloads the page, so
+ *  it is best taken here), and with `tip`, how to get a controller seen. */
+export function TeslaBar({ onFull, tip }: { onFull: () => void; tip: boolean }) {
+  const tr = useTr();
+  // Its address bar stays over a page's own full screen: out through YouTube and back, once.
+  const go = () => (teslaTripWanted() ? teslaFullscreen() : onFull());
+  return (
+    <div className="flex max-w-sm flex-col items-center gap-2 text-center" data-testid="join-tesla">
+      <button
+        type="button"
+        onClick={go}
+        className="flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-sm hover:bg-white/25"
+        data-testid="join-tesla-full"
+      >
+        <Expand size={15} />
+        {tr("pad_fill", undefined, "Full screen")}
+      </button>
+      {tip && (
+        <p className="text-xs text-white/60" data-testid="join-tesla-pad-tip">
+          {tr(
+            "join_tesla_pad_tip",
+            undefined,
+            "Pair a controller in the car's Bluetooth settings (or plug it in by USB), then press a button so the page sees it.",
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** "Waiting for {host} to let you in", calmly. */
 function Waiting({ text, body, onCancel }: { text: string; body?: string; onCancel: () => void }) {
   const tr = useTr();
@@ -623,6 +659,9 @@ export function JoinView({
     return () => window.clearTimeout(t);
   }, [noteKey]);
   const reconnecting = stage.kind === "reconnecting";
+  // "Play as me": this device plays as the host (the stream's own controller): nothing to pick on
+  // the TV, no guide, PS as on their own controller.
+  const owner = !!session.opts.owner || (stage.kind === "joined" && !!stage.owner);
   const now = useNow(reconnecting);
   const live = stage.kind === "joined" || reconnecting;
   // Waiting for the host to choose their profile: no controller yet, nothing to pick on the TV.
@@ -840,7 +879,7 @@ export function JoinView({
   // nothing focused, the arrows and Enter play. Back (the remote's, the app's system Back, the
   // browser's) works through backStep; Esc as before, and between the game and its buttons.
   const tv = tvNavActive();
-  const guideOpen = live && !viewer && showsGuide({ player: livePlayer, guided, movedOff, reconnecting }) && !status?.playsAs;
+  const guideOpen = live && !viewer && !owner && showsGuide({ player: livePlayer, guided, movedOff, reconnecting }) && !status?.playsAs;
   const setFullscreen = async (next: boolean) => {
     setFull(next);
     await askFullscreen(next);
@@ -972,6 +1011,7 @@ export function JoinView({
           body={stage.kind === "asking" ? tr("room_waiting_body", { host }, `${host} sees your name on their screen and taps Let in.`) : undefined}
           onCancel={leave}
         />
+        {!inApp && isTesla() && <TeslaBar onFull={() => void onFullscreen?.(true)} tip={!session.opts.role} />}
       </div>
     );
   }
@@ -992,7 +1032,15 @@ export function JoinView({
       >
         <Users size={28} className="text-white/60" />
         <p className="max-w-sm text-base" data-testid="join-ended-text">
-          {endText(tr, stage, host, session.opts.internet ?? !!session.opts.transport, !!session.opts.role, !session.opts.invite && !!session.opts.internet)}
+          {endText(
+            tr,
+            stage,
+            host,
+            session.opts.internet ?? !!session.opts.transport,
+            !!session.opts.role,
+            !session.opts.invite && !!session.opts.internet,
+            !!session.opts.owner,
+          )}
         </p>
         {/* The invite service can't be reached: on the host's Wi-Fi, their own page still works. */}
         {lanUrl && stage.why === "no_hub" && <OpenOnWifi href={lanUrl} />}
@@ -1033,8 +1081,8 @@ export function JoinView({
   const tone = toneOfTier(snap.tier ?? tierOfMs(delay));
   const coarse = coarsePointer();
   const showTouch = live && !viewer && !reconnecting && !pad.ready && coarse && (!inApp || full);
-  const showGuide = !viewer && showsGuide({ player, guided, movedOff, reconnecting });
-  const onSeat = !viewer && player === STREAM_SEAT;
+  const showGuide = !viewer && !owner && showsGuide({ player, guided, movedOff, reconnecting });
+  const onSeat = !viewer && (player === STREAM_SEAT || owner);
   // Seated in the profile the host chose: nothing to pick on the TV.
   const playsAs = status?.playsAs ?? null;
   // Picking a user on the TV: never the host's own (it ends their game).
@@ -1078,8 +1126,17 @@ export function JoinView({
                 {" · "}
               </span>
             )}
-            {tr("join_you_are", { n: player }, `You are Player ${player}`)}
+            {owner ? (
+              <span data-testid="join-owner">{tr("join_owner_playing_as", { host }, `Playing as ${host}`)}</span>
+            ) : (
+              tr("join_you_are", { n: player }, `You are Player ${player}`)
+            )}
           </span>
+        </span>
+      )}
+      {owner && !pad.ready && !reconnecting && (
+        <span className="rounded-full bg-black/60 px-2.5 py-1 text-white/80" data-testid="join-owner-tip">
+          {tr("join_owner_tip", undefined, "Connect a controller and press a button. It works as your own, PS button included.")}
         </span>
       )}
       {delay != null && (
@@ -1191,6 +1248,8 @@ export function JoinView({
         <button
           type="button"
           onClick={() => {
+            // A Tesla: only a page opened through YouTube hides the address bar (join/tesla.ts).
+            if (!inApp && !full && teslaTripWanted()) return teslaFullscreen();
             // No Fullscreen API (every iPhone browser): the page's full layout, and once the tip.
             if (!inApp && !hasFullscreenApi() && !full) homeTip.showIfNeeded();
             void toggleFull();
@@ -1585,7 +1644,9 @@ export function JoinView({
             {stage.hostStopped ? (
               <>
                 <p className="max-w-sm text-base font-medium" data-testid="join-host-away">
-                  {tr("join_host_stream_stopped", undefined, "The host's stream stopped. Waiting for the host…")}
+                  {owner
+                    ? tr("join_owner_waiting", { host }, `Waiting for ${host} to start Play`)
+                    : tr("join_host_stream_stopped", undefined, "The host's stream stopped. Waiting for the host…")}
                 </p>
                 <p className="text-sm text-white/70" data-testid="join-host-away-left">
                   {tr("join_reconnecting_left", { time: clock(leftS) }, `Your place is kept for ${clock(leftS)}.`)}

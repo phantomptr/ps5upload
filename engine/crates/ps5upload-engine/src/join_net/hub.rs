@@ -213,7 +213,8 @@ impl Room {
         let fp = super::fingerprint();
         let st = self.shared.st.lock().unwrap_or_else(|e| e.into_inner());
         // What the router did for this invite (#822): `state` (rtc::router_state), `via` and
-        // `port` (outside) once a port is open, `local_port` the UDP port to forward by hand.
+        // `port` (outside) once a port is open, `local_port` the UDP port to forward by hand,
+        // `docker_desktop` the engine runs in Docker Desktop's VM.
         let mapped = *super::rtc::NET_MAPPED
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -223,6 +224,8 @@ impl Room {
             "via": mapped.map(|(_, how)| how),
             "port": mapped.map(|(a, _)| a.port()),
             "local_port": (local_port != 0).then_some(local_port),
+            // In Docker Desktop's VM the router can't be asked at all (netcheck::docker_desktop).
+            "docker_desktop": super::netcheck::docker_desktop_here(),
         });
         serde_json::json!({
             "url": fp.as_ref().map(|fp| super::link_for(self.shared.kind, &id, key, fp, &hub, lan, ts)),
