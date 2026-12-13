@@ -227,6 +227,27 @@ export interface TrashItem {
   size_bytes: number;
   /** Its other files: they go with it. */
   parts?: string[];
+  /** A game folder: it goes with everything in it. */
+  folder?: boolean;
+  /** How this one goes; absent from an engine before 13.1.36 (the preview's `mode` then). */
+  mode?: "trash" | "delete" | "none";
+  /** The saved server it is on, by its name. */
+  server?: string;
+}
+
+/** A copy that did not go, or went only in part. */
+export interface TrashProblem {
+  path: string;
+  name: string;
+  /** read_only | in_use | changed | gone | offline | has_links | other */
+  code: string;
+  error: string;
+  server?: string;
+  removed_count: number;
+  left_count: number;
+  /** Up to 100 file names of each. */
+  removed: string[];
+  left: string[];
 }
 
 export interface TrashPreview {
@@ -235,7 +256,7 @@ export interface TrashPreview {
   total_bytes: number;
   /** False where the copies cannot be removed (no trash, permanent delete off). */
   available: boolean;
-  /** trash (recoverable) or delete (for good). */
+  /** trash (all recoverable) or delete (one or more go for good). */
   mode: "trash" | "delete" | "none";
 }
 
@@ -347,10 +368,13 @@ export interface MacSettings {
 /** A refusal from the engine: `code` says which, for the words in the user's language. */
 export class CollectionApiError extends Error {
   code?: string;
-  constructor(message: string, code?: string) {
+  /** The copy a refusal is about. */
+  copy?: string;
+  constructor(message: string, code?: string, copy?: string) {
     super(message);
     this.name = "CollectionApiError";
     this.code = code;
+    this.copy = copy;
   }
 }
 
@@ -369,8 +393,8 @@ async function call<T>(path: string, init?: EngineFetchInit): Promise<T> {
     body = null;
   }
   if (!res.ok) {
-    const b = body as { error?: string; code?: string } | null;
-    throw new CollectionApiError(b?.error ?? `HTTP ${res.status}`, b?.code);
+    const b = body as { error?: string; code?: string; copy?: string } | null;
+    throw new CollectionApiError(b?.error ?? `HTTP ${res.status}`, b?.code, b?.copy);
   }
   return body as T;
 }
@@ -415,7 +439,7 @@ export const collection = {
       body: JSON.stringify({ paths }),
     }),
   trashApply: (token: string) =>
-    call<{ moved: string[]; failed: string[] }>("/trash/apply", {
+    call<{ moved: string[]; failed: string[]; problems?: TrashProblem[] }>("/trash/apply", {
       timeoutMs: ENGINE_LONG_TIMEOUT_MS,
       method: "POST",
       body: JSON.stringify({ token }),

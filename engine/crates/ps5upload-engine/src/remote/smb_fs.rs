@@ -139,6 +139,11 @@ fn mtime(t: smb2::pack::FileTime) -> Option<i64> {
     (t.0 > EPOCH_DIFF).then(|| ((t.0 - EPOCH_DIFF) / 10_000_000) as i64)
 }
 
+/// The server's number for the entry `name` of a listing.
+fn id_of(listed: &[smb2::DirectoryEntry], name: &str) -> Option<u64> {
+    listed.iter().find(|e| e.name == name)?.index_number
+}
+
 async fn sign_in(
     conn: &Connection,
     secret: &Secret,
@@ -475,6 +480,49 @@ impl RemoteFs for SmbFs {
             .delete_file(tree, &share_path(path))
             .await
             .map_err(|e| map_err(&self.host, e))
+    }
+
+    /// Windows marks a junction or a link as one. Samba follows a link by itself and shows the
+    /// folder it leads to, but that folder's `..` is then another folder than `path`. (A link to
+    /// a folder right beside it has the same `..`: nothing outside `path` is behind that one.)
+    async fn folder_links(&self, path: &str, names: &[String]) -> Result<Vec<String>, RemoteError> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = || smb2::ListOptions::new().index_numbers(true);
+        let mut s = self.session.lock().await;
+        let (client, tree) = &mut *s;
+        let listed = client
+            .list_directory_with(tree, &share_path(path), ids())
+            .await
+            .map_err(|e| map_err(&self.host, e))?;
+        let Some(here) = id_of(&listed, ".") else {
+            return Err(RemoteError::Unsupported(format!(
+                "{} doesn't say which folders are links, so a folder with folders in it can't be \
+                 deleted from here",
+                self.host
+            )));
+        };
+        let mut links = Vec::new();
+        for name in names {
+            let marked = listed
+                .iter()
+                .any(|e| e.name == *name && e.reparse_tag.is_some_and(|t| t.is_name_surrogate()));
+            if marked {
+                links.push(name.clone());
+                continue;
+            }
+            let child = share_path(&super::path::join(path, name)?);
+            let inside = client
+                .list_directory_with(tree, &child, ids())
+                .await
+                .map_err(|e| map_err(&self.host, e))?;
+            // Windows may leave the number of `..` out; its links are marked.
+            if id_of(&inside, "..").is_some_and(|up| up != here) {
+                links.push(name.clone());
+            }
+        }
+        Ok(links)
     }
 
     async fn remove_dir(&self, path: &str) -> Result<(), RemoteError> {

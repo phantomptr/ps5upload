@@ -1,8 +1,13 @@
-// "Play from another device" (engine join_self.rs): the host gets a short code for their own
+// Play › Another device, the home's side (engine join_self.rs): a short code for the person's own
 // device (a car's browser, a laptop, a TV), which opens ps5upload.phantomptr.com/me and types it;
-// that device then plays as the host. Devices it remembers come back with no code. The engine
-// holds all of it (GET/POST /api/join/self*); this reads and asks.
+// that device then plays as them, and the engine wakes the PS5 and starts Play for it. Devices it
+// remembers come back with no code. The engine holds all of it (GET/POST /api/join/self*); this
+// reads and asks, once for the whole app (`useSelfHost`).
 
+import { useEffect } from "react";
+import { create } from "zustand";
+
+import { hostOf } from "../../lib/addr";
 import { getEngineUrl } from "../../state/engine";
 
 export interface SelfCode {
@@ -11,6 +16,7 @@ export interface SelfCode {
   /** Seconds left when read; the card counts down from `readAt`. */
   expiresInS: number;
   console: string | null;
+  consoleName: string | null;
 }
 
 export interface SelfActive {
@@ -29,9 +35,25 @@ export interface SelfDeviceRow {
   console: string | null;
 }
 
+/** Play a device started (`started`: the last one; `ending`: with no device on it now). */
+export interface SelfStarted {
+  device: string;
+  console: string | null;
+  consoleName: string | null;
+  atUnix: number;
+}
+
+export interface SelfPicture {
+  height: number;
+  fps: number;
+  /** Chosen for other devices (else the last one used here). */
+  own: boolean;
+}
+
 export interface SelfView {
-  /** The page to open, as people type it (`ps5upload.phantomptr.com/me`). */
+  /** The page to open, as people type it (`ps5upload.phantomptr.com/me`), and the car's. */
   page: string;
+  carPage: string | null;
   pageUrl: string | null;
   ready: boolean;
   /** Why codes can't work now: `internet_off`, `no_hub`, `hub_old`, `offline`. */
@@ -40,6 +62,16 @@ export interface SelfView {
   active: SelfActive | null;
   devices: SelfDeviceRow[];
   host: string | null;
+  /** Devices may start Play and wake the PS5. */
+  start: boolean;
+  /** A device could start Play on the console asked about (null: not asked): false, it isn't
+   *  paired for Play here. */
+  canStart: boolean | null;
+  /** A device's start under way. */
+  starting: { device: string; console: string | null; stage: string } | null;
+  started: SelfStarted | null;
+  ending: (SelfStarted & { inS: number }) | null;
+  picture: SelfPicture | null;
   /** When this was read (ms), for the code's countdown. */
   readAt: number;
 }
@@ -69,6 +101,7 @@ export function readSelfView(
           display: str(c.display)!,
           expiresInS: Math.max(0, num(c.expires_in_s) ?? 0),
           console: str(c.console),
+          consoleName: str(c.console_name),
         }
       : null;
   const a =
@@ -98,8 +131,19 @@ export function readSelfView(
       lastUsedUnix: num(d.last_used_unix),
       console: str(d.console),
     }));
+  const obj = (x: unknown) => (x && typeof x === "object" ? (x as Record<string, unknown>) : null);
+  const ran = (x: unknown): SelfStarted | null => {
+    const r = obj(x);
+    return r
+      ? { device: str(r.device) ?? "", console: str(r.console), consoleName: str(r.console_name), atUnix: num(r.at_unix) ?? 0 }
+      : null;
+  };
+  const going = obj(o.starting);
+  const ending = ran(o.ending);
+  const pic = obj(o.picture);
   return {
     page,
+    carPage: str(o.car_page),
     pageUrl: str(o.page_url),
     ready: o.ready === true,
     why: str(o.why),
@@ -107,6 +151,12 @@ export function readSelfView(
     active,
     devices,
     host: str(o.host),
+    start: o.start !== false,
+    canStart: typeof o.can_start === "boolean" ? o.can_start : null,
+    starting: going ? { device: str(going.device) ?? "", console: str(going.console), stage: str(going.stage) ?? "starting" } : null,
+    started: ran(o.started),
+    ending: ending ? { ...ending, inS: Math.max(0, num(obj(o.ending)?.in_s) ?? 0) } : null,
+    picture: pic && num(pic.height) && num(pic.fps) ? { height: num(pic.height)!, fps: num(pic.fps)!, own: pic.own === true } : null,
     readAt: now,
   };
 }
@@ -163,9 +213,47 @@ async function call(path: string, body?: object): Promise<SelfReply> {
   }
 }
 
+const q = (addr: string | null | undefined) => (addr ? `?addr=${encodeURIComponent(addr)}` : "");
+
 export const selfApi = {
-  read: () => call("/api/join/self"),
+  read: (addr?: string | null) => call(`/api/join/self${q(addr)}`),
   code: (addr: string) => call("/api/join/self/code", { addr }),
-  end: (addr: string) => call("/api/join/self/end", { addr }),
+  end: (addr?: string) => call("/api/join/self/end", addr ? { addr } : {}),
   forget: (id: string) => call("/api/join/self/forget", { id }),
+  rename: (id: string, name: string) => call("/api/join/self/rename", { id, name }),
+  settings: (b: { start?: boolean; picture?: { height: number; fps: number }; addr?: string }) => call("/api/join/self/settings", b),
 };
+
+/** What the engine last said, for every place that shows it; `error`: why the last read failed. */
+export const useSelfHost = create<{ view: SelfView | null; error: string | null }>(() => ({ view: null, error: null }));
+
+export function tookSelf(r: SelfReply): void {
+  if ("view" in r) useSelfHost.setState({ view: r.view, error: null });
+  else useSelfHost.setState({ error: r.error });
+}
+
+/** Reads it again every `ms` while the caller shows (`addr`: the console it is about). */
+export function useSelfHostPoll(ms: number, addr?: string | null): void {
+  useEffect(() => {
+    let alive = true;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const tick = async () => {
+      const r = await selfApi.read(addr);
+      if (!alive) return;
+      tookSelf(r);
+      t = setTimeout(() => void tick(), ms);
+    };
+    void tick();
+    return () => {
+      alive = false;
+      if (t) clearTimeout(t);
+    };
+  }, [ms, addr]);
+}
+
+/** The device playing now on the console at `host` (any console: no `host`). */
+export function deviceOn(v: SelfView | null, host?: string | null): SelfActive | null {
+  const a = v?.active;
+  if (!a || !a.connected) return null;
+  return !host || !a.console || hostOf(a.console) === hostOf(host) ? a : null;
+}

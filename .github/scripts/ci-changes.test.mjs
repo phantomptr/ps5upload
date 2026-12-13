@@ -146,6 +146,8 @@ test("the Share page is embedded in the engine", () => {
   assert.deepEqual(on(["site/share/index.html"]), ["engine"]);
   assert.deepEqual(on(["site/me/index.html"]), ["engine"]);
   assert.deepEqual(on(["site/car/index.html"]), ["engine"]);
+  assert.deepEqual(on(["site/car/full/index.html"]), ["engine"]);
+  assert.deepEqual(on(["site/play/index.html"]).sort(), ["client", "engine"]);
 });
 
 test("a script anywhere gets the full repo-scripts matrix", () => {

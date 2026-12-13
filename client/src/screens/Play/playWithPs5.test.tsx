@@ -16,7 +16,7 @@ vi.mock("../../state/roster", async (orig) => {
 });
 
 describe("Play with a PS5 added", () => {
-  it("Play my PS5 and Play Room, in that order; Play my PS5 first (Receive is on Share)", async () => {
+  it("Play here, Another device and Rooms, in that order; Play here first (Receive is on Share)", async () => {
     const { default: PlayScreen } = await import("./index");
     const out = renderToStaticMarkup(
       <MemoryRouter initialEntries={["/play"]}>
@@ -25,8 +25,9 @@ describe("Play with a PS5 added", () => {
     );
     const radios = [...out.matchAll(/role="radio" aria-checked="(true|false)"[^>]*>(?:<svg[\s\S]*?<\/svg>)?([^<]+)</g)].map((m) => [m[2], m[1]]);
     expect(radios).toEqual([
-      ["Play my PS5", "true"],
-      ["Play Room", "false"],
+      ["Play here", "true"],
+      ["Another device", "false"],
+      ["Rooms", "false"],
     ]);
     expect(out).toContain('data-testid="stream-panel" data-together="false"');
     expect(out).not.toContain("play-no-ps5");

@@ -1,4 +1,4 @@
-import { DoorOpen, Keyboard, LayoutGrid, ListChecks, LogIn, MonitorPlay, Users } from "lucide-react";
+import { DoorOpen, Keyboard, LayoutGrid, ListChecks, LogIn, MonitorPlay, MonitorSmartphone, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -21,11 +21,19 @@ import { useScreenBack } from "../../lib/systemBack";
 import { RoomsTab } from "./PlayRoom/RoomsTab";
 import { NoPs5Card } from "./NoPs5";
 import { RoomsOpenLine } from "../../components/RoomsOpenLine";
-import { PlayFromDevice } from "./PlayFromDevice";
+import { AnotherDevice } from "./AnotherDevice";
+import { SelfPlayLine } from "./SelfPlayLine";
+import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 
-/** Play my PS5 (Remote Play), or Play Room: your room (host friends on it), Rooms (find one to
- *  join), or Join with a code/link (a friend's game). */
-export type PlayMode = "mine" | "together" | "rooms" | "friend";
+/** Play here (the PS5 on this screen), Another device (the person's PS5 on another screen of
+ *  theirs, or another house's on this one), or Rooms: your room (host friends on it), Find a room,
+ *  or Join with a code/link (a friend's game). */
+export type PlayMode = "mine" | "device" | "together" | "rooms" | "friend";
+
+/** The tab left last: Play opens on it (a link, a running stream or a game joined says more). */
+const TAB_KEY = "ps5upload.play.tab";
+const MODES: readonly PlayMode[] = ["mine", "device", "together", "rooms", "friend"];
+const modeOf = (v: string | null): PlayMode | null => (MODES as readonly (string | null)[]).includes(v) ? (v as PlayMode) : null;
 
 /**
  * Play (was "Remote Play" before 10.0.0): a console's screen streamed into the app, played with a
@@ -57,37 +65,53 @@ export default function PlayScreen() {
   useEffect(() => {
     if (receiveParam) navigate(`/share?receive=${encodeURIComponent(receiveParam)}`, { replace: true });
   }, [receiveParam, navigate]);
-  // /play?mode=friend: Join a friend, the form empty (the TV's Join Play Together card, #926);
-  // /play?mode=rooms: the Rooms list.
-  const friendParam = params.get("mode") === "friend";
-  const roomsParam = params.get("mode") === "rooms";
+  // /play?mode=…: that tab (friend: the form empty, the TV's Join Play Together card, #926; rooms:
+  // the Rooms list; mine: Play here; device: Another device; together: your room).
+  const modeParam = modeOf(params.get("mode"));
+  // The person's own PS5 played here from their other PS5Upload: Another device shows it.
+  const selfJoined = useJoinStore((s) => !!s.self);
   // No PS5 in the app: joining a friend's room or watching needs none, so Play opens on Rooms.
   const hasConsole = useRosterStore((s) => s.profiles.length > 0);
-  const [mode, setMode] = useState<PlayMode>(() =>
-    joined || joinParam || friendParam ? "friend" : roomsParam || !hasConsole ? "rooms" : "mine",
-  );
+  const [mode, setModeNow] = useState<PlayMode>(() => {
+    if (joinParam) return "friend";
+    if (selfJoined) return "device";
+    if (joined) return "friend";
+    if (modeParam) return modeParam;
+    if (!hasConsole) return "rooms";
+    if (streaming) return "mine";
+    const last = modeOf(safeGetItem(TAB_KEY));
+    // (A form for a friend's code is not a place to come back to.)
+    return last && last !== "friend" ? last : "mine";
+  });
+  const setMode = useCallback((m: PlayMode | ((was: PlayMode) => PlayMode)) => {
+    setModeNow((was) => {
+      const next = typeof m === "function" ? m(was) : m;
+      safeSetItem(TAB_KEY, next);
+      return next;
+    });
+  }, []);
+  // A code typed on the tab for the other kind of code opens the right one, filled in.
+  const [selfCode, setSelfCode] = useState<string | null>(null);
   // Back from the stream: TV mode's home (Resume is there). Not on Join a friend, whose game
   // takes Back step by step itself (buttons, then full screen) and then leaves by the history.
   useScreenBack(tv && mode !== "friend", () => navigate("/tv", { replace: true }));
   useEffect(() => {
-    if (!friendParam && !roomsParam) return;
-    setMode(friendParam ? "friend" : "rooms");
+    if (!modeParam) return;
+    setMode(modeParam);
     setParams({}, { replace: true });
-  }, [friendParam, roomsParam, setParams]);
+  }, [modeParam, setParams, setMode]);
   // Play together is the same stream as Play my PS5 with its invite panel (StreamPanel stays
   // mounted between the two, so switching never touches the stream). The stream bar's button
   // and the menu switch here and back.
-  const onTogether = useCallback((open: boolean) => setMode(open ? "together" : "mine"), []);
+  const onTogether = useCallback((open: boolean) => setMode(open ? "together" : "mine"), [setMode]);
   const [pendingJoin, setPendingJoin] = useState<string | null>(joinParam);
   useEffect(() => {
     if (!joinParam) return;
     setPendingJoin(joinParam);
     setMode("friend");
     setParams({}, { replace: true });
-  }, [joinParam, setParams]);
+  }, [joinParam, setParams, setMode]);
   const host = useConnectionStore((s) => s.host)?.trim() ?? "";
-  // The console the stream plays, else the one picked: where "Play from another device" plays.
-  const streamHost = useRemotePlayStore((s) => (s.stream && s.phase !== "ended" ? (s.target?.host ?? null) : null));
   const paired = useRosterStore((s) => {
     const p = s.profiles.find((x) => x.host === host);
     return !!(p?.wake_regist_key && p?.wake_rp_key);
@@ -103,20 +127,27 @@ export default function PlayScreen() {
       return;
     }
     // The launch plays on the stream (StreamPanel), not on Join a friend.
-    setMode((m) => (m === "friend" ? "mine" : m));
+    setMode((m) => (m === "friend" || m === "device" ? "mine" : m));
     useStreamLaunch.getState().request(host, { titleId: launch, titleName: launchName || launch });
-  }, [launch, launchName, host, paired, navigate, setParams]);
+  }, [launch, launchName, host, paired, navigate, setParams, setMode]);
   // On a phone the picture and its controller need the height: while playing, the header is
   // just the title. Only while the stream on screen is the one running: on Join a friend with
   // your own Play running (a link opened, then the switch declined), the switch stays to go back.
-  const lean = compact && ((streaming && mode === "mine") || (joined && mode === "friend"));
+  const lean = compact && ((streaming && mode === "mine") || (joined && mode === (selfJoined ? "device" : "friend")));
+  const tab = mode === "mine" || mode === "device" ? mode : "room";
+  /** What was typed where a room code goes: a device's code opens Another device with it. */
+  const onSelfCode = (text: string) => {
+    setSelfCode(text);
+    setMode("device");
+  };
   return (
     <div className="app-page space-y-4">
       <PageHeader
         icon={MonitorPlay}
         title={tr("play_title", undefined, "Play")}
         description={
-          lean || tv
+          // (It is about the stream here: the other tabs say what they are themselves.)
+          lean || tv || tab !== "mine"
             ? undefined
             : tr(
                 "rp_play_description2",
@@ -159,24 +190,27 @@ export default function PlayScreen() {
       {!lean && !tv && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="play-modes">
           <SegmentedControl
+            fit
+            className="max-md:basis-full"
             ariaLabel={tr("play_mode_label", undefined, "What to play")}
-            value={mode === "mine" ? "mine" : "room"}
-            onChange={(v) => setMode(v === "mine" ? "mine" : joined ? "friend" : "together")}
+            value={tab}
+            onChange={(v) => setMode(v === "mine" || v === "device" ? v : joined && !selfJoined ? "friend" : hasConsole ? "together" : "rooms")}
             segments={[
-              { value: "mine", label: tr("play_mode_mine", undefined, "Play my PS5"), icon: MonitorPlay },
+              { value: "mine", label: tr("play_mode_mine", undefined, "Play here"), icon: MonitorPlay },
+              { value: "device", label: tr("ad_tab", undefined, "Another device"), icon: MonitorSmartphone },
               // The stream bar's Play Together button has the same icon.
-              { value: "room", label: tr("room_title", undefined, "Play Room"), icon: Users },
+              { value: "room", label: tr("rooms_title", undefined, "Rooms"), icon: Users },
             ]}
           />
-        {/* Play Room: your room, the Rooms list, or a code/link (design 7.1). */}
-        {mode !== "mine" && (
+        {/* Rooms: your room, the list of open ones, or a code/link (design 7.1). */}
+        {tab === "room" && (
           <SegmentedControl
-            ariaLabel={tr("room_title", undefined, "Play Room")}
+            ariaLabel={tr("rooms_title", undefined, "Rooms")}
             value={mode}
             onChange={(v) => setMode(v as PlayMode)}
             segments={[
               { value: "together", label: tr("room_your_room", undefined, "Your room"), icon: DoorOpen },
-              { value: "rooms", label: tr("rooms_title", undefined, "Rooms"), icon: LayoutGrid },
+              { value: "rooms", label: tr("noconsole_find_room", undefined, "Find a room"), icon: LayoutGrid },
               { value: "friend", label: tr("rooms_code_link", undefined, "Join with a code/link"), icon: LogIn },
             ]}
           />
@@ -184,11 +218,21 @@ export default function PlayScreen() {
         </div>
       )}
       {/* Rooms open now, a link to them: not on Rooms itself, nor while the game needs the room. */}
-      {!lean && !tv && mode !== "rooms" && <RoomsOpenLine testId="play-rooms-open" />}
-      {mode === "rooms" ? (
+      {!lean && !tv && mode !== "rooms" && mode !== "device" && <RoomsOpenLine testId="play-rooms-open" />}
+      {/* Their own device plays from elsewhere: one line, here where they would press Start. */}
+      {tab !== "device" && <SelfPlayLine watch={hasConsole} />}
+      {mode === "device" ? (
+        <AnotherDevice
+          code={selfCode}
+          onRoomCode={(text) => {
+            setPendingJoin(text);
+            setMode("friend");
+          }}
+        />
+      ) : mode === "rooms" ? (
         <RoomsTab onJoined={() => setMode("friend")} onCode={() => setMode("friend")} onCreate={() => setMode("together")} />
       ) : mode === "friend" ? (
-        <JoinAFriend pending={pendingJoin} onPendingDone={() => setPendingJoin(null)} />
+        <JoinAFriend pending={pendingJoin} onPendingDone={() => setPendingJoin(null)} onSelfCode={onSelfCode} />
       ) : !hasConsole && !tv && mode === "together" ? (
         // Hosting a room needs a PS5; joining and watching do not.
         <NoPs5Card onRooms={() => setMode("rooms")} onCode={() => setMode("friend")} />
@@ -198,10 +242,6 @@ export default function PlayScreen() {
               sound) stay below for a guest to set up. */}
           {!hasConsole && !tv && <NoPs5Card onRooms={() => setMode("rooms")} onCode={() => setMode("friend")} />}
           <StreamPanel together={mode === "together"} onTogether={onTogether} tvFull={tv} />
-          {/* Play from another device: its own card under Play, apart from the Play Room. */}
-          {mode === "mine" && hasConsole && !tv && !lean && (streamHost || host) && (
-            <PlayFromDevice addr={streamHost || host} playing={!!streamHost} />
-          )}
         </>
       )}
     </div>

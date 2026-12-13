@@ -195,6 +195,25 @@ pub trait RemoteFs: Send + Sync {
         )))
     }
 
+    /// Removes a folder whose files were all removed first, when the user deletes it whole: as
+    /// [`Self::remove_dir`], but WebDAV, whose only way removes a folder with whatever is in
+    /// it, does it too, after looking that nothing is.
+    async fn remove_emptied_dir(&self, path: &str) -> Result<(), RemoteError> {
+        self.remove_dir(path).await
+    }
+
+    /// Of the folders `names` in `path`, the ones that are links to somewhere else, so a delete
+    /// never walks into one: an SMB server shows a link to a folder as that folder. SFTP, FTP
+    /// and NFS need no answer: they list a link as a file, and deleting it removes the link.
+    /// WebDAV has no way to tell, so a link its server follows is not seen.
+    async fn folder_links(
+        &self,
+        _path: &str,
+        _names: &[String],
+    ) -> Result<Vec<String>, RemoteError> {
+        Ok(Vec::new())
+    }
+
     // ── Writing files: downloads from a console to a server (8.0.0), Convert's output ──
 
     /// Opens `path` to be written front to back, `size` bytes in all. `from` 0 creates the
@@ -393,6 +412,10 @@ pub(crate) struct MemFs {
     down: Arc<std::sync::atomic::AtomicBool>,
     /// Removes no folder, as WebDAV (whose DELETE is recursive) never does.
     keep_dirs: Arc<std::sync::atomic::AtomicBool>,
+    /// Files and folders nobody may remove, nor anything in them: what the user may only read.
+    read_only: Arc<Mutex<BTreeSet<String>>>,
+    /// Folders listed as links to elsewhere.
+    links: Arc<Mutex<BTreeSet<String>>>,
     /// What `free_space` answers (`None`: the protocol cannot say).
     free: Arc<Mutex<Option<u64>>>,
     /// A byte offset flipped in every file written from now on: a server that stores the
@@ -426,6 +449,8 @@ impl MemFs {
             down_after: Arc::default(),
             down: Arc::default(),
             keep_dirs: Arc::default(),
+            read_only: Arc::default(),
+            links: Arc::default(),
             free: Arc::default(),
             corrupt_at: Arc::default(),
             drop_every: Arc::default(),
@@ -466,6 +491,8 @@ impl MemFs {
             down_after: Arc::clone(&self.down_after),
             down: Arc::clone(&self.down),
             keep_dirs: Arc::clone(&self.keep_dirs),
+            read_only: Arc::clone(&self.read_only),
+            links: Arc::clone(&self.links),
             free: Arc::clone(&self.free),
             corrupt_at: Arc::clone(&self.corrupt_at),
             drop_every: Arc::clone(&self.drop_every),
@@ -511,6 +538,29 @@ impl MemFs {
     /// From now on folders are never removed (`remove_dir` is unsupported), as on WebDAV.
     pub fn never_remove_dirs(&self) {
         self.keep_dirs.store(true, Ordering::SeqCst);
+    }
+
+    /// From now on `path` can't be removed, nor anything in it, as where the user may only read.
+    pub fn lock_path(&self, path: &str) {
+        self.read_only.lock().unwrap().insert(normal(path));
+    }
+
+    /// Lists the folder `path` as a link to elsewhere.
+    pub fn link_folder(&self, path: &str) {
+        self.links.lock().unwrap().insert(normal(path));
+    }
+
+    fn may_remove(&self, p: &str) -> Result<(), RemoteError> {
+        let locked = self.read_only.lock().unwrap();
+        if locked
+            .iter()
+            .any(|l| p == l || p.starts_with(&format!("{l}/")))
+        {
+            return Err(RemoteError::Io(
+                "SMB permission denied: ACCESS_DENIED".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// The `n`-th write from now takes effect, loses its reply, and takes the server down.
@@ -913,6 +963,23 @@ impl RemoteFs for MemFs {
         if self.keep_dirs.load(Ordering::SeqCst) {
             return Err(RemoteError::Unsupported(format!("{p} left in place")));
         }
+        self.remove_emptied_dir(path).await
+    }
+
+    async fn folder_links(&self, path: &str, names: &[String]) -> Result<Vec<String>, RemoteError> {
+        self.check_up()?;
+        let dir = normal(path);
+        let links = self.links.lock().unwrap();
+        Ok(names
+            .iter()
+            .filter(|n| links.contains(&normal(&format!("{dir}/{n}"))))
+            .cloned()
+            .collect())
+    }
+
+    async fn remove_emptied_dir(&self, path: &str) -> Result<(), RemoteError> {
+        let p = normal(path);
+        self.may_remove(&p)?;
         self.write(|| {
             if p == "/" || !self.is_dir(&p) {
                 return Err(RemoteError::NotFound(format!("{p} is not a folder")));
@@ -972,8 +1039,13 @@ impl RemoteFs for MemFs {
 
     async fn remove_file(&self, path: &str) -> Result<(), RemoteError> {
         let p = normal(path);
+        self.may_remove(&p)?;
         self.write(|| match self.files.lock().unwrap().remove(&p) {
-            Some(_) => Ok(()),
+            // The folder it was in stays, as on a real server.
+            Some(_) => {
+                self.dirs.lock().unwrap().insert(Self::parent_of(&p));
+                Ok(())
+            }
             None => Err(RemoteError::NotFound(format!("{p} not found"))),
         })
     }

@@ -28,7 +28,7 @@
 //!   image's reader lists exactly the expected files and folders, and every changed file
 //!   hashes the same. `full_verify` hashes every file.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -110,7 +110,8 @@ impl Refusal {
 /// lock it again and hang).
 #[derive(Default)]
 struct Users {
-    claims: HashSet<PathBuf>,
+    /// What is done to each claimed file, for the words of a refusal ([`EDITED`], [`REMOVED`]).
+    claims: HashMap<PathBuf, &'static str>,
     readers: HashMap<PathBuf, usize>,
 }
 
@@ -123,9 +124,19 @@ fn lock_users() -> std::sync::MutexGuard<'static, Users> {
     users().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The path an image is known by here: resolved, so two spellings are one image.
+/// The path an image is known by here: resolved, so two spellings are one image. A file on a
+/// saved server goes by its `remote://` path with plain names (never percent-encoded).
 fn key(image: &Path) -> PathBuf {
+    let s = image.to_string_lossy();
+    if crate::remote::path::is_remote(&s) {
+        return crate::collection::organize_fs::raw_root(&s);
+    }
     std::fs::canonicalize(image).unwrap_or_else(|_| image.to_path_buf())
+}
+
+/// Whether two files or folders, here or on a saved server, are one, or one holds the other.
+pub(crate) fn touches(a: &str, b: &str) -> bool {
+    overlaps(&key(Path::new(a)), &key(Path::new(b)))
 }
 
 /// One path is the other or inside it: a build of a folder reads an image in it, and an edit
@@ -134,9 +145,12 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
-fn edited_message(image: &Path) -> String {
+const EDITED: &str = "edited in place";
+const REMOVED: &str = "deleted";
+
+fn claimed_message(image: &Path, what: &str) -> String {
     format!(
-        "{} is being edited in place; try again once that finishes",
+        "{} is being {what}; try again once that finishes",
         image.display()
     )
 }
@@ -151,15 +165,40 @@ impl Claim {
         let k = key(image);
         let refused = {
             let mut users = lock_users();
-            if users.claims.contains(&k) {
-                Some(format!("{} is being edited in place", k.display()))
+            if let Some(what) = users.claims.get(&k) {
+                Some(format!("{} is being {what}", k.display()))
             } else if let Some(read) = users.readers.keys().find(|r| overlaps(&k, r)) {
                 Some(format!(
                     "a running job is reading {}: wait for it to finish",
                     read.display()
                 ))
             } else {
-                users.claims.insert(k.clone());
+                users.claims.insert(k.clone(), EDITED);
+                None
+            }
+        };
+        match refused {
+            Some(why) => Err(why),
+            None => Ok(Claim(k)),
+        }
+    }
+
+    /// A file or folder about to be deleted, here or on a saved server: refused while a job
+    /// reads or edits it, anything in it, or a folder that holds it. No such job starts until
+    /// this is dropped.
+    pub(crate) fn take_to_remove(path: &Path) -> Result<Claim, String> {
+        let k = key(path);
+        let refused = {
+            let mut users = lock_users();
+            if let Some((c, what)) = users.claims.iter().find(|(c, _)| overlaps(c, &k)) {
+                Some(claimed_message(c, what))
+            } else if let Some(read) = users.readers.keys().find(|r| overlaps(&k, r)) {
+                Some(format!(
+                    "a running job is reading {}: wait for it to finish",
+                    read.display()
+                ))
+            } else {
+                users.claims.insert(k.clone(), REMOVED);
                 None
             }
         };
@@ -176,24 +215,25 @@ impl Drop for Claim {
     }
 }
 
-/// A job reading a source on this computer, from before its first read to its end: an
-/// in-place edit of it (or of an image in it) can't be claimed meanwhile. Released when
-/// dropped.
+/// A job reading a source on this computer or a saved server, from before its first read to its
+/// end: an in-place edit of it (or of an image in it), or deleting it, can't be claimed
+/// meanwhile. Released when dropped.
 pub(crate) struct Reading(Option<PathBuf>);
 
 impl Reading {
     /// Registers a job reading `source`, or says why it can't read it now: an in-place edit of
-    /// it (or of an image inside it) runs. A source on a PS5 or a server is not registered (no
-    /// edit here changes it).
+    /// it (or of an image inside it) runs, or it is being deleted. A source on a PS5 is not
+    /// registered (nothing here changes it).
     pub(crate) fn take(source: &Path) -> Result<Reading, String> {
-        if ps5upload_fpkg::remote_source::is_remote(source) {
+        let elsewhere = ps5upload_fpkg::remote_source::is_remote(source);
+        if elsewhere && !crate::remote::path::is_remote(&source.to_string_lossy()) {
             return Ok(Reading(None));
         }
         let k = key(source);
         let refused = {
             let mut users = lock_users();
-            match users.claims.iter().find(|c| overlaps(c, &k)) {
-                Some(c) => Some(edited_message(c)),
+            match users.claims.iter().find(|(c, _)| overlaps(c, &k)) {
+                Some((c, what)) => Some(claimed_message(c, what)),
                 None => {
                     *users.readers.entry(k.clone()).or_insert(0) += 1;
                     None
@@ -230,8 +270,8 @@ pub(crate) fn busy(path: &Path) -> Option<String> {
     users
         .claims
         .iter()
-        .find(|e| e.starts_with(&k))
-        .map(|e| edited_message(e))
+        .find(|(e, _)| e.starts_with(&k))
+        .map(|(e, what)| claimed_message(e, what))
 }
 
 /// Before an image is opened here (browsed, edited, built from): refused while an in-place

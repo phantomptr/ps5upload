@@ -87,8 +87,8 @@ export interface JoinClientOptions {
   /** Still more, read as each socket opens ("Play from another device": the proof for the
    *  certificate this connection's answer carried). */
   helloMore?: () => Record<string, unknown>;
-  /** "Play from another device" (engine join_self.rs): `{"self": …}` and `{"self_remembered": …}`
-   *  as they came. */
+  /** "Play from another device" (engine join_self.rs): `{"self": …}`, `{"self_start": …}` and
+   *  `{"self_remembered": …}` as they came. */
   onSelf?: (m: Record<string, unknown>) => void;
   /** Ask to watch, not to play (`"role": "viewer"` in the hello). Only for a host whose engine
    *  lists `"viewers"`: an older one would let this guest in as a player (then this leaves). */
@@ -134,6 +134,8 @@ function defaultStorage(): JoinStorage | null {
 /** Where the token for an invite is kept. */
 export const tokenKey = (invite: string | null) => `ps5upload.join.token.${invite ?? "app"}`;
 
+/** "Play from another device": how long the device waits for Play at home (a code's own life). */
+export const SELF_WAIT_MS = 10 * 60_000;
 /** Keepalive: the pad is sent at least this often (the helper goes neutral after 400 ms). */
 export const KEEPALIVE_MS = 100;
 /** No message for this long while joined (status and pong come every second): the link is dead. */
@@ -337,7 +339,9 @@ export class JoinClient {
     if (this.o.onSelf && text.startsWith('{"self')) {
       try {
         const v = JSON.parse(text) as unknown;
-        if (v && typeof v === "object" && ("self" in v || "self_remembered" in v)) {
+        if (v && typeof v === "object" && ("self" in v || "self_remembered" in v || "self_start" in v)) {
+          // Play is being started at home, or the person is asked something: no giving up yet.
+          if ("self_start" in v) this.deadline = this.now() + SELF_WAIT_MS;
           this.o.onSelf(v as Record<string, unknown>);
           return;
         }
@@ -363,7 +367,7 @@ export class JoinClient {
         // learns it here).
         if (!this.hostAway) {
           this.hostAway = true;
-          this.deadline = this.now() + HOST_RESTART_WINDOW_MS;
+          this.deadline = this.now() + (this.o.helloMore && !this.token ? SELF_WAIT_MS : HOST_RESTART_WINDOW_MS);
         }
         this.attempt = 0;
         this.setStage(this.reconnectingStage());
@@ -401,7 +405,7 @@ export class JoinClient {
         this.forgetToken();
         // Waiting for the host, the place went with Play Together: they did not play again.
         // (Not when the host came back and needed their stream's controller: that says so.)
-        if (this.hostAway && m.why !== "seat_taken") this.finish({ kind: "ended", why: "host_stopped" });
+        if (this.hostAway && m.why !== "seat_taken" && !this.o.helloMore) this.finish({ kind: "ended", why: "host_stopped" });
         else
           this.finish({
             kind: "refused",
@@ -512,7 +516,9 @@ export class JoinClient {
   private dropped(): void {
     if (this.stopped) return;
     const s = this.stage;
-    if (s.kind === "joined" || (s.kind === "reconnecting" && this.token)) {
+    // (The host's own other device, waiting for Play to start at home, has no place yet: its code or
+    // its proof brings it back.)
+    if (s.kind === "joined" || (s.kind === "reconnecting" && (this.token || this.o.helloMore))) {
       if (s.kind === "joined") this.deadline = this.now() + RESUME_WINDOW_MS;
       this.scheduleRetry();
       return;
@@ -645,6 +651,15 @@ export class JoinClient {
    *  The player spaces these out; the engine does too. */
   /** A text message to the host's engine while joined (chat, mic state, ready); false when it
    *  couldn't go. */
+  /** The host's own other device before it is in (Play is being started): `self_again`,
+   *  `self_passcode`. */
+  sendWaiting(m: Record<string, unknown>): boolean {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== this.WS.OPEN || this.stage.kind !== "reconnecting") return false;
+    ws.send(JSON.stringify(m));
+    return true;
+  }
+
   sendJson(m: Record<string, unknown>): boolean {
     const ws = this.ws;
     if (!ws || ws.readyState !== this.WS.OPEN || this.stage.kind !== "joined") return false;

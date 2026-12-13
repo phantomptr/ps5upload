@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 
 import type { CollectionLocation } from "../../api/collection";
 import { Button, Modal } from "../../components";
 import { formatCollectionBytes, locationKind } from "../../lib/collectionView";
+import { displayPath, isRemotePath } from "../../lib/remotePath";
+import { useCollectionStore } from "../../state/collection";
+import { useConnectionsStore } from "../../state/connections";
 import { useTr } from "../../state/lang";
 
 /** The copies that go when `picked[i]` stays of `sets[i]`: every other copy of each set. */
@@ -37,6 +40,13 @@ export function KeepCopyPicker({
   const ready = picked.every((l) => l != null);
   const others = ready ? othersOf(sets, picked) : [];
   const bytes = others.reduce((n, l) => n + l.size_bytes, 0);
+  const nameOf = useConnectionsStore((s) => s.nameOf);
+  const { loaded, load } = useConnectionsStore.getState();
+  useEffect(() => {
+    if (!loaded) void load();
+  }, [loaded, load]);
+  const noTrash = useCollectionStore((s) => s.settings?.trash_available === false);
+  const onServer = (l: CollectionLocation) => isRemotePath(l.absolute_path);
   return (
     <Modal
       open
@@ -63,7 +73,13 @@ export function KeepCopyPicker({
               onTrash(others.map((l) => l.absolute_path));
             }}
           >
-            {ready
+            {ready && (noTrash || others.some(onServer))
+              ? tr(
+                  "collection.pick_go_delete",
+                  { size: formatCollectionBytes(bytes) },
+                  "Delete the others, free {size}",
+                )
+              : ready
               ? tr(
                   "collection.pick_go",
                   { size: formatCollectionBytes(bytes) },
@@ -80,6 +96,13 @@ export function KeepCopyPicker({
           undefined,
           "PS5Upload keeps one copy by itself only when the copies are exactly the same. Pick the one to keep; the others go to the Trash. Updates and DLC stay.",
         )}
+{" "}
+        {sets.flat().some(onServer) &&
+          tr(
+            "collection.pick_server_note",
+            undefined,
+            "A copy on a server is deleted for good: a server has no Trash.",
+          )}
       </p>
       {sets.map((set, i) => (
         <ul
@@ -108,7 +131,7 @@ export function KeepCopyPicker({
                     className="break-all text-xs text-[var(--color-muted)]"
                     dir="auto"
                   >
-                    {l.absolute_path}
+                    {displayPath(l.absolute_path, nameOf)}
                   </span>
                 </span>
               </label>

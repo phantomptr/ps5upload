@@ -2306,6 +2306,8 @@ impl Party {
     /// themselves). An earlier owner place (a reload without its token, the same device) goes
     /// first. No player number (0): no helper pad, no slot, never counted as a player.
     fn admit_owner(&mut self, name: &str, meta: Meta, now: Instant) -> Option<(u64, Vec<Effect>)> {
+        // "Play from another device": the one before is told another device plays now.
+        let why = if meta.self_play { "taken" } else { "left" };
         let mut fx = Vec::new();
         let old: Vec<u64> = self
             .guests
@@ -2314,7 +2316,7 @@ impl Party {
             .map(|g| g.id)
             .collect();
         for o in old {
-            fx.extend(self.leave(o, "left", now));
+            fx.extend(self.leave(o, why, now));
         }
         let id = self.admit(name, 0, now)?.id;
         let g = self.guest_mut(id)?;
@@ -2443,6 +2445,14 @@ impl Party {
         self.guests
             .iter()
             .any(|g| g.active() && g.meta.owner && g.meta.self_play)
+    }
+
+    /// It is in and connected: one whose page closed keeps its place for [`RESUME_WINDOW`], but
+    /// the time until Play ends already runs.
+    fn self_device_connected(&self) -> bool {
+        self.guests
+            .iter()
+            .any(|g| g.active() && g.conn.is_some() && g.meta.owner && g.meta.self_play)
     }
 
     /// The host closes their Play Room while their other device plays: everyone else goes, the
@@ -3072,6 +3082,8 @@ impl Party {
                 "seat_taken" => Some("seat_taken"),
                 // The host ended their "Play as me" link.
                 "ended" => Some("ended"),
+                // Another device of the host's plays now.
+                "taken" => Some("taken"),
                 _ => None,
             };
             if let Some(b) = bye {
@@ -4118,7 +4130,8 @@ pub(crate) fn friends_playing_any() -> Vec<(String, Vec<String>)> {
 fn friend_names(p: &Party) -> Vec<String> {
     p.guests
         .iter()
-        .filter(|g| g.active())
+        // The host's own device whose page closed only keeps its place: nobody is cut off.
+        .filter(|g| g.active() && (g.conn.is_some() || !(g.meta.owner && g.meta.self_play)))
         .map(|g| match g.name.trim() {
             "" => "Friend".to_string(),
             n => n.to_string(),
@@ -9587,6 +9600,9 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route("/api/join/owner/end", post(owner_end))
         .route("/api/join/self", get(self_play::get_view))
         .route("/api/join/self/code", post(self_play::make_code))
+        .route("/api/join/self/find", get(self_play::find))
+        .route("/api/join/self/rename", post(self_play::rename))
+        .route("/api/join/self/settings", post(self_play::set_settings))
         .route("/api/join/self/end", post(self_play::end))
         .route("/api/join/self/forget", post(self_play::forget))
         .route("/api/join/decide", post(decide))

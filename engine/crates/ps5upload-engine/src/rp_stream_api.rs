@@ -903,6 +903,20 @@ struct LastStart {
 
 static LAST_START: Mutex<Option<std::collections::HashMap<String, LastStart>>> = Mutex::new(None);
 
+/// The picture the person last started Remote Play with on `host` since this engine started:
+/// width, height, frame rate and bitrate (None: the defaults).
+#[allow(clippy::type_complexity)]
+pub(crate) fn last_quality(host: &str) -> (Option<u32>, Option<u32>, Option<u32>, Option<u32>) {
+    LAST_START
+        .lock()
+        .ok()
+        .and_then(|g| {
+            let l = g.as_ref()?.get(&crate::vinput_api::host_key(host))?.clone();
+            Some((l.width, l.height, l.fps, l.bitrate_kbps))
+        })
+        .unwrap_or_default()
+}
+
 /// The consoles a restart was asked for (the tests' record: nothing is started in a test).
 #[cfg(test)]
 pub(crate) static TEST_RESTARTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -3924,6 +3938,8 @@ mod tests {
     /// the host's last page left; then it ends as any page-less session does.
     #[test]
     fn friends_playing_hold_the_session_for_up_to_four_hours() {
+        // (A Go live test's run would hold this session too.)
+        let _turn = LIVE_TEST_LOCK.blocking_lock();
         let host = "10.0.77.3";
         let live = Arc::new(Live::new(host.into(), false, Duration::from_millis(0)));
         *live.alone_since.lock().unwrap() = Some(Instant::now() - Duration::from_secs(5));

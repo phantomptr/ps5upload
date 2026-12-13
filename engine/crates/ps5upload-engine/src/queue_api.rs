@@ -767,6 +767,55 @@ impl QueueState {
             .collect()
     }
 
+    /// Whether an item that waits or runs still has to read one of `files` (or something in one
+    /// that is a folder), on this computer or on a saved server. Downloads read the console.
+    pub(crate) fn wants_source(&self, files: &[String]) -> bool {
+        fn sources<'a>(v: &'a Value, named: bool, out: &mut Vec<&'a str>) {
+            const NAMES: &[&str] = &[
+                "src",
+                "src_dir",
+                "zip_path",
+                "archive_path",
+                "source",
+                "host_file",
+                "path",
+                "split_root",
+                "files",
+            ];
+            match v {
+                Value::String(s) if named && !s.is_empty() => out.push(s),
+                Value::Array(a) => a.iter().for_each(|v| sources(v, named, out)),
+                Value::Object(o) => o
+                    .iter()
+                    .for_each(|(k, v)| sources(v, NAMES.contains(&k.as_str()), out)),
+                _ => {}
+            }
+        }
+        let requests: Vec<Value> = self
+            .book()
+            .items
+            .iter()
+            .filter(|i| !i.status.finished())
+            .filter(|i| !matches!(i.kind, ItemKind::Download | ItemKind::LinkDownload))
+            .map(|i| i.request.clone())
+            .collect();
+        requests.iter().any(|r| {
+            let mut found = Vec::new();
+            sources(r, false, &mut found);
+            // An install names a server file by its connection and its path there.
+            let server = r.get("source").and_then(|s| s.get("remote")).and_then(|r| {
+                let id = r.get("connection")?.as_str()?;
+                let path = r.get("path")?.as_str()?;
+                Some(format!("remote://{id}/{}", path.trim_start_matches('/')))
+            });
+            found.into_iter().chain(server.as_deref()).any(|s| {
+                files
+                    .iter()
+                    .any(|f| crate::image_edit_in_place::touches(s, f))
+            })
+        })
+    }
+
     /// Gives the queue the engine's API and starts what was waiting.
     pub(crate) fn attach(&self, api: Router, installs: PkgInstallStateHandle) {
         let _ = self.0.api.set(api);
@@ -2042,6 +2091,50 @@ mod tests {
             vec!["/data/pkg/a.pkg", "/data/pkg/b.pkg", "/data/pkg/c.pkg"]
         );
         assert!(queue.console_packages_wanted("10.0.0.9").is_empty());
+    }
+
+    /// What waits or runs still needs its source: it can't be deleted from the Collection.
+    #[test]
+    fn a_source_is_wanted_until_its_item_ends_and_a_destination_never_is() {
+        let queue = QueueState::for_test(None, Default::default(), Timing::default());
+        let item = |kind: &str, status: Status, request: Value| {
+            let mut it = test_item(ItemKind::parse(kind).unwrap(), request, Secrets::default());
+            it.status = status;
+            it
+        };
+        let server = json!({"source": {"remote": {"connection": "nas", "path": "/g/b 1.pkg"}}});
+        queue.book().items = vec![
+            item(
+                "upload_dir",
+                Status::Paused,
+                json!({"src_dir": "remote://nas/g/Folder", "dest_root": "/lib/dest"}),
+            ),
+            item(
+                "upload_file_list",
+                Status::Queued,
+                json!({"files": [{"src": "/lib/G/eboot.bin", "dest": "/data/G/eboot.bin"}]}),
+            ),
+            item("install", Status::Running, server),
+            item(
+                "install",
+                Status::Done,
+                json!({"source": {"host_file": "/lib/done.pkg"}}),
+            ),
+            item(
+                "download",
+                Status::Queued,
+                json!({"path": "/lib/console.pkg"}),
+            ),
+        ];
+        let wants = |p: &str| queue.wants_source(&[p.to_string()]);
+        assert!(wants("remote://nas/g/Folder"));
+        assert!(wants("remote://nas/g/b%201.pkg"));
+        assert!(wants("/lib/G"), "a file in the folder");
+        assert!(!wants("remote://nas/g/Other"));
+        assert!(!wants("remote://other/g/Folder"));
+        assert!(!wants("/lib/dest"));
+        assert!(!wants("/lib/done.pkg"));
+        assert!(!wants("/lib/console.pkg"));
     }
 
     /// Removing an install item frees its package for a rename (`pkg_install::serving`): it names

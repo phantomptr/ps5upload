@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { Copy, Download, FolderOpen, Link2, PackageOpen, ShieldCheck, Trash2, Upload } from "lucide-react";
 
 import type { CollectionLocation } from "../../api/collection";
-import { Badge, OverflowMenu, type OverflowMenuItem } from "../../components";
+import { Badge, OverflowMenu, Spinner, type OverflowMenuItem } from "../../components";
 import { pushNotification } from "../../state/notifications";
 import { createPkgLink } from "../../state/pkgLinks";
 import { writeClipboard } from "../../lib/clipboard";
@@ -53,6 +53,7 @@ export function CopyRow({
   game,
   onTrash,
   onSend,
+  removing = false,
 }: {
   loc: CollectionLocation;
   host: string;
@@ -62,6 +63,8 @@ export function CopyRow({
   /** The game this copy belongs to, for the install queue's label and link. */
   game: { title: string; titleId: string };
   onTrash?: (paths: string[]) => void;
+  /** Its files are being deleted now. */
+  removing?: boolean;
   /** Opens the game's send panel with this copy picked. */
   onSend: () => void;
 }) {
@@ -261,15 +264,18 @@ export function CopyRow({
           },
         ]
       : []),
-    ...(onTrash && !onServer
+    ...(onTrash
       ? [
           {
             icon: <Trash2 size={12} />,
-            label: noTrash
+            // A server has no Trash: there it is always for good.
+            label: noTrash || onServer
               ? tr("collection.delete_action", undefined, "Delete…")
               : tr("collection.trash_go", undefined, "Move to Trash"),
             onSelect: () => onTrash([loc.absolute_path]),
             destructive: true,
+            separator: true,
+            testId: "copy-delete",
           },
         ]
       : []),
@@ -312,6 +318,12 @@ export function CopyRow({
           </Badge>
         )}
         <span className="tabular-nums text-[var(--color-muted)]">{formatCollectionBytes(loc.size_bytes)}</span>
+        {removing && (
+          <span className="inline-flex items-center gap-1.5 text-[var(--color-warn)]" role="status">
+            <Spinner size={12} tone="inherit" />
+            {tr("library_busy_delete", undefined, "Deleting")}
+          </span>
+        )}
         {activity && (
           <ActivityLine
             activity={activity}
@@ -321,7 +333,7 @@ export function CopyRow({
           />
         )}
         <span className="ms-auto flex min-w-0 max-w-full items-center gap-1">
-          {primary && (
+          {primary && !removing && (
             <button
               type="button"
               onClick={primary.run}
@@ -333,7 +345,7 @@ export function CopyRow({
             </button>
           )}
           <OverflowMenu
-            items={more}
+            items={removing ? [] : more}
             ariaLabel={tr("collection.more_actions", undefined, "More actions for this copy")}
             buttonTitle={tr("collection.more_actions", undefined, "More actions for this copy")}
           />

@@ -57,6 +57,8 @@ struct State {
     last_ms: AtomicU64,
     /// Unix ms the index last reached the disk (0: not since this engine started, or it failed).
     saved_ms: AtomicU64,
+    /// The copies removed while a scan may be running, with when: that scan may have seen them.
+    removed: Mutex<Vec<(Instant, String)>>,
 }
 
 fn state() -> &'static State {
@@ -72,7 +74,49 @@ fn state() -> &'static State {
         progress: scan::Progress::default(),
         last_ms: AtomicU64::new(0),
         saved_ms: AtomicU64::new(0),
+        removed: Mutex::default(),
     })
+}
+
+/// `lib` without the copies at `gone`: their games keep their other copies, and a game with none
+/// left goes too.
+fn without(lib: &Library, gone: &[String]) -> Library {
+    let mut lib = lib.clone();
+    for g in lib.games.values_mut() {
+        let had = g.locations.len();
+        g.locations.retain(|l| !gone.contains(&l.absolute_path));
+        if g.locations.len() != had {
+            let kinds: Vec<String> = g
+                .locations
+                .iter()
+                .map(|l| l.kind.split('.').next().unwrap_or("").to_string())
+                .collect();
+            g.sources.retain(|s| kinds.contains(s));
+            crate::collection::group::finish(g);
+        }
+    }
+    lib.games.retain(|_, g| !g.locations.is_empty());
+    lib.summary = crate::collection::group::summarize(&lib.games);
+    lib
+}
+
+/// Takes removed copies out of the index now, and out of what a scan already running finds.
+pub(crate) fn forget_copies(gone: &[String]) {
+    if gone.is_empty() {
+        return;
+    }
+    let s = state();
+    let now = Instant::now();
+    s.removed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .extend(gone.iter().map(|p| (now, p.clone())));
+    let mut lib = s.library.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(l) = lib.as_ref() {
+        *lib = Some(Arc::new(without(l, gone)));
+        // The index on disk still has them: the next scan writes it, changed or not.
+        s.saved_ms.store(0, Ordering::Relaxed);
+    }
 }
 
 /// A scan that found no change does not write the index again (it can be megabytes, and scans run
@@ -205,6 +249,19 @@ pub fn start_scan(deep: bool) -> Result<(), String> {
                 }
             }
         }
+        // Copies removed since this scan started: it may have listed them before they went.
+        let gone: Vec<String> = {
+            let mut removed = s.removed.lock().unwrap_or_else(|e| e.into_inner());
+            removed.retain(|(at, _)| *at >= started);
+            removed.iter().map(|(_, p)| p.clone()).collect()
+        };
+        let result = result.map(|lib| {
+            if gone.is_empty() {
+                lib
+            } else {
+                without(&lib, &gone)
+            }
+        });
         // The index is written before the status lock is taken: the status is read by async
         // handlers, and a save of a large index to a slow disk would hold each of them (and
         // the worker it runs on) for as long as the write takes. `running` stays true until
@@ -1160,5 +1217,44 @@ mod cover_tests {
         std::fs::write(&cover, png(64, 1)).unwrap();
         assert!(cover_thumbnail(&cover, 128).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod removed_tests {
+    use super::*;
+    use crate::collection::{group, Location};
+
+    #[test]
+    fn removed_copies_leave_the_index_and_take_an_empty_game_with_them() {
+        let mut games = std::collections::BTreeMap::new();
+        for (id, path, kind) in [
+            ("PPSA00001", "/g/a.pkg", "pkg"),
+            ("PPSA00001", "remote://nas/g/a.exfat", "mount.exfat"),
+            ("PPSA00002", "/g/b.pkg", "pkg"),
+        ] {
+            let l = Location {
+                absolute_path: path.into(),
+                kind: kind.into(),
+                size_bytes: 10,
+                ..Location::default()
+            };
+            group::place(&mut games, id, l);
+        }
+        games.values_mut().for_each(group::finish);
+        let lib = Library {
+            summary: group::summarize(&games),
+            games,
+            ..Library::default()
+        };
+        assert_eq!(lib.games["PPSA00001"].copies, 2);
+        let after = without(&lib, &["remote://nas/g/a.exfat".into(), "/g/b.pkg".into()]);
+        assert_eq!(after.games.len(), 1);
+        let g = &after.games["PPSA00001"];
+        assert_eq!((g.locations.len(), g.copies, g.is_duplicate), (1, 1, false));
+        assert_eq!(g.sources, vec!["pkg"]);
+        assert_eq!(after.summary.total_locations, 1);
+        assert_eq!(after.summary.total_size_bytes, 10);
+        assert_eq!(after.summary.reclaimable_bytes, 0);
     }
 }

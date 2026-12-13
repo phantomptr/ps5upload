@@ -780,6 +780,34 @@ pub(crate) fn set_console_settings(host: &str, changes: &Map<String, Value>) -> 
         })
 }
 
+/// The consoles on the list paired for Remote Play here, in the list's order: `(address, name)`
+/// (the name is empty when it has none). For "Play from another device" (join_self.rs).
+pub(crate) fn rp_paired_list() -> Vec<(String, String)> {
+    #[cfg(test)]
+    if let Some(l) = TEST_PAIRED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return l;
+    }
+    let doc = shared_state::read(DOC);
+    profiles_of(doc.value.as_ref())
+        .iter()
+        .map(|p| {
+            (
+                str_of(p, "host").trim().to_string(),
+                str_of(p, "name").trim().to_string(),
+            )
+        })
+        .filter(|(h, _)| !h.is_empty() && rp_paired(h))
+        .collect()
+}
+
+/// Tests: what [`rp_paired_list`] answers.
+#[cfg(test)]
+pub(crate) static TEST_PAIRED: Mutex<Option<Vec<(String, String)>>> = Mutex::new(None);
+
 /// Whether Remote Play is paired with the console at `host` on this engine.
 pub(crate) fn rp_paired(host: &str) -> bool {
     rp_keys_for(host, None).is_ok()

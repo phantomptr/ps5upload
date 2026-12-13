@@ -24,6 +24,8 @@ pub struct RemoteRangeSource {
     size: u64,
     /// Server host, for logs. Never the path or credentials.
     host: String,
+    /// The `remote://` path it was opened from.
+    path: String,
 }
 
 impl std::fmt::Debug for RemoteRangeSource {
@@ -61,6 +63,7 @@ impl RemoteRangeSource {
             file,
             size,
             host,
+            path: remote_path.to_string(),
         })
     }
 
@@ -70,6 +73,11 @@ impl RemoteRangeSource {
 
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    /// The `remote://` path it serves.
+    pub fn path(&self) -> &str {
+        &self.path
     }
 
     /// Bytes `[start, end]` inclusive. Called from the pkg-host's blocking producer thread,

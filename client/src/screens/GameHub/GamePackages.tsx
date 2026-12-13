@@ -37,6 +37,7 @@ import {
 import { installOffers } from "./collectionInstall";
 import { installStagedPkg, stagedPkgAction } from "./installStaged";
 import type { InstalledAddon } from "./installedAddons";
+import { deletePackageFile } from "./deletePackageFile";
 import { verifiedInstallKeys, versionWithVerified, withVerifiedAddons } from "./verifiedInstalls";
 
 type Tr = ReturnType<typeof useTr>;
@@ -127,7 +128,15 @@ function useDrivePackages(host: string | null, titleId: string) {
     };
   }, [pkgs, host]);
 
-  return { pkgs, meta, scanning, scanned, error, scan, autoScan };
+  /** A file that was deleted: gone from the list without another scan. */
+  const forget = (path: string) => {
+    if (!host) return;
+    const key = scanKey(host, titleId);
+    driveScans.set(key, (driveScans.get(key) ?? []).filter((p) => p.path !== path));
+    setPkgs((prev) => prev.filter((p) => p.path !== path));
+  };
+
+  return { pkgs, meta, scanning, scanned, error, scan, autoScan, forget };
 }
 
 function whereLabel(tr: Tr, s: PackageSource): string {
@@ -432,6 +441,24 @@ export function GamePackages({
     });
   }
 
+  /** Delete the row's package files on the PS5's drives, one item a file. */
+  const deleteItems = (sources: PackageSource[]): OverflowMenuItem[] =>
+    sources
+      .filter((s) => s.kind === "console")
+      .map((s, i) => ({
+        label: tr("game_pkgs_delete_file", undefined, "Delete the package file…"),
+        description: s.path,
+        icon: <Trash2 size={13} />,
+        destructive: true,
+        separator: i === 0,
+        disabled: sourceBusy(s),
+        testId: "game-pkg-delete",
+        onSelect: () =>
+          void deletePackageFile(host, s, confirm, tr).then((gone) => {
+            if (gone) drives.forget(s.path);
+          }),
+      }));
+
   const differentVersions = (sources: PackageSource[]) =>
     new Set(sources.map((s) => s.version)).size > 1;
 
@@ -441,8 +468,9 @@ export function GamePackages({
     sources: PackageSource[],
     again: boolean,
     isUpdate: boolean,
-    extra: OverflowMenuItem[] = [],
+    removeItems: OverflowMenuItem[] = [],
   ) {
+    const extra = [...removeItems, ...deleteItems(sources)];
     if (sources.length === 0 && extra.length === 0) return null;
     const first = sources[0];
     // Any of the row's files on its way in (an install from the ⋯ menu too): the row says so.

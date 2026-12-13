@@ -43,6 +43,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("app_icon/page.webmanifest"),
     ),
     (
+        "play.webmanifest",
+        MANIFEST,
+        include_bytes!("app_icon/play.webmanifest"),
+    ),
+    (
         "car.webmanifest",
         MANIFEST,
         include_bytes!("app_icon/car.webmanifest"),
@@ -100,7 +105,12 @@ mod tests {
             assert_eq!(t.as_deref(), Some(PNG), "{name}");
             assert!(b.starts_with(b"\x89PNG"), "{name}");
         }
-        for name in ["app.webmanifest", "page.webmanifest", "car.webmanifest"] {
+        for name in [
+            "app.webmanifest",
+            "page.webmanifest",
+            "play.webmanifest",
+            "car.webmanifest",
+        ] {
             let (s, t, b) = fetch(&format!("/app-icon/{name}")).await;
             assert_eq!(s, StatusCode::OK, "{name}");
             assert_eq!(t.as_deref(), Some(MANIFEST), "{name}");

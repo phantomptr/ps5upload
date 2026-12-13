@@ -45,6 +45,9 @@ export function bridgeWhy(why: unknown, reason: unknown): NetWhy {
 export interface BridgeOptions {
   WebSocketImpl?: typeof WebSocket;
   log?: (m: string) => void;
+  /** "Play from here": the invite names no certificate; the engine says whose answered, and this is
+   *  done before the socket opens (the hello proves this device for exactly that one). */
+  onAnswerFp?: (fp: string) => Promise<void>;
 }
 
 /** One try through the app's engine at `engineUrl` for the invite `inv`. */
@@ -74,7 +77,7 @@ export function bridgeSocket(engineUrl: string, inv: InternetInvite, o: BridgeOp
       this.ws = ws;
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
-        ws.send(JSON.stringify({ bridge: { v: 1, room: inv.room, fp: inv.fp, ...(inv.hub ? { hub: inv.hub } : {}) } }));
+        ws.send(JSON.stringify({ bridge: { v: 1, room: inv.room, ...(inv.fp ? { fp: inv.fp } : { self: true }), ...(inv.hub ? { hub: inv.hub } : {}) } }));
       };
       ws.onmessage = (e: MessageEvent) => {
         if (this.readyState === 1) {
@@ -82,7 +85,7 @@ export function bridgeSocket(engineUrl: string, inv: InternetInvite, o: BridgeOp
           return;
         }
         if (this.readyState !== 0 || typeof e.data !== "string") return;
-        let m: { bridge?: unknown; why?: unknown; reason?: unknown; path?: unknown };
+        let m: { bridge?: unknown; why?: unknown; reason?: unknown; path?: unknown; fp?: unknown };
         try {
           m = JSON.parse(e.data) as typeof m;
         } catch {
@@ -90,9 +93,15 @@ export function bridgeSocket(engineUrl: string, inv: InternetInvite, o: BridgeOp
         }
         if (m.bridge === "open") {
           this.path = m.path === "lan" || m.path === "tailscale" || m.path === "internet" ? m.path : null;
-          this.readyState = 1;
-          log(`bridge: open (${this.path ?? "?"})`);
-          this.onopen?.({ type: "open" } as Event);
+          const open = () => {
+            if (this.readyState !== 0) return;
+            this.readyState = 1;
+            log(`bridge: open (${this.path ?? "?"})`);
+            this.onopen?.({ type: "open" } as Event);
+          };
+          const fp = inv.fp || (typeof m.fp === "string" ? m.fp : "");
+          if (o.onAnswerFp) void o.onAnswerFp(fp).then(open, open);
+          else open();
         } else if (m.bridge === "failed") {
           const why = bridgeWhy(m.why, m.reason);
           log(`bridge: failed: ${why}`);

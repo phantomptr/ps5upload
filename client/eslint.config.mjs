@@ -43,6 +43,7 @@ export default tseslint.config(
       "dist-pad/**",
       "dist-join/**",
       "dist-rooms/**",
+      "dist-play/**",
       "node_modules/**",
       "src-tauri/**",
       "coverage/**",

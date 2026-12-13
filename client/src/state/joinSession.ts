@@ -16,6 +16,8 @@ import "../lib/padTouchpadNative";
 import { hubSocketUrl, rtcTransport, type JoinSocket } from "../join/rtcTransport";
 import { knockPlan } from "../lib/room/knock";
 import { myNetTier } from "../lib/room/myNet";
+import { isTauriEnv } from "../lib/tauriEnv";
+import { SelfPlay, type SelfTarget } from "../join/selfSession";
 import { deviceId, dropPass, friendKeys, passFor } from "../lib/room/played";
 import { APP_VERSION } from "../lib/room/version";
 import { getEngineUrl } from "./engine";
@@ -32,6 +34,11 @@ export function joinRelayUrl(engineUrl: string, target: string): string {
 interface JoinStoreState {
   session: JoinSession | null;
   link: JoinLink | null;
+  /** The session is the person's own PS5, hosted by their other PS5Upload ("Play on this
+   *  device"), not a friend's game. */
+  self: SelfPlay | null;
+  /** Plays it (whatever was joined before is left first). */
+  joinSelf: (target: SelfTarget) => SelfPlay;
   /** A new session for `link` (whatever was joined before is left first). */
   join: (link: JoinLink, name: string) => JoinSession;
   /** Leave the friend's game (says so to their engine). */
@@ -43,6 +50,34 @@ interface JoinStoreState {
 export const useJoinStore = create<JoinStoreState>((set, get) => ({
   session: null,
   link: null,
+  self: null,
+  joinSelf: (target) => {
+    get().leave();
+    const log = (m: string) => console.info(`[here] ${m}`);
+    const engineUrl = getEngineUrl();
+    // The app's own page may use the hub itself; a browser's page of the web UI may not (its
+    // origin is this home's, not one the hub takes): there this app's engine joins for it. The
+    // engine is also the second way when this device finds no direct path.
+    const direct = isTauriEnv() && typeof RTCPeerConnection !== "undefined";
+    const self = new SelfPlay({
+      target,
+      keysLive: () => useJoinPresence.getState().onScreen,
+      transport: (inv, onAnswerFp) => {
+        const Hub = direct ? rtcTransport(inv, { video: true, log, myNet: myNetTier, onAnswerFp }) : null;
+        return raceTransport(
+          () => [
+            ...(Hub ? [{ via: "hub" as const, make: () => new Hub("") as unknown as JoinSocket, pinned: true }] : []),
+            { via: "bridge" as const, make: () => bridgeSocket(engineUrl, inv, { log, onAnswerFp }), pinned: true },
+          ],
+          { room: inv.room, log },
+        );
+      },
+    });
+    set({ session: self.session, self, link: null });
+    useJoinPresence.setState({ host: self.session.snapshot.host, self: true, leave: () => get().leave() });
+    self.start();
+    return self;
+  },
   join: (link, name) => {
     get().session?.leave();
     // The one link for everywhere (12.1): peer to peer, as the friend's browser page does; ICE
@@ -119,20 +154,20 @@ export const useJoinStore = create<JoinStoreState>((set, get) => ({
       ...(room?.watch ? { role: "viewer" as const } : {}),
       keysLive: () => useJoinPresence.getState().onScreen,
     });
-    set({ session: s, link });
-    useJoinPresence.setState({ host: link.name, leave: () => get().leave() });
+    set({ session: s, link, self: null });
+    useJoinPresence.setState({ host: link.name, self: false, leave: () => get().leave() });
     s.start();
     return s;
   },
   leave: () => {
     get().session?.leave();
-    set({ session: null, link: null });
-    useJoinPresence.setState({ host: null, leave: null });
+    set({ session: null, link: null, self: null });
+    useJoinPresence.setState({ host: null, self: false, leave: null });
   },
   clear: () => {
     get().session?.stop();
-    set({ session: null, link: null });
-    useJoinPresence.setState({ host: null, leave: null });
+    set({ session: null, link: null, self: null });
+    useJoinPresence.setState({ host: null, self: false, leave: null });
   },
 }));
 

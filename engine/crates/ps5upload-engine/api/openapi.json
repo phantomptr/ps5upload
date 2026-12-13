@@ -12749,6 +12749,23 @@
         ],
         "type": "string"
       },
+      "PictureBody": {
+        "properties": {
+          "fps": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "height": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "height",
+          "fps"
+        ],
+        "type": "object"
+      },
       "PictureReq": {
         "properties": {
           "host": {
@@ -15022,6 +15039,21 @@
         ],
         "type": "object"
       },
+      "RenameBody": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "RenameOption": {
         "properties": {
           "all_languages": {
@@ -16609,6 +16641,40 @@
           "player",
           "user"
         ],
+        "type": "object"
+      },
+      "SelfSettingsBody": {
+        "properties": {
+          "addr": {
+            "description": "The console the card is for.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PictureBody"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The picture for other devices: 1080, 720 or 540 lines at 60 or 30 pictures a second."
+          },
+          "start": {
+            "description": "The host's devices may start Play and wake the PS5.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "SendBody": {
@@ -19435,7 +19501,15 @@
       },
       "TrashItem": {
         "properties": {
+          "folder": {
+            "description": "A game folder: it goes with everything in it.",
+            "type": "boolean"
+          },
           "game_id": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "How this copy goes: `trash` (recoverable) or `delete` (for good: always on a server,\nwhich has no trash); `none` when it can't be removed here.",
             "type": "string"
           },
           "name": {
@@ -19451,6 +19525,13 @@
           "path": {
             "type": "string"
           },
+          "server": {
+            "description": "The saved server it is on, by the name the user gave it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "size_bytes": {
             "minimum": 0,
             "type": "integer"
@@ -19464,14 +19545,16 @@
           "name",
           "game_id",
           "title",
-          "size_bytes"
+          "size_bytes",
+          "folder",
+          "mode"
         ],
         "type": "object"
       },
       "TrashPreview": {
         "properties": {
           "available": {
-            "description": "False when the copies cannot be removed here (no trash, and permanent delete is off).",
+            "description": "False when the copies cannot be removed here (no trash, and permanent delete is off).\nNever because of a copy on a server: that one is always deleted for good.",
             "type": "boolean"
           },
           "items": {
@@ -19481,7 +19564,7 @@
             "type": "array"
           },
           "mode": {
-            "description": "`trash` (recoverable) or `delete` (for good); `none` when unavailable.",
+            "description": "`trash` when every copy is recoverable, `delete` when any goes for good (each item has\nits own `mode`); `none` when unavailable.",
             "type": "string"
           },
           "token": {
@@ -24506,7 +24589,7 @@
     },
     "/api/collection/trash/apply": {
       "post": {
-        "description": "POST /api/collection/trash/apply: moves a preview's copies to the OS trash (recoverable).",
+        "description": "POST /api/collection/trash/apply: removes a preview's copies, on this computer to the OS\ntrash (or for good, as previewed), on a saved server for good. Each copy is checked again\nright before it goes. One that can't go, or stops half way, is in `problems`: why (`code`),\nand which of its files went and which are still there. The others still go.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24534,12 +24617,20 @@
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
           },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
           "default": {
             "$ref": "#/components/responses/Error",
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Moves a preview's copies to the OS trash (recoverable)",
+        "summary": "Removes a preview's copies, on this computer to the OS trash (or for good, as previewed), on a saved server for good",
         "tags": [
           "collection"
         ],
@@ -24551,7 +24642,7 @@
     },
     "/api/collection/trash/preview": {
       "post": {
-        "description": "POST /api/collection/trash/preview: what moving these copies to the trash would take.\nEvery path must be a copy in the index, and still be what the index says it is.",
+        "description": "POST /api/collection/trash/preview: what removing these copies would take. Every path must be\na copy in the index, inside a library folder, still what the index says it is, and not in use.\nOn this computer a copy goes to the trash (or for good where there is none and the user\nallowed that); one on a saved server is deleted for good, and its item says so (`mode`,\n`server`). A refusal a client can word has a `code` (`changed`, `in_use`, `read_only`,\n`offline`, `has_links`, `holds_root`, `holds_others`, `other`) and the `copy` it is about.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24594,7 +24685,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "What moving these copies to the trash would take",
+        "summary": "What removing these copies would take",
         "tags": [
           "collection"
         ],
@@ -31875,7 +31966,25 @@
     },
     "/api/join/self": {
       "get": {
-        "description": "`GET /api/join/self`: \"Play from another device\" as the host's card shows it: the\naddress to open (`page`, `page_url`), whether codes work now (`ready`, `why`: `internet_off`,\n`no_hub`, `hub_old`, `offline`, `hub_refused`), the code (`code`: `{code, display,\nexpires_in_s, console}` or null), the device playing now (`active`), the remembered devices\n(`devices`: `{id, name, added_unix, last_used_unix, console}`) and the host's name.",
+        "description": "`GET /api/join/self`: \"Play from another device\" as the host's card shows it: the\naddress to open (`page`, `page_url`), whether codes work now (`ready`, `why`: `internet_off`,\n`no_hub`, `hub_old`, `offline`, `hub_refused`), the code (`code`: `{code, display,\nexpires_in_s, console}` or null), the device playing now (`active`), the remembered devices\n(`devices`: `{id, name, added_unix, last_used_unix, console}`) and the host's name. Also\nwhether the host's devices may start Play (`start`), whether one could on `addr`\n(`can_start`: false, the PS5 isn't paired for Remote Play here), a device whose start is\nunder way (`starting`) and the last session one started (`started`).",
+        "parameters": [
+          {
+            "description": "The console the card is for: `can_start` is about it.",
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -31899,13 +32008,22 @@
         ],
         "x-ps5upload": {
           "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
           "response_schema": "json-unknown"
         }
       }
     },
     "/api/join/self/code": {
       "post": {
-        "description": "`POST /api/join/self/code {addr}`: a new code for `addr` (the old one stops working), good\nfor 10 minutes and once. Answers the view; 409 `internet_off` (Settings › Play Together ›\nInvites work is Home network only) or `no_hub` (no usable hub or certificate), 500\n`no_random`.",
+        "description": "`POST /api/join/self/code {addr}`: a new code for `addr` (the old one stops working), good\nfor 10 minutes and once. Answers the view; 409 `internet_off` (Settings › Play Together ›\nInvites work is Home network only) or `no_hub` (no usable hub or certificate), 500\n`no_random`. 409 `not_paired` when no device could play with it: the PS5 isn't paired for Remote\nPlay here and nothing streams from it.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -32011,6 +32129,53 @@
         }
       }
     },
+    "/api/join/self/find": {
+      "get": {
+        "description": "`GET /api/join/self/find?l=<lookup id>`: the hub's `/self/find` (the sealed blobs under a\ncode's lookup id), its answers passed on as they are, for \"Play from here\" in an app whose page\nthe hub does not take. Only the lookup id comes here, never the code. 400 `bad` for anything\nthat is not one. Never cached.",
+        "parameters": [
+          {
+            "description": "A code's lookup id (16 base64url characters, from its first 3 characters only).",
+            "in": "query",
+            "name": "l",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The handler builds this answer in a way the generator cannot read."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "none"
+        }
+      }
+    },
     "/api/join/self/forget": {
       "post": {
         "description": "`POST /api/join/self/forget {id}`: forgets a remembered device (it needs a code again), and\nlets it go if it plays now. Answers the view; 404 `no_device`.",
@@ -32052,6 +32217,108 @@
         ],
         "x-ps5upload": {
           "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/join/self/rename": {
+      "post": {
+        "description": "`POST /api/join/self/rename {id, name}`: the name a remembered device is listed under. Answers\nthe view; 404 `no_device`, 400 `bad` (no name).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The name a remembered device is listed under",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/join/self/settings": {
+      "post": {
+        "description": "`POST /api/join/self/settings {start?, picture?: {height, fps}, addr?}`: whether the host's\ndevices may start Play and wake the PS5 (on unless turned off; off, a device let in waits for\nthe host to start Play), and the picture a session they start has (1080, 720 or 540 at 60 or\n30; until one is chosen, the last one used here). What is left out stays. Answers the view; 400\n`bad` for another picture.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelfSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
           "response_schema": "json-unknown"
         }
       }
@@ -36267,6 +36534,15 @@
                         },
                         "reason": {
                           "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "ok": {
+                          "type": "boolean"
                         }
                       },
                       "type": "object"

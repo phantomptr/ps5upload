@@ -155,6 +155,7 @@ import { useTr } from "../../state/lang";
 import { useSmpState } from "./SmpNeeded";
 import { krakenRuns, useMounterFor } from "../../lib/mounter";
 import { formatDuration } from "../../lib/formatDate";
+import { isSmpMountSource } from "../../lib/mountPaths";
 import { driveLabel, namedDriveOf } from "../../lib/driveNames";
 
 // Module-level limiter shared across every LibraryRow mounted at once.
@@ -315,6 +316,8 @@ function CappedRows({
 interface PendingConfirm {
   kind: "delete" | "chmod";
   entry: LibraryEntry;
+  /** A game inside this mounted disk image: deleting it deletes the image. */
+  image?: string | null;
 }
 
 /** Two-phase Move busy state. We split the spinner messages so the
@@ -690,19 +693,37 @@ function LibraryRowImpl({
   }, [entry.kind, entry.path, host]);
 
   // A game on this row runs now: the row's own title, or (an image) the ones registered from it.
+  const titlesInImage = (image: string): string[] => {
+    const libState = libraryForHost(useLibraryStore.getState(), host);
+    return (libState.entries ?? [])
+      .filter((e) => e.kind === "game" && !!e.titleId && findOwningImage(libState, e.path) === image)
+      .map((e) => e.titleId as string);
+  };
   const titlesOfRow = (): string[] => {
     if (entry.kind === "game") return entry.titleId ? [entry.titleId] : [];
-    const libState = libraryForHost(useLibraryStore.getState(), host);
-    const inside = (libState.entries ?? [])
-      .filter((e) => e.kind === "game" && !!e.titleId && findOwningImage(libState, e.path) === entry.path)
-      .map((e) => e.titleId as string);
+    const inside = titlesInImage(entry.path);
     return registeredTitle ? [...new Set([registeredTitle.titleId, ...inside])] : inside;
   };
   const rowIsRunning = titlesOfRow().some((id) => runningTitleIds.has(id));
+  // A game inside a mounted image goes with its image: its "folder" is only the image's inside,
+  // read-only or gone at the next unmount, and the space is the image file's.
+  const deletePath = fromImagePath ?? entry.path;
+  const deleteIsRunning =
+    rowIsRunning || (!!fromImagePath && titlesInImage(fromImagePath).some((id) => runningTitleIds.has(id)));
   // The console's list points at this path: a home-screen tile, or a mount.
   const registeredHere =
     entry.kind === "game" ? registeredBySource.has(entry.path) : !!registeredTitle;
-  const tiedToConsole = registeredHere || !!currentMount;
+  const tiedToConsole = registeredHere || !!currentMount || !!fromImagePath;
+  /** Unmount `image` before its file goes. ShadowMount+ lets its own mounts go by itself once the
+   *  file is gone. A mount of ours that is in use keeps the file. */
+  const unmountForDelete = async (image: string, mount: string) => {
+    if (isSmpMountSource(mount)) return;
+    await fsUnmount(consoleAddr(host), mount).catch((e: unknown) => {
+      if (/busy/i.test(e instanceof Error ? e.message : String(e))) throw e;
+      console.warn(`unmount before removal failed:`, e);
+    });
+    useLibraryStore.getState().removeMount(host, image);
+  };
   /** Take the row off the console's lists before its files go, as Unmount does: left behind they
    *  are a tile that does not launch ("ghost tiles", 0x80980103). Best effort: the row may
    *  already be unregistered, and the delete or move decides the outcome. */
@@ -714,10 +735,17 @@ function LibraryRowImpl({
       }
       await new Promise((resolve) => setTimeout(resolve, 400));
     }
-    if (currentMount) {
-      await fsUnmount(addr, currentMount).catch((e: unknown) => console.warn(`unmount before removal failed:`, e));
-      useLibraryStore.getState().removeMount(host, entry.path);
+    if (currentMount) await unmountForDelete(entry.path, currentMount);
+  };
+  /** [`releaseFromConsole`] for the image this game is inside: every game in it, then its mount. */
+  const releaseImage = async (image: string) => {
+    const ids = [...new Set([...titlesOfRow(), ...titlesInImage(image)])];
+    for (const id of ids) {
+      await appUnregister(consoleAddr(host), id, { registrationOnly: true }).catch((e: unknown) => console.warn(`appUnregister(${id}) failed:`, e));
     }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const mount = mountMap.get(image) ?? pendingMounts.get(image);
+    if (mount) await unmountForDelete(image, mount);
   };
 
   const runDelete = async () => {
@@ -734,16 +762,17 @@ function LibraryRowImpl({
       .getState()
       .start("library-delete", tr("library_activity_deleting", { name: entry.name }, "Deleting {name}"), {
         addr: consoleAddr(host),
-        fromPath: entry.path,
+        fromPath: deletePath,
         files: 1,
       });
     let okOutcome = true;
     let errMsg: string | null = null;
     try {
-      await releaseFromConsole();
-      await fsDelete(consoleAddr(host), entry.path);
+      if (fromImagePath) await releaseImage(fromImagePath);
+      else await releaseFromConsole();
+      await fsDelete(consoleAddr(host), deletePath);
       forgetGameMeta(host, entry.path);
-      audit("fs_delete", withConsolePrefix(host, entry.path));
+      audit("fs_delete", withConsolePrefix(host, deletePath));
       onChanged();
     } catch (e) {
       okOutcome = false;
@@ -1494,6 +1523,19 @@ function LibraryRowImpl({
       imageKey = fromImagePath;
     }
     if (!mountPointToUnmount) return;
+    if (isSmpMountSource(mountPointToUnmount)) {
+      // The helper can't unmount it, and taking the game off the home screen first would only last
+      // until ShadowMount+'s next scan: say what works instead.
+      setError(null);
+      setMountNote(
+        tr(
+          "library_unmount_smp",
+          undefined,
+          "ShadowMount+ mounted this image, so only ShadowMount+ can unmount it. To take the game off this PS5, delete the image here, or use Move to put it outside ShadowMount+'s folders: ShadowMount+ then lets it go by itself.",
+        ),
+      );
+      return;
+    }
     setBusy("unmount");
     setError(null);
     setMountNote(null);
@@ -2538,13 +2580,14 @@ function LibraryRowImpl({
                     ),
             });
             items.push({
-              label: tr("library_delete", undefined, "Delete"),
+              label: tr("collection.delete_action", undefined, "Delete…"),
               icon: <Trash2 size={12} />,
-              onSelect: () => setConfirm({ kind: "delete", entry }),
-              disabled: busy !== null || rowIsRunning,
+              onSelect: () => setConfirm({ kind: "delete", entry, image: fromImagePath }),
+              disabled: busy !== null || deleteIsRunning,
               loading: busy === "delete",
               destructive: true,
-              title: rowIsRunning
+              separator: true,
+              title: deleteIsRunning
                 ? tr("library_close_game_first", undefined, "This game is running. Close it first.")
                 : tr(
                     "library_delete_tooltip",
@@ -2753,7 +2796,7 @@ function LibraryRowImpl({
         <ConfirmRow
           confirm={confirm}
           tied={tiedToConsole}
-          drive={namedDriveOf(confirm.entry.path, volumes)}
+          drive={namedDriveOf(confirm.image ?? confirm.entry.path, volumes)}
           busy={busy !== null}
           onCancel={() => setConfirm(null)}
           onRun={confirm.kind === "delete" ? runDelete : runChmod}
@@ -3810,15 +3853,21 @@ export function ConfirmRow({
   onRun: () => void;
 }) {
   const tr = useTr();
-  const { kind, entry } = confirm;
+  const { kind, entry, image } = confirm;
   const message =
     kind === "delete"
       ? (drive ? `${tr("fs_delete_on_drive", { drive }, "On {drive}.")} ` : "") +
-        tr(
-          "library_confirm_delete",
-          { name: entry.name },
-          `Delete "${entry.name}"? This removes the path recursively from your PS5 and can't be undone.`,
-        ) +
+        (image
+          ? tr(
+              "library_confirm_delete_image",
+              { name: entry.name, image },
+              `"${entry.name}" is inside the disk image ${image}. Delete the whole image, with everything in it? This can't be undone.`,
+            )
+          : tr(
+              "library_confirm_delete",
+              { name: entry.name },
+              `Delete "${entry.name}"? This removes the path recursively from your PS5 and can't be undone.`,
+            )) +
         (tied
           ? ` ${tr("library_confirm_delete_tied", undefined, "It is registered or mounted on the PS5: it is taken off first, so its home-screen tile goes too.")}`
           : "")

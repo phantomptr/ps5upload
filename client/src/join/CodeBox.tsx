@@ -6,6 +6,7 @@
 import { useState } from "react";
 
 import { useTr } from "../state/lang";
+import { handCode, readAnyCode } from "./anyCode";
 import { parseJoinLink } from "../lib/joinProtocol";
 import { lookUpCode, type FoundRoom } from "../lib/room/roomCode";
 import type { RoomsSource } from "../lib/room/hubRooms";
@@ -32,6 +33,12 @@ export function CodeBox({ source, title, onRoom }: { source: RoomsSource; title?
   const [miss, setMiss] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const go = async () => {
+    // A code from Another device at home typed here: their own PS5's page takes it.
+    const any = readAnyCode(text);
+    if (any.kind === "self" && location.pathname.endsWith("/")) {
+      handCode(any.code);
+      return location.assign("../me/");
+    }
     setBusy(true);
     const r = await lookUpCode(text, source, (t) => !!parseJoinLink(t)).finally(() => setBusy(false));
     if ("link" in r) {

@@ -1634,6 +1634,28 @@ pub async fn install_handler(
         )
             .into_response();
     }
+    // Held until the install ends: the package can't be deleted from the Collection meanwhile.
+    let reading = match &req.source {
+        Source::HostFile(path) => Some(path.clone()),
+        Source::Remote { connection, path } => Some(format!(
+            "remote://{connection}/{}",
+            path.trim_start_matches('/')
+        )),
+        Source::ConsolePath(_) | Source::Url(_) => None,
+    };
+    let reading = match reading
+        .map(|p| crate::image_edit_in_place::Reading::take(std::path::Path::new(&p)))
+        .transpose()
+    {
+        Ok(r) => r,
+        Err(why) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({"ok":false,"error":why})),
+            )
+                .into_response()
+        }
+    };
     let job = match state.jobs.begin(&req.ps5_addr) {
         Ok(j) => j,
         Err(active) => {
@@ -1647,6 +1669,7 @@ pub async fn install_handler(
     let st = state.clone();
     let job2 = job.clone();
     tokio::spawn(async move {
+        let _reading = reading;
         // Released however the task ends (finalize also releases it on the normal path).
         let _slot = SlotRelease::new(st.clone(), job2.clone());
         run_install(st, job2, req).await;

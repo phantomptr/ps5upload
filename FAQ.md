@@ -374,14 +374,14 @@ With a **Play Room** (13.0.0; before that it was called Play Together). Your fri
 phone, tablet, computer or TV, or their own PS5 or PS4 with **PS5Upload Play**, on your network or
 anywhere else, and plays your PS5 as Player 2, 3 or 4 while you play as Player 1.
 
-1. **Make your room.** Open **Play › Play Room › Your room**: pick a name, the size (2, 3 or 4
+1. **Make your room.** Open **Play › Rooms › Your room**: pick a name, the size (2, 3 or 4
    players), who can see it and an optional password, then press **Create a Play Room**. It starts
    Remote Play and opens your room. While you play, **Play Room** on the picture's bar (on a phone:
    **⋯ › Play Room**) opens it again.
 2. **Invite.** Your friend scans the QR code with their phone's camera, or you send the link
    (**Copy link**, or **Share** on a phone). The same link works on your Wi-Fi and over the
    internet. With the PS5Upload app they can instead type the room code (like `K7M-2QX`; it works
-   from anywhere) in **Play › Play Room › Join with a code/link**, pick you under **Playing
+   from anywhere) in **Play › Rooms › Join with a code/link**, pick you under **Playing
    nearby**, or find your room under **Rooms** when it is Public. No app? The link opens a page in any browser.
    The page first asks **How do you want to play?**: **Open in the PS5Upload app** (with a link
    to download it), **Play in this browser**, **Play on my PS5 / PS4** (PS5Upload Play on their
@@ -426,7 +426,7 @@ their controller plays.
 - **Chat and voice** (13.0.0), when the room has them: see "Can we chat and talk in a Play Room?".
 - **Leave** is always one tap away, also while it waits or reconnects.
 
-In the PS5Upload app the same happens in **Play › Play Room › Join with a code/link**: paste the
+In the PS5Upload app the same happens in **Play › Rooms › Join with a code/link**: paste the
 link, type the room code, press **Scan QR** (Android and desktop; the app asks for the camera the
 first time), or pick a host under **Playing nearby**. On an iPhone, point the Camera app at the
 code: it opens the invite. An invite opened on a phone with the app closed lands straight on the
@@ -568,7 +568,7 @@ network and blocks it).
 **Q: A link asks "Open in the PS5Upload app?". What should I pick?**
 A Play Room invite, a phone controller link or a watch link opened in a browser asks first
 (11.0.1). **Open in the app** opens the PS5Upload app on that device (Windows, macOS, Linux,
-Android or iPhone) through a `ps5upload://` link: an invite opens in **Play › Play Room › Join with
+Android or iPhone) through a `ps5upload://` link: an invite opens in **Play › Rooms › Join with
 a code/link** ready to join, a controller link makes the device that computer's controller.
 **Continue in browser** plays in the page, no app needed. Tick **Remember my choice on this
 device** to skip the question next time. If **Open in the app** does nothing, the app isn't on that
@@ -3497,6 +3497,28 @@ Open **Play › Set up** (or Set up Play on Home). It is a checklist that reads 
 
 Need help setting up Remote Play on a jailbroken PS5? This video by Modded Warfare walks through it step by step: [Play Online with your friends via Remote Play on a Jailbroken PS5!](https://youtu.be/Q5JqpK48Bjc). The console side (the jailbreak, the kernel patcher and the sign-in payload) isn't part of PS5Upload, so the video is the best place to start for it. Play uses the PS5's own Remote Play, so that has to work on the console first; once it does, the checklist above takes care of the rest.
 
+**Q: How do I play my PS5 in my car, on a laptop or away from home?**
+1. At home, set up Play once (**Play › Set up**), then open **Play › Another device** and press
+   **Get a code**. It works once, for 10 minutes.
+2. On the other device, open **ps5upload.phantomptr.com/me** (in a car, **/car**) and type the code.
+   If that device has the PS5Upload app, use **Play on this device** under Play › Another device.
+3. Choose **Remember** there, and next time you only press Play.
+
+PS5Upload at home wakes the PS5, starts the stream and ends it about a minute after you left.
+Nobody has to be at home, but the computer (or server) with PS5Upload must be on and online, and
+the PS5 on or in rest mode. Whoever has the code plays as you, so use it only on your own devices;
+**Forget** takes a device off at any time. If the PS5 asks for your login passcode, you type it on
+the other device; it goes to the PS5 and isn't kept. One device plays at a time, and a PS5 that is
+already streaming to another PS5Upload is left alone. Needs **Invites work: Anywhere**
+(Settings › App › Play Room).
+
+**Q: How do I get full screen in a Tesla?**
+Park the car and press **Full screen** on ps5upload.phantomptr.com/car. Most cars keep their
+address bar, so the page then offers the way through YouTube: tap **Full screen**, then **Go to
+Site** on YouTube's page, and you come back without the bar. That view may have a memory of its
+own and need your code once more. The car's browser decides all this, so it can change with an
+update; if it doesn't work, open **Having trouble?** there and send us a photo of the line it shows.
+
 **Q: How does Remote Play work on a phone?**
 Held upright, the picture is at the top and its controls are under it: **Full screen**, **Stop**
 and a **⋯** menu with Stats, Screenshot, Record a clip, Picture in picture, Settings and volume. In full screen held upright,
@@ -4238,8 +4260,8 @@ online", "unreachable", or "Update PS5Upload to use internet rooms").
 **Q: What is a Play Room?**
 Your PS5 game, opened to friends (13.0.0; it used to be called Play Together). You stream your PS5
 with Play, and friends join as Player 2, 3 and 4 from a phone, a computer, a TV or their own PS5,
-each with their own controller. Open it in **Play › Play Room**, which has three tabs: **Your
-room** (make and run yours), **Rooms** (find one to join) and **Join with a code/link**. "How do I
+each with their own controller. Open it in **Play › Rooms**, which has three parts: **Your
+room** (make and run yours), **Find a room** (one to join) and **Join with a code/link**. "How do I
 play with a friend as Player 2?" walks through a first game.
 
 Making a room asks for a **name** (3 to 32 characters), the **size** (2, 3 or 4 players, you
@@ -4255,13 +4277,13 @@ No. Only the person hosting the room needs a PS5. To join as a player or ask to 
 - **In a browser** (a computer, phone or tablet): nothing to install. Open your friend's invite
   link, or find a room on the website's **Rooms** page, and ask to join or to watch.
 - **In the app** (Windows, macOS, Linux, Android, iOS, or the Docker web UI): no PS5 added. On the
-  first start, **I only want to join friends** skips adding one; **Play** then opens on **Rooms**,
+  first start, **I only want to join friends** skips adding one; **Play** then opens on **Find a room**,
   and **Join with a code/link** takes your friend's link or code. A PS5 you added that is off or
   away does not get in the way either.
 - **On a friend's PS5 or PS4**: PS5Upload Play (see "PS5Upload Play (on a friend's PS5)").
 
 To play, a controller (or the on-screen one on a phone or tablet) helps; to talk, a microphone.
-Someone watching needs neither. Hosting a room, and Play my PS5, need a PS5 added in the app.
+Someone watching needs neither. Hosting a room, and Play here, need a PS5 added in the app.
 
 **Q: Who can find my Play Room, and who gets in?**
 **Who can see it** (13.0.0):
@@ -4307,7 +4329,7 @@ or long numbers.
 **Q: How do I find a room to join?**
 In **Rooms** (13.0.0), in three places with the same rooms:
 
-- **The app:** **Play › Play Room › Rooms**: **Your friends' rooms** (people you've played with),
+- **The app:** **Play › Rooms › Find a room**: **Your friends' rooms** (people you've played with),
   **Nearby** (games on your network) and **Public rooms**.
 - **The website's Rooms page** (`https://ps5upload.phantomptr.com/rooms/`): pick a room, then
   choose how to play: the PS5Upload app, this browser, **Play on my PS5 / PS4**, or **Watch** (see
@@ -4451,7 +4473,7 @@ shows as **Tailscale**.
 **Q: How does a room code work?**
 Every open room has a room code: 6 letters and numbers, like `K7M-2QX` (13.1.10). It finds the room
 from anywhere, also when your friend isn't on your network, whether the room is Public or Private.
-Your room panel shows it with **Copy code**. Your friend types it in the app (**Play › Play Room ›
+Your room panel shows it with **Copy code**. Your friend types it in the app (**Play › Rooms ›
 Join with a code/link**), under **Have a room code?** on the website's Rooms page or join page, or
 in PS5Upload Play (**Enter a room code**). If the room has a password they are asked for it, and you
 still let them in (unless they've played with you and you let those people in without asking). A
@@ -4525,7 +4547,7 @@ Two ways (13.0.0):
 
 - **ProsperoStore** on the PS5.
 - **PS5Upload**, from any of: **Settings › This PS5 › PS5Upload Play**, the **Play Room** screen
-  (Play › Play Room › Your room, before you create a room), or **Minion**'s Home on the PS5.
+  (Play › Rooms › Your room, before you create a room), or **Minion**'s Home on the PS5.
   **Install**, **Update**, **Open on the PS5** and **Remove** are there (Remove can keep its
   settings, or delete them and the paired computers too).
 
@@ -4544,7 +4566,7 @@ Pairing is needed only to host from the PS5; joining a game needs none. Once per
 
 - **With the helper running** on that PS5, it pairs by itself: no code to type.
 - **Without the helper**, choose **Pair with PS5Upload on …** in PS5Upload Play (or **Show a pairing
-  code**), then type the code from the TV in PS5Upload: **Play › Play Room**, on the
+  code**), then type the code from the TV in PS5Upload: **Play › Rooms**, on the
   **PS5Upload Play** card (**Code on the TV**, **Pair**).
   The TV counts down how long the code works, and too many wrong codes lock it for a while.
 

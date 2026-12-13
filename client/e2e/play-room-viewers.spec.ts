@@ -143,7 +143,7 @@ test("the Viewers setting: Off to 16 when creating a room and live, with the upl
   const { room } = await setUp(page);
   room.anywhere = true;
   await page.goto("/play", { waitUntil: "domcontentloaded" });
-  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   const create = page.getByTestId("room-create");
   // Viewers is one of the few settings shown without opening Advanced.
   // What the engine keeps (2), with what a viewer is and costs.
@@ -204,7 +204,7 @@ test("an ask to watch, players and viewers in two groups, pause and resume, a se
   const { room, pause } = await setUp(page);
   room.guests.push({ id: 4, name: "Sam", player: 2, state: "playing", role: "player", caps: ["viewers", "ready"], connected: true });
   await page.goto("/play", { waitUntil: "domcontentloaded" });
-  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   await toRoomCheck(page);
   await page.getByTestId("pt-start-invite").click();
   const panel = page.getByTestId("pt-panel");
@@ -339,7 +339,7 @@ test("a viewer asks for a seat: on their row, over the picture, away from Play; 
   // Old's app is too old to watch: the engine says so (`can_watch: false`).
   room.guests.push({ id: 5, name: "Old", player: 3, state: "playing", role: "player", caps: [], can_watch: false, connected: true });
   await page.goto("/play", { waitUntil: "domcontentloaded" });
-  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   await toRoomCheck(page);
   await page.getByTestId("pt-start-invite").click();
   const panel = page.getByTestId("pt-panel");
@@ -387,7 +387,7 @@ test("a viewer asks for a seat: on their row, over the picture, away from Play; 
 test("many wrong room codes: the host is told and makes a new code in one press", async ({ page }) => {
   const { room } = await setUp(page);
   await page.goto("/play", { waitUntil: "domcontentloaded" });
-  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   await toRoomCheck(page);
   await page.getByTestId("pt-start-invite").click();
   const panel = page.getByTestId("pt-panel");

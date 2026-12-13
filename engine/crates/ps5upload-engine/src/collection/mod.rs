@@ -22,6 +22,7 @@ pub mod junk;
 pub mod online;
 pub mod organize;
 pub mod organize_fs;
+pub mod remove;
 pub mod scan;
 pub mod split;
 pub mod store;

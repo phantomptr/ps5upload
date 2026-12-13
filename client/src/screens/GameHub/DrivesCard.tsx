@@ -2,7 +2,7 @@ import { CircleDot, HardDrive, PackageOpen, ShieldCheck, Trash2 } from "lucide-r
 import { useNavigate } from "react-router";
 
 import type { GameView } from "../../api/games";
-import { Button, Card } from "../../components";
+import { Button, Card, ErrorCard } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { bestConvertible } from "../../lib/collectionConvert";
 import { formatCollectionBytes } from "../../lib/collectionView";
@@ -10,7 +10,7 @@ import { duplicateSets, identicalCopies } from "../../lib/extraCopies";
 import { isRemotePath } from "../../lib/remotePath";
 import { useCollectionStore } from "../../state/collection";
 import { useTr } from "../../state/lang";
-import { trashCopies } from "../Collection/trashCopies";
+import { trashCopies, type RemovalTrouble } from "../Collection/trashCopies";
 import { CopyRow } from "./CopyRow";
 import { KeepCopyPicker } from "./KeepCopyPicker";
 import { useSmpState } from "./SmpNeeded";
@@ -53,12 +53,24 @@ export function DrivesCard({
     : null;
   // A package row's button depends on whether Kraken Mount runs there: read it once.
   useSmpState(connectedHost && copies.some((l) => l.type === "pkg") ? connectedHost : "");
+  const [removing, setRemoving] = useState<string[]>([]);
+  // What could not be removed, and why: here, beside the copies, until the next try.
+  const [trouble, setTrouble] = useState<RemovalTrouble | null>(null);
   const trash = (paths: string[]) =>
-    void trashCopies(paths, confirm, tr).then(onChanged);
-  // Duplicate cleanup (#1096): each release with more than one copy on this computer. Only copies
+    void trashCopies(paths, confirm, tr, () => {
+      setTrouble(null);
+      setRemoving(paths);
+    })
+      .then((left) => {
+        setTrouble(left);
+        onChanged();
+      })
+      .finally(() => setRemoving([]));
+  // Duplicate cleanup (#1096): each release with more than one copy that can be removed from here
+  // (a copy on a server always can; one on this computer needs a Trash, or leave to do without). Only copies
   // known to be the same bytes are cleaned up in one press; otherwise the user picks the one to keep.
   const sets = duplicateSets({
-    locations: copies.filter((l) => !isRemotePath(l.absolute_path)),
+    locations: copies.filter((l) => canTrash || isRemotePath(l.absolute_path)),
   });
   const identical = sets.length > 0 && sets.every((s) => identicalCopies(s));
   const extra = sets.flatMap((s) => s.slice(1));
@@ -142,6 +154,11 @@ export function DrivesCard({
           )}
         </p>
       )}
+      {trouble && (
+        <div className="mb-3">
+          <ErrorCard title={trouble.title} detail={trouble.detail} onDismiss={() => setTrouble(null)} />
+        </div>
+      )}
       {copies.length === 0 ? (
         <p className="text-sm text-[var(--color-muted)]">
           {tr(
@@ -152,7 +169,7 @@ export function DrivesCard({
         </p>
       ) : (
         <>
-          {canTrash && sets.length > 0 && (
+          {sets.length > 0 && (
             <div className="mb-3">
               {identical ? (
                 <Button
@@ -179,11 +196,19 @@ export function DrivesCard({
                   leftIcon={<CircleDot size={13} />}
                   data-testid="game-choose-keep"
                   onClick={() => setPicking(true)}
-                  title={tr(
-                    "collection.choose_keep_hint",
-                    undefined,
-                    "Pick the copy to keep. The others go to the Trash. Updates and DLC stay.",
-                  )}
+                  title={
+                    sets.flat().some((l) => isRemotePath(l.absolute_path))
+                      ? tr(
+                          "collection.pick_server_note",
+                          undefined,
+                          "A copy on a server is deleted for good: a server has no Trash.",
+                        )
+                      : tr(
+                          "collection.choose_keep_hint",
+                          undefined,
+                          "Pick the copy to keep. The others go to the Trash. Updates and DLC stay.",
+                        )
+                  }
                 >
                   {tr(
                     "collection.choose_keep",
@@ -213,7 +238,9 @@ export function DrivesCard({
                   title: view?.title ?? "",
                   titleId: view?.title_id ?? "",
                 }}
-                onTrash={canTrash ? trash : undefined}
+                // Offered without a Trash too: the answer says which setting allows it.
+                onTrash={trash}
+                removing={removing.includes(l.absolute_path)}
                 onSend={() => onSend(l.absolute_path)}
               />
             ))}

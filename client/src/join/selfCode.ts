@@ -65,21 +65,42 @@ function subtleOf(c: Crypto | undefined = globalThis.crypto): SubtleCrypto {
   return c.subtle;
 }
 
+/** What a page without WebCrypto uses instead (selfSoftCrypto.ts): the app's web UI over http. */
+export interface SelfCrypto {
+  sha256(b: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>;
+  hmac(key: Uint8Array<ArrayBuffer>, msg: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>;
+  pbkdf2(pw: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>, rounds: number): Promise<Uint8Array<ArrayBuffer>>;
+  /** AES-256-GCM; rejects when it does not open. */
+  open(key: Uint8Array<ArrayBuffer>, nonce: Uint8Array<ArrayBuffer>, aad: Uint8Array<ArrayBuffer>, sealed: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>;
+}
+let soft: SelfCrypto | null = null;
+/** Use `c` where this page has no WebCrypto (null: nothing). */
+export function setSoftCrypto(c: SelfCrypto | null): void {
+  soft = c;
+}
+/** Codes can be checked on this page. */
+export const canCheckCodes = (): boolean => !!globalThis.crypto?.subtle || !!soft;
+const softNow = (): SelfCrypto | null => (globalThis.crypto?.subtle ? null : soft);
+
 /** The lookup id for the hub: made from the code's first 3 characters only. */
 export async function selfLookupId(code: string): Promise<string> {
-  const d = await subtleOf().digest(
-    "SHA-256",
-    enc(`${DOMAIN}lookup:${code.slice(0, 3)}`),
-  );
+  const text = enc(`${DOMAIN}lookup:${code.slice(0, 3)}`);
+  const s = softNow();
+  const d = s ? await s.sha256(text) : await subtleOf().digest("SHA-256", text);
   return b64url(new Uint8Array(d)).slice(0, 16);
 }
+
+/** A blob's key: WebCrypto's own, or the bytes for the one without. */
+export type SelfKey = CryptoKey | Uint8Array<ArrayBuffer>;
 
 /** The blob's AES-256-GCM key, from the whole code (slow on purpose). */
 export async function selfBlobKey(
   code: string,
   lid: string,
   rounds: number = SELF_KDF_ROUNDS,
-): Promise<CryptoKey> {
+): Promise<SelfKey> {
+  const js = softNow();
+  if (js) return js.pbkdf2(enc(code), enc(DOMAIN + lid), rounds);
   const s = subtleOf();
   const base = await s.importKey("raw", enc(code), "PBKDF2", false, [
     "deriveKey",
@@ -110,7 +131,7 @@ export interface SelfTicket {
 
 /** Opens one blob with `key`; null when it is not this code's (or not a blob at all). */
 export async function openSelfBlob(
-  key: CryptoKey,
+  key: SelfKey,
   lid: string,
   blob: string,
 ): Promise<SelfTicket | null> {
@@ -119,15 +140,10 @@ export async function openSelfBlob(
   try {
     const b = fromB64url(blob);
     if (!b) return null;
-    const plain = await subtleOf().decrypt(
-      {
-        name: "AES-GCM",
-        iv: b.slice(0, 12),
-        additionalData: enc(DOMAIN + lid),
-      },
-      key,
-      b.slice(12),
-    );
+    const plain =
+      key instanceof Uint8Array
+        ? await softNow()!.open(key, b.slice(0, 12), enc(DOMAIN + lid), b.slice(12))
+        : await subtleOf().decrypt({ name: "AES-GCM", iv: b.slice(0, 12), additionalData: enc(DOMAIN + lid) }, key, b.slice(12));
     const v = JSON.parse(new TextDecoder().decode(plain).trimEnd()) as Record<
       string,
       unknown
@@ -159,7 +175,7 @@ export async function openSelfBlob(
 
 /** The blob as the engine makes it (the tests' side, the same steps as join_self.rs). */
 export async function sealSelfBlob(
-  key: CryptoKey,
+  key: SelfKey,
   lid: string,
   plainJson: string,
   nonce: Uint8Array<ArrayBuffer>,
@@ -169,7 +185,7 @@ export async function sealSelfBlob(
   const c = new Uint8Array(
     await subtleOf().encrypt(
       { name: "AES-GCM", iv: nonce, additionalData: enc(DOMAIN + lid) },
-      key,
+      key as CryptoKey,
       p,
     ),
   );
@@ -185,6 +201,8 @@ export function newDeviceSecret(c: Crypto = globalThis.crypto): string {
 }
 
 async function hmac(secret: string, msg: string): Promise<string> {
+  const js = softNow();
+  if (js) return b64url(await js.hmac(await js.sha256(enc(secret)), enc(msg)));
   const s = subtleOf();
   const k = await s.digest("SHA-256", enc(secret));
   const key = await s.importKey(
@@ -210,6 +228,14 @@ export const SELF_KEY = "ps5upload.self.v1";
 
 /** A device the host's engine remembers: where to find it, and the secret it proves itself with.
  *  Kept in this browser only (never in an address). */
+/** A PS5 paired at home: an id of the engine's own (says nothing of its address) and its name. */
+export interface SelfConsole {
+  id: string;
+  name: string;
+  /** The one played last. */
+  now: boolean;
+}
+
 export interface SelfDevice {
   room: string;
   hub: string;
@@ -217,6 +243,8 @@ export interface SelfDevice {
   secret: string;
   host: string;
   saved: number;
+  /** The PS5s it can play (13.1.36; none kept by 13.1.35: the last one is played). */
+  consoles?: SelfConsole[];
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -251,6 +279,14 @@ export function loadSelfDevice(
       secret: v.secret!,
       host: typeof v.host === "string" ? v.host.slice(0, 64) : "",
       saved: typeof v.saved === "number" ? v.saved : 0,
+      ...(Array.isArray(v.consoles)
+        ? {
+            consoles: v.consoles
+              .filter((c) => !!c && ok(c.id, /^[A-Za-z0-9_-]{8,32}$/) && typeof c.name === "string")
+              .slice(0, 16)
+              .map((c) => ({ id: c.id, name: c.name.slice(0, 64), now: c.now === true })),
+          }
+        : {}),
     };
   } catch {
     return null;
@@ -277,8 +313,55 @@ export function forgetSelfDevice(store: Store | null = local()): void {
   }
 }
 
-/** The name the host's list shows for this device. */
+/** What this device is called at home, when the person named it here. */
+export const SELF_NAME_KEY = "ps5upload.self.name";
+
+export function savedDeviceName(store: Store | null = local()): string | null {
+  try {
+    return store?.getItem(SELF_NAME_KEY)?.trim().slice(0, 32) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDeviceName(name: string, store: Store | null = local()): void {
+  try {
+    const n = name.trim().slice(0, 32);
+    if (n) store?.setItem(SELF_NAME_KEY, n);
+    else store?.removeItem(SELF_NAME_KEY);
+  } catch {
+    // Private mode: the device's own kind is its name.
+  }
+}
+
+/** The PS5 a remembered device plays when nothing else is chosen, by name ("" when only 13.1.35
+ *  knew it). */
+export function lastConsole(d: SelfDevice): SelfConsole | null {
+  return d.consoles?.find((c) => c.now) ?? d.consoles?.[0] ?? null;
+}
+
+/** What to call this device in a sentence. */
+export function deviceWord(
+  ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent || "",
+  touchPoints: number = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints || 0,
+): "car" | "phone" | "computer" | "device" {
+  if (/\bTesla\b/i.test(ua)) return "car";
+  if (/\b(TV|SmartTV|Tizen|Web0S|webOS|BRAVIA|AFT\w)\b/i.test(ua)) return "device";
+  if (/iPhone/.test(ua) || (/Android/.test(ua) && /Mobile/.test(ua))) return "phone";
+  // (An iPad's Safari says Macintosh; only it has a touch screen.)
+  if (/iPad|Android/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1)) return "device";
+  if (/Macintosh|Windows|CrOS|Linux/.test(ua)) return "computer";
+  return "device";
+}
+
+/** The name the host's list shows for this device: the one given here, else its kind. */
 export function selfDeviceName(
+  ua?: string,
+): string {
+  return (ua === undefined ? savedDeviceName() : null) ?? deviceKindName(ua);
+}
+
+function deviceKindName(
   ua: string = typeof navigator === "undefined"
     ? ""
     : navigator.userAgent || "",

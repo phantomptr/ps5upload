@@ -371,6 +371,11 @@ pub(crate) mod testing {
     /// share the server, so each caller's files are merged in rather than the first caller's
     /// set winning. For tests that drive the engine's HTTP handlers.
     pub fn install_global(files: &[(&str, &[u8])]) -> Arc<Remote> {
+        install_global_fs(files).0
+    }
+
+    /// [`install_global`], with a handle on the server itself.
+    pub fn install_global_fs(files: &[(&str, &[u8])]) -> (Arc<Remote>, &'static MemFs) {
         static SHARED: std::sync::OnceLock<crate::remote::MemFs> = std::sync::OnceLock::new();
         let mem = SHARED.get_or_init(|| {
             let fs = crate::remote::MemFs::new(&[]);
@@ -380,7 +385,7 @@ pub(crate) mod testing {
             handle
         });
         mem.add(files);
-        global().unwrap()
+        (global().unwrap(), mem)
     }
     use crate::remote::MemFs;
 
@@ -440,6 +445,16 @@ pub(crate) mod testing {
         }
         async fn remove_dir(&self, p: &str) -> Result<(), RemoteError> {
             self.0.remove_dir(p).await
+        }
+        async fn remove_emptied_dir(&self, p: &str) -> Result<(), RemoteError> {
+            self.0.remove_emptied_dir(p).await
+        }
+        async fn folder_links(
+            &self,
+            p: &str,
+            names: &[String],
+        ) -> Result<Vec<String>, RemoteError> {
+            self.0.folder_links(p, names).await
         }
         async fn create_writer<'a>(
             &'a self,

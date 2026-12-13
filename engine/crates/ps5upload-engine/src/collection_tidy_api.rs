@@ -15,8 +15,11 @@ use axum::{http::StatusCode, response::Response, Json};
 use serde::{Deserialize, Serialize};
 
 use crate::collection::organize_fs::{path_string, raw_root, split_raw, tree_for, Meta, Tree};
+use crate::collection::remove::{self, Inside, Removal, Server, Stood, Stopped, Why};
 use crate::collection::{junk, organize, split, store, Location};
 use crate::collection_api::{err, err_coded, library, settings};
+use crate::image_edit_in_place::Claim;
+use crate::remote::path as remote_path;
 
 /// How long a preview's token stays good.
 const TOKEN_TTL: Duration = Duration::from_secs(15 * 60);
@@ -43,25 +46,60 @@ fn unique(paths: &[String]) -> Vec<&String> {
     paths.iter().filter(|p| seen.insert(p.as_str())).collect()
 }
 
-/// Whether `path` sits below (never at) one of the current local library folders, reached
-/// only through ordinary names. The index can be imported from elsewhere, so a copy's path is
-/// checked against the folders the user has now before anything is removed.
-fn strictly_under_a_root(path: &str, roots: &[String]) -> bool {
+/// Whether `path` sits below (never at) the folder `root`, reached only through ordinary names.
+/// Both are on this computer, or both on one saved server.
+fn strictly_under(path: &str, root: &str) -> bool {
     use std::path::Component;
-    let p = FsPath::new(path);
-    roots
-        .iter()
-        .filter(|r| !r.is_empty() && !crate::remote::path::is_remote(r))
-        .any(|r| match p.strip_prefix(r) {
+    match (remote_path::is_remote(path), remote_path::is_remote(root)) {
+        (false, false) => match FsPath::new(path).strip_prefix(root) {
             Ok(rest) => {
-                rest.components().next().is_some()
+                !root.is_empty()
+                    && rest.components().next().is_some()
                     && rest.components().all(|c| matches!(c, Component::Normal(_)))
             }
             Err(_) => false,
-        })
+        },
+        (true, true) => match (remote_path::parse(path), remote_path::parse(root)) {
+            // Both come out of `parse` with plain names only, never `.` or `..`.
+            (Ok(p), Ok(r)) => {
+                p.connection_id == r.connection_id
+                    && p.path
+                        .strip_prefix(r.path.trim_end_matches('/'))
+                        .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Whether `path` sits below one of the current library folders. The index can be imported from
+/// elsewhere, so a copy's path is checked against the folders the user has now before anything
+/// is removed.
+fn strictly_under_a_root(path: &str, roots: &[String]) -> bool {
+    roots.iter().any(|r| strictly_under(path, r))
+}
+
+/// Whether two paths name one place.
+fn same_path(a: &str, b: &str) -> bool {
+    match (remote_path::is_remote(a), remote_path::is_remote(b)) {
+        (true, true) => match (remote_path::parse(a), remote_path::parse(b)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        },
+        (false, false) => FsPath::new(a) == FsPath::new(b),
+        _ => false,
+    }
+}
+
+/// The path on its server of a `remote://` path.
+fn on_server(path: &str) -> Result<String, Stopped> {
+    remote_path::parse(path)
+        .map(|p| p.path)
+        .map_err(|e| (Why::Other, e.to_string()))
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct TrashItem {
     pub path: String,
     pub name: String,
@@ -72,16 +110,37 @@ pub struct TrashItem {
     /// they go with it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<String>,
-    /// A game folder, whose bytes are measured rather than taken from the index.
-    #[serde(skip)]
+    /// A game folder: it goes with everything in it.
     pub folder: bool,
+    /// How this copy goes: `trash` (recoverable) or `delete` (for good: always on a server,
+    /// which has no trash); `none` when it can't be removed here.
+    pub mode: &'static str,
+    /// The saved server it is on, by the name the user gave it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// What the preview saw of its files.
+    #[serde(skip)]
+    stood: Stood,
+    /// Which server the saved connection led to at the preview.
+    #[serde(skip)]
+    place: Option<String>,
+}
+
+impl TrashItem {
+    /// Every file (or the folder) of the copy, the one that names it last.
+    fn files(&self) -> Vec<String> {
+        self.parts
+            .iter()
+            .rev()
+            .chain(std::iter::once(&self.path))
+            .cloned()
+            .collect()
+    }
 }
 
 struct PendingTrash {
     items: Vec<TrashItem>,
     made: Instant,
-    /// The removal the user was shown and confirmed.
-    mode: &'static str,
 }
 
 fn pending_trash() -> &'static Mutex<HashMap<String, PendingTrash>> {
@@ -104,8 +163,8 @@ pub(crate) fn trash_available() -> bool {
     true
 }
 
-/// How Move to Trash removes a copy here: `trash`, `delete` (for good, where there is no trash
-/// and the user allowed it), or `none`.
+/// How Move to Trash removes a copy on this computer: `trash`, `delete` (for good, where there
+/// is no trash and the user allowed it), or `none`.
 fn removal_mode() -> &'static str {
     if trash_available() {
         "trash"
@@ -118,14 +177,13 @@ fn removal_mode() -> &'static str {
 
 /// Deletes a copy for good: a file, or a game folder and everything in it. A symlink is
 /// removed itself, never followed.
-fn delete_permanently(path: &FsPath) -> Result<(), String> {
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+fn delete_permanently(path: &FsPath) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
     if meta.is_dir() {
         std::fs::remove_dir_all(path)
     } else {
         std::fs::remove_file(path)
     }
-    .map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,30 +197,44 @@ pub struct TrashPreview {
     pub items: Vec<TrashItem>,
     pub total_bytes: u64,
     /// False when the copies cannot be removed here (no trash, and permanent delete is off).
+    /// Never because of a copy on a server: that one is always deleted for good.
     pub available: bool,
-    /// `trash` (recoverable) or `delete` (for good); `none` when unavailable.
+    /// `trash` when every copy is recoverable, `delete` when any goes for good (each item has
+    /// its own `mode`); `none` when unavailable.
     pub mode: &'static str,
 }
 
-/// Bytes under `dir`; symlinks count for nothing and are not followed. Unreadable corners count
-/// for nothing too: this is for showing, and removal goes by folder.
-fn tree_bytes(dir: &FsPath) -> u64 {
-    let mut total = 0u64;
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            match e.file_type() {
-                Ok(t) if t.is_dir() => stack.push(e.path()),
-                Ok(t) if t.is_file() => total += e.metadata().map_or(0, |m| m.len()),
-                _ => {}
-            }
-        }
+/// The later parts of the split set the file `name` is in, among the files `listed` in its
+/// folder: `Some(names)` for its first file (empty when it is a package on its own), `None` when
+/// it is itself a later part.
+fn split_parts(
+    listed: &[String],
+    name: &str,
+    head: &mut dyn FnMut(&str) -> Option<[u8; 4]>,
+) -> Option<Vec<String>> {
+    let names: Vec<&str> = listed
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !n.starts_with('.'))
+        .collect();
+    let sets = split::split_sets(&names, &mut |n| {
+        head(n).is_some_and(|h| split::is_package_head(&h))
+    });
+    if sets
+        .iter()
+        .any(|s| s.parts.iter().any(|(part, _)| part == name))
+    {
+        return None;
     }
-    total
+    Some(
+        sets.into_iter()
+            .find(|s| s.lead == name)
+            .map(|s| s.parts.into_iter().map(|(part, _)| part).collect())
+            .unwrap_or_default(),
+    )
 }
 
-/// The later parts of the split set `path` is in on disk now: `Some(parts)` for its first file
-/// (empty when it is a package on its own), `None` when it is itself a later part.
+/// [`split_parts`] of a file on this computer, as full paths.
 fn split_parts_now(path: &FsPath) -> Option<Vec<String>> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
         return Some(Vec::new());
@@ -173,79 +245,251 @@ fn split_parts_now(path: &FsPath) -> Option<Vec<String>> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.'))
         .collect();
-    let names: Vec<&str> = listed.iter().map(String::as_str).collect();
-    let sets = split::split_sets(&names, &mut |n| {
+    let parts = split_parts(&listed, name, &mut |n| {
         let mut head = [0u8; 4];
         std::fs::File::open(dir.join(n))
             .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
-            .is_ok_and(|()| split::is_package_head(&head))
-    });
-    if sets
-        .iter()
-        .any(|s| s.parts.iter().any(|(part, _)| part == name))
-    {
-        return None;
-    }
+            .ok()
+            .map(|()| head)
+    })?;
     Some(
-        sets.iter()
-            .find(|s| s.lead == name)
-            .map(|s| {
-                s.parts
-                    .iter()
-                    .map(|(part, _)| dir.join(part).to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default(),
+        parts
+            .into_iter()
+            .map(|p| dir.join(p).to_string_lossy().into_owned())
+            .collect(),
     )
 }
 
-/// What removing this copy takes, as it is on disk now: the bytes to show. `Err` when the index
-/// no longer describes what is there (the folder of an index from an older version that took a
-/// whole folder for one `.rar`, a part of a split package listed as a copy, a file that changed):
-/// the preview must show what will go, so it refuses and asks for a new scan.
-fn measure_copy(l: &Location) -> Result<u64, String> {
-    let again = || format!("{} changed since the last scan; scan again", l.name);
-    let path = FsPath::new(&l.absolute_path);
-    let meta = std::fs::symlink_metadata(path).map_err(|_| again())?;
-    if l.kind == "folder" {
-        // A folder's size is only recounted when its top level changes: what is there counts.
-        return if meta.is_dir() {
-            Ok(tree_bytes(path))
-        } else {
-            Err(again())
-        };
-    }
-    if !meta.is_file() {
-        return Err(again());
-    }
-    let mut total = meta.len();
-    for part in &l.parts {
-        let m = std::fs::symlink_metadata(part).map_err(|_| again())?;
-        if !m.is_file() {
-            return Err(again());
-        }
-        total += m.len();
-    }
-    if total != l.size_bytes {
-        return Err(again());
-    }
-    if l.kind == "pkg" && split_parts_now(path).as_ref() != Some(&l.parts) {
-        return Err(again());
-    }
-    Ok(total)
+/// [`split_parts`] of a file on a saved server, as full `remote://` paths.
+fn split_parts_on_server(server: &Server, path: &str) -> Result<Option<Vec<String>>, Stopped> {
+    let file = on_server(path)?;
+    let (dir, name) = file.rsplit_once('/').unwrap_or(("", &file));
+    let listed: Vec<String> = server
+        .list(if dir.is_empty() { "/" } else { dir })
+        .map_err(|e| (Why::Offline, e.to_string()))?
+        .into_iter()
+        .filter(|e| !e.is_dir)
+        .map(|e| e.name)
+        .collect();
+    let parts = split_parts(&listed, name, &mut |n| server.head(&format!("{dir}/{n}")));
+    let base = path.rsplit_once('/').map_or("", |(b, _)| b);
+    Ok(parts.map(|names| {
+        names
+            .iter()
+            .map(|n| format!("{base}/{}", remote_path::encode_segment(n)))
+            .collect()
+    }))
 }
 
-/// A refusal of the preview: its status, its code (if the client words it) and its message.
-type Refused = (StatusCode, Option<&'static str>, String);
+/// What a copy on this computer is now; `None` when a file of it is not there, or is not the
+/// file or folder it was.
+fn stands_local(path: &str, parts: &[String], folder: bool) -> Option<Stood> {
+    if folder {
+        let dir = FsPath::new(path);
+        return std::fs::symlink_metadata(dir)
+            .is_ok_and(|m| m.is_dir())
+            .then(|| Stood::of(remove::local_files(dir)));
+    }
+    std::iter::once(path)
+        .chain(parts.iter().map(String::as_str))
+        .map(|f| {
+            let m = std::fs::symlink_metadata(f).ok().filter(|m| m.is_file())?;
+            Some((f.to_string(), m.len(), remove::modified(&m)))
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(Stood::of)
+}
 
-/// Every path checked against the index and the disk. Blocking: it looks at the disk.
+/// What a copy on a saved server is now, and what is in it when it is a folder. Each of its
+/// files is reached from the library folder `root` through plain folders only. `None` when one
+/// is not there, or is not the file or folder it was.
+fn stands_on_server(
+    server: &Server,
+    root: &str,
+    path: &str,
+    parts: &[String],
+    folder: bool,
+) -> Result<Option<(Stood, Inside)>, Stopped> {
+    let root = on_server(root)?;
+    if folder {
+        let dir = on_server(path)?;
+        return match server.reach(&root, &dir)? {
+            Some(e) if e.is_dir => {
+                let inside = server.inside(&dir)?;
+                Ok(Some((Stood::of(inside.files.clone()), inside)))
+            }
+            _ => Ok(None),
+        };
+    }
+    let mut files = Vec::new();
+    for f in std::iter::once(path).chain(parts.iter().map(String::as_str)) {
+        match server.reach(&root, &on_server(f)?)? {
+            Some(e) if !e.is_dir => files.push((f.to_string(), e.size, e.mtime.unwrap_or(0))),
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some((Stood::of(files), Inside::default())))
+}
+
+/// What removing this copy takes, as it is now: what the preview shows. `Changed` when the index
+/// no longer describes what is there (the folder of an index from an older version that took a
+/// whole folder for one `.rar`, a part of a split package listed as a copy, a file that changed):
+/// the preview must show what will go, so it refuses and asks for a new scan. `root` is the
+/// library folder the copy is in.
+fn measure_copy(l: &Location, root: &str) -> Result<Stood, Stopped> {
+    // A folder's size is only recounted when its top level changes: what is there counts.
+    let folder = l.kind == "folder";
+    let path = &l.absolute_path;
+    let (stood, parts) = if remote_path::is_remote(path) {
+        let (server, _) = Server::of(path).map_err(|e| (Why::Offline, e))?;
+        let stood = stands_on_server(&server, root, path, &l.parts, folder)?.map(|(s, _)| s);
+        let parts = match (&stood, l.kind.as_str()) {
+            (Some(_), "pkg") => split_parts_on_server(&server, path)?,
+            _ => Some(l.parts.clone()),
+        };
+        (stood, parts)
+    } else {
+        let parts = match l.kind.as_str() {
+            "pkg" => split_parts_now(FsPath::new(path)),
+            _ => Some(l.parts.clone()),
+        };
+        (stands_local(path, &l.parts, folder), parts)
+    };
+    let as_listed = parts.is_some_and(|now| {
+        now.len() == l.parts.len() && now.iter().zip(&l.parts).all(|(a, b)| same_path(a, b))
+    });
+    stood
+        .filter(|s| as_listed && (folder || s.bytes == l.size_bytes))
+        .ok_or_else(|| {
+            (
+                Why::Changed,
+                format!("{} changed since the last scan; scan again", l.name),
+            )
+        })
+}
+
+/// The name of the saved connection `id`, and where it leads: another host, share or user under
+/// the same name is another place.
+fn place_of(id: &str) -> Option<(String, String)> {
+    let c = saved(id)?;
+    let place = format!(
+        "{:?}|{}|{}|{}|{}|{}",
+        c.protocol, c.host, c.port, c.share, c.user, c.from_root
+    );
+    Some((c.name, place))
+}
+
+/// What else in this engine may be using a copy: the installs it serves, and the work its queue
+/// still has to do.
+#[derive(Clone)]
+pub struct InUse {
+    pub installs: crate::pkg_install::PkgInstallStateHandle,
+    pub queue: crate::queue_api::QueueState,
+}
+
+impl InUse {
+    /// Whether a check, an install, a shared link or a queued item needs one of these files.
+    fn holds(&self, files: &[String]) -> bool {
+        crate::collection_check_api::checking(files)
+            || crate::pkg_install::serving_any(&self.installs, files)
+            || self.queue.wants_source(files)
+    }
+}
+
+fn in_use(name: &str) -> Stopped {
+    (
+        Why::InUse,
+        format!(
+            "{name} is being sent, installed, shared, converted or checked, or waits in the \
+             queue: wait for that to end, or stop it"
+        ),
+    )
+}
+
+/// A refusal of the preview: its status, its code (if the client words it), its message and the
+/// copy it is about.
+#[derive(Debug)]
+struct Refused {
+    status: StatusCode,
+    code: Option<&'static str>,
+    message: String,
+    copy: String,
+}
+
+impl Refused {
+    fn bad(message: String) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            code: None,
+            message,
+            copy: String::new(),
+        }
+    }
+
+    fn coded(code: &'static str, message: String, name: &str) -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            code: Some(code),
+            message,
+            copy: name.into(),
+        }
+    }
+
+    /// One that is gone changed since the scan, like any other.
+    fn of((why, message): Stopped, name: &str) -> Self {
+        let why = if why == Why::Gone { Why::Changed } else { why };
+        Self::coded(why.code(), message, name)
+    }
+
+    fn response(self) -> Response {
+        let mut body = serde_json::json!({ "error": self.message });
+        if let Some(code) = self.code {
+            body["code"] = code.into();
+            body["copy"] = self.copy.into();
+        }
+        axum::response::IntoResponse::into_response((self.status, Json(body)))
+    }
+}
+
+/// Why the folder `l` may not go with everything in it: a library folder, or another copy in the
+/// Collection, is in there, and nobody asked about that one.
+fn holds_more(lib: &crate::collection::Library, roots: &[String], l: &Location) -> Option<Refused> {
+    let path = &l.absolute_path;
+    if let Some(root) = roots
+        .iter()
+        .find(|r| same_path(r, path) || strictly_under(r, path))
+    {
+        return Some(Refused::coded(
+            "holds_root",
+            format!("{} holds the library folder {root}", l.name),
+            &l.name,
+        ));
+    }
+    if l.kind != "folder" {
+        return None;
+    }
+    let other = lib
+        .games
+        .values()
+        .flat_map(|g| &g.locations)
+        .find(|o| strictly_under(&o.absolute_path, path))?;
+    Some(Refused::coded(
+        "holds_others",
+        format!("{} also holds {}", l.name, other.name),
+        &l.name,
+    ))
+}
+
+/// Every path checked against the index and what is there. Blocking: it looks at the disk, or
+/// asks the server.
 fn trash_items(
     lib: &crate::collection::Library,
     roots: &[String],
     paths: &[String],
+    uses: &InUse,
 ) -> Result<Vec<TrashItem>, Refused> {
+    let here = removal_mode();
     let mut items = Vec::new();
     for p in unique(paths) {
         let found = lib.games.values().find_map(|g| {
@@ -255,54 +499,85 @@ fn trash_items(
                 .map(|l| (g, l))
         });
         let Some((g, l)) = found else {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                None,
-                format!("not a copy in the collection: {p}"),
-            ));
+            return Err(Refused::bad(format!("not a copy in the collection: {p}")));
         };
-        if crate::remote::path::is_remote(&l.absolute_path) {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                None,
-                format!("{} is on a server: remove it there", l.name),
-            ));
-        }
-        if let Some(outside) = std::iter::once(&l.absolute_path)
+        let files: Vec<String> = std::iter::once(&l.absolute_path)
             .chain(&l.parts)
-            .find(|f| !strictly_under_a_root(f, roots))
-        {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                None,
-                format!("{outside} is not inside a library folder"),
-            ));
+            .cloned()
+            .collect();
+        if let Some(outside) = files.iter().find(|f| !strictly_under_a_root(f, roots)) {
+            return Err(Refused::bad(format!(
+                "{outside} is not inside a library folder"
+            )));
         }
-        if !FsPath::new(&l.absolute_path).exists() {
-            return Err((
-                StatusCode::CONFLICT,
-                Some("changed"),
-                format!("{} is no longer there; scan again", l.absolute_path),
-            ));
+        if let Some(why) = holds_more(lib, roots, l) {
+            return Err(why);
         }
-        let size_bytes =
-            measure_copy(l).map_err(|why| (StatusCode::CONFLICT, Some("changed"), why))?;
+        let place = match remote_path::parse(&l.absolute_path) {
+            Ok(at) => Some(place_of(&at.connection_id).ok_or_else(|| {
+                Refused::bad(format!("{} is on a server that is no longer saved", l.name))
+            })?),
+            Err(_) => None,
+        };
+        let mode = if place.is_some() { "delete" } else { here };
+        if uses.holds(&files) {
+            return Err(Refused::of(in_use(&l.name), &l.name));
+        }
+        // Held for a moment only: what would refuse the removal says so now.
+        for f in &files {
+            if let Err(why) = Claim::take_to_remove(FsPath::new(f)) {
+                return Err(Refused::of((Why::InUse, why), &l.name));
+            }
+        }
+        let Some(root) = root_of(&files, roots) else {
+            return Err(Refused::bad(format!(
+                "the files of {} are in different library folders",
+                l.name
+            )));
+        };
+        let stood = measure_copy(l, root).map_err(|why| Refused::of(why, &l.name))?;
+        let read_only = || {
+            files
+                .iter()
+                .any(|f| remove::local_read_only(FsPath::new(f)))
+        };
+        if place.is_none() && mode != "none" && read_only() {
+            let why = format!("{} is in a folder that is read-only here", l.name);
+            return Err(Refused::of((Why::ReadOnly, why), &l.name));
+        }
+        let (server, place) = place.unzip();
         items.push(TrashItem {
             path: l.absolute_path.clone(),
             name: l.name.clone(),
             game_id: g.game_id.clone(),
             title: g.title.clone(),
-            size_bytes,
+            size_bytes: stood.bytes,
             parts: l.parts.clone(),
             folder: l.kind == "folder",
+            mode,
+            server,
+            stood,
+            place,
         });
     }
     Ok(items)
 }
 
-/// POST /api/collection/trash/preview: what moving these copies to the trash would take.
-/// Every path must be a copy in the index, and still be what the index says it is.
-pub async fn post_trash_preview(Json(req): Json<TrashPreviewReq>) -> Response {
+/// The library folder all of these files are in, the closest one when library folders are nested.
+fn root_of<'a>(files: &[String], roots: &'a [String]) -> Option<&'a String> {
+    roots
+        .iter()
+        .filter(|r| files.iter().all(|f| strictly_under(f, r)))
+        .max_by_key(|r| r.len())
+}
+
+/// POST /api/collection/trash/preview: what removing these copies would take. Every path must be
+/// a copy in the index, inside a library folder, still what the index says it is, and not in use.
+/// On this computer a copy goes to the trash (or for good where there is none and the user
+/// allowed that); one on a saved server is deleted for good, and its item says so (`mode`,
+/// `server`). A refusal a client can word has a `code` (`changed`, `in_use`, `read_only`,
+/// `offline`, `has_links`, `holds_root`, `holds_others`, `other`) and the `copy` it is about.
+pub async fn post_trash_preview(uses: InUse, Json(req): Json<TrashPreviewReq>) -> Response {
     let Some(lib) = library() else {
         return err(
             StatusCode::CONFLICT,
@@ -310,38 +585,46 @@ pub async fn post_trash_preview(Json(req): Json<TrashPreviewReq>) -> Response {
         );
     };
     let roots = settings().roots;
-    let checked = tokio::task::spawn_blocking(move || trash_items(&lib, &roots, &req.paths)).await;
+    let checked =
+        tokio::task::spawn_blocking(move || trash_items(&lib, &roots, &req.paths, &uses)).await;
     let items = match checked {
         Ok(Ok(items)) => items,
-        Ok(Err((status, Some(code), msg))) => return err_coded(status, code, msg),
-        Ok(Err((status, None, msg))) => return err(status, msg),
+        Ok(Err(refused)) => return refused.response(),
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     if items.is_empty() {
         return err(StatusCode::BAD_REQUEST, "nothing to move to the trash");
     }
-    let token = new_token();
-    let total_bytes = items.iter().map(|i| i.size_bytes).sum();
-    let mode = removal_mode();
-    {
-        let mut p = pending_trash().lock().unwrap_or_else(|e| e.into_inner());
-        p.retain(|_, v| v.made.elapsed() < TOKEN_TTL);
-        p.insert(
-            token.clone(),
-            PendingTrash {
-                items: items.clone(),
-                made: Instant::now(),
-                mode,
-            },
-        );
-    }
-    ok(&TrashPreview {
-        token,
-        items,
-        total_bytes,
+    ok(&remember(items))
+}
+
+/// Keeps the checked copies for the apply that quotes the answer's token.
+fn remember(items: Vec<TrashItem>) -> TrashPreview {
+    let any = |mode: &str| items.iter().any(|i| i.mode == mode);
+    let mode = if any("none") {
+        "none"
+    } else if any("delete") {
+        "delete"
+    } else {
+        "trash"
+    };
+    let preview = TrashPreview {
+        token: new_token(),
+        total_bytes: items.iter().map(|i| i.size_bytes).sum(),
         available: mode != "none",
         mode,
-    })
+        items: items.clone(),
+    };
+    let mut p = pending_trash().lock().unwrap_or_else(|e| e.into_inner());
+    p.retain(|_, v| v.made.elapsed() < TOKEN_TTL);
+    p.insert(
+        preview.token.clone(),
+        PendingTrash {
+            items,
+            made: Instant::now(),
+        },
+    );
+    preview
 }
 
 #[derive(Debug, Deserialize)]
@@ -349,10 +632,54 @@ pub struct TokenReq {
     pub token: String,
 }
 
+/// File names one answer lists of each kind; the counts are whole.
+const NAMES_SHOWN: usize = 100;
+
+/// A copy that did not go, or went only in part.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrashProblem {
+    pub path: String,
+    pub name: String,
+    /// `read_only`, `in_use`, `changed`, `gone`, `offline`, `has_links` or `other`.
+    pub code: &'static str,
+    /// The system's or the server's own words.
+    pub error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// How many of its files went before it stopped, and how many are still there (0 and 0 when
+    /// nothing was tried). The lists name at most 100 each.
+    pub removed_count: usize,
+    pub left_count: usize,
+    pub removed: Vec<String>,
+    pub left: Vec<String>,
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct TrashResult {
+    /// The copies that are gone.
     pub moved: Vec<String>,
+    /// One line for each copy that is not, in English.
     pub failed: Vec<String>,
+    /// The same copies, with what a client needs to word them.
+    pub problems: Vec<TrashProblem>,
+}
+
+impl TrashResult {
+    fn problem(&mut self, it: &TrashItem, (why, error): Stopped, done: &Removal) {
+        self.failed.push(format!("{}: {error}", it.path));
+        let shown = |v: &[String]| v.iter().take(NAMES_SHOWN).cloned().collect();
+        self.problems.push(TrashProblem {
+            path: it.path.clone(),
+            name: it.name.clone(),
+            code: why.code(),
+            error,
+            server: it.server.clone(),
+            removed_count: done.removed.len(),
+            left_count: done.left.len(),
+            removed: shown(&done.removed),
+            left: shown(&done.left),
+        });
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -365,57 +692,153 @@ pub(crate) fn move_to_trash(_path: &FsPath) -> Result<(), String> {
     Err("this device has no trash".into())
 }
 
-/// What a copy's files add up to now, as the preview measured them.
-fn bytes_now(it: &TrashItem) -> Option<u64> {
-    if it.folder {
-        return Some(tree_bytes(FsPath::new(&it.path)));
-    }
-    std::iter::once(&it.path)
-        .chain(&it.parts)
-        .map(|f| std::fs::symlink_metadata(f).ok().map(|m| m.len()))
-        .sum()
+fn file_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
-/// Removes one previewed copy, all of its files or as few as it can: the later parts first, so
-/// a copy that stops half way still has the file that names it. What the preview showed is what
-/// goes: a copy that changed since is left alone.
-fn remove_copy(it: &TrashItem, mode: &str, out: &mut TrashResult) {
-    if !FsPath::new(&it.path).exists() {
-        out.failed.push(format!("{}: no longer there", it.path));
-        return;
-    }
-    if bytes_now(it) != Some(it.size_bytes) {
-        out.failed
-            .push(format!("{}: it changed since the preview", it.path));
-        return;
-    }
-    for f in it.parts.iter().rev().chain(std::iter::once(&it.path)) {
+/// Removes a copy on this computer: the later parts first, so a copy that stops half way still
+/// has the file that names it.
+fn remove_local(it: &TrashItem) -> Removal {
+    let files = it.files();
+    let mut out = Removal::default();
+    for (i, f) in files.iter().enumerate() {
         let p = FsPath::new(f);
-        let res = match mode {
-            "trash" => move_to_trash(p),
-            "delete" => delete_permanently(p),
-            _ => Err("this engine has no trash, and permanent delete is off".into()),
+        let before = it.folder.then(|| remove::local_files(p));
+        let res = match it.mode {
+            "trash" => move_to_trash(p).map_err(|e| {
+                let read_only = remove::local_read_only(p);
+                (if read_only { Why::ReadOnly } else { Why::Other }, e)
+            }),
+            "delete" => delete_permanently(p).map_err(|e| remove::local_stopped(&e)),
+            _ => Err((
+                Why::Other,
+                "this engine has no trash, and permanent delete is off".into(),
+            )),
         };
-        match res {
-            Ok(()) => crate::engine_log::record(
-                "info",
-                if mode == "delete" {
-                    format!("collection: deleted permanently: {f}")
-                } else {
-                    format!("collection: moved to trash: {f}")
-                },
-            ),
-            Err(e) => {
-                out.failed.push(format!("{f}: {e}"));
-                return;
+        let Err(why) = res else {
+            out.removed.push(file_name(f));
+            continue;
+        };
+        out.stopped = Some(why);
+        match before {
+            // A folder that stopped half way: what is there now is what stayed.
+            Some(before) => {
+                let now: std::collections::HashSet<String> = remove::local_files(p)
+                    .into_iter()
+                    .map(|(n, _, _)| n)
+                    .collect();
+                (out.left, out.removed) = before
+                    .into_iter()
+                    .map(|(n, _, _)| n)
+                    .partition(|n| now.contains(n));
             }
+            None => out.left = files[i..].iter().map(|f| file_name(f)).collect(),
         }
+        return out;
     }
-    out.moved.push(it.path.clone());
+    out
 }
 
-/// POST /api/collection/trash/apply: moves a preview's copies to the OS trash (recoverable).
-pub async fn post_trash_apply(Json(req): Json<TokenReq>) -> Response {
+const CHANGED: &str = "it changed since the preview";
+
+/// Deletes a copy on a saved server, once it is seen to be what the preview showed.
+fn remove_on_server(it: &TrashItem, root: &str) -> Result<Removal, Stopped> {
+    let id = remote_path::parse(&it.path).map_or(String::new(), |p| p.connection_id);
+    if place_of(&id).map(|(_, place)| place) != it.place {
+        return Err((
+            Why::Changed,
+            "the saved server was changed since the preview".into(),
+        ));
+    }
+    let (server, path) = Server::of(&it.path).map_err(|e| (Why::Offline, e))?;
+    let (now, inside) = stands_on_server(&server, root, &it.path, &it.parts, it.folder)?
+        .ok_or((Why::Gone, "no longer there".to_string()))?;
+    if now != it.stood {
+        return Err((Why::Changed, CHANGED.into()));
+    }
+    if it.folder {
+        return Ok(server.remove_folder(&path, inside));
+    }
+    let files: Vec<String> = it
+        .files()
+        .iter()
+        .map(|f| on_server(f))
+        .collect::<Result<_, _>>()?;
+    let mut done = server.remove_files(&files);
+    for names in [&mut done.removed, &mut done.left] {
+        names.iter_mut().for_each(|n| *n = file_name(n));
+    }
+    Ok(done)
+}
+
+/// Removes one previewed copy, all of its files or as few as it can. What the preview showed is
+/// what goes: a copy that changed since, that something uses, or that is no longer inside a
+/// library folder is left alone.
+fn remove_checked(it: &TrashItem, roots: &[String], uses: &InUse) -> Result<Removal, Stopped> {
+    let files = it.files();
+    let root = root_of(&files, roots).ok_or((
+        Why::Changed,
+        "no longer inside a library folder".to_string(),
+    ))?;
+    // Held until it is gone: no job starts to read it meanwhile.
+    let _claims = files
+        .iter()
+        .map(|f| Claim::take_to_remove(FsPath::new(f)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|why| (Why::InUse, why))?;
+    if uses.holds(&files) {
+        return Err(in_use(&it.name));
+    }
+    if remote_path::is_remote(&it.path) {
+        return remove_on_server(it, root);
+    }
+    match stands_local(&it.path, &it.parts, it.folder) {
+        None => Err((Why::Gone, "no longer there".into())),
+        Some(now) if now != it.stood => Err((Why::Changed, CHANGED.into())),
+        Some(_) => Ok(remove_local(it)),
+    }
+}
+
+/// [`remove_checked`], written down: in the answer, and in the engine log.
+fn remove_copy(it: &TrashItem, roots: &[String], uses: &InUse, out: &mut TrashResult) {
+    let mut done = remove_checked(it, roots, uses).unwrap_or_else(|why| Removal {
+        stopped: Some(why),
+        ..Removal::default()
+    });
+    let Some(why) = done.stopped.take() else {
+        let how = if it.mode == "delete" {
+            "deleted permanently"
+        } else {
+            "moved to trash"
+        };
+        for f in it.files() {
+            crate::engine_log::record("info", format!("collection: {how}: {f}"));
+        }
+        out.moved.push(it.path.clone());
+        return;
+    };
+    crate::engine_log::record(
+        "warn",
+        format!(
+            "collection: not removed ({}), {} file(s) gone and {} left: {}: {}",
+            why.0.code(),
+            done.removed.len(),
+            done.left.len(),
+            it.path,
+            why.1
+        ),
+    );
+    out.problem(it, why, &done);
+}
+
+/// POST /api/collection/trash/apply: removes a preview's copies, on this computer to the OS
+/// trash (or for good, as previewed), on a saved server for good. Each copy is checked again
+/// right before it goes. One that can't go, or stops half way, is in `problems`: why (`code`),
+/// and which of its files went and which are still there. The others still go.
+pub async fn post_trash_apply(uses: InUse, Json(req): Json<TokenReq>) -> Response {
+    let Some(turn) = OrganizerTurn::take() else {
+        return organizer_busy();
+    };
     let pending = pending_trash()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -426,19 +849,27 @@ pub async fn post_trash_apply(Json(req): Json<TokenReq>) -> Response {
             "this preview has expired; choose the copies again",
         );
     };
+    // It runs to its end even when nobody waits for the answer any more.
     let out = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        let roots = settings().roots;
         let mut out = TrashResult::default();
-        for it in pending.items {
-            remove_copy(&it, pending.mode, &mut out);
+        for it in &pending.items {
+            remove_copy(it, &roots, &uses, &mut out);
+        }
+        crate::collection_check_api::forget(&out.moved);
+        // Gone from the list at once; the scan then reads what is left.
+        crate::collection_api::forget_copies(&out.moved);
+        if !out.moved.is_empty() || out.problems.iter().any(|p| p.removed_count > 0) {
+            rescan();
         }
         out
     })
-    .await
-    .unwrap_or_default();
-    if !out.moved.is_empty() {
-        rescan();
+    .await;
+    match out {
+        Ok(out) => ok(&out),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
-    ok(&out)
 }
 
 // ─── Organizer ─────────────────────────────────────────────────────────
@@ -1835,6 +2266,21 @@ mod tests {
         }
     }
 
+    fn measure(l: &Location) -> Result<Stood, Stopped> {
+        measure_copy(l, "")
+    }
+
+    fn bytes_of(l: &Location) -> u64 {
+        measure(l).unwrap().bytes
+    }
+
+    fn nothing_running() -> InUse {
+        InUse {
+            installs: Arc::new(crate::pkg_install::PkgInstallState::default()),
+            queue: crate::queue_api::QueueState::from_env(),
+        }
+    }
+
     /// From an index older than the fix: a folder with one `.rar` in it counts only the `.rar`,
     /// and removing it would take all thirty packages beside it.
     #[test]
@@ -1843,7 +2289,7 @@ mod tests {
         file(&d, "one.rar", 5);
         file(&d, "game.pkg", 1000);
         let l = copy(&d.to_string_lossy(), "rar", 5, vec![]);
-        assert!(measure_copy(&l).unwrap_err().contains("scan again"));
+        assert!(measure(&l).unwrap_err().1.contains("scan again"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1853,14 +2299,11 @@ mod tests {
         let lead = file(&d, "G_0.pkg", 100);
         let part = file(&d, "G_1.pkg", 50);
         // Listed as a copy of its own.
-        assert!(measure_copy(&copy(&part, "pkg", 50, vec![])).is_err());
+        assert!(measure(&copy(&part, "pkg", 50, vec![])).is_err());
         // The first part, without the rest it needs.
-        assert!(measure_copy(&copy(&lead, "pkg", 100, vec![])).is_err());
+        assert!(measure(&copy(&lead, "pkg", 100, vec![])).is_err());
         // As one copy: what goes is all of it.
-        assert_eq!(
-            measure_copy(&copy(&lead, "pkg", 150, vec![part.clone()])),
-            Ok(150)
-        );
+        assert_eq!(bytes_of(&copy(&lead, "pkg", 150, vec![part.clone()])), 150);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1868,10 +2311,10 @@ mod tests {
     fn a_file_that_changed_since_the_scan_is_refused() {
         let d = scratch("changed");
         let f = file(&d, "x.exfat", 10);
-        assert_eq!(measure_copy(&copy(&f, "mount.exfat", 10, vec![])), Ok(10));
-        assert!(measure_copy(&copy(&f, "mount.exfat", 9, vec![])).is_err());
+        assert_eq!(bytes_of(&copy(&f, "mount.exfat", 10, vec![])), 10);
+        assert!(measure(&copy(&f, "mount.exfat", 9, vec![])).is_err());
         std::fs::remove_file(&f).unwrap();
-        assert!(measure_copy(&copy(&f, "mount.exfat", 10, vec![])).is_err());
+        assert!(measure(&copy(&f, "mount.exfat", 10, vec![])).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1883,8 +2326,8 @@ mod tests {
         file(&d.join("sub"), "b.bin", 5);
         // However stale the index's count (a deep change leaves the top level alone).
         assert_eq!(
-            measure_copy(&copy(&d.to_string_lossy(), "folder", 1, vec![])),
-            Ok(15)
+            bytes_of(&copy(&d.to_string_lossy(), "folder", 1, vec![])),
+            15
         );
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1895,30 +2338,41 @@ mod tests {
         let lead = file(&d, "G_0.pkg", 100);
         let part = file(&d, "G_1.pkg", 50);
         let other = file(&d, "Other.pkg", 7);
+        let roots = vec![d.to_string_lossy().into_owned()];
         let item = TrashItem {
             path: lead.clone(),
             name: "G_0.pkg".into(),
-            game_id: "CUSA00001".into(),
-            title: "G".into(),
             size_bytes: 150,
             parts: vec![part.clone()],
-            folder: false,
+            mode: "delete",
+            stood: stands_local(&lead, std::slice::from_ref(&part), false).unwrap(),
+            ..TrashItem::default()
         };
+        let uses = nothing_running();
         // Changed since the preview: nothing goes.
         let mut out = TrashResult::default();
         remove_copy(
             &TrashItem {
-                size_bytes: 149,
+                stood: Stood {
+                    mark: 1,
+                    ..item.stood
+                },
                 ..item.clone()
             },
-            "delete",
+            &roots,
+            &uses,
             &mut out,
         );
-        assert_eq!(out.failed.len(), 1);
+        assert_eq!(out.problems[0].code, "changed");
         assert!(FsPath::new(&lead).exists() && FsPath::new(&part).exists());
+        // No longer in a library folder: nor then.
+        let mut out = TrashResult::default();
+        remove_copy(&item, &["/elsewhere".into()], &uses, &mut out);
+        assert_eq!(out.failed.len(), 1);
+        assert!(FsPath::new(&lead).exists());
         // As previewed: the whole set goes, one copy in the count.
         let mut out = TrashResult::default();
-        remove_copy(&item, "delete", &mut out);
+        remove_copy(&item, &roots, &uses, &mut out);
         assert_eq!(out.moved, vec![lead.clone()]);
         assert!(out.failed.is_empty());
         assert!(!FsPath::new(&lead).exists() && !FsPath::new(&part).exists());
@@ -1947,15 +2401,25 @@ mod tests {
     }
 
     #[test]
-    fn only_paths_strictly_inside_a_current_local_root_can_be_trashed() {
+    fn only_paths_strictly_inside_a_current_library_folder_can_be_trashed() {
         let roots = vec!["/Volumes/S/games".to_string(), "remote://abc/x".to_string()];
         assert!(strictly_under_a_root("/Volumes/S/games/a/b.pkg", &roots));
         assert!(!strictly_under_a_root("/Volumes/S/games", &roots));
         assert!(!strictly_under_a_root("/Volumes/S/games/../secret", &roots));
         assert!(!strictly_under_a_root("/Volumes/S/gamesX/a.pkg", &roots));
         assert!(!strictly_under_a_root("/etc/passwd", &roots));
-        assert!(!strictly_under_a_root("remote://abc/x/y.pkg", &roots));
         assert!(!strictly_under_a_root("/a.pkg", &[]));
+        // On a saved server: the same, on that server only.
+        assert!(strictly_under_a_root("remote://abc/x/y.pkg", &roots));
+        assert!(!strictly_under_a_root("remote://abc/x", &roots));
+        assert!(!strictly_under_a_root("remote://abc/x/", &roots));
+        assert!(!strictly_under_a_root("remote://abc/xy/z.pkg", &roots));
+        assert!(!strictly_under_a_root("remote://abc/x/../y.pkg", &roots));
+        assert!(!strictly_under_a_root(
+            "remote://abc/x/%2e%2e/y.pkg",
+            &roots
+        ));
+        assert!(!strictly_under_a_root("remote://other/x/y.pkg", &roots));
     }
 
     #[test]
@@ -2064,5 +2528,352 @@ mod tests {
             v.get("undo_incomplete").is_none(),
             "absent when every log was saved"
         );
+    }
+
+    // ─── Copies on a saved server ──────────────────────────────────────
+
+    use crate::remote::MemFs;
+
+    /// A saved server with these files under `/<dir>` (a folder of this test's own: the server
+    /// is shared), its library folder, and the connection's id.
+    fn server(files: &[(&str, &[u8])]) -> (&'static MemFs, String, String) {
+        use crate::remote::store::{conn, Protocol, Secret};
+        let dir = format!("/t{}", uuid::Uuid::new_v4().simple());
+        let full: Vec<(String, &[u8])> = files
+            .iter()
+            .map(|(p, b)| (format!("{dir}/games/{p}"), *b))
+            .collect();
+        let full: Vec<(&str, &[u8])> = full.iter().map(|(p, b)| (p.as_str(), *b)).collect();
+        let (r, fs) = crate::remote::pool::testing::install_global_fs(&full);
+        let id = r
+            .store
+            .add(conn("My NAS", Protocol::Smb), Secret::None)
+            .unwrap()
+            .conn
+            .id;
+        (
+            fs,
+            format!("remote://{id}{dir}/games"),
+            format!("{dir}/games"),
+        )
+    }
+
+    fn index(copies: Vec<(&str, Location)>) -> crate::collection::Library {
+        let mut games = std::collections::BTreeMap::new();
+        for (id, l) in copies {
+            crate::collection::group::place(&mut games, id, l);
+        }
+        crate::collection::Library {
+            games,
+            ..Default::default()
+        }
+    }
+
+    /// Runs `f` as the handlers do: blocking, inside the runtime.
+    async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        tokio::task::spawn_blocking(f).await.unwrap()
+    }
+
+    /// Previews and removes one copy of a one-copy index.
+    fn take(l: Location, root: &str) -> Result<(TrashItem, TrashResult), Refused> {
+        let (path, roots) = (l.absolute_path.clone(), vec![root.to_string()]);
+        let uses = nothing_running();
+        let items = trash_items(&index(vec![("PPSA00001", l)]), &roots, &[path], &uses)?;
+        let mut out = TrashResult::default();
+        remove_copy(&items[0], &roots, &uses, &mut out);
+        Ok((items.into_iter().next().unwrap(), out))
+    }
+
+    const PKG: &[u8] = b"\x7fCNT-a-package";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_on_a_server_is_deleted_for_good_without_the_trash_setting() {
+        let (fs, root, at) = server(&[("a 100%25.pkg", PKG), ("b.pkg", PKG)]);
+        blocking(move || {
+            // Its name on the server has a "%25" in it: the path carries it encoded.
+            let path = format!("{root}/a 100%2525.pkg");
+            let l = copy(&path, "pkg", PKG.len() as u64, vec![]);
+            let (item, out) = take(l, &root).unwrap();
+            assert_eq!(item.mode, "delete");
+            assert_eq!(item.server.as_deref(), Some("My NAS"));
+            assert_eq!(out.moved, vec![path]);
+            assert!(out.problems.is_empty(), "{out:?}");
+            assert!(fs.bytes(&format!("{at}/a 100%25.pkg")).is_none());
+            assert!(fs.bytes(&format!("{at}/b.pkg")).is_some(), "only that one");
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_split_set_on_a_server_goes_whole_the_first_file_last() {
+        let (fs, root, at) = server(&[("G_0.pkg", PKG), ("G_1.pkg", b"11"), ("G_2.pkg", b"222")]);
+        blocking(move || {
+            let p = |n: &str| format!("{root}/{n}");
+            let size = PKG.len() as u64 + 5;
+            let parts = vec![p("G_1.pkg"), p("G_2.pkg")];
+            // Without the parts that are there: not what the index says.
+            let alone = copy(&p("G_0.pkg"), "pkg", PKG.len() as u64, vec![]);
+            assert_eq!(take(alone, &root).unwrap_err().code, Some("changed"));
+            // The second part can't go: what went and what stayed is said by name.
+            fs.lock_path(&format!("{at}/G_1.pkg"));
+            let l = copy(&p("G_0.pkg"), "pkg", size, parts);
+            let (_, out) = take(l, &root).unwrap();
+            assert!(out.moved.is_empty());
+            let why = &out.problems[0];
+            assert_eq!((why.code, why.removed_count), ("read_only", 1));
+            assert_eq!(why.removed, vec!["G_2.pkg"]);
+            assert_eq!(why.left, vec!["G_1.pkg", "G_0.pkg"]);
+            assert_eq!(why.server.as_deref(), Some("My NAS"));
+            assert!(fs.bytes(&format!("{at}/G_0.pkg")).is_some());
+            assert!(fs.bytes(&format!("{at}/G_2.pkg")).is_none());
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_game_folder_on_a_server_goes_with_everything_in_it() {
+        let files: &[(&str, &[u8])] = &[
+            ("G-app/sce_sys/param.json", b"{}"),
+            ("G-app/sce_sys/icon0.png", b"i"),
+            ("G-app/data/deep/x.bin", b"xxx"),
+            ("G-app/eboot.bin", b"e"),
+            ("Other/eboot.bin", b"o"),
+        ];
+        let (fs, root, at) = server(files);
+        // As WebDAV: an ordinary remove of a folder is refused there.
+        fs.never_remove_dirs();
+        blocking(move || {
+            let l = copy(&format!("{root}/G-app"), "folder", 1, vec![]);
+            let (item, out) = take(l, &root).unwrap();
+            assert!(item.folder);
+            assert_eq!(item.size_bytes, 7);
+            assert_eq!(out.moved.len(), 1, "{out:?}");
+            let left: Vec<String> = fs
+                .paths()
+                .into_iter()
+                .filter(|p| p.starts_with(&at))
+                .collect();
+            assert!(
+                left.iter().all(|p| !p.contains("G-app")),
+                "nothing of it left: {left:?}"
+            );
+            assert!(left.contains(&format!("{at}/Other/eboot.bin")));
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_that_stops_half_way_still_says_which_game_it_is() {
+        let files: &[(&str, &[u8])] = &[
+            ("G-app/sce_sys/param.json", b"{}"),
+            ("G-app/a.bin", b"a"),
+            ("G-app/b.bin", b"b"),
+        ];
+        let (fs, root, at) = server(files);
+        fs.lock_path(&format!("{at}/G-app/b.bin"));
+        blocking(move || {
+            let l = copy(&format!("{root}/G-app"), "folder", 4, vec![]);
+            let (_, out) = take(l, &root).unwrap();
+            let why = &out.problems[0];
+            assert_eq!(why.code, "read_only");
+            assert_eq!(why.removed, vec!["a.bin"]);
+            assert_eq!(why.left, vec!["b.bin", "sce_sys/param.json"]);
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_that_goes_away_is_said_and_a_lost_reply_is_not_a_failure() {
+        let (fs, root, at) = server(&[("a.exfat", b"a"), ("b.exfat", b"b")]);
+        blocking(move || {
+            let one = |n: &str| copy(&format!("{root}/{n}"), "mount.exfat", 1, vec![]);
+            // The file went, and only the answer was lost.
+            fs.lose_next_replies(1);
+            let (_, out) = take(one("a.exfat"), &root).unwrap();
+            assert_eq!(out.moved.len(), 1, "{out:?}");
+            fs.set_down(true);
+            let refused = take(one("b.exfat"), &root).unwrap_err();
+            fs.set_down(false);
+            assert_eq!(refused.code, Some("offline"));
+            assert!(fs.bytes(&format!("{at}/b.exfat")).is_some());
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_that_changed_between_the_preview_and_the_delete_stays() {
+        let (fs, root, at) = server(&[("a.exfat", b"abc")]);
+        blocking(move || {
+            let path = format!("{root}/a.exfat");
+            let l = copy(&path, "mount.exfat", 3, vec![]);
+            let roots = vec![root.clone()];
+            let uses = nothing_running();
+            let lib = index(vec![("PPSA00001", l)]);
+            let items = trash_items(&lib, &roots, &[path], &uses).unwrap();
+            // The same size, another time.
+            fs.set_mtime(&format!("{at}/a.exfat"), 1_700_000_000);
+            let mut out = TrashResult::default();
+            remove_copy(&items[0], &roots, &uses, &mut out);
+            assert_eq!(out.problems[0].code, "changed");
+            // The connection now leads to another share.
+            let items = trash_items(&lib, &roots, &[items[0].path.clone()], &uses).unwrap();
+            let elsewhere = TrashItem {
+                place: Some("another share".into()),
+                ..items[0].clone()
+            };
+            let mut out = TrashResult::default();
+            remove_copy(&elsewhere, &roots, &uses, &mut out);
+            assert_eq!(out.problems[0].code, "changed");
+            // The library folder was taken off the list.
+            let mut out = TrashResult::default();
+            remove_copy(&items[0], &[], &uses, &mut out);
+            assert_eq!(out.problems[0].code, "changed");
+            assert!(fs.bytes(&format!("{at}/a.exfat")).is_some());
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_nobody_asked_about_never_goes() {
+        let files: &[(&str, &[u8])] = &[
+            ("All/G-app/eboot.bin", b"e"),
+            ("All/other.pkg", PKG),
+            ("Linked/eboot.bin", b"e"),
+            ("Linked/dlc/x.bin", b"x"),
+        ];
+        let (fs, root, at) = server(files);
+        fs.link_folder(&format!("{at}/Linked/dlc"));
+        blocking(move || {
+            let uses = nothing_running();
+            let folder = |n: &str| copy(&format!("{root}/{n}"), "folder", 1, vec![]);
+            let code = |lib: &crate::collection::Library, roots: &[&str], p: &str| {
+                let roots: Vec<String> = roots.iter().map(|r| r.to_string()).collect();
+                trash_items(lib, &roots, &[p.to_string()], &uses)
+                    .unwrap_err()
+                    .code
+            };
+            // A path the index does not know, though it is there.
+            let lib = index(vec![("PPSA00001", folder("All"))]);
+            assert_eq!(code(&lib, &[&root], &format!("{root}/All/other.pkg")), None);
+            // The library folder itself, and one outside every library folder.
+            let mut whole = folder("All");
+            whole.absolute_path = root.clone();
+            assert_eq!(
+                code(&index(vec![("PPSA00001", whole)]), &[&root], &root),
+                None
+            );
+            let all = format!("{root}/All");
+            assert_eq!(code(&lib, &["/elsewhere"], &all), None);
+            // A folder with a library folder in it, or that is one.
+            let inner = format!("{root}/All/G-app");
+            assert_eq!(code(&lib, &[&root, &inner], &all), Some("holds_root"));
+            assert_eq!(code(&lib, &[&root, &all], &all), Some("holds_root"));
+            // A folder with another game's copy in it.
+            let other = copy(&format!("{all}/other.pkg"), "pkg", 1, vec![]);
+            let two = index(vec![("PPSA00001", folder("All")), ("PPSA00002", other)]);
+            assert_eq!(code(&two, &[&root], &all), Some("holds_others"));
+            // A folder in it leads somewhere else.
+            let linked = index(vec![("PPSA00001", folder("Linked"))]);
+            let p = format!("{root}/Linked");
+            assert_eq!(code(&linked, &[&root], &p), Some("has_links"));
+            assert_eq!(fs.bytes(&format!("{at}/Linked/dlc/x.bin")).unwrap(), b"x");
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_in_use_is_refused_in_the_preview_and_at_the_delete() {
+        use crate::image_edit_in_place::Reading;
+        let (fs, root, at) = server(&[("G-app/eboot.bin", b"e")]);
+        blocking(move || {
+            let path = format!("{root}/G-app");
+            let l = copy(&path, "folder", 1, vec![]);
+            let roots = vec![root.clone()];
+            let lib = index(vec![("PPSA00001", l)]);
+            let uses = nothing_running();
+            let paths = [path.clone()];
+            // A job reads a file in it.
+            let reading = Reading::take(FsPath::new(&format!("{path}/eboot.bin"))).unwrap();
+            let refused = trash_items(&lib, &roots, &paths, &uses).unwrap_err();
+            assert_eq!(refused.code, Some("in_use"));
+            assert_eq!(refused.copy, "G-app");
+            drop(reading);
+            let items = trash_items(&lib, &roots, &paths, &uses).unwrap();
+            // One that starts after the preview.
+            let reading = Reading::take(FsPath::new(&path)).unwrap();
+            let mut out = TrashResult::default();
+            remove_copy(&items[0], &roots, &uses, &mut out);
+            assert_eq!(out.problems[0].code, "in_use");
+            assert!(fs.bytes(&format!("{at}/G-app/eboot.bin")).is_some());
+            drop(reading);
+            // While it is being deleted, no job may start to read it.
+            let claim = Claim::take_to_remove(FsPath::new(&path)).unwrap();
+            let why = Reading::take(FsPath::new(&path)).err().unwrap();
+            assert!(why.contains("being deleted"), "{why}");
+            drop(claim);
+            let mut out = TrashResult::default();
+            remove_copy(&items[0], &roots, &uses, &mut out);
+            assert_eq!(out.moved, vec![path]);
+        })
+        .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_local_folder_that_is_read_only_is_refused_before_anything_is_asked() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("ro");
+        let f = file(&d, "x.exfat", 10);
+        let root = d.to_string_lossy().into_owned();
+        let mode = |m| std::fs::set_permissions(&d, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        if std::fs::write(d.join("y"), b"y").is_ok() {
+            return; // Root may write anywhere.
+        }
+        let r = trash_items(
+            &index(vec![("PPSA00001", copy(&f, "mount.exfat", 10, vec![]))]),
+            std::slice::from_ref(&root),
+            std::slice::from_ref(&f),
+            &nothing_running(),
+        );
+        // And if it turns read-only only after the preview: the same word, with what stayed.
+        let mut out = TrashResult::default();
+        let item = TrashItem {
+            path: f.clone(),
+            name: "x.exfat".into(),
+            mode: "delete",
+            stood: stands_local(&f, &[], false).unwrap(),
+            ..TrashItem::default()
+        };
+        remove_copy(&item, &[root], &nothing_running(), &mut out);
+        mode(0o755);
+        if removal_mode() != "none" {
+            assert_eq!(r.unwrap_err().code, Some("read_only"));
+        }
+        assert_eq!(out.problems[0].code, "read_only");
+        assert_eq!(out.problems[0].left, vec!["x.exfat"]);
+        assert!(FsPath::new(&f).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_preview_with_any_copy_that_goes_for_good_says_so() {
+        let item = |mode| TrashItem {
+            mode,
+            size_bytes: 2,
+            ..TrashItem::default()
+        };
+        assert_eq!(remember(vec![item("trash"), item("trash")]).mode, "trash");
+        let mixed = remember(vec![item("trash"), item("delete")]);
+        assert_eq!(
+            (mixed.mode, mixed.available, mixed.total_bytes),
+            ("delete", true, 4)
+        );
+        let none = remember(vec![item("none"), item("delete")]);
+        assert!(!none.available);
+        // Each item says how it goes, and nothing internal goes out.
+        let v = serde_json::to_value(&mixed.items).unwrap();
+        assert_eq!(v[1]["mode"], "delete");
+        assert!(v[1].get("stood").is_none() && v[1].get("place").is_none());
     }
 }

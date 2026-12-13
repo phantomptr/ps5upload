@@ -34,22 +34,22 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Play's pages", () => {
   // With a PS5 added, Play my PS5 comes first: playWithPs5.test.tsx (the roster is read once, as
   // the store loads).
-  it("no PS5 added: Play opens on Play Room › Rooms (joining and watching need no PS5)", async () => {
+  it("no PS5 added: Play opens on Rooms › Find a room (joining and watching need no PS5)", async () => {
     installWindowStub();
     const { default: PlayScreen } = await import("./index");
     const out = html(<PlayScreen />, "/play");
-    expect(out).toMatch(/role="radio" aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Play Room</);
     expect(out).toMatch(/role="radio" aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Rooms</);
+    expect(out).toMatch(/role="radio" aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Find a room</);
     expect(out).toContain('data-testid="rooms-tab"');
     // The header's Set up is no nag: no progress count with nothing to set up.
     expect(out).not.toMatch(/Set up Play · \d/);
   });
 
-  it("a join link lands on Play Room › Join with a code/link", async () => {
+  it("a join link lands on Rooms › Join with a code/link", async () => {
     installWindowStub();
     const { default: PlayScreen } = await import("./index");
     const out = html(<PlayScreen />, `/play?join=${encodeURIComponent("http://10.0.0.5:19113/join#i=00")}`);
-    expect(out).toMatch(/role="radio" aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Play Room</);
+    expect(out).toMatch(/role="radio" aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Rooms</);
     expect(out).toMatch(/role="radio" aria-checked="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Join with a code\/link</);
     expect(out).toContain('data-testid="join-a-friend"');
     expect(out).not.toContain("stream-panel");

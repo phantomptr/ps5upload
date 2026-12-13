@@ -87,6 +87,27 @@ export function activityFor(
   return null;
 }
 
+/** Whether one of two paths is the other, or a file in it. */
+function touches(a: string, b: string): boolean {
+  const inside = (p: string, dir: string) => p === dir || p.startsWith(`${dir}/`) || p.startsWith(`${dir}\\`);
+  return inside(a, b) || inside(b, a);
+}
+
+/** Pure, for tests: a conversion reads `path`, or a queue item for any console still has to. */
+export function pathInUse(path: string, items: QueueItem[], pipeline: Pipeline): boolean {
+  if (pipeline.phase === "running" && touches(pipeline.source, path)) return true;
+  return items.some((it) => {
+    if (it.status !== "pending" && it.status !== "running") return false;
+    const src = itemSource(it);
+    return !!src && touches(src, path);
+  });
+}
+
+/** [`pathInUse`] now: the copy must not be deleted. */
+export function copyInUse(path: string): boolean {
+  return pathInUse(path, useUploadQueueStore.getState().items, useFpkgConversion.getState().pipeline);
+}
+
 /** One activity for a copy made of several files (a split package's parts, each its own queue
  *  row): whatever is still under way, else a failure, else the first file's. */
 export function wholeCopyActivity(parts: readonly (CopyActivity | null)[]): CopyActivity | null {
