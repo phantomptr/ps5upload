@@ -623,11 +623,12 @@ async fn a_closed_page_ends_play_as_soon_as_one_that_said_goodbye() {
             break;
         }
     }
-    assert_eq!(friends_playing(console), ["Car"], "it counts while it plays");
+    until("it counts while it plays", || friends_playing(console) == ["Car"]).await;
     drop(car);
-    until("nobody on it", sp::test_ending).await;
+    // (The time can run a moment before the closed connection is cleared away.)
+    until("resting the PS5 asks about nobody", || friends_playing(console).is_empty()).await;
     assert!(with_party(&host_key(console), |p| p.self_device_in()).unwrap_or(false), "its place is kept");
-    assert!(friends_playing(console).is_empty(), "resting the PS5 now asks about nobody");
+    until("nobody on it", sp::test_ending).await;
     until("the session ends", || released() == 1).await;
     start_bench_end(console);
 }
