@@ -19501,7 +19501,15 @@
       },
       "TrashItem": {
         "properties": {
+          "folder": {
+            "description": "A game folder: it goes with everything in it.",
+            "type": "boolean"
+          },
           "game_id": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "How this copy goes: `trash` (recoverable) or `delete` (for good: always on a server,\nwhich has no trash); `none` when it can't be removed here.",
             "type": "string"
           },
           "name": {
@@ -19517,6 +19525,13 @@
           "path": {
             "type": "string"
           },
+          "server": {
+            "description": "The saved server it is on, by the name the user gave it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "size_bytes": {
             "minimum": 0,
             "type": "integer"
@@ -19530,14 +19545,16 @@
           "name",
           "game_id",
           "title",
-          "size_bytes"
+          "size_bytes",
+          "folder",
+          "mode"
         ],
         "type": "object"
       },
       "TrashPreview": {
         "properties": {
           "available": {
-            "description": "False when the copies cannot be removed here (no trash, and permanent delete is off).",
+            "description": "False when the copies cannot be removed here (no trash, and permanent delete is off).\nNever because of a copy on a server: that one is always deleted for good.",
             "type": "boolean"
           },
           "items": {
@@ -19547,7 +19564,7 @@
             "type": "array"
           },
           "mode": {
-            "description": "`trash` (recoverable) or `delete` (for good); `none` when unavailable.",
+            "description": "`trash` when every copy is recoverable, `delete` when any goes for good (each item has\nits own `mode`); `none` when unavailable.",
             "type": "string"
           },
           "token": {
@@ -24572,7 +24589,7 @@
     },
     "/api/collection/trash/apply": {
       "post": {
-        "description": "POST /api/collection/trash/apply: moves a preview's copies to the OS trash (recoverable).",
+        "description": "POST /api/collection/trash/apply: removes a preview's copies, on this computer to the OS\ntrash (or for good, as previewed), on a saved server for good. Each copy is checked again\nright before it goes. One that can't go, or stops half way, is in `problems`: why (`code`),\nand which of its files went and which are still there. The others still go.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24600,12 +24617,20 @@
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
           },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
           "default": {
             "$ref": "#/components/responses/Error",
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Moves a preview's copies to the OS trash (recoverable)",
+        "summary": "Removes a preview's copies, on this computer to the OS trash (or for good, as previewed), on a saved server for good",
         "tags": [
           "collection"
         ],
@@ -24617,7 +24642,7 @@
     },
     "/api/collection/trash/preview": {
       "post": {
-        "description": "POST /api/collection/trash/preview: what moving these copies to the trash would take.\nEvery path must be a copy in the index, and still be what the index says it is.",
+        "description": "POST /api/collection/trash/preview: what removing these copies would take. Every path must be\na copy in the index, inside a library folder, still what the index says it is, and not in use.\nOn this computer a copy goes to the trash (or for good where there is none and the user\nallowed that); one on a saved server is deleted for good, and its item says so (`mode`,\n`server`). A refusal a client can word has a `code` (`changed`, `in_use`, `read_only`,\n`offline`, `has_links`, `holds_root`, `holds_others`, `other`) and the `copy` it is about.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24660,7 +24685,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "What moving these copies to the trash would take",
+        "summary": "What removing these copies would take",
         "tags": [
           "collection"
         ],
@@ -36509,6 +36534,15 @@
                         },
                         "reason": {
                           "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "ok": {
+                          "type": "boolean"
                         }
                       },
                       "type": "object"

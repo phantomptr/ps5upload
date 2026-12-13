@@ -1021,6 +1021,28 @@ impl RemoteFs for WebdavFs {
             "{path} left in place: WebDAV can only remove a folder with everything in it"
         )))
     }
+
+    /// The user asked for the folder to go with everything in it, and its files are gone: the
+    /// DELETE, once a listing shows it empty.
+    async fn remove_emptied_dir(&self, path: &str) -> Result<(), RemoteError> {
+        let dir = normal(path);
+        if dir.is_empty() {
+            return Err(RemoteError::BadPath(
+                "the server's own folder cannot be removed".into(),
+            ));
+        }
+        if !self.entries(&dir).await?.is_empty() {
+            return Err(RemoteError::Io(format!("{path} is not empty")));
+        }
+        // With the trailing slash of a folder: some servers refuse a DELETE of one without it.
+        match self.send("DELETE", &format!("{dir}/"), Vec::new()).await? {
+            200 | 202 | 204 | 404 => Ok(()),
+            s => Err(RemoteError::Io(format!(
+                "{}: DELETE {path} returned HTTP {s}",
+                self.host
+            ))),
+        }
+    }
 }
 
 #[cfg(test)]

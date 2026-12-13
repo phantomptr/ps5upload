@@ -8707,7 +8707,11 @@ async fn transfer_file_handler(
             }
         }
     } else {
-        None
+        // On a saved server: it can't be deleted from the Collection meanwhile.
+        match crate::image_edit_in_place::Reading::take(std::path::Path::new(&req.src)) {
+            Ok(reading) => Some(reading),
+            Err(why) => return json_err(StatusCode::CONFLICT, why).into_response(),
+        }
     };
     let src_basename = src_path
         .file_name()
@@ -8879,6 +8883,12 @@ async fn transfer_dir_handler(
         },
     };
 
+    // Read until the upload ends: it can't be deleted from the Collection meanwhile.
+    let reading =
+        match crate::image_edit_in_place::Reading::take(std::path::Path::new(&req.src_dir)) {
+            Ok(reading) => reading,
+            Err(why) => return json_err(StatusCode::CONFLICT, why).into_response(),
+        };
     let job_id = Uuid::new_v4();
     telemetry::tag(job_id, "dir");
     telemetry::set_drive(job_id, &req.dest_root);
@@ -8935,6 +8945,7 @@ async fn transfer_dir_handler(
 
     tokio::task::spawn_blocking(move || {
         // Marks the console busy for the job: a helper stop is refused meanwhile.
+        let _reading = reading;
         let _busy = busy;
         // Guard installed first so a panic in the walk can't orphan the job
         // in Running forever (same rationale as the reconcile route).
@@ -12342,6 +12353,28 @@ async fn link_download_handler(
         .into_response()
 }
 
+/// Registers the files of a list as read by a running job. A long list goes by its files'
+/// folders, and past that it is left out: one entry a file, each looked up on the disk, would
+/// hold up a list of a hundred thousand.
+fn read_until_sent<'a>(
+    files: impl Iterator<Item = &'a str>,
+) -> Result<Vec<image_edit_in_place::Reading>, String> {
+    const MOST: usize = 256;
+    let files: std::collections::BTreeSet<&std::path::Path> =
+        files.map(std::path::Path::new).collect();
+    let read = if files.len() <= MOST {
+        files
+    } else {
+        files.into_iter().filter_map(|f| f.parent()).collect()
+    };
+    if read.len() > MOST {
+        return Ok(Vec::new());
+    }
+    read.into_iter()
+        .map(image_edit_in_place::Reading::take)
+        .collect()
+}
+
 /// POST /api/transfer/file-list
 async fn transfer_file_list_handler(
     State(state): State<AppState>,
@@ -12371,6 +12404,11 @@ async fn transfer_file_list_handler(
         Err(e) => return json_err(StatusCode::BAD_REQUEST, e.to_string()).into_response(),
     };
 
+    // Read until the upload ends: they can't be deleted from the Collection meanwhile.
+    let reading = match read_until_sent(req.files.iter().map(|f| f.src.as_str())) {
+        Ok(reading) => reading,
+        Err(why) => return json_err(StatusCode::CONFLICT, why).into_response(),
+    };
     let job_id = Uuid::new_v4();
     mesh_api::note_job(job_id, &addr, "Upload", &req.dest_root);
     let started_at_ms = now_ms();
@@ -12517,6 +12555,7 @@ async fn transfer_file_list_handler(
     let cancel = register_transfer_cancel(job_id);
     tokio::task::spawn_blocking(move || {
         // Marks the console busy for the job: a helper stop is refused meanwhile.
+        let _reading = reading;
         let _busy = busy;
         let _stop_guard = TickerStopGuard::new(stop_ticker);
         let mut fail_guard =
@@ -14367,6 +14406,10 @@ fn build_app_and_mcp(
     let browser_payload_installs = pkg_state.clone();
     let health_fix_installs = pkg_state.clone();
     let cleanup_installs = pkg_state.clone();
+    let trash_uses = collection_tidy_api::InUse {
+        installs: pkg_state.clone(),
+        queue: queue.clone(),
+    };
     // Files' folder sizes (#974): the measuring worker sleeps until something is queued.
     folder_sizes::start(pkg_state.clone());
     // The helper sends the engine starts itself (PS5Upload Play's Host, host_helper.rs).
@@ -14765,11 +14808,17 @@ fn build_app_and_mcp(
         .route("/api/console-snapshots/forget", post(games_api::forget))
         .route(
             "/api/collection/trash/preview",
-            post(collection_tidy_api::post_trash_preview),
+            post({
+                let uses = trash_uses.clone();
+                move |req| collection_tidy_api::post_trash_preview(uses.clone(), req)
+            }),
         )
         .route(
             "/api/collection/trash/apply",
-            post(collection_tidy_api::post_trash_apply),
+            post({
+                let uses = trash_uses.clone();
+                move |req| collection_tidy_api::post_trash_apply(uses.clone(), req)
+            }),
         )
         .route(
             "/api/collection/organize/plan",

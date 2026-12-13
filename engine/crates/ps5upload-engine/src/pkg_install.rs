@@ -5145,6 +5145,38 @@ pub(crate) fn serving(state: &PkgInstallState, path: &std::path::Path) -> Option
         })
 }
 
+/// [`serving`], for deleting: whether a session still serves any of `files` (or a file in one that
+/// is a folder), on this computer or on a saved server.
+pub(crate) fn serving_any(state: &PkgInstallState, files: &[String]) -> bool {
+    fn server_path(r: &RemotePkg) -> Option<&str> {
+        match r {
+            RemotePkg::Remote(r) => Some(r.path()),
+            RemotePkg::Renamed { inner, .. } => server_path(inner),
+            RemotePkg::Http(_) | RemotePkg::Console(_) => None,
+        }
+    }
+    let served: Vec<String> = {
+        let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions
+            .values()
+            .filter(|s| !s.cancelled && (s.shared_link || s.terminal_status.is_none()))
+            .flat_map(|s| match &s.remote {
+                Some(r) => server_path(r).map(str::to_string).into_iter().collect(),
+                None => s
+                    .parts
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            })
+            .collect()
+    };
+    served.iter().any(|s| {
+        files
+            .iter()
+            .any(|f| crate::image_edit_in_place::touches(s, f))
+    })
+}
+
 /// Releases every install session that serves the package at `path` (a file on this computer)
 /// to the console `console` (its [`crate::install::console_id`], any case); shared links are
 /// stopped on their own. The way out of [`serving`] for an install that ended without its

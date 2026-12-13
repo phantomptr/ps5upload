@@ -219,6 +219,9 @@ export function humanizePs5Error(
   if (/fs_unmount_busy/i.test(raw)) {
     return te("err_unmount_busy");
   }
+  if (/fs_unmount_not_our_mount/i.test(raw)) {
+    return te("err_unmount_not_ours");
+  }
   if (/fs_unmount_permission/i.test(raw)) {
     return te("err_unmount_permission");
   }

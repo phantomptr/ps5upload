@@ -19,6 +19,7 @@ import {
   appUninstallSource,
   appUnregister,
   fsChmod,
+  fsDelete,
   krakenRemove,
   sdkScan,
   type InstalledTitle,
@@ -44,6 +45,7 @@ import {
   type FakelibCorpus,
 } from "../../state/fakelibCorpus";
 import { useTr } from "../../state/lang";
+import { libraryForHost, registeredForImage, useLibraryStore } from "../../state/library";
 import { pushNotification } from "../../state/notifications";
 import { withConsolePrefix } from "../../state/roster";
 import { BackportPanel } from "../Backport/BackportPanel";
@@ -234,6 +236,14 @@ export function OnThisPs5Card({
   /** ShadowMount+ mounted this game from a disk image (#879): its registration points under
    *  SMP's image mount root, and SMP registers it again on its next scan. */
   const smpTitle = !krakenTitle && isSmpMountSource(title.source);
+  /** The image it mounted, when the scan of the PS5's drives found exactly one for this title. */
+  const smpImage = useLibraryStore((s) => {
+    const slot = libraryForHost(s, host);
+    const images = (slot.entries ?? []).filter(
+      (e) => e.kind === "image" && registeredForImage(slot.registeredBySource, e.path)?.titleId === title.titleId,
+    );
+    return images.length === 1 ? images[0].path : null;
+  });
 
   const uninstall = async () => {
     if (krakenGame?.path) {
@@ -250,6 +260,9 @@ export function OnThisPs5Card({
     // A game played from a folder or a disk image: ask whether that goes too. Already gone, or not
     // safe to delete: the plain question below.
     let deleteSource: string | undefined;
+    // ShadowMount+'s own mount can't be taken down from here, but it lets it go once the image is
+    // gone: the image is deleted after the uninstall, as its row under "On the PS5's drives" does.
+    let deleteImage: string | undefined;
     let choices: ReturnType<typeof uninstallChoices> = null;
     if (asksAboutSource(t, { kraken: krakenTitle, smp: smpTitle })) {
       setBusy("uninstall");
@@ -272,6 +285,36 @@ export function OnThisPs5Card({
         if (picked === null || probe.isStale()) return;
         if (picked === "delete") deleteSource = src.path;
       }
+    } else if (smpTitle && smpImage) {
+      choices = [
+        {
+          value: "keep",
+          label: tr("installed_uninstall_only", undefined, "Uninstall only"),
+          detail: tr(
+            "installed_uninstall_smp_keep_detail",
+            { path: smpImage },
+            "Keep {path}. ShadowMount+ adds the game back while the image is in one of its scan folders.",
+          ),
+        },
+        {
+          value: "delete",
+          label: tr("installed_uninstall_delete_image", undefined, "Uninstall and delete the disk image"),
+          detail: smpImage,
+        },
+      ];
+      const picked = await choose({
+        title: confirmTitle,
+        message: tr(
+          "installed_uninstall_confirm_choose",
+          undefined,
+          "This takes the game off the home screen. Its files can stay on the drive, or be deleted to free the space. Saves are kept either way.",
+        ),
+        choices,
+        confirmLabel: tr("installed_uninstall", undefined, "Uninstall"),
+        destructive: true,
+      });
+      if (picked === null || probe.isStale()) return;
+      if (picked === "delete") deleteImage = smpImage;
     }
     const ok =
       !!choices ||
@@ -321,22 +364,32 @@ export function OnThisPs5Card({
       audit("app_uninstall", withConsolePrefix(probe.host, t.titleName), {
         context: t.titleId,
       });
+      let imageError: string | undefined;
+      // (Still listed: the image may still be mounted, so it stays.)
+      if (deleteImage && !res.stillPresent) {
+        try {
+          await fsDelete(transferAddr(probe.host), deleteImage);
+          audit("fs_delete", withConsolePrefix(probe.host, deleteImage), { context: t.titleId });
+        } catch (e) {
+          imageError = e instanceof Error ? e.message : String(e);
+        }
+      }
       if (deleteSource && res.sourceDeleted) {
         audit("fs_delete", withConsolePrefix(probe.host, deleteSource), { context: t.titleId });
       }
       if (probe.isStale()) return;
-      if (deleteSource && !res.sourceDeleted) {
+      if ((deleteSource && !res.sourceDeleted) || imageError !== undefined) {
         // Uninstalled, but the files stayed: say so, with why.
         pushNotification("warning", withConsolePrefix(probe.host, t.titleName), {
           body: tr(
             "installed_uninstall_source_kept",
             {
               name: t.titleName,
-              path: deleteSource,
+              path: deleteSource ?? deleteImage ?? "",
               reason:
                 res.sourceError === "uninstall_not_finished"
                   ? tr("installed_uninstall_not_finished", undefined, "the PS5 still lists the game")
-                  : humanizePs5Error(res.sourceError ?? ""),
+                  : humanizePs5Error(imageError ?? res.sourceError ?? ""),
             },
             "{name} was uninstalled, but {path} was not deleted ({reason}). Delete it in Files to free the space.",
           ),
@@ -351,7 +404,7 @@ export function OnThisPs5Card({
             `The PS5 accepted the uninstall of ${t.titleName}, but the app could not read the console's title list to confirm it is gone. Refresh in a moment and check the home screen.`,
           ),
         });
-      } else if (res.shadowMount && !res.stillPresent) {
+      } else if (res.shadowMount && !res.stillPresent && (!deleteImage || imageError !== undefined)) {
         // #879: ShadowMount+ registers it again on its next scan while its image is there.
         const image = res.image ?? t.source ?? t.titleId;
         pushNotification("warning", withConsolePrefix(probe.host, t.titleName), {

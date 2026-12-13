@@ -68,6 +68,7 @@ import {
 } from "../../lib/installErrorDoc";
 import { openInFileSystem } from "../../state/fsNavigation";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { deletePackageFile } from "../GameHub/deletePackageFile";
 import { useConnectionStore } from "../../state/connection";
 import { FoldSection } from "../../components/FoldSection";
 import { useTr } from "../../state/lang";
@@ -2371,6 +2372,11 @@ function ExternalPackages({ host }: { host: string }) {
   const enrichedRef = useRef<Set<string>>(new Set());
   // What the console has of each scanned title: each row says Installed / Older than installed.
   const onConsole = useTitlesOnConsole(host, pkgs, meta);
+  const { confirm, dialog } = useConfirm();
+  async function onDelete(pkg: ExternalPkg) {
+    if (await deletePackageFile(host, pkg, confirm, tr))
+      setPkgs((prev) => prev.filter((p) => p.path !== pkg.path));
+  }
 
   async function scan() {
     setScanning(true);
@@ -2446,6 +2452,7 @@ function ExternalPackages({ host }: { host: string }) {
 
   return (
     <div className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] mb-4 p-3">
+      {dialog}
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <HardDrive
@@ -2664,6 +2671,18 @@ function ExternalPackages({ host }: { host: string }) {
                       ? tr("pkglib.reinstall", "Reinstall")
                       : tr("pkglib.external.install", "Install")}
                 </Button>
+                <OverflowMenu
+                  items={[
+                    {
+                      label: tr("game_pkgs_delete_file", "Delete the package file…"),
+                      icon: <Trash2 size={13} />,
+                      destructive: true,
+                      disabled: installingPaths.has(p.path),
+                      testId: "external-pkg-delete",
+                      onSelect: () => void onDelete(p),
+                    },
+                  ]}
+                />
               </li>
             );
           })}

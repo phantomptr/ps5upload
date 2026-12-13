@@ -154,6 +154,11 @@ pub(crate) async fn start_fetch(r: Arc<Remote>, deps: FetchDeps, body: FetchBody
         Ok(p) => p,
         Err(e) => return super::api::remote_err(&e),
     };
+    // Held until the copy ends: what it reads can't be deleted from the Collection meanwhile.
+    let reading = match crate::image_edit_in_place::Reading::take(Path::new(&body.path)) {
+        Ok(reading) => reading,
+        Err(why) => return err(StatusCode::CONFLICT, why),
+    };
     let looked = r
         .pool
         .with_fs(&r.store, &p.connection_id, |fs| {
@@ -189,20 +194,24 @@ pub(crate) async fn start_fetch(r: Arc<Remote>, deps: FetchDeps, body: FetchBody
             job_id,
             running(started_at_ms, 0, plan.total),
         );
-        tokio::spawn(run_copy(RunCopy {
-            r,
-            deps,
-            job_id,
-            started_at_ms,
-            cancel,
-            fs,
-            connection_id: p.connection_id,
-            base: p.path,
-            is_dir: false,
-            files,
-            siblings,
-            plan,
-        }));
+        tokio::spawn(async move {
+            let _reading = reading;
+            run_copy(RunCopy {
+                r,
+                deps,
+                job_id,
+                started_at_ms,
+                cancel,
+                fs,
+                connection_id: p.connection_id,
+                base: p.path,
+                is_dir: false,
+                files,
+                siblings,
+                plan,
+            })
+            .await;
+        });
         return accepted(job_id);
     }
 
@@ -211,6 +220,7 @@ pub(crate) async fn start_fetch(r: Arc<Remote>, deps: FetchDeps, body: FetchBody
     let started_at_ms = crate::now_ms();
     crate::set_job(&deps.jobs, &deps.events_tx, job_id, listing(started_at_ms));
     tokio::spawn(async move {
+        let _reading = reading;
         let walked = {
             let stop = Arc::clone(&cancel);
             r.pool

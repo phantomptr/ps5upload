@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { activityFor, wholeCopyActivity } from "./copyActivity";
+import { activityFor, pathInUse, wholeCopyActivity } from "./copyActivity";
 import type { QueueItem } from "./uploadQueue";
 
 const game = "/games/Astro Bot";
@@ -87,5 +87,27 @@ describe("activityFor", () => {
     } as unknown as Parameters<typeof activityFor>[2];
     expect(activityFor(game, [], building, "192.168.0.99")).toBeNull();
     expect(activityFor(game, [], building, "192.168.0.100")).toMatchObject({ phase: "building" });
+  });
+});
+
+describe("pathInUse (a copy that must not be deleted now)", () => {
+  const item = (over: Record<string, unknown>) => ({ ...sending("192.168.0.100"), ...over }) as unknown as QueueItem;
+
+  it("is in use while a queue item for any console waits or runs, a file in a folder copy too", () => {
+    expect(pathInUse(game, [item({})], idle)).toBe(true);
+    expect(pathInUse(game, [item({ status: "pending", sourcePath: `${game}/eboot.bin` })], idle)).toBe(true);
+    const nas = "remote://nas/games/a.pkg";
+    const install = item({ sourceKind: "install", sourcePath: "pc:a", install: { via: "stream", source: nas } });
+    expect(pathInUse(nas, [install], idle)).toBe(true);
+  });
+
+  it("is free once that ended, and a name that only starts the same is another copy", () => {
+    expect(pathInUse(game, [item({ status: "done" }), item({ status: "failed" })], idle)).toBe(false);
+    expect(pathInUse(game, [item({ sourcePath: `${game} 2` })], idle)).toBe(false);
+  });
+
+  it("is in use while a conversion reads it", () => {
+    const running = { phase: "running", source: game } as unknown as Parameters<typeof pathInUse>[2];
+    expect(pathInUse(game, [], running)).toBe(true);
   });
 });

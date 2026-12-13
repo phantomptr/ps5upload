@@ -204,6 +204,23 @@ pub async fn get_checks() -> Response {
     axum::response::IntoResponse::into_response(all_checks())
 }
 
+/// Whether a check of one of these copies waits its turn or runs.
+pub(crate) fn checking(paths: &[String]) -> bool {
+    let map = jobs().lock().unwrap_or_else(|e| e.into_inner());
+    paths.iter().any(|p| {
+        map.get(p)
+            .is_some_and(|j| j.status.lock().unwrap_or_else(|e| e.into_inner()).active())
+    })
+}
+
+/// Forgets what was found of copies that are gone.
+pub(crate) fn forget(paths: &[String]) {
+    let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
+    for p in paths {
+        map.remove(p);
+    }
+}
+
 #[derive(Deserialize)]
 pub struct CheckReq {
     paths: Vec<String>,
@@ -283,7 +300,9 @@ fn start(wanted: Vec<Wanted>, handle: tokio::runtime::Handle) {
                 return;
             }
             job.update(|s| s.state = "running".into());
-            let outcome = run(&job, Path::new(&path), &kind, &parts);
+            // A copy being deleted can't be read, nor deleted while this reads it.
+            let outcome = crate::image_edit_in_place::Reading::take(Path::new(&path))
+                .and_then(|_reading| run(&job, Path::new(&path), &kind, &parts));
             job.update(|s| {
                 s.finished_ms = now_ms();
                 s.state = match outcome {
