@@ -4,7 +4,7 @@
 // engine (save_sync_auto.rs). The save that gets replaced is always backed up first.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useOnChange } from "../../lib/useOnChange";
-import { ArrowLeftRight, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, RefreshCw, Trash2 } from "lucide-react";
 
 import { Badge, Button, Checkbox, Select } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -619,13 +619,19 @@ export function SyncChip({
       aria-expanded={open}
       onClick={onToggle}
       title={tr("saves_sync_chip_hint", { console: sync.thereName }, "Save sync with {console}: show where it stands")}
-      className="inline-flex items-center rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+      // Looks like what it is, a button: a ring on hover and an arrow that turns when open.
+      className="group inline-flex cursor-pointer items-center rounded-full ring-1 ring-transparent transition hover:ring-[var(--color-accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] aria-expanded:ring-[var(--color-accent)]"
       data-testid="save-sync-chip"
     >
       <Badge tone={tone} size="sm">
         <ArrowLeftRight size={10} aria-hidden className="me-1 inline" />
         {label}
         {kept !== null && kept !== "conflict" ? ` · ${tr("saves_sync_kept_short", undefined, "kept in step")}` : ""}
+        <ChevronDown
+          size={11}
+          aria-hidden
+          className={`ms-1 inline transition-transform ${open ? "rotate-180" : ""}`}
+        />
       </Badge>
     </button>
   );
