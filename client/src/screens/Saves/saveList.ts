@@ -1,0 +1,95 @@
+// Finding a save in a long list: the search box, the sort order, and the sync list's groups.
+import type { SaveEntry } from "../../api/ps5";
+import type { SyncStatus } from "../../api/saveSync";
+
+export type SaveSort = "recent" | "name" | "size";
+
+export const SAVE_SORTS: readonly SaveSort[] = ["recent", "name", "size"];
+
+/** Text as the search compares it: lower case, accents and ™/®/© gone, punctuation as spaces. */
+export function foldText(s: string): string {
+  return s
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[™®©]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** Whether every word of the query is in one of the fields ("tomb raid" finds "Shadow of the
+ *  Tomb Raider", "ppsa013" finds PPSA01342). An empty query matches everything. */
+export function matchesQuery(fields: readonly (string | null | undefined)[], query: string): boolean {
+  const words = foldText(query).split(" ").filter(Boolean);
+  if (words.length === 0) return true;
+  const hay = fields.map((f) => foldText(f ?? "")).join(" ");
+  return words.every((w) => hay.includes(w));
+}
+
+/** The saves that match the query, by game name, title ID or whose save it is. */
+export function searchSaves<T extends SaveEntry>(
+  saves: readonly T[],
+  query: string,
+  nameOf: (folder: string) => string | null | undefined,
+  whoOf: (e: T) => string,
+): T[] {
+  if (!foldText(query)) return [...saves];
+  return saves.filter((e) => matchesQuery([nameOf(e.title_id), e.title_id, whoOf(e)], query));
+}
+
+const byName = (nameOf: (folder: string) => string | null | undefined) => (x: SaveEntry, y: SaveEntry) => {
+  const nx = nameOf(x.title_id);
+  const ny = nameOf(y.title_id);
+  // Named games first, then the folders nothing names (sce_backup, an unknown ID).
+  if (!!nx !== !!ny) return nx ? -1 : 1;
+  return (nx ?? x.title_id).localeCompare(ny ?? y.title_id, undefined, { sensitivity: "base", numeric: true });
+};
+
+/** The saves in the chosen order. Recent: last changed first (the game you just played is on
+ *  top). Size: largest first. Ties go by name, then by path, so the order never jumps. */
+export function sortSaves<T extends SaveEntry>(
+  saves: readonly T[],
+  sort: SaveSort,
+  nameOf: (folder: string) => string | null | undefined,
+): T[] {
+  const name = byName(nameOf);
+  const tie = (x: T, y: T) => name(x, y) || x.path.localeCompare(y.path);
+  return [...saves].sort((x, y) => {
+    if (sort === "recent") return y.mtime - x.mtime || tie(x, y);
+    if (sort === "size") return y.size - x.size || tie(x, y);
+    return tie(x, y);
+  });
+}
+
+/** Where a game stands in Save sync, for the list's three groups. */
+export type SyncGroup = "needs_you" | "not_synced" | "settled";
+
+export function syncGroup(status: SyncStatus): SyncGroup {
+  switch (status) {
+    case "both_changed":
+    case "a_newer":
+    case "b_newer":
+      return "needs_you";
+    case "first_time":
+    case "only_on_a":
+    case "only_on_b":
+      return "not_synced";
+    default:
+      return "settled";
+  }
+}
+
+/** The rows split into the three groups, each keeping its order. A game kept in step whose
+ *  save is newer on one side waits for the engine, not for the user: it counts as settled.
+ *  Changed on both still needs the user to pick, kept in step or not. */
+export function groupSyncRows<R extends { status: SyncStatus }>(
+  rows: readonly R[],
+  keptInStep: (r: R) => boolean = () => false,
+): Record<SyncGroup, R[]> {
+  const out: Record<SyncGroup, R[]> = { needs_you: [], not_synced: [], settled: [] };
+  for (const r of rows) {
+    const g = syncGroup(r.status);
+    out[g === "needs_you" && r.status !== "both_changed" && keptInStep(r) ? "settled" : g].push(r);
+  }
+  return out;
+}

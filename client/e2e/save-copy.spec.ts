@@ -140,7 +140,7 @@ test("Copy to another user, Back up now, then Restore to another user", async ({
   await expect(ann.getByTestId("save-backup-status")).toHaveText("Not backed up yet");
 
   // Copy to › Another user on this PS5: Ben has a save; Cy has none, and the copy would become Cy's.
-  await ann.getByRole("button", { name: "Move or share this save" }).click();
+  await ann.getByRole("button", { name: "More for this save" }).click();
   await page.getByTestId("save-copy-to-user").click();
   const picker = page.getByTestId("copy-user-picker");
   await expect(picker.getByTestId("copy-user-target")).toHaveCount(2);
@@ -175,7 +175,8 @@ test("Open names the save's parts and never offers the console's backup copies",
   await page.route((url) => url.pathname.startsWith("/api/"), handler);
   await page.goto("/saves", { waitUntil: "domcontentloaded" });
   const ann = page.getByTestId("save-row").filter({ hasText: "Ann" });
-  await ann.getByTestId("save-open").click({ timeout: 30_000 });
+  await ann.getByRole("button", { name: "More for this save" }).click({ timeout: 30_000 });
+  await page.getByTestId("save-open").click();
   const picker = page.getByTestId("save-open-picker");
   await expect(picker.getByRole("button")).toHaveCount(2);
   await expect(picker).not.toContainText("sce_bu");
@@ -204,7 +205,7 @@ test("a single-user console offers no Copy to another user", async ({ page }) =>
     },
   );
   await page.goto("/saves", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Move or share this save" }).click({ timeout: 30_000 });
+  await page.getByRole("button", { name: "More for this save" }).click({ timeout: 30_000 });
   await expect(page.getByTestId("save-share")).toBeVisible();
   await expect(page.getByTestId("save-copy-to-user")).toHaveCount(0);
   await expect(page.getByTestId("saves-copy-tip")).toHaveCount(0);
@@ -227,7 +228,7 @@ test("Copy to another console: pick the console, then a user there with a save o
   await page.route((url) => url.pathname.startsWith("/api/"), handler);
   await page.goto("/saves", { waitUntil: "domcontentloaded" });
   const ann = page.getByTestId("save-row").filter({ hasText: "Ann" });
-  await ann.getByRole("button", { name: "Move or share this save" }).click({ timeout: 30_000 });
+  await ann.getByRole("button", { name: "More for this save" }).click({ timeout: 30_000 });
   await page.getByTestId("save-copy-to-console").click();
   await page.getByTestId("copy-console-target").filter({ hasText: "Away" }).click();
   const targets = page.getByTestId("copy-user-target");
