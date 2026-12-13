@@ -43,7 +43,7 @@ pub const GID_LEN: usize = 12;
 /// characters holds 2 bits only, so it is always `A`, `Q`, `g` or `w`.
 pub const BOUND_ROOM_MARK: char = 'h';
 /// What a plain (non-lobby) room's host is told the hub can do (`hosted.caps`).
-pub const PLAIN_CAPS: [&str; 1] = ["ccode"];
+pub const PLAIN_CAPS: [&str; 2] = ["ccode", "scode"];
 /// What a bound room id hashes before the secret: the id is never a prefix of the hash the hub
 /// keeps for reclaims.
 const BOUND_ROOM_DOMAIN: &[u8] = b"ps5upload-hub room\0";
@@ -96,6 +96,9 @@ pub(crate) struct State {
     /// The room each console code fingerprint (`ccode`, 13.1.13) points to, for
     /// `/consoles/find`. At most one per room; two rooms with one fingerprint: the newest wins.
     pub(crate) consoles: HashMap<String, String>,
+    /// "Play from another device" codes (`scode`, 13.1.35): sealed blobs by lookup id, and the
+    /// lookup buckets (`self_codes.rs`).
+    pub(crate) self_codes: crate::self_codes::SelfCodes,
     /// Play Rooms: cards, caches, previews, buckets, switches (`rooms.rs`).
     pub(crate) lobby: rooms::RoomsState,
 }
@@ -109,6 +112,7 @@ impl State {
             conns_per_v6_site: HashMap::new(),
             joins: RateTable::new(c.max_tracked_ips),
             consoles: HashMap::new(),
+            self_codes: Default::default(),
             lobby: rooms::RoomsState::new(&c.rooms, c.max_tracked_ips),
         }
     }
@@ -151,6 +155,7 @@ impl State {
     fn remove_room(&mut self, id: &str, m: &rooms::RoomMetrics) -> Option<Room> {
         rooms::drop_ad_of_room(self, id, m);
         self.set_ccode(id, None);
+        self.self_codes.clear(id);
         let room = self.rooms.remove(id)?;
         if let Some(n) = self.rooms_per_ip.get_mut(&room.owner) {
             *n -= 1;
@@ -271,6 +276,8 @@ pub(crate) fn router(shared: Arc<Shared>, with_metrics: bool) -> Router {
         .route("/rooms/find", get(rooms::find_handler))
         // A console by its console code's fingerprint (13.1.13).
         .route("/consoles/find", get(rooms::console_find_handler))
+        // "Play from another device": sealed blobs by a code's lookup id (13.1.35).
+        .route("/self/find", get(rooms::self_find_handler))
         .route("/rooms/{id}/preview", get(rooms::preview_handler))
         // Website visit counts (site.rs): one beacon per page view, and the totals.
         .route(
@@ -708,6 +715,7 @@ fn disconnect(shared: &Shared, role: Role, conn: u64) {
                 return;
             }
             st.set_ccode(&room, None);
+            st.self_codes.clear(&room);
             let r = st.rooms.get_mut(&room).expect("checked above");
             r.host = None;
             r.hostless_since = Some(Instant::now());
@@ -834,6 +842,7 @@ fn handle_msg(
         "leave" => on_leave(shared, role, me, &msg),
         "ad" | "unad" | "preview" => on_room_card(shared, role, me, ip, t, &msg),
         "ccode" => Ok(on_ccode(shared, role, me, &msg)),
+        "scode" => Ok(on_scode(shared, role, me, &msg)),
         _ => Err(ErrorKind::UnknownType),
     }
 }
@@ -937,6 +946,7 @@ fn on_host(
             // code: the new socket sends it again.
             rooms::drop_conn(&mut st, shared, room_id, Some(old.conn));
             st.set_ccode(room_id, None);
+            st.self_codes.clear(room_id);
         }
         let room = st.rooms.get_mut(room_id).expect("checked above");
         room.hostless_since = None;
@@ -1030,6 +1040,48 @@ fn on_ccode(shared: &Shared, role: &Role, me: &Peer, msg: &Msg) -> Action {
     }
     st.set_ccode(room, new);
     answer(true)
+}
+
+/// `scode` (13.1.35): a plain room's host sets (`l` and `b`) or clears (neither) its "Play from
+/// another device" code: a lookup id and a sealed blob (`self_codes.rs`). Anything else (a
+/// guest, a lobby, a replaced socket, a bad field, a lookup id already full) is answered
+/// `ok:false`, never closed. Neither field is ever logged.
+fn on_scode(shared: &Shared, role: &Role, me: &Peer, msg: &Msg) -> Action {
+    let answer = |ok: bool| {
+        shared
+            .rooms
+            .self_codes
+            .inc(if ok { "set" } else { "refused" });
+        Action::Reply(vec![json!({"t": "scode", "ok": ok}).to_string()])
+    };
+    let Role::Host { room } = role else {
+        return answer(false);
+    };
+    let field = |k: &str| match msg.get(k) {
+        None => Ok(None),
+        Some(_) => match str_field(msg, k) {
+            Ok(Some(v)) => Ok(Some(v)),
+            _ => Err(()),
+        },
+    };
+    let new = match (field("l"), field("b")) {
+        (Ok(None), Ok(None)) => None,
+        (Ok(Some(l)), Ok(Some(b))) => Some((l, b)),
+        _ => return answer(false),
+    };
+    let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(r) = st.rooms.get(room.as_str()) else {
+        return answer(false);
+    };
+    if r.lobby || r.host.as_ref().map(|h| h.conn) != Some(me.conn) {
+        return answer(false);
+    }
+    let ok = st.self_codes.set(
+        room,
+        new.as_ref().map(|(l, b)| (l.as_ref(), b.as_ref())),
+        Instant::now(),
+    );
+    answer(ok)
 }
 
 fn on_join(

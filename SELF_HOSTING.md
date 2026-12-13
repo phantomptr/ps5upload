@@ -25,7 +25,8 @@ For your own Tailscale control and relay server, see
    pages. See [The built-in hub](#the-built-in-hub).
 2. **The standalone hub** ([engine/crates/ps5upload-hub](engine/crates/ps5upload-hub/deploy/README.md))
    on any small server, with the guest pages (`site/join/`, `site/pad/`, `site/share/`, and
-   `site/rooms/` with `site/app-icon/` for the Rooms page, of the same release) on any HTTPS web host. Then point the engine at both, in Settings › Play Room ›
+   `site/rooms/` with `site/app-icon/` for the Rooms page, and `site/me/` and `site/car/` for "Play
+   from another device" and the car's page, of the same release) on any HTTPS web host. Then point the engine at both, in Settings › Play Room ›
    Advanced or with `PS5UPLOAD_HUB_URL` and `PS5UPLOAD_PAGE_BASE`. The hub only accepts browsers
    from the origins in `HUB_ALLOWED_ORIGINS`; setting it replaces the list, so name all of them:
    your pages' origin and the app's (`tauri://localhost,http://tauri.localhost,https://tauri.localhost`).
@@ -36,7 +37,7 @@ Settings warns when the pages are yours and the hub is still the default one.
 ## The built-in hub
 
 Off unless you turn it on. It listens apart from the engine API and serves only `/ws` (the hub),
-`/join/`, `/pad/`, `/share/`, `/rooms/` (the pages of the engine's own version), the hub's room
+`/join/`, `/pad/`, `/share/`, `/rooms/`, `/me/`, `/car/` (the pages of the engine's own version), the hub's room
 list and lookups (`/rooms`, `/rooms/find` and the like) and `/health`. Every other
 path, the engine API included, answers 404.
 
@@ -128,6 +129,10 @@ With the standalone hub and the pages on another web host, put a `hub.json` besi
 ```
 
 Without that file the page shows no code box; full invite links work either way.
+
+**Play from another device** works the same way: the app shows your own short address
+(`play.example.com/me`), the code is looked up on your hub, and `/car` is the page to bookmark in a
+car's browser. The hub must be from the same release or newer (13.1.35).
 
 ### The Rooms page on your own address
 

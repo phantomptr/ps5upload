@@ -1355,7 +1355,7 @@ async fn the_consoles_find_proxy_passes_the_hubs_answers_on() {
     }
     assert_eq!(
         got[0],
-        serde_json::json!({"t": "hosted", "room": room, "caps": ["ccode"]})
+        serde_json::json!({"t": "hosted", "room": room, "caps": ["ccode", "scode"]})
     );
     assert_eq!(got[1], serde_json::json!({"t": "ccode", "ok": true}));
 

@@ -85,6 +85,9 @@ export interface JoinSessionOptions {
   /** "Play as me" (`&me=1` in the link): the host's own private link. The engine decides the
    *  role from the link's key alone; this only says how the page talks about it before then. */
   owner?: boolean;
+  /** "Play from another device" (join/CarPages.tsx): what goes in each hello (`self`), and the
+   *  engine's `self` messages. */
+  selfPlay?: { hello: () => Record<string, unknown>; onMessage: (m: Record<string, unknown>) => void };
   /** The way a plain socket goes (the host's page on their Wi-Fi: join/netPath hostPath). An
    *  internet invite's transport says it itself once joined. */
   path?: NetPath | null;
@@ -257,6 +260,7 @@ export class JoinSession {
       code: opts.code ?? null,
       name: opts.name,
       helloExtra: roomHello(opts.knock ?? null, opts.friendKeys ?? []),
+      ...(opts.selfPlay ? { helloMore: opts.selfPlay.hello, onSelf: opts.selfPlay.onMessage } : {}),
       ...(opts.role ? { role: opts.role } : {}),
       onViewer: (viewer) => {
         // No controller while watching: let go of whatever was held.

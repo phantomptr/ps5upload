@@ -93,6 +93,11 @@ struct St {
     error: Option<String>,
     hosted_once: bool,
     connects: u32,
+    /// The hub said it takes "Play from another device" codes (`hosted.caps` has `scode`); None
+    /// until the first `hosted`.
+    scode_cap: Option<bool>,
+    /// The hub's answer to the last code sent (None: none sent, or not answered yet).
+    scode_ok: Option<bool>,
 }
 
 pub(crate) struct Shared {
@@ -106,6 +111,12 @@ pub(crate) struct Shared {
     /// The room's task is over (nobody wanted it any more, or there was no network for it): this
     /// room never hosts again, and whoever still holds it starts another when one is wanted.
     ended: std::sync::atomic::AtomicBool,
+    /// "Play from another device" (join_self.rs): the code's lookup id and sealed blob the hub
+    /// should hold for this room (None: none), sent after each `hosted` and when it changes.
+    scode: Mutex<Option<(String, String)>>,
+    scode_changed: tokio::sync::Notify,
+    /// The room's id and secret are the caller's own (join_self.rs keeps them): never renamed.
+    fixed: bool,
 }
 
 /// The hub not hosting the room this long after it was asked for (or a failed connect): the
@@ -155,8 +166,33 @@ pub(crate) struct Room {
 impl Room {
     /// Opens a room of `kind` on the hub at `url`, kept while `wanted` says so (and this lives).
     pub(crate) fn start(kind: Kind, wanted: Wanted, url: String) -> Option<Room> {
+        Self::start_keys(kind, wanted, url, new_keys()?, false)
+    }
+
+    /// A room with this engine's own lasting secret (join_self.rs: the same room id every run,
+    /// which a remembered device keeps).
+    pub(crate) fn start_with_secret(
+        kind: Kind,
+        wanted: Wanted,
+        url: String,
+        secret: &str,
+    ) -> Option<Room> {
+        let keys = (
+            ps5upload_hub::hub::room_for_secret(secret),
+            secret.to_string(),
+        );
+        Self::start_keys(kind, wanted, url, keys, true)
+    }
+
+    fn start_keys(
+        kind: Kind,
+        wanted: Wanted,
+        url: String,
+        keys: (String, String),
+        fixed: bool,
+    ) -> Option<Room> {
         let shared = Arc::new(Shared {
-            keys: Mutex::new(new_keys()?),
+            keys: Mutex::new(keys),
             url,
             kind,
             st: Mutex::new(St {
@@ -164,9 +200,14 @@ impl Room {
                 error: None,
                 hosted_once: false,
                 connects: 0,
+                scode_cap: None,
+                scode_ok: None,
             }),
             started: std::time::Instant::now(),
             ended: std::sync::atomic::AtomicBool::new(false),
+            scode: Mutex::new(None),
+            scode_changed: tokio::sync::Notify::new(),
+            fixed,
         });
         let (stop, stop_rx) = watch::channel(());
         let task = shared.clone();
@@ -186,6 +227,24 @@ impl Room {
 
     pub(crate) fn url(&self) -> &str {
         &self.shared.url
+    }
+
+    /// "Play from another device": the lookup id and blob the hub should hold for this room
+    /// (None: clear it). Sent now when hosted, else after the next `hosted`.
+    pub(crate) fn set_scode(&self, v: Option<(String, String)>) {
+        *self.shared.scode.lock().unwrap_or_else(|e| e.into_inner()) = v;
+        self.shared
+            .st
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .scode_ok = None;
+        self.shared.scode_changed.notify_one();
+    }
+
+    /// Whether the hub takes codes (None: not hosted yet), and its answer to the last one sent.
+    pub(crate) fn scode_state(&self) -> (Option<bool>, Option<bool>) {
+        let st = self.shared.st.lock().unwrap_or_else(|e| e.into_inner());
+        (st.scode_cap, st.scode_ok)
     }
 
     /// The room closed by itself (its invite lapsed with nobody in, or it had no network): it
@@ -316,6 +375,29 @@ fn frame(v: serde_json::Value) -> WsMsg {
     WsMsg::Text(v.to_string().into())
 }
 
+/// Sends the room's "Play from another device" code (or its clear) when the hub takes them and
+/// one was ever set on this room. Neither field is logged.
+async fn send_scode(ws: &mut Ws, shared: &Arc<Shared>) -> Result<(), ()> {
+    let cap = shared
+        .st
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .scode_cap;
+    if cap != Some(true) {
+        return Ok(());
+    }
+    let v = shared
+        .scode
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let m = match v {
+        Some((l, b)) => serde_json::json!({"v": 1, "t": "scode", "l": l, "b": b}),
+        None => serde_json::json!({"v": 1, "t": "scode"}),
+    };
+    ws.send(frame(m)).await.map_err(|_| ())
+}
+
 /// How one connection to the hub ended.
 enum End {
     /// The room closes (Play Together or the invite did).
@@ -415,6 +497,11 @@ async fn session(
                     return End::Again;
                 }
             }
+            _ = shared.scode_changed.notified() => {
+                if send_scode(&mut ws, shared).await.is_err() {
+                    return End::Again;
+                }
+            }
             s = sig_rx.recv() => {
                 if let Some((to, data)) = s {
                     let f = frame(serde_json::json!({"v": 1, "t": "signal", "to": to, "data": data}));
@@ -443,6 +530,14 @@ async fn session(
                         shared.set("hosted", None);
                         crate::hub_status::note_live(&shared.url, crate::api_types::HubState::Online, None);
                         *backoff = BACKOFF_FIRST;
+                        let cap = v
+                            .get("caps")
+                            .and_then(|c| c.as_array())
+                            .is_some_and(|a| a.iter().any(|c| c == "scode"));
+                        shared.st.lock().unwrap_or_else(|e| e.into_inner()).scode_cap = Some(cap);
+                        if send_scode(&mut ws, shared).await.is_err() {
+                            return End::Again;
+                        }
                     }
                     // A signal to a guest that has just left (an answer, a late candidate): the one
                     // error the hub does not close for (PROTOCOL.md). Taken as an error, it put
@@ -456,7 +551,7 @@ async fn session(
                         crate::log_at!(Debug, "together", "join: the hub says {why}");
                         crate::hub_status::note_frame_error(&shared.url, &why);
                         let hosted_once = shared.st.lock().unwrap_or_else(|e| e.into_inner()).hosted_once;
-                        if why == "room_taken" && !hosted_once {
+                        if why == "room_taken" && !hosted_once && !shared.fixed {
                             // Someone else's room by that name (on a hub that takes any id
                             // with any secret): another name, before anyone has the link.
                             if let Some(keys) = new_keys() {
@@ -471,6 +566,10 @@ async fn session(
                     }
                     "guest" => {
                         crate::log_at!(Debug, "together", "join: internet guest {} on the hub", s("gid"));
+                    }
+                    "scode" => {
+                        let ok = v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+                        shared.st.lock().unwrap_or_else(|e| e.into_inner()).scode_ok = Some(ok);
                     }
                     "signal" => {
                         let gid = s("from");

@@ -48,7 +48,7 @@ export type JoinStage =
   /** The socket dropped; trying again until `deadline` (ms, the client's clock). `hostStopped`:
    *  the host stopped playing, and the guest waits for them to start again. */
   | { kind: "reconnecting"; player: number; attempt: number; deadline: number; hostStopped?: boolean }
-  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null; allowed?: number }
+  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null; allowed?: number; waitS?: number }
   /** `gave_up`: the place was lost (60 s without the host); `lost`: never got in; `left`: Leave;
    *  a NetWhy: an internet invite's connection could not be made (join/rtcTransport). */
   | { kind: "ended"; why: ByeWhy | "gave_up" | "lost" | "left" | NetWhy };
@@ -84,6 +84,12 @@ export interface JoinClientOptions {
   readStats?: () => Record<string, unknown> | null;
   /** More for the hello (Play Rooms: `device`, `proto`, `caps`, a LAN `knock`). */
   helloExtra?: Record<string, unknown>;
+  /** Still more, read as each socket opens ("Play from another device": the proof for the
+   *  certificate this connection's answer carried). */
+  helloMore?: () => Record<string, unknown>;
+  /** "Play from another device" (engine join_self.rs): `{"self": …}` and `{"self_remembered": …}`
+   *  as they came. */
+  onSelf?: (m: Record<string, unknown>) => void;
   /** Ask to watch, not to play (`"role": "viewer"` in the hello). Only for a host whose engine
    *  lists `"viewers"`: an older one would let this guest in as a player (then this leaves). */
   role?: "viewer";
@@ -284,7 +290,7 @@ export class JoinClient {
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.lastHeard = this.now();
-      const hello: Record<string, unknown> = { ...(this.o.helloExtra ?? {}), name: this.o.name };
+      const hello: Record<string, unknown> = { ...(this.o.helloExtra ?? {}), ...(this.o.helloMore?.() ?? {}), name: this.o.name };
       if (this.o.invite) hello.invite = this.o.invite;
       if (this.o.code) hello.code = this.o.code;
       if (this.token) hello.resume = this.token;
@@ -328,6 +334,17 @@ export class JoinClient {
   }
 
   private onText(text: string): void {
+    if (this.o.onSelf && text.startsWith('{"self')) {
+      try {
+        const v = JSON.parse(text) as unknown;
+        if (v && typeof v === "object" && ("self" in v || "self_remembered" in v)) {
+          this.o.onSelf(v as Record<string, unknown>);
+          return;
+        }
+      } catch {
+        // Not one: read as any other message.
+      }
+    }
     for (const m of readServerMessages(text)) this.onMessage(m);
   }
 
@@ -390,6 +407,7 @@ export class JoinClient {
             kind: "refused",
             why: m.why,
             ...(m.triesLeft != null ? { triesLeft: m.triesLeft } : {}),
+            ...(m.waitS != null ? { waitS: m.waitS } : {}),
             ...(m.allowed != null ? { allowed: m.allowed } : {}),
             ...(m.suggest ? { suggest: m.suggest } : {}),
           });

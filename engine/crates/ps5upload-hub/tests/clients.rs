@@ -147,7 +147,7 @@ async fn host(t: &T, headers: &[(&str, &str)], n: u32) -> Ws {
     .await;
     assert_eq!(
         recv(&mut w).await,
-        json!({"t":"hosted","room":room(n),"caps":["ccode"]})
+        json!({"t":"hosted","room":room(n),"caps":["ccode","scode"]})
     );
     w
 }

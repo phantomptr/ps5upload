@@ -14146,6 +14146,8 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     // work" and the rest as they were last set.
     self_host::log_settings();
     join::load_invites();
+    // "Play from another device": an expired code leaves the hub; remembered devices can knock.
+    join::self_play::spawn_keeper();
     // PS5Upload Play: a `play` event on the feed when a console's status changes.
     play_app::spawn_feed();
     // …the grant each console's helper hands its app, renewed while the session lasts…
@@ -15138,6 +15140,11 @@ fn build_app_and_mcp(
         // "Play as me": the host's private link for their own device (join.rs).
         .route("/api/join/owner", post(join::owner_link))
         .route("/api/join/owner/end", post(join::owner_end))
+        // "Play from another device": a code and remembered devices (join_self.rs).
+        .route("/api/join/self", get(join::self_play::get_view))
+        .route("/api/join/self/code", post(join::self_play::make_code))
+        .route("/api/join/self/end", post(join::self_play::end))
+        .route("/api/join/self/forget", post(join::self_play::forget))
         .route("/api/join/decide", post(join::decide))
         .route("/api/join/kick", post(join::kick))
         .route("/api/join/room", post(join::room))
@@ -16256,6 +16263,10 @@ mod loopback_guard_tests {
             "/api/join/invite",
             "/api/join/owner",
             "/api/join/owner/end",
+            "/api/join/self",
+            "/api/join/self/code",
+            "/api/join/self/end",
+            "/api/join/self/forget",
             "/api/join/decide",
             "/api/join/kick",
             "/api/join/room",

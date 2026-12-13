@@ -170,6 +170,9 @@ export interface JoinSocket {
 export type JoinTransport = typeof WebSocket;
 
 export interface RtcTransportOptions {
+  /** The engine's certificate as this answer carries it, before the connection goes on
+   *  ("Play from another device": a remembered device proves itself for exactly that one). */
+  onAnswerFp?: (fp: string) => Promise<void> | void;
   /** Tests: fakes for the browser's classes, the clock. */
   WebSocketImpl?: typeof WebSocket;
   PeerConnection?: typeof RTCPeerConnection;
@@ -666,6 +669,8 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
           return;
         }
         this.answered = true;
+        const fp = sdpFingerprint(d.sdp);
+        if (fp && o.onAnswerFp) await o.onAnswerFp(fp);
         this.theirs = kindsOfSdp(d.sdp);
         this.hostNet = tierFromLetter(d.net);
         try {

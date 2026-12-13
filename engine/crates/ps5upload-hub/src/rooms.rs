@@ -121,9 +121,13 @@ pub struct RoomMetrics {
     /// `/consoles/find` (13.1.13): found, missed, limited (too many misses, shared with
     /// `/rooms/find`), and the gate's words.
     pub consoles_find: Counters<5>,
+    /// `/self/find` (13.1.35): found (any blob), missed, limited, and the gate's words.
+    pub self_find: Counters<5>,
+    /// `scode` (13.1.35): a code set or cleared, refused.
+    pub self_codes: Counters<2>,
     pub previews: Counters<9>,
     pub knocks: Counters<7>,
-    pub out_bytes: Counters<9>,
+    pub out_bytes: Counters<10>,
     pub throttled: Counters<6>,
     /// Test hook: a resident size to use instead of the real one (0: the real one).
     mem_override: AtomicU64,
@@ -147,6 +151,8 @@ impl Default for RoomMetrics {
             art: Counters::new(["ok", "limited", "off", "blocked", "update"]),
             find: Counters::new(["found", "missed", "limited", "off", "blocked", "update"]),
             consoles_find: Counters::new(["found", "missed", "limited", "blocked", "update"]),
+            self_find: Counters::new(["found", "missed", "limited", "blocked", "update"]),
+            self_codes: Counters::new(["set", "refused"]),
             previews: Counters::new([
                 "relayed", "answered", "cached", "timeout", "off", "limited", "none", "refused",
                 "update",
@@ -162,6 +168,7 @@ impl Default for RoomMetrics {
             ]),
             out_bytes: Counters::new([
                 "list", "status", "preview", "ws", "admin", "refused", "art", "find", "console",
+                "self",
             ]),
             throttled: Counters::new(["list", "status", "preview", "knock", "connect", "socket"]),
             mem_override: AtomicU64::new(0),
@@ -1982,6 +1989,8 @@ pub enum Ask {
     Find,
     /// `/consoles/find` (13.1.13).
     Console,
+    /// `/self/find` (13.1.35).
+    SelfFind,
 }
 
 impl Ask {
@@ -1990,7 +1999,7 @@ impl Ask {
             Ask::List => Class::List,
             // The cover lookup shares the friends lookup's bucket: both are small asks by id.
             // So does the lookup by code: a small ask, made once per code typed.
-            Ask::Status | Ask::Art | Ask::Find | Ask::Console => Class::Status,
+            Ask::Status | Ask::Art | Ask::Find | Ask::Console | Ask::SelfFind => Class::Status,
             Ask::Preview => Class::Preview,
         }
     }
@@ -2053,6 +2062,7 @@ pub fn update_answer(ask: Ask, policy: &crate::client::Policy, app_latest: Optio
         // No app that does not name itself asks by code (13.1.10 and newer do): found nothing.
         Ask::Find => json!({"why": "no_room"}),
         Ask::Console => json!({"why": "no_console"}),
+        Ask::SelfFind => json!({"why": "no_code", "tries_left": 0}),
         // Details of the card (any id: this app only knows the card's): the same words.
         Ask::Preview => json!({
             "proto": UPDATE_CARD_PROTO,
@@ -2836,6 +2846,53 @@ pub(crate) async fn console_find_handler(
     }
 }
 
+/// `GET /self/find?l=<lookup id>` (13.1.35): the sealed blobs under a "Play from another
+/// device" code's lookup id, `{"b": [...], "tries_left": N}`, or 404 `{"why":"no_code",
+/// "tries_left": N}`. Every lookup takes a try, found or not (a blob found may still not open
+/// with the code typed); past the limits 429 `rate_limited`. The id is never logged or kept.
+pub(crate) async fn self_find_handler(
+    AxState(sh): AxState<Arc<Shared>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    RawQuery(q): RawQuery,
+) -> Response {
+    let m = &sh.rooms;
+    let (ip, origin) = match gate(&sh, peer, &headers, Ask::SelfFind) {
+        Ok(x) => x,
+        Err(r) => {
+            m.self_find.inc(gate_label(&r));
+            return *r;
+        }
+    };
+    let q = q.unwrap_or_default();
+    let l = crate::self_codes::parse_query(&q);
+    let site = crate::limits::v6_site(client_ip(&sh.config, peer.ip(), &headers));
+    let found = sh
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .self_codes
+        .find(l, ip, site, Instant::now());
+    match found {
+        crate::self_codes::Found::Wait(w) => {
+            m.self_find.inc("limited");
+            rate_limited(w, origin.as_ref())
+        }
+        crate::self_codes::Found::Blobs(b, left) if !b.is_empty() => {
+            m.self_find.inc("found");
+            let body = json!({"b": b, "tries_left": left}).to_string();
+            m.out("self", body.len());
+            json_response(StatusCode::OK, body, origin.as_ref(), 0)
+        }
+        crate::self_codes::Found::Blobs(_, left) => {
+            m.self_find.inc("missed");
+            let body = json!({"why": "no_code", "tries_left": left}).to_string();
+            m.out("self", body.len());
+            json_response(StatusCode::NOT_FOUND, body, origin.as_ref(), 0)
+        }
+    }
+}
+
 /// How long `key` must wait for a token of `rule` in `map` (None: it may go on). A key the map
 /// has no room for (past `cap` after forgetting full buckets: a flood of new clients) waits a
 /// minute, so the map never grows past `cap`.
@@ -3298,6 +3355,18 @@ pub(crate) fn render(sh: &Shared) -> String {
         "hub_consoles_find_total",
         "result",
         "Console lookups by console code fingerprint.",
+    );
+    m.self_find.render(
+        &mut s,
+        "hub_self_find_total",
+        "result",
+        "Play from another device: lookups by a code's lookup id.",
+    );
+    m.self_codes.render(
+        &mut s,
+        "hub_self_codes_total",
+        "result",
+        "Play from another device: codes set or cleared by hosts, and refused.",
     );
     m.previews
         .render(&mut s, "hub_previews_total", "result", "Relayed previews.");

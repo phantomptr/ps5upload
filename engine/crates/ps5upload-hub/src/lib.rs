@@ -15,6 +15,7 @@ pub mod limits;
 pub mod metrics;
 pub mod names;
 pub mod rooms;
+pub mod self_codes;
 pub mod site;
 pub mod stun;
 pub mod throttle;

@@ -43,6 +43,10 @@ export type RefuseWhy =
   /** Too many knocks on the room at once; this device is already asking (another tab). */
   | "busy"
   | "already_asking"
+  /** "Play from another device" (engine join_self.rs): this remembered device is no longer known
+   *  there (forgotten, or its proof was wrong), or the host turned internet play off. */
+  | "device"
+  | "internet_off"
   | "refused";
 
 /** How a joined guest's game ended, from the engine (`{"bye": …}`). */
@@ -253,7 +257,7 @@ export type ServerMessage =
       owner?: { host: string | null };
     }
   /** `allowed`: with `full`, how many players the room takes. */
-  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null; allowed?: number }
+  | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null; allowed?: number; /** Seconds to wait (`busy`). */ waitS?: number }
   /** Viewers: a pause or the leave to talk changed; the host moved this guest between a seat
    *  and watching (same connection); the answer to this viewer's ask for a seat. */
   | { kind: "viewer"; viewer: ViewerInfo }
@@ -421,6 +425,8 @@ export function readGuestRoom(v: unknown): GuestRoom | null {
 }
 
 const REFUSE: ReadonlySet<string> = new Set([
+  "device",
+  "internet_off",
   "key",
   "expired",
   "full",
@@ -519,12 +525,14 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
     const why = String(v.why ?? "");
     const nt = v.name_taken as { suggest?: unknown } | undefined;
     const triesLeft = numOr(v.tries_left);
+    const waitS = numOr(v.wait_s);
     const allowed = numOr(v.allowed);
     const suggest = strOr(v.suggest) ?? strOr(nt?.suggest);
     return {
       kind: "refused",
       why: REFUSE.has(why) ? (why as RefuseWhy) : "refused",
       ...(triesLeft != null ? { triesLeft } : {}),
+      ...(waitS != null ? { waitS } : {}),
       ...(suggest ? { suggest } : {}),
       ...(allowed != null && allowed > 0 ? { allowed } : {}),
     };

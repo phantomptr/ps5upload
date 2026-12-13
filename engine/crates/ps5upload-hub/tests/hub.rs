@@ -171,7 +171,7 @@ async fn host(t: &TestHub, r: &str, s: &str) -> Ws {
     send(&mut ws, json!({"v":1,"t":"host","room":r,"secret":s})).await;
     assert_eq!(
         recv(&mut ws).await,
-        json!({"t":"hosted","room":r,"caps":["ccode"]})
+        json!({"t":"hosted","room":r,"caps":["ccode","scode"]})
     );
     ws
 }
@@ -326,7 +326,7 @@ async fn reclaim_and_room_taken() {
     .await;
     assert_eq!(
         recv(&mut b).await,
-        json!({"t":"hosted","room":r,"caps":["ccode"]})
+        json!({"t":"hosted","room":r,"caps":["ccode","scode"]})
     );
     assert_eq!(recv(&mut b).await, json!({"t":"guest","gid":gid}));
     assert_eq!(recv_close(&mut a).await, Some(4001));
@@ -1259,7 +1259,7 @@ async fn strays_are_counted_by_class_and_never_logged() {
     .await;
     assert_eq!(
         recv(&mut ws).await,
-        json!({"t":"hosted","room":r,"caps":["ccode"]})
+        json!({"t":"hosted","room":r,"caps":["ccode","scode"]})
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
     let logs = t.logs.lock().unwrap().join("\n");

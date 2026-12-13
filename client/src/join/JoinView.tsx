@@ -1156,7 +1156,8 @@ export function JoinView({
           {Math.round(delay)} ms
         </span>
       )}
-      {onSeat && (
+      {/* (The host on their own device reads "Playing as …" already.) */}
+      {onSeat && !owner && (
         <span className="rounded-full bg-black/60 px-2.5 py-1 text-white/85" data-testid="join-seat-stream">
           {tr("join_seat_stream", { host }, `You're playing as ${host}'s PS5 user. No need to pick one.`)}
         </span>

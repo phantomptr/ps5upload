@@ -412,7 +412,7 @@ async fn limits_per_socket_ip_hub_and_creates() {
     send(&mut plain, json!({"v":1,"t":"host","room":r,"secret":s})).await;
     assert_eq!(
         recv(&mut plain).await,
-        json!({"t":"hosted","room":r,"caps":["ccode"]})
+        json!({"t":"hosted","room":r,"caps":["ccode","scode"]})
     );
     send(
         &mut plain,
@@ -2264,7 +2264,7 @@ async fn plain_host(t: &T, n: u32, xff: &str) -> (Ws, String) {
     send(&mut h, json!({"v":1,"t":"host","room":r,"secret":s})).await;
     assert_eq!(
         recv(&mut h).await,
-        json!({"t":"hosted","room":r,"caps":["ccode"]})
+        json!({"t":"hosted","room":r,"caps":["ccode","scode"]})
     );
     (h, r)
 }
@@ -2321,7 +2321,7 @@ async fn a_console_is_found_by_its_code_and_the_code_follows_the_host() {
     send(&mut h2, json!({"v":1,"t":"host","room":r,"secret":s})).await;
     assert_eq!(
         recv(&mut h2).await,
-        json!({"t":"hosted","room":r,"caps":["ccode"]})
+        json!({"t":"hosted","room":r,"caps":["ccode","scode"]})
     );
     assert_eq!(recv_close(&mut h).await, Some(4001));
     assert_eq!(get(&t, &console_path("DEF567"), &ip(9)).await.status, 404);
@@ -2531,4 +2531,142 @@ async fn the_console_lookup_is_gated_like_the_code_lookup() {
     );
     let a = get(&t, &console_path("CORS22"), &ip(5)).await;
     assert_eq!(a.json(), json!({"room": r, "pk": console_pk(1)}));
+}
+
+// ── "Play from another device" codes (`scode`, `/self/find`, 13.1.35) ───────────────────────────
+
+/// A lookup id as an engine makes it: 16 base64url characters.
+fn self_lookup(n: u32) -> String {
+    format!("L{n:A>15}")
+}
+
+/// A sealed blob as an engine makes it: 464 base64url characters the hub cannot open.
+fn self_blob(n: u32) -> String {
+    format!("b{n:x>463}")
+}
+
+async fn scode(h: &mut Ws, set: Option<(&str, &str)>) -> Value {
+    let m = match set {
+        Some((l, b)) => json!({"v":1,"t":"scode","l":l,"b":b}),
+        None => json!({"v":1,"t":"scode"}),
+    };
+    send(h, m).await;
+    recv(h).await
+}
+
+/// A host's code is found by its lookup id (the blob as it was sent, and nothing about the room),
+/// replaced by a new one, cleared, and gone with the host's socket; a blob is never in a log
+/// line or the metrics; the hub keeps no code, only what the host sent.
+#[tokio::test]
+async fn a_self_code_blob_is_found_by_its_lookup_id_and_follows_the_host() {
+    let t = start(cfg()).await;
+    let (mut h, r) = plain_host(&t, 1, &ip(1)).await;
+    let ok = json!({"t":"scode","ok":true});
+    let (l, b) = (self_lookup(1), self_blob(1));
+    assert_eq!(scode(&mut h, Some((&l, &b))).await, ok);
+    let a = get(&t, &format!("/self/find?l={l}"), &ip(9)).await;
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert_eq!(a.json(), json!({"b": [b], "tries_left": 5}));
+    assert!(!a.body.contains(&r), "the room id is only inside the blob");
+    no_address(&a.body);
+
+    // A new code replaces the old.
+    let (l2, b2) = (self_lookup(2), self_blob(2));
+    assert_eq!(scode(&mut h, Some((&l2, &b2))).await, ok);
+    let a = get(&t, &format!("/self/find?l={l}"), &ip(9)).await;
+    assert_eq!(a.status, 404);
+    assert_eq!(a.json(), json!({"why": "no_code", "tries_left": 4}));
+    // Cleared (the engine's "used once" or "End").
+    assert_eq!(scode(&mut h, None).await, ok);
+    assert_eq!(
+        get(&t, &format!("/self/find?l={l2}"), &ip(9)).await.status,
+        404
+    );
+    // Gone with the host's socket.
+    assert_eq!(scode(&mut h, Some((&l2, &b2))).await, ok);
+    drop(h);
+    eventually(|| metric(&t.hub.shared.metrics_text(), "hub_rooms_hosted") == 0).await;
+    assert_eq!(
+        get(&t, &format!("/self/find?l={l2}"), &ip(8)).await.status,
+        404
+    );
+
+    let m = t.hub.shared.metrics_text();
+    assert_eq!(metric(&m, "hub_self_find_total{result=\"found\"}"), 1);
+    assert_eq!(metric(&m, "hub_self_codes_total{result=\"set\"}"), 4);
+    for s in [&l, &l2, &b, &b2] {
+        assert!(!m.contains(s.as_str()));
+        for line in t.logs.lock().unwrap().iter() {
+            assert!(!line.contains(s.as_str()), "{line}");
+        }
+    }
+}
+
+/// Only a plain room's current host may set a code, with exactly the protocol's fields; every
+/// refusal is an answer, never a close.
+#[tokio::test]
+async fn a_self_code_is_taken_only_from_a_plain_rooms_host() {
+    let t = start(cfg()).await;
+    let no = json!({"t":"scode","ok":false});
+    let (l, b) = (self_lookup(1), self_blob(1));
+    let mut none = ws(&t, &ip(1)).await;
+    assert_eq!(scode(&mut none, Some((&l, &b))).await, no);
+    let (mut h, r) = plain_host(&t, 2, &ip(2)).await;
+    let mut g = ws(&t, &ip(3)).await;
+    send(&mut g, json!({"v":1,"t":"join","room":r})).await;
+    assert_eq!(recv(&mut g).await["t"], "joined");
+    assert_eq!(recv(&mut h).await["t"], "guest");
+    assert_eq!(scode(&mut g, Some((&l, &b))).await, no);
+    let (mut lh, _lr, _n) = lobby(&t, 4, &ip(4)).await;
+    assert_eq!(scode(&mut lh, Some((&l, &b))).await, no);
+    for m in [
+        json!({"v":1,"t":"scode","l":"short","b":b}),
+        json!({"v":1,"t":"scode","l":l,"b":"short"}),
+        json!({"v":1,"t":"scode","l":l}),
+        json!({"v":1,"t":"scode","b":b}),
+        json!({"v":1,"t":"scode","l":7,"b":b}),
+        json!({"v":1,"t":"scode","l":l,"b":"=".repeat(464)}),
+    ] {
+        send(&mut h, m.clone()).await;
+        assert_eq!(recv(&mut h).await, no, "{m}");
+    }
+    assert_eq!(
+        get(&t, &format!("/self/find?l={l}"), &ip(9)).await.status,
+        404
+    );
+    assert_eq!(
+        scode(&mut h, Some((&l, &b))).await,
+        json!({"t":"scode","ok":true})
+    );
+}
+
+/// Every lookup counts, found or not: six from one client, then 429 `rate_limited` (also for a
+/// lookup id that is there); another client is not held back.
+#[tokio::test]
+async fn self_code_lookups_are_few_per_client() {
+    let t = start(cfg()).await;
+    let (mut h, _r) = plain_host(&t, 1, &ip(1)).await;
+    let (l, b) = (self_lookup(1), self_blob(1));
+    assert_eq!(
+        scode(&mut h, Some((&l, &b))).await,
+        json!({"t":"scode","ok":true})
+    );
+    for n in 0..6 {
+        let path = if n % 2 == 0 {
+            format!("/self/find?l={l}")
+        } else {
+            format!("/self/find?l={}", self_lookup(99))
+        };
+        let a = get(&t, &path, &ip(7)).await;
+        assert!(a.status == 200 || a.status == 404, "{}", a.status);
+        assert_eq!(a.json()["tries_left"], 5 - n);
+    }
+    let a = get(&t, &format!("/self/find?l={l}"), &ip(7)).await;
+    assert_eq!(a.status, 429);
+    assert_eq!(a.json()["why"], "rate_limited");
+    assert!(a.header("retry-after").is_some());
+    assert_eq!(
+        get(&t, &format!("/self/find?l={l}"), &ip(6)).await.status,
+        200
+    );
 }
