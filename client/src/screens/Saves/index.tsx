@@ -640,6 +640,19 @@ export default function SavesScreen() {
     (l) => inFilter(l) && matchesQuery([nameOf(l.row.title_id), l.row.title_id], query),
   );
 
+  // A pair keeps one user's saves in step: say so when the list shows another user's.
+  const syncedUsers = [
+    ...new Set(
+      (syncPairs ?? []).map((p) =>
+        userHex((syncHost && hostOf(p.a.host) === hostOf(syncHost) ? p.a : p.b).user_id),
+      ),
+    ),
+  ];
+  const unsyncedUser =
+    syncedUsers.length > 0 && userFilter !== "all" && !syncedUsers.includes(userFilter) ? userFilter : null;
+  const hexName = (hex: string) =>
+    userName(parseInt(hex, 16), users) ?? tr("saves_user_other", { id: hex }, "Other user ({id})");
+
   const firstOfGame = useMemo(() => {
     const seen = new Set<string>();
     const out = new Set<number>();
@@ -1763,6 +1776,27 @@ export default function SavesScreen() {
               <Button variant="secondary" size="sm" onClick={() => setSyncFilter("needs_you")}>
                 {tr("saves_sync_needs_you_show", undefined, "Show only these")}
               </Button>
+            </div>
+          )}
+          {unsyncedUser && (
+            <div
+              className="flex flex-wrap items-center gap-2 rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-xs"
+              role="status"
+              data-testid="saves-sync-other-user"
+            >
+              <ArrowLeftRight size={14} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1">
+                {tr(
+                  "saves_sync_other_user",
+                  { synced: syncedUsers.map(hexName).join(", "), user: hexName(unsyncedUser) },
+                  "Save sync keeps {synced}'s saves the same on both PS5s, not {user}'s. To add {user}, use “Add another” under Backup and sync settings.",
+                )}
+              </span>
+              {syncedUsers.map((hex) => (
+                <Button key={hex} variant="secondary" size="sm" onClick={() => setUserFilter(hex)}>
+                  {tr("saves_sync_other_user_show", { user: hexName(hex) }, "Show {user}'s saves")}
+                </Button>
+              ))}
             </div>
           )}
           {saves && saves.length > 0 && (query.trim() || syncFilter !== "all") && (
