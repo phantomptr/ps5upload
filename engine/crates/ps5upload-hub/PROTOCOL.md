@@ -166,6 +166,37 @@ The hub sees only the code's fingerprint and the key:
 - The code goes when the host's socket drops, when it closes the room (`leave`), when another
   socket reclaims the room (the new socket sends it again), and when the room is removed.
 
+### Self-play code (host, 13.1.35)
+
+"Play from another device": the host's app shows its owner a 10-character code (Crockford
+base32, `XXXXX-XXXXX`, 50 bits) for 10 minutes and one use. The page on the owner's other device
+(`<site>/me`) finds the host's room through `GET /self/find` ("Other endpoints") and opens a
+blob only the code opens. The hub sees a lookup id that depends on the code's first 3 characters
+only, and the blob:
+
+```
+→ {"v":1,"t":"scode","l":"<lid>","b":"<blob>"}      set or replace this room's code
+→ {"v":1,"t":"scode"}                              clear it (used, ended)
+← {"t":"scode","ok":true}
+← {"t":"scode","ok":false}                         not taken (below); the socket stays open
+```
+
+- `l`: 16 base64url characters, the first 16 of base64url(SHA-256(`"ps5upload-self-code/1:lookup:"`
+  + the code's first 3 characters)). `b`: exactly 464 base64url characters: a 12-byte nonce and
+  AES-256-GCM of a 320-byte text (the room id, the engine's certificate fingerprint, a one-time
+  key, the host's name and the hub, padded with spaces), under PBKDF2-HMAC-SHA256(the code,
+  `"ps5upload-self-code/1:" + l`, 300,000 rounds), with that same string as associated data. The
+  hub cannot open or forge it; the code never reaches the hub; what lets a device in (the
+  one-time key, used once) is checked by the engine over a connection whose certificate the blob
+  carries.
+- One code per room, kept 10 minutes at most; at most 4 rooms per lookup id (`ok:false` for a
+  fifth: the engine makes another code). It goes when the host clears it, its socket drops, it
+  leaves, another socket reclaims the room, or the room is removed.
+- `ok:false` (never a close): a field that is not of that form, only one of the two, or a socket
+  that is not the current host of a plain room.
+- A remembered device needs nothing new: it joins the host engine's lasting room (a bound room id
+  that engine keeps) as any guest, and proves itself to the engine, not the hub.
+
 ### Guest
 
 ```
@@ -233,7 +264,7 @@ Forwarded as `{"t":"signal","from":"host"|"<gid>","data":<data unchanged>}`.
 |-------|------|
 | `bad_json` | not JSON, not an object, `t` missing or not a string, a field of the wrong type |
 | `bad_version` | `v` missing on `host`/`join`, or not `1` |
-| `unknown_type` | `t` is not `host`, `join`, `signal`, `leave` (or, on a lobby socket, `ad`, `unad`, `preview`; from 13.1.13 also `ccode`) |
+| `unknown_type` | `t` is not `host`, `join`, `signal`, `leave` (or, on a lobby socket, `ad`, `unad`, `preview`; from 13.1.13 also `ccode`; from 13.1.35 also `scode`) |
 | `too_large` | frame over 16 KiB (frames over 32 KiB are cut by the WebSocket layer, code 1009) |
 | `bad_frame` | a binary frame |
 | `bad_room` | `room` not 22 base64url characters |
@@ -325,6 +356,15 @@ is not run on Fly (no UDP there).
   not the list). A hub before 13.1.13 answers 404 without JSON (and, to a browser on another
   origin, without CORS headers); its plain `hosted` has no `caps`, so no console code is set on
   it.
+- `GET /self/find?l=<lid>` (13.1.35): the blobs of the "Play from another device" codes under
+  this lookup id (`scode`, above): 200 `{"b":["<blob>",…],"tries_left":N}`, or 404
+  `{"why":"no_code","tries_left":N}` (none, or `l` is not 16 base64url characters). Every lookup
+  takes a try, found or not (a blob found may not open with the code typed): 6 at once per
+  client and 3 a minute, 20 and 10 a minute per IPv6 /48, 240 and 120 a minute on the whole hub;
+  past one, 429 `{"why":"rate_limited","retry_s":N}` with `Retry-After`, asked before any
+  lookup. `tries_left` is the client's own. The same gate as `/consoles/find`. Metrics count
+  results only (`hub_self_find_total`, `hub_self_codes_total`). A hub before 13.1.35 answers 404
+  without JSON; its `hosted.caps` has no `scode`, so no engine sends it there.
 - `/ws/` is `/ws`. A request to `/ws` that is not a WebSocket upgrade gets 400, 405 or 426.
 - `GET /robots.txt`: `User-agent: *` / `Disallow: /`.
 - `POST /v`: a website page view (`src/site.rs`). Only from the site's origin
@@ -382,6 +422,10 @@ In plain words, for the people who use it:
   and that wrong guesses are limited (`/consoles/find`). The invite, and a room password with
   it, goes from the phone to the console sealed to the console's key: the hub passes it on
   unread and cannot open it.
+- **Self-play codes (13.1.35).** For "Play from another device" the hub keeps, for 10 minutes
+  at most, a lookup id that says 3 of the code's 10 characters and a sealed blob it can't open
+  (300,000 PBKDF2 rounds per guess of the other 35 bits). It never gets the code, and nothing it
+  keeps lets anyone in: the engine checks that.
 - **What it never sees.** Chat, voice, video, game streams, passwords, saves or files. Those go
   between the devices in the room, never through the hub (there is no media relay).
 - **What it keeps, and for how long.** Everything is kept in memory only and nothing is written

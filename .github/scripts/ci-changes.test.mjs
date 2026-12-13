@@ -144,6 +144,8 @@ test("the site's guest and pad pages are checked against the client build", () =
 
 test("the Share page is embedded in the engine", () => {
   assert.deepEqual(on(["site/share/index.html"]), ["engine"]);
+  assert.deepEqual(on(["site/me/index.html"]), ["engine"]);
+  assert.deepEqual(on(["site/car/index.html"]), ["engine"]);
 });
 
 test("a script anywhere gets the full repo-scripts matrix", () => {

@@ -75,6 +75,8 @@ COPY payload payload
 COPY site/share/index.html site/share/index.html
 COPY site/rooms/index.html site/rooms/manifest.webmanifest site/rooms/
 COPY site/rooms/lang site/rooms/lang
+COPY site/me/index.html site/me/index.html
+COPY site/car/index.html site/car/index.html
 # Thanks & Support's names and links (GET /api/support, src/support_api.rs).
 COPY client/src/data/supporters.json client/src/data/support.json client/src/data/
 WORKDIR /build/engine

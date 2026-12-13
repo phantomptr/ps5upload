@@ -120,6 +120,8 @@ pub(crate) fn lobby_console() -> Option<String> {
 
 fn lobby_key(m: &std::collections::HashMap<String, Party>) -> Option<String> {
     m.iter()
+        // A private room ("Play from another device") is never listed.
+        .filter(|(_, p)| !p.is_private())
         .min_by(|a, b| {
             a.1.room
                 .opened_at

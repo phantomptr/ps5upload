@@ -79,9 +79,12 @@ import { pageCss } from "./vite.pageCss";
 // keys that swipe it (lib/padSwipe.ts); about 5.5 KiB with their English.
 // 742 (740.2 measured): Full screen in a Tesla through a YouTube link, the fragment kept on the
 // device for the trip (join/tesla.ts), and its controller tip; about 2 KiB with their English.
-const RAW_BUDGET = 742 * 1024;
-/** One language's file: the largest (Hindi) is 29 KiB. */
-const LANG_BUDGET = 40 * 1024;
+// 776 (771.4 measured, 13.1.35): the car's pages (join/CarPages.tsx: /car and /me, "Play from
+// another device" with its code, the hub lookup and the blob's WebCrypto, join/selfCode.ts and
+// selfFind.ts, the remembered device's proof), about 29 KiB with their English and styles.
+const RAW_BUDGET = 776 * 1024;
+/** One language's file: the largest (Bengali) is 44.3 KiB with the car's pages (13.1.35), 39.4 before. */
+const LANG_BUDGET = 48 * 1024;
 const OUT = fileURLToPath(new URL("../engine/crates/ps5upload-engine/src/join_page.html", import.meta.url));
 /** The same page on the website (https://ps5upload.phantomptr.com/join/, .github/workflows/
  *  pages.yml), where internet invites open (#room=…&k=…&fp=…&hub=…, join/rtcTransport.ts). */

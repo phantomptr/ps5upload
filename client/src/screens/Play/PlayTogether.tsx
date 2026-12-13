@@ -42,7 +42,6 @@ import { askTrust, peopleIn, roomApi } from "../../lib/room/room";
 import { useLangStore } from "../../state/lang";
 import { PlayerMenu } from "./PlayRoom/PlayerMenu";
 import { PlayAppPairing } from "./PlayAppPairing";
-import { PlayAsMe } from "./PlayAsMe";
 import { hostNotLocalText } from "../../lib/hostRefusalText";
 import { RoomHeader } from "./PlayRoom/RoomHeader";
 import { HostVoice } from "./PlayRoom/HostVoice";
@@ -960,8 +959,6 @@ export function PlayTogetherPanel({
               />
             )}
           </Step>
-          {/* "Play as me": the host's own private link, apart from the room's invite. */}
-          {state.open && <PlayAsMe addr={addr} state={state} onState={onState} />}
           <Step n={2} title={tr("room_asks", { n: state.asks.length }, `Asks (${state.asks.length})`)}>
             <p className="text-xs text-[var(--color-muted)]">
               {tr("room_asks_body", undefined, "When someone asks, Let in appears over the picture too. Only people you let in can play.")}

@@ -25,6 +25,7 @@ import { friendKeys } from "../lib/room/played";
 import { langReady } from "./joinLang";
 import { useTr } from "../state/lang";
 import { restoreTeslaFragment } from "./tesla";
+import { backToCar, CarApp, growJoinForCar } from "./CarPages";
 
 // A TV's remote (#926): the arrows move from button to button, OK presses one.
 installArrowNav();
@@ -61,10 +62,18 @@ const root = createRoot(document.getElementById("root")!);
 // small file fetched from the top of the page while the rest downloaded). The connection starts
 // at once all the same.
 const show = (el: ReactElement) => void langReady.then(() => root.render(el));
+// The car's pages (CarPages.tsx): /car and /me open this page as `?go=car` / `?go=me`
+// (site/car/, site/me/). Their Home Screen entry starts at /car.
+const goParam = new URLSearchParams(location.search).get("go");
+const carGo = goParam === "car" || goParam === "me" ? goParam : null;
+if (carGo) {
+  document.querySelector('link[rel="manifest"]')?.setAttribute("href", "../app-icon/car.webmanifest");
+  growJoinForCar();
+}
 if (handoff) {
   show(<Ps5Page target={ps5 ?? freshTarget()} />);
 } else if (roomFrag) {
-  show(<JoinFlow url={hubSocketUrl(roomFrag.hub)} invite={null} host={roomFrag.host} room={roomFrag} />);
+  show(<JoinFlow url={hubSocketUrl(roomFrag.hub)} invite={null} host={roomFrag.host} room={roomFrag} {...(carGo ? { onCancel: backToCar } : {})} />);
 } else if (net) {
   const transport = rtcTransport(net, { video: true, log: (m) => console.info(`[join] ${m}`) });
   const lan = lanPage(location.hash, "join");
@@ -79,6 +88,11 @@ if (handoff) {
       me={me}
     />,
   );
+} else if (carGo && !hash.get("i")) {
+  // Codes and rooms are looked up on the website's hub, or on the one a self-hosted page's
+  // hub.json names; the engine's own page on the home network has none.
+  const hubOf = location.origin === SITE ? Promise.resolve<string | null>(DEFAULT_HUB) : readHubConfig(location.host);
+  void hubOf.then((hub) => show(<CarApp go={carGo} hub={hub} />));
 } else if (location.origin === SITE && !hash.get("i")) {
   showCodeBox(DEFAULT_HUB);
 } else if (!hash.get("i")) {

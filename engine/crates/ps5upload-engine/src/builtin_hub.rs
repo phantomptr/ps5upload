@@ -200,6 +200,10 @@ const SHARE_HTML: &str = include_str!("../../../../site/share/index.html");
 /// image builds copy it in): here it lists this hub's public rooms (its `hub.json` below) and
 /// opens them on the join page beside it.
 const ROOMS_HTML: &str = include_str!("../../../../site/rooms/index.html");
+/// The short addresses of "Play from another device" and the car's page (13.1.35): each opens the
+/// join page beside it (`?go=me`, `?go=car`).
+const ME_HTML: &str = include_str!("../../../../site/me/index.html");
+const CAR_HTML: &str = include_str!("../../../../site/car/index.html");
 /// Its Home Screen manifest (icons from `/app-icon/`, served here too).
 const ROOMS_MANIFEST: &str = include_str!("../../../../site/rooms/manifest.webmanifest");
 
@@ -264,15 +268,17 @@ impl Page {
     }
 }
 
-/// The four pages, compressed once (on first use).
-fn pages() -> &'static [Page; 4] {
-    static P: OnceLock<[Page; 4]> = OnceLock::new();
+/// The pages, compressed once (on first use).
+fn pages() -> &'static [Page; 6] {
+    static P: OnceLock<[Page; 6]> = OnceLock::new();
     P.get_or_init(|| {
         [
             Page::new(crate::join::PAGE_HTML),
             Page::new(crate::pad_link::PAGE_HTML),
             Page::new(SHARE_HTML),
             Page::new(ROOMS_HTML),
+            Page::new(ME_HTML),
+            Page::new(CAR_HTML),
         ]
     })
 }
@@ -360,6 +366,16 @@ fn pages_router() -> axum::Router {
             "/rooms/",
             get(|h: HeaderMap| async move { serve_page(&pages()[3], &h) }),
         )
+        .route(
+            "/me/",
+            get(|h: HeaderMap| async move { serve_page(&pages()[4], &h) }),
+        )
+        .route(
+            "/car/",
+            get(|h: HeaderMap| async move { serve_page(&pages()[5], &h) }),
+        )
+        .route("/me", get(|| async { Redirect::permanent("/me/") }))
+        .route("/car", get(|| async { Redirect::permanent("/car/") }))
         .route("/rooms/lang/{name}", get(rooms_lang))
         .route("/rooms/hub.json", get(this_hub))
         .route(
@@ -818,6 +834,16 @@ mod tests {
             head.contains("content-type: application/manifest+json"),
             "{head}"
         );
+        // "Play from another device" and the car's page: their short addresses open the join page.
+        for (path, go) in [("/me/", "\"go\", \"me\""), ("/car/", "\"go\", \"car\"")] {
+            let (head, body) = http(addr, "GET", path, "").await;
+            assert!(head.starts_with("http/1.1 200"), "{head}");
+            assert!(String::from_utf8_lossy(&body).contains(go), "{path}");
+            let (head, _) = http(addr, "GET", path.trim_end_matches('/'), "").await;
+            assert!(head.starts_with("http/1.1 308"), "{head}");
+        }
+        let (head, _) = http(addr, "GET", "/app-icon/car.webmanifest", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
         // The guest page's other languages, beside it (join_lang.rs).
         let (head, body) = http(addr, "GET", "/join/lang/de.json", "").await;
         assert!(head.starts_with("http/1.1 200"), "{head}");

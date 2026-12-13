@@ -53,7 +53,7 @@ export async function lanTakesViewers(socketUrl: string, get: typeof fetch = fet
 /** Fill the screen, where the browser allows (Android Chrome does). From upright (the Full screen
  *  button) it also holds the phone sideways; from a turn it does not, so turning upright again
  *  can leave. */
-async function pageFullscreen(on: boolean): Promise<void> {
+export async function pageFullscreen(on: boolean): Promise<void> {
   try {
     if (on) {
       const upright = !sidewaysNow();
@@ -82,6 +82,7 @@ export function JoinFlow({
   room = null,
   hostKeys,
   me = false,
+  onCancel = backToRooms,
 }: {
   url: string;
   invite: string | null;
@@ -103,6 +104,8 @@ export function JoinFlow({
   /** "Play as me" (`&me=1`): the host's own private link. Joined at once as the host, no name
    *  step and no "How do you want to play?". */
   me?: boolean;
+  /** Cancel on a room's name step (absent: back to the Rooms list it came from). */
+  onCancel?: () => void;
 }) {
   const tr = useTr();
   const hubDown = useHubDown(transport && internet !== false ? url : null, lanUrl);
@@ -350,7 +353,7 @@ export function JoinFlow({
         {room && (
           <button
             type="button"
-            onClick={backToRooms}
+            onClick={onCancel}
             className="w-full rounded-full py-2 text-sm text-white/70 hover:text-white"
             data-testid="join-cancel"
           >

@@ -6,6 +6,12 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Play from another device:** under Play, **Play from another device** gives you a short address (ps5upload.phantomptr.com/me) and a code to type on your other device, such as your car's browser, to play your PS5 as yourself. No Play Room needed; the code works once, for 10 minutes. Choose **Remember** to come straight in next time, and forget a device from home at any time. Not tested on a PS5 or in a car yet.
+- **A page for your car:** bookmark ps5upload.phantomptr.com/car in your car's browser. It has two big buttons, **Play my PS5** and **Join a room** (with a friend's room code), plus Full screen and a tip for pairing a controller. Not tested in a car yet.
+- **Play Room panel:** the Invite, Asks and On the TV steps were squashed by the new **Play as me** box in 13.1.34. They have their room back, and **Play as me** is now **Play from another device**.
+
+## 13.1.34
+
 - **Play Rooms from Docker Desktop:** when PS5Upload runs in Docker Desktop on a Mac or Windows PC, it can't open a port on your router, so friends on mobile data may not get in. The connection check and the invite now say so, and suggest hosting from the PS5Upload app on that computer or running the Docker version on a Linux server.
 - **Joining from a Tesla:** the join page has a Full screen button that hides the car browser's address bar, and a tip for pairing a controller in the car. Not tested in a car yet.
 - **Play as me:** in your Play Room, **Play as me (private link)** makes a link for your own devices, such as your car's browser. Whoever opens it plays your PS5 as you (Player 1, your account) with no asking, while your controller at home keeps working. The link works on the first device that opens it, and **End** stops it at any time without stopping your game. If your game isn't running, the page waits for you to start Play. Not tested on a PS5 yet.

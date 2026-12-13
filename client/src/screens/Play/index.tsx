@@ -21,6 +21,7 @@ import { useScreenBack } from "../../lib/systemBack";
 import { RoomsTab } from "./PlayRoom/RoomsTab";
 import { NoPs5Card } from "./NoPs5";
 import { RoomsOpenLine } from "../../components/RoomsOpenLine";
+import { PlayFromDevice } from "./PlayFromDevice";
 
 /** Play my PS5 (Remote Play), or Play Room: your room (host friends on it), Rooms (find one to
  *  join), or Join with a code/link (a friend's game). */
@@ -85,6 +86,8 @@ export default function PlayScreen() {
     setParams({}, { replace: true });
   }, [joinParam, setParams]);
   const host = useConnectionStore((s) => s.host)?.trim() ?? "";
+  // The console the stream plays, else the one picked: where "Play from another device" plays.
+  const streamHost = useRemotePlayStore((s) => (s.stream && s.phase !== "ended" ? (s.target?.host ?? null) : null));
   const paired = useRosterStore((s) => {
     const p = s.profiles.find((x) => x.host === host);
     return !!(p?.wake_regist_key && p?.wake_rp_key);
@@ -195,6 +198,10 @@ export default function PlayScreen() {
               sound) stay below for a guest to set up. */}
           {!hasConsole && !tv && <NoPs5Card onRooms={() => setMode("rooms")} onCode={() => setMode("friend")} />}
           <StreamPanel together={mode === "together"} onTogether={onTogether} tvFull={tv} />
+          {/* Play from another device: its own card under Play, apart from the Play Room. */}
+          {mode === "mine" && hasConsole && !tv && !lean && (streamHost || host) && (
+            <PlayFromDevice addr={streamHost || host} playing={!!streamHost} />
+          )}
         </>
       )}
     </div>

@@ -1780,6 +1780,11 @@ pub(crate) struct Meta {
     /// ([`crate::rp_stream_api::push_owner_pad`]): no helper pad, no "Who's using this
     /// controller?", no seat moves.
     pub owner: bool,
+    /// "Play from another device" (13.1.35, [`self_play`]): this owner came with a code or as a
+    /// remembered device (never from anything the guest says), and which device (its id, once
+    /// remembered).
+    pub self_play: bool,
+    pub self_device: Option<String>,
 }
 
 impl Meta {
@@ -2189,6 +2194,10 @@ pub(crate) struct Party {
     viewers: ViewerGuard,
     /// "Play as me": the host's private link for their own devices (one at a time).
     owner_link: Option<OwnerLink>,
+    /// "Play from another device" with no Play Room open ([`self_play`]): held for the host's
+    /// own other device only. Never listed, no invite, no room settings, not shown as a room;
+    /// gone when that device is. Opening a Play Room makes it an ordinary one (the device stays).
+    private: bool,
 }
 
 /// "Play as me" (13.1.34): a private link the host makes for themselves. Whoever opens it plays
@@ -2411,13 +2420,73 @@ fn next_id() -> u64 {
 
 impl Party {
     pub(crate) fn new(console: &str, session: u64, host_name: String, settings: Settings) -> Self {
+        Self::new_with(console, session, host_name, settings, false)
+    }
+
+    /// A private room for the host's own other device ([`self_play`]): it takes no room code.
+    pub(crate) fn new_private(
+        console: &str,
+        session: u64,
+        host_name: String,
+        settings: Settings,
+    ) -> Self {
+        Self::new_with(console, session, host_name, settings, true)
+    }
+
+    /// Held for "Play from another device" only, not a Play Room.
+    pub(crate) fn is_private(&self) -> bool {
+        self.private
+    }
+
+    /// The host's other device ("Play from another device") is in.
+    fn self_device_in(&self) -> bool {
+        self.guests
+            .iter()
+            .any(|g| g.active() && g.meta.owner && g.meta.self_play)
+    }
+
+    /// The host closes their Play Room while their other device plays: everyone else goes, the
+    /// invite and the internet room with them, and what is left is private again.
+    fn close_to_private(&mut self, now: Instant) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        let others: Vec<u64> = self
+            .guests
+            .iter()
+            .filter(|g| !(g.meta.owner && g.meta.self_play))
+            .map(|g| g.id)
+            .collect();
+        for id in others {
+            fx.extend(self.leave(id, "closed", now));
+        }
+        for a in self.pending.drain(..) {
+            let _ = a.answer.send(Decision::Closed);
+        }
+        self.invite = None;
+        self.owner_link = None;
+        self.internet = None;
+        self.room_code = None;
+        self.private = true;
+        fx
+    }
+
+    fn new_with(
+        console: &str,
+        session: u64,
+        host_name: String,
+        settings: Settings,
+        private: bool,
+    ) -> Self {
         Party {
             console: console.to_string(),
             session,
             host_gone: None,
             host_name,
             invite: None,
-            room_code: take_end_code(console, Instant::now()),
+            room_code: if private {
+                None
+            } else {
+                take_end_code(console, Instant::now())
+            },
             pending: Vec::new(),
             guests: Vec::new(),
             settings,
@@ -2434,6 +2503,7 @@ impl Party {
             claims: Vec::new(),
             viewers: ViewerGuard::default(),
             owner_link: None,
+            private,
         }
     }
 
@@ -4779,7 +4849,11 @@ fn spawn_watch(key: String) {
             let r = with_parties(|m| {
                 let p = m.get_mut(&key)?;
                 p.owner_seat_kept = owner_kept;
-                let (fx, keep) = p.tick_seat(now, live, seat_kept);
+                let (fx, mut keep) = p.tick_seat(now, live, seat_kept);
+                // "Play from another device" with no Play Room: gone with the device.
+                if keep && p.private && !p.guests.iter().any(|g| g.active()) {
+                    keep = false;
+                }
                 if !keep {
                     m.remove(&key);
                 }
@@ -5357,6 +5431,10 @@ struct Hello {
     /// keeps the role the room gave, and no later message changes it.
     #[serde(default)]
     role: Option<String>,
+    /// "Play from another device" (13.1.35, [`self_play::seat`]): `{"k"}` (a code's one-time
+    /// key) or `{"d", "p"}` (a remembered device and its proof).
+    #[serde(default, rename = "self")]
+    self_play: Option<serde_json::Value>,
 }
 
 impl Hello {
@@ -5583,7 +5661,7 @@ fn code_wrong(ip: IpAddr, now: Instant) {
 }
 
 /// Where a guest token or invite leads.
-enum Admit {
+pub(crate) enum Admit {
     /// A guest coming back: their console and id.
     Resume(String, u64),
     Refused(&'static str),
@@ -5653,6 +5731,9 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
         code: false,
         // Only seat_owner makes this, from the host's own link.
         owner: false,
+        // Only self_play::seat makes these, from a code or a remembered device.
+        self_play: false,
+        self_device: None,
     };
     // Many controllers: this socket carries no picture or sound (the first player's does).
     let media = hello.media != Some(false);
@@ -5722,6 +5803,23 @@ pub(crate) async fn guest_session<S: GuestSocket>(mut socket: S, ip: IpAddr) {
             && (hello.invite.is_some() || hello.code.is_some())
         {
             admit = None; // their spot is gone, but the invite may still let them in again
+        }
+    }
+    // "Play from another device" (13.1.35): a code's one-time key or a remembered device's
+    // proof, checked by the engine; nothing else makes it. This engine's lasting room on the hub
+    // takes nothing else (but a guest coming back with its token).
+    if admit.is_none() && !socket.knock_only() {
+        if let Some(ask) = hello.self_play.as_ref() {
+            match self_play::seat(&mut socket, ip, ask, &name, meta.clone()).await {
+                Some(a) => admit = Some(a),
+                None => return,
+            }
+        } else if socket
+            .net()
+            .is_some_and(|n| self_play::is_self_room(&n.room))
+        {
+            let _ = socket.send(refused("key")).await;
+            return;
         }
     }
     // "Play as me": the host's own private link. Only its key makes that role: never an invite,
@@ -7753,6 +7851,9 @@ async fn play<S: GuestSocket>(
                         #[serde(default)] ready: Option<bool>,
                         /// A viewer asks the host for a seat ([`Party::seat_ask`]).
                         #[serde(default)] seat_ask: Option<bool>,
+                        /// "Play from another device": remember this device (`{"secret",
+                        /// "name"}`, [`self_play::remember`]).
+                        #[serde(default)] self_remember: Option<serde_json::Value>,
                     }
                     if let Ok(m) = serde_json::from_str::<In>(t.as_str()) {
                         if m.leave.is_some() {
@@ -7782,6 +7883,13 @@ async fn play<S: GuestSocket>(
                         }
                         if m.ready == Some(true) && !released && !watch.viewer() {
                             with_party(&key, |p| p.room.ready_answer(id, Instant::now()));
+                        }
+                        if let Some(r) = m.self_remember.as_ref() {
+                            if let Some(a) = self_play::remember(id, r) {
+                                if socket.send(say(a)).await.is_err() {
+                                    break;
+                                }
+                            }
                         }
                         if m.seat_ask == Some(true) {
                             if let Some((a, who)) = with_party(&key, |p| {
@@ -7974,6 +8082,8 @@ async fn play<S: GuestSocket>(
 pub(crate) mod quickplay;
 #[path = "join_room_api.rs"]
 pub(crate) mod room_api;
+#[path = "join_self.rs"]
+pub(crate) mod self_play;
 pub use room_api::{
     assign, close, consoles_find_proxy, host_user_set, kick, preview, ready, room, rooms_art_proxy,
     rooms_find_proxy, rooms_preview_proxy, rooms_proxy, rooms_status_proxy, seat, unblock,
@@ -8131,17 +8241,22 @@ pub(crate) fn app_view(console: &str, secrets: bool) -> serde_json::Value {
 fn state_json_base(console: &str) -> serde_json::Value {
     let key = host_key(console);
     let now = Instant::now();
+    // A private room ("Play from another device") is no Play Room: shown as closed.
     let snap = with_party(&key, |p| {
+        if p.private {
+            return None;
+        }
         let inv = p.current_invite(now);
         let net = p.internet_json(inv.as_ref());
-        (
+        Some((
             p.console.clone(),
             p.reach.clone(),
             inv,
             net,
             p.snapshot(now, serde_json::Value::Null),
-        )
-    });
+        ))
+    })
+    .flatten();
     match snap {
         Some((c, reach, inv, net, mut v)) => {
             v["invite"] = invite_json(&c, &reach, inv, net, now);
@@ -8190,13 +8305,19 @@ fn state_json_base(console: &str) -> serde_json::Value {
 
 /// The consoles with Play Together open.
 pub(crate) fn open_consoles() -> Vec<String> {
-    with_parties(|m| m.values().map(|p| p.console.clone()).collect())
+    with_parties(|m| {
+        m.values()
+            .filter(|p| !p.private)
+            .map(|p| p.console.clone())
+            .collect()
+    })
 }
 
 /// Play Togethers open here whose host is playing (the discovery answer's `together`).
 pub(crate) fn open_playing_count() -> usize {
     let open: Vec<(String, bool)> = with_parties(|m| {
         m.values()
+            .filter(|p| !p.private)
             .map(|p| (p.console.clone(), p.host_gone.is_none()))
             .collect()
     });
@@ -8355,7 +8476,9 @@ fn app_view_base(console: &str, secrets: bool) -> serde_json::Value {
             viewers,
             p.viewers_max(),
         )
-    });
+    })
+    // A private room ("Play from another device") is no Play Room: closed here too.
+    .filter(|_| !with_party(&host_key(console), |p| p.private).unwrap_or(false));
     let Some((c, reach, inv, net, playing, pending, guests, viewers, viewers_max)) = party else {
         return serde_json::json!({
             "open": false,
@@ -8607,12 +8730,12 @@ pub(crate) enum OpenErr {
 pub(crate) async fn open_party(addr: &str) -> Result<(), OpenErr> {
     let key = host_key(addr);
     let Some(session) = session_of(addr) else {
-        if with_party(&key, |_| ()).is_some() {
+        if with_party(&key, |p| !p.private).unwrap_or(false) {
             return Ok(());
         }
         return Err(OpenErr::NotPlaying);
     };
-    if with_party(&key, |_| ()).is_none() {
+    if with_party(&key, |p| p.private).unwrap_or(true) {
         // An older helper has no guest controllers: the host is told before anyone is invited.
         let c = addr.to_string();
         match tokio::task::spawn_blocking(move || helper_has_vpad(&c)).await {
@@ -8636,22 +8759,32 @@ pub(crate) async fn open_party(addr: &str) -> Result<(), OpenErr> {
     }
     // The host's name in rooms: theirs, never the machine's (join_room.rs `host_player`).
     let host_name = crate::join_room::host_player_now(&settings().room);
-    let created = with_parties(|m| {
-        if m.contains_key(&key) {
-            return false;
+    // (A private room held for the host's other device becomes this Play Room: that device stays.)
+    let (created, was_private) = with_parties(|m| {
+        if let Some(p) = m.get_mut(&key) {
+            if p.private {
+                p.private = false;
+                p.room_code = take_end_code(addr, Instant::now());
+                p.room.opened_at = Instant::now();
+                p.host_name = host_name.clone();
+                return (true, true);
+            }
+            return (false, false);
         }
         m.insert(
             key.clone(),
             Party::new(addr, session, host_name, settings()),
         );
-        true
+        (true, false)
     });
     if created {
         let now = Instant::now();
         with_party(&key, |p| p.invite(false, now));
         crate::log_at!(Info, "together", "join: Play Together open on {addr}");
         room_api::spawn_marker(key.clone(), addr.to_string());
-        spawn_watch(key);
+        if !was_private {
+            spawn_watch(key);
+        }
         room_api::hand_modes(addr, &settings().room);
         crate::join_net::lobby::changed();
     }
@@ -8663,7 +8796,13 @@ pub(crate) async fn open_party(addr: &str) -> Result<(), OpenErr> {
 pub(crate) fn close_party(addr: &str) -> bool {
     let key = host_key(addr);
     let now = Instant::now();
-    let fx = with_parties(|m| m.remove(&key).map(|mut p| p.close(now)));
+    // The host's other device ("Play from another device") stays: only the room closes.
+    let fx = with_parties(|m| match m.get_mut(&key) {
+        Some(p) if p.private => None,
+        Some(p) if p.self_device_in() => Some(p.close_to_private(now)),
+        Some(_) => m.remove(&key).map(|mut p| p.close(now)),
+        None => None,
+    });
     let was = fx.is_some();
     // Closed by the host: no restart card, and the next room gets a new code.
     forget_end(addr);
@@ -9446,6 +9585,10 @@ pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route("/api/join/invite", post(invite))
         .route("/api/join/owner", post(owner_link))
         .route("/api/join/owner/end", post(owner_end))
+        .route("/api/join/self", get(self_play::get_view))
+        .route("/api/join/self/code", post(self_play::make_code))
+        .route("/api/join/self/end", post(self_play::end))
+        .route("/api/join/self/forget", post(self_play::forget))
         .route("/api/join/decide", post(decide))
         .route("/api/join/kick", post(kick))
         .route("/api/join/room", post(room))
@@ -15535,6 +15678,11 @@ mod tests {
     // "Play as me": the host's private link for their own device.
     mod owner {
         include!("join_owner_tests.rs");
+    }
+
+    // "Play from another device": a code or a remembered device, no room (join_self.rs).
+    mod self_play_tests {
+        include!("join_self_tests.rs");
     }
 
     // Viewers in Play Rooms: people who watch with no seat.

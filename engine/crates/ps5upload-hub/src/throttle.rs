@@ -69,6 +69,12 @@ impl Bucket {
         Err(Duration::from_secs_f64(need.min(86_400.0)))
     }
 
+    /// The tokens there now (takes nothing).
+    pub fn tokens(&self, rule: Rule, now: Instant) -> f64 {
+        let dt = now.saturating_duration_since(self.last).as_secs_f64();
+        (self.tokens + dt * rule.per_sec).min(rule.burst)
+    }
+
     /// How long until a token is there (None: one is there now). Takes nothing.
     pub fn wait(&self, rule: Rule, now: Instant) -> Option<Duration> {
         let dt = now.saturating_duration_since(self.last).as_secs_f64();
