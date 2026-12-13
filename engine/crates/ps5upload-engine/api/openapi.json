@@ -12088,6 +12088,21 @@
           }
         ]
       },
+      "OwnerBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        },
+        "required": [
+          "addr"
+        ],
+        "type": "object"
+      },
       "PackageBrief": {
         "description": "What a package's header says, when it could be read.",
         "properties": {
@@ -30675,6 +30690,130 @@
             "required": true
           },
           "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/join/owner": {
+      "post": {
+        "description": "`POST /api/join/owner {addr}`: \"Play as me\", a private link for the host's own device (the\nhost's API only, never a guest's). Whoever opens it plays as the host: the stream's own\ncontroller (Player 1, the signed-in user), merged with the host's own controller here, with\nno ask. One at a time: a new one ends the old one and whoever is on it. The first device that\nopens it has it. Answers `{\"owner_link\": {url, works, lan_url, made_s, opened, guest}}` (as\n`owner_link` in `GET /api/join`); 409 `closed` (no room open on `addr`), 500 `no_random`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "owner_link": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "\"Play as me\", a private link for the host's own device (the host's API only, never a guest's)",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/join/owner/end": {
+      "post": {
+        "description": "`POST /api/join/owner/end {addr}`: ends the host's \"Play as me\" link. It stops working, and\nthe device on it is told `{\"bye\": \"ended\"}` and let go (what it held is released). The host's\nstream, the room and every other guest stay. `{\"ok\": true}` (also when there was none); 409\n`closed` (no room open on `addr`).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Ends the host's \"Play as me\" link",
+        "tags": [
+          "play-together"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
         }
       }
     },

@@ -169,7 +169,12 @@ function seatTakenText(tr: Tr, host: string): string {
 
 /** The message for a guest who is not (or no longer) in the game. `internet`: an internet invite
  *  (WebRTC), where "the same network" is not the advice. */
-export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false, room = false): string {
+export function endText(tr: Tr, stage: JoinStage, host: string, internet = false, watch = false, room = false, owner = false): string {
+  // "Play as me": the host's own link, so the advice is the host's own to follow.
+  if (owner && stage.kind === "refused" && stage.why === "key")
+    return tr("join_owner_key", undefined, "This link no longer works, or another device already uses it. Make a new one in PS5Upload.");
+  if (stage.kind === "ended" && stage.why === "ended")
+    return tr("join_owner_ended", undefined, "Play as me was ended in PS5Upload. Make a new link there to play again.");
   if (stage.kind === "refused") {
     // Asked to watch: "full" is about the viewers' places.
     if (watch && stage.why === "full") return tr("join_watch_full", undefined, "No more viewers fit in this room right now.");
@@ -654,6 +659,9 @@ export function JoinView({
     return () => window.clearTimeout(t);
   }, [noteKey]);
   const reconnecting = stage.kind === "reconnecting";
+  // "Play as me": this device plays as the host (the stream's own controller): nothing to pick on
+  // the TV, no guide, PS as on their own controller.
+  const owner = !!session.opts.owner || (stage.kind === "joined" && !!stage.owner);
   const now = useNow(reconnecting);
   const live = stage.kind === "joined" || reconnecting;
   // Waiting for the host to choose their profile: no controller yet, nothing to pick on the TV.
@@ -871,7 +879,7 @@ export function JoinView({
   // nothing focused, the arrows and Enter play. Back (the remote's, the app's system Back, the
   // browser's) works through backStep; Esc as before, and between the game and its buttons.
   const tv = tvNavActive();
-  const guideOpen = live && !viewer && showsGuide({ player: livePlayer, guided, movedOff, reconnecting }) && !status?.playsAs;
+  const guideOpen = live && !viewer && !owner && showsGuide({ player: livePlayer, guided, movedOff, reconnecting }) && !status?.playsAs;
   const setFullscreen = async (next: boolean) => {
     setFull(next);
     await askFullscreen(next);
@@ -1024,7 +1032,15 @@ export function JoinView({
       >
         <Users size={28} className="text-white/60" />
         <p className="max-w-sm text-base" data-testid="join-ended-text">
-          {endText(tr, stage, host, session.opts.internet ?? !!session.opts.transport, !!session.opts.role, !session.opts.invite && !!session.opts.internet)}
+          {endText(
+            tr,
+            stage,
+            host,
+            session.opts.internet ?? !!session.opts.transport,
+            !!session.opts.role,
+            !session.opts.invite && !!session.opts.internet,
+            !!session.opts.owner,
+          )}
         </p>
         {/* The invite service can't be reached: on the host's Wi-Fi, their own page still works. */}
         {lanUrl && stage.why === "no_hub" && <OpenOnWifi href={lanUrl} />}
@@ -1065,8 +1081,8 @@ export function JoinView({
   const tone = toneOfTier(snap.tier ?? tierOfMs(delay));
   const coarse = coarsePointer();
   const showTouch = live && !viewer && !reconnecting && !pad.ready && coarse && (!inApp || full);
-  const showGuide = !viewer && showsGuide({ player, guided, movedOff, reconnecting });
-  const onSeat = !viewer && player === STREAM_SEAT;
+  const showGuide = !viewer && !owner && showsGuide({ player, guided, movedOff, reconnecting });
+  const onSeat = !viewer && (player === STREAM_SEAT || owner);
   // Seated in the profile the host chose: nothing to pick on the TV.
   const playsAs = status?.playsAs ?? null;
   // Picking a user on the TV: never the host's own (it ends their game).
@@ -1110,8 +1126,17 @@ export function JoinView({
                 {" · "}
               </span>
             )}
-            {tr("join_you_are", { n: player }, `You are Player ${player}`)}
+            {owner ? (
+              <span data-testid="join-owner">{tr("join_owner_playing_as", { host }, `Playing as ${host}`)}</span>
+            ) : (
+              tr("join_you_are", { n: player }, `You are Player ${player}`)
+            )}
           </span>
+        </span>
+      )}
+      {owner && !pad.ready && !reconnecting && (
+        <span className="rounded-full bg-black/60 px-2.5 py-1 text-white/80" data-testid="join-owner-tip">
+          {tr("join_owner_tip", undefined, "Connect a controller and press a button. It works as your own, PS button included.")}
         </span>
       )}
       {delay != null && (
@@ -1619,7 +1644,9 @@ export function JoinView({
             {stage.hostStopped ? (
               <>
                 <p className="max-w-sm text-base font-medium" data-testid="join-host-away">
-                  {tr("join_host_stream_stopped", undefined, "The host's stream stopped. Waiting for the host…")}
+                  {owner
+                    ? tr("join_owner_waiting", { host }, `Waiting for ${host} to start Play`)
+                    : tr("join_host_stream_stopped", undefined, "The host's stream stopped. Waiting for the host…")}
                 </p>
                 <p className="text-sm text-white/70" data-testid="join-host-away-left">
                   {tr("join_reconnecting_left", { time: clock(leftS) }, `Your place is kept for ${clock(leftS)}.`)}

@@ -57,7 +57,9 @@ export type ByeWhy =
   /** The host needed their stream's controller back and no other controller was free. */
   | "seat_taken"
   /** The host removed them from the room (Play Rooms' word for kicked). */
-  | "removed";
+  | "removed"
+  /** "Play as me": the host ended their private link. */
+  | "ended";
 
 /** Why an internet invite's connection could not be made (or was refused), join/rtcTransport. */
 export type NetWhy =
@@ -238,7 +240,18 @@ export type ServerMessage =
   /** A resume held until the host plays again (`{"stage":"waiting","why":"host_stopped"}`). */
   | { kind: "waiting" }
   /** `track`: the pictures come on the internet connection's video track (join/rtcTransport). */
-  | { kind: "joined"; player: number; token: string; hevc: boolean; track: boolean; audio: boolean; friend?: string; viewer?: ViewerInfo }
+  | {
+      kind: "joined";
+      player: number;
+      token: string;
+      hevc: boolean;
+      track: boolean;
+      audio: boolean;
+      friend?: string;
+      viewer?: ViewerInfo;
+      /** "Play as me" (`"role": "owner"`): the host on their own device, as whom (`host`). */
+      owner?: { host: string | null };
+    }
   /** `allowed`: with `full`, how many players the room takes. */
   | { kind: "refused"; why: RefuseWhy; triesLeft?: number | null; suggest?: string | null; allowed?: number }
   /** Viewers: a pause or the leave to talk changed; the host moved this guest between a seat
@@ -439,6 +452,7 @@ const BYE: Readonly<Record<string, ByeWhy>> = {
   lost: "pad_lost",
   seat_taken: "seat_taken",
   removed: "removed",
+  ended: "ended",
 };
 const GUEST_STATES: ReadonlySet<string> = new Set(["asking", "picking_user", "playing", "reconnecting", "left"]);
 
@@ -485,6 +499,7 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
       audio: v.audio === true,
       ...(friend ? { friend } : {}),
       ...(v.role === "viewer" ? { viewer: readViewer(v.viewer) } : {}),
+      ...(v.role === "owner" ? { owner: { host: typeof v.host === "string" && v.host.trim() ? v.host.trim().slice(0, 64) : null } } : {}),
     };
   }
   // The host moved this guest between a seat and watching: `{"role": {"role", "player", "was"}}`,

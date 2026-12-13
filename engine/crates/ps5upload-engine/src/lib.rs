@@ -15135,6 +15135,9 @@ fn build_app_and_mcp(
         .route("/api/join/open", post(join::open))
         .route("/api/join/close", post(join::close))
         .route("/api/join/invite", post(join::invite))
+        // "Play as me": the host's private link for their own device (join.rs).
+        .route("/api/join/owner", post(join::owner_link))
+        .route("/api/join/owner/end", post(join::owner_end))
         .route("/api/join/decide", post(join::decide))
         .route("/api/join/kick", post(join::kick))
         .route("/api/join/room", post(join::room))
@@ -16251,6 +16254,8 @@ mod loopback_guard_tests {
             "/api/join/open",
             "/api/join/close",
             "/api/join/invite",
+            "/api/join/owner",
+            "/api/join/owner/end",
             "/api/join/decide",
             "/api/join/kick",
             "/api/join/room",

@@ -82,6 +82,9 @@ export interface JoinSessionOptions {
   host: string | null;
   /** Ask to watch, not to play (only for a host whose engine lists `"viewers"`). */
   role?: "viewer";
+  /** "Play as me" (`&me=1` in the link): the host's own private link. The engine decides the
+   *  role from the link's key alone; this only says how the page talks about it before then. */
+  owner?: boolean;
   /** The way a plain socket goes (the host's page on their Wi-Fi: join/netPath hostPath). An
    *  internet invite's transport says it itself once joined. */
   path?: NetPath | null;
