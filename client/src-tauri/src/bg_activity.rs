@@ -34,6 +34,10 @@ const IDLE_GRACE_MS: u64 = 30 * 1000;
 /// text: its wake lock has a timeout and is renewed by these, and a stall or a long wait has no
 /// new text to send.
 const KEEPALIVE_MS: u64 = 60 * 1000;
+/// The reason name of the stay-awake hold while the person plays from another device.
+const PLAY_REASON: &str = "another-device";
+/// Rounds without an answer before that hold is let go (the engine is gone, and the game with it).
+const PLAY_MISSES: u32 = 30;
 /// Weight of the newest sample in the speed average.
 const EMA_ALPHA: f64 = 0.3;
 
@@ -172,6 +176,22 @@ pub struct State {
 /// One poll's decisions. The first poll only records `seq`, so a launch never re-announces
 /// endings from before it; a `seq` lower than the one seen means the engine restarted, and
 /// counting starts again from its value.
+/// The person plays their PS5 from another device of theirs, through this computer's engine
+/// (`GET /api/activity` kind "play"): nobody is at this computer, so it must not fall asleep.
+/// `None`: the engine didn't answer this round; the hold stays for [`PLAY_MISSES`] rounds.
+pub fn hold_for_play(held: bool, misses: &mut u32, snap: Option<&Snapshot>) -> bool {
+    match snap {
+        Some(s) => {
+            *misses = 0;
+            s.active.iter().any(|j| j.kind == "play")
+        }
+        None => {
+            *misses = misses.saturating_add(1);
+            held && *misses < PLAY_MISSES
+        }
+    }
+}
+
 pub fn step(state: &mut State, snap: &Snapshot, hold: bool, now_ms: u64) -> Vec<Action> {
     let mut out = Vec::new();
     match state.seq {
@@ -473,6 +493,7 @@ pub fn spawn<R: Runtime>(app: &AppHandle<R>) {
         let mut state = State::default();
         let mut ticker = tokio::time::interval(POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let (mut playing, mut misses) = (false, 0u32);
         loop {
             ticker.tick().await;
             let url = format!(
@@ -486,6 +507,15 @@ pub fn spawn<R: Runtime>(app: &AppHandle<R>) {
                 // is down: nothing to report this round.
                 _ => None,
             };
+            let hold = hold_for_play(playing, &mut misses, snap.as_ref());
+            if hold != playing {
+                playing = hold;
+                if hold {
+                    crate::commands::keep_awake::keep_awake_acquire(PLAY_REASON.into()).await;
+                } else {
+                    crate::commands::keep_awake::keep_awake_release(PLAY_REASON.into()).await;
+                }
+            }
             let Some(snap) = snap else { continue };
             WATCHING.store(true, Ordering::Relaxed);
             state.strings = strings();
@@ -585,6 +615,27 @@ fn notif_id(job: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_computer_stays_awake_while_the_person_plays_from_elsewhere() {
+        let mut misses = 0;
+        let playing = Snapshot {
+            active: vec![job("self-play", "play", "Tesla", 0, 0)],
+            ..Default::default()
+        };
+        let idle = Snapshot {
+            active: vec![job("1", "upload", "A", 1, 2)],
+            ..Default::default()
+        };
+        assert!(!hold_for_play(false, &mut misses, Some(&idle)));
+        assert!(hold_for_play(false, &mut misses, Some(&playing)));
+        // A round or two without an answer is not the end; an engine that is gone is.
+        for _ in 1..PLAY_MISSES {
+            assert!(hold_for_play(true, &mut misses, None));
+        }
+        assert!(!hold_for_play(true, &mut misses, None));
+        assert!(!hold_for_play(true, &mut misses, Some(&idle)));
+    }
 
     fn job(id: &str, kind: &str, label: &str, done: u64, total: u64) -> ActiveJob {
         ActiveJob {

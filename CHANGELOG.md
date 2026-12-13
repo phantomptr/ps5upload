@@ -6,6 +6,11 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Play your PS5 from anywhere, with nobody at home:** your other device (a car, a laptop, a TV, a phone) now starts Play itself. Type the code from home once, or choose **Remember**, and press Play: PS5Upload at home wakes the PS5, starts the stream and shows each step on your device. When you leave, Play ends by itself after a minute. At home you see one line with who is playing, **End** and **Watch here**, and the computer stays awake while you play. To keep the old way, turn off **Let my devices start Play and wake the PS5**. Not tested on a PS5 or in a car yet.
+- **Play has three tabs:** **Play here**, **Another device** and **Rooms**. Under **Another device** you get the code, rename or forget your devices and choose the picture for them, or play a PS5 at another place on this device with a code from there.
+- **New page, ps5upload.phantomptr.com/play:** play your own PS5, join a friend's room or find an open one, from any browser. **My PS5** and **Rooms** share its menu, and any code box takes a room code, a code from home or a link.
+- **Full screen in a Tesla:** the page now checks whether the address bar really went away, and if not shows the way through YouTube step by step, before you type a code. Not tested in a car yet.
+- **On-screen controller in Arabic and Persian:** the buttons are no longer mirrored.
 - **Play from another device:** under Play, **Play from another device** gives you a short address (ps5upload.phantomptr.com/me) and a code to type on your other device, such as your car's browser, to play your PS5 as yourself. No Play Room needed; the code works once, for 10 minutes. Choose **Remember** to come straight in next time, and forget a device from home at any time. Not tested on a PS5 or in a car yet.
 - **A page for your car:** bookmark ps5upload.phantomptr.com/car in your car's browser. It has two big buttons, **Play my PS5** and **Join a room** (with a friend's room code), plus Full screen and a tip for pairing a controller. Not tested in a car yet.
 - **Play Room panel:** the Invite, Asks and On the TV steps were squashed by the new **Play as me** box in 13.1.34. They have their room back, and **Play as me** is now **Play from another device**.

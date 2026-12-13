@@ -57,6 +57,7 @@ client/dist-console/
 client/dist-pad/
 client/dist-join/
 client/dist-rooms/
+client/dist-play/
 client/.vite/
 client/out/
 client/.cache/

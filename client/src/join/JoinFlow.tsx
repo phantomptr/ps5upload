@@ -321,7 +321,9 @@ export function JoinFlow({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               maxLength={64}
-              autoComplete="current-password"
+              // A friend's room's, not an account's: the browser must not offer to keep it.
+              autoComplete="one-time-code"
+              name="room-word"
               className="block w-full rounded-lg border border-white/15 bg-black px-3 py-2 text-base outline-none focus:border-white/50"
               data-testid="join-password"
             />

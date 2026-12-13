@@ -85,7 +85,7 @@ async function askToJoinThenWatch(page: Page, knocks: Knock[]) {
 
   // Cancel, back to the list, and watch the room whose seats are all taken.
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.getByTestId("play-modes").getByRole("radio", { name: "Rooms" }).click();
+  await page.getByTestId("play-modes").getByRole("radio", { name: "Find a room" }).click();
   await expect(card(page, 1).getByTestId("room-card-full")).toBeVisible({ timeout: 30_000 });
   await card(page, 1).getByTestId("room-card-watch").click();
   await page.getByTestId("room-knock-go").click();
@@ -153,8 +153,8 @@ for (const vp of VIEWPORTS) {
     await expect(page).toHaveURL(/\/play/);
     // Nothing in the way: no dialog over the screen.
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await page.getByRole("radio", { name: "Play Room" }).click();
-    await page.getByTestId("play-modes").getByRole("radio", { name: "Rooms" }).click();
+    await page.getByRole("radio", { name: "Rooms" }).click();
+    await page.getByTestId("play-modes").getByRole("radio", { name: "Find a room" }).click();
     await askToJoinThenWatch(page, knocks);
   });
 }

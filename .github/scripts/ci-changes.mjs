@@ -125,7 +125,9 @@ export const RULES = [
   { pattern: "site/rooms/**", lanes: ["client"] },
   // The engine's built-in hub serves the Share page (builtin_hub.rs embeds it and tests it).
   { pattern: "site/share/**", lanes: ["engine"] },
-  // So are the short addresses /me and /car.
+  // So are the Play page (built from client/src/playpage, checked like the Rooms page) and the
+  // addresses /me and /car.
+  { pattern: "site/play/**", lanes: ["client", "engine"] },
   { pattern: "site/me/**", lanes: ["engine"] },
   { pattern: "site/car/**", lanes: ["engine"] },
   // The website and its scripts: version-sync runs site-i18n.mjs on every change.

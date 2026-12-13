@@ -13512,6 +13512,7 @@ async fn activity_handler(
     };
     active.extend(installs.jobs.running().iter().map(activity::install_active));
     active.extend(share::activity());
+    active.extend(join::self_play::activity());
     Json(activity::snapshot(q.since, active))
 }
 
@@ -15143,6 +15144,13 @@ fn build_app_and_mcp(
         // "Play from another device": a code and remembered devices (join_self.rs).
         .route("/api/join/self", get(join::self_play::get_view))
         .route("/api/join/self/code", post(join::self_play::make_code))
+        // A code's lookup id, through to the hub's /self/find.
+        .route("/api/join/self/find", get(join::self_play::find))
+        .route("/api/join/self/rename", post(join::self_play::rename))
+        .route(
+            "/api/join/self/settings",
+            post(join::self_play::set_settings),
+        )
         .route("/api/join/self/end", post(join::self_play::end))
         .route("/api/join/self/forget", post(join::self_play::forget))
         .route("/api/join/decide", post(join::decide))
@@ -16266,7 +16274,10 @@ mod loopback_guard_tests {
             "/api/join/self",
             "/api/join/self/code",
             "/api/join/self/end",
+            "/api/join/self/find",
             "/api/join/self/forget",
+            "/api/join/self/rename",
+            "/api/join/self/settings",
             "/api/join/decide",
             "/api/join/kick",
             "/api/join/room",

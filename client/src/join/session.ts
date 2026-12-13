@@ -85,7 +85,7 @@ export interface JoinSessionOptions {
   /** "Play as me" (`&me=1` in the link): the host's own private link. The engine decides the
    *  role from the link's key alone; this only says how the page talks about it before then. */
   owner?: boolean;
-  /** "Play from another device" (join/CarPages.tsx): what goes in each hello (`self`), and the
+  /** "Play from another device" (join/PlayPages.tsx): what goes in each hello (`self`), and the
    *  engine's `self` messages. */
   selfPlay?: { hello: () => Record<string, unknown>; onMessage: (m: Record<string, unknown>) => void };
   /** The way a plain socket goes (the host's page on their Wi-Fi: join/netPath hostPath). An

@@ -123,7 +123,7 @@ test("the host invites, allows a friend, sees their delay and removes them", asy
   await page.getByTestId("rp-toolbar").hover();
   await page.getByTestId("rp-together").click();
   // The stream bar's button switches to Play › Play together.
-  await expect(page.getByRole("radio", { name: "Play Room" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("radio", { name: "Rooms" })).toHaveAttribute("aria-checked", "true");
 
   // ① Invite: the QR code, the link and the other address.
   const panel = page.getByTestId("pt-panel");
@@ -229,7 +229,7 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
 
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   // Before a stream: Play together explains itself and has one button.
-  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   await expect(page.getByTestId("pt-start")).toContainText("Play your PS5 games with friends");
   await expect(page.getByTestId("rp-start")).toHaveCount(0);
   await toRoomCheck(page);
@@ -243,14 +243,14 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
   expect(streams).toBe(1);
 
   // To Play my PS5 and back: the same stream all along, never stopped.
-  await page.getByRole("radio", { name: "Play my PS5" }).click();
+  await page.getByRole("radio", { name: "Play here" }).click();
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId("rp-stop").first()).toBeAttached();
-  await page.getByRole("radio", { name: "Play Room" }).click();
+  await page.getByRole("radio", { name: "Rooms" }).click();
   await expect(panel.getByTestId("pt-url")).toHaveText(LINK);
-  await page.getByRole("radio", { name: "Play Room" }).click();
+  await page.getByRole("radio", { name: "Rooms" }).click();
   await page.getByRole("radio", { name: "Join with a code/link" }).click();
-  await page.getByRole("radio", { name: "Play Room" }).click();
+  await page.getByRole("radio", { name: "Rooms" }).click();
   await expect(panel.getByTestId("pt-url")).toHaveText(LINK);
   await expect(page.getByTestId("rp-stop").first()).toBeAttached();
   expect(streams).toBe(1);
@@ -261,7 +261,7 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
   // Close room asks first (it names who leaves; nobody here).
   await page.getByRole("alertdialog").getByRole("button", { name: "Close room" }).click();
   await expect.poll(() => posts).toContain("/api/join/close");
-  await expect(page.getByRole("radio", { name: "Play my PS5" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("radio", { name: "Play here" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("rp-stop").first()).toBeAttached();
   expect(streams).toBe(1);
 });
@@ -276,7 +276,7 @@ test("Play together with no console set up says so, and Start and invite waits",
   });
   await routeEngine(page, (path) => (path === "/api/version" ? { version: "10.8.0", caps: {} } : path === "/api/ps5/rp/session" ? { host: null } : {}));
   await page.goto("/play", { waitUntil: "domcontentloaded" });
-  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   await toRoomCheck(page);
   await expect(page.getByTestId("pt-start-invite")).toBeDisabled();
   await expect(page.getByTestId("play-open-setup")).toBeVisible();
@@ -804,7 +804,7 @@ test("the app joins a friend from Play, and asks before starting its own Play", 
   });
 
   await page.goto("/play", { waitUntil: "domcontentloaded" });
-  await page.getByRole("radio", { name: "Play Room" }).click({ timeout: 30_000 });
+  await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   await page.getByRole("radio", { name: "Join with a code/link" }).click();
   await page.getByTestId("join-link").fill("http://192.168.1.9:19113/join#i=bad");
   await page.getByTestId("join-app-name").fill("Ben");
@@ -818,12 +818,12 @@ test("the app joins a friend from Play, and asks before starting its own Play", 
   expect(hellos[0]).toMatchObject({ name: "Ben", invite: INVITE, proto: 2 });
 
   // One thing at a time: starting Play asks to leave Ann's game first.
-  await page.getByRole("radio", { name: "Play my PS5" }).click();
+  await page.getByRole("radio", { name: "Play here" }).click();
   await page.getByTestId("rp-start").click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Starting Play leaves Ann's game. Continue?");
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("radio", { name: "Play Room" }).click();
+  await page.getByRole("radio", { name: "Rooms" }).click();
   await page.getByRole("radio", { name: "Join with a code/link" }).click();
   await expect(page.getByTestId("join-player")).toBeVisible();
 });

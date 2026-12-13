@@ -11,8 +11,7 @@ import { CodeBox } from "../join/CodeBox";
 import { ownRegion } from "../lib/room/regions";
 import { APP_VERSION } from "../lib/room/version";
 import type { RoomCard } from "../lib/room/rooms";
-import { choosePageLang } from "../join/pageLangChoice";
-import { LANGUAGE_LIST } from "../lib/languageNames";
+import { SiteHeader } from "../join/SiteHeader";
 import { useTr } from "../state/lang";
 
 /** A PS5's own browser: it can't play from a web page; PS5Upload Play can. */
@@ -84,39 +83,10 @@ export function RoomsPage({ hub = DEFAULT_HUB }: { hub?: string }) {
   });
   return (
     // Clear of a notch and the home bar: saved to a Home Screen the page runs edge to edge.
-    <div
-      className="min-h-[100dvh] bg-black pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1rem,env(safe-area-inset-top))] text-white"
-      data-join-ui=""
-    >
-      <div className="mx-auto max-w-2xl space-y-4">
+    <div className="min-h-[100dvh] bg-black text-white" data-join-ui="">
+      <SiteHeader page="rooms" langTestId="rooms-lang" />
+      <div className="mx-auto max-w-2xl space-y-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-5">
         <header className="space-y-2">
-          {/* The logo and the name: whose page this is, and the way back to the site (it is
-              reached from its menu, "Find a room", or from a shared link). */}
-          <div className="flex items-center justify-between gap-3">
-            <a
-              href={own ? "../join/" : "../"}
-              className="flex min-h-11 shrink-0 items-center gap-2.5 text-base font-semibold tracking-[-0.02em]"
-              data-testid="rooms-home"
-            >
-              {/* A self-hosted page has the Home Screen icons beside it, not the website's logo. */}
-              <img src={own ? "../app-icon/icon-192.png" : "../assets/logo.png"} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-lg" />
-              <span className="whitespace-nowrap">PS5Upload</span>
-            </a>
-            {/* Every language the apps have; the site's own choice is used when one was made there. */}
-            <select
-              className="min-h-11 min-w-0 max-w-[11rem] shrink rounded-lg border border-white/15 bg-black px-2 text-sm text-white"
-              aria-label={tr("room_language", undefined, "Language")}
-              value={typeof document === "undefined" ? "en" : document.documentElement.lang || "en"}
-              onChange={(e) => choosePageLang(e.target.value)}
-              data-testid="rooms-lang"
-            >
-              {LANGUAGE_LIST.map((l) => (
-                <option key={l.code} value={l.code} lang={l.code}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-          </div>
           <h1 className="flex items-center gap-2 text-xl font-semibold">
             <LayoutGrid size={20} aria-hidden />
             {tr("rooms_title", undefined, "Rooms")}

@@ -27,6 +27,10 @@
 //! router can open a port. The mapping is renewed at half its lease and removed when the bridge
 //! ends (and when the engine stops). Off with "Open a port on my router" in the settings.
 //!
+//! **"Play from another device"** (the app's "Play from here"): v1 with `"self": true` may leave
+//! `fp` out. A remembered device proves itself for whatever certificate the answer has
+//! (join_self.rs), so "open" then carries that certificate's fingerprint as `fp`.
+//!
 //! **v2: a Play Room's lobby** (Rooms, Friends, Play again over the internet):
 //! `{"bridge":{"v":2,"lobby":"<22 base64url>","knock":{"via","name","device"?,"client"?,"ver"?,
 //! "proto"?,"caps"?,"remember"?},"hub"?}}`. The bridge joins the lobby as a guest and knocks
@@ -121,6 +125,8 @@ pub(crate) struct Ask {
     pub room: String,
     /// Upper-case hex with colons (v2: empty until the host's knock answer names it).
     pub fp: String,
+    /// v1 with `self`: no certificate to check, the answer's is told to the app.
+    pub tell_fp: bool,
     /// v2: the knock to make on the room's lobby before the offer.
     pub knock: Option<serde_json::Value>,
 }
@@ -149,9 +155,10 @@ pub(crate) fn parse_ask(text: &str, hub_url: &str) -> Result<Ask, &'static str> 
     } else {
         None
     };
+    let tell_fp = !v2 && b.get("self").and_then(|x| x.as_bool()) == Some(true);
     let fp = match b.get("fp").and_then(|x| x.as_str()) {
         Some(f) => fingerprint_norm(f).ok_or("bad")?,
-        None if v2 => String::new(),
+        None if v2 || tell_fp => String::new(),
         None => return Err("bad"),
     };
     if !super::hub_url_ok(hub_url) {
@@ -169,6 +176,7 @@ pub(crate) fn parse_ask(text: &str, hub_url: &str) -> Result<Ask, &'static str> 
     Ok(Ask {
         room: room.to_string(),
         fp,
+        tell_fp,
         knock,
     })
 }
@@ -521,7 +529,11 @@ async fn session(ws: WebSocket, ip: IpAddr, allowed: bool, conf: Conf) {
         "join bridge: open to the internet room via {path} in {} ms",
         started.elapsed().as_millis()
     );
-    app.say(serde_json::json!({"bridge": "open", "path": path, "rtt_ms": b.rtt_ms}));
+    let mut open = serde_json::json!({"bridge": "open", "path": path, "rtt_ms": b.rtt_ms});
+    if let Some(fp) = &b.answer_fp {
+        open["fp"] = fp.clone().into();
+    }
+    app.say(open);
     let why = b.pump(&mut app_rx, &app).await;
     crate::log_at!(
         Debug,
@@ -666,6 +678,8 @@ struct Bridge {
     own: netcheck::Kinds,
     theirs: netcheck::Kinds,
     host_tier: netcheck::Tier,
+    /// The answer's certificate, for an ask that names none ([`Ask::tell_fp`]).
+    answer_fp: Option<String>,
 }
 
 /// What the last bridge offered the host (tests).
@@ -885,6 +899,7 @@ impl Bridge {
             own,
             theirs: netcheck::Kinds::default(),
             host_tier: netcheck::Tier::Unknown,
+            answer_fp: None,
         };
 
         let deadline = tokio::time::Instant::now() + TRY_FOR;
@@ -1034,6 +1049,11 @@ impl Bridge {
                                     "answer" if !answered => {
                                         let sdp = field("sdp");
                                         // Only the host's own engine: its certificate is the one the link carries.
+                                        // (One that names none is told whose answered, and proves itself for exactly that one.)
+                                        if fp.is_empty() && ask.tell_fp {
+                                            fp = sdp_fingerprint(&sdp).unwrap_or_default();
+                                            self.answer_fp = Some(fp.clone());
+                                        }
                                         if fp.is_empty() || sdp_fingerprint(&sdp).as_deref() != Some(fp.as_str()) {
                                             return Err(Fail::Why("mismatch"));
                                         }
@@ -1510,6 +1530,7 @@ mod tests {
         let want = Ok(Ask {
             room: ROOM.into(),
             fp: fp(),
+            tell_fp: false,
             knock: None,
         });
         assert_eq!(
@@ -1550,6 +1571,17 @@ mod tests {
         assert_eq!(parse_ask("not json", HUB), Err("bad"));
         assert_eq!(parse_ask(r#"{"hello":{}}"#, HUB), Err("bad"));
         assert_eq!(parse_ask(r#"{"bridge":"x"}"#, HUB), Err("bad"));
+        // "Play from here": no fingerprint to check, only when it says it is that.
+        assert_eq!(ask(serde_json::json!({"v": 1, "room": ROOM})), Err("bad"));
+        assert_eq!(
+            ask(serde_json::json!({"v": 1, "room": ROOM, "self": true})),
+            Ok(Ask {
+                room: ROOM.into(),
+                fp: String::new(),
+                tell_fp: true,
+                knock: None,
+            })
+        );
         // v2: a room's lobby and the knock to make there; the fingerprint comes later.
         let k = serde_json::json!({"via": "rooms", "name": "Jo", "client": "ps5"});
         assert_eq!(
@@ -1557,6 +1589,7 @@ mod tests {
             Ok(Ask {
                 room: ROOM.into(),
                 fp: String::new(),
+                tell_fp: false,
                 knock: Some(k.clone()),
             })
         );

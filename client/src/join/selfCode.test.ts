@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import vector from "./selfCode.vector.json";
 import {
   SELF_BLOB_LEN,
+  canCheckCodes,
   deviceProof,
+  deviceWord,
+  lastConsole,
   displaySelfCode,
   forgetSelfDevice,
   hostProof,
@@ -17,7 +20,9 @@ import {
   selfDeviceName,
   selfLookupId,
   typedSelfCode,
+  setSoftCrypto,
 } from "./selfCode";
+import { softCrypto } from "./selfSoftCrypto";
 import { findSelf, readSelfFind } from "./selfFind";
 
 function memStore() {
@@ -265,5 +270,66 @@ describe("this device, remembered", () => {
     expect(selfDeviceName("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe(
       "Windows PC",
     );
+  });
+});
+
+describe("a page without WebCrypto (the app's web UI over http)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setSoftCrypto(null);
+  });
+  it("does the same in JavaScript: lookup id, blob, proofs", async () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: real.getRandomValues.bind(real) });
+    expect(canCheckCodes()).toBe(false);
+    setSoftCrypto(softCrypto);
+    expect(canCheckCodes()).toBe(true);
+    const lid = await selfLookupId(vector.code);
+    expect(lid).toBe(vector.lid);
+    const key = await selfBlobKey(vector.code, lid, vector.iterations);
+    const t = await openSelfBlob(key, lid, vector.blob);
+    expect(t?.host).toBe("Desk");
+    expect(await openSelfBlob(await selfBlobKey("K7QXM2PA9G", lid, 1000), lid, vector.blob)).toBeNull();
+    expect(await deviceProof(vector.device_secret, vector.fp)).toBe(vector.device_proof);
+    expect(await hostProof(vector.device_secret, vector.fp)).toBe(vector.host_proof);
+  }, 30_000);
+});
+
+describe("what a device keeps of the PS5s at home", () => {
+  it("their names and the engine's ids; a device kept by 13.1.35 still reads", () => {
+    const s = memStore();
+    const dev = { room: "A".repeat(21) + "h", hub: "hub.example.com", device: "dev_12345678", secret: "s".repeat(43), host: "Desk", saved: 1 };
+    saveSelfDevice(dev, s);
+    expect(loadSelfDevice(s)).toEqual(dev);
+    expect(lastConsole(loadSelfDevice(s)!)).toBeNull();
+    const consoles = [
+      { id: "consoleA1", name: "Living room", now: false },
+      { id: "consoleB2", name: "Bedroom", now: true },
+    ];
+    saveSelfDevice({ ...dev, consoles }, s);
+    expect(lastConsole(loadSelfDevice(s)!)?.name).toBe("Bedroom");
+    s.setItem("ps5upload.self.v1", JSON.stringify({ v: 1, ...dev, consoles: [{ id: "<b>", name: "x" }, consoles[0], null] }));
+    expect(loadSelfDevice(s)!.consoles).toEqual([consoles[0]]);
+  });
+  it("what to call this device: a car, a phone, a computer, else a device", () => {
+    expect(deviceWord("Mozilla/5.0 Chrome/136.0 Tesla/2026.26", 10)).toBe("car");
+    expect(deviceWord("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", 5)).toBe("phone");
+    expect(deviceWord("Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile Safari", 5)).toBe("phone");
+    expect(deviceWord("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 0)).toBe("computer");
+    expect(deviceWord("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 5)).toBe("device");
+    expect(deviceWord("Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)", 0)).toBe("device");
+  });
+});
+
+describe("the lookup through the app's engine", () => {
+  it("asks this engine with the lookup id only, and an older engine is said as such", async () => {
+    const asked: string[] = [];
+    const f = (async (u: string) => {
+      asked.push(u);
+      return new Response(JSON.stringify({ why: "no_code", tries_left: 3 }), { status: 404 });
+    }) as unknown as typeof fetch;
+    expect(await findSelf("K7QXM-2PA9F", "http://127.0.0.1:19113", { fetchImpl: f, rounds: 1, viaEngine: true })).toEqual({ kind: "wrong", triesLeft: 3 });
+    expect(asked).toEqual([`http://127.0.0.1:19113/api/join/self/find?l=${vector.lid}`]);
+    expect(readSelfFind(404, { error: "not found" }, true)).toEqual({ kind: "old_hub" });
   });
 });

@@ -860,7 +860,7 @@ export function PlayTogetherPanel({
                       </Button>
                     </div>
                     <p className="text-xs text-[var(--color-muted)]">
-                      {tr("pt_code_hint_any", undefined, "A friend can type it in Play › Play Room › Join with a code/link, from any network.")}
+                      {tr("pt_code_hint_any", undefined, "A friend can type it in Play › Rooms › Join with a code/link, from any network.")}
                     </p>
                   </div>
                 )}

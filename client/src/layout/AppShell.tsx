@@ -112,6 +112,7 @@ import { LocalPathPicker } from "../components/LocalPathPicker";
 import { Toaster } from "../components/Toaster";
 import { WakePasscodeHost } from "../components/WakePasscodeHost";
 import { RemotePlayHost } from "./RemotePlayHost";
+import { SelfPlayWatch } from "../screens/Play/SelfPlayLine";
 import { SignInNeededHost } from "../components/SignInNeededHost";
 import { LiveRegion } from "../components/LiveRegion";
 import { SkipNav } from "../components/SkipNav";
@@ -2032,6 +2033,7 @@ export default function AppShell() {
       <SignInNeededHost />
       <WakePasscodeHost />
       <RemotePlayHost />
+      <SelfPlayWatch />
       <PairingDialog />
       <InstallAskHost />
     </div>

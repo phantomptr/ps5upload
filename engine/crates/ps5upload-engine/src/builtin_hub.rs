@@ -5,7 +5,7 @@
 //!
 //! * `PS5UPLOAD_HUB_LISTEN`: where it listens (`0.0.0.0:19115`, a bare port, or `on` for that
 //!   default). A listener of its own, apart from the engine API: it serves `/ws` (the hub),
-//!   `/join/`, `/pad/`, `/share/` and `/rooms/` (the guest pages and the public Rooms list this
+//!   `/play/`, `/me/`, `/car/`, `/join/`, `/pad/`, `/share/` and `/rooms/` (the guest pages and the public Rooms list this
 //!   engine was built with, so they always match it), `/health`, and nothing else (404). The engine API must never be on the internet;
 //!   this listener is the one a reverse proxy may publish.
 //! * `PS5UPLOAD_HUB_PUBLIC_URL`: its public address (`https://play.example.com`, no path). The
@@ -200,15 +200,23 @@ const SHARE_HTML: &str = include_str!("../../../../site/share/index.html");
 /// image builds copy it in): here it lists this hub's public rooms (its `hub.json` below) and
 /// opens them on the join page beside it.
 const ROOMS_HTML: &str = include_str!("../../../../site/rooms/index.html");
-/// The short addresses of "Play from another device" and the car's page (13.1.35): each opens the
-/// join page beside it (`?go=me`, `?go=car`).
+/// The website's Play page (13.1.36), where people start: built by `npm run build:play` into the
+/// website's folder, as the Rooms page is.
+const PLAY_HTML: &str = include_str!("../../../../site/play/index.html");
+/// The person's own PS5 and the car's view (13.1.35): each opens the join page beside it
+/// (`?go=me`, `?go=car`). `/car/full/` is where a Tesla comes back from YouTube's page.
 const ME_HTML: &str = include_str!("../../../../site/me/index.html");
 const CAR_HTML: &str = include_str!("../../../../site/car/index.html");
-/// Its Home Screen manifest (icons from `/app-icon/`, served here too).
+const CAR_FULL_HTML: &str = include_str!("../../../../site/car/full/index.html");
+/// The Rooms page's Home Screen manifest (icons from `/app-icon/`, served here too).
 const ROOMS_MANIFEST: &str = include_str!("../../../../site/rooms/manifest.webmanifest");
 
-macro_rules! rooms_langs {
+macro_rules! page_langs {
     ($($code:literal),* $(,)?) => {
+        /// The Play page's other languages (`/play/lang/<code>.json`).
+        const PLAY_LANG: &[(&str, &str)] = &[
+            $((concat!($code, ".json"), include_str!(concat!("../../../../site/play/lang/", $code, ".json"))),)*
+        ];
         /// The Rooms page's other languages, beside it (`/rooms/lang/<code>.json`), as the join
         /// page's (join_lang.rs): (file name, its texts by key).
         const ROOMS_LANG: &[(&str, &str)] = &[
@@ -217,13 +225,21 @@ macro_rules! rooms_langs {
     };
 }
 
-rooms_langs!(
+page_langs!(
     "ar", "bn", "de", "es", "fa", "fr", "hi", "hu", "id", "it", "ja", "ko", "pl", "pt-BR", "ru",
     "th", "tr", "vi", "zh-CN", "zh-TW",
 );
 
 async fn rooms_lang(axum::extract::Path(name): axum::extract::Path<String>) -> Response {
-    match ROOMS_LANG.iter().find(|(n, _)| *n == name) {
+    lang_file(ROOMS_LANG, &name)
+}
+
+async fn play_lang(axum::extract::Path(name): axum::extract::Path<String>) -> Response {
+    lang_file(PLAY_LANG, &name)
+}
+
+fn lang_file(of: &'static [(&'static str, &'static str)], name: &str) -> Response {
+    match of.iter().find(|(n, _)| *n == name) {
         Some((_, texts)) => (
             [
                 (header::CONTENT_TYPE, "application/json; charset=utf-8"),
@@ -269,8 +285,8 @@ impl Page {
 }
 
 /// The pages, compressed once (on first use).
-fn pages() -> &'static [Page; 6] {
-    static P: OnceLock<[Page; 6]> = OnceLock::new();
+fn pages() -> &'static [Page; 8] {
+    static P: OnceLock<[Page; 8]> = OnceLock::new();
     P.get_or_init(|| {
         [
             Page::new(crate::join::PAGE_HTML),
@@ -279,6 +295,8 @@ fn pages() -> &'static [Page; 6] {
             Page::new(ROOMS_HTML),
             Page::new(ME_HTML),
             Page::new(CAR_HTML),
+            Page::new(CAR_FULL_HTML),
+            Page::new(PLAY_HTML),
         ]
     })
 }
@@ -374,6 +392,21 @@ fn pages_router() -> axum::Router {
             "/car/",
             get(|h: HeaderMap| async move { serve_page(&pages()[5], &h) }),
         )
+        .route(
+            "/car/full/",
+            get(|h: HeaderMap| async move { serve_page(&pages()[6], &h) }),
+        )
+        .route(
+            "/play/",
+            get(|h: HeaderMap| async move { serve_page(&pages()[7], &h) }),
+        )
+        .route(
+            "/car/full",
+            get(|| async { Redirect::permanent("/car/full/") }),
+        )
+        .route("/play", get(|| async { Redirect::permanent("/play/") }))
+        .route("/play/lang/{name}", get(play_lang))
+        .route("/play/hub.json", get(this_hub))
         .route("/me", get(|| async { Redirect::permanent("/me/") }))
         .route("/car", get(|| async { Redirect::permanent("/car/") }))
         .route("/rooms/lang/{name}", get(rooms_lang))
@@ -835,13 +868,26 @@ mod tests {
             "{head}"
         );
         // "Play from another device" and the car's page: their short addresses open the join page.
-        for (path, go) in [("/me/", "\"go\", \"me\""), ("/car/", "\"go\", \"car\"")] {
+        // A Tesla's way back from YouTube's page; the Play page (by its root).
+        for (path, go) in [
+            ("/me/", "\"go\", \"me\""),
+            ("/car/", "\"go\", \"car\""),
+            ("/car/full/", "\"resume\", \"tesla\""),
+            ("/play/", "id=\"root\""),
+        ] {
             let (head, body) = http(addr, "GET", path, "").await;
             assert!(head.starts_with("http/1.1 200"), "{head}");
             assert!(String::from_utf8_lossy(&body).contains(go), "{path}");
             let (head, _) = http(addr, "GET", path.trim_end_matches('/'), "").await;
             assert!(head.starts_with("http/1.1 308"), "{head}");
         }
+        let (head, body) = http(addr, "GET", "/play/lang/de.json", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(serde_json::from_slice::<serde_json::Value>(&body).is_ok_and(|v| v.is_object()));
+        let (head, _) = http(addr, "GET", "/play/hub.json", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        let (head, _) = http(addr, "GET", "/app-icon/play.webmanifest", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
         let (head, _) = http(addr, "GET", "/app-icon/car.webmanifest", "").await;
         assert!(head.starts_with("http/1.1 200"), "{head}");
         // The guest page's other languages, beside it (join_lang.rs).

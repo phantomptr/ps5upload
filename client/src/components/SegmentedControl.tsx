@@ -15,6 +15,9 @@ export interface SegmentedControlProps {
   onChange: (value: string) => void;
   ariaLabel?: string;
   className?: string;
+  /** On a phone, all of them in one row of equal columns, the icon above the words: a screen's
+   *  own tabs, which must never wrap or be cut (three at 360 px in every language). */
+  fit?: boolean;
 }
 
 /**
@@ -36,6 +39,7 @@ export function SegmentedControl({
   onChange,
   ariaLabel,
   className = "",
+  fit = false,
 }: SegmentedControlProps) {
   const groupId = useId();
 
@@ -72,7 +76,7 @@ export function SegmentedControl({
       role="radiogroup"
       aria-label={ariaLabel}
       className={[
-        "inline-flex flex-wrap items-center gap-1.5",
+        fit ? "grid w-full auto-cols-fr grid-flow-col gap-1.5 md:inline-flex md:w-auto md:items-center" : "inline-flex flex-wrap items-center gap-1.5",
         className,
       ].join(" ")}
     >
@@ -96,10 +100,11 @@ export function SegmentedControl({
               // max-md:min-h-11 — segments measured 27px on a phone, well
               // under the 44px touch floor (mobile-design §4.1). Desktop
               // density is unchanged.
-              "chip min-h-8 gap-1.5 px-3.5 text-xs font-medium max-md:min-h-11 max-md:px-4",
+              "chip min-h-8 gap-1.5 px-3.5 text-xs font-medium max-md:min-h-11",
+              fit ? "max-md:h-auto max-md:min-w-0 max-md:flex-col max-md:gap-1 max-md:!whitespace-normal max-md:!rounded-2xl max-md:px-1 max-md:py-2 max-md:text-center max-md:leading-tight" : "max-md:px-4",
             ].join(" ")}
           >
-            {Icon && <Icon size={12} aria-hidden="true" />}
+            {Icon && <Icon size={12} aria-hidden="true" className={fit ? "max-md:h-4 max-md:w-4" : undefined} />}
             {seg.label}
           </button>
         );

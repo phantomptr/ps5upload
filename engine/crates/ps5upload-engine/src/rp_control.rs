@@ -415,6 +415,10 @@ pub(crate) async fn start_for_couch(
         "keep_alive_s": COUCH_KEEP_ALIVE_S,
     }))
     .map_err(|_| ("bad_request".to_string(), Value::Null))?;
+    start_without_page(b).await
+}
+
+async fn start_without_page(b: StartBody) -> Result<CouchStart, (String, Value)> {
     let r = start_checked(b).await;
     let ok = r.status().is_success();
     let bytes = axum::body::to_bytes(r.into_body(), 1 << 16)
@@ -437,6 +441,82 @@ pub(crate) async fn start_for_couch(
         started,
         user: v["user"].as_str().map(str::to_string),
     })
+}
+
+/// Starts Remote Play for `host` with no page anywhere, for the host's own other device
+/// (join_self_start.rs, which checked it). As [`start_for_couch`], with the picture (height,
+/// frame rate) chosen for other devices, else the size, rate and bitrate last used for this console
+/// when this engine knows them, and always H.264: the other device may be any browser.
+// (Tests drive a pretend console: join_self_start.rs.)
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) async fn start_for_device(
+    host: &str,
+    picture: Option<(u32, u32)>,
+) -> Result<CouchStart, (String, Value)> {
+    // The picture chosen for other devices, else the last one used here.
+    let last = match picture {
+        Some((height, fps)) => (Some(height * 16 / 9), Some(height), Some(fps), None),
+        None => super::last_quality(host),
+    };
+    let b: StartBody = serde_json::from_value(json!({
+        "host": host,
+        "keep_alive_s": COUCH_KEEP_ALIVE_S,
+        "width": last.0,
+        "height": last.1,
+        "fps": last.2,
+        "bitrate_kbps": last.3,
+        "codec": "h264",
+    }))
+    .map_err(|_| ("bad_request".to_string(), Value::Null))?;
+    start_without_page(b).await
+}
+
+/// Session `session` on `host` is still wanted with no page attached (its `keep_alive_s` starts
+/// again): only one started here.
+// (Tests drive a pretend console: join_self_start.rs.)
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn keep_couch(host: &str, session: u64) {
+    if let Some(l) = super::live().filter(|l| l.session == session && same_console(&l.host, host)) {
+        touch(&l);
+    }
+}
+
+/// The console is being woken for the session starting now.
+// (Tests drive a pretend console: join_self_start.rs.)
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn couch_waking() -> bool {
+    last_session()
+        .as_ref()
+        .and_then(|s| s.get("stages"))
+        .and_then(Value::as_array)
+        .and_then(|s| s.last())
+        .is_some_and(|s| s.get("stage").and_then(Value::as_str) == Some("waking"))
+}
+
+/// The console asks for the user's sign-in passcode in session `session`: whether the last one
+/// was wrong (None: it does not ask).
+// (Tests drive a pretend console: join_self_start.rs.)
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn couch_passcode_asked(host: &str, session: u64) -> Option<bool> {
+    super::live()
+        .filter(|l| l.session == session && same_console(&l.host, host))
+        .and_then(|l| l.passcode_ask.lock().ok().and_then(|g| *g))
+}
+
+/// The passcode typed on the host's own other device, for the session it started. Passed to the
+/// console, never kept or logged. `None`: cancelled.
+// (Tests drive a pretend console: join_self_start.rs.)
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn couch_passcode(host: &str, session: u64, digits: Option<String>) -> bool {
+    let answer = match digits {
+        None => Passcode::Cancel,
+        Some(d) if valid_passcode(&d) => Passcode::Digits(d),
+        Some(_) => return false,
+    };
+    API_SESSION.load(Ordering::Relaxed) == session
+        && super::live()
+            .filter(|l| l.session == session && same_console(&l.host, host))
+            .is_some_and(|l| l.api_passcode(answer))
 }
 
 /// Where a session started for the couch is (polled by play_app.rs while the TV shows it).

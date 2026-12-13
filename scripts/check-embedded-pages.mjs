@@ -19,6 +19,8 @@ const pages = [
   ["build:pad", ["engine/crates/ps5upload-engine/src/pad_page.html", "site/pad/index.html"]],
   // The website's Rooms page (Play Rooms, 13.0.0): the site only, no engine copy.
   ["build:rooms", ["site/rooms/index.html"], ["site/rooms/lang"]],
+  // The website's Play page (13.1.36): the built-in hub embeds the same files.
+  ["build:play", ["site/play/index.html"], ["site/play/lang"]],
 ];
 
 const stale = [];

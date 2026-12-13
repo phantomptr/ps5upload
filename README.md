@@ -108,6 +108,9 @@
     for it.
   - **Stick dead zones** per controller (Play › Settings › Controls › Controllers) for a stick
     that drifts.
+  - **Play on your other device:** **Play › Another device** gives you a code for your car, laptop,
+    TV or phone. Open [ps5upload.phantomptr.com/play](https://ps5upload.phantomptr.com/play/) there
+    (no app needed): it wakes your PS5 at home, starts Play and ends it when you leave.
   - **Play Rooms:** open a room for the game you're playing and friends join as Player 2, 3 and
     4, each with their own controller on the PS5. Keep it **Private** (not listed: people join with
     your room link or room code, and people you've played with see it's open) or **Public** (anyone

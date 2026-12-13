@@ -63,7 +63,9 @@ export type ByeWhy =
   /** The host removed them from the room (Play Rooms' word for kicked). */
   | "removed"
   /** "Play as me": the host ended their private link. */
-  | "ended";
+  | "ended"
+  /** "Play from another device": another device of theirs plays now. */
+  | "taken";
 
 /** Why an internet invite's connection could not be made (or was refused), join/rtcTransport. */
 export type NetWhy =
@@ -459,6 +461,7 @@ const BYE: Readonly<Record<string, ByeWhy>> = {
   seat_taken: "seat_taken",
   removed: "removed",
   ended: "ended",
+  taken: "taken",
 };
 const GUEST_STATES: ReadonlySet<string> = new Set(["asking", "picking_user", "playing", "reconnecting", "left"]);
 

@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 
 import { Button, Spinner } from "../components";
 import { useConfirm } from "../components/ConfirmDialog";
-import { friendsPlaying } from "../lib/rpStopConfirm";
+import { friendsPlaying, okToStopDevice } from "../lib/rpStopConfirm";
 import { friendsConfirmed } from "../lib/friendsGuard";
 import { isLive } from "../lib/goLive";
 import { useGoLiveStore } from "../state/goLive";
@@ -28,6 +28,7 @@ function JoinBanner() {
   const { pathname } = useLocation();
   const host = useJoinPresence((s) => s.host);
   const leave = useJoinPresence((s) => s.leave);
+  const self = useJoinPresence((s) => s.self);
   if (host === null || pathname === "/play") return null;
   return (
     <div
@@ -37,7 +38,9 @@ function JoinBanner() {
       <div className="flex flex-wrap items-center gap-3">
         <MonitorPlay size={18} className="shrink-0 text-[var(--color-accent)]" />
         <p className="min-w-0 flex-1 basis-[12rem] text-sm font-medium">
-          {tr("join_banner_playing", { host }, `You're in ${host}'s game`)}
+          {self
+            ? tr("ad_banner", { host }, `Playing your PS5 at ${host}`)
+            : tr("join_banner_playing", { host }, `You're in ${host}'s game`)}
         </p>
         <Button size="sm" variant="primary" onClick={() => navigate("/play")}>
           {tr("rp_banner_return", undefined, "Return to it")}
@@ -62,6 +65,11 @@ function StreamBanner() {
   const { confirm, dialog } = useConfirm();
   /** Stopping Play ends Play Together: ask first while friends are in (as Play's own Stop does). */
   const askStop = async () => {
+    const device = await okToStopDevice(tr, confirm, target?.host);
+    if (device !== null) {
+      if (device) stop();
+      return;
+    }
     const n = await friendsPlaying(target?.host);
     if (
       n > 0 &&

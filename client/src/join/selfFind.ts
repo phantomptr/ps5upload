@@ -30,6 +30,7 @@ const num = (v: unknown): number | null =>
 export function readSelfFind(
   status: number,
   json: unknown,
+  viaEngine = false,
 ):
   | { blobs: string[]; triesLeft: number | null }
   | Exclude<SelfFind, { kind: "found" | "invalid" }> {
@@ -44,6 +45,8 @@ export function readSelfFind(
       triesLeft: tries,
     };
   }
+  // This app's engine from before 13.1.36 has no such route.
+  if (status === 404 && viaEngine && !o?.why && o?.error) return { kind: "old_hub" };
   if (status === 404)
     return o?.why === "no_code"
       ? { kind: "wrong", triesLeft: tries }
@@ -60,7 +63,14 @@ export function readSelfFind(
 export async function findSelf(
   text: string,
   base: string,
-  o: { fetchImpl?: typeof fetch; rounds?: number; timeoutMs?: number } = {},
+  o: {
+    fetchImpl?: typeof fetch;
+    rounds?: number;
+    timeoutMs?: number;
+    /** `base` is this app's engine (its page's origin is not one the hub takes): asked there,
+     *  with the same lookup id and nothing else. */
+    viaEngine?: boolean;
+  } = {},
 ): Promise<SelfFind> {
   const code = normalizeSelfCode(text);
   if (!code) return { kind: "invalid" };
@@ -79,7 +89,7 @@ export async function findSelf(
   let status = 0;
   let json: unknown = null;
   try {
-    const r = await (o.fetchImpl ?? fetch)(`${base}/self/find?l=${lid}`, {
+    const r = await (o.fetchImpl ?? fetch)(`${base}${o.viaEngine ? "/api/join/self/find" : "/self/find"}?l=${lid}`, {
       credentials: "omit",
       cache: "no-store",
       ...(ac ? { signal: ac.signal } : {}),
@@ -91,7 +101,7 @@ export async function findSelf(
   } finally {
     clearTimeout(t);
   }
-  const read = readSelfFind(status, json);
+  const read = readSelfFind(status, json, o.viaEngine);
   if (!("blobs" in read)) return read;
   try {
     const k = await key;
