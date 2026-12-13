@@ -308,9 +308,9 @@ function DeviceRow({ d, onForget, onRename }: { d: SelfDeviceRow; onForget: () =
       </li>
     );
   return (
-    <li className="flex min-w-0 items-center gap-3 py-2" data-testid="pfd-device">
+    <li className="flex min-w-0 flex-wrap items-center gap-x-3 py-2" data-testid="pfd-device">
       <Icon size={18} aria-hidden className="shrink-0 text-[var(--color-muted)]" />
-      <p className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+      <p className="flex min-w-0 flex-1 basis-[12rem] flex-wrap items-baseline gap-x-2">
         <span className="min-w-0 break-words text-sm font-medium">{name}</span>
         <span className="text-xs text-[var(--color-muted)]">
           {d.lastUsedUnix
