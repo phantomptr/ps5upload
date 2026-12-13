@@ -24,6 +24,8 @@ import {
   AlertTriangle,
   Info,
   Gamepad2,
+  MoreHorizontal,
+  Search,
 } from "lucide-react";
 import { saveBackupApi, type NowStep } from "../../api/saveBackup";
 import { SaveBackupsList } from "../GameHub/SaveBackupsList";
@@ -112,7 +114,10 @@ import {
   saveGameName,
   saveGames,
   useSaveGameName,
+  useSaveNames,
 } from "./gameNames";
+import { SAVE_SORTS, searchSaves, sortSaves, type SaveSort } from "./saveList";
+import { FoldSection } from "../../components/FoldSection";
 import { fetchTitleInfo } from "../../lib/titleDetails";
 import { mgmtAddr } from "../../lib/addr";
 import { useStaleHostGuard } from "../../lib/staleHostGuard";
@@ -150,6 +155,7 @@ import { humanizeCaught } from "../../lib/humanizeError";
  */
 const COPY_TIP_KEY = "ps5upload.saves.copyTipHidden";
 const HOW_KEY = "ps5upload.saves.howHidden";
+const SORT_KEY = "ps5upload.saves.sort";
 
 export default function SavesScreen() {
   const tr = useTr();
@@ -552,28 +558,53 @@ export default function SavesScreen() {
     refresh();
   }, [refresh]);
 
-  const grouped = useMemo(() => {
-    if (!saves) return [] as Array<{ title_id: string; entries: SaveEntry[] }>;
-    const map = new Map<string, SaveEntry[]>();
-    for (const s of saves) {
-      const key = s.title_id;
-      const arr = map.get(key) ?? [];
-      arr.push(s);
-      map.set(key, arr);
+  // Finding a save: one row per save, searched by game name, title ID or user, in the order
+  // picked (last changed first unless the user chose otherwise; remembered in this browser).
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<SaveSort>(() => {
+    try {
+      const v = window.localStorage.getItem(SORT_KEY);
+      return SAVE_SORTS.includes(v as SaveSort) ? (v as SaveSort) : "recent";
+    } catch {
+      return "recent";
     }
-    return Array.from(map.entries())
-      .map(([title_id, entries]) => ({ title_id, entries }))
-      .sort((a, b) => a.title_id.localeCompare(b.title_id));
-  }, [saves]);
+  });
+  const pickSort = (s: SaveSort) => {
+    setSort(s);
+    try {
+      window.localStorage.setItem(SORT_KEY, s);
+    } catch {
+      // Not remembered: the order still changes.
+    }
+  };
+  const folders = useMemo(() => [...new Set((saves ?? []).map((s) => s.title_id))], [saves]);
+  const saveNames = useSaveNames(folders, names, games);
+  const nameOf = useCallback((folder: string) => saveNames.get(folder) ?? null, [saveNames]);
+  const rows = useMemo(
+    () => (saves ? sortSaves(searchSaves(saves, query, nameOf, whoseName), sort, nameOf) : []),
+    // whoseName follows `users` (ownerName); the rest is listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [saves, query, sort, nameOf, users],
+  );
+
+  const firstOfGame = useMemo(() => {
+    const seen = new Set<string>();
+    const out = new Set<number>();
+    rows.forEach((e, i) => {
+      if (!seen.has(e.title_id)) out.add(i);
+      seen.add(e.title_id);
+    });
+    return out;
+  }, [rows]);
 
   useEffect(() => {
     if (!focusTitle || focused.current) return;
-    if (!grouped.some((g) => g.title_id.toUpperCase() === focusTitle)) return;
+    if (!rows.some((e) => e.title_id.toUpperCase() === focusTitle)) return;
     focused.current = true;
     document
       .querySelector(`[data-title-id="${focusTitle}"]`)
       ?.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, [grouped, focusTitle]);
+  }, [rows, focusTitle]);
 
   async function handleDownload(entry: SaveEntry) {
     if (!host?.trim()) return;
@@ -1313,10 +1344,25 @@ export default function SavesScreen() {
       />
 
       <ConnectionGate require="payload">
-        <AutoBackupCard owners={owners} />
-        <ServerBackupCard owners={owners} />
-        {hasOtherConsole && host?.trim() ? <SaveSyncCard key={host.trim()} host={host.trim()} /> : null}
-        <MoveFromPs4 />
+        {/* Set up once, then rarely looked at: folded to one line once backups run, so the
+            saves are on the first screen. Open or folded is remembered in this browser. */}
+        <FoldSection
+          id="saves-backup-setup"
+          title={tr("saves_setup_fold", undefined, "Backup settings")}
+          defaultOpen={!autoSettings?.enabled}
+          summary={
+            autoSettings?.enabled
+              ? tr("saves_setup_fold_on", { dir: autoSettings.dir }, "Automatic backups on, to {dir}")
+              : tr("saves_setup_fold_off", undefined, "Automatic backups off")
+          }
+        >
+          <AutoBackupCard owners={owners} />
+          <ServerBackupCard owners={owners} />
+          <MoveFromPs4 />
+        </FoldSection>
+        {hasOtherConsole && host?.trim() ? (
+          <SaveSyncCard key={host.trim()} host={host.trim()} query={query} />
+        ) : null}
         {error && (
           <div className="mb-4">
             <ErrorCard
@@ -1530,106 +1576,163 @@ export default function SavesScreen() {
               </button>
             </div>
           )}
-          {owners.length > 1 && (
-            <div className="max-w-xs" data-testid="saves-user-filter">
-              <Select
-                label={tr("saves_user_filter", undefined, "Whose saves")}
-                value={userFilter}
-                onChange={(ev) => setUserFilter(ev.target.value)}
-                options={[
-                  { value: "all", label: tr("saves_user_all", undefined, "All users") },
-                  ...owners.map((o) => ({
-                    value: userHex(o.id),
-                    label: o.name ?? tr("saves_user_other", { id: userHex(o.id) }, "Other user ({id})"),
-                  })),
-                ]}
-              />
+          {saves && saves.length > 0 && (
+            <div className="flex flex-wrap items-end gap-2" data-testid="saves-toolbar">
+              <label className="relative min-w-0 flex-1 basis-[14rem]">
+                <span className="sr-only">{tr("saves_search_label", undefined, "Search saves")}</span>
+                <Search
+                  size={14}
+                  aria-hidden
+                  className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 text-[var(--color-muted)]"
+                />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(ev) => setQuery(ev.target.value)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "Escape") setQuery("");
+                  }}
+                  placeholder={tr("saves_search_placeholder", undefined, "Search by game, ID or user")}
+                  className="h-9 w-full rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-surface)] ps-8 pe-2 text-sm placeholder:text-[var(--color-muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+                  data-testid="saves-search"
+                />
+              </label>
+              <div className="w-[11rem]">
+                <Select
+                  label={tr("saves_sort", undefined, "Order")}
+                  value={sort}
+                  onChange={(ev) => pickSort(ev.target.value as SaveSort)}
+                  options={[
+                    { value: "recent", label: tr("saves_sort_recent", undefined, "Last changed") },
+                    { value: "name", label: tr("saves_sort_name", undefined, "Name") },
+                    { value: "size", label: tr("saves_sort_size", undefined, "Size") },
+                  ]}
+                  data-testid="saves-sort"
+                />
+              </div>
+              {owners.length > 1 && (
+                <div className="w-[11rem]" data-testid="saves-user-filter">
+                  <Select
+                    label={tr("saves_user_filter", undefined, "Whose saves")}
+                    value={userFilter}
+                    onChange={(ev) => setUserFilter(ev.target.value)}
+                    options={[
+                      { value: "all", label: tr("saves_user_all", undefined, "All users") },
+                      ...owners.map((o) => ({
+                        value: userHex(o.id),
+                        label: o.name ?? tr("saves_user_other", { id: userHex(o.id) }, "Other user ({id})"),
+                      })),
+                    ]}
+                  />
+                </div>
+              )}
             </div>
           )}
-          <div className="card-flow">
-          {grouped.map(({ title_id, entries }) => (
-            <section
-              key={title_id}
-              data-title-id={title_id}
-              className={
-                "surface-panel p-5" +
-                (focusTitle && title_id.toUpperCase() === focusTitle
-                  ? " ring-2 ring-[var(--color-accent)]"
-                  : "")
-              }
-            >
-              <SaveGroupHeader
-                host={host}
-                titleId={title_id}
-                folderCount={entries.length}
-                firstPath={entries[0]?.path}
-              />
-              <ul className="space-y-1">
-                {entries.map((e) => (
-                  <li
-                    key={e.path}
-                    data-testid="save-row"
-                    className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[var(--radius-field)] bg-[var(--color-surface)] px-2 py-1.5 text-xs"
+          {saves && saves.length > 0 && query.trim() && (
+            <p className="text-xs text-[var(--color-muted)]" role="status" data-testid="saves-search-count">
+              {rows.length === 0
+                ? tr("saves_search_none", { query: query.trim() }, "No save matches “{query}”.")
+                : tr(
+                    "saves_search_count",
+                    { count: formatNumber(rows.length), total: formatNumber(saves.length) },
+                    "{count} of {total} saves",
+                  )}
+            </p>
+          )}
+          {rows.length > 0 && (
+          <ul className="divide-y divide-[var(--color-border)] overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)]">
+            {rows.map((e, i) => (
+              <li
+                key={e.path}
+                data-testid="save-row"
+                // The first row of a game: where a link to this game's saves scrolls to.
+                data-title-id={firstOfGame.has(i) ? e.title_id : undefined}
+                className={
+                  "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-xs" +
+                  (focusTitle && e.title_id.toUpperCase() === focusTitle
+                    ? " bg-[var(--color-accent-soft)]"
+                    : "")
+                }
+              >
+                {/* One line per save: the game, whose save, size and when it changed, whether
+                    it is backed up; the everyday actions, the rest under ⋯. flex-wrap with a
+                    basis for the details keeps the buttons from squeezing them (#619). */}
+                <SaveTitle host={host} titleId={e.title_id} />
+                <div className="min-w-0 flex-1 basis-[14rem]">
+                  <SaveName titleId={e.title_id} />
+                  <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--color-muted)]" title={e.path}>
+                    {e.kind !== "ps5" && (
+                      <span className="rounded bg-[var(--color-surface-3)] px-1 uppercase">{e.kind}</span>
+                    )}
+                    <span>{whoseName(e)}</span>
+                    <span aria-hidden>·</span>
+                    <span>{formatBytes(e.size)}</span>
+                    {/* No date when the console gave none (0): never "Dec 31, 1969". */}
+                    {e.mtime > 0 && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <span>{tr("saves_changed", { when: formatDate(e.mtime * 1000, "date") }, "changed {when}")}</span>
+                      </>
+                    )}
+                    <span aria-hidden>·</span>
+                    <BackupStatus stamp={latest.get(backupKey(e.title_id, e.user_id)) ?? null} now={latestAt} />
+                  </div>
+                  {backingUp.has(e.path) && (
+                    <BackupWaiting step={nowSteps.get(backupKey(e.title_id, e.user_id))} />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leftIcon={<Save size={11} />}
+                    onClick={() => void handleBackUpNow(e)}
+                    loading={backingUp.has(e.path)}
+                    disabled={isBusy(e.path) || backingUp.has(e.path)}
+                    title={tr(
+                      "saves_back_up_now_hint",
+                      undefined,
+                      "Back up this save now, every part of it, to the backup folder (Automatic backups).",
+                    )}
+                    data-testid="save-back-up-now"
                   >
-                    {/* One row per user's save of the game (every part of it), with the actions
-                        named by what people do. flex-wrap with a basis for the details keeps
-                        the buttons from squeezing them (#619): what doesn't fit moves down. */}
-                    <span className="shrink-0 rounded bg-[var(--color-surface-3)] px-1.5 py-0.5 text-xs uppercase">
-                      {e.kind}
-                    </span>
-                    <div className="min-w-0 flex-1 basis-[12rem]">
-                      <div className="text-sm font-medium">{whoseName(e)}</div>
-                      <div className="text-xs text-[var(--color-muted)]" title={e.path}>
-                        {formatBytes(e.size)}
-                        {/* No date when the console gave none (0): never "Dec 31, 1969". */}
-                        {e.mtime > 0 &&
-                          ` · ${tr("saves_changed", { when: formatDate(e.mtime * 1000, "date") }, "changed {when}")}`}
-                      </div>
-                      <BackupStatus stamp={latest.get(backupKey(e.title_id, e.user_id)) ?? null} now={latestAt} />
-                      {backingUp.has(e.path) && (
-                        <BackupWaiting step={nowSteps.get(backupKey(e.title_id, e.user_id))} />
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        leftIcon={<Save size={11} />}
-                        onClick={() => void handleBackUpNow(e)}
-                        loading={backingUp.has(e.path)}
-                        disabled={isBusy(e.path) || backingUp.has(e.path)}
-                        title={tr(
-                          "saves_back_up_now_hint",
-                          undefined,
-                          "Back up this save now, every part of it, to the backup folder (Automatic backups).",
-                        )}
-                        data-testid="save-back-up-now"
-                      >
-                        {tr("saves_back_up_now", undefined, "Back up now")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        leftIcon={<History size={11} />}
-                        onClick={() => setRestoreOf(e)}
-                        disabled={isBusy(e.path)}
-                        title={tr(
-                          "saves_restore_pick_hint",
-                          undefined,
-                          "Pick a backup and put it back, every part of the save. The save there now is backed up first.",
-                        )}
-                        data-testid="save-restore-pick"
-                      >
-                        {tr("saves_restore_pick", undefined, "Restore…")}
-                      </Button>
-                      {e.kind === "ps5" && (
-                        <OverflowMenu
-                          triggerLabel={tr("saves_copy_to_menu", undefined, "Copy to…")}
-                          triggerIcon={<Share2 size={11} />}
-                          triggerVariant="ghost"
-                          ariaLabel={tr("saves_move_share_aria", undefined, "Move or share this save")}
-                          buttonTitle={tr("saves_move_share_aria", undefined, "Move or share this save")}
-                          items={[
+                    {tr("saves_back_up_now", undefined, "Back up now")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={<History size={11} />}
+                    onClick={() => setRestoreOf(e)}
+                    disabled={isBusy(e.path)}
+                    title={tr(
+                      "saves_restore_pick_hint",
+                      undefined,
+                      "Pick a backup and put it back, every part of the save. The save there now is backed up first.",
+                    )}
+                    data-testid="save-restore-pick"
+                  >
+                    {tr("saves_restore_pick", undefined, "Restore…")}
+                  </Button>
+                  {hasOtherConsole && isEmulatorSave(e) && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leftIcon={<Share2 size={11} />}
+                      onClick={() => setCopyToConsole(e)}
+                      disabled={isBusy(e.path) || openBusy}
+                      data-testid="save-copy-to-console"
+                    >
+                      {tr("saves_copy_to_console", undefined, "Another console")}
+                    </Button>
+                  )}
+                  <OverflowMenu
+                    triggerIcon={<MoreHorizontal size={14} />}
+                    triggerVariant="ghost"
+                    ariaLabel={tr("saves_row_menu_aria", undefined, "More for this save")}
+                    buttonTitle={tr("saves_row_menu_aria", undefined, "More for this save")}
+                    items={[
+                      ...(e.kind === "ps5"
+                        ? [
                             ...(canCopyToOtherUser(e, users, allSaves ?? [])
                               ? [
                                   {
@@ -1686,17 +1789,11 @@ export default function SavesScreen() {
                               disabled: isBusy(e.path) || openBusy,
                               testId: "save-use-shared",
                             },
-                          ]}
-                        />
-                      )}
-                      {e.kind === "ps4" && (
-                        <OverflowMenu
-                          triggerLabel={tr("saves_copy_to_menu", undefined, "Copy to…")}
-                          triggerIcon={<Share2 size={11} />}
-                          triggerVariant="ghost"
-                          ariaLabel={tr("saves_move_share_aria", undefined, "Move or share this save")}
-                          buttonTitle={tr("saves_move_share_aria", undefined, "Move or share this save")}
-                          items={[
+                          ]
+                        : []),
+                      // A PS4 save into the user's save of another version of the game (#1257).
+                      ...(e.kind === "ps4"
+                        ? [
                             {
                               label: tr("saves_convert_menu", undefined, "Another version of this game"),
                               description: tr(
@@ -1709,49 +1806,39 @@ export default function SavesScreen() {
                               disabled: isBusy(e.path) || openBusy,
                               testId: "save-convert",
                             },
-                          ]}
-                        />
-                      )}
-                      {hasOtherConsole && isEmulatorSave(e) && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          leftIcon={<Share2 size={11} />}
-                          onClick={() => setCopyToConsole(e)}
-                          disabled={isBusy(e.path) || openBusy}
-                          data-testid="save-copy-to-console"
-                        >
-                          {tr("saves_copy_to_console", undefined, "Another console")}
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        leftIcon={<LockOpen size={11} />}
-                        onClick={() => void handleOpenSave(e)}
-                        disabled={isBusy(e.path) || openBusy}
-                        title={tr(
+                          ]
+                        : []),
+                      {
+                        label: tr("saves_open_v2", undefined, "Open"),
+                        description: tr(
                           "saves_open_hint_v2",
                           undefined,
                           "For save editors: open the save on the PS5 and look inside it in Files. Close it here to write it back.",
-                        )}
-                        data-testid="save-open"
-                      >
-                        {tr("saves_open_v2", undefined, "Open")}
-                      </Button>
-                      {isTauriEnv() && (
-                        <OverflowMenu
-                          triggerLabel={tr("saves_more_menu", undefined, "More")}
-                          triggerIcon={<HardDrive size={11} />}
-                          triggerVariant="ghost"
-                          ariaLabel={tr("saves_more_menu_aria", undefined, "More backup actions")}
-                          buttonTitle={tr("saves_more_menu_aria", undefined, "More backup actions")}
-                          items={[
+                        ),
+                        icon: <LockOpen size={12} />,
+                        onSelect: () => void handleOpenSave(e),
+                        disabled: isBusy(e.path) || openBusy,
+                        separator: e.kind === "ps5",
+                        testId: "save-open",
+                      },
+                      {
+                        label: tr("saves_open_folder", undefined, "Open folder"),
+                        description: tr(
+                          "saves_open_folder_hint",
+                          undefined,
+                          "Open this save's folder in the File System browser",
+                        ),
+                        icon: <FolderOpen size={12} />,
+                        onSelect: () => openInFileSystem(navigate, e.path),
+                      },
+                      ...(isTauriEnv()
+                        ? [
                             {
                               label: tr("saves_download_zip", undefined, "Back up to a .zip on this computer"),
                               icon: <Download size={12} />,
                               onSelect: () => void handleDownload(e),
                               disabled: isBusy(e.path),
+                              separator: true,
                             },
                             {
                               label: tr("saves_restore_zip", undefined, "Restore from a .zip"),
@@ -1770,7 +1857,6 @@ export default function SavesScreen() {
                               icon: <HardDrive size={12} />,
                               onSelect: () => handleBackupToUsb(e),
                               disabled: isBusy(e.path) || bulkBackupBusy,
-                              separator: true,
                               title: tr(
                                 "saves_backup_usb_tooltip_v2",
                                 undefined,
@@ -1789,16 +1875,15 @@ export default function SavesScreen() {
                                 "Restore this save from its latest backup at the save path set in Settings. The zip is copied to this computer, unpacked and sent back to the PS5, so keep the app open. Overwrites the live save.",
                               ),
                             },
-                          ]}
-                        />
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-          </div>
+                          ]
+                        : []),
+                    ]}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+          )}
           {payloadStatus === "up" && host?.trim() && (
             <>
               <SwitchSaves host={host} refreshKey={refreshCount} />
@@ -1821,85 +1906,42 @@ export default function SavesScreen() {
 }
 
 /**
- * One save group's header: cover + game name + folder count + "Open folder".
- *
- * Extracted into its own component so it can resolve the title id to a display
- * name and a cover via {@link useSaveGameName} — a hook can't run inside the
- * parent's `.map()`. The name shows as "Saros (PPSA07631)" so the id stays
- * visible (it's what the save folder is actually named) while the human title
- * leads. The resolved cover URL is also handed to GameIcon as a last-resort
- * source, so saves for games that aren't installed (no local appmeta art)
- * still get a thumbnail from the cover CDN instead of a bare glyph.
+ * A save row's cover: from /user/appmeta/<id>/icon0.png (readable), not the save's own
+ * icon0.png, which lives inside an unmounted PFS container. Falls back to the online cover for
+ * games that aren't installed, then a glyph. A backup folder (`PPSA17221.bak`) and a folder
+ * another edition shares (#1119) show that game's.
  */
-function SaveGroupHeader({
-  host,
-  titleId,
-  folderCount,
-  firstPath,
-}: {
-  host: string;
-  titleId: string;
-  folderCount: number;
-  firstPath?: string;
-}) {
-  const tr = useTr();
-  const navigate = useNavigate();
-  // A backup folder (`PPSA17221.bak`) is named after its game: show that game's name, the
-  // console's own first (as Games shows it), then the online one.
-  // The game's page and cover, when the folder names a game (a backup's `.bak` names one too; a
-  // folder another edition shares names that installed edition, #1119).
+function SaveTitle({ host, titleId }: { host: string; titleId: string }) {
   const { name, coverUrl, gameId } = useSaveGameName(titleId);
   return (
-    // Wraps on a phone: the game's name keeps the line, the folder count and Open folder go under.
-    <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-      {/* Game cover from /user/appmeta/<id>/icon0.png (readable), not the
-          save's own icon0.png — that lives inside an unmounted PFS container,
-          so reading it failed for every save and only spammed warnings. Falls
-          back to the external cover (info.coverImageUrl) for not-installed
-          games, then a glyph. */}
-      <GameIcon
-        host={host}
-        titleId={gameId === (iconTitleId(titleId) ?? titleId).toUpperCase() ? titleId : gameId}
-        fallbackSrc={coverUrl}
-        label={name}
-        size={32}
-        rounded="rounded"
-      />
-      {/* Human title leads, region id kept in parentheses so the user can
-          still tie it to the on-disk save folder name. */}
-      <h3 className="min-w-0 max-w-[calc(100%-2.5rem)] truncate text-sm font-semibold" title={titleId}>
+    <GameIcon
+      host={host}
+      titleId={gameId === (iconTitleId(titleId) ?? titleId).toUpperCase() ? titleId : gameId}
+      fallbackSrc={coverUrl}
+      label={name}
+      size={32}
+      rounded="rounded"
+    />
+  );
+}
+
+/** A save row's game: its name leads, the folder's title ID after it (what the folder on the
+ *  PS5 is called); a link to the game's page when the folder names a game. */
+function SaveName({ titleId }: { titleId: string }) {
+  const { name, gameId } = useSaveGameName(titleId);
+  return (
+    <div className="flex min-w-0 items-baseline gap-1.5 text-sm" title={titleId}>
+      <span className="min-w-0 truncate font-medium">
         {hasTitleId(gameId) ? (
           <Link to={gamePath(gameId)} className="hover:underline">
-            {name ? `${name} (${titleId})` : titleId}
+            {name ?? titleId}
           </Link>
-        ) : name ? (
-          `${name} (${titleId})`
         ) : (
-          titleId
+          (name ?? titleId)
         )}
-      </h3>
-      <span className="shrink-0 text-xs text-[var(--color-muted)]">
-        {tr("saves_folder_count", { count: formatNumber(folderCount) }, "Folders: {count}")}
       </span>
-      {/* Jump to this title's save directory in the File System browser —
-          quick way to inspect/manage the raw files. */}
-      {firstPath && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ms-auto shrink-0"
-          leftIcon={<FolderOpen size={12} />}
-          onClick={() => openInFileSystem(navigate, firstPath)}
-          title={tr(
-            "saves_open_folder_hint",
-            undefined,
-            "Open this save's folder in the File System browser",
-          )}
-        >
-          {tr("saves_open_folder", undefined, "Open folder")}
-        </Button>
-      )}
-    </header>
+      {name && <span className="shrink-0 text-xs text-[var(--color-muted)]">{titleId}</span>}
+    </div>
   );
 }
 

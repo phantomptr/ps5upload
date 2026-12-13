@@ -47,9 +47,15 @@ test("Save Data shares a PS5 save and loads a save file", async ({ page }) => {
     },
   );
   await page.goto("/saves", { waitUntil: "domcontentloaded" });
-  // Only the PS5 save offers Copy to….
-  const copyTo = page.getByRole("button", { name: "Move or share this save" });
-  await expect(copyTo).toHaveCount(1, { timeout: 30_000 });
+  // Every save has a ⋯ menu (Open and Open folder are there for a PS4 save too), but only the
+  // PS5 save's offers sharing and loading a save file.
+  const menus = page.getByRole("button", { name: "More for this save" });
+  await expect(menus).toHaveCount(2, { timeout: 30_000 });
+  await page.getByTestId("save-row").filter({ hasText: "CUSA05678" }).getByRole("button", { name: "More for this save" }).click();
+  await expect(page.getByTestId("save-open")).toBeVisible();
+  await expect(page.getByTestId("save-share")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const copyTo = page.getByTestId("save-row").filter({ hasText: "PPSA01234" }).getByRole("button", { name: "More for this save" });
 
   const dl = page.waitForEvent("download");
   await copyTo.click();

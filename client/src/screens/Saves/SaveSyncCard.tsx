@@ -3,7 +3,7 @@
 // engine (save_sync_auto.rs). The save that gets replaced is always backed up first.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useOnChange } from "../../lib/useOnChange";
-import { ArrowLeftRight, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, RefreshCw, Trash2 } from "lucide-react";
 
 import { Badge, Button, Checkbox, Select } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -25,6 +25,7 @@ import { useTr } from "../../state/lang";
 import { useSaveGameName } from "./gameNames";
 import { userHex } from "./saveUsers";
 import { AutoSyncPanel } from "./SaveSyncAuto";
+import { groupSyncRows, matchesQuery, type SyncGroup } from "./saveList";
 import {
   applyItems,
   autoOf,
@@ -121,6 +122,7 @@ function SyncRowView({
   auto,
   kept,
   firstCopy,
+  query = "",
 }: {
   row: SyncRow;
   a: string;
@@ -138,9 +140,12 @@ function SyncRowView({
   kept?: boolean;
   /** A PS5 save the other user has none of: the one-time first copy, or why it can't be made. */
   firstCopy?: ReactNode;
+  /** The Save Data search: a game it doesn't match is not shown. */
+  query?: string;
 }) {
   const tr = useTr();
-  const game = useSaveGameName(row.title_id).name ?? row.title_id;
+  const named = useSaveGameName(row.title_id).name;
+  const game = named ?? row.title_id;
   const sendTo = (d: SyncDirection) =>
     d === "a_to_b"
       ? tr("saves_sync_send_to", { console: b }, "Send to {console}")
@@ -148,6 +153,7 @@ function SyncRowView({
   const first = needsFirstStart(row);
   const reason = reasonText(tr, row, a, b);
   const direction = pick ?? defaultDirection(row);
+  if (!matchesQuery([named, row.title_id], query)) return null;
   return (
     <li className="flex flex-col gap-1 rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -246,8 +252,21 @@ function useUserName(host: string, uid: number): string {
   return name ?? userHex(uid);
 }
 
-function PairView({ pair, host, onRemoved }: { pair: SyncPair; host: string; onRemoved: () => void }) {
+function PairView({
+  pair,
+  host,
+  onRemoved,
+  query,
+}: {
+  pair: SyncPair;
+  host: string;
+  onRemoved: () => void;
+  query: string;
+}) {
   const tr = useTr();
+  // The games that need nothing now are folded away, so the ones that do are seen; a search
+  // looks through all of them.
+  const [unfolded, setUnfolded] = useState<Record<SyncGroup, boolean>>({ needs_you: true, not_synced: false, settled: false });
   const profiles = useRosterStore((s) => s.profiles);
   const [current, setCurrent] = useState(pair);
   const [rows, setRows] = useState<SyncRow[] | null>(null);
@@ -489,6 +508,42 @@ function PairView({ pair, host, onRemoved }: { pair: SyncPair; host: string; onR
   };
 
   const count = rows ? applyItems(rows, selected, picks).length : 0;
+  const searching = query.trim() !== "";
+  const groups = groupSyncRows(rows ?? [], (r) => autoOf(r, current) !== null);
+  const rowView = (r: SyncRow) => (
+    <SyncRowView
+      key={r.key}
+      row={r}
+      a={a}
+      b={b}
+      selected={selected.has(r.key)}
+      pick={picks[r.key]}
+      result={results[r.key]}
+      busy={busy}
+      onSelect={(on) =>
+        setSelected((s) => {
+          const n = new Set(s);
+          if (on) n.add(r.key);
+          else n.delete(r.key);
+          return n;
+        })
+      }
+      onPick={(d) => {
+        setPicks((p) => ({ ...p, [r.key]: d }));
+        setSelected((s) => {
+          const n = new Set(s);
+          if (d) n.add(r.key);
+          else n.delete(r.key);
+          return n;
+        });
+      }}
+      onExclude={(out) => void exclude(r.key, out)}
+      auto={r.status === "excluded" ? null : autoPanel(r)}
+      kept={autoOf(r, current) !== null}
+      firstCopy={firstCopyPanel(r)}
+      query={query}
+    />
+  );
   return (
     <div className="flex flex-col gap-2 rounded-[var(--radius-field)] border border-[var(--color-border)] p-3" data-testid="save-sync-pair">
       {dialog}
@@ -543,41 +598,39 @@ function PairView({ pair, host, onRemoved }: { pair: SyncPair; host: string; onR
               "Times are when this app first saw the change, so they are approximate.",
             )}
           </p>
-          <ul className="flex flex-col gap-1.5">
-            {rows.map((r) => (
-              <SyncRowView
-                key={r.key}
-                row={r}
-                a={a}
-                b={b}
-                selected={selected.has(r.key)}
-                pick={picks[r.key]}
-                result={results[r.key]}
-                busy={busy}
-                onSelect={(on) =>
-                  setSelected((s) => {
-                    const n = new Set(s);
-                    if (on) n.add(r.key);
-                    else n.delete(r.key);
-                    return n;
-                  })
-                }
-                onPick={(d) => {
-                  setPicks((p) => ({ ...p, [r.key]: d }));
-                  setSelected((s) => {
-                    const n = new Set(s);
-                    if (d) n.add(r.key);
-                    else n.delete(r.key);
-                    return n;
-                  });
-                }}
-                onExclude={(out) => void exclude(r.key, out)}
-                auto={r.status === "excluded" ? null : autoPanel(r)}
-                kept={autoOf(r, current) !== null}
-                firstCopy={firstCopyPanel(r)}
-              />
-            ))}
-          </ul>
+          {(["needs_you", "not_synced", "settled"] as const).map((g) => {
+            const list = groups[g];
+            if (list.length === 0) return null;
+            const open = unfolded[g] || searching;
+            return (
+              <div key={g} className="flex flex-col gap-1.5" data-testid={`save-sync-group-${g}`}>
+                {g !== "needs_you" && (
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    disabled={searching}
+                    onClick={() => setUnfolded((m) => ({ ...m, [g]: !m[g] }))}
+                    className="flex items-center gap-1.5 self-start rounded-md py-0.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:hover:text-[var(--color-muted)]"
+                  >
+                    <ChevronRight
+                      size={12}
+                      aria-hidden
+                      className={`transition-transform rtl:rotate-180 ${open ? "rotate-90 rtl:rotate-90" : ""}`}
+                    />
+                    {g === "not_synced"
+                      ? tr("saves_sync_group_not_synced", { count: list.length }, "Not synced yet ({count})")
+                      : tr("saves_sync_group_settled", { count: list.length }, "In step or left out ({count})")}
+                  </button>
+                )}
+                {open && <ul className="flex flex-col gap-1.5">{list.map(rowView)}</ul>}
+              </div>
+            );
+          })}
+          {groups.needs_you.length === 0 && !searching && (
+            <p className="text-xs text-[var(--color-muted)]" data-testid="save-sync-nothing-needed">
+              {tr("saves_sync_nothing_needed", undefined, "No changed saves wait for you.")}
+            </p>
+          )}
           <div className="flex justify-end">
             <Button variant="primary" size="sm" loading={busy} disabled={count === 0} onClick={() => void sync()}>
               {tr("saves_sync_selected", { count }, "Sync selected ({count})")}
@@ -752,7 +805,7 @@ function PairSetup({
 }
 
 /** The Saves screen's "Save sync" section, for the console shown. */
-export default function SaveSyncCard({ host }: { host: string }) {
+export default function SaveSyncCard({ host, query = "" }: { host: string; query?: string }) {
   const tr = useTr();
   const [pairs, setPairs] = useState<SyncPair[] | null>(null);
   const [setup, setSetup] = useState(false);
@@ -792,7 +845,7 @@ export default function SaveSyncCard({ host }: { host: string }) {
       </p>
       <div className="flex flex-col gap-3">
         {mine.map((p) => (
-          <PairView key={p.id} pair={p} host={host} onRemoved={() => void load()} />
+          <PairView key={p.id} pair={p} host={host} query={query} onRemoved={() => void load()} />
         ))}
         {(mine.length === 0 || setup) && (
           <PairSetup

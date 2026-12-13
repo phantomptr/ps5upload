@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
 import type { InstalledTitle } from "../../api/ps5";
 import { iconTitleId } from "../../lib/titleId";
@@ -81,4 +81,61 @@ export function useSaveGameName(folder: string): {
   const gameId = games.get(id) ?? id;
   const info = useTitleInfo(gameId);
   return { name: saveGameName(folder, names, info?.title), coverUrl: info?.coverImageUrl ?? null, gameId };
+}
+
+/** Save folder → game name, for every folder in the list at once: what the search and the
+ *  sort by name go by. The same names the rows show ({@link useSaveGameName}): the console's
+ *  first, then the online ones, which come from the same cache and arrive as they are found.
+ *  Takes the console's names itself: the screen that provides them as context calls it. */
+export function useSaveNames(
+  folders: readonly string[],
+  names: ConsoleNames,
+  games: SaveGames,
+): ReadonlyMap<string, string> {
+  const [online, setOnline] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // The game each folder looks its name up by (the installed edition that shares it, #1119).
+  const lookups = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const f of folders) {
+      const id = (iconTitleId(f) ?? f).toUpperCase();
+      out.set(f, games.get(id) ?? id);
+    }
+    return out;
+  }, [folders, games]);
+  const wanted = useMemo(() => [...new Set(lookups.values())].sort().join(" "), [lookups]);
+  useEffect(() => {
+    const ids = wanted ? wanted.split(" ") : [];
+    const controller = new AbortController();
+    const found = new Map<string, string>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // A list of 100+ games: hand the names over a few times a second, not once each.
+    const flush = () => {
+      timer = null;
+      if (!controller.signal.aborted) setOnline(new Map(found));
+    };
+    for (const id of ids) {
+      void fetchTitleInfo(id, controller.signal)
+        .then((info) => {
+          const title = info?.title?.trim();
+          if (!title || controller.signal.aborted) return;
+          found.set(id, title);
+          timer ??= setTimeout(flush, 250);
+        })
+        .catch(() => {
+          // Offline or unknown: the folder keeps its ID.
+        });
+    }
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [wanted]);
+  return useMemo(() => {
+    const out = new Map<string, string>();
+    for (const [folder, game] of lookups) {
+      const n = saveGameName(folder, names, online.get(game));
+      if (n) out.set(folder, n);
+    }
+    return out;
+  }, [lookups, names, online]);
 }
