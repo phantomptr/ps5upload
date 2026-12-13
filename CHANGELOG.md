@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.36
 
 - **Play your PS5 from anywhere, with nobody at home:** your other device (a car, a laptop, a TV, a phone) now starts Play itself. Type the code from home once, or choose **Remember**, and press Play: PS5Upload at home wakes the PS5, starts the stream and shows each step on your device. When you leave, Play ends by itself in a minute or two. At home you see one line with who is playing, **End** and **Watch here**, and the computer stays awake while you play. To keep the old way, turn off **Let my devices start Play and wake the PS5**. Not tested in a car yet.
 - **Play has three tabs:** **Play here**, **Another device** and **Rooms**. Under **Another device** you get the code, rename or forget your devices and choose the picture for them, or play a PS5 at another place on this device with a code from there.
