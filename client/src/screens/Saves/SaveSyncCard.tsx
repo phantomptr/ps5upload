@@ -25,7 +25,7 @@ import { useTr } from "../../state/lang";
 import { useSaveGameName } from "./gameNames";
 import { userHex } from "./saveUsers";
 import { AutoSyncPanel } from "./SaveSyncAuto";
-import { groupSyncRows, matchesQuery, type SyncGroup } from "./saveList";
+import { groupSyncRows, type SyncGroup } from "./saveList";
 import {
   applyItems,
   autoOf,
@@ -122,7 +122,6 @@ function SyncRowView({
   auto,
   kept,
   firstCopy,
-  query = "",
 }: {
   row: SyncRow;
   a: string;
@@ -140,12 +139,9 @@ function SyncRowView({
   kept?: boolean;
   /** A PS5 save the other user has none of: the one-time first copy, or why it can't be made. */
   firstCopy?: ReactNode;
-  /** The Save Data search: a game it doesn't match is not shown. */
-  query?: string;
 }) {
   const tr = useTr();
-  const named = useSaveGameName(row.title_id).name;
-  const game = named ?? row.title_id;
+  const game = useSaveGameName(row.title_id).name ?? row.title_id;
   const sendTo = (d: SyncDirection) =>
     d === "a_to_b"
       ? tr("saves_sync_send_to", { console: b }, "Send to {console}")
@@ -153,7 +149,6 @@ function SyncRowView({
   const first = needsFirstStart(row);
   const reason = reasonText(tr, row, a, b);
   const direction = pick ?? defaultDirection(row);
-  if (!matchesQuery([named, row.title_id], query)) return null;
   return (
     <li className="flex flex-col gap-1 rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -256,16 +251,13 @@ function PairView({
   pair,
   host,
   onRemoved,
-  query,
 }: {
   pair: SyncPair;
   host: string;
   onRemoved: () => void;
-  query: string;
 }) {
   const tr = useTr();
-  // The games that need nothing now are folded away, so the ones that do are seen; a search
-  // looks through all of them.
+  // The games that need nothing now are folded away, so the ones that do are seen.
   const [unfolded, setUnfolded] = useState<Record<SyncGroup, boolean>>({ needs_you: true, not_synced: false, settled: false });
   const profiles = useRosterStore((s) => s.profiles);
   const [current, setCurrent] = useState(pair);
@@ -508,7 +500,6 @@ function PairView({
   };
 
   const count = rows ? applyItems(rows, selected, picks).length : 0;
-  const searching = query.trim() !== "";
   // What keeping in step says now: the last action's answer, else the check's.
   const keptState = (r: SyncRow) => {
     const known = r.key in autoNow ? autoNow[r.key] : undefined;
@@ -546,7 +537,6 @@ function PairView({
       auto={r.status === "excluded" ? null : autoPanel(r)}
       kept={autoOf(r, current) !== null}
       firstCopy={firstCopyPanel(r)}
-      query={query}
     />
   );
   return (
@@ -606,18 +596,15 @@ function PairView({
           {(["needs_you", "not_synced", "settled"] as const).map((g) => {
             const list = groups[g];
             if (list.length === 0) return null;
-            const open = unfolded[g] || searching;
+            const open = unfolded[g];
             return (
               <div key={g} className="flex flex-col gap-1.5" data-testid={`save-sync-group-${g}`}>
-                {/* While searching, only the matching games show: a count of the whole group would
-                    not match what is listed. */}
-                {g !== "needs_you" && !searching && (
+                {g !== "needs_you" && (
                   <button
                     type="button"
                     aria-expanded={open}
-                    disabled={searching}
                     onClick={() => setUnfolded((m) => ({ ...m, [g]: !m[g] }))}
-                    className="flex items-center gap-1.5 self-start rounded-md py-0.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:hover:text-[var(--color-muted)]"
+                    className="flex items-center gap-1.5 self-start rounded-md py-0.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]"
                   >
                     <ChevronRight
                       size={12}
@@ -633,7 +620,7 @@ function PairView({
               </div>
             );
           })}
-          {groups.needs_you.length === 0 && !searching && (
+          {groups.needs_you.length === 0 && (
             <p className="text-xs text-[var(--color-muted)]" data-testid="save-sync-nothing-needed">
               {tr("saves_sync_nothing_needed", undefined, "No changed saves wait for you.")}
             </p>
@@ -812,7 +799,7 @@ function PairSetup({
 }
 
 /** The Saves screen's "Save sync" section, for the console shown. */
-export default function SaveSyncCard({ host, query = "" }: { host: string; query?: string }) {
+export default function SaveSyncCard({ host }: { host: string }) {
   const tr = useTr();
   const [pairs, setPairs] = useState<SyncPair[] | null>(null);
   const [setup, setSetup] = useState(false);
@@ -852,7 +839,7 @@ export default function SaveSyncCard({ host, query = "" }: { host: string; query
       </p>
       <div className="flex flex-col gap-3">
         {mine.map((p) => (
-          <PairView key={p.id} pair={p} host={host} query={query} onRemoved={() => void load()} />
+          <PairView key={p.id} pair={p} host={host} onRemoved={() => void load()} />
         ))}
         {(mine.length === 0 || setup) && (
           <PairSetup

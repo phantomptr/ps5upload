@@ -1364,7 +1364,7 @@ export default function SavesScreen() {
           <MoveFromPs4 />
         </FoldSection>
         {hasOtherConsole && host?.trim() ? (
-          <SaveSyncCard key={host.trim()} host={host.trim()} query={query} />
+          <SaveSyncCard key={host.trim()} host={host.trim()} />
         ) : null}
         {error && (
           <div className="mb-4">
