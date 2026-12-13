@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import type { SaveEntry } from "../../api/ps5";
-import type { SyncStatus } from "../../api/saveSync";
-import { foldText, groupSyncRows, matchesQuery, searchSaves, sortSaves, syncGroup } from "./saveList";
+import type { SyncRow, SyncStatus } from "../../api/saveSync";
+import {
+  foldText,
+  groupSyncRows,
+  linkSyncRows,
+  matchesQuery,
+  searchSaves,
+  sortSaves,
+  syncGroup,
+  syncGroupOf,
+} from "./saveList";
 
 const save = (title_id: string, over: Partial<SaveEntry> = {}): SaveEntry => ({
   title_id,
@@ -138,5 +147,76 @@ describe("sync groups", () => {
     const g = groupSyncRows(rows, (r) => (r.key === "running" || r.key === "first" ? "conflict" : "in_step"));
     expect(g.needs_you.map((r) => r.key)).toEqual(["running", "first"]);
     expect(g.settled.map((r) => r.key)).toEqual(["calm"]);
+  });
+});
+
+describe("sync rows on the saves listed", () => {
+  const side = (path: string) => ({ path, size: 1, changed_ms: null });
+  const syncRow = (
+    key: string,
+    status: SyncStatus,
+    a: string | null,
+    b: string | null,
+  ): SyncRow => ({
+    key,
+    title_id: key,
+    kind: "ps5",
+    status,
+    reason: null,
+    reason_side: null,
+    a: a ? side(a) : null,
+    b: b ? side(b) : null,
+    synced_ms: null,
+    last_error: null,
+  });
+
+  it("ties each row to the save by its path on this console's side", () => {
+    const rows = [
+      syncRow(
+        "GAME1",
+        "a_newer",
+        "/user/home/1/savedata_prospero/GAME1",
+        "/user/home/2/savedata_prospero/GAME1",
+      ),
+      syncRow(
+        "GAME2",
+        "only_on_b",
+        null,
+        "/user/home/2/savedata_prospero/GAME2",
+      ),
+    ];
+    const here = linkSyncRows([{ here: "b" as const, rows }]);
+    expect([...here.byPath.keys()]).toEqual([
+      "/user/home/2/savedata_prospero/GAME1",
+      "/user/home/2/savedata_prospero/GAME2",
+    ]);
+    expect(here.elsewhere).toEqual([]);
+    const there = linkSyncRows([{ here: "a" as const, rows }]);
+    expect([...there.byPath.keys()]).toEqual([
+      "/user/home/1/savedata_prospero/GAME1",
+    ]);
+    expect(there.elsewhere.map((l) => l.row.key)).toEqual(["GAME2"]);
+  });
+
+  it("a save left out and missing here is not listed as elsewhere; the first pair wins", () => {
+    const left = syncRow("OUT", "excluded", null, "/b/OUT");
+    const p1 = {
+      here: "a" as const,
+      rows: [syncRow("G", "in_step", "/a/G", "/b/G"), left],
+    };
+    const p2 = {
+      here: "a" as const,
+      rows: [syncRow("G", "a_newer", "/a/G", "/c/G")],
+    };
+    const l = linkSyncRows([p1, p2, { here: "a" as const, rows: null }]);
+    expect(l.byPath.get("/a/G")?.sync).toBe(p1);
+    expect(l.elsewhere).toEqual([]);
+  });
+
+  it("groups one row the way the lists do", () => {
+    expect(syncGroupOf("unavailable", "conflict")).toBe("needs_you");
+    expect(syncGroupOf("a_newer", "waiting")).toBe("settled");
+    expect(syncGroupOf("both_changed", "waiting")).toBe("needs_you");
+    expect(syncGroupOf("first_time", null)).toBe("not_synced");
   });
 });

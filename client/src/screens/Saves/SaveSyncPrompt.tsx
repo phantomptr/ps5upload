@@ -229,7 +229,8 @@ export function SaveSyncPrompt() {
         onSend={() => void send()}
         onOpen={() => {
           setLater((l) => new Set(l).add(id));
-          navigate("/saves");
+          // To this game's row, where its sync details are.
+          navigate("/saves", { state: { titleId: prompt.suggestion.title_id } });
         }}
         onLater={() => void putOff()}
       />

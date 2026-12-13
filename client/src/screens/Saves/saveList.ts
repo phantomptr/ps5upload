@@ -1,6 +1,6 @@
 // Finding a save in a long list: the search box, the sort order, and the sync list's groups.
 import type { SaveEntry } from "../../api/ps5";
-import type { AutoState, SyncStatus } from "../../api/saveSync";
+import type { AutoState, SyncRow, SyncStatus } from "../../api/saveSync";
 
 export type SaveSort = "recent" | "name" | "size";
 
@@ -79,22 +79,56 @@ export function syncGroup(status: SyncStatus): SyncGroup {
   }
 }
 
-/** The rows split into the three groups, each keeping its order. `keptState` is a game's
- *  keeping-in-step state, null when it isn't kept in step. A conflict there needs the user
- *  whatever the row's own status says (a running game is "unavailable" and still in conflict).
- *  A game kept in step whose save is newer on one side waits for the engine, not for the user:
- *  it counts as settled. Changed on both still needs a pick, kept in step or not. */
+/** Where a sync row belongs. `kept` is its keeping-in-step state, null when it isn't kept in
+ *  step. A conflict there needs the user whatever the row's own status says (a running game is
+ *  "unavailable" and still in conflict). A game kept in step whose save is newer on one side
+ *  waits for the engine, not for the user: it counts as settled. Changed on both still needs a
+ *  pick, kept in step or not. */
+export function syncGroupOf(status: SyncStatus, kept: AutoState | null): SyncGroup {
+  if (kept === "conflict") return "needs_you";
+  const g = syncGroup(status);
+  if (g === "needs_you" && status !== "both_changed" && kept !== null) return "settled";
+  return g;
+}
+
+/** The rows split into the three groups, each keeping its order ({@link syncGroupOf}). */
 export function groupSyncRows<R extends { status: SyncStatus }>(
   rows: readonly R[],
   keptState: (r: R) => AutoState | null = () => null,
 ): Record<SyncGroup, R[]> {
   const out: Record<SyncGroup, R[]> = { needs_you: [], not_synced: [], settled: [] };
-  for (const r of rows) {
-    const kept = keptState(r);
-    const g = syncGroup(r.status);
-    if (kept === "conflict") out.needs_you.push(r);
-    else if (g === "needs_you" && r.status !== "both_changed" && kept !== null) out.settled.push(r);
-    else out[g].push(r);
-  }
+  for (const r of rows) out[syncGroupOf(r.status, keptState(r))].push(r);
   return out;
 }
+
+/** A save's row in a console pair's sync check, with the pair's state. */
+export interface SyncLink<P> {
+  sync: P;
+  row: SyncRow;
+}
+
+/**
+ * Each console pair's sync rows tied to the saves listed here, by the save's path on this
+ * console's side; the rows with no save here (only on the other console) apart. A save in more
+ * than one pair keeps the first.
+ */
+export function linkSyncRows<P extends { here: "a" | "b"; rows: readonly SyncRow[] | null }>(
+  syncs: Iterable<P>,
+): { byPath: Map<string, SyncLink<P>>; elsewhere: SyncLink<P>[] } {
+  const byPath = new Map<string, SyncLink<P>>();
+  const elsewhere: SyncLink<P>[] = [];
+  for (const sync of syncs) {
+    for (const row of sync.rows ?? []) {
+      const side = sync.here === "a" ? row.a : row.b;
+      if (side) {
+        if (!byPath.has(side.path)) byPath.set(side.path, { sync, row });
+      } else if (row.status !== "excluded") {
+        elsewhere.push({ sync, row });
+      }
+    }
+  }
+  return { byPath, elsewhere };
+}
+
+/** The list's sync filter: every save, or only those of one sync group, or those kept in step. */
+export type SyncFilter = "all" | SyncGroup | "kept";

@@ -1,15 +1,17 @@
-// Save sync (engine save_sync.rs): one user's saves kept the same on two PS5s. Set up a pair,
-// Check now, and send the saves that changed, or turn a game on to have it kept in step by the
+// Save sync (engine save_sync.rs): one user's saves kept the same on two PS5s. A pair is set up
+// and checked here; where each save stands shows on its own row in Save Data (a chip, and the
+// details under the row), so a game is listed once. Turn a game on to have it kept in step by the
 // engine (save_sync_auto.rs). The save that gets replaced is always backed up first.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useOnChange } from "../../lib/useOnChange";
-import { ArrowLeftRight, ChevronRight, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeftRight, RefreshCw, Trash2 } from "lucide-react";
 
 import { Badge, Button, Checkbox, Select } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { profileInfo, type ProfileUser } from "../../api/ps5";
 import {
   saveSyncApi,
+  type AutoState,
   type AutoView,
   type SyncDirection,
   type SyncPair,
@@ -22,17 +24,13 @@ import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { useRosterStore } from "../../state/roster";
 import { useTr } from "../../state/lang";
-import { useSaveGameName } from "./gameNames";
 import { userHex } from "./saveUsers";
 import { AutoSyncPanel } from "./SaveSyncAuto";
-import { groupSyncRows, type SyncGroup } from "./saveList";
 import {
-  applyItems,
   autoOf,
   canTurnOn,
   canKeepInStep,
   canSync,
-  carriedChoices,
   consoleName,
   defaultDirection,
   directionsFor,
@@ -43,6 +41,7 @@ import {
   otherSide,
   pickOther,
   sortRows,
+  autoTone,
   statusTone,
 } from "./saveSync";
 
@@ -108,16 +107,18 @@ function SideLine({ tr, name, side }: { tr: Tr; name: string; side: SyncRow["a"]
   );
 }
 
-function SyncRowView({
+/** A sync row's details, under its save in Save Data: both sides, why it can't go now,
+ *  keeping in step, and sending it. */
+function SyncDetails({
   row,
   a,
   b,
-  selected,
   pick,
   result,
+  sending,
   busy,
-  onSelect,
   onPick,
+  onSend,
   onExclude,
   auto,
   kept,
@@ -126,22 +127,23 @@ function SyncRowView({
   row: SyncRow;
   a: string;
   b: string;
-  selected: boolean;
   pick: SyncDirection | undefined;
   result: { ok: boolean; error?: string } | undefined;
+  /** This save is being sent now. */
+  sending: boolean;
+  /** Another copy of the pair is running. */
   busy: boolean;
-  onSelect: (on: boolean) => void;
   onPick: (d: SyncDirection | undefined) => void;
+  onSend: (d: SyncDirection) => void;
   onExclude: (out: boolean) => void;
   /** Keeping in step: the switch and where it stands. */
   auto?: ReactNode;
-  /** Kept in step: the engine copies it, so it isn't picked by hand. */
+  /** Kept in step: the engine copies it, so it isn't sent by hand. */
   kept?: boolean;
   /** A PS5 save the other user has none of: the one-time first copy, or why it can't be made. */
   firstCopy?: ReactNode;
 }) {
   const tr = useTr();
-  const game = useSaveGameName(row.title_id).name ?? row.title_id;
   const sendTo = (d: SyncDirection) =>
     d === "a_to_b"
       ? tr("saves_sync_send_to", { console: b }, "Send to {console}")
@@ -150,25 +152,20 @@ function SyncRowView({
   const reason = reasonText(tr, row, a, b);
   const direction = pick ?? defaultDirection(row);
   return (
-    <li className="flex flex-col gap-1 rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 basis-[10rem] truncate font-medium" title={row.title_id}>
-          {game}
-        </span>
-        <Badge tone={statusTone(row.status)} size="sm">
-          {statusLabel(tr, row.status, a, b)}
-        </Badge>
-      </div>
+    <div
+      className="flex flex-col gap-1.5 rounded-[var(--radius-field)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-2 text-xs"
+      data-testid="save-sync-details"
+    >
       {row.status !== "excluded" && (
-        <div className="flex flex-col gap-0.5 text-xs sm:flex-row sm:flex-wrap sm:gap-x-4">
+        <div className="flex flex-col gap-0.5 sm:flex-row sm:flex-wrap sm:gap-x-4">
           <SideLine tr={tr} name={a} side={row.a} />
           <SideLine tr={tr} name={b} side={row.b} />
         </div>
       )}
-      {reason && <p className="text-xs text-[var(--color-muted)]">{reason}</p>}
+      {reason && <p className="text-[var(--color-muted)]">{reason}</p>}
       {first && firstCopy}
       {first && !firstCopy && (
-        <p className="text-xs text-[var(--color-muted)]">
+        <p className="text-[var(--color-muted)]">
           {tr(
             "saves_sync_start_first",
             { console: first === "a" ? a : b },
@@ -177,23 +174,13 @@ function SyncRowView({
         </p>
       )}
       {result && !result.ok && (
-        <p className="text-xs text-[var(--color-bad)]">
+        <p className="text-[var(--color-bad)]">
           {result.error || tr("saves_sync_failed", undefined, "Couldn't send this save.")}
         </p>
       )}
-      {result?.ok && (
-        <p className="text-xs text-[var(--color-good)]">{tr("saves_sync_sent", undefined, "Sent.")}</p>
-      )}
+      {result?.ok && <p className="text-[var(--color-good)]">{tr("saves_sync_sent", undefined, "Sent.")}</p>}
       {auto}
       <div className="flex flex-wrap items-center gap-2">
-        {canSync(row) && !kept && (
-          <Checkbox
-            checked={selected && direction !== null}
-            disabled={busy || direction === null}
-            onChange={onSelect}
-            label={direction ? sendTo(direction) : tr("saves_sync_pick_first", undefined, "Pick which to keep")}
-          />
-        )}
         {needsPick(row) && !kept && (
           <div className="min-w-0 flex-1 basis-[12rem]">
             <Select
@@ -214,6 +201,18 @@ function SyncRowView({
             />
           </div>
         )}
+        {canSync(row) && !kept && (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={sending}
+            disabled={busy || direction === null}
+            onClick={() => direction && onSend(direction)}
+            data-testid="save-sync-send-one"
+          >
+            {direction ? sendTo(direction) : tr("saves_sync_pick_first", undefined, "Pick which to keep")}
+          </Button>
+        )}
         <span className="flex-1" />
         {!kept && (
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => onExclude(row.status !== "excluded")}>
@@ -223,7 +222,7 @@ function SyncRowView({
           </Button>
         )}
       </div>
-    </li>
+    </div>
   );
 }
 
@@ -247,25 +246,54 @@ function useUserName(host: string, uid: number): string {
   return name ?? userHex(uid);
 }
 
-function PairView({
+/** What Save Data needs of one console pair: where each save stands, and the pair's actions.
+ *  Kept by {@link PairController}; the save rows and the settings read it. */
+export interface PairSync {
+  pair: SyncPair;
+  /** This console's side of the pair, and the other one's. */
+  here: "a" | "b";
+  there: "a" | "b";
+  a: string;
+  b: string;
+  thereName: string;
+  rows: SyncRow[] | null;
+  checking: boolean;
+  busy: boolean;
+  error: string | null;
+  check: () => Promise<void>;
+  remove: () => Promise<void>;
+  setWake: (on: boolean) => Promise<void>;
+  /** What keeping in step says of the row now (the last action's answer, else the check's);
+   *  null when it isn't kept in step. */
+  keptState: (r: SyncRow) => AutoState | null;
+  /** The row's details: both sides, why not now, keeping in step, and its actions. */
+  details: (r: SyncRow) => ReactNode;
+}
+
+/**
+ * One console pair's sync, for Save Data: checks it when shown, keeps where each save stands and
+ * runs the actions, and hands all of it to `onState` (null when it goes). It draws nothing but
+ * its confirmations, so it lives as long as the screen, whatever is folded.
+ */
+export function PairController({
   pair,
   host,
+  onState,
   onRemoved,
 }: {
   pair: SyncPair;
   host: string;
+  onState: (id: string, state: PairSync | null) => void;
   onRemoved: () => void;
 }) {
   const tr = useTr();
-  // The games that need nothing now are folded away, so the ones that do are seen.
-  const [unfolded, setUnfolded] = useState<Record<SyncGroup, boolean>>({ needs_you: true, not_synced: false, settled: false });
   const profiles = useRosterStore((s) => s.profiles);
   const [current, setCurrent] = useState(pair);
   const [rows, setRows] = useState<SyncRow[] | null>(null);
   const [checking, setChecking] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
+  const busy = sending !== null;
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [picks, setPicks] = useState<Record<string, SyncDirection | undefined>>({});
   const [results, setResults] = useState<Record<string, { ok: boolean; error?: string }>>({});
   const { confirm, dialog } = useConfirm();
@@ -273,6 +301,7 @@ function PairView({
   const b = consoleName(current.b.host, profiles);
   // "Keep in step on <the other console> (<its user>)", seen from the console shown.
   const there = otherSide(current, host);
+  const here = there === "a" ? "b" : "a";
   const thereSide = there === "a" ? current.a : current.b;
   const thereName = there === "a" ? a : b;
   const thereUser = useUserName(thereSide.host, thereSide.user_id);
@@ -285,22 +314,19 @@ function PairView({
   const [firstBusy, setFirstBusy] = useState<string | null>(null);
   const [firstErrors, setFirstErrors] = useState<Record<string, string | undefined>>({});
 
-  // What is on screen now, for `check` (which reads the list again around the user's choices).
-  const shown = useRef({ rows, selected, picks });
-  useEffect(() => {
-    shown.current = { rows, selected, picks };
-  }, [rows, selected, picks]);
-
   const check = useCallback(async () => {
     setChecking(true);
     setError(null);
     try {
       const r = await saveSyncApi.status(current.id);
-      const kept = carriedChoices(shown.current.rows, shown.current.selected, shown.current.picks, r.rows);
       setCurrent(r.pair);
       setRows(sortRows(r.rows));
-      setSelected(kept.selected);
-      setPicks(kept.picks);
+      // A pick stays while its save still needs one.
+      setPicks((p) => {
+        const out: Record<string, SyncDirection | undefined> = {};
+        for (const row of r.rows) if (p[row.key] && needsPick(row)) out[row.key] = p[row.key];
+        return out;
+      });
       setAutoNow({});
     } catch (e) {
       setError(humanizeCaught(e));
@@ -309,30 +335,25 @@ function PairView({
     }
   }, [current.id]);
 
-  // Checked once when shown, so the saves are listed without a click.
+  // Checked once when shown, so each save's row says where it stands without a click.
   useEffect(() => {
     void check();
   }, [check]);
 
-  const sync = async () => {
-    if (!rows) return;
-    const items = applyItems(rows, selected, picks);
-    setBusy(true);
+  /** Sends one save the way given; its answer shows under it. */
+  const sendOne = async (key: string, direction: SyncDirection) => {
+    setSending(key);
     setError(null);
-    const done: Record<string, { ok: boolean; error?: string }> = {};
-    // One at a time, so each finished one shows at once.
-    for (const item of items) {
-      try {
-        const r = await saveSyncApi.apply(current.id, [item]);
-        done[item.key] = r.results[0] ?? { ok: false };
-      } catch (e) {
-        done[item.key] = { ok: false, error: humanizeCaught(e) };
-      }
-      setResults({ ...done });
+    let done: { ok: boolean; error?: string };
+    try {
+      const r = await saveSyncApi.apply(current.id, [{ key, direction }]);
+      done = r.results[0] ?? { ok: false };
+    } catch (e) {
+      done = { ok: false, error: humanizeCaught(e) };
     }
-    setBusy(false);
+    setSending(null);
     await check();
-    setResults(done);
+    setResults((m) => ({ ...m, [key]: done }));
   };
 
   const exclude = async (key: string, out: boolean) => {
@@ -499,140 +520,221 @@ function PairView({
     );
   };
 
-  const count = rows ? applyItems(rows, selected, picks).length : 0;
-  // What keeping in step says now: the last action's answer, else the check's.
-  const keptState = (r: SyncRow) => {
+  const keptState = (r: SyncRow): AutoState | null => {
     const known = r.key in autoNow ? autoNow[r.key] : undefined;
     return (known === undefined ? autoOf(r, current) : known)?.state ?? null;
   };
-  const groups = groupSyncRows(rows ?? [], keptState);
-  const rowView = (r: SyncRow) => (
-    <SyncRowView
-      key={r.key}
+  const details = (r: SyncRow) => (
+    <SyncDetails
       row={r}
       a={a}
       b={b}
-      selected={selected.has(r.key)}
       pick={picks[r.key]}
       result={results[r.key]}
+      sending={sending === r.key}
       busy={busy}
-      onSelect={(on) =>
-        setSelected((s) => {
-          const n = new Set(s);
-          if (on) n.add(r.key);
-          else n.delete(r.key);
-          return n;
-        })
-      }
-      onPick={(d) => {
-        setPicks((p) => ({ ...p, [r.key]: d }));
-        setSelected((s) => {
-          const n = new Set(s);
-          if (d) n.add(r.key);
-          else n.delete(r.key);
-          return n;
-        });
-      }}
+      onPick={(d) => setPicks((p) => ({ ...p, [r.key]: d }))}
+      onSend={(d) => void sendOne(r.key, d)}
       onExclude={(out) => void exclude(r.key, out)}
       auto={r.status === "excluded" ? null : autoPanel(r)}
       kept={autoOf(r, current) !== null}
       firstCopy={firstCopyPanel(r)}
     />
   );
+
+  // Handed over whenever what it shows changes (the functions read this render's state).
+  useEffect(() => {
+    onState(pair.id, {
+      pair: current,
+      here,
+      there,
+      a,
+      b,
+      thereName,
+      rows,
+      checking,
+      busy,
+      error,
+      check,
+      remove,
+      setWake,
+      keptState,
+      details,
+    });
+    // The functions are this render's; what they read is listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pair.id, current, rows, checking, sending, error, picks, results, autoNow, autoBusy, autoErrors, firstBusy, firstErrors, a, b, aUser, bUser, thereName, thereUser, tr]);
+  useEffect(() => () => onState(pair.id, null), [pair.id, onState]);
+
+  return dialog;
+}
+
+/** The pairs set up for the console shown, and a way to read them again. Null while unknown or
+ *  when the engine has no save sync. */
+export function useSyncPairs(host: string | null | undefined): {
+  pairs: SyncPair[] | null;
+  reload: () => Promise<void>;
+} {
+  const [all, setAll] = useState<SyncPair[] | null>(null);
+  const reload = useCallback(async () => {
+    try {
+      setAll((await saveSyncApi.view()).pairs);
+    } catch {
+      // An engine before save sync: nothing to show.
+      setAll(null);
+    }
+  }, []);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  const h = host?.trim() ? hostOf(host.trim()) : null;
+  const pairs = h && all ? all.filter((p) => hostOf(p.a.host) === h || hostOf(p.b.host) === h) : null;
+  return { pairs, reload };
+}
+
+/** A save's place in a pair: a chip on its row that opens the details under it. A PS4 save
+ *  can't be copied to another console, so it has none. */
+export function SyncChip({
+  sync,
+  row,
+  open,
+  onToggle,
+}: {
+  sync: PairSync;
+  row: SyncRow;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const tr = useTr();
+  if (row.reason === "ps4") return null;
+  const kept = sync.keptState(row);
+  const label =
+    kept === "conflict"
+      ? tr("saves_sync_auto_conflict", undefined, "Conflict: choose")
+      : statusLabel(tr, row.status, sync.a, sync.b);
+  const tone = kept === "conflict" ? autoTone(kept) : statusTone(row.status);
   return (
-    <div className="flex flex-col gap-2 rounded-[var(--radius-field)] border border-[var(--color-border)] p-3" data-testid="save-sync-pair">
-      {dialog}
-      <div className="flex flex-wrap items-center gap-2">
-        <ArrowLeftRight size={14} aria-hidden className="shrink-0" />
-        <span className="min-w-0 flex-1 basis-[10rem] text-sm font-medium">
-          {tr("saves_sync_pair_name", { a, b }, "{a} and {b}")}
-        </span>
-        <Button
-          variant="secondary"
-          size="sm"
-          leftIcon={<RefreshCw size={12} />}
-          loading={checking}
-          disabled={busy}
-          onClick={() => void check()}
-        >
-          {tr("saves_sync_check", undefined, "Check now")}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          leftIcon={<Trash2 size={12} />}
-          disabled={busy}
-          onClick={() => void remove()}
-        >
-          {tr("saves_sync_stop", undefined, "Stop")}
-        </Button>
-      </div>
-      {error && <p className="text-xs text-[var(--color-bad)]">{error}</p>}
-      <Checkbox
-        checked={!!current.wake}
-        disabled={busy}
-        onChange={(on) => void setWake(on)}
-        label={tr("saves_sync_auto_wake", undefined, "Wake a resting PS5 to take a waiting save")}
-        hint={tr(
-          "saves_sync_auto_wake_hint",
-          undefined,
-          "Off: a PS5 in rest is never woken, and the save waits until it's back. Waking needs the PS5 paired for Remote Play.",
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      title={tr("saves_sync_chip_hint", { console: sync.thereName }, "Save sync with {console}: show where it stands")}
+      className="inline-flex items-center rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]"
+      data-testid="save-sync-chip"
+    >
+      <Badge tone={tone} size="sm">
+        <ArrowLeftRight size={10} aria-hidden className="me-1 inline" />
+        {label}
+        {kept !== null && kept !== "conflict" ? ` · ${tr("saves_sync_kept_short", undefined, "kept in step")}` : ""}
+      </Badge>
+    </button>
+  );
+}
+
+/** Save sync's settings, in Save Data's settings: each pair of the console shown (Check now,
+ *  Stop, waking a resting PS5) and setting one up. Where each save stands is on its row. */
+export function SaveSyncSettings({
+  host,
+  pairs,
+  syncs,
+  onChanged,
+}: {
+  host: string;
+  pairs: SyncPair[];
+  syncs: ReadonlyMap<string, PairSync>;
+  onChanged: () => void;
+}) {
+  const tr = useTr();
+  const [setup, setSetup] = useState(false);
+  return (
+    <section
+      className="rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-4"
+      data-testid="save-sync"
+    >
+      <header className="mb-1 flex flex-wrap items-center gap-2">
+        <ArrowLeftRight size={14} />
+        <h3 className="flex-1 basis-[8rem] text-sm font-semibold">{tr("saves_sync_title", undefined, "Save sync")}</h3>
+        {pairs.length > 0 && !setup && (
+          <Button variant="ghost" size="sm" onClick={() => setSetup(true)}>
+            {tr("saves_sync_add_another", undefined, "Add another")}
+          </Button>
         )}
-      />
-      {rows && rows.length === 0 && (
-        <p className="text-xs text-[var(--color-muted)]">
-          {tr("saves_sync_none", undefined, "No saves on either console for these users.")}
-        </p>
-      )}
-      {rows && rows.length > 0 && (
-        <>
-          <p className="text-xs text-[var(--color-muted)]">
-            {tr(
-              "saves_sync_times_note",
-              undefined,
-              "Times are when this app first saw the change, so they are approximate.",
-            )}
-          </p>
-          {(["needs_you", "not_synced", "settled"] as const).map((g) => {
-            const list = groups[g];
-            if (list.length === 0) return null;
-            const open = unfolded[g];
-            return (
-              <div key={g} className="flex flex-col gap-1.5" data-testid={`save-sync-group-${g}`}>
-                {g !== "needs_you" && (
-                  <button
-                    type="button"
-                    aria-expanded={open}
-                    onClick={() => setUnfolded((m) => ({ ...m, [g]: !m[g] }))}
-                    className="flex items-center gap-1.5 self-start rounded-md py-0.5 text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]"
-                  >
-                    <ChevronRight
-                      size={12}
-                      aria-hidden
-                      className={`transition-transform rtl:rotate-180 ${open ? "rotate-90 rtl:rotate-90" : ""}`}
-                    />
-                    {g === "not_synced"
-                      ? tr("saves_sync_group_not_synced", { count: list.length }, "Not synced yet ({count})")
-                      : tr("saves_sync_group_settled", { count: list.length }, "In step or left out ({count})")}
-                  </button>
-                )}
-                {open && <ul className="flex flex-col gap-1.5">{list.map(rowView)}</ul>}
+      </header>
+      <p className="mb-3 text-xs text-[var(--color-muted)]">
+        {tr(
+          "saves_sync_note_rows",
+          undefined,
+          "Keep a user's saves the same on two PS5s. Each save below shows where it stands; open it to send it, pick a side, or keep the game in step: after you close it, its newer save is copied to the other PS5. The save that gets replaced is always backed up first.",
+        )}
+      </p>
+      <div className="flex flex-col gap-3">
+        {pairs.map((p) => {
+          const s = syncs.get(p.id);
+          return (
+            <div
+              key={p.id}
+              className="flex flex-col gap-2 rounded-[var(--radius-field)] border border-[var(--color-border)] p-3"
+              data-testid="save-sync-pair"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <ArrowLeftRight size={14} aria-hidden className="shrink-0" />
+                <span className="min-w-0 flex-1 basis-[10rem] text-sm font-medium">
+                  {s ? tr("saves_sync_pair_name", { a: s.a, b: s.b }, "{a} and {b}") : "…"}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<RefreshCw size={12} />}
+                  loading={s?.checking}
+                  disabled={!s || s.busy}
+                  onClick={() => void s?.check()}
+                >
+                  {tr("saves_sync_check", undefined, "Check now")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={<Trash2 size={12} />}
+                  disabled={!s || s.busy}
+                  onClick={() => void s?.remove()}
+                >
+                  {tr("saves_sync_stop", undefined, "Stop")}
+                </Button>
               </div>
-            );
-          })}
-          {groups.needs_you.length === 0 && (
-            <p className="text-xs text-[var(--color-muted)]" data-testid="save-sync-nothing-needed">
-              {tr("saves_sync_nothing_needed", undefined, "No changed saves wait for you.")}
-            </p>
-          )}
-          <div className="flex justify-end">
-            <Button variant="primary" size="sm" loading={busy} disabled={count === 0} onClick={() => void sync()}>
-              {tr("saves_sync_selected", { count }, "Sync selected ({count})")}
-            </Button>
-          </div>
-        </>
-      )}
-    </div>
+              {s?.error && <p className="text-xs text-[var(--color-bad)]">{s.error}</p>}
+              <Checkbox
+                checked={!!(s?.pair ?? p).wake}
+                disabled={!s || s.busy}
+                onChange={(on) => void s?.setWake(on)}
+                label={tr("saves_sync_auto_wake", undefined, "Wake a resting PS5 to take a waiting save")}
+                hint={tr(
+                  "saves_sync_auto_wake_hint",
+                  undefined,
+                  "Off: a PS5 in rest is never woken, and the save waits until it's back. Waking needs the PS5 paired for Remote Play.",
+                )}
+              />
+              <p className="text-xs text-[var(--color-muted)]">
+                {tr(
+                  "saves_sync_times_note",
+                  undefined,
+                  "Times are when this app first saw the change, so they are approximate.",
+                )}
+              </p>
+            </div>
+          );
+        })}
+        {(pairs.length === 0 || setup) && (
+          <PairSetup
+            host={host}
+            onAdded={() => {
+              setSetup(false);
+              onChanged();
+            }}
+            onCancel={pairs.length > 0 ? () => setSetup(false) : undefined}
+          />
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -795,63 +897,5 @@ function PairSetup({
         </Button>
       </div>
     </div>
-  );
-}
-
-/** The Saves screen's "Save sync" section, for the console shown. */
-export default function SaveSyncCard({ host }: { host: string }) {
-  const tr = useTr();
-  const [pairs, setPairs] = useState<SyncPair[] | null>(null);
-  const [setup, setSetup] = useState(false);
-  const load = useCallback(async () => {
-    try {
-      setPairs((await saveSyncApi.view()).pairs);
-    } catch {
-      // An engine before save sync: no section.
-      setPairs(null);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
-  if (!pairs) return null;
-  const mine = pairs.filter((p) => hostOf(p.a.host) === hostOf(host) || hostOf(p.b.host) === hostOf(host));
-  return (
-    <section
-      className="mb-4 rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-4"
-      data-testid="save-sync"
-    >
-      <header className="mb-1 flex flex-wrap items-center gap-2">
-        <ArrowLeftRight size={14} />
-        <h3 className="flex-1 basis-[8rem] text-sm font-semibold">{tr("saves_sync_title", undefined, "Save sync")}</h3>
-        {mine.length > 0 && !setup && (
-          <Button variant="ghost" size="sm" onClick={() => setSetup(true)}>
-            {tr("saves_sync_add_another", undefined, "Add another")}
-          </Button>
-        )}
-      </header>
-      <p className="mb-3 text-xs text-[var(--color-muted)]">
-        {tr(
-          "saves_sync_note_auto",
-          undefined,
-          "Keep a user's saves the same on two PS5s. Turn on keeping in step for a game, and after you close it its newer save is copied to the other PS5; when both changed, you pick. Other saves are copied only when you say so. The save that gets replaced is always backed up first.",
-        )}
-      </p>
-      <div className="flex flex-col gap-3">
-        {mine.map((p) => (
-          <PairView key={p.id} pair={p} host={host} onRemoved={() => void load()} />
-        ))}
-        {(mine.length === 0 || setup) && (
-          <PairSetup
-            host={host}
-            onAdded={() => {
-              setSetup(false);
-              void load();
-            }}
-            onCancel={mine.length > 0 ? () => setSetup(false) : undefined}
-          />
-        )}
-      </div>
-    </section>
   );
 }
