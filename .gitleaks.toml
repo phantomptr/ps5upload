@@ -11,3 +11,7 @@ paths = ['''^third_party/bearssl/test/''']
 [[allowlists]]
 description = "RFC 6455 section 1.3 example Sec-WebSocket-Key (base64 of 'the sample nonce')"
 regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
+
+[[allowlists]]
+description = "Play from another device: the tests' made-up device secret (base64 of 'secret-secret-…') and stream key"
+regexes = ['''c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LXNlY3I''', '''00112233445566778899aabbccddeeff''']
