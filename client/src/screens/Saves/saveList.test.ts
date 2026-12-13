@@ -126,8 +126,17 @@ describe("sync groups", () => {
 
   it("a game kept in step that is newer on one side waits for the engine, not the user", () => {
     const rows = [row("kept", "a_newer"), row("hand", "b_newer"), row("both", "both_changed")];
-    const g = groupSyncRows(rows, (r) => r.key !== "hand");
+    const g = groupSyncRows(rows, (r) => (r.key === "hand" ? null : "waiting"));
     expect(g.needs_you.map((r) => r.key)).toEqual(["hand", "both"]);
     expect(g.settled.map((r) => r.key)).toEqual(["kept"]);
+  });
+
+  it("a conflict in keeping in step needs the user, even while the game runs", () => {
+    // Seen on a real pair: the game running on one PS5 makes the row "unavailable", and its
+    // keeping in step still waits for the user to pick a side.
+    const rows = [row("running", "unavailable"), row("calm", "unavailable"), row("first", "first_time")];
+    const g = groupSyncRows(rows, (r) => (r.key === "running" || r.key === "first" ? "conflict" : "in_step"));
+    expect(g.needs_you.map((r) => r.key)).toEqual(["running", "first"]);
+    expect(g.settled.map((r) => r.key)).toEqual(["calm"]);
   });
 });

@@ -509,7 +509,12 @@ function PairView({
 
   const count = rows ? applyItems(rows, selected, picks).length : 0;
   const searching = query.trim() !== "";
-  const groups = groupSyncRows(rows ?? [], (r) => autoOf(r, current) !== null);
+  // What keeping in step says now: the last action's answer, else the check's.
+  const keptState = (r: SyncRow) => {
+    const known = r.key in autoNow ? autoNow[r.key] : undefined;
+    return (known === undefined ? autoOf(r, current) : known)?.state ?? null;
+  };
+  const groups = groupSyncRows(rows ?? [], keptState);
   const rowView = (r: SyncRow) => (
     <SyncRowView
       key={r.key}

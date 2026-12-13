@@ -1,6 +1,6 @@
 // Finding a save in a long list: the search box, the sort order, and the sync list's groups.
 import type { SaveEntry } from "../../api/ps5";
-import type { SyncStatus } from "../../api/saveSync";
+import type { AutoState, SyncStatus } from "../../api/saveSync";
 
 export type SaveSort = "recent" | "name" | "size";
 
@@ -79,17 +79,22 @@ export function syncGroup(status: SyncStatus): SyncGroup {
   }
 }
 
-/** The rows split into the three groups, each keeping its order. A game kept in step whose
- *  save is newer on one side waits for the engine, not for the user: it counts as settled.
- *  Changed on both still needs the user to pick, kept in step or not. */
+/** The rows split into the three groups, each keeping its order. `keptState` is a game's
+ *  keeping-in-step state, null when it isn't kept in step. A conflict there needs the user
+ *  whatever the row's own status says (a running game is "unavailable" and still in conflict).
+ *  A game kept in step whose save is newer on one side waits for the engine, not for the user:
+ *  it counts as settled. Changed on both still needs a pick, kept in step or not. */
 export function groupSyncRows<R extends { status: SyncStatus }>(
   rows: readonly R[],
-  keptInStep: (r: R) => boolean = () => false,
+  keptState: (r: R) => AutoState | null = () => null,
 ): Record<SyncGroup, R[]> {
   const out: Record<SyncGroup, R[]> = { needs_you: [], not_synced: [], settled: [] };
   for (const r of rows) {
+    const kept = keptState(r);
     const g = syncGroup(r.status);
-    out[g === "needs_you" && r.status !== "both_changed" && keptInStep(r) ? "settled" : g].push(r);
+    if (kept === "conflict") out.needs_you.push(r);
+    else if (g === "needs_you" && r.status !== "both_changed" && kept !== null) out.settled.push(r);
+    else out[g].push(r);
   }
   return out;
 }

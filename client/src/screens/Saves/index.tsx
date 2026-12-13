@@ -1347,6 +1347,9 @@ export default function SavesScreen() {
         {/* Set up once, then rarely looked at: folded to one line once backups run, so the
             saves are on the first screen. Open or folded is remembered in this browser. */}
         <FoldSection
+          // Open or folded is decided when it first shows: again once the backup settings are
+          // known, or it would open for everyone whose settings were still loading.
+          key={autoSettings ? "known" : "loading"}
           id="saves-backup-setup"
           title={tr("saves_setup_fold", undefined, "Backup settings")}
           defaultOpen={!autoSettings?.enabled}
