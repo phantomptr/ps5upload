@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.34
 
 - **Play Rooms from Docker Desktop:** when PS5Upload runs in Docker Desktop on a Mac or Windows PC, it can't open a port on your router, so friends on mobile data may not get in. The connection check and the invite now say so, and suggest hosting from the PS5Upload app on that computer or running the Docker version on a Linux server.
 - **Joining from a Tesla:** the join page has a Full screen button that hides the car browser's address bar, and a tip for pairing a controller in the car. Not tested in a car yet.
