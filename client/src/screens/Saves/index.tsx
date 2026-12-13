@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { gamePath, hasTitleId } from "../../lib/gamePage";
 import {
+  ArrowLeftRight,
   Save,
   RefreshCw,
   Download,
@@ -116,7 +117,17 @@ import {
   useSaveGameName,
   useSaveNames,
 } from "./gameNames";
-import { SAVE_SORTS, searchSaves, sortSaves, type SaveSort } from "./saveList";
+import {
+  SAVE_SORTS,
+  linkSyncRows,
+  matchesQuery,
+  searchSaves,
+  sortSaves,
+  syncGroupOf,
+  type SaveSort,
+  type SyncFilter,
+  type SyncLink,
+} from "./saveList";
 import { FoldSection } from "../../components/FoldSection";
 import { fetchTitleInfo } from "../../lib/titleDetails";
 import { mgmtAddr } from "../../lib/addr";
@@ -133,7 +144,7 @@ import ExportDestDialog from "./ExportDestDialog";
 import { engineIsOnThisDevice } from "../../state/engine";
 import AutoBackupCard, { consoleDriveLabel } from "./AutoBackupCard";
 import ServerBackupCard from "./ServerBackupCard";
-import SaveSyncCard from "./SaveSyncCard";
+import { PairController, SaveSyncSettings, SyncChip, useSyncPairs, type PairSync } from "./SaveSyncCard";
 import MoveFromPs4 from "./MoveFromPs4";
 import SwitchSaves from "./SwitchSaves";
 import Ps2Saves from "./Ps2Saves";
@@ -580,11 +591,53 @@ export default function SavesScreen() {
   const folders = useMemo(() => [...new Set((saves ?? []).map((s) => s.title_id))], [saves]);
   const saveNames = useSaveNames(folders, names, games);
   const nameOf = useCallback((folder: string) => saveNames.get(folder) ?? null, [saveNames]);
-  const rows = useMemo(
+  const found = useMemo(
     () => (saves ? sortSaves(searchSaves(saves, query, nameOf, whoseName), sort, nameOf) : []),
     // whoseName follows `users` (ownerName); the rest is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [saves, query, sort, nameOf, users],
+  );
+
+  // Save sync, on the saves themselves: each console pair is checked once (PairController), and
+  // where a save stands shows on its own row, its details and actions under it. A game is listed
+  // once; the pair's own settings are with the other settings.
+  const syncHost = hasOtherConsole && host?.trim() ? host.trim() : null;
+  const { pairs: syncPairs, reload: reloadSync } = useSyncPairs(syncHost);
+  const [syncs, setSyncs] = useState<ReadonlyMap<string, PairSync>>(() => new Map());
+  const onSyncState = useCallback((id: string, s: PairSync | null) => {
+    setSyncs((m) => {
+      const n = new Map(m);
+      if (s) n.set(id, s);
+      else n.delete(id);
+      return n;
+    });
+  }, []);
+  const links = useMemo(() => linkSyncRows(syncs.values()), [syncs]);
+  const [syncFilter, setSyncFilterState] = useState<SyncFilter>("all");
+  // A sync group lists the saves of whichever user the pair keeps in step: all users shown.
+  const setSyncFilter = (f: SyncFilter) => {
+    setSyncFilterState(f);
+    if (f !== "all") setUserFilter("all");
+  };
+  // Details under a row: open for a save that needs the user, until the user says otherwise.
+  const [syncToggled, setSyncToggled] = useState<Record<string, boolean | undefined>>({});
+  const groupOf = (l: SyncLink<PairSync>) => syncGroupOf(l.row.status, l.sync.keptState(l.row));
+  const syncOpen = (id: string, l: SyncLink<PairSync>) => syncToggled[id] ?? groupOf(l) === "needs_you";
+  const toggleSync = (id: string, l: SyncLink<PairSync>) =>
+    setSyncToggled((m) => ({ ...m, [id]: !syncOpen(id, l) }));
+  const inFilter = (l: SyncLink<PairSync> | undefined) =>
+    syncFilter === "all" ||
+    (!!l && (syncFilter === "kept" ? l.sync.keptState(l.row) !== null : groupOf(l) === syncFilter));
+  const syncCounts: Record<Exclude<SyncFilter, "all">, number> = { needs_you: 0, not_synced: 0, settled: 0, kept: 0 };
+  // Over every user's saves: a pair keeps one user's saves in step, often not the user shown.
+  for (const l of [...(allSaves ?? []).flatMap((e) => links.byPath.get(e.path) ?? []), ...links.elsewhere]) {
+    syncCounts[groupOf(l)] += 1;
+    if (l.sync.keptState(l.row) !== null) syncCounts.kept += 1;
+  }
+  const rows = syncFilter === "all" ? found : found.filter((e) => inFilter(links.byPath.get(e.path)));
+  // Saves only on the other console of a pair: listed apart, searched and filtered the same way.
+  const elsewhere = links.elsewhere.filter(
+    (l) => inFilter(l) && matchesQuery([nameOf(l.row.title_id), l.row.title_id], query),
   );
 
   const firstOfGame = useMemo(() => {
@@ -1351,21 +1404,46 @@ export default function SavesScreen() {
           // known, or it would open for everyone whose settings were still loading.
           key={autoSettings ? "known" : "loading"}
           id="saves-backup-setup"
-          title={tr("saves_setup_fold", undefined, "Backup settings")}
+          title={
+            syncHost
+              ? tr("saves_setup_fold_sync", undefined, "Backup and sync settings")
+              : tr("saves_setup_fold", undefined, "Backup settings")
+          }
           defaultOpen={!autoSettings?.enabled}
-          summary={
+          summary={[
             autoSettings?.enabled
               ? tr("saves_setup_fold_on", { dir: autoSettings.dir }, "Automatic backups on, to {dir}")
-              : tr("saves_setup_fold_off", undefined, "Automatic backups off")
-          }
+              : tr("saves_setup_fold_off", undefined, "Automatic backups off"),
+            ...[...syncs.values()].map((p) =>
+              tr("saves_setup_fold_sync_with", { console: p.thereName }, "save sync with {console}"),
+            ),
+          ].join(" · ")}
         >
+          {syncHost && syncPairs && (
+            <SaveSyncSettings
+              key={syncHost}
+              host={syncHost}
+              pairs={syncPairs}
+              syncs={syncs}
+              onChanged={() => void reloadSync()}
+            />
+          )}
           <AutoBackupCard owners={owners} />
           <ServerBackupCard owners={owners} />
           <MoveFromPs4 />
         </FoldSection>
-        {hasOtherConsole && host?.trim() ? (
-          <SaveSyncCard key={host.trim()} host={host.trim()} />
-        ) : null}
+        {/* Each pair checked and its actions kept here, whatever is folded; they draw only their
+            confirmations. */}
+        {syncHost &&
+          syncPairs?.map((p) => (
+            <PairController
+              key={`${syncHost}|${p.id}`}
+              pair={p}
+              host={syncHost}
+              onState={onSyncState}
+              onRemoved={() => void reloadSync()}
+            />
+          ))}
         {error && (
           <div className="mb-4">
             <ErrorCard
@@ -1629,11 +1707,69 @@ export default function SavesScreen() {
                   />
                 </div>
               )}
+              {syncs.size > 0 && (
+                <div className="w-[13rem]">
+                  <Select
+                    label={tr("saves_sync_filter", undefined, "Save sync")}
+                    value={syncFilter}
+                    onChange={(ev) => setSyncFilter(ev.target.value as SyncFilter)}
+                    options={[
+                      { value: "all", label: tr("saves_sync_filter_all", undefined, "All saves") },
+                      {
+                        value: "needs_you",
+                        label: tr("saves_sync_filter_needs_you", { count: syncCounts.needs_you }, "Needs you ({count})"),
+                      },
+                      {
+                        value: "not_synced",
+                        label: tr(
+                          "saves_sync_filter_not_synced",
+                          { count: syncCounts.not_synced },
+                          "Not synced yet ({count})",
+                        ),
+                      },
+                      {
+                        value: "kept",
+                        label: tr("saves_sync_filter_kept", { count: syncCounts.kept }, "Kept in step ({count})"),
+                      },
+                      {
+                        value: "settled",
+                        label: tr(
+                          "saves_sync_filter_settled",
+                          { count: syncCounts.settled },
+                          "In step or left out ({count})",
+                        ),
+                      },
+                    ]}
+                    data-testid="saves-sync-filter"
+                  />
+                </div>
+              )}
             </div>
           )}
-          {saves && saves.length > 0 && query.trim() && (
+          {syncCounts.needs_you > 0 && syncFilter !== "needs_you" && (
+            <div
+              className="flex flex-wrap items-center gap-2 rounded-[var(--radius-field)] border border-[var(--color-warn)] bg-[var(--color-surface-2)] px-3 py-2 text-xs"
+              role="status"
+              data-testid="saves-sync-needs-you"
+            >
+              <ArrowLeftRight size={14} aria-hidden className="shrink-0" />
+              <span className="min-w-0 flex-1">
+                {tr(
+                  "saves_sync_needs_you_banner",
+                  { count: syncCounts.needs_you },
+                  "Save sync needs you ({count}). Each save says what to do.",
+                )}
+              </span>
+              <Button variant="secondary" size="sm" onClick={() => setSyncFilter("needs_you")}>
+                {tr("saves_sync_needs_you_show", undefined, "Show only these")}
+              </Button>
+            </div>
+          )}
+          {saves && saves.length > 0 && (query.trim() || syncFilter !== "all") && (
             <p className="text-xs text-[var(--color-muted)]" role="status" data-testid="saves-search-count">
-              {rows.length === 0
+              {rows.length === 0 && !query.trim()
+                ? tr("saves_sync_filter_none", undefined, "No save here is in this sync group.")
+                : rows.length === 0
                 ? tr("saves_search_none", { query: query.trim() }, "No save matches “{query}”.")
                 : tr(
                     "saves_search_count",
@@ -1644,7 +1780,9 @@ export default function SavesScreen() {
           )}
           {rows.length > 0 && (
           <ul className="divide-y divide-[var(--color-border)] overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)]">
-            {rows.map((e, i) => (
+            {rows.map((e, i) => {
+              const link = links.byPath.get(e.path);
+              return (
               <li
                 key={e.path}
                 data-testid="save-row"
@@ -1679,6 +1817,17 @@ export default function SavesScreen() {
                     )}
                     <span aria-hidden>·</span>
                     <BackupStatus stamp={latest.get(backupKey(e.title_id, e.user_id)) ?? null} now={latestAt} />
+                    {link && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <SyncChip
+                          sync={link.sync}
+                          row={link.row}
+                          open={syncOpen(e.path, link)}
+                          onToggle={() => toggleSync(e.path, link)}
+                        />
+                      </>
+                    )}
                   </div>
                   {backingUp.has(e.path) && (
                     <BackupWaiting step={nowSteps.get(backupKey(e.title_id, e.user_id))} />
@@ -1883,9 +2032,43 @@ export default function SavesScreen() {
                     ]}
                   />
                 </div>
+                {link && syncOpen(e.path, link) && <div className="basis-full">{link.sync.details(link.row)}</div>}
               </li>
-            ))}
+              );
+            })}
           </ul>
+          )}
+          {elsewhere.length > 0 && (
+            <FoldSection
+              id="saves-sync-elsewhere"
+              title={tr("saves_sync_elsewhere", { count: elsewhere.length }, "Only on the other PS5 ({count})")}
+              summary={tr("saves_sync_elsewhere_hint", undefined, "Saves of the synced user that this PS5 has none of")}
+              defaultOpen={false}
+            >
+              <ul
+                className="divide-y divide-[var(--color-border)] overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)]"
+                data-testid="saves-sync-elsewhere"
+              >
+                {elsewhere.map((l) => {
+                  const id = `${l.sync.pair.id}|${l.row.key}`;
+                  const there = l.sync.here === "a" ? l.row.b : l.row.a;
+                  return (
+                    <li key={id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-xs">
+                      <SaveTitle host={host} titleId={l.row.title_id} />
+                      <div className="min-w-0 flex-1 basis-[14rem]">
+                        <SaveName titleId={l.row.title_id} />
+                        <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--color-muted)]">
+                          {there && <span>{formatBytes(there.size)}</span>}
+                          {there && <span aria-hidden>·</span>}
+                          <SyncChip sync={l.sync} row={l.row} open={syncOpen(id, l)} onToggle={() => toggleSync(id, l)} />
+                        </div>
+                      </div>
+                      {syncOpen(id, l) && <div className="basis-full">{l.sync.details(l.row)}</div>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </FoldSection>
           )}
           {payloadStatus === "up" && host?.trim() && (
             <>
