@@ -174,7 +174,7 @@ export function FindCard({ source, hub }: { source: RoomsSource; hub: string }) 
   const rooms = found.kind === "list" ? found.rooms : [];
   return (
     <section className={`${CARD} flex flex-col p-5 sm:p-6`} data-testid="play-find" data-state={found.kind === "list" ? String(rooms.length) : found.kind}>
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <h2 className="flex min-w-0 items-center gap-2 text-[19px] font-semibold">
           <LayoutGrid size={20} aria-hidden className="shrink-0 self-center text-white/70" />
           {tr("noconsole_find_room", undefined, "Find a room")}

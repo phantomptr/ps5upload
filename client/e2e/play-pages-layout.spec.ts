@@ -202,7 +202,7 @@ for (const size of PAGE_SIZES)
         const before = await page.getByTestId("play-car").boundingBox();
         await expect(find).toHaveAttribute("data-state", state === "new" ? "3" : state === "two" ? "off" : "0", { timeout: 30_000 });
         const after = await page.getByTestId("play-car").boundingBox();
-        if (state === "new" || size.width >= 1024) expect(Math.abs(before!.y - after!.y)).toBeLessThan(2);
+        if (state === "new" || size.width >= 1024) expect(Math.abs(before!.y - after!.y)).toBeLessThan(0.5);
         await assertLayout(page, ["play-mine", "play-join", "play-find", "play-car", "play-get"]);
         await shot(page, `play-${state}-${tag}`);
         const [mine, join] = [(await page.getByTestId("play-mine").boundingBox())!, (await page.getByTestId("play-join").boundingBox())!];
