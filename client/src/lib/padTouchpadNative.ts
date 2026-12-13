@@ -24,7 +24,7 @@ function read(on: boolean): void {
       if (on) {
         if (!unlisten.length) {
           unlisten.push(
-            await listen<{ touch?: [number, number] | null; click?: boolean }>("pad-touchpad", (e) => applyNativeTouch(e.payload)),
+            await listen<{ touch?: [number, number] | null; click?: boolean; ps?: boolean }>("pad-touchpad", (e) => applyNativeTouch(e.payload)),
           );
           unlisten.push(await listen<MotionReading | null>("pad-motion", (e) => applyNativeMotion(e.payload ?? null)));
           unlisten.push(await listen<boolean>("pad-touchpad-limited", (e) => setPadTouchpadLimited(!!e.payload)));

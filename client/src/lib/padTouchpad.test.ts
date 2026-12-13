@@ -5,9 +5,12 @@ import {
   Follower,
   PAD_TOUCH_QUIET_MS,
   applyNativePadTouch,
+  applyNativeTouch,
   fingersFromNative,
   installPadTouchReceiver,
   applyPadTouchForTest,
+  nativeTouchStopped,
+  padPsHeld,
   padTouchState,
   padTouchpadBusy,
   parseDs4Report,
@@ -151,6 +154,20 @@ describe("the touchpad state", () => {
     applyPadTouchForTest({ touch: null, click: false });
     expect(sent).toHaveBeenCalledTimes(3);
     expect(padTouchState()).toEqual({ touch: null, click: false });
+  });
+
+  it("tells the stream when the app sees the PS button pressed and let go", () => {
+    const sent = vi.fn();
+    setPadTouchpad(false, sent);
+    applyNativeTouch({ touch: null, click: false, ps: true });
+    expect(padPsHeld()).toBe(true);
+    applyNativeTouch({ touch: [10, 10], click: false, ps: true });
+    applyNativeTouch({ touch: null, click: false, ps: false });
+    expect(padPsHeld()).toBe(false);
+    expect(sent).toHaveBeenCalledTimes(3);
+    applyNativeTouch({ ps: true });
+    nativeTouchStopped();
+    expect(padPsHeld()).toBe(false);
   });
 
   it("takes the Android app's touchpad press", () => {

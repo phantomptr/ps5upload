@@ -43,10 +43,20 @@ export function padMotion(): MotionReading | null {
   return motion;
 }
 
-function update(next: PadTouch): void {
-  if (next.click === state.click && next.touch?.[0] === state.touch?.[0] && next.touch?.[1] === state.touch?.[1]) {
+/** The PS button as the desktop app reads it from the controller itself: macOS sometimes stops
+ *  passing it on to the web view until the pad is reconnected (seen with a DualSense Edge). Added
+ *  to what the Gamepad API says, so a press both see is one press. */
+let ps = false;
+
+export function padPsHeld(): boolean {
+  return ps;
+}
+
+function update(next: PadTouch, nextPs = ps): void {
+  if (nextPs === ps && next.click === state.click && next.touch?.[0] === state.touch?.[0] && next.touch?.[1] === state.touch?.[1]) {
     return;
   }
+  ps = nextPs;
   state = next;
   notify?.();
 }
@@ -168,8 +178,8 @@ export function setNativeTouchpadReader(f: (on: boolean) => void): void {
 }
 
 /** What the desktop reader says. */
-export function applyNativeTouch(raw: { touch?: [number, number] | null; click?: boolean } | null | undefined): void {
-  update({ touch: touchFromRaw(raw?.touch), click: !!raw?.click });
+export function applyNativeTouch(raw: { touch?: [number, number] | null; click?: boolean; ps?: boolean } | null | undefined): void {
+  update({ touch: touchFromRaw(raw?.touch), click: !!raw?.click }, !!raw?.ps);
 }
 
 export function applyNativeMotion(m: MotionReading | null): void {
@@ -180,7 +190,7 @@ export function applyNativeMotion(m: MotionReading | null): void {
 export function nativeTouchStopped(): void {
   motion = null;
   setPadTouchpadLimited(false);
-  update(IDLE);
+  update(IDLE, false);
 }
 
 /** The controller is on Bluetooth in its short report, which has no finger positions (Windows

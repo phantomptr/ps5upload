@@ -6,6 +6,8 @@ import { hostOf } from "./addr";
 import { safeGetItem, safeSetItem } from "./safeStorage";
 
 const KEY = "ps5upload.console_routes.v1";
+/** Play's last tab (screens/Play). */
+export const PLAY_TAB_KEY = "ps5upload.play.tab";
 const MAX = 32;
 
 type Routes = Record<string, { route: string; at: number }>;
@@ -41,11 +43,16 @@ export function recallRoute(host: string): string | null {
 
 /** Whether a switch of console keeps the screen on show instead of going back to where the new
  *  console was left: the Consoles page (Connection's first tab) shows the console picked at the
- *  top, so picking another chip there is how another console's card is opened. */
+ *  top, so picking another chip there is how another console's card is opened. The same for
+ *  Settings › This PS5 and Play › Another device, which have no console picker of their own. */
 export function staysOnConsoleSwitch(route: string): boolean {
   const q = route.indexOf("?");
   const path = q < 0 ? route : route.slice(0, q);
+  const params = new URLSearchParams(q < 0 ? "" : route.slice(q + 1));
+  const tab = params.get("tab");
+  if (path === "/settings") return tab === "ps5";
+  // (With something in the address, a game to start say, it is about the console it was opened for.)
+  if (path === "/play") return params.size === 0 && safeGetItem(PLAY_TAB_KEY) === "device";
   if (path !== "/connection") return false;
-  const tab = new URLSearchParams(q < 0 ? "" : route.slice(q + 1)).get("tab");
   return tab !== "devices" && tab !== "health";
 }

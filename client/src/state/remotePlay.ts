@@ -33,7 +33,7 @@ import { setGameMode } from "../lib/gameMode";
 import { setScreenWakeReason } from "../lib/androidScreenWake";
 import { setPadForwardReason } from "../lib/androidPadBridge";
 import "../lib/padTouchpadNative";
-import { installPadTouchReceiver, padMotion, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
+import { installPadTouchReceiver, padMotion, padPsHeld, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
 import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen, PadLight, PadRumble } from "../lib/dualSense";
 import { applyControls } from "../lib/gameControls";
 import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
@@ -415,7 +415,9 @@ function readPad(): PadState {
   // rule as its buttons, and the click is the touchpad button whatever the browser reports.
   const pt = live ? padTouchState() : null;
   // Controller buttons sent as Settings › Controller buttons says (the keyboard has its own map).
-  const asRead = pt?.click ? { ...read, buttons: read.buttons | PadButton.TOUCHPAD } : read;
+  // The PS button too, where the app reads it itself (the Mac's web view can lose it).
+  const own = (pt?.click ? PadButton.TOUCHPAD : 0) | (live && padPsHeld() ? PadButton.PS : 0);
+  const asRead = own ? { ...read, buttons: read.buttons | own } : read;
   const mapped = remapPad(asRead, s.prefs.buttonMap);
   // Create + Options together as PS, when turned on (a controller whose own home button never
   // gets here: lib/psButton.ts).
@@ -435,7 +437,7 @@ function readPad(): PadState {
   // The running game's turbo, mouse aim and macros (Game panel › Controls).
   const out = applyControls(merged, controls, rpInput.held, rpControls, now);
   // Which inputs fed the pad this session, for the engine's controller check (lib/padFrom.ts).
-  if (padActive(read)) padInputs.add("controller");
+  if (padActive(read) || own & PadButton.PS) padInputs.add("controller");
   if (padActive(keys)) padInputs.add("keys");
   if (padActive(rpInput.touchPad) || rpInput.touch) padInputs.add("touch");
   if (pt?.click || pt?.touch) padInputs.add("touchpad");

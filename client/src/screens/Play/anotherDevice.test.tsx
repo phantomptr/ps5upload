@@ -41,7 +41,6 @@ const card = (p: Partial<OutCardProps>) =>
       busy={false}
       failed={null}
       copied={false}
-      onPick={noop}
       onStart={noop}
       onMake={noop}
       onCancel={noop}
@@ -89,10 +88,14 @@ describe("Play on your other device", () => {
     expect(html).not.toContain('data-testid="pfd-start"');
     expect(card({ view: null, failed: "not_paired", leftS: 0 })).toContain('data-testid="pfd-set-up"');
   });
-  it("lets the PS5 be picked when there are several, and asks for one when there is none", () => {
+  it("is for the console tab picked at the top, named when there are several, and asks for one when there is none", () => {
     const idle = { view: readSelfView({ ...RAW, code: null }), leftS: 0 };
-    expect(card(idle)).not.toContain('data-testid="pfd-which"');
-    expect(card({ ...idle, consoles: [{ host: PS5, name: "Living room" }, { host: "192.168.1.101", name: "Bedroom" }] })).toContain('data-testid="pfd-which"');
+    expect(card(idle)).not.toContain('data-testid="pfd-for"');
+    const two = card({ ...idle, consoles: [{ host: PS5, name: "Living room" }, { host: "192.168.1.101", name: "Bedroom" }] });
+    expect(two).toContain("For Living room");
+    // No second console picker: the tabs at the top are the one.
+    expect(two).not.toContain("<select");
+    expect(two).not.toContain("Bedroom");
     expect(card({ ...idle, consoles: [], addr: null })).toContain("Add a PS5");
   });
   it("hides a code the service doesn't hold, says why, and lets the host try again", () => {

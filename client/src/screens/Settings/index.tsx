@@ -530,7 +530,7 @@ function SavePathSection() {
 
 /**
  * Settings, in two tabs: App (this device, and choices that are the same for every console) and
- * This PS5 (one console's own settings, with a picker that starts on the selected console).
+ * This PS5 (the settings of the console picked in the tabs at the top).
  * `/settings#tailscale` opens App at this device's Tailscale; `/settings?tab=ps5&console=<id>`
  * opens This PS5 on that console (settingsTabs.ts).
  */
@@ -539,6 +539,7 @@ export default function SettingsScreen() {
   const [params, setParams] = useSearchParams();
   const tab = settingsTabOf(params);
   const requested = params.get("console");
+  const consoleTaken = useCallback(() => setParams({ tab: "ps5" }, { replace: true }), [setParams]);
   return (
     <div className="app-page">
       <PageHeader
@@ -571,7 +572,7 @@ export default function SettingsScreen() {
       {tab === "ps5" ? (
         <Ps5SettingsTab
           requested={requested}
-          onPick={(id) => setParams({ tab: "ps5", console: id }, { replace: true })}
+          onTaken={consoleTaken}
         />
       ) : (
         <AppSettingsTab />
