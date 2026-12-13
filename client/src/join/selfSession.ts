@@ -19,6 +19,7 @@ import {
   type SelfConsole,
   type SelfDevice,
   type SelfTicket,
+  lastConsole,
 } from "./selfCode";
 
 /** A code's connection kept for this tab while it plays (Full screen's trip in a Tesla reloads
@@ -83,6 +84,13 @@ export function readSelfConsoles(v: unknown): SelfConsole[] {
 
 export function targetHost(t: SelfTarget): string {
   return t.kind === "code" ? t.ticket.host : t.kind === "device" ? t.dev.host : t.trip.host;
+}
+
+/** The PS5 a way in is for, by name, before the engine said which: the one chosen, else the last
+ *  one played. */
+export function targetConsole(t: SelfTarget): string | null {
+  if (t.kind !== "device") return null;
+  return (t.dev.consoles?.find((c) => c.id === t.console) ?? lastConsole(t.dev))?.name ?? null;
 }
 
 /** The engine's hub room for a way in, checked against its certificate when the way names one (a

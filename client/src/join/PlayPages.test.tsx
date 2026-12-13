@@ -72,6 +72,11 @@ describe("/me", () => {
     expect(html).not.toContain('data-testid="me-code-input"');
     expect(html).toContain("Forget my PS5 here");
   });
+  it("lists the PS5 played last first, whatever the order at home", () => {
+    keep({ ...DEV, consoles: [{ id: "consoleA1", name: "Pro", now: false }, { id: "consoleB2", name: "Fat", now: true }] });
+    const html = renderToStaticMarkup(<MeApp hub="hub.phantomptr.com" />);
+    expect(html.indexOf("Fat")).toBeLessThan(html.indexOf("Pro<"));
+  });
 });
 
 describe("the steps into a game", () => {

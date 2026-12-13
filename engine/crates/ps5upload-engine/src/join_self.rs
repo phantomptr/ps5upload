@@ -1503,7 +1503,7 @@ fn note_started(console: &str, session: u64, device: &str) {
 }
 
 /// A session a device started: kept while the device plays (or waits for the picture), ended
-/// [`start::LEAVE_AFTER`] after it left for good. Once the host opens a page on it or a Play Room,
+/// [`start::LEAVE_AFTER`] after it left or its connection was lost (back sooner, it goes on). Once the host opens a page on it or a Play Room,
 /// it is the host's like any other and nothing here ends it.
 async fn watch_started(s: Started) {
     let key = host_key(&s.console);
@@ -1520,8 +1520,8 @@ async fn watch_started(s: Started) {
         if session_of(&s.console) != Some(s.session) {
             return forget();
         }
-        let (device_in, room) =
-            with_party(&key, |p| (p.self_device_in(), !p.is_private())).unwrap_or((false, false));
+        let (device_in, room) = with_party(&key, |p| (p.self_device_connected(), !p.is_private()))
+            .unwrap_or((false, false));
         if room || start::page_attached(&s.console) {
             crate::log_at!(
                 Info,

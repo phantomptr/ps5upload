@@ -24,7 +24,7 @@ import { roomFragment, type RoomFragment } from "./roomFragment";
 import { barGone, isTesla, noteTried, sizesNow, teslaFullscreen, teslaReturned, teslaTripWanted } from "./tesla";
 import { TeslaSteps, TeslaTrouble } from "./TeslaFull";
 import { findSelf } from "./selfFind";
-import { SelfPlay, targetHost, type SelfStart, type SelfTarget, type Trip } from "./selfSession";
+import { SelfPlay, targetConsole, targetHost, type SelfStart, type SelfTarget, type Trip } from "./selfSession";
 import { beforeJoinProblem, findProblem, problemText, rememberTitle, startText, type Problem } from "./selfWords";
 import {
   canCheckCodes,
@@ -608,7 +608,7 @@ function SelfRun({ target, onDone, onRetry }: { target: SelfTarget; onDone: (p: 
   if (!joinedOnce) {
     // Home is there and said nothing of starting: it is from before 13.1.36, or set to wait.
     const waits = stage.kind === "reconnecting" && !snap.start;
-    const name = snap.console ?? (target.kind === "device" ? lastConsole(target.dev)?.name : null);
+    const name = snap.console ?? targetConsole(target);
     return (
       <StepScreen
         line={

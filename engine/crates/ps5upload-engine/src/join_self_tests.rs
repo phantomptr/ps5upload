@@ -607,6 +607,29 @@ fn three_starts_in_five_minutes() {
     }
 }
 
+/// The page is closed with no goodbye: its place is kept a while, but Play ends as soon as after
+/// a goodbye (on a PS5 it once ran on for 2.5 minutes).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_closed_page_ends_play_as_soon_as_one_that_said_goodbye() {
+    let _turn = PARTY_TESTS.lock().await;
+    let _live = LIVE_TEST_LOCK.lock().await;
+    let console = "10.77.0.79";
+    let url = start_bench(console, sp::start::driver::Plan::default()).await;
+    api_code(console).await;
+    let otk = sp::test_otk().unwrap();
+    let mut car = guest(&url, serde_json::json!({"hello": {"name": "Car", "self": {"k": otk, "v": 2}}})).await;
+    loop {
+        if next(&mut car).await["stage"] == "joined" {
+            break;
+        }
+    }
+    drop(car);
+    until("nobody on it", sp::test_ending).await;
+    assert!(with_party(&host_key(console), |p| p.self_device_in()).unwrap_or(false), "its place is kept");
+    until("the session ends", || released() == 1).await;
+    start_bench_end(console);
+}
+
 /// Nobody has Play open: the device's code wakes the PS5 and starts the session, told each step;
 /// the code is used up once it is in; the session ends a while after it left for good.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

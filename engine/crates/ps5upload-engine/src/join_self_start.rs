@@ -8,7 +8,7 @@
 //!   console is left alone and the device is told so;
 //! * at most [`STARTS_MAX`] starts in [`STARTS_WINDOW`], whoever asks, so a page that reconnects
 //!   in a loop can't wake the PS5 again and again;
-//! * a session started here ends [`LEAVE_AFTER`] after the device left for good, unless the host
+//! * a session started here ends [`LEAVE_AFTER`] after the device left or was lost, unless the host
 //!   opened a page on it or a Play Room. One the host started is never ended from here;
 //! * the PS5 is never put to rest and no game is closed;
 //! * the host can turn it off (`start` in `POST /api/join/self/settings`): the device then waits

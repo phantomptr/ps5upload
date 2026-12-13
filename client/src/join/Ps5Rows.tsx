@@ -26,7 +26,10 @@ export function Ps5Rows({
 }) {
   const tr = useTr();
   const now = lastConsole(dev);
-  const rows = dev.consoles?.length ? dev.consoles : [{ id: "", name: dev.host || "PS5", now: true }];
+  // The one played last comes first, whatever order the list at home has.
+  const rows = dev.consoles?.length
+    ? [...dev.consoles].sort((a, b) => Number(b.id === now?.id) - Number(a.id === now?.id))
+    : [{ id: "", name: dev.host || "PS5", now: true }];
   return (
     <ul className="space-y-2" data-testid="ps5-rows">
       {rows.map((c) => {

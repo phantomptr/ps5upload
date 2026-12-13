@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SelfPlay, readSelfConsoles, targetInvite, type SelfTarget } from "./selfSession";
+import { SelfPlay, readSelfConsoles, targetConsole, targetInvite, type SelfTarget } from "./selfSession";
 import { hostProof, type SelfDevice } from "./selfCode";
 import type { JoinTransport } from "./rtcTransport";
 
@@ -162,6 +162,12 @@ describe("a remembered device's way in", () => {
     self.passcode("2468");
     expect(s.sent.slice(1)).toEqual([{ self_passcode: "2468" }]);
     self.stop();
+  });
+  it("is named after the PS5 that was chosen, not the one played last", () => {
+    const dev = { ...DEV, consoles: [{ id: "consoleA1", name: "Pro", now: false }, { id: "consoleB2", name: "Fat", now: true }] };
+    expect(targetConsole({ kind: "device", dev, console: "consoleA1" })).toBe("Pro");
+    expect(targetConsole({ kind: "device", dev })).toBe("Fat");
+    expect(targetConsole(CODE)).toBeNull();
   });
   it("keeps only ids and names of the PS5s", () => {
     expect(readSelfConsoles([{ id: "consoleA1", name: "Living room", now: true, host: "10.0.0.2" }, { id: "x" }, 3])).toEqual([{ id: "consoleA1", name: "Living room", now: true }]);

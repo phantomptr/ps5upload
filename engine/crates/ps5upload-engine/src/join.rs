@@ -2447,6 +2447,14 @@ impl Party {
             .any(|g| g.active() && g.meta.owner && g.meta.self_play)
     }
 
+    /// It is in and connected: one whose page closed keeps its place for [`RESUME_WINDOW`], but
+    /// the time until Play ends already runs.
+    fn self_device_connected(&self) -> bool {
+        self.guests
+            .iter()
+            .any(|g| g.active() && g.conn.is_some() && g.meta.owner && g.meta.self_play)
+    }
+
     /// The host closes their Play Room while their other device plays: everyone else goes, the
     /// invite and the internet room with them, and what is left is private again.
     fn close_to_private(&mut self, now: Instant) -> Vec<Effect> {
