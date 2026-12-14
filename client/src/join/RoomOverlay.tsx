@@ -12,6 +12,7 @@ import { markRoomTipSeen, roomTipSeen } from "../lib/room/voicePrefs";
 import { useTr } from "../state/lang";
 import { readTier } from "./routeTier";
 import { commsRefusedText, useRoomLink, type RoomLink } from "./roomLink";
+import { useRoomPad } from "./roomPad";
 import { useRoomStripWidth } from "./roomStrip";
 
 /** How long a chat line stays over the game. */
@@ -145,7 +146,9 @@ export function RoomOverlay({
   }, [shown, chatOn, voiceOn]);
   // The top bar keeps this much clear, so the strip is never drawn over it.
   const strip = useRef<HTMLDivElement>(null);
-  useRoomStripWidth(strip, shown);
+  const pad = useRoomPad(strip, shown && touch);
+  // (Under the touchpad it is away from the bar, which then keeps its whole width.)
+  useRoomStripWidth(strip, shown && pad?.at !== "under");
   // A swipe down on the phone's sheet closes it.
   const swipe = useRef<number | null>(null);
   if (!shown) return null;
@@ -174,11 +177,48 @@ export function RoomOverlay({
     if (!live) await startMic();
     if (voice.getState() === "live") voice.hold(true);
   };
+  // A phone: one big mic button (tap: on/off; push to talk: press and hold), a red dot while it
+  // sends. With the on-screen controller it is part of the strip, clear of the buttons (#1236).
+  const bigMic = micOn && touch && !open && (
+    <button
+      type="button"
+      className={`pointer-events-auto ${pad ? "relative h-11 w-11 shrink-0" : "absolute end-3 top-1/3 z-30 h-14 w-14"} flex select-none items-center justify-center rounded-full text-white shadow-lg [-webkit-touch-callout:none] ${onAir ? "bg-red-600" : live ? "bg-black/70 ring-2 ring-white/60" : "bg-black/60"}`}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (ptt) void holdDown();
+      }}
+      onPointerUp={(e) => {
+        e.stopPropagation();
+        if (ptt) voice.hold(false);
+      }}
+      onPointerCancel={() => ptt && voice.hold(false)}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!ptt) void toggleMic();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+      aria-pressed={live}
+      aria-label={ptt ? tr("room_hold_to_talk", undefined, "Hold to talk") : live ? tr("room_mic_off", undefined, "Mic off") : tr("room_mic_on", undefined, "Mic on")}
+      data-testid="room-big-mic"
+      data-state={micState}
+    >
+      {live ? <Mic size={pad ? 20 : 26} /> : <MicOff size={pad ? 20 : 26} />}
+      {onAir && <span className="absolute end-1 top-1 h-3 w-3 rounded-full border-2 border-white bg-red-500" aria-hidden data-testid="room-big-mic-live" />}
+    </button>
+  );
   const chip = "pointer-events-auto flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs text-white";
   const lineText = (l: (typeof recent)[number]) => (l.quick != null ? quickText(tr, l.quick) : publicRoom ? hideRude(l.text ?? "") : l.text);
   return (
     <>
-      <div ref={strip} className="pointer-events-none absolute end-2 top-2 z-20 flex max-w-[min(60%,26rem)] flex-wrap items-center justify-end gap-1.5" data-testid="room-strip">
+      <div
+        ref={strip}
+        className={`pointer-events-none absolute z-20 flex flex-wrap items-center gap-1.5 ${
+          pad?.at === "under" ? "inset-x-[30%] justify-center" : "end-2 top-2 max-w-[min(60%,26rem)] justify-end"
+        }`}
+        style={pad?.at === "under" ? { top: pad.top } : undefined}
+        data-testid="room-strip"
+        data-pad={pad?.at}
+      >
         {!host && (
           <span className={chip} data-testid="room-strip-you">
             {tr("room_you", undefined, "You")}
@@ -198,8 +238,8 @@ export function RoomOverlay({
           </span>
         )}
         {(chatOn || voiceOn) && (
-          <button type="button" className={chip} onClick={() => setOpen(true)} aria-label={tr("room_chat", undefined, "Chat")} data-testid="room-strip-chat">
-            <MessageCircle size={touch ? 18 : 14} />
+          <button type="button" className={pad ? `${chip} min-h-11 min-w-11 justify-center` : chip} onClick={() => setOpen(true)} aria-label={tr("room_chat", undefined, "Chat")} data-testid="room-strip-chat">
+            <MessageCircle size={touch ? (pad ? 20 : 18) : 14} />
             {unreadN > 0 && (
               <span className="rounded-full bg-red-500 px-1.5 text-[10px] font-bold" data-testid="room-strip-unread">
                 {unreadN}
@@ -237,36 +277,10 @@ export function RoomOverlay({
             {tr("room_hold_to_talk", undefined, "Hold to talk")}
           </button>
         )}
+        {pad && bigMic}
       </div>
-      {/* A phone: one big mic button (tap: on/off; push to talk: press and hold), a red dot while
-          it sends. */}
-      {micOn && touch && !open && (
-        <button
-          type="button"
-          className={`pointer-events-auto absolute end-3 top-1/3 z-30 flex h-14 w-14 select-none items-center justify-center rounded-full text-white shadow-lg [-webkit-touch-callout:none] ${onAir ? "bg-red-600" : live ? "bg-black/70 ring-2 ring-white/60" : "bg-black/60"}`}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            if (ptt) void holdDown();
-          }}
-          onPointerUp={(e) => {
-            e.stopPropagation();
-            if (ptt) voice.hold(false);
-          }}
-          onPointerCancel={() => ptt && voice.hold(false)}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (!ptt) void toggleMic();
-          }}
-          onContextMenu={(e) => e.preventDefault()}
-          aria-pressed={live}
-          aria-label={ptt ? tr("room_hold_to_talk", undefined, "Hold to talk") : live ? tr("room_mic_off", undefined, "Mic off") : tr("room_mic_on", undefined, "Mic on")}
-          data-testid="room-big-mic"
-          data-state={micState}
-        >
-          {live ? <Mic size={26} /> : <MicOff size={26} />}
-          {onAir && <span className="absolute end-1 top-1 h-3 w-3 rounded-full border-2 border-white bg-red-500" aria-hidden data-testid="room-big-mic-live" />}
-        </button>
-      )}
+      {/* A phone with no on-screen controller: the big mic button on its own. */}
+      {!pad && bigMic}
       {!viewer && snap.readyUntil != null && now < snap.readyUntil && !snap.saidReady && (
         <div className="pointer-events-auto absolute left-1/2 top-12 z-30 -translate-x-1/2 rounded-full bg-black/80 px-4 py-2 text-sm text-white" data-testid="room-ready">
           <button type="button" className="font-semibold" onClick={() => link.ready()} data-testid="room-ready-yes">
@@ -301,6 +315,8 @@ export function RoomOverlay({
       {tip && !open && (
         <div
           className="anim-rise pointer-events-auto absolute left-1/2 top-14 z-40 w-[min(22rem,calc(100%-1.5rem))] -translate-x-1/2 space-y-1.5 rounded-xl bg-black/85 p-3 text-xs text-white shadow-lg"
+          // Under the chat and mic it is about (44 px high, and a gap).
+          style={pad?.at === "under" ? { top: pad.top + 52 } : undefined}
           onPointerDown={(e) => e.stopPropagation()}
           data-testid="room-tip"
         >

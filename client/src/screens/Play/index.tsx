@@ -23,6 +23,7 @@ import { NoPs5Card } from "./NoPs5";
 import { RoomsOpenLine } from "../../components/RoomsOpenLine";
 import { AnotherDevice } from "./AnotherDevice";
 import { SelfPlayLine } from "./SelfPlayLine";
+import { PLAY_TAB_KEY as TAB_KEY } from "../../lib/consoleRoutes";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 
 /** Play here (the PS5 on this screen), Another device (the person's PS5 on another screen of
@@ -30,8 +31,6 @@ import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
  *  or Join with a code/link (a friend's game). */
 export type PlayMode = "mine" | "device" | "together" | "rooms" | "friend";
 
-/** The tab left last: Play opens on it (a link, a running stream or a game joined says more). */
-const TAB_KEY = "ps5upload.play.tab";
 const MODES: readonly PlayMode[] = ["mine", "device", "together", "rooms", "friend"];
 const modeOf = (v: string | null): PlayMode | null => (MODES as readonly (string | null)[]).includes(v) ? (v as PlayMode) : null;
 
@@ -89,6 +88,12 @@ export default function PlayScreen() {
       safeSetItem(TAB_KEY, next);
       return next;
     });
+  }, []);
+  // Another PS5 picked at the top while on Another device (lib/consoleRoutes staysOnConsoleSwitch):
+  // that PS5's own Play shows the same tab. Each PS5 keeps its screens, and this runs whenever
+  // they come on show.
+  useEffect(() => {
+    if (safeGetItem(TAB_KEY) === "device" && !useJoinStore.getState().session) setModeNow("device");
   }, []);
   // A code typed on the tab for the other kind of code opens the right one, filled in.
   const [selfCode, setSelfCode] = useState<string | null>(null);

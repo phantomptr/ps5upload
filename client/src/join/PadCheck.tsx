@@ -21,7 +21,7 @@ import {
   snapshot,
   type MapStep,
 } from "../lib/padProfiles";
-import { connectWebHidTouchpad, padTouchState, webHidTouchpadAvailable, webHidTouchpadConnected } from "../lib/padTouchpad";
+import { connectWebHidTouchpad, padPsHeld, padTouchState, webHidTouchpadAvailable, webHidTouchpadConnected } from "../lib/padTouchpad";
 import { IDLE_PAD, PadButton, padFromGamepads, type PadState } from "../lib/remotePlayStream";
 import { EightBitDoHint } from "../screens/Play/PadHint";
 import { KeyRemap, type KeyRemapButton } from "../screens/Play/KeyRemap";
@@ -190,6 +190,7 @@ export function PadCheck({ onClose }: { onClose: () => void }) {
     // The touchpad lights up too, pressed or touched (lib/padTouchpad.ts).
     const pt = padTouchState();
     if (pt.click || pt.touch) p.buttons |= PadButton.TOUCHPAD;
+    if (padPsHeld()) p.buttons |= PadButton.PS;
     setLive((old) =>
       old.buttons === p.buttons && old.l2 === p.l2 && old.r2 === p.r2 && old.lx === p.lx && old.ly === p.ly && old.rx === p.rx && old.ry === p.ry
         ? old

@@ -232,3 +232,5 @@ MGMT_H1(AVA1_METHOD_FOLDER_REBIND, MGMT_FRAME_FOLDER_REBIND, MGMT_FRAME_FOLDER_R
 MGMT_H1(AVA1_METHOD_APP_LINK, MGMT_FRAME_APP_LINK, MGMT_FRAME_APP_LINK_ACK, MGMT_SONY, handle_app_link, mgmt_call_text)
 /* ---- "Install through <computer>" (#1170): an engine's offers and the page's requests (install_help.c; memory only, no Sony call) ---- */
 MGMT_H1(AVA1_METHOD_INSTALL_HELP, MGMT_FRAME_INSTALL_HELP, MGMT_FRAME_INSTALL_HELP_ACK, 0, handle_install_help, mgmt_call_text)
+/* ---- Name on the PS5 for the app (#1230): a package file's name, read and changed here (webui_pkg.c; file work, no Sony call) ---- */
+MGMT_H1(AVA1_METHOD_PKG_NAME, MGMT_FRAME_PKG_NAME, MGMT_FRAME_PKG_NAME_ACK, 0, handle_pkg_name, mgmt_call_text)

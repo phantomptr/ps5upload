@@ -11,7 +11,7 @@ import { JoinClient, type JoinStage } from "../lib/joinClient";
 import type { JoinStatus, ViewerInfo } from "../lib/joinProtocol";
 import { gamepadsOf } from "../lib/nativePad";
 import { SwipePlayer } from "../lib/padSwipe";
-import { installPadTouchReceiver, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
+import { installPadTouchReceiver, padPsHeld, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
 import { chordKey } from "../lib/room/padChords";
 import { deadzonesFor, profileFor } from "../lib/padProfiles";
 import {
@@ -217,8 +217,8 @@ export function devicePad(): PadState {
   // key set to swipe.
   const pt = padTouchState();
   const swipe = guestSwipes.read(swipesFromKeys(guestHeld, keymap), performance.now());
-  // The page's own PS button (the bar's, the guide's).
-  const buttons = merged.buttons | (rpInput.ps ? PadButton.PS : 0) | (pt.click ? PadButton.TOUCHPAD : 0);
+  // The page's own PS button (the bar's, the guide's), or the controller's as the app reads it.
+  const buttons = merged.buttons | (rpInput.ps || padPsHeld() ? PadButton.PS : 0) | (pt.click ? PadButton.TOUCHPAD : 0);
   return { ...merged, buttons, touch: pt.touch ?? touch.touch ?? swipe, motion: rpInput.motion ?? null };
 }
 

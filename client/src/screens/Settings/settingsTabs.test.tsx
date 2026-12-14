@@ -43,9 +43,8 @@ const switchBefore = (html: string, label: string) => {
   return /aria-checked="(true|false)"/g.exec(before.slice(before.lastIndexOf('role="switch"')))?.[1];
 };
 
-/** The `<option>` the picker has selected. */
-const pickedConsole = (html: string) =>
-  /data-testid="settings-ps5-picker"[^>]*>[\s\S]*?<option value="([^"]+)" selected=""/.exec(html)?.[1];
+/** The console the tab says its settings are for. */
+const shownConsole = (html: string) => /data-testid="settings-ps5-name"[^>]*>([^<]*)</.exec(html)?.[1];
 
 describe("settings tabs: addresses", () => {
   it("opens App unless the address asks for This PS5", () => {
@@ -97,13 +96,11 @@ describe("Settings screen: App and This PS5", () => {
     expect(html).toContain("Tailscale on this device");
   });
 
-  it("This PS5 has a picker on the selected console, and that console's settings", () => {
+  it("This PS5 is the selected console's settings, with no picker of its own", () => {
     const html = render("/settings?tab=ps5");
     expect(html).toContain('data-testid="settings-ps5"');
-    expect(html).toContain('data-testid="settings-ps5-picker"');
-    expect(html).toContain("Living room (192.168.1.50)");
-    expect(html).toContain("Bedroom (192.168.1.51)");
-    expect(pickedConsole(html)).toBe("lr");
+    expect(shownConsole(html)).toBe("Living room (192.168.1.50)");
+    expect(html).not.toContain("Bedroom (192.168.1.51)");
     for (const here of [
       "Bring up automatically",
       "Reconnect automatically after rest mode",
@@ -129,12 +126,12 @@ describe("Settings screen: App and This PS5", () => {
 
   it("?console= opens This PS5 on that console", () => {
     const html = render("/settings?tab=ps5&console=bd");
-    expect(pickedConsole(html)).toBe("bd");
+    expect(shownConsole(html)).toBe("Bedroom (192.168.1.51)");
     expect(html).toMatch(/<option value="off" selected="">/);
   });
 
   it("an unknown ?console= falls back to the selected console", () => {
-    expect(pickedConsole(render("/settings?tab=ps5&console=nope"))).toBe("lr");
+    expect(shownConsole(render("/settings?tab=ps5&console=nope"))).toBe("Living room (192.168.1.50)");
   });
 
   it("says each per-PS5 hint is about this PS5, not every console", () => {
@@ -149,7 +146,7 @@ describe("Settings screen: App and This PS5", () => {
     try {
       const html = render("/settings?tab=ps5");
       expect(html).toContain("No PS5 yet");
-      expect(html).not.toContain('data-testid="settings-ps5-picker"');
+      expect(html).not.toContain('data-testid="settings-ps5-name"');
     } finally {
       useRosterStore.setState({ profiles: ROSTER, active_id: "lr" });
     }

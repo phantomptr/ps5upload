@@ -65,6 +65,11 @@ fn looks_like_title_id(s: &str) -> bool {
         && b[4..].iter().all(u8::is_ascii_digit)
 }
 
+/// The title id Sony's installer uses while a package is in flight. Only this one: homebrew
+/// carries ids like `FAKE99261` for good (PS5Upload Play), and those are installed titles to
+/// check like any other.
+const PLACEHOLDER_TITLE_ID: &str = "FAKE00000";
+
 /// Derive the PS5 title_id from a PKG content_id.
 ///
 /// A content_id has the shape `IV9999-CUSA12345_00-ZGAMEFOO00000000`
@@ -73,8 +78,8 @@ fn looks_like_title_id(s: &str) -> bool {
 /// its `wait_for_install_row` app.db check. We reproduce that exactly.
 ///
 /// Returns `None` when the content_id is empty/malformed, when the derived
-/// token isn't a real title_id shape, or when it names a `FAKE…`
-/// placeholder. elf-arsenal treats a "FAKE00000" titleId as a failed
+/// token isn't a real title_id shape, or when it is the `FAKE00000`
+/// placeholder ([`PLACEHOLDER_TITLE_ID`]). elf-arsenal treats that titleId as a failed
 /// install (a real launchable title never carries one); we instead treat
 /// "can't derive a real title_id" as "verification not applicable" so the
 /// caller stays on the legacy optimistic path rather than failing an
@@ -87,7 +92,7 @@ pub fn title_id_from_content_id(content_id: &str) -> Option<String> {
     // Token after the first '-', up to the next '_'.
     let after_dash = cid.split_once('-')?.1;
     let title = after_dash.split('_').next()?;
-    if title.starts_with("FAKE") || !looks_like_title_id(title) {
+    if title == PLACEHOLDER_TITLE_ID || !looks_like_title_id(title) {
         return None;
     }
     Some(title.to_string())
@@ -110,7 +115,7 @@ pub enum LaunchCheck {
     /// enumeration nor app.db could be read (RPC failure). The caller keeps
     /// the legacy optimistic behavior — no regression.
     Unsupported,
-    /// Sony's installer left the placeholder title id (`FAKE…`) in the
+    /// Sony's installer left the placeholder title id (`FAKE00000`) in the
     /// content_id instead of rewriting it with the real one.
     ///
     /// This is a KNOWN-BAD outcome, not an unverifiable one, and the
@@ -148,7 +153,7 @@ pub enum LaunchCheck {
 /// `Unsupported`, so a check we can't perform never fails a real install.
 pub fn verify_launchable(addr: &str, content_id: &str) -> LaunchCheck {
     // Checked BEFORE the generic derivation, because title_id_from_content_id
-    // folds "FAKE placeholder" into the same None as "malformed", and those
+    // folds the placeholder into the same None as "malformed", and those
     // two deserve opposite verdicts: one is a known-broken install, the other
     // is simply not checkable.
     if is_placeholder_content_id(content_id) {
@@ -199,7 +204,7 @@ pub fn preflight_patch_install(addr: &str, content_id: &str, category: &str) -> 
     }
 }
 
-/// True when the content_id still carries Sony's in-flight `FAKE…`
+/// True when the content_id still carries Sony's in-flight `FAKE00000`
 /// placeholder title id.
 ///
 /// Sony writes this while an unsigned pkg is being installed and rewrites it
@@ -211,7 +216,7 @@ pub fn is_placeholder_content_id(content_id: &str) -> bool {
         Some((_, after)) => after
             .split('_')
             .next()
-            .is_some_and(|t| t.starts_with("FAKE")),
+            .is_some_and(|t| t == PLACEHOLDER_TITLE_ID),
         None => false,
     }
 }
@@ -365,7 +370,7 @@ fn appdb_list_has_title(list: &crate::diagnostics::AppDbList, title_id: &str) ->
 /// firmwares where sqlite is readable. Any unverifiable case returns
 /// `Unsupported` so a check we can't perform never fails a real install.
 pub fn verify_title_registered(addr: &str, title_id: &str) -> LaunchCheck {
-    if !looks_like_title_id(title_id) || title_id.starts_with("FAKE") {
+    if !looks_like_title_id(title_id) || title_id == PLACEHOLDER_TITLE_ID {
         return LaunchCheck::Unsupported;
     }
 
@@ -464,7 +469,16 @@ mod tests {
     #[test]
     fn placeholder_content_id_is_detected() {
         assert!(is_placeholder_content_id("IV9999-FAKE00000_00-X"));
-        assert!(is_placeholder_content_id("  UP0000-FAKE12345_00-LABEL  "));
+        assert!(is_placeholder_content_id("  UP0000-FAKE00000_00-LABEL  "));
+    }
+
+    /// Homebrew keeps a `FAKE…` id of its own. Taken for the placeholder, its install could never
+    /// be confirmed: "verifying" went on with the app already on the home screen (13.60, FAKE99265).
+    #[test]
+    fn homebrew_fake_ids_are_real_titles() {
+        let cid = "UP9000-FAKE99265_00-PS4UPLOADPLAYPS5";
+        assert!(!is_placeholder_content_id(cid));
+        assert_eq!(title_id_from_content_id(cid).as_deref(), Some("FAKE99265"));
     }
 
     #[test]

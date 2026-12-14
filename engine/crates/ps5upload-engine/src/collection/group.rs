@@ -150,6 +150,7 @@ pub fn place(games: &mut BTreeMap<String, Game>, game_id: &str, loc: Location) {
             g.title_rank = rank;
             g.title_source = if rank == 2 { "package" } else { "dlc" }.to_string();
         }
+        g.app |= p.app;
         if !p.platform.is_empty() && g.platform == "PlayStation" {
             g.platform = p.platform.to_ascii_uppercase();
         }

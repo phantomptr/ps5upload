@@ -37,8 +37,10 @@ import {
   COLLECTION_SORTS,
   filterCounts,
   formatCollectionBytes,
+  isAppTitle,
   viewGames,
   type CollectionFilter,
+  type CollectionKind,
   type CollectionPlatform,
   type CollectionSort,
 } from "../../lib/collectionView";
@@ -117,6 +119,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
       search: st.search,
       filter: st.filter,
       platform: st.platform,
+      kind: st.kind,
       sort: st.sort,
       view: st.view,
       consoleByHost: st.consoleByHost,
@@ -201,6 +204,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
           game_id: t.titleId,
           title: t.titleName || t.titleId,
           platform: /^CUSA/i.test(t.titleId) ? "PS4" : "PS5",
+          app: t.app,
           sources: [],
           locations: [],
           total_size_bytes: 0,
@@ -245,8 +249,14 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
   }, [helperUp, driveSlot, copies, installedTitles]);
   const drivesOnlyIds = useMemo(() => new Set(drivesOnly.map((g) => g.game_id)), [drivesOnly]);
   const games = useMemo(
-    () => copies.concat(consoleOnly, drivesOnly),
-    [copies, consoleOnly, drivesOnly],
+    () => {
+      // A copy read before apps were told apart says nothing: the installed title does.
+      const apps = new Set((installedTitles ?? []).filter((t) => t.app).map((t) => t.titleId.toUpperCase()));
+      return copies
+        .map((g) => (!g.app && apps.has(g.game_id.toUpperCase()) ? { ...g, app: true } : g))
+        .concat(consoleOnly, drivesOnly);
+    },
+    [copies, consoleOnly, drivesOnly, installedTitles],
   );
   const consoleStates = useMemo(() => {
     if (!copyStates && consoleOnly.length === 0 && drivesOnly.length === 0) return undefined;
@@ -258,6 +268,8 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     return m;
   }, [copyStates, consoleOnly, drivesOnly]);
   const playSeconds = useCallback((id: string) => playOf(id).seconds, [playOf]);
+  // Games / Apps & homebrew, offered only when there is an app to tell apart.
+  const hasApps = useMemo(() => games.some(isAppTitle), [games]);
   // What runs on this PS5 now, for the cards' "Playing" tag.
   const runningIds = useRunningTitleIds(helperUp ? host : null);
   // Games another device (or the PS5 itself) is installing there now, for "{device} is installing".
@@ -325,6 +337,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
         search: s.search,
         filter: s.filter,
         platform: s.platform,
+        kind: hasApps ? s.kind : "all",
         sort: s.sort,
         console: s.consoleFilter,
         consoleStates,
@@ -339,6 +352,8 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
       s.search,
       s.filter,
       s.platform,
+      hasApps,
+      s.kind,
       s.sort,
       s.consoleFilter,
       consoleStates,
@@ -888,6 +903,19 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                 },
               ]}
             />
+            {hasApps && (
+              <Select
+                block={false}
+                aria-label={tr("collection.kind", undefined, "Games and apps")}
+                value={s.kind}
+                onChange={(e) => s.set({ kind: e.target.value as CollectionKind })}
+                options={[
+                  { value: "all", label: tr("collection.kind", undefined, "Games and apps") },
+                  { value: "games", label: tr("collection.kind_games", undefined, "Games") },
+                  { value: "apps", label: tr("collection.kind_apps", undefined, "Apps & homebrew") },
+                ]}
+              />
+            )}
             <Select
               block={false}
               aria-label={tr("collection.sort", undefined, "Sort")}

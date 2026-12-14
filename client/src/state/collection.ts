@@ -15,6 +15,7 @@ import { mgmtAddr } from "../lib/addr";
 import type {
   ConsoleFilter,
   CollectionFilter,
+  CollectionKind,
   CollectionPlatform,
   CollectionSort,
 } from "../lib/collectionView";
@@ -37,6 +38,7 @@ interface CollectionState {
   search: string;
   filter: CollectionFilter;
   platform: CollectionPlatform;
+  kind: CollectionKind;
   sort: CollectionSort;
   view: CollectionView;
   /** Per console (bare host). */
@@ -54,6 +56,7 @@ export const useCollectionStore = create<CollectionState>((set) => ({
   search: "",
   filter: "all",
   platform: "all",
+  kind: "all",
   sort: "title-asc",
   view: "grid",
   consoleByHost: {},

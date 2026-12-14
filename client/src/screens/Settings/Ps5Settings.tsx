@@ -1,4 +1,5 @@
 import { ArrowRight, Cable, Zap } from "lucide-react";
+import { useEffect } from "react";
 import { useNavigate } from "react-router";
 
 import { Button, Callout, Select, Toggle } from "../../components";
@@ -23,23 +24,31 @@ import { UsbNetSettings } from "./UsbNetSettings";
 import { helperAutoUpdateGate } from "../../lib/helperAutoUpdate";
 
 /**
- * Settings › This PS5: one console's own settings, with a picker that starts on the selected
- * console (or the one `?console=` names). Every switch here writes that console's value
- * (state/consoleSettings), whichever console is on screen elsewhere in the app.
+ * Settings › This PS5: the settings of the console picked in the tabs at the top. No picker of its
+ * own: two could name different consoles. A link for another one (`?console=`) picks its tab first.
  */
 export function Ps5SettingsTab({
   requested,
-  onPick,
+  onTaken,
 }: {
   /** The roster profile id the address asks for (`?console=`), if any. */
   requested: string | null;
-  onPick: (id: string) => void;
+  /** The console asked for is the picked one now: the address need not say it any more. */
+  onTaken: () => void;
 }) {
   const tr = useTr();
   const navigate = useNavigate();
   const profiles = useRosterStore((s) => s.profiles);
   const activeId = useRosterStore((s) => s.active_id);
+  const setActive = useRosterStore((s) => s.setActive);
   const id = settingsConsoleId(requested, profiles, activeId);
+  // The link picks its console's tab, then the address drops it: left there, pressing another tab
+  // at the top would bring this one back (as on the Connection page).
+  useEffect(() => {
+    if (!requested) return;
+    if (requested !== activeId && profiles.some((p) => p.id === requested)) setActive(requested);
+    onTaken();
+  }, [requested, activeId, profiles, setActive, onTaken]);
   const profile = profiles.find((p) => p.id === id) ?? null;
 
   if (!profile) {
@@ -68,19 +77,16 @@ export function Ps5SettingsTab({
   return (
     <div className="grid w-full gap-4 md:grid-cols-2" data-testid="settings-ps5">
       <div className="md:col-span-2">
-        <Select
-          label={tr("settings_ps5_picker", undefined, "PS5")}
-          value={profile.id}
-          onChange={(e) => onPick(e.target.value)}
-          options={profiles.map((p) => ({ value: p.id, label: consoleLabel(p) }))}
-          hint={tr(
+        <h2 className="break-words text-base font-semibold" data-testid="settings-ps5-name">
+          {consoleLabel(profile)}
+        </h2>
+        <p className="text-sm text-[var(--color-muted)]">
+          {tr(
             "settings_ps5_picker_hint",
             undefined,
             "These settings belong to this PS5 only. Each of your consoles keeps its own, and they follow it to your other devices.",
           )}
-          data-testid="settings-ps5-picker"
-          className="md:max-w-md"
-        />
+        </p>
       </div>
       {/* Keyed by console: per-console panels reload their state for the one picked. */}
       <Ps5SettingsBody key={profile.id} profile={profile} />

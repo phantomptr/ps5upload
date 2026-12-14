@@ -42,7 +42,7 @@ export function whyText(tr: Tr, why: string | null): string | null {
 
 export interface OutCardProps {
   view: SelfView | null;
-  /** The PS5s in the app, and the one a code would be for. */
+  /** The PS5s in the app, and the one a code would be for: the console tab picked at the top. */
   consoles: Array<{ host: string; name: string }>;
   addr: string | null;
   leftS: number;
@@ -51,7 +51,6 @@ export interface OutCardProps {
   busy: boolean;
   failed: string | null;
   copied: boolean;
-  onPick: (host: string) => void;
   onStart: () => void;
   onMake: () => void;
   onCancel: () => void;
@@ -141,7 +140,6 @@ export function OutCard(p: OutCardProps) {
         </div>
       ) : unpaired ? (
         <div className="space-y-3" data-testid="pfd-unpaired">
-          {p.consoles.length > 1 && <ConsolePick consoles={p.consoles} addr={p.addr} onPick={p.onPick} />}
           <p className="text-sm">{tr("ad_not_paired", { console: name }, `${name} isn't set up for Play yet. Set it up once here, then your other devices can play it.`)}</p>
           <Button variant="primary" leftIcon={<ListChecks size={14} />} onClick={p.onSetUp} data-testid="pfd-set-up">
             {tr("play_setup_title", undefined, "Set up Play")}
@@ -169,8 +167,7 @@ export function OutCard(p: OutCardProps) {
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-end gap-3">
-            {p.consoles.length > 1 && <ConsolePick consoles={p.consoles} addr={p.addr} onPick={p.onPick} />}
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               variant="primary"
               onClick={p.warned ? p.onMake : p.onStart}
@@ -180,6 +177,11 @@ export function OutCard(p: OutCardProps) {
             >
               {tr("pfd_get_code", undefined, "Get a code")}
             </Button>
+            {p.consoles.length > 1 && (
+              <span className="text-sm text-[var(--color-muted)]" data-testid="pfd-for">
+                {tr("ad_code_for", { console: name }, `For ${name}`)}
+              </span>
+            )}
           </div>
           <p className="text-xs text-[var(--color-muted)]" data-testid="pfd-how">
             {v?.code && p.leftS <= 0
@@ -194,20 +196,6 @@ export function OutCard(p: OutCardProps) {
         </p>
       )}
     </section>
-  );
-}
-
-function ConsolePick({ consoles, addr, onPick }: { consoles: OutCardProps["consoles"]; addr: string; onPick: (h: string) => void }) {
-  return (
-    <Select
-      label="PS5"
-      block={false}
-      className="min-w-[12rem] max-w-full"
-      value={addr}
-      onChange={(e) => onPick(e.target.value)}
-      options={consoles.map((c) => ({ value: c.host, label: c.name }))}
-      data-testid="pfd-which"
-    />
   );
 }
 
@@ -341,8 +329,7 @@ export function AnotherDevice({ code, onRoomCode }: { code: string | null; onRoo
   const profiles = useRosterStore((s) => s.profiles);
   const current = useConnectionStore((s) => s.host)?.trim() || null;
   const consoles = profiles.map((x) => ({ host: hostOf(x.host), name: x.name?.trim() || hostOf(x.host) }));
-  const [picked, setPicked] = useState<string | null>(null);
-  const addr = picked ?? (current && consoles.some((c) => c.host === hostOf(current)) ? hostOf(current) : (consoles[0]?.host ?? null));
+  const addr = current && consoles.some((c) => c.host === hostOf(current)) ? hostOf(current) : (consoles[0]?.host ?? null);
   useSelfHostPoll(1000, addr);
   const view = useSelfHost((s) => s.view);
   const readError = useSelfHost((s) => s.error);
@@ -356,6 +343,13 @@ export function AnotherDevice({ code, onRoomCode }: { code: string | null; onRoo
     const t = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(t);
   }, []);
+  // Another console tab: what went wrong was about the one before.
+  const [failedFor, setFailedFor] = useState(addr);
+  if (failedFor !== addr) {
+    setFailedFor(addr);
+    setFailed(null);
+    setAsking(false);
+  }
   const make = async () => {
     if (!addr) return;
     setBusy(true);
@@ -392,10 +386,6 @@ export function AnotherDevice({ code, onRoomCode }: { code: string | null; onRoo
           busy={busy}
           failed={failed ?? readError}
           copied={copied}
-          onPick={(h) => {
-            setPicked(h);
-            setFailed(null);
-          }}
           onStart={() => setAsking(true)}
           onMake={() => void make()}
           onCancel={() => setAsking(false)}
@@ -409,14 +399,7 @@ export function AnotherDevice({ code, onRoomCode }: { code: string | null; onRoo
                 window.setTimeout(() => setCopied(false), 1500);
               });
           }}
-          onSetUp={() => {
-            // Set up is about the console selected in the app.
-            if (addr && current && hostOf(current) !== addr) {
-              const to = profiles.find((x) => hostOf(x.host) === addr);
-              if (to) useRosterStore.getState().setActive(to.id);
-            }
-            navigate("/play/setup");
-          }}
+          onSetUp={() => navigate("/play/setup")}
           onAdd={() => navigate("/connection?add=1")}
         />
         {here}

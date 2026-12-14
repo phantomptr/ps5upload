@@ -727,6 +727,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ps5/payload/load-console"),
     ("POST", "/api/ps5/peripheral"),
     ("GET", "/api/ps5/pkg/metadata"),
+    ("POST", "/api/ps5/pkg/name"),
     ("GET", "/api/ps5/pkg/scan-external"),
     ("GET", "/api/ps5/pldmgr"),
     ("POST", "/api/ps5/pldmgr/autoload"),

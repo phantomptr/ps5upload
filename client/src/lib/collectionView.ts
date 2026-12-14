@@ -32,6 +32,20 @@ export const COLLECTION_FILTERS: CollectionFilter[] = [
 
 export type CollectionPlatform = "all" | "PS5" | "PS4" | "PS3" | "other";
 
+/** Games, or the rest: media apps and homebrew (#1233). */
+export type CollectionKind = "all" | "games" | "apps";
+
+/** A store title ID (PS5, PS4, PS3, and the discs before them); homebrew makes up its own. */
+const STORE_ID = /^(PP[A-Z]{2}|CU[A-Z]{2}|B[CL][A-Z]{2}|NP[A-Z]{2}|S[CL][A-Z]{2})\d{5}$/;
+const TITLE_ID = /^[A-Z]{4}\d{5}$/;
+
+/** An app or homebrew: the title says so itself, or its title ID is none of the store's. What
+ *  has no title ID at all stays with the games. */
+export function isAppTitle(g: Pick<CollectionGame, "game_id" | "app">): boolean {
+  const id = g.game_id.toUpperCase();
+  return !!g.app || (TITLE_ID.test(id) && !STORE_ID.test(id));
+}
+
 export type CollectionSort =
   | "title-asc"
   | "title-desc"
@@ -116,6 +130,7 @@ export interface CollectionQuery extends CollectionContext {
   search: string;
   filter: CollectionFilter;
   platform: CollectionPlatform;
+  kind?: CollectionKind;
   sort: CollectionSort;
   console?: ConsoleFilter;
   /** The selected console's state per game; absent when no console is connected. */
@@ -258,6 +273,7 @@ export function viewGames(
       (g) =>
         matchesFilter(g, q.filter, q) &&
         matchesPlatform(g, q.platform) &&
+        (!q.kind || q.kind === "all" || isAppTitle(g) === (q.kind === "apps")) &&
         matchesConsole(g, q.console, q.consoleStates, q.consoleFw, q) &&
         matchesSearch(g, q.search),
     )

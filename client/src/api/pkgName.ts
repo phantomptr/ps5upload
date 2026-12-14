@@ -4,6 +4,7 @@
 // so the desktop app, the browser build and the Docker build take the same path.
 
 import { getEngineUrl } from "../state/engine";
+import { mgmtAddr } from "../lib/addr";
 import { ENGINE_LONG_TIMEOUT_MS, engineFetch } from "../lib/engineFetch";
 
 /** Why a package's name can't be changed. `code`: `retail` (an official package), `patch`
@@ -123,4 +124,38 @@ export async function setPkgNames(path: string, names: Record<string, string>): 
     timeoutMs: ENGINE_LONG_TIMEOUT_MS,
   });
   return answer<PkgRenamed>(res);
+}
+
+/** The name to install a package on the PS5 with (#1230), and whether every language gets it. */
+export interface PkgRename {
+  name: string;
+  allLanguages: boolean;
+}
+
+async function onConsole<T>(host: string, body: Record<string, unknown>): Promise<T> {
+  const res = await engineFetch(`${getEngineUrl()}/api/ps5/pkg/name`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ addr: mgmtAddr(host), ...body }),
+    timeoutMs: CONSOLE_NAME_TIMEOUT_MS,
+  });
+  return answer<T>(res);
+}
+
+/** A big package's container, read and written back on a slow USB drive (the helper's own limit
+ *  is 3 minutes). */
+const CONSOLE_NAME_TIMEOUT_MS = 200_000;
+
+/** [`readPkgName`] for a package file on the PS5 (#1230). */
+export async function readConsolePkgName(host: string, path: string): Promise<PkgNames> {
+  const names = await onConsole<PkgNames>(host, { path });
+  if (!names || typeof names.name !== "string" || !Array.isArray(names.entries)) {
+    throw new Error("the PS5 did not say what the package is named");
+  }
+  return names;
+}
+
+/** [`setPkgName`] for a package file on the PS5: changed in that file, there. */
+export function renameConsolePkg(host: string, path: string, to: PkgRename): Promise<PkgRenamed> {
+  return onConsole<PkgRenamed>(host, { path, name: to.name, all_languages: to.allLanguages });
 }

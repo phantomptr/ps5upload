@@ -9,7 +9,7 @@
 import { backoffMs, netFailure } from "./joinProtocol";
 import type { MotionReading } from "./motion";
 import { gamepadsOf } from "./nativePad";
-import { padTouchState } from "./padTouchpad";
+import { padPsHeld, padTouchState } from "./padTouchpad";
 import { deadzonesFor, profileFor } from "./padProfiles";
 import { IDLE_PAD, mergePads, PadButton, padFromGamepads, type PadState } from "./remotePlayStream";
 
@@ -340,7 +340,7 @@ export class PadClient {
     // A controller's own touchpad (lib/padTouchpad.ts), else the strip on the screen.
     const pt = padTouchState();
     const merged = mergePads(pads, touch);
-    const buttons = pt.click ? merged.buttons | PadButton.TOUCHPAD : merged.buttons;
+    const buttons = merged.buttons | (pt.click ? PadButton.TOUCHPAD : 0) | (padPsHeld() ? PadButton.PS : 0);
     return { ...merged, buttons, touch: pt.touch ?? touch.touch ?? null, motion: this.o.motion?.() ?? null };
   }
 

@@ -51,6 +51,7 @@ pub mod payload_library;
 pub mod payload_lifecycle;
 pub mod payload_manager;
 pub mod pkg_install;
+pub mod pkg_name;
 pub mod process_mgr;
 pub mod profile;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

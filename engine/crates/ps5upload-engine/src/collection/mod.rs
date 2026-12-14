@@ -61,6 +61,10 @@ pub struct PkgInfo {
     /// `base`, `patch` or `dlc`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kind: String,
+    /// The title says it is an app, not a game (for the library's Games / Apps & homebrew
+    /// filter, #1233). Files read before 13.1.37 say nothing until they are read again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app: bool,
     #[serde(default)]
     pub kind_confident: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -138,6 +142,9 @@ pub struct Game {
     pub game_id: String,
     pub title: String,
     pub platform: String,
+    /// One of its files says it is an app ([`PkgInfo::app`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app: bool,
     #[serde(default)]
     pub sources: Vec<String>,
     pub locations: Vec<Location>,

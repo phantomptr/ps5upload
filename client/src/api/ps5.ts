@@ -4399,6 +4399,8 @@ export interface InstalledTitle {
   /** The title ID the game keeps its saves under when another edition's (param.json
    *  `savedata.titleIdForSharing`, #1119); absent when it is the game's own. */
   saveTitleId?: string;
+  /** It says it is an app, not a game (#1233). */
+  app?: boolean;
 }
 
 export interface InstalledAppsResult {
@@ -4427,6 +4429,7 @@ export async function appsInstalled(
       source?: string;
       system?: boolean;
       save_title_id?: string;
+      app?: boolean;
     }>;
     registered_unavailable?: boolean;
     incomplete?: boolean;
@@ -4442,6 +4445,7 @@ export async function appsInstalled(
       source: t.source ?? "",
       system: !!t.system,
       ...(t.save_title_id ? { saveTitleId: t.save_title_id.toUpperCase() } : {}),
+      ...(t.app ? { app: true } : {}),
     }));
   return {
     titles,

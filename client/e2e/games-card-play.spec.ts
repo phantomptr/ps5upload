@@ -91,3 +91,39 @@ for (const width of [1280, 390]) {
     await expect(play).toHaveAccessibleName("Close game: Astro Bot");
   });
 }
+
+for (const width of [1280, 390]) {
+  test(`Games or apps & homebrew, and with a platform (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => window.localStorage.setItem("ps5upload.host", "192.168.1.100"));
+    await routeEngine(page, (path) => {
+      if (path === "/api/version") return { version: "9.1.0", caps: {} };
+      if (path === "/api/ps5/status") return status;
+      if (path === "/api/ps5/apps/installed")
+        return {
+          titles: [
+            { title_id: "PPSA01234", title_name: "Astro Bot", origin: "pkg" },
+            { title_id: "CUSA00900", title_name: "Bloodborne", origin: "pkg" },
+            { title_id: "PPSA01650", title_name: "YouTube", origin: "pkg", app: true },
+            { title_id: "PLDM00001", title_name: "Payload Manager", origin: "registered", app: true },
+          ],
+        };
+      return {};
+    });
+    await page.goto("/games", { waitUntil: "domcontentloaded" });
+    const cards = page.getByTestId("collection-card");
+    await expect(cards).toHaveCount(4, { timeout: 30_000 });
+    const kind = page.getByRole("combobox", { name: "Games and apps" });
+    await kind.selectOption("apps");
+    await expect(cards).toHaveCount(2);
+    await expect(cards.filter({ hasText: "YouTube" })).toBeVisible();
+    await kind.selectOption("games");
+    await expect(cards).toHaveCount(2);
+    await page.getByText("PS4", { exact: true }).first().click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText("Bloodborne");
+    const el = page.locator("[data-scroll-root]:visible");
+    expect(await el.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    if (process.env.KIND_SHOTS) await page.screenshot({ path: `${process.env.KIND_SHOTS}/kind-${width}.png` });
+  });
+}

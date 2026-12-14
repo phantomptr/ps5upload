@@ -673,6 +673,11 @@ value = 216
 name = "METHOD_INSTALL_HELP"
 ty = "u16"
 value = 217
+# Name on the PS5: a package file's name, read and changed on the console, #1230 (payload/src/webui_pkg.c)
+[[const]]
+name = "METHOD_PKG_NAME"
+ty = "u16"
+value = 218
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"

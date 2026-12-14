@@ -458,6 +458,9 @@
 /* "Install through <computer>", #1170 (install_help.c) */
 #define MGMT_FRAME_INSTALL_HELP 406u
 #define MGMT_FRAME_INSTALL_HELP_ACK 407u
+/* a package file's name, #1230 (webui_pkg.c) */
+#define MGMT_FRAME_PKG_NAME 408u
+#define MGMT_FRAME_PKG_NAME_ACK 409u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -10155,6 +10158,16 @@ static int sync_install_help(const char *hex, const char *body, size_t n, char *
 static int handle_install_help(runtime_state_t *state, const char *body, uint64_t body_len) {
     (void)state;
     return sync_reply(MGMT_FRAME_INSTALL_HELP_ACK, INSTALL_HELP_OUT_MAX, sync_install_help, body, body_len);
+}
+
+static int sync_pkg_name(const char *hex, const char *body, size_t n, char *out, size_t cap) {
+    (void)hex;
+    return webui_pkg_name_call(body, n, out, cap);
+}
+
+static int handle_pkg_name(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)state;
+    return sync_reply(MGMT_FRAME_PKG_NAME_ACK, WEBUI_PKG_NAME_CALL_MAX, sync_pkg_name, body, body_len);
 }
 
 static int handle_folder_rebind(runtime_state_t *state, const char *body, uint64_t body_len) {

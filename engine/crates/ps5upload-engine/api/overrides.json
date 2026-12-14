@@ -992,6 +992,9 @@
   "POST /api/ps5/install-help": {
    "summary": "Turn installing for the PS5's own page on or off for a console"
   },
+  "POST /api/ps5/pkg/name": {
+   "summary": "Read or change the name a package file on the console gives its game"
+  },
   "POST /api/ps5/folder-rebind": {
    "summary": "Read or set whether the helper mounts registered folder games again after a restart"
   },

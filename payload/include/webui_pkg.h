@@ -66,6 +66,13 @@ int webui_pkg_name_json(const char *path, char *out, size_t cap, const char **ca
 int webui_pkg_rename(const char *path, const pkg_name_change_t *chg, char *out, size_t cap, const char **cause,
                      char *detail, size_t dcap);
 
+/* The app's way to both (management method pkg.name, #1230): {"op":"read","path"} ->
+ * {"ok":true,"names":{..}}, {"op":"rename","path","name"[,"all_languages":true]} ->
+ * {"ok":true,"renamed":{..}}, or {"ok":false,"err":"<cause>","detail":"<reason>"}. Returns the
+ * length written into out, or -1 when it does not fit. */
+#define WEBUI_PKG_NAME_CALL_MAX (128u * 1024u)
+int webui_pkg_name_call(const char *body, size_t n, char *out, size_t cap);
+
 /* Registers AVA1_JOB_OP_PKG_INSTALL with ava1_op.c. */
 void webui_pkg_register_ops(void);
 

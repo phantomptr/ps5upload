@@ -6,6 +6,15 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **PS button on a Mac: presses no longer get lost in Play.** Sometimes macOS stops passing a PlayStation controller's PS button on to apps until the controller is reconnected, so it did nothing on the PS5 (seen with a DualSense Edge). The app now reads the button from the controller itself, like its touchpad: a short press opens the control center, a long one the home screen.
+- **One place to choose the PS5:** **Play › Another device** and **Settings › This PS5** had their own PS5 list that could name a different PS5 than the tab at the top. Both now use the PS5 picked in the top tabs, and stay open when you pick another one.
+- **Play Rooms on a phone: the chat and mic buttons no longer cover R1 and ○ (#1236).** With the on-screen controller showing, they sit together in a free spot: under the touchpad strip when you hold the phone sideways, above the controller when you hold it upright.
+- **Games library: show only games, or only apps & homebrew (#1233).** A new filter next to PS5 / PS4, and the two work together. A title counts as an app when it says so itself or when its ID isn't a store one; homebrew that uses a store ID and calls itself a game stays with the games.
+- **Name a game when installing it from a USB drive (#1230).** **Upload & Install › Install from USB / external drive** has **Install with another name…** in a package's "…" menu, and **Files** asks for the name when you press **Install** on a package. The PS5 installs a copy, and only that copy gets the new name: your file on the drive isn't changed. It works for fake packages, not official ones. Send the new helper to the PS5 first.
+- **Installing homebrew such as PS5Upload Play: no more long wait at "verifying".** When an app's ID starts with `FAKE`, PS5Upload never noticed that the PS5 had finished, waited about 4 minutes and then said it couldn't confirm the install. It now sees it within seconds.
+
+## 13.1.36
+
 - **Play your PS5 from anywhere, with nobody at home:** your other device (a car, a laptop, a TV, a phone) now starts Play itself. Type the code from home once, or choose **Remember**, and press Play: PS5Upload at home wakes the PS5, starts the stream and shows each step on your device. When you leave, Play ends by itself in a minute or two. At home you see one line with who is playing, **End** and **Watch here**, and the computer stays awake while you play. To keep the old way, turn off **Let my devices start Play and wake the PS5**. Not tested in a car yet.
 - **Play has three tabs:** **Play here**, **Another device** and **Rooms**. Under **Another device** you get the code, rename or forget your devices and choose the picture for them, or play a PS5 at another place on this device with a code from there.
 - **New page, ps5upload.phantomptr.com/play:** play your own PS5, join a friend's room or find an open one, from any browser. **My PS5** and **Rooms** share its menu, and any code box takes a room code, a code from home or a link.

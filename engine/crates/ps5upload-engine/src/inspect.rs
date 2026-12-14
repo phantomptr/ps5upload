@@ -64,6 +64,9 @@ pub struct Identity {
     /// that can be read. `platform` falls back to it when the title id says nothing.
     pub exe_platform: Option<String>,
     pub category: String,
+    /// It says it is an app (a media app, a tool), not a game ([`is_app_category`]).
+    #[serde(skip)]
+    pub app: bool,
     /// `game`, `update`, `dlc`, `app` or `other`.
     pub content_type: String,
     pub region: Option<String>,
@@ -150,6 +153,17 @@ pub fn region_of(content_id: &str) -> Option<String> {
         }
         .to_string(),
     )
+}
+
+/// A PS5 title's `applicationCategoryType`: 0 is a game; 65536 (YouTube), 66048 (a link tile) and
+/// their like are apps. The streamed kinds above 0xFFFFFF are games.
+pub fn is_app_category(category_type: u64) -> bool {
+    (0x1_0000..=0xFF_FFFF).contains(&category_type)
+}
+
+/// A PS4 PARAM.SFO `CATEGORY`: `gd` is a game, `gda`, `gde`, `gdk`… are the kinds of app.
+pub fn is_app_sfo(category: &str) -> bool {
+    category.len() > 2 && category.starts_with("gd")
 }
 
 pub fn content_type_of(category: &str) -> String {
@@ -276,6 +290,10 @@ pub(crate) fn apply_param_json(g: &mut GameInspection, v: &serde_json::Value) {
             }
         }
     }
+    g.identity.app |= obj
+        .get("applicationCategoryType")
+        .and_then(|c| c.as_u64())
+        .is_some_and(is_app_category);
     // A PS5 application declares `applicationCategoryType` 0 instead of a
     // category (a package's own header says game or patch, and wins).
     if g.identity.category.is_empty()

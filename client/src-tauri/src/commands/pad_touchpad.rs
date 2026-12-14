@@ -11,6 +11,10 @@
 //! own calibration as SDL does, go to the page as `pad-motion` events and on to the console's
 //! state packet (engine rp_stream/feedback.rs), so gyro aiming and tilt work.
 //!
+//! They carry the PS button too: macOS sometimes stops passing it on to apps until the pad is
+//! reconnected (seen with a DualSense Edge), so it goes with the touchpad and the page adds it to
+//! what it reads itself.
+//!
 //! Shared access: the device is opened non-exclusively on macOS (`macos-shared-device`) and
 //! never switched into another report mode, so the system's own controller support
 //! (GameController, WebView2, the Gamepad API) keeps reading it as before. The only writes are
@@ -51,11 +55,12 @@ pub struct Finger {
     pub y: u16,
 }
 
-/// The touchpad part of one input report: up to two fingers and the click.
+/// The touchpad part of one input report (up to two fingers and the click), and the PS button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TouchReport {
     pub fingers: [Option<Finger>; 2],
     pub click: bool,
+    pub ps: bool,
 }
 
 /// The touchpad in a DualSense input report, as read with its report id first: USB report
@@ -88,6 +93,7 @@ pub fn parse_dualsense_report(buf: &[u8]) -> Option<TouchReport> {
     Some(TouchReport {
         fingers: [finger(32), finger(36)],
         click: state[9] & 0x02 != 0,
+        ps: state[9] & 0x01 != 0,
     })
 }
 
@@ -131,6 +137,7 @@ pub fn parse_ds4_report(buf: &[u8], adapter: bool) -> Option<TouchReport> {
     Some(TouchReport {
         fingers: [finger(34), finger(38)],
         click: state[6] & 0x02 != 0,
+        ps: state[6] & 0x01 != 0,
     })
 }
 
@@ -324,11 +331,12 @@ pub struct MotionEvent {
     pub t: u32,
 }
 
-/// What the page is told: the finger it follows (raw x 0-1919, y 0-1079) and the click.
+/// What the page is told: the finger it follows (raw x 0-1919, y 0-1079), the click and the PS button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct TouchEvent {
     pub touch: Option<[u16; 2]>,
     pub click: bool,
+    pub ps: bool,
 }
 
 /// Follows one finger from the moment it lands until it lifts, so a second finger never makes
@@ -362,6 +370,7 @@ impl Follower {
         TouchEvent {
             touch: touch.map(|f| [f.x.min(1919), f.y.min(1079)]),
             click: r.click,
+            ps: r.ps,
         }
     }
 }
@@ -379,7 +388,7 @@ pub(crate) mod reader {
     static RUNNING: Mutex<Option<(Arc<AtomicBool>, Arc<AtomicBool>)>> = Mutex::new(None);
 
     /// Moves closer together than this are coalesced (the pad reports at 250 Hz or more; the
-    /// page reads once a frame). A lift, a landing or a click is always sent at once.
+    /// page reads once a frame). A lift, a landing, a click or the PS button is always sent at once.
     const MOVE_EVERY: Duration = Duration::from_millis(8);
     /// Motion readings closer together than this are skipped (the page reads once a frame;
     /// each reading carries its own sensor time, so the console's orientation stays right).
@@ -807,7 +816,10 @@ pub(crate) mod reader {
             if ev == sent {
                 continue;
             }
-            let moved_only = ev.click == sent.click && ev.touch.is_some() && sent.touch.is_some();
+            let moved_only = ev.click == sent.click
+                && ev.ps == sent.ps
+                && ev.touch.is_some()
+                && sent.touch.is_some();
             if moved_only && sent_at.elapsed() < MOVE_EVERY {
                 continue;
             }
@@ -1063,7 +1075,33 @@ mod tests {
         assert_eq!(ev(&mut f, one.clone()).touch, None);
         assert_eq!(ev(&mut f, one).touch, Some([1500, 900]));
         // All up.
-        assert_eq!(ev(&mut f, usb(false, UP, UP)), TouchEvent::default());
+        // (The made-up reports hold PS.)
+        assert_eq!(
+            ev(&mut f, usb(false, UP, UP)),
+            TouchEvent {
+                ps: true,
+                ..Default::default()
+            }
+        );
+    }
+
+    /// macOS can stop passing the PS button on to the web view: it comes from here.
+    #[test]
+    fn the_ps_button_is_reported_on_every_controller_and_let_go() {
+        let cases = [
+            (0x0df2, usb(false, UP, UP), 10),
+            (0x0ce6, bt(false, UP, UP), 11),
+            (0x09cc, ds4(0x01, 64, 1, false, UP, UP), 7),
+            (0x05c4, ds4(0x11, 78, 3, false, UP, UP), 9),
+        ];
+        for (pid, mut b, at) in cases {
+            for held in [false, true, false] {
+                b[at] = u8::from(held);
+                let mut f = Follower::default();
+                let e = f.next(&parse_touch_report(pid, &b).unwrap());
+                assert_eq!((e.ps, e.click), (held, false), "{pid:#x}");
+            }
+        }
     }
 
     #[test]
@@ -1074,7 +1112,8 @@ mod tests {
             e,
             TouchEvent {
                 touch: Some([10, 20]),
-                click: true
+                click: true,
+                ps: true
             }
         );
         assert!(ev(&mut f, bt(true, UP, UP)).click);
