@@ -1576,6 +1576,8 @@ saves_sync_needs_you_banner: "Spielstand-Sync braucht dich ({count}). Was zu tun
 saves_sync_needs_you_show: "Nur diese zeigen",
 saves_sync_other_user: "Spielstand-Sync gleicht die Spielstände von {synced} zwischen beiden PS5 ab, nicht die von {user}. Um {user} dazuzunehmen: „Weitere hinzufügen“ in den Sicherungs- und Sync-Einstellungen.",
 saves_sync_other_user_show: "Spielstände von {user} zeigen",
+saves_sync_pair_one_user: "Spielstände von {user} auf {a} und {b}",
+saves_sync_pair_users: "{aUser} auf {a} und {bUser} auf {b}",
 saves_sync_elsewhere: "Nur auf der anderen PS5 ({count})",
 saves_sync_elsewhere_hint: "Spielstände des synchronisierten Nutzers, die diese PS5 nicht hat",
 saves_sync_chip_hint: "Spielstand-Sync mit {console}: Stand zeigen",
