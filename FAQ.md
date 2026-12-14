@@ -1005,11 +1005,15 @@ are kept in: its own folder, wherever it is installed, or `/data/psswanstation` 
 them under **PS1 emulator (PSSwanStation)**, with the same **Back up now** and **Restore**.
 
 **Q: How does save sync between two PS5s work?**
-It keeps a user's saves the same on two PS5s (13.0.0). In **Saves › Save sync**, press **Keep in
-step with another PS5**, pick the user on this PS5, the other PS5 and the user there, then turn on
-**Keep this game's save in step** for a game. After you close the game on one PS5, its save is
-copied to the other, as long as the game isn't running there and that save hasn't changed since
-the last sync.
+It keeps a user's saves the same on two PS5s (13.0.0). In **Saves › Backup and sync settings ›
+Save sync**, press **Keep in step with another PS5** and pick the user on this PS5, the other PS5
+and the user there. Each pair keeps one user's saves in step and says whose (to sync another user's
+too, use **Add another**). Every save of that user then shows where it stands on its own row in the
+list: click that label to open what you can do, such as send it, pick the side to keep, or turn on
+**Keep this game's save in step**. After you close the game on one PS5, its save is copied to the
+other, as long as the game isn't running there and that save hasn't changed since the last sync.
+Saves that are only on the other PS5 are listed under **Only on …**, and the **Save sync** filter
+shows only the saves in one state, such as those that need you.
 
 - **Both changed?** Both are backed up and you pick which to keep (**Conflict: choose**); nothing is
   overwritten without asking. The save that gets replaced is always backed up first.
