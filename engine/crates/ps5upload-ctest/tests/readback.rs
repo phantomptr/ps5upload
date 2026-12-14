@@ -249,12 +249,11 @@ impl Drop for Pace {
     }
 }
 
-/// #986: the console reads back slower than the data arrives. It holds the engine's credit back until
-/// its read-back catches up, and the engine's sender waits for it (no stall, no failure) instead of
-/// leaving most of the file to read back after its last byte. A byte changed on the drive meanwhile is
-/// still found and the file sent again.
+/// #986: the console reads back slower than the data arrives. It leaves the rest of the file to read back
+/// after its last byte, and the data never waits for it (AVA1 1.0.18; it held the engine's credit back
+/// before). A byte changed on the drive meanwhile is still found and the file sent again.
 #[test]
-fn a_console_that_reads_back_slower_than_it_writes_holds_the_data_and_still_finds_a_bad_byte() {
+fn a_console_that_reads_back_slower_than_it_writes_holds_nothing_and_still_finds_a_bad_byte() {
     let lines = log_lines();
     let rig = Rig::new("rb-pace", true);
     let src = rig.src(&[("big.bin", 48 * MIB + 7), ("small.txt", 1000)]);
@@ -263,7 +262,7 @@ fn a_console_that_reads_back_slower_than_it_writes_holds_the_data_and_still_find
     // one included), so the read-back falls more than 4 MiB behind whatever the machine. That
     // needs the reads to start with the first durable range (`Rig::new` sets the piece size and
     // the lag to 0): with AVA1 1.0.17's defaults nothing of a 48 MiB file is read before its last
-    // byte, and a hold was taken only if a read-back thread got to the file before its commit.
+    // byte.
     let _p = Pace::new(4 * MIB as u64, 2000);
     unsafe { ava1_test_readback_corrupt(1, 40 * MIB as u64 + 3) };
     let r = rig.upload(&src, true, 0x87).expect("the upload ends OK");
@@ -272,9 +271,10 @@ fn a_console_that_reads_back_slower_than_it_writes_holds_the_data_and_still_find
         0,
         "the change was made"
     );
-    assert!(
-        unsafe { ava1_test_readback_pace_holds() } > holds,
-        "the console never held the data for its read-back"
+    assert_eq!(
+        unsafe { ava1_test_readback_pace_holds() },
+        holds,
+        "the console held the data for its read-back"
     );
     same_tree(&src, &rig.t.join("dest"), &["big.bin", "small.txt"]);
     let ack: serde_json::Value = serde_json::from_str(&r.commit_ack_body).unwrap();
