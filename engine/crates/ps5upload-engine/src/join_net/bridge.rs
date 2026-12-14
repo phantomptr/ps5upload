@@ -510,6 +510,12 @@ async fn session(ws: WebSocket, ip: IpAddr, allowed: bool, conf: Conf) {
         Ok(b) => b,
         Err(Fail::Why(why)) => return refuse(app, why).await,
         Err(Fail::NoDirect(reason)) => {
+            crate::log_at!(
+                Info,
+                "together",
+                "join bridge: failed: no_direct ({reason}) after {} ms",
+                started.elapsed().as_millis()
+            );
             app.say(serde_json::json!({"bridge": "failed", "why": "no_direct", "reason": reason}));
             return app.finish().await;
         }
@@ -2050,7 +2056,8 @@ mod tests {
             app_text(&mut ps5).await,
             serde_json::json!({"bridge": "connecting"})
         );
-        assert_eq!(app_text(&mut ps5).await["bridge"], "open");
+        let said = app_text(&mut ps5).await;
+        assert_eq!(said["bridge"], "open", "{said}");
         let _host = tokio::time::timeout(Duration::from_secs(10), sessions.recv())
             .await
             .expect("the host's channel opened")
@@ -2111,7 +2118,8 @@ mod tests {
             app_text(&mut ps5).await,
             serde_json::json!({"bridge": "connecting"})
         );
-        assert_eq!(app_text(&mut ps5).await["bridge"], "open");
+        let said = app_text(&mut ps5).await;
+        assert_eq!(said["bridge"], "open", "{said}");
         tokio::time::sleep(Duration::from_millis(300)).await;
         ps5.close(None).await.unwrap();
         until("the bridge gone", || count() == 0).await;

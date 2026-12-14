@@ -943,12 +943,27 @@ pub(crate) fn outside_shared(ip: IpAddr) -> bool {
 
 static NET: Mutex<Option<Arc<Net>>> = Mutex::new(None);
 
-/// Every port a driver started on in this process (the tests'). The driver runs in the runtime
-/// of the test that started it and a new one starts when that test ends, so [`NET_PORT`] read
-/// once is not always the port of the driver that mapped a test's room: a test telling the
-/// driver's mappings from others' checks against all of them.
+/// Every port a driver started on in this process (the tests'): a test telling the driver's
+/// router mappings from others' checks against all of them.
 #[cfg(test)]
 pub(crate) static TEST_DRIVER_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// The tests' driver runs in a runtime of its own that outlives every test, as the engine's one
+/// runtime outlives every room. In the runtime of the test that started it, it ended with that
+/// test: another test's room kept sending guests' offers to the ended driver, and nobody answered
+/// (the flaky `the_bridge_maps_its_own_port…`, #1220).
+#[cfg(test)]
+fn test_driver_runtime() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("test-rtc-driver")
+            .build()
+            .expect("the tests' driver runtime")
+    })
+}
 
 /// The tests' state dumps: is a driver running now (its task not ended)?
 #[cfg(test)]
@@ -966,7 +981,10 @@ pub(crate) async fn net() -> Option<Arc<Net>> {
     if let Some(n) = alive(&NET.lock().unwrap_or_else(|e| e.into_inner())) {
         return Some(n);
     }
+    #[cfg(not(test))]
     let n = start().await?;
+    #[cfg(test)]
+    let n = test_driver_runtime().spawn(start()).await.ok()??;
     let mut g = NET.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(other) = alive(&g) {
         return Some(other); // another start won; this one's sockets close with its task
