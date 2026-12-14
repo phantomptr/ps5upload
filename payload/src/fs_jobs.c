@@ -16,6 +16,7 @@
 #include "ava1_data.h"
 #include "ava1_app_gen.h"
 #include "ava1_op.h"
+#include "ava1_platform.h"
 #include "blake3.h"
 #include "cross_device.h"
 #include "path_policy.h"
@@ -1001,7 +1002,59 @@ static int open_for_read(ava1_op_ctx_t *c, const char *args, const char *tag, ch
     return fd;
 }
 
-enum { READ_BUF = 64 * 1024 };
+enum { READ_BUF = 64 * 1024, READ_BIG = 4 * 1024 * 1024, READ_ALIGN = 64 * 1024 };
+
+/* A file read once from start to end (a checksum). A big one is read in large pieces past the page cache: the
+ * console's drives give such reads several times what 64 KiB cached ones get, and the cache keeps what others use.
+ * Where direct I/O is refused, or the path is not the open file any more, the open descriptor is read as before. */
+typedef struct {
+    int fd, dfd; /* dfd: direct I/O, or -1 */
+    unsigned char *buf;
+    size_t cap;
+    uint64_t off;
+} seq_read_t;
+
+static int seq_open(seq_read_t *r, int fd, const char *path, uint64_t size) {
+    void *b = NULL;
+    memset(r, 0, sizeof *r);
+    r->fd = fd;
+    r->dfd = -1;
+    r->cap = size > READ_BIG ? READ_BIG : READ_BUF;
+    if (posix_memalign(&b, READ_ALIGN, r->cap) != 0) {
+        r->cap = READ_BUF;
+        if (posix_memalign(&b, READ_ALIGN, r->cap) != 0) return -1;
+    }
+    r->buf = b;
+    if (r->cap == READ_BIG) {
+        struct stat a, d;
+        r->dfd = ava1_platform_open_direct(path);
+        if (r->dfd >= 0 && !(fstat(fd, &a) == 0 && fstat(r->dfd, &d) == 0 && a.st_dev == d.st_dev && a.st_ino == d.st_ino)) {
+            close(r->dfd);
+            r->dfd = -1;
+        }
+    }
+    return 0;
+}
+
+/* The next bytes into r->buf: their count, 0 at the end, -1 with errno. */
+static ssize_t seq_next(seq_read_t *r) {
+    for (;;) {
+        ssize_t k = pread(r->dfd >= 0 ? r->dfd : r->fd, r->buf, r->cap, (off_t)r->off);
+        if (k < 0 && errno == EINTR) continue;
+        if (r->dfd >= 0 && (k < 0 || k % READ_ALIGN)) { /* refused, or the file's end: the rest through the cache */
+            close(r->dfd);
+            r->dfd = -1;
+            if (k <= 0) continue;
+        }
+        if (k > 0) r->off += (uint64_t)k;
+        return k;
+    }
+}
+
+static void seq_close(seq_read_t *r) {
+    if (r->dfd >= 0) close(r->dfd);
+    free(r->buf);
+}
 
 /* HASH {"path"}: BLAKE3 of one file, 64 KiB at a time. Result {"path","size","hash"}. */
 static int op_hash(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
@@ -1009,36 +1062,38 @@ static int op_hash(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
     char path[1024], esc[2100], hex[BLAKE3_OUT_LEN * 2 + 1], resp[2300];
     struct stat st;
     uint8_t digest[BLAKE3_OUT_LEN];
-    unsigned char *buf = malloc(READ_BUF);
+    seq_read_t rd;
     blake3_hasher *hasher = malloc(sizeof *hasher);
     int fd, status = AVA1_STATUS_OK, len;
     size_t i, o = 0;
     (void)arg;
     (void)n;
-    if (!buf || !hasher) {
-        free(buf);
-        free(hasher);
+    if (!hasher) {
         ava1_op_message(c, "fs_hash_oom");
         return AVA1_ERR_INTERNAL;
     }
     fd = open_for_read(c, (const char *)args, "fs_hash", path, sizeof path, &st, &status);
     if (fd < 0) {
-        free(buf);
         free(hasher);
         return status;
+    }
+    if (seq_open(&rd, fd, path, (uint64_t)st.st_size) != 0) {
+        close(fd);
+        free(hasher);
+        ava1_op_message(c, "fs_hash_oom");
+        return AVA1_ERR_INTERNAL;
     }
     ava1_op_set_total(c, 1, (uint64_t)st.st_size);
     blake3_hasher_init(hasher);
     for (;;) {
-        ssize_t r = read(fd, buf, READ_BUF);
-        if (r < 0 && errno == EINTR) continue;
+        ssize_t r = seq_next(&rd);
         if (r < 0) {
             ava1_op_message(c, "fs_hash_read_failed");
             status = AVA1_ERR_IO;
             break;
         }
         if (r == 0) break;
-        blake3_hasher_update(hasher, buf, (size_t)r);
+        blake3_hasher_update(hasher, rd.buf, (size_t)r);
         ava1_op_add(c, 0, (uint64_t)r);
         test_delay();
         if (ava1_op_cancelled(c)) {
@@ -1071,7 +1126,7 @@ static int op_hash(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
             status = AVA1_ERR_INTERNAL;
         }
     }
-    free(buf);
+    seq_close(&rd);
     free(hasher);
     return status;
 }
@@ -1093,33 +1148,30 @@ static void crc_init(void) {
 static int op_crc32(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
     char path[1024], resp[64];
     struct stat st;
-    unsigned char *buf = malloc(READ_BUF);
+    seq_read_t rd;
     uint32_t crc = 0xffffffffu;
     uint64_t total = 0;
     int fd, status = AVA1_STATUS_OK, len;
     (void)arg;
     (void)n;
-    if (!buf) {
+    fd = open_for_read(c, (const char *)args, "crc32", path, sizeof path, &st, &status);
+    if (fd < 0) return status;
+    if (seq_open(&rd, fd, path, (uint64_t)st.st_size) != 0) {
+        close(fd);
         ava1_op_message(c, "crc32_oom");
         return AVA1_ERR_INTERNAL;
-    }
-    fd = open_for_read(c, (const char *)args, "crc32", path, sizeof path, &st, &status);
-    if (fd < 0) {
-        free(buf);
-        return status;
     }
     pthread_once(&g_crc_once, crc_init);
     ava1_op_set_total(c, 1, (uint64_t)st.st_size);
     for (;;) {
-        ssize_t r = read(fd, buf, READ_BUF), i;
-        if (r < 0 && errno == EINTR) continue;
+        ssize_t r = seq_next(&rd), i;
         if (r < 0) {
             ava1_op_message(c, "crc32_read_failed");
             status = AVA1_ERR_IO;
             break;
         }
         if (r == 0) break;
-        for (i = 0; i < r; i++) crc = g_crc_table[(crc ^ buf[i]) & 0xff] ^ (crc >> 8);
+        for (i = 0; i < r; i++) crc = g_crc_table[(crc ^ rd.buf[i]) & 0xff] ^ (crc >> 8);
         total += (uint64_t)r;
         ava1_op_add(c, 0, (uint64_t)r);
         test_delay();
@@ -1129,8 +1181,8 @@ static int op_crc32(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) 
             break;
         }
     }
+    seq_close(&rd);
     close(fd);
-    free(buf);
     if (status != AVA1_STATUS_OK) return status;
     len = snprintf(resp, sizeof resp, "{\"crc32\":%u,\"size\":%llu}", crc ^ 0xffffffffu, (unsigned long long)total);
     (void)ava1_op_set_result(c, resp, (size_t)len);
