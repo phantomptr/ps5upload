@@ -255,6 +255,9 @@ export interface PairSync {
   there: "a" | "b";
   a: string;
   b: string;
+  /** Whose saves each side keeps in step (the id until the console names them). */
+  aUser: string;
+  bUser: string;
   thereName: string;
   rows: SyncRow[] | null;
   checking: boolean;
@@ -550,6 +553,8 @@ export function PairController({
       there,
       a,
       b,
+      aUser,
+      bUser,
       thereName,
       rows,
       checking,
@@ -685,7 +690,19 @@ export function SaveSyncSettings({
               <div className="flex flex-wrap items-center gap-2">
                 <ArrowLeftRight size={14} aria-hidden className="shrink-0" />
                 <span className="min-w-0 flex-1 basis-[10rem] text-sm font-medium">
-                  {s ? tr("saves_sync_pair_name", { a: s.a, b: s.b }, "{a} and {b}") : "…"}
+                  {!s
+                    ? "…"
+                    : s.aUser === s.bUser
+                    ? tr(
+                        "saves_sync_pair_one_user",
+                        { user: s.aUser, a: s.a, b: s.b },
+                        "{user}'s saves on {a} and {b}",
+                      )
+                    : tr(
+                        "saves_sync_pair_users",
+                        { aUser: s.aUser, a: s.a, bUser: s.bUser, b: s.b },
+                        "{aUser} on {a} and {bUser} on {b}",
+                      )}
                 </span>
                 <Button
                   variant="secondary"

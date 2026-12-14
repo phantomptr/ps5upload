@@ -2678,6 +2678,8 @@ saves_sync_needs_you_banner: "Save sync needs you ({count}). Each save says what
 saves_sync_needs_you_show: "Show only these",
 saves_sync_other_user: "Save sync keeps {synced}'s saves the same on both PS5s, not {user}'s. To add {user}, use “Add another” under Backup and sync settings.",
 saves_sync_other_user_show: "Show {user}'s saves",
+saves_sync_pair_one_user: "{user}'s saves on {a} and {b}",
+saves_sync_pair_users: "{aUser} on {a} and {bUser} on {b}",
 saves_sync_elsewhere: "Only on the other PS5 ({count})",
 saves_sync_elsewhere_hint: "Saves of the synced user that this PS5 has none of",
 saves_sync_chip_hint: "Save sync with {console}: show where it stands",
