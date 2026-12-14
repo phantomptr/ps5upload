@@ -92,6 +92,24 @@ describe("viewing the collection", () => {
     );
   });
 
+  it("tells apps and homebrew from games, with the platform (#1233)", () => {
+    // Titles off a real PS5: what they say, and what is expected.
+    const t = (game_id: string, app?: boolean) => ({ ...games[0], game_id, title: game_id, app });
+    const list = [
+      t("PPSA38500"), // a game
+      t("PPSA01650", true), // YouTube says it is an app
+      t("FAKE99260"), // homebrew that says it is a game
+      t("PLDM00001", true),
+      t("CUSA00900"),
+      t("SLUS20946"), // an old disc
+      t("some folder"), // no title ID
+    ];
+    const ids = (p: Partial<CollectionQuery>) => viewGames(list, q(p)).map((g) => g.game_id).sort();
+    expect(ids({ kind: "apps" })).toEqual(["FAKE99260", "PLDM00001", "PPSA01650"]);
+    expect(ids({ kind: "games" })).toEqual(["CUSA00900", "PPSA38500", "SLUS20946", "some folder"]);
+    expect(ids({ kind: "all" })).toHaveLength(7);
+  });
+
   it("filters by what a copy is, by duplicates and by platform", () => {
     expect(
       viewGames(games, q({ filter: "mount" })).map((g) => g.game_id),

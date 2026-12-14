@@ -126,6 +126,8 @@ export interface CollectionGame {
   game_id: string;
   title: string;
   platform: string;
+  /** It says it is an app, not a game (#1233). */
+  app?: boolean;
   sources: string[];
   locations: CollectionLocation[];
   total_size_bytes: number;

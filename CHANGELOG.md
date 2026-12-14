@@ -9,6 +9,7 @@ What's new in ps5upload, written for humans.
 - **PS button on a Mac: presses no longer get lost in Play.** Sometimes macOS stops passing a PlayStation controller's PS button on to apps until the controller is reconnected, so it did nothing on the PS5 (seen with a DualSense Edge). The app now reads the button from the controller itself, like its touchpad: a short press opens the control center, a long one the home screen.
 - **One place to choose the PS5:** **Play › Another device** and **Settings › This PS5** had their own PS5 list that could name a different PS5 than the tab at the top. Both now use the PS5 picked in the top tabs, and stay open when you pick another one.
 - **Play Rooms on a phone: the chat and mic buttons no longer cover R1 and ○ (#1236).** With the on-screen controller showing, they sit together in a free spot: under the touchpad strip when you hold the phone sideways, above the controller when you hold it upright.
+- **Games library: show only games, or only apps & homebrew (#1233).** A new filter next to PS5 / PS4, and the two work together. A title counts as an app when it says so itself or when its ID isn't a store one; homebrew that uses a store ID and calls itself a game stays with the games.
 
 ## 13.1.36
 

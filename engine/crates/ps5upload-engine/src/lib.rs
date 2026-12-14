@@ -6842,6 +6842,18 @@ struct InstalledApp {
     /// Saves screen names that folder after this game. Only when the listing read param.json.
     #[serde(skip_serializing_if = "Option::is_none")]
     save_title_id: Option<String>,
+    /// The title says it is an app, not a game (param.json `applicationCategoryType`, PARAM.SFO
+    /// `CATEGORY`, #1233). Only when the listing read either.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    app: bool,
+}
+
+/// What `/user/appmeta` says about an installed title.
+#[derive(Debug, Default)]
+struct AppMeta {
+    name: Option<String>,
+    save_title_id: Option<String>,
+    app: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -6926,7 +6938,7 @@ pub(crate) fn title_name(addr: &str, title_id: &str) -> Option<String> {
 /// any failure (no metadata file — common for system apps — bad JSON,
 /// bad SFO, path denied); the caller falls back to the bare title_id.
 fn appmeta_title_name(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> Option<String> {
-    appmeta_title_meta(addr, title_id, appdb).0
+    appmeta_title_meta(addr, title_id, appdb).name
 }
 
 /// A save folder another title ID names (param.json `savedata.titleIdForSharing`, #1119): Some
@@ -6942,14 +6954,32 @@ fn shared_save_title_id(param_json: &[u8], title_id: &str) -> Option<String> {
     (looks_like_title_id(&id) && !id.eq_ignore_ascii_case(title_id)).then_some(id)
 }
 
+/// A param.json that says its title is an app (#1233).
+fn param_says_app(param_json: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(param_json)
+        .ok()
+        .and_then(|v| v.get("applicationCategoryType")?.as_u64())
+        .is_some_and(crate::inspect::is_app_category)
+}
+
+/// [`param_says_app`] for an installed title whose name is already known. Only store title IDs
+/// are asked: a homebrew one is told by its ID (the app's lib/collectionView.ts).
+fn appmeta_says_app(addr: &str, title_id: &str, system: bool) -> bool {
+    !system
+        && title_id.starts_with("PP")
+        && fs_read(
+            addr,
+            &format!("/user/appmeta/{title_id}/param.json"),
+            0,
+            256 * 1024,
+        )
+        .is_ok_and(|b| param_says_app(&b))
+}
+
 /// `appmeta_title_name`, plus the title ID the game shares its saves under, read from the same
 /// param.json (#1119).
-fn appmeta_title_meta(
-    addr: &str,
-    title_id: &str,
-    appdb: &mut AppDbOnce<'_>,
-) -> (Option<String>, Option<String>) {
-    let mut shared = None;
+fn appmeta_title_meta(addr: &str, title_id: &str, appdb: &mut AppDbOnce<'_>) -> AppMeta {
+    let mut out = AppMeta::default();
     // /user/appmeta/<id> first; then the app's own sce_sys, which is all a
     // title installed by a homebrew installer has on FW 13.60.
     for dir in [
@@ -6958,12 +6988,14 @@ fn appmeta_title_meta(
     ] {
         // PS5 param.json.
         if let Ok(bytes) = fs_read(addr, &format!("{dir}/param.json"), 0, 256 * 1024) {
-            if shared.is_none() {
-                shared = shared_save_title_id(&bytes, title_id);
+            if out.save_title_id.is_none() {
+                out.save_title_id = shared_save_title_id(&bytes, title_id);
             }
+            out.app |= param_says_app(&bytes);
             if let Ok(meta) = parse_param_json_bytes(&bytes) {
                 if let Some(t) = meta.title.filter(|t| !t.trim().is_empty()) {
-                    return (Some(t), shared);
+                    out.name = Some(t);
+                    return out;
                 }
             }
         }
@@ -6971,7 +7003,8 @@ fn appmeta_title_meta(
         if let Ok(bytes) = fs_read(addr, &format!("{dir}/param.sfo"), 0, 256 * 1024) {
             if let Ok(meta) = parse_param_sfo_bytes(&bytes) {
                 if let Some(t) = meta.title.filter(|t| !t.trim().is_empty()) {
-                    return (Some(t), shared);
+                    out.name = Some(t);
+                    return out;
                 }
             }
         }
@@ -6983,7 +7016,8 @@ fn appmeta_title_meta(
     // This is the only way to resolve PS4 BC titles (CUSA IDs) whose
     // metadata lives solely in app.db — their appmeta dirs have no
     // param.sfo or param.json.
-    (appdb.name_of(title_id), shared)
+    out.name = appdb.name_of(title_id);
+    out
 }
 
 /// Titles app.db knows are installed that the /user/appmeta scan missed,
@@ -7101,14 +7135,23 @@ async fn ps5_apps_installed(
                     // Prefer the registered title_name; if it's empty or just
                     // the id (older registrations stored id-as-name), try
                     // param.json for a friendlier label.
-                    let (name, save_title_id) =
-                        if reg.title_name.trim().is_empty() || reg.title_name == tid {
-                            let (n, shared) = appmeta_title_meta(&addr, &tid, &mut appdb);
-                            (n.unwrap_or_else(|| tid.clone()), shared)
-                        } else {
-                            (reg.title_name.clone(), None)
-                        };
+                    let unnamed = reg.title_name.trim().is_empty() || reg.title_name == tid;
+                    let (name, save_title_id, app) = if unnamed {
+                        let m = appmeta_title_meta(&addr, &tid, &mut appdb);
+                        (
+                            m.name.unwrap_or_else(|| tid.clone()),
+                            m.save_title_id,
+                            m.app,
+                        )
+                    } else {
+                        (
+                            reg.title_name.clone(),
+                            None,
+                            appmeta_says_app(&addr, &tid, system),
+                        )
+                    };
                     titles.push(InstalledApp {
+                        app,
                         save_title_id,
                         title_id: tid.clone(),
                         title_name: name,
@@ -7118,10 +7161,11 @@ async fn ps5_apps_installed(
                         system,
                     });
                 } else {
-                    let (name, save_title_id) = appmeta_title_meta(&addr, &tid, &mut appdb);
-                    let name = name.unwrap_or_else(|| tid.clone());
+                    let m = appmeta_title_meta(&addr, &tid, &mut appdb);
+                    let name = m.name.unwrap_or_else(|| tid.clone());
                     titles.push(InstalledApp {
-                        save_title_id,
+                        app: m.app,
+                        save_title_id: m.save_title_id,
                         title_id: tid.clone(),
                         title_name: name,
                         // Always "pkg" for non-registered titles — including
@@ -7212,6 +7256,7 @@ async fn ps5_apps_installed(
                             None => ("pkg", false, String::new()),
                         };
                         titles.push(InstalledApp {
+                            app: false,
                             save_title_id: None,
                             title_id: tid,
                             title_name: name,
@@ -7245,6 +7290,7 @@ async fn ps5_apps_installed(
                         reg.title_name.clone()
                     };
                     titles.push(InstalledApp {
+                        app: false,
                         save_title_id: None,
                         system: false,
                         title_id: tid,
@@ -7931,7 +7977,16 @@ fn status_failure_body(
 
 #[cfg(test)]
 mod shared_save_id_tests {
-    use super::shared_save_title_id;
+    use super::{param_says_app, shared_save_title_id};
+
+    /// What real titles say (read off a PS5): games 0, YouTube and others 65536, a link 66048.
+    #[test]
+    fn an_app_says_so_in_its_param_json() {
+        let p = |v: u64| format!(r#"{{"applicationCategoryType":{v}}}"#).into_bytes();
+        assert!(param_says_app(&p(65536)) && param_says_app(&p(66048)));
+        assert!(!param_says_app(&p(0)) && !param_says_app(b"{}") && !param_says_app(b"x"));
+        assert!(crate::inspect::is_app_sfo("gde") && !crate::inspect::is_app_sfo("gd"));
+    }
 
     /// #1119: an Asian edition (PPSA27500) keeps its saves under PPSA27499.
     #[test]

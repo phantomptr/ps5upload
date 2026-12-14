@@ -73,6 +73,7 @@ fn from_inspection(g: &GameInspection) -> PkgInfo {
     let (kind, confident, reason) = classify_category(&g.identity.category);
     PkgInfo {
         platform: g.identity.platform.to_ascii_uppercase(),
+        app: g.identity.app || crate::inspect::is_app_sfo(&g.identity.category),
         title: g.identity.title.clone(),
         title_id: g.identity.title_id.to_ascii_uppercase(),
         content_id: g.identity.content_id.clone(),
@@ -257,6 +258,7 @@ fn package_from(
         return match parsed {
             Ok(p) => PkgInfo {
                 platform: "PS3".into(),
+                app: false,
                 title: p.title,
                 title_id: p.title_id,
                 content_id: p.content_id,
