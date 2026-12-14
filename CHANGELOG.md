@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.37
 
 - **PS button on a Mac: presses no longer get lost in Play.** Sometimes macOS stops passing a PlayStation controller's PS button on to apps until the controller is reconnected, so it did nothing on the PS5 (seen with a DualSense Edge). The app now reads the button from the controller itself, like its touchpad: a short press opens the control center, a long one the home screen.
 - **One place to choose the PS5:** **Play › Another device** and **Settings › This PS5** had their own PS5 list that could name a different PS5 than the tab at the top. Both now use the PS5 picked in the top tabs, and stay open when you pick another one.
