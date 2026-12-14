@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.38
 
 - **Uploads no longer hang after a dropped connection.** When the connection to the PS5 dropped and came back quickly, for example on weak Wi-Fi, the PS5 could lose the file list your computer had just sent again. The upload then sat still for 10 minutes and failed. It now carries on.
 - **"Install from link": updates are no longer refused with "This link is a file, not a package" (#1232).** Some game updates hold only the parts that changed, and the link check didn't know that kind. They now show the game's name and install like any other update. Not tested with a real update from a link yet.
