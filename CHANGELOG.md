@@ -10,6 +10,7 @@ What's new in ps5upload, written for humans.
 - **One place to choose the PS5:** **Play › Another device** and **Settings › This PS5** had their own PS5 list that could name a different PS5 than the tab at the top. Both now use the PS5 picked in the top tabs, and stay open when you pick another one.
 - **Play Rooms on a phone: the chat and mic buttons no longer cover R1 and ○ (#1236).** With the on-screen controller showing, they sit together in a free spot: under the touchpad strip when you hold the phone sideways, above the controller when you hold it upright.
 - **Games library: show only games, or only apps & homebrew (#1233).** A new filter next to PS5 / PS4, and the two work together. A title counts as an app when it says so itself or when its ID isn't a store one; homebrew that uses a store ID and calls itself a game stays with the games.
+- **Name a game when installing it from a USB drive (#1230).** **Upload & Install › Install from USB / external drive** has **Install with another name…** in a package's "…" menu, and **Files** asks for the name when you press **Install** on a package. The PS5 installs a copy, and only that copy gets the new name: your file on the drive isn't changed. It works for fake packages, not official ones. Send the new helper to the PS5 first. Not tested on a PS5 yet.
 
 ## 13.1.36
 

@@ -2,6 +2,7 @@
 // (pkgLibrary). uploadQueue already imports pkgLibrary, so pkgLibrary must not
 // import uploadQueue: each side registers its half here instead. Types only —
 // this module imports no store.
+import type { PkgRename } from "../api/pkgName";
 import type { ExternalPkg } from "../api/ps5";
 import { hostOf } from "../lib/addr";
 import type { LinkInstallMode } from "./linkInstallPrefs";
@@ -12,9 +13,9 @@ export type InstallRequest =
   /** A package already staged in the library on the PS5. */
   | { via: "library"; path: string; forceStream?: boolean }
   /** Any package path on the PS5 (File System). */
-  | { via: "console-path"; path: string }
+  | { via: "console-path"; path: string; rename?: PkgRename }
   /** A package found on an external drive (External Packages). */
-  | { via: "external"; pkg: ExternalPkg }
+  | { via: "external"; pkg: ExternalPkg; rename?: PkgRename }
   /** A file on this computer or on a saved server, streamed to the PS5. */
   | { via: "stream"; source: string }
   /** A download link. Never persisted: it can carry a signed token. */

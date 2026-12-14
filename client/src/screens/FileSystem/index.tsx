@@ -10,6 +10,8 @@ import { MoveToDialog, type MoveItem } from "./MoveToDialog";
 import { ExtractDialog, extractDest, type ExtractAfter, type ExtractChoice } from "./ExtractDialog";
 import { extractCause, isExtractableArchive, needsPassword, partlyFreed } from "../../lib/archiveName";
 import { extractedNext } from "../../lib/extractNext";
+import { InstallNameDialog } from "../InstallPackage/InstallNameDialog";
+import type { PkgRename } from "../../api/pkgName";
 import { SendToConsoleDialog } from "./SendToConsoleDialog";
 import { BulkInstallDialog } from "./BulkInstallDialog";
 import {
@@ -488,6 +490,9 @@ function crumbs(p: string): { label: string; path: string }[] {
   }
   return out;
 }
+
+/** On a drive the PS5 installs from by way of a copy on its internal storage. */
+const isRemovablePath = (p: string) => /^\/mnt\/(usb|ext)/i.test(p);
 
 export default function FileSystemScreen() {
   const tr = useTr();
@@ -1151,34 +1156,19 @@ export default function FileSystemScreen() {
     );
   };
 
+  // Asked in a dialog that also holds the name the game gets on the PS5 (#1230).
+  const [askInstall, setAskInstall] = useState<{ entry: DirEntry; path: string } | null>(null);
   const runInstallPkg = async (entry: DirEntry) => {
-    const fullPath = joinPath(path, entry.name);
-    const removable = /^\/mnt\/(usb|ext)/i.test(fullPath);
-    const ok = await confirmDialog({
-      title: tr(
-        "fs_install_confirm_title",
-        { name: entry.name },
-        `Install "${entry.name}"?`,
-      ),
-      message: removable
-        ? tr(
-            "fs_install_confirm_body_usb",
-            undefined,
-            "This stages the package to internal storage (the console can't install off USB directly), installs it, then removes the staged copy. The original on your drive is untouched.",
-          )
-        : tr(
-            "fs_install_confirm_body",
-            undefined,
-            "This installs the package on your PS5 via Sony's installer.",
-          ),
-      confirmLabel: tr("fs_install_action", undefined, "Install"),
-    });
-    if (!ok) return;
+    setAskInstall({ entry, path: joinPath(path, entry.name) });
+  };
+  const installPkg = async (entry: DirEntry, fullPath: string, rename: PkgRename | null) => {
+    setAskInstall(null);
     setInstallingPkgName(entry.name);
     try {
       // A split set's lead carries its parts' bytes too, for the queue's total.
       const r = await installFromConsolePath(fullPath, host, {
         sizeBytes: splitPkgBytes(entry.name, entry.size, entries ?? []),
+        rename,
       });
       if (r.ok && r.unverified) {
         // The PS5 took it but it could not be confirmed: say what to check, not "Installed".
@@ -3899,6 +3889,25 @@ export default function FileSystemScreen() {
           plan={bulkInstall.plan}
           onCancel={() => setBulkInstall(null)}
           onConfirm={(ordered) => void runInstallSelected(bulkInstall.dir, ordered)}
+        />
+      )}
+      {askInstall && (
+        <InstallNameDialog
+          host={host}
+          path={askInstall.path}
+          fileName={askInstall.entry.name}
+          copied={isRemovablePath(askInstall.path)}
+          message={
+            isRemovablePath(askInstall.path)
+              ? tr(
+                  "fs_install_confirm_body_usb",
+                  undefined,
+                  "This stages the package to internal storage (the console can't install off USB directly), installs it, then removes the staged copy. The original on your drive is untouched.",
+                )
+              : tr("fs_install_confirm_body", undefined, "This installs the package on your PS5 via Sony's installer.")
+          }
+          onClose={() => setAskInstall(null)}
+          onInstall={(rename) => void installPkg(askInstall.entry, askInstall.path, rename)}
         />
       )}
       {sendItems && (

@@ -6,6 +6,8 @@ import { takeHandOver } from "../../lib/convertFirst";
 import { invoke } from "../../lib/invokeLogged";
 import { FpkgNote } from "./FpkgNote";
 import { formatDate, formatDuration } from "../../lib/formatDate";
+import { InstallNameDialog } from "./InstallNameDialog";
+import type { PkgRename } from "../../api/pkgName";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   failedStreamInstallIds,
@@ -38,6 +40,7 @@ import {
   Clock3,
   MapPin,
   Gamepad2,
+  Type,
 } from "lucide-react";
 
 import { isMobile } from "../../lib/platform";
@@ -2428,10 +2431,11 @@ function ExternalPackages({ host }: { host: string }) {
     };
   }, [pkgs, host]);
 
-  async function onInstall(pkg: ExternalPkg) {
+  const [naming, setNaming] = useState<ExternalPkg | null>(null);
+  async function onInstall(pkg: ExternalPkg, rename: PkgRename | null = null) {
     setInstallingPaths((prev) => new Set(prev).add(pkg.path));
     try {
-      const r = await installExternal(pkg, host);
+      const r = await installExternal(pkg, host, { rename });
       setResults((prev) => ({ ...prev, [pkg.path]: r }));
       // Read the title again so the row says what the console has now.
       if (r.ok) onConsole.refresh(meta[pkg.path]?.titleId || pkg.titleId);
@@ -2453,6 +2457,20 @@ function ExternalPackages({ host }: { host: string }) {
   return (
     <div className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] mb-4 p-3">
       {dialog}
+      {naming && (
+        <InstallNameDialog
+          host={host}
+          path={naming.path}
+          fileName={naming.name}
+          copied
+          explain
+          onClose={() => setNaming(null)}
+          onInstall={(rename) => {
+            setNaming(null);
+            void onInstall(naming, rename);
+          }}
+        />
+      )}
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <HardDrive
@@ -2673,6 +2691,13 @@ function ExternalPackages({ host }: { host: string }) {
                 </Button>
                 <OverflowMenu
                   items={[
+                    {
+                      label: `${tr("install_name_button", undefined, "Install with another name")}…`,
+                      icon: <Type size={13} />,
+                      disabled: installingPaths.has(p.path),
+                      testId: "external-pkg-install-name",
+                      onSelect: () => setNaming(p),
+                    },
                     {
                       label: tr("game_pkgs_delete_file", "Delete the package file…"),
                       icon: <Trash2 size={13} />,

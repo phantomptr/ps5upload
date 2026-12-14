@@ -1483,6 +1483,48 @@ int webui_pkg_rename(const char *path, const pkg_name_change_t *chg, char *out, 
     return 200;
 }
 
+static int name_call_fail(char *out, size_t cap, const char *cause, const char *detail) {
+    int k = snprintf(out, cap, "{\"ok\":false,\"err\":\"%s\",\"detail\":\"", cause);
+    if (k < 0 || (size_t)k >= cap) return -1;
+    k += (int)webui_json_escape(out + k, cap - (size_t)k, detail, strlen(detail));
+    if ((size_t)k + 3 > cap) return -1;
+    memcpy(out + k, "\"}", 3);
+    return k + 2;
+}
+
+int webui_pkg_name_call(const char *body, size_t n, char *out, size_t cap) {
+    static const char read_head[] = "{\"ok\":true,\"names\":", done_head[] = "{\"ok\":true,\"renamed\":";
+    char op[16] = "", path[1024] = "", detail[400] = "", name[PKG_NAME_TEXT_CAP];
+    const char *cause = "internal", *head;
+    size_t at, len;
+    int st, all = 0;
+    if (webui_json_str(body, n, "op", op, sizeof op) != 1 || webui_json_str(body, n, "path", path, sizeof path) != 1 ||
+        path[0] != '/' || webui_json_bool(body, n, "all_languages", &all) < 0)
+        return name_call_fail(out, cap, "bad_request", "");
+    head = !strcmp(op, "read") ? read_head : !strcmp(op, "rename") ? done_head : NULL;
+    if (!head) return name_call_fail(out, cap, "bad_request", "");
+    at = strlen(head);
+    if (cap < at + 2) return -1;
+    /* the answer is built after its head, one byte kept for the closing brace */
+    if (head == read_head) {
+        st = webui_pkg_name_json(path, out + at, cap - at - 1, &cause, detail, sizeof detail);
+    } else {
+        pkg_name_change_t chg;
+        memset(&chg, 0, sizeof chg);
+        if (webui_json_str(body, n, "name", name, sizeof name) != 1)
+            return name_call_fail(out, cap, "bad_request", "");
+        chg.name = name;
+        chg.all_languages = all;
+        st = webui_pkg_rename(path, &chg, out + at, cap - at - 1, &cause, detail, sizeof detail);
+    }
+    if (st != 200) return name_call_fail(out, cap, cause, detail);
+    memcpy(out, head, at);
+    len = at + strlen(out + at);
+    out[len++] = '}';
+    out[len] = '\0';
+    return (int)len;
+}
+
 /* ---- /api/payload/load ---- */
 
 /* 1 when the file carries the ps5upload helper's marker. -1 on a read error. */

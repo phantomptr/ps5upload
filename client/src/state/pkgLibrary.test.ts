@@ -64,6 +64,7 @@ vi.mock("../api/ps5", () => ({
     return invoke("job_status", { jobId });
   }),
 }));
+vi.mock("../api/pkgName", () => ({ renameConsolePkg: vi.fn(async () => ({})) }));
 vi.mock("../lib/ensurePayloadCurrent", () => ({ ensurePayloadCurrent: vi.fn(async () => {}) }));
 // No active transfer in tests → installs proceed immediately.
 vi.mock("../lib/ps5Transfers", () => ({ transferScreenBusy: () => false }));
@@ -1417,6 +1418,42 @@ describe("installExternal — copies USB→internal, then installs", () => {
     expect(sources.length).toBeGreaterThan(0);
     expect(sources.every((p) => p.includes("/pkg_temp/"))).toBe(true);
     expect(sources.some((p) => p.startsWith("/mnt/usb"))).toBe(false);
+  });
+
+  it("gives the new name to the copy, before the install, never to the file on the drive (#1230)", async () => {
+    const { renameConsolePkg } = await import("../api/pkgName");
+    const rename = vi.mocked(renameConsolePkg);
+    rename.mockClear();
+    mockedStatus.mockResolvedValue(installStatus({ phase: "done", verdict: "installed" }));
+    const to = { name: "BB", allLanguages: false };
+    const r = await pkgLibraryStore(USBHOST).getState().installExternal(usbPkg, USBHOST, { rename: to });
+    expect(r.ok).toBe(true);
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledWith(USBHOST, expect.stringContaining("/pkg_temp/"), to);
+    expect(rename.mock.invocationCallOrder[0]).toBeGreaterThan(mockedCopy.mock.invocationCallOrder[0]);
+    expect(rename.mock.invocationCallOrder[0]).toBeLessThan(mockedInstall.mock.invocationCallOrder[0]);
+  });
+
+  it("installs with the package's own name when it can't be changed (#1230)", async () => {
+    const { renameConsolePkg } = await import("../api/pkgName");
+    const rename = vi.mocked(renameConsolePkg);
+    rename.mockClear();
+    rename.mockRejectedValueOnce(new Error("an older helper"));
+    mockedStatus.mockResolvedValue(installStatus({ phase: "done", verdict: "installed" }));
+    const r = await pkgLibraryStore(USBHOST)
+      .getState()
+      .installExternal(usbPkg, USBHOST, { rename: { name: "BB", allLanguages: false } });
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(r.ok).toBe(true);
+    expect(mockedInstall).toHaveBeenCalled();
+  });
+
+  it("gives no name when none was asked for", async () => {
+    const { renameConsolePkg } = await import("../api/pkgName");
+    vi.mocked(renameConsolePkg).mockClear();
+    mockedStatus.mockResolvedValue(installStatus({ phase: "done", verdict: "installed" }));
+    expect((await pkgLibraryStore(USBHOST).getState().installExternal(usbPkg, USBHOST)).ok).toBe(true);
+    expect(renameConsolePkg).not.toHaveBeenCalled();
   });
 
   it("keeps the internal copy when the install fails", async () => {

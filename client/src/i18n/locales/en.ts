@@ -2725,6 +2725,8 @@ upload_pkg_choice_copy: "Copy as a file",
 upload_pkg_copy_hint: "Copied, not installed. Kraken Mount only finds packages in the folders it scans, such as /data/homebrew.",
 upload_pkg_copy_kraken: "Copied, not installed. Kraken Mount runs on this PS5, so the folder is set to one it scans.",
 // A package's name, changed in the package before it is installed (#937).
+install_name_button: "Install with another name",
+install_name_copy_hint: "The game gets this name on the PS5. Your file on the drive isn't changed.",
 upload_pkg_name_title: "Name on the PS5",
 upload_pkg_name_save: "Change name",
 upload_pkg_name_all_v2: "Use this name in every language (other names in the package: {count})",

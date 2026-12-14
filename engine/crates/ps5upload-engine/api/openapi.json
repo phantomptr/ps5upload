@@ -3322,6 +3322,36 @@
         ],
         "type": "object"
       },
+      "ConsoleNameReq": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "all_languages": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "ConsolePort": {
         "description": "One port held on the console (`net.ports`).",
         "properties": {
@@ -6343,6 +6373,10 @@
           "added_ts": {
             "type": "integer"
           },
+          "app": {
+            "description": "One of its files says it is an app ([`PkgInfo::app`]).",
+            "type": "boolean"
+          },
           "copies": {
             "minimum": 0,
             "type": "integer"
@@ -8875,6 +8909,10 @@
       },
       "InstalledApp": {
         "properties": {
+          "app": {
+            "description": "The title says it is an app, not a game (param.json `applicationCategoryType`, PARAM.SFO\n`CATEGORY`, #1233). Only when the listing read either.",
+            "type": "boolean"
+          },
           "image_backed": {
             "description": "Only meaningful for origin==\"registered\": backed by a mounted\ndisk image (.exfat/.ffpkg) vs a plain folder registration.",
             "type": "boolean"
@@ -12799,6 +12837,10 @@
       "PkgInfo": {
         "description": "What a package (or image, or folder) says about itself. Field names are the source app's.",
         "properties": {
+          "app": {
+            "description": "The title says it is an app, not a game (for the library's Games / Apps & homebrew\nfilter, #1233). Files read before 13.1.37 say nothing until they are read again.",
+            "type": "boolean"
+          },
           "complete": {
             "type": "boolean"
           },
@@ -50819,6 +50861,82 @@
             "required": false
           },
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/pkg/name": {
+      "post": {
+        "description": "`POST /api/ps5/pkg/name` `{addr, path, name?, all_languages?}` (#1230): the same for a package\nfile on the console, done there by the helper. Without `name` it answers what\n`GET /api/pkg/name` does, with one what `POST /api/pkg/name` does.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleNameReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Read or change the name a package file on the console gives its game",
+        "tags": [
+          "install"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
         }
       }
     },

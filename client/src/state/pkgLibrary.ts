@@ -79,6 +79,7 @@ import { useInstallSettingsStore } from "./installSettings";
 import { useConnectionStore } from "./connection";
 import { log } from "./logs";
 import { guardSet } from "../lib/renderLoopGuard";
+import { renameConsolePkg, type PkgRename } from "../api/pkgName";
 import { pushNotification } from "./notifications";
 import { sleep as wakeableSleep } from "../lib/wakeableSleep";
 import { labelEngineJob } from "../lib/bgWork";
@@ -1276,8 +1277,8 @@ interface PkgLibraryState {
     opts?: { mode?: LinkInstallMode },
     hooks?: InstallHooks,
   ) => Promise<InstallResult>;
-  _execExternal: (pkg: ExternalPkg, host: string, hooks?: InstallHooks) => Promise<InstallResult>;
-  _execConsolePath: (path: string, host: string, hooks?: InstallHooks) => Promise<InstallResult>;
+  _execExternal: (pkg: ExternalPkg, host: string, hooks?: InstallHooks, rename?: PkgRename) => Promise<InstallResult>;
+  _execConsolePath: (path: string, host: string, hooks?: InstallHooks, rename?: PkgRename) => Promise<InstallResult>;
   /** Upload a local .pkg to PS5 staging, then install that copy, and say how
    * it went. Convert's "Upload & install": the route that never asks the
    * console to reach this computer over HTTP. `onDest` names the staged row
@@ -1381,6 +1382,8 @@ interface PkgLibraryState {
   installExternal: (
     pkg: ExternalPkg,
     host: string,
+    /** `rename`: the name the game gets on the PS5 (#1230), given to the copy that is installed. */
+    opts?: { rename?: PkgRename | null },
   ) => Promise<{
     ok: boolean;
     message?: string;
@@ -1398,7 +1401,7 @@ interface PkgLibraryState {
     path: string,
     host: string,
     /** `sizeBytes`: the file's size from the listing (sizes the queue row). */
-    opts?: { sizeBytes?: number | null },
+    opts?: { sizeBytes?: number | null; rename?: PkgRename | null },
   ) => Promise<{
     ok: boolean;
     message?: string;
@@ -1449,6 +1452,24 @@ function mergeListing(prev: PkgEntry[], listed: PkgEntry[]): PkgEntry[] {
 
 // Ended by the host's clock while the window is hidden (see lib/wakeableSleep).
 const sleep = wakeableSleep;
+
+/** Gives a package on the PS5 its new name before it is installed (#1230). One that can't be named
+ *  is installed with the name it has, and a notice says so: the install is what was asked for. */
+async function nameBeforeInstall(host: string, path: string, label: string, rename: PkgRename): Promise<void> {
+  try {
+    await renameConsolePkg(host, path, rename);
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    log.warn("install", `name on the PS5 not changed for ${path}: ${reason}`);
+    pushNotification("warning", label, {
+      body: tx(
+        "cw_pkg_name_kept",
+        { reason },
+        "Installed with the package's own name: the new name could not be used ({reason}).",
+      ),
+    });
+  }
+}
 
 /** Delete a staged pkg with a few retries on a transient payload failure. Right
  *  after an install the staged file can be momentarily busy (Sony's installer
@@ -4214,18 +4235,18 @@ const makePkgLibraryStore = () =>
       }
     },
 
-    async installExternal(pkg, host) {
+    async installExternal(pkg, host, opts) {
       if (!host?.trim()) return noHostResult();
       return enqueueInstall({
         host,
-        request: { via: "external", pkg },
+        request: { via: "external", pkg, ...(opts?.rename ? { rename: opts.rename } : {}) },
         displayName: pkg.name,
         contentId: pkg.contentId || null,
         sizeBytes: pkg.size,
       }).done;
     },
 
-    async _execExternal(pkg, host, hooks) {
+    async _execExternal(pkg, host, hooks, rename) {
       if (!host?.trim()) return noHostResult();
       // Runs from the console queue, one install at a time per console.
       set({ installing: true, busyNotice: null });
@@ -4340,6 +4361,8 @@ const makePkgLibraryStore = () =>
           void pollCopy;
         }
         set({ busyNotice: null });
+        // Name on the PS5 (#1230): given to our copy, never to the file on the drive.
+        if (rename) await nameBeforeInstall(host, internalPath, label, rename);
 
         installAttempted = true;
         const viaCopy = await runPkgInstall(
@@ -4407,13 +4430,13 @@ const makePkgLibraryStore = () =>
       if (!host?.trim()) return noHostResult();
       return enqueueInstall({
         host,
-        request: { via: "console-path", path },
+        request: { via: "console-path", path, ...(opts?.rename ? { rename: opts.rename } : {}) },
         displayName: path.split("/").pop() || path,
         sizeBytes: opts?.sizeBytes ?? null,
       }).done;
     },
 
-    async _execConsolePath(path, host, hooks) {
+    async _execConsolePath(path, host, hooks, rename) {
       const name = path.split("/").pop() || path;
       // Removable mounts can't be installed off directly (exfat + Sony's
       // installer) — reuse the staged copy-then-install path. Derive the
@@ -4432,6 +4455,7 @@ const makePkgLibraryStore = () =>
           },
           host,
           hooks,
+          rename,
         );
       }
       // Already on internal storage (/data, /user, …): Sony can read it in
@@ -4440,6 +4464,8 @@ const makePkgLibraryStore = () =>
       set({ installing: true, busyNotice: null });
       try {
         set({ busyNotice: tx("pkg.installing_name", { name }, "Installing {name}…") });
+        // (Their own file: the dialog said the name is changed in it.)
+        if (rename) await nameBeforeInstall(host, path, name, rename);
         // In-place install of a pkg the user pointed at on the console's disk
         // (e.g. from the File System browser). It's THEIR file at THEIR path, not
         // a staging copy we made — never delete it. deleteStaging: false.
@@ -4719,9 +4745,9 @@ registerInstallExecutor(async (req, host, hooks) => {
     case "library":
       return store._execLibrary(req.path, host, hooks, req.forceStream);
     case "console-path":
-      return store._execConsolePath(req.path, host, hooks);
+      return store._execConsolePath(req.path, host, hooks, req.rename);
     case "external":
-      return store._execExternal(req.pkg, host, hooks);
+      return store._execExternal(req.pkg, host, hooks, req.rename);
     case "stream": {
       const key = `${hostOf(host)}|${installRequestKey(req)}`;
       const onTask = streamTaskCallbacks.get(key);

@@ -131,6 +131,43 @@ fn whole(path: &Path) -> Result<(), String> {
     }
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct ConsoleNameReq {
+    #[serde(alias = "console", alias = "host")]
+    addr: Option<String>,
+    path: String,
+    name: Option<String>,
+    #[serde(default)]
+    all_languages: bool,
+}
+
+/// `POST /api/ps5/pkg/name` `{addr, path, name?, all_languages?}` (#1230): the same for a package
+/// file on the console, done there by the helper. Without `name` it answers what
+/// `GET /api/pkg/name` does, with one what `POST /api/pkg/name` does.
+pub(crate) async fn console_handler(
+    axum::Json(req): axum::Json<ConsoleNameReq>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let Some(addr) = crate::required_console_addr(req.addr) else {
+        return crate::missing_console_addr();
+    };
+    let done = tokio::task::spawn_blocking(move || match req.name {
+        Some(n) => ps5upload_core::pkg_name::rename(&addr, &req.path, n.trim(), req.all_languages),
+        None => ps5upload_core::pkg_name::read(&addr, &req.path),
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r);
+    match done {
+        Ok(v) => (StatusCode::OK, axum::Json(v)).into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            axum::Json(serde_json::json!({ "error": format!("{e:#}") })),
+        )
+            .into_response(),
+    }
+}
+
 /// `GET /api/pkg/name?path=`: the names a package on this computer holds (one per language)
 /// and whether they can be changed. `default_language` is the key of the one shown by default.
 /// `room` is how long a new name may be in this package, in UTF-8 bytes (`default_name`:

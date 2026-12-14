@@ -223,6 +223,7 @@ methods! {
     (FOLDER_REBIND, 215, "FOLDER_REBIND"),
     (APP_LINK, 216, "APP_LINK"),
     (INSTALL_HELP, 217, "INSTALL_HELP"),
+    (PKG_NAME, 218, "PKG_NAME"),
 }
 
 /// A management call the payload refused.
