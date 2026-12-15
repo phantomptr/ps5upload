@@ -154,7 +154,7 @@ Before testing a payload change:
 
 `make test-payload` includes the mock-only `rp_banner_selftest` and the existing
 `webui_settings_selftest` with the default-off preference's persistence and firmware checks.
-They do not contact a console. On hardware, follow [the feature guide](payload/FW403_RP_STATUS.md):
+They do not contact a console. On hardware, follow [the connection-status section](payload/FW403.md#optional-remote-play-connection-status):
 verify the option is absent on unsupported firmware, off by default, and only applied on the
 next helper start before P2 joins. Check the banner on TV and stream, deliberately trigger a
 normal notification, launch a game, test separate P1/P2, and disconnect/reconnect P2 without
