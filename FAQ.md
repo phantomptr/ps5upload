@@ -3225,8 +3225,12 @@ first.
   that has it. A plain backup won't do: a PS5 save's encryption key is sealed for the console that
   made it, so an encrypted backup only opens on that PS5. A backup notes the PS5 it was made on (when
   Remote Play is on), and restoring one made on another PS5 is refused before anything changes.
-- **To another game region:** no. It does not convert title IDs or regions, and renaming a GTA V (or
-  other game's) title folder does not convert it.
+- **To another version of a PS4 game** (another region, or the digital edition of a disc): yes, with
+  **Copy to… › Another version of this game** on the save. Start the other version once as the same
+  user and save, in every slot the save uses: its save is backed up, then replaced by a copy of this
+  one, which the console loads under the other title ID.
+- **To another version of a PS5 game:** no. It does not convert PS5 title IDs or regions, and
+  renaming a GTA V (or other game's) title folder does not convert a save.
 
 Download a backup of the target save before trying a restore. The target must
 already list a save for that title: launch the game once to create it. From 10.6.0 a restore

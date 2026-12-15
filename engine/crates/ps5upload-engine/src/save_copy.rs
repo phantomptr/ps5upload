@@ -35,6 +35,8 @@
 //!   backup put into the target's folder as it is, shared from there, the target's own save put
 //!   back, and the shared files used in it. A target with no save of the game, or without one
 //!   of its images, gets the backup's images whole, each made theirs.
+//! - **Convert** (`POST /api/save-backup/convert`): a user's PS4 save of one version of a game
+//!   into their save of another version (another region, or the digital edition of a disc).
 //!
 //! The target's whole save folder is backed up first and put back, every image of it, if any
 //! step fails; the game must not be running. Files shared before 10.6.0 (one image, the files at
@@ -160,6 +162,9 @@ pub trait Console {
     fn user_has_saves(&self, _user: u32) -> Result<bool, String> {
         Ok(false)
     }
+    /// Copies the files `names` of the save folder `from` over those of `folder`, on the console;
+    /// the console's own backup copy of each image replaced is removed.
+    fn copy_over(&self, from: &str, names: &[String], folder: &str) -> Result<(), String>;
     /// Adds the files of `src` to the save folder `folder` (made if missing), over any of the
     /// same name and leaving the rest; the console's own backup copy of each image put is removed.
     fn add_raw(&self, _src: &Path, _folder: &str) -> Result<(), String> {
@@ -1080,6 +1085,90 @@ pub fn copy_to_user(c: &dyn Console, b: &CopyBody) -> Result<Done, Failed> {
     })
 }
 
+// ── another version of the game ─────────────────────────────────────────
+
+/// The tag of the backup taken of a save before a convert replaced it.
+pub const BEFORE_CONVERT_TAG: &str = "beforeconvert";
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConvertBody {
+    #[serde(alias = "console", alias = "host")]
+    pub addr: String,
+    pub user: u32,
+    /// The version the save is from (`CUSA01234`).
+    pub from_title: String,
+    /// The version it goes to (`CUSA05678`).
+    pub to_title: String,
+}
+
+/// Copies `user`'s PS4 save of `from_title` over their save of `to_title`, another version of
+/// the same game. The console loads a PS4 save as it is under another title ID, so its images and
+/// keys are copied unchanged, on the console. The target must have a save with the same slots; it
+/// is backed up first and put back if the copy fails.
+pub fn convert_title(c: &dyn Console, b: &ConvertBody) -> Result<Done, Failed> {
+    let _op = hold(&[c]);
+    let from_title = b.from_title.trim().to_ascii_uppercase();
+    let to_title = b.to_title.trim().to_ascii_uppercase();
+    if !plain(&from_title) || !plain(&to_title) {
+        return Err("unexpected title ID".into());
+    }
+    if from_title == to_title {
+        return Err("Pick another version of the game.".into());
+    }
+    c.can_back_up()?;
+    let saves = c.saves()?;
+    let ps4_save = |title: &str| {
+        saves.iter().find(|s| {
+            s.kind == "ps4" && s.user_id as u32 == b.user && s.title_id.eq_ignore_ascii_case(title)
+        })
+    };
+    let from = ps4_save(&from_title)
+        .ok_or_else(|| format!("This user has no PS4 save of {from_title}"))?;
+    let to = ps4_save(&to_title).ok_or_else(|| {
+        format!("This user has no PS4 save of {to_title} yet. Start {to_title} once as this user and save, then try again.")
+    })?;
+    checks(c, &from_title)?;
+    checks(c, &to_title)?;
+    let images = c.images(&from.path)?;
+    if images.is_empty() {
+        return Err(format!("{from_title}'s save has no save image").into());
+    }
+    let missing = lacking(&images, &c.images(&to.path)?);
+    if !missing.is_empty() {
+        let labels: Vec<String> = missing.iter().map(|m| part_label(m)).collect();
+        return Err(Failed {
+            msg: format!(
+                "{to_title} has no save slot {} yet. Start {to_title} as this user and save in it, then try again.",
+                labels.join(", ")
+            ),
+            missing,
+        });
+    }
+    // Each image goes with its sealed key, `<name>.bin`.
+    let mut names = Vec::new();
+    for image in &images {
+        let key = format!("{}.bin", image.strip_prefix("sdimg_").unwrap_or(image));
+        if c.image_size(&format!("{}/{key}", from.path))?.is_none() {
+            return Err(format!("{from_title}'s save has no {key}").into());
+        }
+        names.extend([image.clone(), key]);
+    }
+    let backup = c
+        .back_up(to, BEFORE_CONVERT_TAG)
+        .map_err(|e| format!("could not back up the save there first: {e}"))?;
+    c.copy_over(&from.path, &names, &to.path).map_err(|why| {
+        match undo(c, &to_title, &backup, &to.path, b.user) {
+            Ok(()) => format!("{why}. The save there before was put back."),
+            Err(then) => format!("{why}. {then}"),
+        }
+    })?;
+    Ok(Done {
+        from: from.path.clone(),
+        to: to.path.clone(),
+        parts: images,
+    })
+}
+
 /// Puts the backup zip `zip` (a backup of `title_id` by another user) into `to_user`'s save of
 /// the game, every image of it: their save is backed up, the backup goes into their folder as it
 /// is so the console can open it, it is shared from there, their save is put back, and the shared
@@ -1534,6 +1623,27 @@ impl Console for Live<'_> {
                 .any(|e| e.get("name").and_then(Value::as_str) == Some("savedata.db"))
         }))
     }
+    fn copy_over(&self, from: &str, names: &[String], folder: &str) -> Result<(), String> {
+        for name in names {
+            local::post(
+                "/api/ps5/fs/copy",
+                json!({
+                    "addr": self.host,
+                    "from": format!("{from}/{name}"),
+                    "to": format!("{folder}/{name}"),
+                    "overwrite": true,
+                }),
+            )?;
+            // The console's backup copy of the image replaced is of the save before.
+            if let Some(bare) = name.strip_prefix("sdimg_") {
+                let _ = local::post(
+                    "/api/ps5/fs/delete",
+                    json!({ "addr": self.host, "path": format!("{folder}/sdimg_sce_bu_{bare}") }),
+                );
+            }
+        }
+        Ok(())
+    }
     fn add_raw(&self, src: &Path, folder: &str) -> Result<(), String> {
         if local::folder_entries(self.host, folder).is_err() {
             local::post(
@@ -1856,6 +1966,20 @@ pub async fn post_copy(Json(b): Json<CopyBody>) -> Response {
             let host = b.addr.trim().to_string();
             let d = copy_to_user(&Live::new(&host), &b)?;
             crate::log_info!("save backup: copied {} to {}", d.from, d.to);
+            Ok(d)
+        },
+        done_json,
+    )
+    .await
+}
+
+/// `POST /api/save-backup/convert` `{addr, user, from_title, to_title}` (see `convert_title`).
+pub async fn post_convert(Json(b): Json<ConvertBody>) -> Response {
+    blocking(
+        move || {
+            let host = b.addr.trim().to_string();
+            let d = convert_title(&Live::new(&host), &b)?;
+            crate::log_info!("save backup: converted {} to {}", d.from, d.to);
             Ok(d)
         },
         done_json,
@@ -2487,6 +2611,10 @@ mod tests {
         fn user_has_saves(&self, _: u32) -> Result<bool, String> {
             Ok(!self.no_database)
         }
+        fn copy_over(&self, from: &str, names: &[String], folder: &str) -> Result<(), String> {
+            self.log(format!("copy_over {from} {folder} {}", names.join(",")));
+            Ok(())
+        }
         fn add_raw(&self, src: &Path, folder: &str) -> Result<(), String> {
             // The first owner's console backup copies never go across.
             assert!(!src.join("sdimg_sce_bu_STARBOARD").exists());
@@ -2755,6 +2883,103 @@ mod tests {
         };
         assert!(copy_to_user(&c, &body(A, B)).is_err());
         assert!(c.calls().is_empty());
+    }
+
+    // ── convert ──
+
+    const DISC: &str = "CUSA01234";
+    const DIGITAL: &str = "CUSA05678";
+    const SLOT: &str = "sdimg_SAVEDATA00";
+
+    fn ps4_entry(title: &str) -> SaveEntry {
+        SaveEntry {
+            title_id: title.into(),
+            path: format!("/user/home/{A:08x}/savedata/{title}"),
+            ..entry(A, "ps4")
+        }
+    }
+
+    /// User A's PS4 saves of both versions, one slot each, with its key.
+    fn versions() -> Fake {
+        let slot = vec![SLOT.to_string()];
+        Fake {
+            saves: vec![ps4_entry(DISC), ps4_entry(DIGITAL)],
+            images: BTreeMap::from([
+                (ps4_entry(DISC).path, slot.clone()),
+                (ps4_entry(DIGITAL).path, slot),
+            ]),
+            sizes: BTreeMap::from([("SAVEDATA00.bin".to_string(), 96)]),
+            ..Fake::both(&[])
+        }
+    }
+
+    fn convert_body(from: &str, to: &str) -> ConvertBody {
+        ConvertBody {
+            addr: "1.2.3.4".into(),
+            user: A,
+            from_title: from.to_lowercase(),
+            to_title: to.into(),
+        }
+    }
+
+    #[test]
+    fn convert_copies_a_ps4_save_as_it_is() {
+        let c = versions();
+        let d = convert_title(&c, &convert_body(DISC, DIGITAL)).unwrap();
+        let (from, to) = (ps4_entry(DISC).path, ps4_entry(DIGITAL).path);
+        assert_eq!(
+            (d.to.as_str(), d.parts),
+            (to.as_str(), vec![SLOT.to_string()])
+        );
+        assert_eq!(
+            c.calls(),
+            vec![
+                format!("back_up {to} beforeconvert"),
+                format!("copy_over {from} {to} {SLOT},SAVEDATA00.bin"),
+            ]
+        );
+        assert!(c.opens.borrow().is_empty());
+        // An image without its key is refused before anything changes.
+        let c = Fake {
+            sizes: BTreeMap::new(),
+            ..versions()
+        };
+        let e = convert_title(&c, &convert_body(DISC, DIGITAL))
+            .unwrap_err()
+            .msg;
+        assert!(e.contains("has no SAVEDATA00.bin"), "{e}");
+        assert!(c.calls().is_empty());
+    }
+
+    #[test]
+    fn convert_refuses_before_changing_anything() {
+        let msg = |c: Fake, from: &str, to: &str| {
+            let e = convert_title(&c, &convert_body(from, to)).unwrap_err();
+            assert!(c.calls().is_empty(), "{:?}", c.calls());
+            e
+        };
+        let only = |s: SaveEntry| Fake {
+            saves: vec![s],
+            ..versions()
+        };
+        assert!(msg(versions(), DISC, DISC).msg.contains("another version"));
+        assert!(msg(versions(), DISC, "../x")
+            .msg
+            .contains("unexpected title ID"));
+        assert!(msg(only(ps4_entry(DISC)), DISC, DIGITAL)
+            .msg
+            .contains("Start CUSA05678 once"));
+        assert!(msg(only(ps4_entry(DIGITAL)), DISC, DIGITAL)
+            .msg
+            .contains("no PS4 save of CUSA01234"));
+        let mut c = versions();
+        c.images.insert(ps4_entry(DIGITAL).path, Vec::new());
+        assert_eq!(msg(c, DISC, DIGITAL).missing, vec![SLOT.to_string()]);
+        let running = Fake {
+            running: true,
+            ..versions()
+        };
+        assert!(msg(running, DISC, DIGITAL).msg.contains("is running"));
     }
 
     /// The second image failing puts back the folder backup: every image, the first one too.

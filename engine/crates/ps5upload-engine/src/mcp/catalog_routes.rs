@@ -852,6 +852,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/save-backup/console/drives"),
     ("GET", "/api/save-backup/console/list"),
     ("POST", "/api/save-backup/console/restore"),
+    ("POST", "/api/save-backup/convert"),
     ("POST", "/api/save-backup/copy"),
     ("POST", "/api/save-backup/copy-console"),
     ("GET", "/api/save-backup/copy-console/targets"),

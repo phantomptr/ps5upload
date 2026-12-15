@@ -87,6 +87,20 @@ export function copySaveToUser(
   });
 }
 
+/** Copy a user's PS4 save of one version of a game over their save of another version
+ *  (engine save_copy.rs `convert_title`). */
+export function convertSave(
+  addr: string,
+  req: { user: number; from_title: string; to_title: string },
+): Promise<CopyDone> {
+  return postJson("/api/save-backup/convert", {
+    addr,
+    user: req.user >>> 0,
+    from_title: req.from_title,
+    to_title: req.to_title,
+  });
+}
+
 /** That console's saves of a game, of every kind, and its users (#709). */
 export async function copyConsoleTargets(
   to: string,
