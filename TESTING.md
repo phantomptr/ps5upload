@@ -150,18 +150,6 @@ Before testing a payload change:
 - Expect blanks that are not bugs: not every firmware answers every sensor
   read (SoC power, clocks, per-drive sensors), and the helper has to be new enough to send each one.
 
-### Optional FW 4.03 Remote Play connection status
-
-`make test-payload` includes the mock-only `rp_banner_selftest` and the existing
-`webui_settings_selftest` with the default-off preference's persistence and firmware checks.
-They do not contact a console. On hardware, follow [the connection-status section](payload/FW403.md#optional-remote-play-connection-status):
-verify the option is absent on unsupported firmware, off by default, and only applied on the
-next helper start before P2 joins. Check the banner on TV and stream, deliberately trigger a
-normal notification, launch a game, test separate P1/P2, and disconnect/reconnect P2 without
-ps5debug. Turn the option off and restart the console to verify restoration. Keep console
-identifiers, logs and screenshots private. Record the exact tested artifact and any pending
-checks; previous trial-image results do not establish the final integrated build's behavior.
-
 ## Layer 4 — fresh-install matrix, per release
 
 CI proves the binaries build. It does not prove they launch on a machine
