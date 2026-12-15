@@ -32,6 +32,7 @@ pub struct LocalEntry {
     pub path: String,
     pub is_dir: bool,
     pub size: u64,
+    pub mtime: u64,
 }
 
 /// List a real local directory: directories first, then files, each
@@ -70,11 +71,18 @@ fn list_dir_hiding(path: &str, hidden: Option<&std::path::Path>) -> Result<Vec<L
             Ok(m) => m,
             Err(_) => continue,
         };
+        let mtime = md
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         out.push(LocalEntry {
             name: ent.file_name().to_string_lossy().into_owned(),
             path: ent.path().to_string_lossy().into_owned(),
             is_dir: md.is_dir(),
             size: if md.is_file() { md.len() } else { 0 },
+            mtime,
         });
     }
     out.sort_by(|a, b| match (a.is_dir, b.is_dir) {
