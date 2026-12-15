@@ -23,12 +23,14 @@ import {
   CheckCircle2,
   AlertTriangle,
   Info,
+  Gamepad2,
 } from "lucide-react";
 import { saveBackupApi, type NowStep } from "../../api/saveBackup";
 import { SaveBackupsList } from "../GameHub/SaveBackupsList";
 import { backupAgo, backupKey, nowStepText } from "./backupStatus";
 import { useLangStore } from "../../state/lang";
 import {
+  convertSave,
   copySaveToUser,
   partLabel,
   putSharedSave,
@@ -38,6 +40,8 @@ import {
 import { useRosterStore } from "../../state/roster";
 import { CopyToConsoleDialog, isEmulatorSave } from "./CopyToConsoleDialog";
 import CopyToUserDialog from "./CopyToUserDialog";
+import ConvertDialog from "./ConvertDialog";
+import { convertTargets } from "./convertTargets";
 import { partMissingText } from "./partMissing";
 import { canCopyToOtherUser, copyTargets, localUserCount } from "./copyTargets";
 import { saveImagesOf } from "./saveImages";
@@ -166,6 +170,7 @@ export default function SavesScreen() {
   const [useTarget, setUseTarget] = useState<SaveEntry | null>(null);
   // Copy to another user: the save being copied.
   const [copyFrom, setCopyFrom] = useState<SaveEntry | null>(null);
+  const [convertFrom, setConvertFrom] = useState<SaveEntry | null>(null);
   const [copyToConsole, setCopyToConsole] = useState<SaveEntry | null>(null);
   // Save as a file, when a backup place is arranged by user: the save, while its place is picked.
   const [exportOf, setExportOf] = useState<SaveEntry | null>(null);
@@ -1459,6 +1464,22 @@ export default function SavesScreen() {
               onClose={() => setCopyToConsole(null)}
             />
           )}
+          {convertFrom && (
+            <ConvertDialog
+              from={convertFrom}
+              targets={convertTargets(allSaves ?? [], convertFrom, (id) => saveGameName(id, names))}
+              onClose={() => setConvertFrom(null)}
+              onDone={() => void refresh()}
+              run={async (to) => {
+                if (!host?.trim()) return;
+                await convertSave(consoleAddr(host.trim()), {
+                  user: convertFrom.user_id,
+                  from_title: convertFrom.title_id,
+                  to_title: to.title_id,
+                });
+              }}
+            />
+          )}
           {copyFrom && (
             <CopyFor
               entry={copyFrom}
@@ -1664,6 +1685,29 @@ export default function SavesScreen() {
                               onSelect: () => pickSharedFile(e),
                               disabled: isBusy(e.path) || openBusy,
                               testId: "save-use-shared",
+                            },
+                          ]}
+                        />
+                      )}
+                      {e.kind === "ps4" && (
+                        <OverflowMenu
+                          triggerLabel={tr("saves_copy_to_menu", undefined, "Copy to…")}
+                          triggerIcon={<Share2 size={11} />}
+                          triggerVariant="ghost"
+                          ariaLabel={tr("saves_move_share_aria", undefined, "Move or share this save")}
+                          buttonTitle={tr("saves_move_share_aria", undefined, "Move or share this save")}
+                          items={[
+                            {
+                              label: tr("saves_convert_menu", undefined, "Another version of this game"),
+                              description: tr(
+                                "saves_convert_menu_desc",
+                                undefined,
+                                "Put this save into your save of another region or edition of the game (a disc and the digital version have different title IDs).",
+                              ),
+                              icon: <Gamepad2 size={12} />,
+                              onSelect: () => setConvertFrom(e),
+                              disabled: isBusy(e.path) || openBusy,
+                              testId: "save-convert",
                             },
                           ]}
                         />

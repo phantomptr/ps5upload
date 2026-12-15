@@ -3450,6 +3450,36 @@
         ],
         "type": "object"
       },
+      "ConvertBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "from_title": {
+            "description": "The version the save is from (`CUSA01234`).",
+            "type": "string"
+          },
+          "to_title": {
+            "description": "The version it goes to (`CUSA05678`).",
+            "type": "string"
+          },
+          "user": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "addr",
+          "user",
+          "from_title",
+          "to_title"
+        ],
+        "type": "object"
+      },
       "ConvertRuntimeRequest": {
         "properties": {
           "host": {
@@ -60032,6 +60062,81 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/convert": {
+      "post": {
+        "description": "`POST /api/save-backup/convert` `{addr, user, from_title, to_title}` (see `convert_title`).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "missing": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "(see `convert_title`)",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
         }
       }
     },

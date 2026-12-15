@@ -254,6 +254,11 @@ export function SaveBackupsList({
                   {tr("save_backup_before_copy", undefined, "Before a copy")}
                 </span>
               )}
+              {b.tag === "beforeconvert" && (
+                <span className="ms-2 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
+                  {tr("save_backup_before_convert", undefined, "Before a save from another version")}
+                </span>
+              )}
               {b.tag === "beforeshare" && (
                 <span className="ms-2 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
                   {tr("save_backup_before_share", undefined, "Before a shared save")}

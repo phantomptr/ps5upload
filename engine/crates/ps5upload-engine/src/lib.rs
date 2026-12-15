@@ -14794,6 +14794,8 @@ fn build_app_and_mcp(
         )
         // Another user's save of the same game on the same console (#612).
         .route("/api/save-backup/copy", post(save_copy::post_copy))
+        // The same user's save of another version of the game (another region or edition).
+        .route("/api/save-backup/convert", post(save_copy::post_convert))
         .route("/api/save-backup/now", post(save_backup::post_back_up_now))
         .route("/api/save-backup/latest", get(save_backup::get_latest))
         .route(
