@@ -1443,6 +1443,8 @@
   "cw_settings_err_tile_remove": "تعذرت إزالة PS5Upload Minion من الشاشة الرئيسية. حاول مرة أخرى.",
   "cw_settings_fullscreen": "ملء الشاشة",
   "cw_settings_fullscreen_note": "يخفي أشرطة المتصفح لتملأ الصفحة شاشة التلفاز. يسري عند ضغطتك التالية على زر.",
+  "cw_settings_hide_rp_connection_status": "إخفاء حالة اتصال اللعب عن بُعد (تجريبي، FW 4.03)",
+  "cw_settings_hide_rp_connection_status_note": "متوقف افتراضيًا. يسري عند تشغيل البرنامج المساعد في المرة القادمة؛ فعّله قبل اتصال اللاعب الثاني P2. لإظهار الحالة مجددًا بعد تطبيقه، أوقف هذا الخيار وأعد تشغيل الجهاز.",
   "cw_settings_lan": "السماح للأجهزة الأخرى في الشبكة",
   "cw_settings_lan_allow": "سماح",
   "cw_settings_lan_confirm_title": "السماح للأجهزة الأخرى؟",

@@ -1443,6 +1443,8 @@
   "cw_settings_err_tile_remove": "ホーム画面から PS5Upload Minion を削除できませんでした。もう一度お試しください。",
   "cw_settings_fullscreen": "全画面",
   "cw_settings_fullscreen_note": "ブラウザーのバーを隠して、ページをテレビ全体に表示します。次にボタンを押したときに有効になります。",
+  "cw_settings_hide_rp_connection_status": "リモートプレイの接続状態を非表示（試験的、FW 4.03）",
+  "cw_settings_hide_rp_connection_status_note": "初期設定はオフです。ヘルパーの次回起動時に適用されます。P2 が接続する前にオンにしてください。適用後に接続状態を再表示するには、この設定をオフにして本体を再起動してください。",
   "cw_settings_lan": "ネットワーク上の他の機器を許可",
   "cw_settings_lan_allow": "許可する",
   "cw_settings_lan_confirm_title": "他の機器を許可しますか？",

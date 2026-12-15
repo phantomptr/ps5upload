@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Remote Play on firmware 4.03 (experimental, optional):** Minion Settings can hide the persistent "Remote Play connected." indicator when the helper starts, without a separate ps5debug payload. Off by default; enable before a friend joins and restart/re-send the helper. Turn it off and restart the PS5 to restore the indicator. Tested on one 4.03 console, including normal notifications, separate P1/P2 input and reconnecting.
+
 - **Uploads no longer hang after a dropped connection.** When the connection to the PS5 dropped and came back quickly, for example on weak Wi-Fi, the PS5 could lose the file list your computer had just sent again. The upload then sat still for 10 minutes and failed. It now carries on.
 - **"Install from link": updates are no longer refused with "This link is a file, not a package" (#1232).** Some game updates hold only the parts that changed, and the link check didn't know that kind. They now show the game's name and install like any other update. Not tested with a real update from a link yet.
 - **Copying big files on the PS5 can be faster.** The PS5 now reads the next part of a file while it still writes the one before. Copying 16 GB from a USB drive to a PS5's internal storage took 94 seconds instead of 120. Copies that were already limited by the drive they write to stay the same. Update the helper on the PS5 to get this.

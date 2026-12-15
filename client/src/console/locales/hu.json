@@ -1443,6 +1443,8 @@
   "cw_settings_err_tile_remove": "A PS5Upload Minion nem került le a kezdőképernyőről. Próbáld újra.",
   "cw_settings_fullscreen": "Teljes képernyő",
   "cw_settings_fullscreen_note": "Elrejti a böngésző sávjait, hogy az oldal kitöltse a tévét. A következő gombnyomástól érvényes.",
+  "cw_settings_hide_rp_connection_status": "A Távoli játék kapcsolati állapotának elrejtése (kísérleti, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_note": "Alapból kikapcsolva. A segédprogram következő indításakor lép életbe; P2 csatlakozása előtt kapcsold be. Ha az alkalmazása után újra látni szeretnéd az állapotot, kapcsold ki ezt a beállítást, és indítsd újra a konzolt.",
   "cw_settings_lan": "Más eszközök engedélyezése a hálózaton",
   "cw_settings_lan_allow": "Engedélyez",
   "cw_settings_lan_confirm_title": "Engedélyezed más eszközöknek?",

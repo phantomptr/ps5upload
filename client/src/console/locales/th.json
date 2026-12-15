@@ -1443,6 +1443,8 @@
   "cw_settings_err_tile_remove": "นำ PS5Upload Minion ออกจากหน้าจอหลักไม่ได้ ลองอีกครั้ง",
   "cw_settings_fullscreen": "เต็มจอ",
   "cw_settings_fullscreen_note": "ซ่อนแถบของเบราว์เซอร์เพื่อให้หน้าเต็มจอทีวี มีผลเมื่อคุณกดปุ่มครั้งถัดไป",
+  "cw_settings_hide_rp_connection_status": "ซ่อนสถานะการเชื่อมต่อรีโมตเพลย์ (ทดลองใช้, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_note": "ปิดไว้ตามค่าเริ่มต้น มีผลเมื่อเริ่มตัวช่วยครั้งถัดไป ให้เปิดก่อนที่ P2 จะเชื่อมต่อ หากต้องการแสดงสถานะอีกครั้งหลังจากใช้แล้ว ให้ปิดตัวเลือกนี้และเริ่มคอนโซลใหม่",
   "cw_settings_lan": "อนุญาตอุปกรณ์อื่นในเครือข่าย",
   "cw_settings_lan_allow": "อนุญาต",
   "cw_settings_lan_confirm_title": "อนุญาตอุปกรณ์อื่นหรือไม่",

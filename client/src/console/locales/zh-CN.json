@@ -1443,6 +1443,8 @@
   "cw_settings_err_tile_remove": "无法从主屏幕移除 PS5Upload Minion，请重试。",
   "cw_settings_fullscreen": "全屏",
   "cw_settings_fullscreen_note": "隐藏浏览器的工具栏，让页面占满电视。在你下次按键时生效。",
+  "cw_settings_hide_rp_connection_status": "隐藏远程游玩的连接状态（实验性，FW 4.03）",
+  "cw_settings_hide_rp_connection_status_note": "默认关闭。在辅助程序下次启动时生效；请在 P2 连接前开启。应用后若要重新显示连接状态，请关闭此选项并重启主机。",
   "cw_settings_lan": "允许网络中的其他设备",
   "cw_settings_lan_allow": "允许",
   "cw_settings_lan_confirm_title": "允许其他设备？",

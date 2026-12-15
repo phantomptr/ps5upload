@@ -1045,6 +1045,11 @@ test-payload: payload
 	done
 	@echo "✓ Main payload and PS5Upload installer are PS5 ELFs with gzip resources"
 	@mkdir -p $(SELFTEST_DIR)
+	@echo "Running the FW 4.03 Remote Play banner policy self-test (mock operations, ASan + UBSan)..."
+	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-rp-banner-selftest \
+		$(PAYLOAD_DIR)/tests/rp_banner_selftest.c $(PAYLOAD_DIR)/src/rp_banner_sdk_policy.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-rp-banner-selftest
 	@echo "Running the Download to PS5 HTTP client self-test and fuzz loop (host build, ASan + UBSan)..."
 	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-http-download-selftest \

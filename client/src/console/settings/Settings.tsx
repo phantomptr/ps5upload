@@ -49,6 +49,8 @@ export interface WebSettings {
   /** Copies from a network share read ahead on a second thread (#1017, experimental, off by
    *  default); older helpers send none and have no such setting. */
   smb_read_ahead?: boolean;
+  /** Startup-only FW 4.03 banner preference; absent on unsupported firmware/older helpers. */
+  hide_rp_connection_status?: boolean;
   /** The page's time zone chosen by hand, minutes ahead of UTC; null: Automatic (#978). Older
    *  helpers send none and have no such setting. */
   tz_min?: number | null;
@@ -170,6 +172,8 @@ export interface SettingsViewProps {
   onTimeZone?: (min: number | null) => void;
   /** Faster copy from network shares (#1017). Absent, or a helper without the setting: hidden. */
   onToggleReadAhead?: () => void;
+  /** Save the startup-only Remote Play banner preference; no immediate UI change. */
+  onToggleRpConnectionStatus?: () => void;
   onLanguage: (code: string) => void;
   /** The Full screen switch: whether the page is full screen now, or null where the browser cannot
    *  or refused (the switch is hidden). */
@@ -489,6 +493,18 @@ export function SettingsView(p: SettingsViewProps) {
                 />
               </div>
             ) : null}
+            {typeof s.hide_rp_connection_status === "boolean" && p.onToggleRpConnectionStatus ? (
+              <div data-setting="hide-rp-connection-status">
+                <Switch
+                  action="hide-rp-connection-status"
+                  label={t("cw_settings_hide_rp_connection_status")}
+                  on={s.hide_rp_connection_status}
+                  disabled={p.busy}
+                  onClick={p.onToggleRpConnectionStatus}
+                  note={t("cw_settings_hide_rp_connection_status_note")}
+                />
+              </div>
+            ) : null}
             {canTurnOff(s) && p.onTurnOff ? (
               <ActionRow
                 setting="minion-off"
@@ -656,7 +672,7 @@ export function Settings({
       });
   }, []);
 
-  const save = useCallback((change: Partial<Pick<WebSettings, "lan" | "tile" | "start_cheats" | "smb_read_ahead" | "tz_min">>) => {
+  const save = useCallback((change: Partial<Pick<WebSettings, "lan" | "tile" | "start_cheats" | "smb_read_ahead" | "hide_rp_connection_status" | "tz_min">>) => {
     setBusy(true);
     setError(null);
     call<WebSettings>("/api/settings/set", change)
@@ -717,6 +733,10 @@ export function Settings({
       }}
       onToggleReadAhead={() => {
         if (settings && !busy && typeof settings.smb_read_ahead === "boolean") save({ smb_read_ahead: !settings.smb_read_ahead });
+      }}
+      onToggleRpConnectionStatus={() => {
+        if (settings && !busy && typeof settings.hide_rp_connection_status === "boolean")
+          save({ hide_rp_connection_status: !settings.hide_rp_connection_status });
       }}
       onLanguage={(code) => {
         chooseLanguage(code);
