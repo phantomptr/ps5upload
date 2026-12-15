@@ -490,13 +490,35 @@ pub const PKG_MAGIC: u32 = 0x7F434E54;
 /// points to an embedded CNT carrying the package metadata.
 pub const PKG_MAGIC_FIH: u32 = 0x7F464948;
 
+/// Magic bytes of a PS5 patch package that holds only what its update changed
+/// (`\x7FLIH`). See [`lih_regions`].
+pub const PKG_MAGIC_LIH: u32 = 0x7F4C4948;
+
+/// Where a patch package (`\x7FLIH`) keeps the header block (`\x7FFIH`) and the metadata
+/// container (`\x7FCNT`) of the package it patches: `(header, container)`. Its own 64 KiB
+/// header is little-endian, `{offset, size}` pairs at `0x20` and `0x30`. The `0x58` pointer of
+/// the header block it carries counts in the whole package, not in this file, so the container
+/// is found here. `None` when `head` (at least `0x40` bytes) is another kind of file, or its
+/// offsets cannot be true.
+fn lih_regions(head: &[u8]) -> Option<(u64, u64)> {
+    if head.len() < 0x40 || head[..4] != PKG_MAGIC_LIH.to_be_bytes() {
+        return None;
+    }
+    let le64 = |o: usize| u64::from_le_bytes(head[o..o + 8].try_into().unwrap());
+    let region = |o: usize| {
+        let at = le64(o);
+        (at >= 0x10000 && at.checked_add(le64(o + 8)).is_some()).then_some(at)
+    };
+    Some((region(0x20)?, region(0x30)?))
+}
+
 /// Classify a package's target platform for UI badging. `\x7FFIH` is
 /// PS5-native. For stock `\x7FCNT` packages the title-id prefix is the
 /// practical discriminator (CUSA = PS4, PPSA = PS5); falls back to the
 /// content-id's middle token when no SFO title-id was parsed. Returns
 /// `"ps4"`, `"ps5"`, or `""` (unknown — don't badge).
 pub fn derive_platform(magic: u32, content_id: &str, title_id: &str) -> String {
-    if magic == PKG_MAGIC_FIH {
+    if magic == PKG_MAGIC_FIH || magic == PKG_MAGIC_LIH {
         return "ps5".to_string();
     }
     // Prefer the SFO title-id; else the middle token of the content-id
@@ -703,6 +725,8 @@ fn bytes_at<R: Read + Seek>(f: &mut R, size: u64, at: u64, len: usize) -> Option
 ///   (`0x10` + `0x18`). The install information that follows the container records no length
 ///   in a header, so a file that lacks only part of that is not seen here.
 ///
+/// - PS5 patch (`\x7FLIH`): the file's length its header records (`0x18`).
+///
 /// `size` only says which header bytes can be read. The answer is for the whole package:
 /// compare it with every part of a split set together, which may be more than `size`.
 pub fn declared_size_from<R: Read + Seek>(f: &mut R, size: u64) -> Option<u64> {
@@ -742,6 +766,8 @@ pub fn declared_size_from<R: Read + Seek>(f: &mut R, size: u64) -> Option<u64> {
         if head[0x05] == 0 {
             at_least(le64(&head, 0x10).checked_add(le64(&head, 0x18)));
         }
+    } else if magic == PKG_MAGIC_LIH {
+        at_least(Some(le64(&head, 0x18)));
     }
     (need > 0).then_some(need)
 }
@@ -771,7 +797,26 @@ pub fn parse_pkg_from<R: Read + Seek>(
     let mut head = [0u8; 0xA0];
     f.read_exact(&mut head)?;
 
-    let magic = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+    let mut magic = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+    // A patch package is read as the package it patches (#1232).
+    let lih_cnt = if magic == PKG_MAGIC_LIH {
+        let (fih_at, cnt_at) = lih_regions(&head)
+            .filter(|(fih, cnt)| {
+                [fih, cnt]
+                    .iter()
+                    .all(|at| at.checked_add(0xA0).is_some_and(|end| end <= size))
+            })
+            .ok_or(PkgError::Header("PS5 patch package regions out of range"))?;
+        f.seek(SeekFrom::Start(fih_at))?;
+        f.read_exact(&mut head)?;
+        magic = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+        if magic != PKG_MAGIC_FIH {
+            return Err(PkgError::Header("PS5 patch package FIH magic mismatch"));
+        }
+        Some(cnt_at)
+    } else {
+        None
+    };
     let mut warnings = Vec::new();
 
     let mut meta = PkgMetadata {
@@ -802,10 +847,10 @@ pub fn parse_pkg_from<R: Read + Seek>(
         // header/table. A signed byte of 0x00 is debug/fake; 0x80 is retail.
         let signed_byte = head[0x05];
         let format_version = u16::from_le_bytes([head[0x06], head[0x07]]);
-        let cnt_base = u64::from_le_bytes([
+        let cnt_base = lih_cnt.unwrap_or(u64::from_le_bytes([
             head[0x58], head[0x59], head[0x5A], head[0x5B], head[0x5C], head[0x5D], head[0x5E],
             head[0x5F],
-        ]);
+        ]));
         meta.kind = PkgKind::Ps5Finalized {
             signed_byte,
             format_version,
@@ -905,7 +950,12 @@ pub fn parse_pkg_from<R: Read + Seek>(
         // absent/encrypted. Preserve the familiar gd/gp category contract for
         // the rest of the app and never default a PS5 package to PS4GD.
         // An add-on says so by its content type (#724).
-        let is_patch = (content_flags & 0x0010_0000) != 0 || (content_flags & 0x4000_0000) != 0;
+        let is_patch = lih_cnt.is_some()
+            || (content_flags & 0x0010_0000) != 0
+            || (content_flags & 0x4000_0000) != 0;
+        if lih_cnt.is_some() {
+            meta.category = "gp".to_string();
+        }
         if meta.category.is_empty() {
             meta.category =
                 kind::category_from_header(meta.content_type, content_flags).to_string();
@@ -1322,7 +1372,8 @@ fn known_entry_name(id: u32) -> Option<&'static str> {
 }
 
 /// The metadata container of a package: its base offset in the file and its
-/// 0xA0-byte header. A PS5 `\x7FFIH` image points at an embedded `\x7FCNT`.
+/// 0xA0-byte header. A PS5 `\x7FFIH` image points at an embedded `\x7FCNT`, and so does a
+/// patch package (`\x7FLIH`).
 fn container_of<R: Read + Seek>(f: &mut R, size: u64) -> Result<(u64, [u8; 0xA0]), PkgError> {
     if size < 0xA0 {
         return Err(PkgError::Truncated(size));
@@ -1334,13 +1385,18 @@ fn container_of<R: Read + Seek>(f: &mut R, size: u64) -> Result<(u64, [u8; 0xA0]
     if magic == PKG_MAGIC {
         return Ok((0, head));
     }
-    if magic != PKG_MAGIC_FIH {
+    let base = if magic == PKG_MAGIC_LIH {
+        lih_regions(&head)
+            .ok_or(PkgError::Header("PS5 patch package regions out of range"))?
+            .1
+    } else if magic == PKG_MAGIC_FIH {
+        u64::from_le_bytes([
+            head[0x58], head[0x59], head[0x5A], head[0x5B], head[0x5C], head[0x5D], head[0x5E],
+            head[0x5F],
+        ])
+    } else {
         return Err(PkgError::Header("not a PS4/PS5 package"));
-    }
-    let base = u64::from_le_bytes([
-        head[0x58], head[0x59], head[0x5A], head[0x5B], head[0x5C], head[0x5D], head[0x5E],
-        head[0x5F],
-    ]);
+    };
     if base == 0 || base.checked_add(0xA0).is_none_or(|end| end > size) {
         return Err(PkgError::Header("PS5 FIH embedded CNT offset out of range"));
     }
@@ -1498,6 +1554,11 @@ where
         return None;
     }
     let outer_magic = u32::from_be_bytes([outer[0], outer[1], outer[2], outer[3]]);
+    if outer_magic == PKG_MAGIC_LIH {
+        // Always an update; its container still has to be there.
+        let cnt = read_at(lih_regions(&outer)?.1, 4)?;
+        return (cnt == PKG_MAGIC.to_be_bytes()).then(|| "gp".to_string());
+    }
     let container_base = if outer_magic == PKG_MAGIC_FIH {
         if u16::from_le_bytes([outer[6], outer[7]]) != 3 {
             return None;
@@ -1622,7 +1683,12 @@ pub fn metadata_from_reader<F>(read_at: F) -> Option<ReaderMetadata>
 where
     F: Fn(u64, u64) -> Option<Vec<u8>>,
 {
-    let outer = read_at(0, 0xA0)?;
+    let mut outer = read_at(0, 0xA0)?;
+    // A patch package is read as the package it patches (#1232).
+    let lih = lih_regions(&outer);
+    if let Some((fih_at, _)) = lih {
+        outer = read_at(fih_at, 0xA0)?;
+    }
     if outer.len() < 0x60 {
         return None;
     }
@@ -1632,7 +1698,10 @@ where
         if u16::from_le_bytes([outer[6], outer[7]]) != 3 {
             return None;
         }
-        u64::from_le_bytes(outer[0x58..0x60].try_into().ok()?)
+        match lih {
+            Some((_, cnt_at)) => cnt_at,
+            None => u64::from_le_bytes(outer[0x58..0x60].try_into().ok()?),
+        }
     } else if outer_magic == PKG_MAGIC {
         0
     } else {
@@ -1725,6 +1794,9 @@ where
     if outer_magic == PKG_MAGIC_FIH && category.is_empty() && head.len() >= 0x7C {
         // A PS5 add-on is `ac`, never the `gd` a full game is (#724).
         category = kind::category_from_header(content_type, content_flags).to_string();
+    }
+    if lih.is_some() {
+        category = "gp".to_string();
     }
     if title_id.is_empty() {
         title_id = title_id_from_content_id_str(&content_id);
@@ -2045,6 +2117,83 @@ mod tests {
             package_type_for_category_and_platform(&m.category, &m.platform).as_deref(),
             Some("PS5DP")
         );
+    }
+
+    /// #1232: an update can be a `\x7FLIH` package, which holds only what it changed. Its first
+    /// 64 bytes are the reporter's, but for the container's place. The header block it carries
+    /// points at a container in the whole package, past this file's end.
+    #[test]
+    fn a_patch_package_is_read_as_an_update_of_its_game() {
+        let mut cnt = build_pkg_multi(
+            "EB0324-PPSA21703_00-VAMPIRESURVIVORS",
+            &[("TITLE", "Vampire Survivors")],
+        );
+        cnt[0x78..0x7c].copy_from_slice(&0x0a02_0000u32.to_be_bytes());
+        let (fih_at, cnt_at) = (0x10000usize, 0x30000usize);
+        let mut pkg = vec![0u8; cnt_at];
+        pkg[..8].copy_from_slice(&[0x7f, 0x4c, 0x49, 0x48, 0, 0, 1, 0]);
+        pkg[0x18..0x20].copy_from_slice(&((cnt_at + cnt.len()) as u64).to_le_bytes());
+        pkg[0x20..0x28].copy_from_slice(&(fih_at as u64).to_le_bytes());
+        pkg[0x28..0x30].copy_from_slice(&0x10000u64.to_le_bytes());
+        pkg[0x30..0x38].copy_from_slice(&(cnt_at as u64).to_le_bytes());
+        pkg[0x38..0x40].copy_from_slice(&(cnt.len() as u64).to_le_bytes());
+        pkg[fih_at..fih_at + 4].copy_from_slice(&PKG_MAGIC_FIH.to_be_bytes());
+        pkg[fih_at + 6..fih_at + 8].copy_from_slice(&3u16.to_le_bytes());
+        pkg[fih_at + 0x58..fih_at + 0x60].copy_from_slice(&0x1_4000_0000u64.to_le_bytes());
+        pkg.extend_from_slice(&cnt);
+        let size = pkg.len() as u64;
+        let read = |bytes: Vec<u8>| {
+            move |off: u64, len: u64| {
+                let (o, l) = (off as usize, len as usize);
+                bytes.get(o..(o + l).min(bytes.len())).map(|s| s.to_vec())
+            }
+        };
+        let m = metadata_from_reader(read(pkg.clone())).expect("a package");
+        assert_eq!(m.content_id, "EB0324-PPSA21703_00-VAMPIRESURVIVORS");
+        assert_eq!(
+            (m.title.as_str(), m.title_id.as_str()),
+            ("Vampire Survivors", "PPSA21703")
+        );
+        assert_eq!((m.category.as_str(), m.platform.as_str()), ("gp", "ps5"));
+        assert_eq!(m.authenticity, PkgAuthenticity::FakeDebug);
+        assert_eq!(
+            category_from_reader(read(pkg.clone())).as_deref(),
+            Some("gp")
+        );
+
+        let local = |bytes: Vec<u8>| {
+            let size = bytes.len() as u64;
+            parse_pkg_from(&mut std::io::Cursor::new(bytes), size, Path::new("a.pkg"))
+        };
+        let l = local(pkg.clone()).unwrap();
+        assert_eq!(l.package_type.as_deref(), Some("PS5DP"));
+        assert_eq!((l.category.as_str(), l.declared_size), ("gp", Some(size)));
+        assert_eq!(l.content_id, m.content_id);
+        assert!(
+            !pkg_entries_from(&mut std::io::Cursor::new(pkg.clone()), size)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Cut short, no header block, offsets that cannot be true: an error or nothing, never a panic.
+        assert!(local(pkg[..cnt_at].to_vec()).is_err());
+        assert!(metadata_from_reader(read(pkg[..cnt_at].to_vec())).is_none());
+        for (at, with) in [
+            (fih_at, 0u64),
+            (0x20, u64::MAX),
+            (0x30, u64::MAX),
+            (0x30, 0),
+            (0x38, u64::MAX),
+        ] {
+            let mut bad = pkg.clone();
+            bad[at..at + 8].copy_from_slice(&with.to_le_bytes());
+            assert!(local(bad.clone()).is_err(), "{at:#x}");
+            assert!(metadata_from_reader(read(bad)).is_none(), "{at:#x}");
+        }
+        for cut in 0..0xA0 {
+            let _ = local(pkg[..cut].to_vec());
+            let _ = metadata_from_reader(read(pkg[..cut].to_vec()));
+        }
     }
 
     /// #724: a PS5 add-on's param.json has no category; its header type says what it is.

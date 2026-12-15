@@ -331,9 +331,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "ava1"
-version = "1.0.17"
+version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f3cd4773ba4ff9d7c58dfd1188de6c4191902e9d257a3e7a7157b60ce4bdc23"
+checksum = "d128734eeb0a5464af247c4c98485a785040e0027ba6d8fabb7c5f2ccabf2925"
 dependencies = [
  "blake2",
  "blake3",
@@ -4584,7 +4584,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-exfat"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -4593,14 +4593,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -4609,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -4618,7 +4618,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.3",
@@ -4629,7 +4629,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -4639,7 +4639,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ava1"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "anyhow",
  "ava1",
@@ -4658,7 +4658,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert-core"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "blake3",
  "libc",
@@ -4675,7 +4675,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -4709,7 +4709,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-desktop"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "anyhow",
  "ava1",
@@ -4752,7 +4752,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-engine"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -4820,7 +4820,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "aes",
  "crc32fast",
@@ -4843,7 +4843,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-hub"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4857,7 +4857,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "aes",
  "blake3",
@@ -4869,7 +4869,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-tailnet"
-version = "13.1.36"
+version = "13.1.37"
 dependencies = [
  "cc",
 ]

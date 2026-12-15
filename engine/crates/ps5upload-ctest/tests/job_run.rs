@@ -553,6 +553,36 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+/// A big file's checksums are read in large pieces; its end is not a whole block.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_big_file_hashes_the_same_as_here() {
+    let r = rig("jr-hash-big").await;
+    for (n, size) in [
+        (0u8, (9usize << 20) + 12_345),
+        (1, 8 << 20),
+        (2, (4 << 20) + 1),
+    ] {
+        let f = r.d.join(format!("b{n}.bin"));
+        let data: Vec<u8> = (0..size).map(|i| ((i * 31) ^ (i >> 11)) as u8).collect();
+        std::fs::write(&f, &data).unwrap();
+        let a = serde_json::json!({ "path": f.to_str().unwrap() }).to_string();
+        run(&r.me, id(33 + n), gen::JOB_OP_HASH, &a).await;
+        let st = finished(&r.me, id(33 + n)).await;
+        let v: serde_json::Value = serde_json::from_slice(&st.result.expect("result")).unwrap();
+        assert_eq!(
+            v["hash"],
+            blake3::hash(&data).to_hex().to_string(),
+            "{size}"
+        );
+        assert_eq!(st.bytes_durable, size as u64);
+        run(&r.me, id(43 + n), gen::JOB_OP_CRC32, &a).await;
+        let st = finished(&r.me, id(43 + n)).await;
+        let v: serde_json::Value = serde_json::from_slice(&st.result.expect("result")).unwrap();
+        assert_eq!(v["crc32"], crc32(&data), "{size}");
+    }
+    drop(r.srv);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn crc32_of_a_large_file_is_a_job_that_can_be_cancelled() {
     let r = rig("jr-crc").await;
