@@ -49,6 +49,7 @@
 #include "sony_api_lock.h"
 #include "sys_registry.h"
 #include "ps5_firmware.h"
+#include "fw_spoof.h"
 #include "storage_cleanup.h"
 #include "webui_cheats_store.h"
 #include "webui_codec.h"
@@ -2838,7 +2839,7 @@ static void r_cleanup_cancel(const char *b, size_t n, uint8_t *out, int fd) {
 /* The live settings. g_set_mu is held across a save, so two /api/settings/set calls never write
  * the file at once and memory always matches what is on disk. */
 static pthread_mutex_t g_set_mu = PTHREAD_MUTEX_INITIALIZER;
-static webui_settings_t g_set = { 0, 1, 1, 0, 0, 0, 0 };
+static webui_settings_t g_set = { 0, 1, 1, 0, 0, 0, 0, 0 };
 /* Whether webui.json was on the console when the helper started, or has been saved since: a PC that
  * turned Minion off re-applies that when the file is gone (the folder was wiped), and only then. */
 static int g_saved = 0;
@@ -2928,7 +2929,7 @@ void webui_api_settings_init(const webui_settings_t *s, int saved) {
  * does not say). `smb_read_ahead`: copies from a network share keep several reads in flight on a
  * second thread (#1017, on by default; off reads one part at a time). */
 static void send_settings(int fd, const webui_settings_t *s) {
-    char json[640], addr[INET_ADDRSTRLEN], tz[96];
+    char json[704], addr[INET_ADDRSTRLEN], tz[96], rp_status[48] = "";
     int busy, failed, k, auto_src;
     long ignored = 0, auto_min = 0;
     tz_read_t raw;
@@ -2942,15 +2943,19 @@ static void send_settings(int fd, const webui_settings_t *s) {
     else k = snprintf(tz + k, sizeof tz - (size_t)k, ",\"tz_auto\":null");
     (void)k;
     if (!s->lan || !webui_lan_addr(addr)) addr[0] = '\0';
+    /* An absent field hides the switch on unsupported firmware and older helpers. */
+    if (webui_settings_rp_status_supported(fw_safe_kernel_version()))
+        snprintf(rp_status, sizeof rp_status, ",\"hide_rp_connection_status\":%s",
+                 s->hide_rp_connection_status ? "true" : "false");
     k = snprintf(json, sizeof json,
                  "{\"lan\":%s,\"tile\":%s,\"enabled\":%s,\"start_cheats\":%s,\"smb_read_ahead\":%s,\"tile_busy\":%s,\"tile_failed\":%s,"
                  "\"tile_result\":\"%s\",\"tile_error\":\"%s\",\"version\":\"%s\",\"addr\":\"%s\",\"tz_min\":%s,"
-                 "\"tz_auto_src\":\"%s\"}",
+                 "\"tz_auto_src\":\"%s\"%s}",
                  s->lan ? "true" : "false", s->tile ? "true" : "false", s->enabled ? "true" : "false",
                  s->start_cheats ? "true" : "false", s->smb_read_ahead ? "true" : "false", busy ? "true" : "false",
                  failed ? "true" : "false",
                  webui_tile_result_name(result), webui_tile_last_error(), PS5UPLOAD2_VERSION, addr, tz,
-                 webui_tz_src_name(auto_src));
+                 webui_tz_src_name(auto_src), rp_status);
     if (k < 0 || (size_t)k >= sizeof json) {
         send_error(fd, 500, "bad_settings_reply", 18);
         return;
@@ -3080,16 +3085,18 @@ static int apply_locked(const webui_settings_t *old, const webui_settings_t *s, 
     return s->enabled != old->enabled;
 }
 
-/* {lan?, tile?, enabled?, start_cheats?, smb_read_ahead?, tz_min?}: saved first (the file is the truth at the next start), then answered
+/* {lan?, tile?, enabled?, start_cheats?, smb_read_ahead?, hide_rp_connection_status?, tz_min?}: saved first (the file is the truth at the next start), then answered
  * with the new settings, then applied: a `lan` change rebinds the listener on a thread of its own,
  * a `tile` change (or tile:true again) registers or removes the tile on the tile thread, and
  * enabled:false (Settings -> Turn off PS5Upload Minion) removes the tile and then stops this
  * server, after the reply. tz_min: the page's time zone by hand (minutes ahead of UTC, whole
- * quarter hours, -720..840), null for Automatic (#978). A failed save changes nothing. */
+ * quarter hours, -720..840), null for Automatic (#978). hide_rp_connection_status is only saved
+ * for the next helper start; no banner operation runs on this API thread. A failed save changes nothing. */
 static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
     webui_settings_t old, s;
     int lan, tile, enabled, start_cheats, has_lan, has_tile, has_enabled, has_start, server, changed;
     int read_ahead = 0, has_read_ahead;
+    int hide_rp_status = 0, has_hide_rp_status;
     int has_tz = 0, tz_auto = 0;
     long long tz = 0;
     (void)out;
@@ -3128,6 +3135,15 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
         send_bad(fd, "bad_smb_read_ahead");
         return;
     }
+    has_hide_rp_status = webui_json_bool(b, n, "hide_rp_connection_status", &hide_rp_status);
+    if (has_hide_rp_status < 0) {
+        send_bad(fd, "bad_hide_rp_connection_status");
+        return;
+    }
+    if (has_hide_rp_status && !webui_settings_rp_status_supported(fw_safe_kernel_version())) {
+        send_bad(fd, "unsupported_hide_rp_connection_status");
+        return;
+    }
     pthread_mutex_lock(&g_set_mu);
     old = s = g_set;
     if (has_lan) s.lan = lan;
@@ -3135,12 +3151,14 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
     if (has_enabled) s.enabled = enabled;
     if (has_start) s.start_cheats = start_cheats;
     if (has_read_ahead) s.smb_read_ahead = read_ahead ? 1 : 0;
+    if (has_hide_rp_status) s.hide_rp_connection_status = hide_rp_status ? 1 : 0;
     if (has_tz) {
         s.tz_set = !tz_auto;
         s.tz_min = tz_auto ? 0 : (int)tz;
     }
     changed = s.lan != old.lan || s.tile != old.tile || s.enabled != old.enabled || s.start_cheats != old.start_cheats ||
-              s.smb_read_ahead != old.smb_read_ahead || s.tz_set != old.tz_set || s.tz_min != old.tz_min;
+              s.smb_read_ahead != old.smb_read_ahead || s.hide_rp_connection_status != old.hide_rp_connection_status ||
+              s.tz_set != old.tz_set || s.tz_min != old.tz_min;
     if (changed && webui_settings_save(WEBUI_SETTINGS_PATH, &s) != 0) {
         pthread_mutex_unlock(&g_set_mu);
         send_error(fd, 500, "save_failed", 11);

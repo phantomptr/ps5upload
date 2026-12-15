@@ -1443,6 +1443,8 @@
   "cw_settings_err_tile_remove": "PS5Upload Minion konnte nicht vom Startbildschirm entfernt werden. Versuche es erneut.",
   "cw_settings_fullscreen": "Vollbild",
   "cw_settings_fullscreen_note": "Blendet die Leisten des Browsers aus, damit die Seite den ganzen Fernseher füllt. Gilt ab dem nächsten Tastendruck.",
+  "cw_settings_hide_rp_connection_status": "Remote-Play-Verbindungsstatus ausblenden (experimentell, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_note": "Standardmäßig aus. Wird beim nächsten Start des Helfers wirksam; vor dem Verbinden von P2 aktivieren. Um den Status nach der Anwendung wieder anzuzeigen, diese Option ausschalten und die Konsole neu starten.",
   "cw_settings_lan": "Andere Geräte im Netzwerk zulassen",
   "cw_settings_lan_allow": "Zulassen",
   "cw_settings_lan_confirm_title": "Andere Geräte zulassen?",

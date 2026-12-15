@@ -6513,6 +6513,8 @@ c2c_test_deep_bad: "4 KiB のテスト送信が届きませんでした: {detail
 "cw_settings_lan_allow": "許可する",
 "cw_settings_tile": "ホーム画面に PS5Upload Minion を表示",
 "cw_settings_tile_hidden": "PS5 が PS5Upload Minion の記録を残したため、代わりにホーム画面のアイコンを非表示にしました。",
+"cw_settings_hide_rp_connection_status": "リモートプレイの接続状態を非表示（試験的、FW 4.03）",
+"cw_settings_hide_rp_connection_status_note": "初期設定はオフです。ヘルパーの次回起動時に適用されます。P2 が接続する前にオンにしてください。適用後に接続状態を再表示するには、この設定をオフにして本体を再起動してください。",
 "cw_settings_smb_read_ahead": "ネットワーク共有からのコピーを高速化",
 "cw_settings_smb_read_ahead_note": "既定でオン：PS5 が書き込んでいる間に、共有からファイルの複数の部分を同時に読み込むので、共有からのコピーやインストールが速くなります。共有からのコピーが止まったり失敗したりする場合は、オフにすると一度に 1 つの部分ずつ読み込みます。",
 "cw_settings_on": "オン",

@@ -22,6 +22,7 @@
 #include "shellui_rpc.h"
 #include "hw_guard.h"
 #include "fw_spoof.h"
+#include "rp_banner.h"
 #include "kernel_rw_lock.h"
 #include "proc_list.h"
 #include "hw_info.h"
@@ -542,6 +543,15 @@ static int g_ava1_start_rc = 0;
 
 static void start_ava1_cb(void *ctx) {
     (void)ctx;
+    /* Read the opt-in before AVA1 can accept P2. Minion's later settings load is too late.
+     * Missing/garbled settings default to off. Saving a setting never makes a live edit.
+     */
+    webui_settings_t banner_settings;
+    webui_settings_load(WEBUI_SETTINGS_PATH, &banner_settings);
+    if (banner_settings.hide_rp_connection_status && webui_settings_rp_status_supported(fw_safe_kernel_version())) {
+        int rc = rp_banner_apply();
+        fprintf(stderr, "[payload2] Remote Play connection status: %s (%d)\n", rp_banner_result(rc), rc);
+    }
     int ava1_rc = ava1_payload_start();
     if (ava1_rc != 0) fprintf(stderr, "ava1: server did not start (%d)\n", ava1_rc);
     g_ava1_start_rc = ava1_rc;

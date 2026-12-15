@@ -13,6 +13,9 @@
  *          while the first writes (smb/smbd_copy.h). On by default and only written when off: off
  *          is the copy as it was before 13.0.9, one read at a time (the kill switch). A file from
  *          13.0.9-13.0.14 holds `true` when it was turned on there; absent reads as on.
+ * hide_rp_connection_status: 1 prevents the Remote Play connection indicator on verified 4.03
+ *          at the next helper start, before P2 connects. Off by default. Saving it never changes
+ *          a running UI; disabling an applied change requires a console restart to clear it.
  * tz_min:  the page's time zone in minutes ahead of UTC, chosen by hand (#978: Settings -> Time
  *          zone); absent (or null) is Automatic, the console's own zone. Only written when set. An
  *          older helper looks up its own keys only and so ignores it. A value that is no real
@@ -36,9 +39,16 @@ typedef struct {
     int tz_set; /* 1: tz_min was chosen by hand; 0: Automatic */
     int tz_min;
     int smb_read_ahead;
+    int hide_rp_connection_status;
 } webui_settings_t;
 
-/* lan = 0, tile = 1, enabled = 1, start_cheats = 0, time zone Automatic, smb_read_ahead = 1. */
+/* Only real, verified 4.03 is supported; 0 is unknown, including a failed guarded read. */
+static inline int webui_settings_rp_status_supported(unsigned int kernel_version) {
+    return kernel_version == 0x04030000u;
+}
+
+/* lan = 0, tile = 1, enabled = 1, start_cheats = 0, time zone Automatic, smb_read_ahead = 1,
+ * hide_rp_connection_status = 0. */
 void webui_settings_defaults(webui_settings_t *out);
 
 /* Whether the tile should be on the home screen: Minion on and its tile setting on. */

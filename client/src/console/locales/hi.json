@@ -1443,6 +1443,8 @@
   "cw_settings_err_tile_remove": "होम स्क्रीन से PS5Upload Minion नहीं हटाया जा सका। फिर कोशिश करें।",
   "cw_settings_fullscreen": "फ़ुल स्क्रीन",
   "cw_settings_fullscreen_note": "ब्राउज़र की पट्टियाँ छिपाता है ताकि पेज पूरे टीवी पर दिखे। अगली बार बटन दबाने पर लागू होता है।",
+  "cw_settings_hide_rp_connection_status": "रिमोट प्ले कनेक्शन की स्थिति छिपाएँ (प्रायोगिक, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_note": "डिफ़ॉल्ट रूप से बंद। हेल्पर अगली बार शुरू होने पर लागू होगा; P2 के जुड़ने से पहले चालू करें। लागू करने के बाद स्थिति फिर से दिखाने के लिए, इस विकल्प को बंद करके कंसोल फिर से शुरू करें।",
   "cw_settings_lan": "नेटवर्क के अन्य डिवाइस को अनुमति दें",
   "cw_settings_lan_allow": "अनुमति दें",
   "cw_settings_lan_confirm_title": "अन्य डिवाइस को अनुमति दें?",

@@ -1443,6 +1443,8 @@
   "cw_settings_err_tile_remove": "Impossible de retirer PS5Upload Minion de l'écran d'accueil. Réessayez.",
   "cw_settings_fullscreen": "Plein écran",
   "cw_settings_fullscreen_note": "Masque les barres du navigateur pour que la page remplisse la TV. Prend effet à votre prochaine pression de touche.",
+  "cw_settings_hide_rp_connection_status": "Masquer l’état de connexion de la Lecture à distance (expérimental, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_note": "Désactivé par défaut. Prend effet au prochain démarrage de l’assistant ; activez cette option avant la connexion de P2. Pour afficher à nouveau l’état après son application, désactivez cette option et redémarrez la console.",
   "cw_settings_lan": "Autoriser les autres appareils du réseau",
   "cw_settings_lan_allow": "Autoriser",
   "cw_settings_lan_confirm_title": "Autoriser les autres appareils ?",

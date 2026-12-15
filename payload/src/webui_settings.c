@@ -22,6 +22,7 @@ void webui_settings_defaults(webui_settings_t *out) {
     out->tz_set = 0;
     out->tz_min = 0;
     out->smb_read_ahead = 1;
+    out->hide_rp_connection_status = 0;
 }
 
 int webui_settings_tile_wanted(const webui_settings_t *s) { return s->enabled && s->tile; }
@@ -77,6 +78,9 @@ int webui_settings_load(const char *path, webui_settings_t *out) {
     rc = webui_json_bool(buf + a, b - a, "smb_read_ahead", &v);
     if (rc < 0) return 1;
     if (rc == 1) s.smb_read_ahead = v;
+    rc = webui_json_bool(buf + a, b - a, "hide_rp_connection_status", &v);
+    if (rc < 0) return 1;
+    if (rc == 1) s.hide_rp_connection_status = v;
     {
         long long tz = 0;
         /* a bad value is Automatic, never a garbled file (see the header) */
@@ -90,7 +94,7 @@ int webui_settings_load(const char *path, webui_settings_t *out) {
 }
 
 int webui_settings_save(const char *path, const webui_settings_t *s) {
-    char tmp[1024], text[192];
+    char tmp[1024], text[256];
     size_t len, done = 0;
     int fd, k;
 
@@ -103,6 +107,12 @@ int webui_settings_save(const char *path, const webui_settings_t *s) {
                  s->start_cheats ? "true" : "false", s->smb_read_ahead ? "" : ",\"smb_read_ahead\":false");
     if (k < 0 || (size_t)k >= sizeof text) return -1;
     len = (size_t)k;
+    /* Omit the default-off experimental preference unless explicitly enabled. */
+    if (s->hide_rp_connection_status) {
+        k = snprintf(text + len, sizeof text - len, ",\"hide_rp_connection_status\":true");
+        if (k < 0 || (size_t)k >= sizeof text - len) return -1;
+        len += (size_t)k;
+    }
     if (s->tz_set && webui_tz_setting_ok(s->tz_min)) k = snprintf(text + len, sizeof text - len, ",\"tz_min\":%d}", s->tz_min);
     else k = snprintf(text + len, sizeof text - len, "}");
     if (k < 0 || (size_t)k >= sizeof text - len) return -1;
