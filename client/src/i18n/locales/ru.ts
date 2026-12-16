@@ -806,6 +806,7 @@ home_low_space_body: "Очистка находит обновления, ост
 "cw_cleanup_state_duplicate": "Одна и та же игра хранится несколько раз",
 "cw_cleanup_state_duplicate_installed": "Копия игры, которая также установлена на PS5",
 "cw_cleanup_state_source_gone": "Её файлов больше нет в {path}. Если в этом порту сейчас другой накопитель, сначала подключите нужный.",
+"cw_cleanup_state_no_source": "Она ещё на главном экране, но запускать её не из чего. Если игра на неподключённом диске, сначала подключите его.",
 "cw_cleanup_state_system_update_file": "Файл обновления системы",
 "cw_cleanup_state_large_file": "Очень большой файл",
 "cw_cleanup_state_addcont_orphan": "Дополнения удалённой игры",

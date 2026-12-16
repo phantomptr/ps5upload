@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "Une mise à jour plus récente est installée",
   "cw_cleanup_state_installed_same": "La même mise à jour est installée",
   "cw_cleanup_state_large_file": "Fichier très volumineux",
+  "cw_cleanup_state_no_source": "Il est toujours sur l'écran d'accueil, mais il ne reste rien pour le lancer. Si le jeu est sur un disque non connecté, connectez-le d'abord.",
   "cw_cleanup_state_not_installed": "Le jeu n'est pas installé",
   "cw_cleanup_state_not_installed_yet": "Pas encore installé",
   "cw_cleanup_state_partial": "Téléchargement inachevé",

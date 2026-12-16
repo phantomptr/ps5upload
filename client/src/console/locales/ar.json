@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "تحديث أحدث مثبّت",
   "cw_cleanup_state_installed_same": "التحديث نفسه مثبّت",
   "cw_cleanup_state_large_file": "ملف كبير جدًا",
+  "cw_cleanup_state_no_source": "ما زالت على الشاشة الرئيسية، لكن لم يبقَ ما تُشغَّل منه. إذا كانت اللعبة على قرص غير موصول، فصِله أولًا.",
   "cw_cleanup_state_not_installed": "اللعبة غير مثبّتة",
   "cw_cleanup_state_not_installed_yet": "لم يُثبَّت بعد",
   "cw_cleanup_state_partial": "تنزيل غير مكتمل",

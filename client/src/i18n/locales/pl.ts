@@ -1071,6 +1071,7 @@ home_low_space_body: "Porządki znajdują aktualizacje, pozostałe pakiety i nie
 "cw_cleanup_state_duplicate": "Ta sama gra jest zapisana więcej niż raz",
 "cw_cleanup_state_duplicate_installed": "Kopia gry, która jest też zainstalowana na PS5",
 "cw_cleanup_state_source_gone": "Jej plików nie ma już w {path}. Jeśli w tym porcie jest teraz inny dysk, najpierw podłącz właściwy.",
+"cw_cleanup_state_no_source": "Nadal jest na ekranie głównym, ale nie ma już z czego go uruchomić. Jeśli gra jest na niepodłączonym dysku, najpierw go podłącz.",
 "cw_cleanup_state_system_update_file": "Plik aktualizacji systemu",
 "cw_cleanup_state_large_file": "Bardzo duży plik",
 "cw_cleanup_state_addcont_orphan": "Dodatki usuniętej gry",

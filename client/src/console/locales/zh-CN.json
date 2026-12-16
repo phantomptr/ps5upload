@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "已安装更新的版本",
   "cw_cleanup_state_installed_same": "已安装相同的更新",
   "cw_cleanup_state_large_file": "超大文件",
+  "cw_cleanup_state_no_source": "它仍在主屏幕上，但已没有可启动的文件。如果游戏在未连接的驱动器上，请先连接它。",
   "cw_cleanup_state_not_installed": "游戏未安装",
   "cw_cleanup_state_not_installed_yet": "尚未安装",
   "cw_cleanup_state_partial": "未完成的下载",

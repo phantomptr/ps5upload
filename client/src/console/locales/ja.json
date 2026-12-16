@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "新しいアップデートがインストール済み",
   "cw_cleanup_state_installed_same": "同じアップデートがインストール済み",
   "cw_cleanup_state_large_file": "非常に大きいファイル",
+  "cw_cleanup_state_no_source": "ホーム画面に残っていますが、起動できるものがありません。ゲームが未接続のドライブにある場合は、先に接続してください。",
   "cw_cleanup_state_not_installed": "ゲームは未インストール",
   "cw_cleanup_state_not_installed_yet": "未インストール",
   "cw_cleanup_state_partial": "未完了のダウンロード",

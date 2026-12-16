@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "Pembaruan yang lebih baru sudah terpasang",
   "cw_cleanup_state_installed_same": "Pembaruan yang sama sudah terpasang",
   "cw_cleanup_state_large_file": "File sangat besar",
+  "cw_cleanup_state_no_source": "Masih ada di layar utama, tetapi tidak ada lagi yang bisa dijalankan. Jika game ada di drive yang tidak terhubung, hubungkan dulu.",
   "cw_cleanup_state_not_installed": "Game tidak terpasang",
   "cw_cleanup_state_not_installed_yet": "Belum terpasang",
   "cw_cleanup_state_partial": "Unduhan belum selesai",

@@ -807,6 +807,7 @@ home_low_space_body: "清理會找出可以刪除的更新、殘留套件和從�
 "cw_cleanup_state_duplicate": "同一遊戲被多次儲存",
 "cw_cleanup_state_duplicate_installed": "這台 PS5 上也已安裝的遊戲的副本",
 "cw_cleanup_state_source_gone": "它的檔案已不在 {path}。如果該連接埠現在接的是另一個硬碟，請先連接正確的硬碟。",
+"cw_cleanup_state_no_source": "它仍在主畫面上，但已沒有可啟動的檔案。如果遊戲在未連接的磁碟機上，請先連接它。",
 "cw_cleanup_state_system_update_file": "系統更新檔案",
 "cw_cleanup_state_large_file": "超大檔案",
 "cw_cleanup_state_addcont_orphan": "已移除遊戲的附加內容",

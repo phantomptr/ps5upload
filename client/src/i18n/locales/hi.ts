@@ -807,6 +807,7 @@ home_low_space_body: "क्लीन अप ऐसे अपडेट, बच�
 "cw_cleanup_state_duplicate": "वही गेम एक से ज़्यादा बार सहेजा है",
 "cw_cleanup_state_duplicate_installed": "उस गेम की कॉपी जो PS5 पर इंस्टॉल भी है",
 "cw_cleanup_state_source_gone": "इसकी फ़ाइलें अब {path} पर नहीं हैं। अगर उस पोर्ट में अभी कोई दूसरी ड्राइव लगी है, तो पहले सही ड्राइव जोड़ें।",
+"cw_cleanup_state_no_source": "यह अब भी होम स्क्रीन पर है, पर इसे शुरू करने के लिए कुछ नहीं बचा। अगर गेम ऐसी ड्राइव पर है जो जुड़ी नहीं है, तो पहले उसे जोड़ें।",
 "cw_cleanup_state_system_update_file": "सिस्टम अपडेट फ़ाइल",
 "cw_cleanup_state_large_file": "बहुत बड़ी फ़ाइल",
 "cw_cleanup_state_addcont_orphan": "हटाए गए गेम के ऐड-ऑन",

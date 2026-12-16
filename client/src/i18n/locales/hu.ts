@@ -1113,6 +1113,7 @@ home_low_space_body: "A Takarítás megkeresi a frissítéseket, a maradék csom
 "cw_cleanup_state_duplicate": "Ugyanaz a játék többször van tárolva",
 "cw_cleanup_state_duplicate_installed": "Olyan játék másolata, amely telepítve is van a PS5-ön",
 "cw_cleanup_state_source_gone": "A fájljai már nincsenek itt: {path}. Ha most másik meghajtó van abban a portban, előbb csatlakoztasd a megfelelőt.",
+"cw_cleanup_state_no_source": "Még a kezdőképernyőn van, de már nincs miből elindítani. Ha a játék egy nem csatlakoztatott meghajtón van, előbb csatlakoztasd.",
 "cw_cleanup_state_system_update_file": "Rendszerfrissítő fájl",
 "cw_cleanup_state_large_file": "Nagyon nagy fájl",
 "cw_cleanup_state_addcont_orphan": "Eltávolított játék kiegészítői",

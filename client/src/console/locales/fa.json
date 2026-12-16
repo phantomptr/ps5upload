@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "به‌روزرسانی جدیدتر نصب است",
   "cw_cleanup_state_installed_same": "همین به‌روزرسانی نصب است",
   "cw_cleanup_state_large_file": "فایل بسیار بزرگ",
+  "cw_cleanup_state_no_source": "هنوز در صفحهٔ اصلی است، ولی چیزی برای اجرا کردنش نمانده. اگر بازی روی درایوی است که وصل نیست، اول آن را وصل کنید.",
   "cw_cleanup_state_not_installed": "بازی نصب نیست",
   "cw_cleanup_state_not_installed_yet": "هنوز نصب نشده",
   "cw_cleanup_state_partial": "دانلود ناتمام",

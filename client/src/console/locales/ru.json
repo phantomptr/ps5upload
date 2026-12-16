@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "Установлено более новое обновление",
   "cw_cleanup_state_installed_same": "Установлено то же обновление",
   "cw_cleanup_state_large_file": "Очень большой файл",
+  "cw_cleanup_state_no_source": "Она ещё на главном экране, но запускать её не из чего. Если игра на неподключённом диске, сначала подключите его.",
   "cw_cleanup_state_not_installed": "Игра не установлена",
   "cw_cleanup_state_not_installed_yet": "Ещё не установлено",
   "cw_cleanup_state_partial": "Незавершённая загрузка",

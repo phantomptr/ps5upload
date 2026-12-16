@@ -807,6 +807,7 @@ home_low_space_body: "Aufräumen findet Updates, übrig gebliebene Pakete und ni
 "cw_cleanup_state_duplicate": "Dasselbe Spiel ist mehrfach gespeichert",
 "cw_cleanup_state_duplicate_installed": "Kopie eines Spiels, das auch auf der PS5 installiert ist",
 "cw_cleanup_state_source_gone": "Seine Dateien sind nicht mehr unter {path}. Steckt dort jetzt ein anderes Laufwerk, schließe zuerst das richtige an.",
+"cw_cleanup_state_no_source": "Es ist noch auf dem Startbildschirm, aber es ist nichts mehr da, um es zu starten. Liegt das Spiel auf einem Laufwerk, das nicht angeschlossen ist, schließ es zuerst an.",
 "cw_cleanup_state_system_update_file": "Systemupdate-Datei",
 "cw_cleanup_state_large_file": "Sehr große Datei",
 "cw_cleanup_state_addcont_orphan": "Add-ons eines entfernten Spiels",

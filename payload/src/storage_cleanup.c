@@ -383,14 +383,12 @@ static int installed(const char *tid) {
 /* An app folder bigger than this holds something, whatever its files are called. */
 #define SC_EMPTY_APP_MAX (64ull << 20)
 
-/* 1 when title `tid` has an app folder and nothing of the game is left (#1165): after Rebuild
- * Database and a formatted M.2 drive the folder stays on the console, so the title reads as
- * installed and keeps its place in the app's Games. Asked of app.db itself, so the apply can ask
- * again. Anything unsure answers 0: app.db unreadable or still naming it, an install queued or
- * running, a restore of it waiting, a folder that can't be read, or any file of a game. */
-static int app_folder_empty(const char *tid) {
+/* 1 when title `tid` has an app folder and nothing of the game is in any of them. Anything unsure
+ * answers 0: an install queued or running, a restore of it waiting, a folder that can't be read, or
+ * any file of a game. */
+static int app_folder_bare(const char *tid) {
     char p[SC_PATH];
-    if (app_root_of(tid) < 0 || content_db_has_title(tid) != 0 || bgft_busy()) return 0;
+    if (app_root_of(tid) < 0 || bgft_busy()) return 0;
     for (size_t i = 0; i < N_USER_ROOTS; i++) {
         char vol[32];
         snprintf(vol, sizeof vol, "%s", k_user_roots[i]);
@@ -410,6 +408,14 @@ static int app_folder_empty(const char *tid) {
         if (game) return 0;
     }
     return 1;
+}
+
+/* 1 when title `tid` has an app folder and nothing of the game is left (#1165): after Rebuild
+ * Database and a formatted M.2 drive the folder stays on the console, so the title reads as
+ * installed and keeps its place in the app's Games. Asked of app.db itself, so the apply can ask
+ * again: unreadable or still naming it answers 0. */
+static int app_folder_empty(const char *tid) {
+    return app_root_of(tid) >= 0 && content_db_has_title(tid) == 0 && app_folder_bare(tid);
 }
 
 /* Installed versions from appinfo.db (CONTENT_VERSION, else the higher of VERSION and APP_VER:
@@ -902,18 +908,55 @@ static int source_gone(const char *tid, char *src, size_t src_cap, char *app, si
     return !register_title_installed_by_console(tid, &hit);
 }
 
+/* A tile that only opens a link or another app (its param.json has a deeplinkUri) has no files of
+ * its own to miss. An unreadable one counts as such. */
+static int opens_a_link(const char *tid) {
+    enum { CAP = 64 * 1024 };
+    char p[SC_PATH], *buf = malloc(CAP);
+    int link = 1, n = -1;
+    if (!buf) return 1;
+    snprintf(p, sizeof p, "/user/appmeta/%s/param.json", tid);
+    if ((n = read_small(p, buf, CAP)) <= 0) {
+        int ar = app_root_of(tid);
+        if (ar >= 0) {
+            snprintf(p, sizeof p, "%s/app/%s/sce_sys/param.json", k_user_roots[ar], tid);
+            n = read_small(p, buf, CAP);
+        }
+    }
+    if (n > 0 && n < CAP - 1) link = strstr(buf, "deeplinkUri") != NULL;
+    free(buf);
+    return link;
+}
+
+/* 1 when title `tid` is on the home screen and nothing on the console says where its game is: a
+ * mount payload takes its link away once the files are gone (seen with ShadowMount+, seconds after
+ * they were deleted, on a PS5 Pro, 13.60), so source_gone no longer finds it. It may do the same for
+ * an unplugged drive, so this is never ticked and its text says so. Asked again by the apply. */
+static int nothing_behind(const char *tid, char *app, size_t app_cap) {
+    char p[SC_PATH];
+    install_guard_hit_t hit;
+    if (!scr_is_title_id(tid) || scr_is_system_title(tid) || strcmp(tid, WEBUI_TILE_TITLE_ID) == 0) return 0;
+    int ar = app_root_of(tid);
+    if (ar < 0 || content_db_has_title(tid) != 1 || !app_folder_bare(tid)) return 0;
+    snprintf(p, sizeof p, "/system_ex/app/%s", tid);
+    if (is_mount_point(p) || opens_a_link(tid)) return 0;
+    snprintf(app, app_cap, "%s/app/%s", k_user_roots[ar], tid);
+    return !register_title_installed_by_console(tid, &hit);
+}
+
 static void scan_gone_sources(void) {
     char src[SC_PATH], app[96];
     if (!G.appdb_ok) return;
     for (int i = 0; i < g_ntitles && !G.scan_cancel; i++) {
-        if (!source_gone(g_titles[i].tid, src, sizeof src, app, sizeof app)) continue;
+        int gone = source_gone(g_titles[i].tid, src, sizeof src, app, sizeof app);
+        if (!gone && !nothing_behind(g_titles[i].tid, app, sizeof app)) continue;
         sc_item_t *it = item_new('F', app, g_titles[i].tid);
         if (!it) continue;
         item_size(it);
         it->action = 'u';
         it->def = 0;
-        snprintf(it->source, sizeof it->source, "%s", src);
-        snprintf(it->state, sizeof it->state, "source_gone");
+        snprintf(it->source, sizeof it->source, "%s", gone ? src : "");
+        snprintf(it->state, sizeof it->state, gone ? "source_gone" : "no_source");
     }
 }
 
@@ -1294,11 +1337,18 @@ static void apply_unregister(sc_item_t *it, int idx) {
         finish_item(it, 1, "already_gone", 0);
         return;
     }
-    if (!source_gone(it->title_id, src, sizeof src, app, sizeof app) || strcmp(src, it->source) != 0) {
+    int gone = source_gone(it->title_id, src, sizeof src, app, sizeof app);
+    if (gone && it->source[0] && strcmp(src, it->source) != 0) gone = 0;
+    else if (!gone) {
+        /* Its link may have been taken away since the scan. */
+        src[0] = '\0';
+        gone = nothing_behind(it->title_id, app, sizeof app);
+    }
+    if (!gone) {
         finish_item(it, 2, "changed", 0); /* the files are back, or their drive is not connected */
         return;
     }
-    if (upload_touches(src)) {
+    if (src[0] && upload_touches(src)) {
         finish_item(it, 2, "in_use", 0);
         return;
     }
@@ -1307,7 +1357,7 @@ static void apply_unregister(sc_item_t *it, int idx) {
         return;
     }
     set_apply_phase(idx + 1, "removing");
-    fprintf(stderr, "[cleanup] unregistering %s: its files are gone (%s)\n", it->title_id, src);
+    fprintf(stderr, "[cleanup] unregistering %s: its files are gone (%s)\n", it->title_id, src[0] ? src : "no link to them");
     int rc = unregister_title_ex(it->title_id, 1, &err, &out);
     if (rc == 0 && unregister_verdict(&out) == UNREGISTER_DONE) finish_item(it, 1, "", 0);
     else if (rc == 0 && out.sony_rc != 0) finish_item(it, 3, "sony_refused", out.sony_rc);

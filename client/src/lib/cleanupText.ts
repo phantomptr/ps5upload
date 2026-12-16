@@ -107,6 +107,8 @@ export function stateText(t: CleanupT, item: CleanupItem): string {
       return t("cw_cleanup_state_duplicate_installed");
     case "source_gone":
       return t("cw_cleanup_state_source_gone", { path: item.source ?? item.path });
+    case "no_source":
+      return t("cw_cleanup_state_no_source");
     case "system_update_file":
       return t("cw_cleanup_state_system_update_file");
     case "large_file":

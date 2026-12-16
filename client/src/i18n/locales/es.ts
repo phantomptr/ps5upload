@@ -806,6 +806,7 @@ home_low_space_body: "Limpiar encuentra actualizaciones, paquetes sobrantes y ju
 "cw_cleanup_state_duplicate": "El mismo juego está guardado más de una vez",
 "cw_cleanup_state_duplicate_installed": "Copia de un juego que también está instalado en la PS5",
 "cw_cleanup_state_source_gone": "Sus archivos ya no están en {path}. Si ahora hay otra unidad en ese puerto, conecta primero la correcta.",
+"cw_cleanup_state_no_source": "Sigue en la pantalla de inicio, pero ya no queda nada desde lo que iniciarlo. Si el juego está en una unidad que no está conectada, conéctala primero.",
 "cw_cleanup_state_system_update_file": "Archivo de actualización del sistema",
 "cw_cleanup_state_large_file": "Archivo muy grande",
 "cw_cleanup_state_addcont_orphan": "Contenido adicional de un juego eliminado",

@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "Đã cài bản cập nhật mới hơn",
   "cw_cleanup_state_installed_same": "Đã cài cùng bản cập nhật này",
   "cw_cleanup_state_large_file": "Tệp rất lớn",
+  "cw_cleanup_state_no_source": "Vẫn còn trên màn hình chính nhưng không còn gì để khởi chạy. Nếu trò chơi ở trên ổ đĩa chưa kết nối, hãy kết nối ổ đó trước.",
   "cw_cleanup_state_not_installed": "Game chưa được cài",
   "cw_cleanup_state_not_installed_yet": "Chưa cài",
   "cw_cleanup_state_partial": "Bản tải về chưa hoàn tất",

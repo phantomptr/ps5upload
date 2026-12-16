@@ -83,6 +83,13 @@ describe("console Clean up", () => {
     expect(html).toContain(t("cw_cleanup_installed_version", { version: "01.050" }));
   });
 
+  it("a title with nothing left behind it says so and is never ticked (#1165)", () => {
+    const left = item({ id: 6, cat: "F", action: "unregister", state: "no_source", title_id: "PPSA22327", path: "/user/app/PPSA22327" });
+    const html = view({ scan: scan([left]), selected: initialSelection([left]) });
+    expect(html).toMatch(/role="checkbox" aria-checked="false"[^>]*data-cleanup-id="6"/);
+    expect(html).toContain("connect it first");
+  });
+
   it("lists the groups, ticks the selected item and totals it in the bar", () => {
     const html = view();
     expect(html).toContain(t("cw_cleanup_cat_a"));

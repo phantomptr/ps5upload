@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "È installato un aggiornamento più recente",
   "cw_cleanup_state_installed_same": "Lo stesso aggiornamento è installato",
   "cw_cleanup_state_large_file": "File molto grande",
+  "cw_cleanup_state_no_source": "È ancora nella schermata Home, ma non è rimasto nulla da cui avviarlo. Se il gioco è su un'unità non collegata, collegala prima.",
   "cw_cleanup_state_not_installed": "Il gioco non è installato",
   "cw_cleanup_state_not_installed_yet": "Non ancora installato",
   "cw_cleanup_state_partial": "Download incompleto",

@@ -806,6 +806,7 @@ home_low_space_body: "ক্লিন আপ মুছে ফেলা যায
 "cw_cleanup_state_duplicate": "একই গেম একাধিকবার রাখা আছে",
 "cw_cleanup_state_duplicate_installed": "এমন গেমের কপি যা PS5-এ ইনস্টলও করা আছে",
 "cw_cleanup_state_source_gone": "এর ফাইলগুলো আর {path}-এ নেই। ওই পোর্টে এখন অন্য ড্রাইভ লাগানো থাকলে আগে সঠিকটি সংযুক্ত করুন।",
+"cw_cleanup_state_no_source": "এটি এখনও হোম স্ক্রিনে আছে, কিন্তু চালু করার মতো কিছু আর নেই। গেমটি যদি সংযুক্ত নয় এমন ড্রাইভে থাকে, আগে সেটি সংযুক্ত করুন।",
 "cw_cleanup_state_system_update_file": "সিস্টেম আপডেট ফাইল",
 "cw_cleanup_state_large_file": "অনেক বড় ফাইল",
 "cw_cleanup_state_addcont_orphan": "সরানো গেমের অ্যাড-অন",

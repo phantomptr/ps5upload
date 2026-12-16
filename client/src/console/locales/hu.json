@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "Újabb frissítés van telepítve",
   "cw_cleanup_state_installed_same": "Ugyanez a frissítés telepítve van",
   "cw_cleanup_state_large_file": "Nagyon nagy fájl",
+  "cw_cleanup_state_no_source": "Még a kezdőképernyőn van, de már nincs miből elindítani. Ha a játék egy nem csatlakoztatott meghajtón van, előbb csatlakoztasd.",
   "cw_cleanup_state_not_installed": "A játék nincs telepítve",
   "cw_cleanup_state_not_installed_yet": "Még nincs telepítve",
   "cw_cleanup_state_partial": "Befejezetlen letöltés",

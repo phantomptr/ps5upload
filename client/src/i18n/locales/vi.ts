@@ -808,6 +808,7 @@ home_low_space_body: "Dọn dẹp tìm các bản cập nhật, gói còn sót v
 "cw_cleanup_state_duplicate": "Cùng một game được lưu nhiều lần",
 "cw_cleanup_state_duplicate_installed": "Bản sao của game cũng đã cài trên PS5",
 "cw_cleanup_state_source_gone": "Tệp của nó không còn ở {path}. Nếu cổng đó đang cắm ổ khác, hãy kết nối đúng ổ trước.",
+"cw_cleanup_state_no_source": "Vẫn còn trên màn hình chính nhưng không còn gì để khởi chạy. Nếu trò chơi ở trên ổ đĩa chưa kết nối, hãy kết nối ổ đó trước.",
 "cw_cleanup_state_system_update_file": "Tệp cập nhật hệ thống",
 "cw_cleanup_state_large_file": "Tệp rất lớn",
 "cw_cleanup_state_addcont_orphan": "Add-on của game đã gỡ",

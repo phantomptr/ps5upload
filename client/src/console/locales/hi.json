@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "नया अपडेट इंस्टॉल है",
   "cw_cleanup_state_installed_same": "यही अपडेट इंस्टॉल है",
   "cw_cleanup_state_large_file": "बहुत बड़ी फ़ाइल",
+  "cw_cleanup_state_no_source": "यह अब भी होम स्क्रीन पर है, पर इसे शुरू करने के लिए कुछ नहीं बचा। अगर गेम ऐसी ड्राइव पर है जो जुड़ी नहीं है, तो पहले उसे जोड़ें।",
   "cw_cleanup_state_not_installed": "गेम इंस्टॉल नहीं है",
   "cw_cleanup_state_not_installed_yet": "अभी इंस्टॉल नहीं है",
   "cw_cleanup_state_partial": "अधूरा डाउनलोड",

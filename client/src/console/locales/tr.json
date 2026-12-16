@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "Daha yeni bir güncelleme yüklü",
   "cw_cleanup_state_installed_same": "Aynı güncelleme yüklü",
   "cw_cleanup_state_large_file": "Çok büyük dosya",
+  "cw_cleanup_state_no_source": "Hâlâ ana ekranda, ama başlatılacak bir şey kalmamış. Oyun bağlı olmayan bir sürücüdeyse önce onu bağla.",
   "cw_cleanup_state_not_installed": "Oyun yüklü değil",
   "cw_cleanup_state_not_installed_yet": "Henüz yüklenmedi",
   "cw_cleanup_state_partial": "Yarım kalan indirme",

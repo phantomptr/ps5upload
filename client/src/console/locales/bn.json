@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "নতুন আপডেট ইনস্টল আছে",
   "cw_cleanup_state_installed_same": "একই আপডেট ইনস্টল আছে",
   "cw_cleanup_state_large_file": "অনেক বড় ফাইল",
+  "cw_cleanup_state_no_source": "এটি এখনও হোম স্ক্রিনে আছে, কিন্তু চালু করার মতো কিছু আর নেই। গেমটি যদি সংযুক্ত নয় এমন ড্রাইভে থাকে, আগে সেটি সংযুক্ত করুন।",
   "cw_cleanup_state_not_installed": "গেমটি ইনস্টল নেই",
   "cw_cleanup_state_not_installed_yet": "এখনও ইনস্টল হয়নি",
   "cw_cleanup_state_partial": "অসম্পূর্ণ ডাউনলোড",

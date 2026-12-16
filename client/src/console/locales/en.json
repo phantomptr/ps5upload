@@ -217,6 +217,7 @@
   "cw_cleanup_state_installed_newer": "A newer update is installed",
   "cw_cleanup_state_installed_same": "The same update is installed",
   "cw_cleanup_state_large_file": "Very large file",
+  "cw_cleanup_state_no_source": "It's still on the home screen, but nothing is left to start it from. If the game is on a drive that isn't connected, connect it first.",
   "cw_cleanup_state_not_installed": "The game is not installed",
   "cw_cleanup_state_not_installed_yet": "Not installed yet",
   "cw_cleanup_state_partial": "Unfinished download",
