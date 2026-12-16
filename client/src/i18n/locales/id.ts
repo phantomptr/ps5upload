@@ -804,6 +804,8 @@ home_low_space_body: "Bersihkan menemukan pembaruan, paket sisa, dan game yang t
 "cw_cleanup_state_appmeta_no_game": "Terdaftar sebagai terpasang, tetapi file gamenya tidak ditemukan. Jika ada di drive yang dilepas, sambungkan dulu.",
 "cw_cleanup_state_playgo_orphan": "Data pemasangan dari game yang dihapus",
 "cw_cleanup_state_duplicate": "Game yang sama tersimpan lebih dari sekali",
+"cw_cleanup_state_duplicate_installed": "Salinan game yang juga terinstal di PS5",
+"cw_cleanup_state_source_gone": "Filenya sudah tidak ada di {path}. Jika sekarang ada drive lain di port itu, sambungkan dulu drive yang benar.",
 "cw_cleanup_state_system_update_file": "File pembaruan sistem",
 "cw_cleanup_state_large_file": "File sangat besar",
 "cw_cleanup_state_addcont_orphan": "Add-on dari game yang dihapus",

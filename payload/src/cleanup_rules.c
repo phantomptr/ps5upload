@@ -502,3 +502,66 @@ int scr_app_file_is_game(const char *name) {
     if (n > 4 && (strcasecmp(name + n - 4, ".pkg") == 0 || strcasecmp(name + n - 4, ".lnk") == 0)) return 1;
     return n > 0 && strcasecmp(name, "eboot.bin") == 0;
 }
+
+static int under(const char *path, const char *dir) {
+    size_t n = strlen(dir);
+    return strncmp(path, dir, n) == 0 && (path[n] == '/' || path[n] == '\0');
+}
+
+int scr_source_of_links(const char *lnk, const char *img, char *out, size_t cap) {
+    const char *use[2] = { img, lnk };
+    if (!out || !cap) return 0;
+    out[0] = '\0';
+    for (int i = 0; i < 2; i++) {
+        const char *p = use[i];
+        if (!p || p[0] != '/') continue;
+        if (under(p, "/mnt/shadowmnt") || under(p, "/mnt/ps5upload")) continue;
+        size_t n = strlen(p);
+        while (n > 1 && p[n - 1] == '/') n--;
+        if (n >= cap) return 0;
+        memcpy(out, p, n);
+        out[n] = '\0';
+        if (!scr_path_has_dot_parts(out)) return 1;
+        out[0] = '\0';
+    }
+    return 0;
+}
+
+int scr_source_root(const char *path, char out[16]) {
+    out[0] = '\0';
+    if (!path) return 0;
+    if (strncmp(path, "/data/", 6) == 0 && path[6]) {
+        snprintf(out, 16, "/data");
+        return 1;
+    }
+    if (strncmp(path, "/user/data/", 11) == 0 && path[11]) {
+        snprintf(out, 16, "/data");
+        return 1;
+    }
+    int ext = strncmp(path, "/mnt/ext", 8) == 0 && (path[8] == '0' || path[8] == '1');
+    int usb = strncmp(path, "/mnt/usb", 8) == 0 && path[8] >= '0' && path[8] <= '7';
+    if ((!ext && !usb) || path[9] != '/' || !path[10]) return 0;
+    snprintf(out, 16, "%.9s", path);
+    return 1;
+}
+
+int scr_is_game_image(const char *name) {
+    static const char *const exts[] = { ".ffpkg", ".exfat", ".ffpfs", ".ffpfsc" };
+    size_t n = name ? strlen(name) : 0;
+    for (size_t i = 0; i < sizeof exts / sizeof exts[0]; i++) {
+        size_t e = strlen(exts[i]);
+        if (n > e && strcasecmp(name + n - e, exts[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+int scr_tid_of_name(const char *name, char out[10]) {
+    out[0] = '\0';
+    if (!name || strlen(name) < 9) return 0;
+    if ((name[9] >= '0' && name[9] <= '9') || (name[9] >= 'A' && name[9] <= 'Z')) return 0;
+    memcpy(out, name, 9);
+    out[9] = '\0';
+    if (scr_is_title_id(out)) return 1;
+    out[0] = '\0';
+    return 0;
+}

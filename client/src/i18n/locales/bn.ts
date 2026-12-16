@@ -804,6 +804,8 @@ home_low_space_body: "ক্লিন আপ মুছে ফেলা যায
 "cw_cleanup_state_appmeta_no_game": "ইনস্টল করা বলে তালিকায় আছে, কিন্তু গেমের ফাইল পাওয়া যায়নি। খুলে রাখা ড্রাইভে থাকলে আগে সেটি লাগান।",
 "cw_cleanup_state_playgo_orphan": "সরানো গেমের ইনস্টল ডেটা",
 "cw_cleanup_state_duplicate": "একই গেম একাধিকবার রাখা আছে",
+"cw_cleanup_state_duplicate_installed": "এমন গেমের কপি যা PS5-এ ইনস্টলও করা আছে",
+"cw_cleanup_state_source_gone": "এর ফাইলগুলো আর {path}-এ নেই। ওই পোর্টে এখন অন্য ড্রাইভ লাগানো থাকলে আগে সঠিকটি সংযুক্ত করুন।",
 "cw_cleanup_state_system_update_file": "সিস্টেম আপডেট ফাইল",
 "cw_cleanup_state_large_file": "অনেক বড় ফাইল",
 "cw_cleanup_state_addcont_orphan": "সরানো গেমের অ্যাড-অন",

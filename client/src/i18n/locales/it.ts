@@ -804,6 +804,8 @@ home_low_space_body: "Pulizia trova aggiornamenti, pacchetti rimasti e giochi ma
 "cw_cleanup_state_appmeta_no_game": "Risulta installato, ma non è stato trovato nessun file del gioco. Se è su un'unità scollegata, ricollegala prima.",
 "cw_cleanup_state_playgo_orphan": "Dati di installazione di un gioco rimosso",
 "cw_cleanup_state_duplicate": "Lo stesso gioco è salvato più volte",
+"cw_cleanup_state_duplicate_installed": "Copia di un gioco installato anche sulla PS5",
+"cw_cleanup_state_source_gone": "I suoi file non sono più in {path}. Se ora in quella porta c'è un'altra unità, collega prima quella giusta.",
 "cw_cleanup_state_system_update_file": "File di aggiornamento di sistema",
 "cw_cleanup_state_large_file": "File molto grande",
 "cw_cleanup_state_addcont_orphan": "Contenuti aggiuntivi di un gioco rimosso",

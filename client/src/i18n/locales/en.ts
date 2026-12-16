@@ -1436,6 +1436,8 @@ home_low_space_body: "Clean up finds updates, leftover packages and games you ne
 "cw_cleanup_state_appmeta_no_game": "Listed as installed, but no game file was found. If it's on an unplugged drive, connect that first.",
 "cw_cleanup_state_playgo_orphan": "Install data of a removed game",
 "cw_cleanup_state_duplicate": "The same game is stored more than once",
+"cw_cleanup_state_duplicate_installed": "A copy of a game that is also installed on the PS5",
+"cw_cleanup_state_source_gone": "Its files are no longer at {path}. If a different drive is in that port now, connect the right one first.",
 "cw_cleanup_state_system_update_file": "System update file",
 "cw_cleanup_state_large_file": "Very large file",
 "cw_cleanup_state_addcont_orphan": "Add-ons of a removed game",

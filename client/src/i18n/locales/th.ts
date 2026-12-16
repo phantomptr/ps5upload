@@ -804,6 +804,8 @@ home_low_space_body: "ล้างข้อมูลจะหาอัปเด�
 "cw_cleanup_state_appmeta_no_game": "แสดงว่าติดตั้งแล้ว แต่ไม่พบไฟล์เกม หากอยู่ในไดรฟ์ที่ถอดออก ให้ต่อกลับก่อน",
 "cw_cleanup_state_playgo_orphan": "ข้อมูลการติดตั้งของเกมที่ลบแล้ว",
 "cw_cleanup_state_duplicate": "เกมเดียวกันถูกเก็บไว้มากกว่าหนึ่งชุด",
+"cw_cleanup_state_duplicate_installed": "สำเนาของเกมที่ติดตั้งอยู่บน PS5 ด้วย",
+"cw_cleanup_state_source_gone": "ไฟล์ของเกมไม่อยู่ที่ {path} แล้ว หากตอนนี้มีไดรฟ์อื่นเสียบอยู่ที่พอร์ตนั้น ให้ต่อไดรฟ์ที่ถูกต้องก่อน",
 "cw_cleanup_state_system_update_file": "ไฟล์อัปเดตระบบ",
 "cw_cleanup_state_large_file": "ไฟล์ขนาดใหญ่มาก",
 "cw_cleanup_state_addcont_orphan": "ส่วนเสริมของเกมที่ลบแล้ว",

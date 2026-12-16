@@ -805,6 +805,8 @@ home_low_space_body: "정리에서 지워도 되는 업데이트, 남은 패키�
 "cw_cleanup_state_appmeta_no_game": "설치된 것으로 표시되지만 게임 파일을 찾지 못했습니다. 분리한 드라이브에 있다면 먼저 연결하세요.",
 "cw_cleanup_state_playgo_orphan": "삭제된 게임의 설치 데이터",
 "cw_cleanup_state_duplicate": "같은 게임이 여러 번 저장되어 있음",
+"cw_cleanup_state_duplicate_installed": "PS5에도 설치되어 있는 게임의 사본",
+"cw_cleanup_state_source_gone": "파일이 더 이상 {path}에 없습니다. 지금 그 포트에 다른 드라이브가 연결되어 있다면 먼저 올바른 드라이브를 연결하세요.",
 "cw_cleanup_state_system_update_file": "시스템 업데이트 파일",
 "cw_cleanup_state_large_file": "매우 큰 파일",
 "cw_cleanup_state_addcont_orphan": "삭제된 게임의 추가 콘텐츠",

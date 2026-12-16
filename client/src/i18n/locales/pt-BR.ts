@@ -804,6 +804,8 @@ home_low_space_body: "Limpar encontra atualizações, pacotes que sobraram e jog
 "cw_cleanup_state_appmeta_no_game": "Aparece como instalado, mas nenhum arquivo do jogo foi encontrado. Se está em uma unidade desconectada, conecte-a primeiro.",
 "cw_cleanup_state_playgo_orphan": "Dados de instalação de um jogo removido",
 "cw_cleanup_state_duplicate": "O mesmo jogo está guardado mais de uma vez",
+"cw_cleanup_state_duplicate_installed": "Cópia de um jogo que também está instalado no PS5",
+"cw_cleanup_state_source_gone": "Os arquivos dele não estão mais em {path}. Se houver outra unidade nessa porta agora, conecte primeiro a certa.",
 "cw_cleanup_state_system_update_file": "Arquivo de atualização do sistema",
 "cw_cleanup_state_large_file": "Arquivo muito grande",
 "cw_cleanup_state_addcont_orphan": "Conteúdos adicionais de um jogo removido",

@@ -1331,6 +1331,8 @@ home_low_space_body: "پاک‌سازی به‌روزرسانی‌ها، بست�
 "cw_cleanup_state_appmeta_no_game": "نصب‌شده نشان داده می‌شود، اما فایل بازی پیدا نشد. اگر روی درایو جداشده است، اول آن را وصل کنید.",
 "cw_cleanup_state_playgo_orphan": "داده‌ی نصب یک بازی حذف‌شده",
 "cw_cleanup_state_duplicate": "همین بازی بیش از یک بار ذخیره شده است",
+"cw_cleanup_state_duplicate_installed": "نسخه‌ای از بازی‌ای که روی PS5 هم نصب است",
+"cw_cleanup_state_source_gone": "فایل‌هایش دیگر در {path} نیستند. اگر الان درایو دیگری به آن درگاه وصل است، اول درایو درست را وصل کنید.",
 "cw_cleanup_state_system_update_file": "فایل به‌روزرسانی سیستم",
 "cw_cleanup_state_large_file": "فایل بسیار بزرگ",
 "cw_cleanup_state_addcont_orphan": "افزونه‌های یک بازی حذف‌شده",

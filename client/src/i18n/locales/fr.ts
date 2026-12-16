@@ -804,6 +804,8 @@ home_low_space_body: "Nettoyer trouve les mises à jour, les paquets restants et
 "cw_cleanup_state_appmeta_no_game": "Indiqué comme installé, mais aucun fichier de jeu n'a été trouvé. S'il est sur un disque débranché, rebranchez-le d'abord.",
 "cw_cleanup_state_playgo_orphan": "Données d'installation d'un jeu supprimé",
 "cw_cleanup_state_duplicate": "Le même jeu est stocké plusieurs fois",
+"cw_cleanup_state_duplicate_installed": "Copie d'un jeu aussi installé sur la PS5",
+"cw_cleanup_state_source_gone": "Ses fichiers ne sont plus dans {path}. Si un autre disque est branché sur ce port, branchez d'abord le bon.",
 "cw_cleanup_state_system_update_file": "Fichier de mise à jour système",
 "cw_cleanup_state_large_file": "Fichier très volumineux",
 "cw_cleanup_state_addcont_orphan": "Contenus additionnels d'un jeu supprimé",

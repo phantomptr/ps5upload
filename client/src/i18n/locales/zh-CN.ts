@@ -811,6 +811,8 @@ home_low_space_body: "清理会找出可以删除的更新、残留软件包和�
 "cw_cleanup_state_appmeta_no_game": "显示为已安装，但找不到游戏文件。如果在已拔掉的硬盘上，请先接回。",
 "cw_cleanup_state_playgo_orphan": "已删除游戏的安装数据",
 "cw_cleanup_state_duplicate": "同一游戏被多次存储",
+"cw_cleanup_state_duplicate_installed": "这台 PS5 上也已安装的游戏的副本",
+"cw_cleanup_state_source_gone": "它的文件已不在 {path}。如果该接口现在接的是另一个硬盘，请先连接正确的硬盘。",
 "cw_cleanup_state_system_update_file": "系统更新文件",
 "cw_cleanup_state_large_file": "超大文件",
 "cw_cleanup_state_addcont_orphan": "已删除游戏的附加内容",

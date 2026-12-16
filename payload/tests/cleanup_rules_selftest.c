@@ -297,7 +297,6 @@ int main(void) {
         CHECK(scr_kraken_scanpaths("inject_ampr = false\n", 20, roots, SCR_KRAKEN_ROOTS_MAX) == 0);
     }
 
-    if (fails) return 1;
     /* #1165: what in a title's app folder is a game */
     CHECK(scr_app_file_is_game("app.pkg"));
     CHECK(scr_app_file_is_game("APP_SC.PKG"));
@@ -310,6 +309,43 @@ int main(void) {
     CHECK(!scr_app_file_is_game(""));
     CHECK(!scr_app_file_is_game(NULL));
 
+    { /* #1165: registered titles whose files are gone; #1249: copies on other drives */
+        char src[128], root[16], tid[10];
+        /* a folder, ours or ShadowMount+'s */
+        CHECK(scr_source_of_links("/mnt/usb0/homebrew/PPSA01234-app/", NULL, src, sizeof src) &&
+              strcmp(src, "/mnt/usb0/homebrew/PPSA01234-app") == 0);
+        /* ShadowMount+'s image title: the image file, never the mount folder */
+        CHECK(scr_source_of_links("/mnt/shadowmnt/ext1_PPSA01234", "/mnt/ext1/PPSA01234.ffpkg", src, sizeof src) &&
+              strcmp(src, "/mnt/ext1/PPSA01234.ffpkg") == 0);
+        CHECK(!scr_source_of_links("/mnt/shadowmnt/x", "", src, sizeof src));
+        CHECK(!scr_source_of_links("/mnt/ps5upload/x", "/mnt/ps5upload/x", src, sizeof src));
+        CHECK(!scr_source_of_links(NULL, NULL, src, sizeof src));
+        CHECK(!scr_source_of_links("relative", NULL, src, sizeof src));
+        CHECK(!scr_source_of_links("/data/../user/app", NULL, src, sizeof src));
+        CHECK(!scr_source_of_links("/data/homebrew/a-long-name", NULL, src, 8) && !src[0]);
+
+        CHECK(scr_source_root("/data/homebrew/x", root) && strcmp(root, "/data") == 0);
+        CHECK(scr_source_root("/user/data/homebrew/x", root) && strcmp(root, "/data") == 0);
+        CHECK(scr_source_root("/mnt/ext1/x.exfat", root) && strcmp(root, "/mnt/ext1") == 0);
+        CHECK(scr_source_root("/mnt/usb7/a/b", root) && strcmp(root, "/mnt/usb7") == 0);
+        CHECK(!scr_source_root("/mnt/usb8/a", root));
+        CHECK(!scr_source_root("/mnt/usb0", root));
+        CHECK(!scr_source_root("/mnt/usb0/", root));
+        CHECK(!scr_source_root("/mnt/usb01/a", root));
+        CHECK(!scr_source_root("/system_ex/app/PPSA01234", root));
+        CHECK(!scr_source_root(NULL, root));
+
+        CHECK(scr_is_game_image("PPSA01234.ffpkg") && scr_is_game_image("a.EXFAT") && scr_is_game_image("a.ffpfsc"));
+        CHECK(!scr_is_game_image("PPSA01234.pkg") && !scr_is_game_image(".exfat") && !scr_is_game_image(NULL));
+
+        CHECK(scr_tid_of_name("PPSA01234-app", tid) && strcmp(tid, "PPSA01234") == 0);
+        CHECK(scr_tid_of_name("CUSA00001.exfat", tid) && strcmp(tid, "CUSA00001") == 0);
+        CHECK(scr_tid_of_name("PPSA01234", tid));
+        CHECK(!scr_tid_of_name("PPSA012345", tid));
+        CHECK(!scr_tid_of_name("My game", tid) && !scr_tid_of_name(NULL, tid));
+    }
+
+    if (fails) return 1;
     printf("cleanup rules selftest: ok\n");
     return 0;
 }

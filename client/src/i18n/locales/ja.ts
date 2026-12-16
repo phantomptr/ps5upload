@@ -805,6 +805,8 @@ home_low_space_body: "クリーンアップは、消してよいアップデー�
 "cw_cleanup_state_appmeta_no_game": "インストール済みと表示されますが、ゲームファイルが見つかりません。取り外したドライブにある場合は、先に接続してください。",
 "cw_cleanup_state_playgo_orphan": "削除済みゲームのインストールデータ",
 "cw_cleanup_state_duplicate": "同じゲームが複数保存されています",
+"cw_cleanup_state_duplicate_installed": "PS5にもインストールされているゲームのコピー",
+"cw_cleanup_state_source_gone": "ファイルが{path}にありません。そのポートに別のドライブが接続されている場合は、先に正しいドライブを接続してください。",
 "cw_cleanup_state_system_update_file": "システムアップデートファイル",
 "cw_cleanup_state_large_file": "非常に大きいファイル",
 "cw_cleanup_state_addcont_orphan": "削除済みゲームの追加コンテンツ",

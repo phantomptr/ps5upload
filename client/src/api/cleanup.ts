@@ -38,8 +38,11 @@ export interface CleanupItem {
   mtime: number;
   /** Ticked when the list first shows. */
   default: boolean;
-  /** sony: Sony's own update removal; delete: the files are deleted; none: listed only. */
-  action: "sony" | "delete" | "none";
+  /** sony: Sony's own update removal; delete: the files are deleted; unregister: the title is taken
+   *  off the PS5 (its files are gone already); none: listed only. */
+  action: "sony" | "delete" | "unregister" | "none";
+  /** source_gone: where the title's folder or disk image was. */
+  source?: string;
   /** kraken: a package or game folder Kraken Mount uses (it mounts it, or it sits in a folder
    *  Kraken Mount scans). Listed so the user sees why, never removed. Absent from older helpers
    *  and engines. */

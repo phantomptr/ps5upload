@@ -804,6 +804,8 @@ home_low_space_body: "يعثر التنظيف على التحديثات والح
 "cw_cleanup_state_appmeta_no_game": "مدرجة كمثبتة، لكن لم يُعثر على ملف اللعبة. إذا كانت على محرك مفصول، فأعد توصيله أولاً.",
 "cw_cleanup_state_playgo_orphan": "بيانات تثبيت للعبة محذوفة",
 "cw_cleanup_state_duplicate": "اللعبة نفسها مخزّنة أكثر من مرة",
+"cw_cleanup_state_duplicate_installed": "نسخة من لعبة مثبّتة أيضًا على PS5",
+"cw_cleanup_state_source_gone": "لم تعد ملفاته موجودة في {path}. إذا كان محرك آخر موصولًا بهذا المنفذ الآن، فأوصل المحرك الصحيح أولًا.",
 "cw_cleanup_state_system_update_file": "ملف تحديث النظام",
 "cw_cleanup_state_large_file": "ملف كبير جدًا",
 "cw_cleanup_state_addcont_orphan": "إضافات للعبة محذوفة",

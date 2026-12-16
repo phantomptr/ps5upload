@@ -804,6 +804,8 @@ home_low_space_body: "Temizlik; güncellemeleri, kalan paketleri ve hiç oynanma
 "cw_cleanup_state_appmeta_no_game": "Yüklü görünüyor, ancak oyun dosyası bulunamadı. Çıkarılmış bir sürücüdeyse önce onu bağlayın.",
 "cw_cleanup_state_playgo_orphan": "Kaldırılmış oyunun kurulum verileri",
 "cw_cleanup_state_duplicate": "Aynı oyun birden fazla kez saklanıyor",
+"cw_cleanup_state_duplicate_installed": "PS5'te kurulu da olan bir oyunun kopyası",
+"cw_cleanup_state_source_gone": "Dosyaları artık {path} konumunda değil. O bağlantı noktasında şimdi başka bir sürücü varsa önce doğru olanı bağla.",
 "cw_cleanup_state_system_update_file": "Sistem güncelleme dosyası",
 "cw_cleanup_state_large_file": "Çok büyük dosya",
 "cw_cleanup_state_addcont_orphan": "Kaldırılmış oyunun ek içerikleri",
