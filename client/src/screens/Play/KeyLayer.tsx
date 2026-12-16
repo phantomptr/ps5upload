@@ -200,7 +200,7 @@ export function KeyLayoutEditor({ layout, onSave, onClose }: { layout: KeyLayout
             {i === at && (
               <span
                 aria-hidden
-                className="absolute bottom-0 right-0 h-6 w-6 touch-none rounded-tl-lg bg-white"
+                className="absolute bottom-0 right-0 h-6 w-6 touch-none rounded-ss-lg bg-white"
                 onPointerDown={(e) => start(e, i, true)}
                 onPointerMove={(e) => {
                   e.stopPropagation();
