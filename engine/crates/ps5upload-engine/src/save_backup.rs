@@ -1986,12 +1986,25 @@ pub fn latest_backups_in(dirs: &[String]) -> Vec<(String, u32, String)> {
 }
 
 fn latest_into(dir: &str, best: &mut BTreeMap<(String, u32), String>) {
-    if dir.trim().is_empty() {
-        return;
+    if !dir.trim().is_empty() {
+        latest_from(&local_list(dir), best);
     }
-    // Both layouts: by game and by user (#886).
-    let list = local_list(dir);
-    for (rel, title_id) in layout::all_title_dirs(&list) {
+}
+
+/// `YYYY-MM-DD_HHMMSS`, as [`stamp`] writes it.
+fn is_stamp(s: &str) -> bool {
+    s.len() == 17
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            10 => b == b'_',
+            _ => b.is_ascii_digit(),
+        })
+}
+
+/// The newest backup of each game and user in the place `list` looks into, in both layouts: by
+/// game and by user (#886).
+pub(crate) fn latest_from(list: &layout::List, best: &mut BTreeMap<(String, u32), String>) {
+    for (rel, title_id) in layout::all_title_dirs(list) {
         for (name, is_dir, _) in list(&rel).unwrap_or_default() {
             let Some((user, stamp)) = (!is_dir)
                 .then(|| parse_backup_name(&title_id, &name))
@@ -2000,6 +2013,11 @@ fn latest_into(dir: &str, best: &mut BTreeMap<(String, u32), String>) {
                 continue;
             };
             let stamp: String = stamp.chars().take(17).collect();
+            // A copy made by hand keeps the start of the name, not a time: it sorts after every
+            // real one, and the line then had nothing to show.
+            if !is_stamp(&stamp) {
+                continue;
+            }
             let e = best.entry((title_id.clone(), user)).or_default();
             if stamp > *e {
                 *e = stamp;

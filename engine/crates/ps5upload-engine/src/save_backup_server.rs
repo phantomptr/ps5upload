@@ -276,6 +276,10 @@ struct Persisted {
     /// of saves that only go to the server.
     #[serde(default)]
     latest: BTreeMap<String, String>,
+    /// `latest` holds what was on the server before it was kept too ([`read_latest`]): a save that
+    /// has not changed since is never backed up again, so it would stay "Not backed up yet".
+    #[serde(default)]
+    latest_read: bool,
 }
 
 /// Keeps the newest stamp of each game and user (stamps sort in time order).
@@ -1086,10 +1090,55 @@ impl Records for Kept {
     }
 }
 
+/// The newest backup of each game and user in `folder` on the server. Err when it can't be read.
+async fn latest_in(
+    fs: &dyn RemoteFs,
+    folder: &str,
+) -> Result<BTreeMap<(String, u32), String>, String> {
+    entries_in(fs, folder).await?;
+    Ok(with_listings(fs, folder, |list| {
+        let mut best = BTreeMap::new();
+        local::latest_from(list, &mut best);
+        best
+    })
+    .await)
+}
+
+/// Reads once, with the first pass, what a server already held ([`Persisted::latest_read`]). A
+/// server that does not answer is read with the next pass.
+fn read_latest(target: &str) {
+    if lock().state.latest_read {
+        return;
+    }
+    let read = rt().block_on(async {
+        let (fs, folder) = open_target(target).await?;
+        latest_in(fs.as_ref(), &folder).await
+    });
+    match read {
+        Ok(found) => {
+            let mut g = lock();
+            if g.settings.target != target {
+                return;
+            }
+            crate::log_info!(
+                "save backup to server: {} saves had a backup there already",
+                found.len()
+            );
+            for ((title, user), stamp) in found {
+                note_latest(&mut g.state.latest, &title, user, stamp);
+            }
+            g.state.latest_read = true;
+            persist(&g);
+        }
+        Err(e) => crate::log_warn!("save backup to server: the backups there were not read: {e}"),
+    }
+}
+
 /// A pass with the live consoles and server into `run` (see `save_backup_pass::share_pass`);
 /// with the decrypted copies made beside the backups.
 fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, DecryptedStatus) {
     let target = s.target.clone();
+    read_latest(&target);
     let decrypted = std::cell::RefCell::new(DecryptedStatus::default());
     let open = || rt().block_on(open_target(&target));
     let forget = || drop_session(&target);
@@ -1697,6 +1746,7 @@ pub async fn put_settings(Json(p): Json<Patch>) -> Response {
             g.state.done.clear();
             g.state.hosts.clear();
             g.state.latest.clear();
+            g.state.latest_read = false;
             g.pending_tried.clear();
             persist(&g);
         }
@@ -2341,6 +2391,20 @@ mod tests {
         .await
         .unwrap();
         let at = format!("/b/{rel}/{name}");
+        // What Save Data's "Backed up" line starts from: the newest of both layouts, per user.
+        assert_eq!(
+            latest_in(&fs, "/b").await.unwrap(),
+            BTreeMap::from([
+                (
+                    ("PPSA01234".to_string(), 1),
+                    "2026-09-01_000000".to_string()
+                ),
+                (
+                    ("PPSA01234".to_string(), 0x9abc_def0),
+                    "2026-11-17_101500".to_string()
+                ),
+            ])
+        );
         assert!(fs.bytes(&at).is_some());
         assert!(fs.bytes(&format!("{at}.sha256")).is_some());
         // Keep 2 across both layouts: the oldest by-game one went; nothing else did.
