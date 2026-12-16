@@ -43,7 +43,8 @@ export function App({ inputMap }: { inputMap: InputMap }) {
   /** What the active section was opened with (Home's drive cards → Files at a path). */
   const [params, setParams] = useState<SectionParams | null>(null);
   /** The tour (first run), the help overlay or the Controls screen; at most one. */
-  const [overlay, overlayDo] = useReducer(overlayReducer, null, () => overlayReducer(null, { type: "start" }));
+  // Not inside the Android app: the tour is about the TV (sections on the left, the controller).
+  const [overlay, overlayDo] = useReducer(overlayReducer, null, () => (embed ? null : overlayReducer(null, { type: "start" })));
   const closeOverlay = useCallback(() => overlayDo({ type: "close" }), []);
   const openHelp = useCallback(() => overlayDo({ type: "help" }), []);
   const openControls = useCallback(() => overlayDo({ type: "controls" }), []);

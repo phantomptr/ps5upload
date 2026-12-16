@@ -51,10 +51,9 @@ async function app(page: Page, opts: { on: boolean; lan: boolean }) {
   await page.addInitScript(
     ({ on }) => {
       const w = window as unknown as Record<string, unknown>;
-      if (window.location.hostname !== "tauri.localhost") {
-        window.localStorage.setItem("ps5upload.console.tourSeen", "1");
-        return;
-      }
+      // The page's own first-run tour must not show here: it is about the TV (the tests below
+      // would be stopped by it).
+      if (window.location.hostname !== "tauri.localhost") return;
       let id = 0;
       w.__TAURI_INTERNALS__ = {
         invoke: async (cmd: string) =>
