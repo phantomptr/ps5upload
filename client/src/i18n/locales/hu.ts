@@ -9248,7 +9248,7 @@ helper_copies_failed_body: "Még mindig a régi segédprogram: {list}. A PS5 min
 "join_host_fallback": "a barátod",
 "join_the_host": "a házigazda",
 "join_picker_never_host": "Soha ne válaszd {host} profilját: az mindenkinek véget vet a játéknak. Válaszd a Felhasználó hozzáadása › Gyors játék lehetőséget.",
-"join_picker_blocked": "Ez {host} profilja: ha kiválasztod, mindenkinek véget ér a játék. Lépj a Felhasználó hozzáadása › Gyors játék lehetőségre vagy egy másik felhasználóra, majd nyomd meg a ✕ gombot.",
+"join_picker_blocked_v2": "A ✕ vissza lett tartva: lehet, hogy {host} profilján állsz, és ha kiválasztod, mindenkinek véget ér a játék. Nyomd meg néhányszor a balra gombot a Felhasználó hozzáadása eléréséhez, majd a ✕ gombot.",
 "join_host_stream_stopped": "A házigazda közvetítése leállt. Várakozás a házigazdára…",
 "join_connecting": "Csatlakozás ehhez: {host}…",
 "join_waiting": "Várakozás, amíg {host} beenged",

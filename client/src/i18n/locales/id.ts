@@ -8965,7 +8965,7 @@ helper_copies_failed_body: "Masih helper lama: {list}. PS5 menjalankannya lagi s
 "join_host_fallback": "teman Anda",
 "join_the_host": "host",
 "join_picker_never_host": "Jangan pernah pilih profil {host}: itu mengakhiri game untuk semua orang. Pilih Tambah Pengguna › Main cepat.",
-"join_picker_blocked": "Itu profil {host}: memilihnya mengakhiri game untuk semua orang. Pindah ke Tambah Pengguna › Main cepat, atau pengguna lain, lalu tekan ✕.",
+"join_picker_blocked_v2": "✕ ditahan: kamu mungkin berada di profil {host}, dan memilihnya mengakhiri game untuk semua orang. Tekan kiri beberapa kali sampai Tambah Pengguna, lalu tekan ✕.",
 "join_host_stream_stopped": "Stream host berhenti. Menunggu host…",
 "join_connecting": "Menghubungkan ke {host}…",
 "join_waiting": "Menunggu {host} mengizinkan Anda masuk",

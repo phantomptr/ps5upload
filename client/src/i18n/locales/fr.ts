@@ -8972,7 +8972,7 @@ helper_copies_failed_body: "Toujours l'ancien assistant : {list}. La PS5 le rela
 "join_host_fallback": "votre ami",
 "join_the_host": "l'hôte",
 "join_picker_never_host": "Ne choisissez jamais le profil de {host} : cela arrête la partie pour tout le monde. Choisissez Ajouter un utilisateur › Jouer rapidement.",
-"join_picker_blocked": "C'est le profil de {host} : le choisir arrête la partie pour tout le monde. Allez sur Ajouter un utilisateur › Jouer rapidement, ou un autre utilisateur, puis appuyez sur ✕.",
+"join_picker_blocked_v2": "✕ a été retenu : vous êtes peut-être sur le profil de {host}, et le choisir arrête la partie pour tout le monde. Appuyez plusieurs fois sur gauche jusqu'à Ajouter un utilisateur, puis sur ✕.",
 "join_host_stream_stopped": "Le flux de l'hôte s'est arrêté. En attente de l'hôte…",
 "join_connecting": "Connexion à {host}…",
 "join_waiting": "En attente que {host} vous laisse entrer",

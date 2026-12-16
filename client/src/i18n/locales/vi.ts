@@ -8958,7 +8958,7 @@ helper_copies_failed_body: "Vẫn là trình trợ giúp cũ: {list}. PS5 sẽ c
 "join_host_fallback": "bạn của bạn",
 "join_the_host": "chủ phòng",
 "join_picker_never_host": "Đừng bao giờ chọn hồ sơ của {host}: việc đó kết thúc trò chơi của mọi người. Hãy chọn Thêm người dùng › Chơi nhanh.",
-"join_picker_blocked": "Đó là hồ sơ của {host}: chọn nó sẽ kết thúc trò chơi của mọi người. Hãy chuyển tới Thêm người dùng › Chơi nhanh, hoặc người dùng khác, rồi nhấn ✕.",
+"join_picker_blocked_v2": "Đã chặn ✕: có thể bạn đang ở hồ sơ của {host}, chọn nó sẽ kết thúc trò chơi của mọi người. Nhấn trái vài lần tới Thêm người dùng, rồi nhấn ✕.",
 "join_host_stream_stopped": "Luồng phát của chủ phòng đã dừng. Đang chờ chủ phòng…",
 "join_connecting": "Đang kết nối tới {host}…",
 "join_waiting": "Đang chờ {host} cho bạn vào",

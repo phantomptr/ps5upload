@@ -8910,7 +8910,7 @@ helper_copies_failed_body: "Ancora il vecchio helper: {list}. La PS5 lo riavvia 
 "join_host_fallback": "il tuo amico",
 "join_the_host": "l'host",
 "join_picker_never_host": "Non scegliere mai il profilo di {host}: termina il gioco per tutti. Scegli Aggiungi utente › Gioca subito.",
-"join_picker_blocked": "Quello è il profilo di {host}: sceglierlo termina il gioco per tutti. Spostati su Aggiungi utente › Gioca subito, o su un altro utente, poi premi ✕.",
+"join_picker_blocked_v2": "✕ è stato trattenuto: potresti essere sul profilo di {host}, e sceglierlo termina il gioco per tutti. Premi sinistra qualche volta fino ad Aggiungi utente, poi premi ✕.",
 "join_host_stream_stopped": "Lo stream dell'host si è fermato. In attesa dell'host…",
 "join_connecting": "Connessione a {host}…",
 "join_waiting": "In attesa che {host} ti faccia entrare",

@@ -9193,7 +9193,7 @@ helper_copies_failed_body: "Nadal stary pomocnik: {list}. PS5 uruchamia go ponow
 "join_host_fallback": "twój znajomy",
 "join_the_host": "gospodarz",
 "join_picker_never_host": "Nigdy nie wybieraj profilu {host}: kończy to grę dla wszystkich. Wybierz Dodaj użytkownika › Graj szybko.",
-"join_picker_blocked": "To profil {host}: wybranie go kończy grę dla wszystkich. Przejdź do Dodaj użytkownika › Graj szybko albo innego użytkownika, potem naciśnij ✕.",
+"join_picker_blocked_v2": "Wstrzymano ✕: możesz być na profilu {host}, a jego wybranie kończy grę dla wszystkich. Naciśnij kilka razy w lewo, aż dojdziesz do Dodaj użytkownika, potem ✕.",
 "join_host_stream_stopped": "Stream gospodarza się zatrzymał. Czekamy na gospodarza…",
 "join_connecting": "Łączenie z {host}…",
 "join_waiting": "Czekasz, aż {host} cię wpuści",

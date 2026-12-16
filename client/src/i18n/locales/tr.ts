@@ -8963,7 +8963,7 @@ helper_copies_failed_body: "Hâlâ eski yardımcı: {list}. PS5 her yeniden baş
 "join_host_fallback": "arkadaşın",
 "join_the_host": "ev sahibi",
 "join_picker_never_host": "{host} profilini asla seçme: oyun herkes için biter. Kullanıcı Ekle › Hızlı oyna'yı seç.",
-"join_picker_blocked": "Bu {host} profili: seçmek oyunu herkes için bitirir. Kullanıcı Ekle › Hızlı oyna'ya ya da başka bir kullanıcıya geç, sonra ✕'e bas.",
+"join_picker_blocked_v2": "✕ durduruldu: {host} profilinde olabilirsin ve onu seçmek oyunu herkes için bitirir. Kullanıcı Ekle'ye gelene kadar birkaç kez sola bas, sonra ✕'e bas.",
 "join_host_stream_stopped": "Ev sahibinin yayını durdu. Ev sahibi bekleniyor…",
 "join_connecting": "Bağlanılıyor: {host}…",
 "join_waiting": "{host} seni içeri alsın diye bekleniyor",

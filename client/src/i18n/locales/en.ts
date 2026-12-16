@@ -9402,7 +9402,7 @@ helper_copies_failed_body: "Still the old helper: {list}. The PS5 starts it agai
 "join_host_fallback": "your friend",
 "join_the_host": "the host",
 "join_picker_never_host": "Never pick {host}'s profile: it ends the game for everyone. Choose Add User › Play quickly.",
-"join_picker_blocked": "That's {host}'s profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.",
+"join_picker_blocked_v2": "✕ was held back: you may be on {host}'s profile, and picking it ends the game for everyone. Press left a few times to reach Add User, then press ✕.",
 "join_host_stream_stopped": "The host's stream stopped. Waiting for the host…",
 "join_connecting": "Connecting to {host}…",
 "join_waiting": "Waiting for {host} to let you in",

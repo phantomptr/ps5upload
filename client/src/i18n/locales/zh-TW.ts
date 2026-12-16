@@ -8910,7 +8910,7 @@ helper_copies_failed_body: "仍是舊助手：{list}。PS5 每次重新啟動後
 "join_host_fallback": "你的好友",
 "join_the_host": "房主",
 "join_picker_never_host": "絕對不要選擇 {host} 的個人檔案：這會讓所有人的遊戲結束。請選擇「新增使用者」›「快速遊玩」。",
-"join_picker_blocked": "那是 {host} 的個人檔案：選擇它會讓所有人的遊戲結束。請移到「新增使用者」›「快速遊玩」或其他使用者，再按 ✕。",
+"join_picker_blocked_v2": "已攔下 ✕：你可能停在 {host} 的個人檔案上，選擇它會讓所有人的遊戲結束。按幾次左移到「新增使用者」，再按 ✕。",
 "join_host_stream_stopped": "房主的串流已停止。正在等待房主…",
 "join_connecting": "正在連線到 {host}…",
 "join_waiting": "正在等待 {host} 讓你加入",

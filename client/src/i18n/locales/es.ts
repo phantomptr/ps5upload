@@ -8910,7 +8910,7 @@ helper_copies_failed_body: "Sigue siendo el ayudante antiguo: {list}. La PS5 lo 
 "join_host_fallback": "tu amigo",
 "join_the_host": "el anfitrión",
 "join_picker_never_host": "Nunca elijas el perfil de {host}: termina la partida para todos. Elige Añadir usuario › Jugar rápido.",
-"join_picker_blocked": "Ese es el perfil de {host}: elegirlo termina la partida para todos. Ve a Añadir usuario › Jugar rápido, u otro usuario, y luego pulsa ✕.",
+"join_picker_blocked_v2": "Se ha retenido ✕: puede que estés en el perfil de {host}, y elegirlo termina la partida para todos. Pulsa izquierda unas cuantas veces hasta Añadir usuario y luego ✕.",
 "join_host_stream_stopped": "La transmisión del anfitrión se detuvo. Esperando al anfitrión…",
 "join_connecting": "Conectando con {host}…",
 "join_waiting": "Esperando a que {host} te deje entrar",

@@ -8916,7 +8916,7 @@ helper_copies_failed_body: "仍是旧助手：{list}。PS5 每次重启后都会
 "join_host_fallback": "你的好友",
 "join_the_host": "房主",
 "join_picker_never_host": "绝不要选择 {host} 的个人资料：这会让所有人的游戏结束。请选择“添加用户” › “快速游玩”。",
-"join_picker_blocked": "那是 {host} 的个人资料：选择它会让所有人的游戏结束。请移到“添加用户” › “快速游玩”或其他用户，再按 ✕。",
+"join_picker_blocked_v2": "已拦下 ✕：你可能停在 {host} 的个人资料上，选择它会让所有人的游戏结束。按几次左移到“添加用户”，再按 ✕。",
 "join_host_stream_stopped": "房主的串流已停止。正在等待房主…",
 "join_connecting": "正在连接 {host}…",
 "join_waiting": "正在等待 {host} 让你加入",

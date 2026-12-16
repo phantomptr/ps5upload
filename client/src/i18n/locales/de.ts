@@ -8996,7 +8996,7 @@ helper_copies_failed_body: "Weiterhin der alte Helfer: {list}. Die PS5 startet i
 "join_host_fallback": "dein Freund",
 "join_the_host": "der Host",
 "join_picker_never_host": "Wähle nie das Profil von {host}: Das beendet das Spiel für alle. Wähle Benutzer hinzufügen › Schnell spielen.",
-"join_picker_blocked": "Das ist das Profil von {host}: Es zu wählen beendet das Spiel für alle. Geh zu Benutzer hinzufügen › Schnell spielen oder zu einem anderen Benutzer und drück dann ✕.",
+"join_picker_blocked_v2": "✕ wurde zurückgehalten: Du bist vielleicht auf dem Profil von {host}, und es zu wählen beendet das Spiel für alle. Drück ein paar Mal nach links bis zu „Benutzer hinzufügen“ und dann ✕.",
 "join_host_stream_stopped": "Der Stream des Hosts wurde beendet. Warte auf den Host…",
 "join_connecting": "Verbinde mit {host}…",
 "join_waiting": "Warte, bis {host} dich reinlässt",

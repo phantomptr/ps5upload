@@ -8975,7 +8975,7 @@ helper_copies_failed_body: "古いヘルパーのままです: {list}。PS5 は�
 "join_host_fallback": "フレンド",
 "join_the_host": "ホスト",
 "join_picker_never_host": "{host}のプロフィールは絶対に選ばないでください。全員のゲームが終わります。「ユーザーを追加」›「すぐに遊ぶ」を選んでください。",
-"join_picker_blocked": "それは{host}のプロフィールです。選ぶと全員のゲームが終わります。「ユーザーを追加」›「すぐに遊ぶ」か別のユーザーに移動してから ✕ を押してください。",
+"join_picker_blocked_v2": "✕を止めました。{host}のプロフィールを選んでいる可能性があり、選ぶと全員のゲームが終わります。左を数回押して「ユーザーを追加」に移動してから ✕ を押してください。",
 "join_host_stream_stopped": "ホストのストリームが止まりました。ホストを待っています…",
 "join_connecting": "{host}さんに接続中…",
 "join_waiting": "{host}さんの許可を待っています",

@@ -175,7 +175,7 @@ describe("the picker banner (engine picker / pick_guard, 13.1.13)", () => {
       "Never pick Ann's profile: it ends the game for everyone. Choose Add User › Play quickly.",
     );
     expect(pickerBanner(tr, { picker: true, pickGuard: { onHost: true, blocked: true, host: "Pat" }, host: "Ann" }, null)).toBe(
-      "That's Pat's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.",
+      "✕ was held back: you may be on Pat's profile, and picking it ends the game for everyone. Press left a few times to reach Add User, then press ✕.",
     );
     // No name anywhere: "the host".
     expect(pickerBanner(tr, { picker: true, pickGuard: null, host: null }, null)).toContain("Never pick the host's profile");

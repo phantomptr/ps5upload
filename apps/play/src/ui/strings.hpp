@@ -186,8 +186,8 @@ namespace play::ui
     X(gp_taken_back, "The host took your controller back. You can still watch; they can give it back.") \
     X(pg_never, "Never pick %s's profile: it ends the game for everyone. Choose Add User › Play quickly.") \
     X(pg_never_plain, "Never pick the host's profile: it ends the game for everyone. Choose Add User › Play quickly.") \
-    X(pg_blocked, "That's %s's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.") \
-    X(pg_blocked_plain, "That's the host's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.") \
+    X(pg_blocked, "✕ was held back: you may be on %s's profile, and picking it ends the game for everyone. Press left a few times to reach Add User, then press ✕.") \
+    X(pg_blocked_plain, "✕ was held back: you may be on the host's profile, and picking it ends the game for everyone. Press left a few times to reach Add User, then press ✕.") \
     X(card_ps, "To press PS on your friend's PS5: hold OPTIONS + TOUCHPAD.") \
     X(card_ps_then, "Then choose Quick Play.") \
     X(card_got_it, "Got it") \

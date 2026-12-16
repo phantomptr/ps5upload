@@ -8973,7 +8973,7 @@ helper_copies_failed_body: "여전히 이전 헬퍼입니다: {list}. PS5는 재
 "join_host_fallback": "친구",
 "join_the_host": "호스트",
 "join_picker_never_host": "{host}의 프로필은 절대 고르지 마세요. 모두의 게임이 끝납니다. 사용자 추가 › 바로 플레이를 고르세요.",
-"join_picker_blocked": "그건 {host}의 프로필입니다. 고르면 모두의 게임이 끝납니다. 사용자 추가 › 바로 플레이나 다른 사용자로 이동한 뒤 ✕를 누르세요.",
+"join_picker_blocked_v2": "✕를 막았습니다. {host}의 프로필에 있을 수 있고, 고르면 모두의 게임이 끝납니다. 왼쪽을 몇 번 눌러 사용자 추가로 간 다음 ✕를 누르세요.",
 "join_host_stream_stopped": "호스트의 스트림이 멈췄습니다. 호스트를 기다리는 중…",
 "join_connecting": "{host} 님에게 연결 중…",
 "join_waiting": "{host} 님이 허용하기를 기다리는 중",
