@@ -6,6 +6,18 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Save Data: search, sort, and sync on each save (#1244).** Saves is now one list you can search by game, ID or user, and sort by last changed, name or size. Save sync no longer lists the same games a second time: each save shows where it stands, and a save that needs you opens by itself. Thanks to @omg66 for building this.
+- **Copy a PS4 save to another version of the same game.** A disc and the digital edition (or two regions) keep separate saves. On a PS4 save, **Copy to… › Another version of this game** puts it into your save of the other version. Your save there is backed up first, as "Before a save from another version". Start the other version once and save, so it has a save to copy into. Thanks to @r4yan2. Not tested by us on a PS5 yet.
+- **Save Data shows backups made to a network share.** Saves backed up only to your NAS said "Not backed up yet" even after a verified backup. They now show when they were backed up.
+- **Play: a note when the user under Play as isn't signed in on the PS5 (#1254).** The PS5 then streams the user who is signed in, which looked like Play as being ignored.
+- **Games: a game with an update waiting still says it's installed (#1165).** The card shows "Installed · Update 1.05" instead of only the update.
+- **PS5 page: long cheat names and hints wrap (#1259).** They were cut off after one line. The card you're on shows the whole text.
+- **Browser file picker: "Newest first" works.** Thanks to @lxie123.
+- **FAQ: first steps in PS5Upload after the jailbreak (#1238),** and what to do when one fails.
+- Under the hood: a library update, a test that failed now and then, and a clearer log line when a friend's PS press ends the host's stream in a room (#1177).
+
+## 13.1.38
+
 - **Uploads no longer hang after a dropped connection.** When the connection to the PS5 dropped and came back quickly, for example on weak Wi-Fi, the PS5 could lose the file list your computer had just sent again. The upload then sat still for 10 minutes and failed. It now carries on.
 - **"Install from link": updates are no longer refused with "This link is a file, not a package" (#1232).** Some game updates hold only the parts that changed, and the link check didn't know that kind. They now show the game's name and install like any other update. Not tested with a real update from a link yet.
 - **Copying big files on the PS5 can be faster.** The PS5 now reads the next part of a file while it still writes the one before. Copying 16 GB from a USB drive to a PS5's internal storage took 94 seconds instead of 120. Copies that were already limited by the drive they write to stay the same. Update the helper on the PS5 to get this.
