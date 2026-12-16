@@ -53,7 +53,7 @@ describe("clips as MP4 (#1260)", () => {
     );
     await expect(convertToMp4("/tmp/a.webm", () => {}, now)).rejects.toThrow("no progress");
     expect(n).toBeGreaterThan(1200);
-    expect(asked.at(-1)).toContain("/api/video/mp4/stop");
+    expect(asked[asked.length - 1]).toContain("/api/video/mp4/stop");
   });
 
   it("an engine from before it offers nothing", async () => {
