@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "全画面",
   "cw_settings_fullscreen_note": "ブラウザーのバーを隠して、ページをテレビ全体に表示します。次にボタンを押したときに有効になります。",
   "cw_settings_hide_rp_connection_status": "リモートプレイの接続状態を非表示（試験的、FW 4.03）",
+  "cw_settings_hide_rp_connection_status_native": "リモートプレイの接続状態を非表示",
+  "cw_settings_hide_rp_connection_status_native_note": "PS5本体の設定（設定 › システム › リモートプレイ）です。ゲーム画面の「リモートプレイ接続中」のメッセージを非表示にします。すぐに反映されます。",
   "cw_settings_hide_rp_connection_status_note": "初期設定はオフです。ヘルパーの次回起動時に適用されます。P2 が接続する前にオンにしてください。適用後に接続状態を再表示するには、この設定をオフにして本体を再起動してください。",
   "cw_settings_lan": "ネットワーク上の他の機器を許可",
   "cw_settings_lan_allow": "許可する",

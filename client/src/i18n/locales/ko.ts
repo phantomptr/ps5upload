@@ -6512,6 +6512,8 @@ c2c_test_deep_bad: "4 KiB 테스트 전송이 도착하지 않았습니다: {det
 "cw_settings_tile": "홈 화면에 PS5Upload Minion 표시",
 "cw_settings_tile_hidden": "PS5가 PS5Upload Minion 기록을 유지해서 대신 홈 화면 아이콘을 숨겼습니다.",
 "cw_settings_hide_rp_connection_status": "리모트 플레이 연결 상태 숨기기 (실험적, FW 4.03)",
+"cw_settings_hide_rp_connection_status_native": "리모트 플레이 연결 상태 숨기기",
+"cw_settings_hide_rp_connection_status_native_note": "PS5 자체 설정입니다(설정 › 시스템 › 리모트 플레이). 게임 화면의 \"리모트 플레이 연결됨\" 메시지를 숨깁니다. 바로 적용됩니다.",
 "cw_settings_hide_rp_connection_status_note": "기본값은 꺼짐입니다. 헬퍼를 다음에 시작할 때 적용되므로 P2가 연결하기 전에 켜세요. 적용 후 연결 상태를 다시 표시하려면 이 옵션을 끄고 콘솔을 다시 시작하세요.",
 "cw_settings_smb_read_ahead": "네트워크 공유에서 더 빠르게 복사",
 "cw_settings_smb_read_ahead_note": "기본값 켜짐: PS5가 쓰는 동안 공유에서 파일의 여러 부분을 동시에 읽어, 공유에서의 복사와 설치가 더 빨라집니다. 공유에서 복사가 멈추거나 실패하면 이 기능을 꺼서 한 번에 한 부분씩 읽게 하세요.",

@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Full screen",
   "cw_settings_fullscreen_note": "Hides the browser's bars so the page fills the TV. Takes effect on your next button press.",
   "cw_settings_hide_rp_connection_status": "Hide Remote Play connection status (experimental, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Hide Remote Play connection status",
+  "cw_settings_hide_rp_connection_status_native_note": "The PS5's own setting (Settings › System › Remote Play). Hides the \"Remote Play connected.\" message on the game screen. Changes right away.",
   "cw_settings_hide_rp_connection_status_note": "Off by default. Takes effect on the next helper start; enable before P2 connects. To show the status again after applying this, turn this off and restart the console.",
   "cw_settings_lan": "Allow other devices on the network",
   "cw_settings_lan_allow": "Allow",

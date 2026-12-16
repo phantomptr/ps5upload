@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Pantalla completa",
   "cw_settings_fullscreen_note": "Oculta las barras del navegador para que la página ocupe toda la TV. Se aplica en tu próxima pulsación.",
   "cw_settings_hide_rp_connection_status": "Ocultar el estado de conexión de Uso a distancia (experimental, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Ocultar el estado de conexión de Uso a distancia",
+  "cw_settings_hide_rp_connection_status_native_note": "El ajuste propio de la PS5 (Ajustes › Sistema › Uso a distancia). Oculta el mensaje «Uso a distancia conectado.» en la pantalla del juego. Cambia al instante.",
   "cw_settings_hide_rp_connection_status_note": "Desactivado por defecto. Se aplica la próxima vez que se inicie el asistente; actívalo antes de que se conecte P2. Para volver a mostrar el estado después de aplicarlo, desactiva esta opción y reinicia la consola.",
   "cw_settings_lan": "Permitir otros dispositivos de la red",
   "cw_settings_lan_allow": "Permitir",

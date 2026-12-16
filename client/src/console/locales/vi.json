@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Toàn màn hình",
   "cw_settings_fullscreen_note": "Ẩn các thanh của trình duyệt để trang lấp đầy TV. Có hiệu lực ở lần bấm nút tiếp theo.",
   "cw_settings_hide_rp_connection_status": "Ẩn trạng thái kết nối Chơi từ xa (thử nghiệm, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Ẩn trạng thái kết nối Chơi từ xa",
+  "cw_settings_hide_rp_connection_status_native_note": "Cài đặt của chính PS5 (Cài đặt › Hệ thống › Chơi từ xa). Ẩn thông báo \"Đã kết nối Chơi từ xa.\" trên màn hình game. Thay đổi ngay.",
   "cw_settings_hide_rp_connection_status_note": "Mặc định tắt. Có hiệu lực khi trình trợ giúp khởi động lần tới; hãy bật trước khi P2 kết nối. Để hiển thị lại trạng thái sau khi áp dụng, hãy tắt tùy chọn này rồi khởi động lại máy chơi game.",
   "cw_settings_lan": "Cho phép thiết bị khác trong mạng",
   "cw_settings_lan_allow": "Cho phép",

@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Layar penuh",
   "cw_settings_fullscreen_note": "Menyembunyikan bilah browser agar halaman memenuhi TV. Berlaku saat Anda menekan tombol berikutnya.",
   "cw_settings_hide_rp_connection_status": "Sembunyikan status koneksi Remote Play (eksperimental, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Sembunyikan status koneksi Remote Play",
+  "cw_settings_hide_rp_connection_status_native_note": "Pengaturan PS5 sendiri (Pengaturan › Sistem › Remote Play). Menyembunyikan pesan \"Remote Play terhubung.\" di layar game. Langsung berlaku.",
   "cw_settings_hide_rp_connection_status_note": "Nonaktif secara bawaan. Berlaku saat helper dimulai berikutnya; aktifkan sebelum P2 terhubung. Untuk menampilkan kembali status setelah diterapkan, nonaktifkan opsi ini lalu mulai ulang konsol.",
   "cw_settings_lan": "Izinkan perangkat lain di jaringan",
   "cw_settings_lan_allow": "Izinkan",

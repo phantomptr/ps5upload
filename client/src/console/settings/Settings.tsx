@@ -51,6 +51,8 @@ export interface WebSettings {
   smb_read_ahead?: boolean;
   /** Startup-only FW 4.03 banner preference; absent on unsupported firmware/older helpers. */
   hide_rp_connection_status?: boolean;
+  /** "native": the PS5's own setting (FW 9.20+), changed at once; "restart": the 4.03 startup path. */
+  rp_status_mode?: "native" | "restart";
   /** The page's time zone chosen by hand, minutes ahead of UTC; null: Automatic (#978). Older
    *  helpers send none and have no such setting. */
   tz_min?: number | null;
@@ -497,11 +499,19 @@ export function SettingsView(p: SettingsViewProps) {
               <div data-setting="hide-rp-connection-status">
                 <Switch
                   action="hide-rp-connection-status"
-                  label={t("cw_settings_hide_rp_connection_status")}
+                  label={t(
+                    s.rp_status_mode === "native"
+                      ? "cw_settings_hide_rp_connection_status_native"
+                      : "cw_settings_hide_rp_connection_status",
+                  )}
                   on={s.hide_rp_connection_status}
                   disabled={p.busy}
                   onClick={p.onToggleRpConnectionStatus}
-                  note={t("cw_settings_hide_rp_connection_status_note")}
+                  note={t(
+                    s.rp_status_mode === "native"
+                      ? "cw_settings_hide_rp_connection_status_native_note"
+                      : "cw_settings_hide_rp_connection_status_note",
+                  )}
                 />
               </div>
             ) : null}

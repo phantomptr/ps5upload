@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "ملء الشاشة",
   "cw_settings_fullscreen_note": "يخفي أشرطة المتصفح لتملأ الصفحة شاشة التلفاز. يسري عند ضغطتك التالية على زر.",
   "cw_settings_hide_rp_connection_status": "إخفاء حالة اتصال اللعب عن بُعد (تجريبي، FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "إخفاء حالة اتصال اللعب عن بُعد",
+  "cw_settings_hide_rp_connection_status_native_note": "إعداد PS5 نفسه (الإعدادات › النظام › اللعب عن بُعد). يخفي رسالة «اللعب عن بُعد متصل.» على شاشة اللعبة. يتغيّر فورًا.",
   "cw_settings_hide_rp_connection_status_note": "متوقف افتراضيًا. يسري عند تشغيل البرنامج المساعد في المرة القادمة؛ فعّله قبل اتصال اللاعب الثاني P2. لإظهار الحالة مجددًا بعد تطبيقه، أوقف هذا الخيار وأعد تشغيل الجهاز.",
   "cw_settings_lan": "السماح للأجهزة الأخرى في الشبكة",
   "cw_settings_lan_allow": "سماح",

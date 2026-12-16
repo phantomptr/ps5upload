@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Plein écran",
   "cw_settings_fullscreen_note": "Masque les barres du navigateur pour que la page remplisse la TV. Prend effet à votre prochaine pression de touche.",
   "cw_settings_hide_rp_connection_status": "Masquer l’état de connexion de la Lecture à distance (expérimental, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Masquer l’état de connexion de la Lecture à distance",
+  "cw_settings_hide_rp_connection_status_native_note": "Le réglage de la PS5 elle-même (Paramètres › Système › Lecture à distance). Masque le message « Lecture à distance connectée. » sur l’écran de jeu. Change tout de suite.",
   "cw_settings_hide_rp_connection_status_note": "Désactivé par défaut. Prend effet au prochain démarrage de l’assistant ; activez cette option avant la connexion de P2. Pour afficher à nouveau l’état après son application, désactivez cette option et redémarrez la console.",
   "cw_settings_lan": "Autoriser les autres appareils du réseau",
   "cw_settings_lan_allow": "Autoriser",

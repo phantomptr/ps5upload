@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Tela cheia",
   "cw_settings_fullscreen_note": "Esconde as barras do navegador para a página ocupar a TV inteira. Vale a partir do próximo botão pressionado.",
   "cw_settings_hide_rp_connection_status": "Ocultar o status de conexão do Uso remoto (experimental, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Ocultar o status de conexão do Uso remoto",
+  "cw_settings_hide_rp_connection_status_native_note": "A configuração do próprio PS5 (Configurações › Sistema › Uso remoto). Oculta a mensagem \"Uso remoto conectado.\" na tela do jogo. Muda na hora.",
   "cw_settings_hide_rp_connection_status_note": "Desativado por padrão. Entra em vigor na próxima inicialização do auxiliar; ative antes de P2 se conectar. Para mostrar o status novamente após aplicar, desative esta opção e reinicie o console.",
   "cw_settings_lan": "Permitir outros dispositivos da rede",
   "cw_settings_lan_allow": "Permitir",

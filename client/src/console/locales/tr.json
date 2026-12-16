@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Tam ekran",
   "cw_settings_fullscreen_note": "Sayfanın tüm TV'yi doldurması için tarayıcı çubuklarını gizler. Bir sonraki tuşa basışınızda etkinleşir.",
   "cw_settings_hide_rp_connection_status": "Uzaktan Oynama bağlantı durumunu gizle (deneysel, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Uzaktan Oynama bağlantı durumunu gizle",
+  "cw_settings_hide_rp_connection_status_native_note": "PS5'in kendi ayarı (Ayarlar › Sistem › Uzaktan Oynama). Oyun ekranındaki \"Uzaktan Oynama bağlı.\" mesajını gizler. Hemen değişir.",
   "cw_settings_hide_rp_connection_status_note": "Varsayılan olarak kapalıdır. Yardımcının bir sonraki başlangıcında geçerli olur; P2 bağlanmadan önce açın. Uygulandıktan sonra durumu yeniden göstermek için bu seçeneği kapatın ve konsolu yeniden başlatın.",
   "cw_settings_lan": "Ağdaki diğer cihazlara izin ver",
   "cw_settings_lan_allow": "İzin ver",

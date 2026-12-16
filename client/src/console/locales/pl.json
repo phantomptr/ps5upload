@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Pełny ekran",
   "cw_settings_fullscreen_note": "Ukrywa paski przeglądarki, aby strona wypełniała cały telewizor. Działa od następnego naciśnięcia przycisku.",
   "cw_settings_hide_rp_connection_status": "Ukryj stan połączenia Gry zdalnej (eksperymentalne, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Ukryj stan połączenia Gry zdalnej",
+  "cw_settings_hide_rp_connection_status_native_note": "Ustawienie samej PS5 (Ustawienia › System › Gra zdalna). Ukrywa komunikat „Gra zdalna połączona.” na ekranie gry. Działa od razu.",
   "cw_settings_hide_rp_connection_status_note": "Domyślnie wyłączone. Zaczyna działać przy następnym uruchomieniu programu pomocniczego; włącz przed połączeniem P2. Aby ponownie wyświetlić stan po zastosowaniu tej opcji, wyłącz ją i uruchom konsolę ponownie.",
   "cw_settings_lan": "Zezwalaj innym urządzeniom w sieci",
   "cw_settings_lan_allow": "Zezwól",

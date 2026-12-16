@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "全螢幕",
   "cw_settings_fullscreen_note": "隱藏瀏覽器的工具列，讓頁面佔滿電視。在你下次按鍵時生效。",
   "cw_settings_hide_rp_connection_status": "隱藏遙控遊玩的連線狀態（實驗性，FW 4.03）",
+  "cw_settings_hide_rp_connection_status_native": "隱藏遙控遊玩的連線狀態",
+  "cw_settings_hide_rp_connection_status_native_note": "PS5 本身的設定（設定 › 系統 › 遙控遊玩）。隱藏遊戲畫面上的「遙控遊玩已連線。」訊息。立即生效。",
   "cw_settings_hide_rp_connection_status_note": "預設關閉。在輔助程式下次啟動時生效；請在 P2 連線前開啟。套用後若要重新顯示連線狀態，請關閉此選項並重新啟動主機。",
   "cw_settings_lan": "允許網路中的其他裝置",
   "cw_settings_lan_allow": "允許",

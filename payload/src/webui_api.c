@@ -2928,8 +2928,23 @@ void webui_api_settings_init(const webui_settings_t *s, int saved) {
  * `tz_auto` / `tz_auto_src`: what Automatic gives now and from where (null / "none": the console
  * does not say). `smb_read_ahead`: copies from a network share keep several reads in flight on a
  * second thread (#1017, on by default; off reads one part at a time). */
+/* Sony's own "Hide Remote Play Connection Status" (System › Remote Play, FW 9.20 and later): one
+ * int in the registry, 1 hides the message (found by a registry diff on a PS5 Pro, 13.60). Where it
+ * reads back, the switch on this page is that setting, changed at once; older firmware has no such
+ * key, and only verified 4.03 gets the startup path (rp_banner_sdk.c). #1252. */
+#define RP_KEY_HIDE_CONNECTION_STATUS 0x07807820u
+
+/* 1 with *hidden set when the console has Sony's setting, 0 when it doesn't. */
+static int rp_status_native(int *hidden) {
+    int v = 0;
+    if (sys_registry_get_int(RP_KEY_HIDE_CONNECTION_STATUS, &v, NULL) != 0) return 0;
+    *hidden = v != 0;
+    return 1;
+}
+
 static void send_settings(int fd, const webui_settings_t *s) {
-    char json[704], addr[INET_ADDRSTRLEN], tz[96], rp_status[48] = "";
+    char json[768], addr[INET_ADDRSTRLEN], tz[96], rp_status[96] = "";
+    int native_hidden = 0;
     int busy, failed, k, auto_src;
     long ignored = 0, auto_min = 0;
     tz_read_t raw;
@@ -2944,8 +2959,11 @@ static void send_settings(int fd, const webui_settings_t *s) {
     (void)k;
     if (!s->lan || !webui_lan_addr(addr)) addr[0] = '\0';
     /* An absent field hides the switch on unsupported firmware and older helpers. */
-    if (webui_settings_rp_status_supported(fw_safe_kernel_version()))
-        snprintf(rp_status, sizeof rp_status, ",\"hide_rp_connection_status\":%s",
+    if (rp_status_native(&native_hidden))
+        snprintf(rp_status, sizeof rp_status, ",\"hide_rp_connection_status\":%s,\"rp_status_mode\":\"native\"",
+                 native_hidden ? "true" : "false");
+    else if (webui_settings_rp_status_supported(fw_safe_kernel_version()))
+        snprintf(rp_status, sizeof rp_status, ",\"hide_rp_connection_status\":%s,\"rp_status_mode\":\"restart\"",
                  s->hide_rp_connection_status ? "true" : "false");
     k = snprintf(json, sizeof json,
                  "{\"lan\":%s,\"tile\":%s,\"enabled\":%s,\"start_cheats\":%s,\"smb_read_ahead\":%s,\"tile_busy\":%s,\"tile_failed\":%s,"
@@ -3140,9 +3158,24 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
         send_bad(fd, "bad_hide_rp_connection_status");
         return;
     }
-    if (has_hide_rp_status && !webui_settings_rp_status_supported(fw_safe_kernel_version())) {
-        send_bad(fd, "unsupported_hide_rp_connection_status");
-        return;
+    if (has_hide_rp_status) {
+        int was = 0;
+        if (rp_status_native(&was)) {
+            /* Sony's own setting: changed now, nothing saved here (the console keeps it). */
+            uint32_t ec = 0;
+            if (sys_registry_set_int(RP_KEY_HIDE_CONNECTION_STATUS, hide_rp_status ? 1 : 0, &ec) != 0) {
+                fprintf(stderr, "webui: Remote Play connection status: setting it failed (0x%08x)\n", ec);
+                send_error(fd, 500, "rp_status_failed", 16);
+                return;
+            }
+            if (was != (hide_rp_status != 0))
+                fprintf(stderr, "webui: Remote Play connection status %s (the console's setting)\n",
+                        hide_rp_status ? "hidden" : "shown");
+            has_hide_rp_status = 0; /* not this page's saved setting */
+        } else if (!webui_settings_rp_status_supported(fw_safe_kernel_version())) {
+            send_bad(fd, "unsupported_hide_rp_connection_status");
+            return;
+        }
     }
     pthread_mutex_lock(&g_set_mu);
     old = s = g_set;

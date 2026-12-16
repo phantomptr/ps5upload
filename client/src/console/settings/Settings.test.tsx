@@ -291,6 +291,12 @@ describe("settings", () => {
     expect(t("cw_settings_hide_rp_connection_status_note")).toContain("next helper start");
     expect(t("cw_settings_hide_rp_connection_status_note")).toContain("before P2 connects");
     expect(t("cw_settings_hide_rp_connection_status_note")).toContain("restart the console");
+    // FW 9.20 and later: the PS5's own setting, changed at once (#1252).
+    const nat = elements(SettingsView(base({ settings: { ...settings, rp_status_mode: "native" }, onToggleRpConnectionStatus }))).find(
+      (e) => e.props?.action === "hide-rp-connection-status",
+    );
+    expect(nat?.props.label).toBe(t("cw_settings_hide_rp_connection_status_native"));
+    expect(nat?.props.note).toBe(t("cw_settings_hide_rp_connection_status_native_note"));
     (sw?.props.onClick as () => void)();
     expect(onToggleRpConnectionStatus).toHaveBeenCalledOnce();
 

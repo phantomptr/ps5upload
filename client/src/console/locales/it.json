@@ -1444,6 +1444,8 @@
   "cw_settings_fullscreen": "Schermo intero",
   "cw_settings_fullscreen_note": "Nasconde le barre del browser così la pagina riempie la TV. Si applica alla prossima pressione di un tasto.",
   "cw_settings_hide_rp_connection_status": "Nascondi lo stato di connessione di Riproduzione remota (sperimentale, FW 4.03)",
+  "cw_settings_hide_rp_connection_status_native": "Nascondi lo stato di connessione di Riproduzione remota",
+  "cw_settings_hide_rp_connection_status_native_note": "L'impostazione della PS5 stessa (Impostazioni › Sistema › Riproduzione remota). Nasconde il messaggio «Riproduzione remota connessa.» nella schermata di gioco. Cambia subito.",
   "cw_settings_hide_rp_connection_status_note": "Disattivato per impostazione predefinita. Ha effetto al successivo avvio del programma di supporto; attivalo prima che P2 si connetta. Per mostrare nuovamente lo stato dopo averlo applicato, disattiva questa opzione e riavvia la console.",
   "cw_settings_lan": "Consenti ad altri dispositivi della rete",
   "cw_settings_lan_allow": "Consenti",
