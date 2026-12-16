@@ -2008,12 +2008,35 @@ fn latest_into(dir: &str, best: &mut BTreeMap<(String, u32), String>) {
     }
 }
 
+/// Both lists, the newest stamp of each game and user.
+pub fn merge_latest(
+    a: Vec<(String, u32, String)>,
+    b: Vec<(String, u32, String)>,
+) -> Vec<(String, u32, String)> {
+    let mut best: BTreeMap<(String, u32), String> = BTreeMap::new();
+    for (t, u, s) in a.into_iter().chain(b) {
+        let e = best.entry((t, u)).or_default();
+        if s > *e {
+            *e = s;
+        }
+    }
+    best.into_iter().map(|((t, u), s)| (t, u, s)).collect()
+}
+
 /// `GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp}], busy: [{title_id,
 /// user_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save
 /// Data's "Backed up …" line), and what each open Back up now still does (`now_busy`).
 pub async fn get_latest() -> Response {
     let dirs = settings().read_dirs();
-    match tokio::task::spawn_blocking(move || latest_backups_in(&dirs)).await {
+    // The backup folder's and the server's, the newer of the two for a save on both (the server's
+    // is what Save Data showed as "Not backed up yet" before).
+    let list = tokio::task::spawn_blocking(move || {
+        merge_latest(
+            latest_backups_in(&dirs),
+            crate::save_backup_server::latest_on_server(),
+        )
+    });
+    match list.await {
         Ok(list) => Json(json!({
             "latest": list
                 .into_iter()

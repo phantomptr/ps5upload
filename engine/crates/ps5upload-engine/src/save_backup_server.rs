@@ -271,6 +271,41 @@ struct Persisted {
     console_done: Done,
     #[serde(default)]
     hosts: BTreeMap<String, HostRun>,
+    /// `TITLE|user` → when its save was last verified on the server (`local::stamp`, UTC): Save
+    /// Data's "Backed up …" line, which read the backup folder alone and so said "Not backed up yet"
+    /// of saves that only go to the server.
+    #[serde(default)]
+    latest: BTreeMap<String, String>,
+}
+
+/// Keeps the newest stamp of each game and user (stamps sort in time order).
+fn note_latest(latest: &mut BTreeMap<String, String>, title_id: &str, user_id: u32, stamp: String) {
+    let e = latest
+        .entry(format!("{}|{user_id}", title_id.to_ascii_uppercase()))
+        .or_default();
+    if stamp > *e {
+        *e = stamp;
+    }
+}
+
+/// The newest backup of each game and user on the server, as the backup folder's list gives it
+/// (`save_backup::latest_backups_in`): none while no server is set.
+pub fn latest_on_server() -> Vec<(String, u32, String)> {
+    let g = lock();
+    if g.settings.target.trim().is_empty() {
+        return Vec::new();
+    }
+    latest_list(&g.state.latest)
+}
+
+fn latest_list(latest: &BTreeMap<String, String>) -> Vec<(String, u32, String)> {
+    latest
+        .iter()
+        .filter_map(|(k, stamp)| {
+            let (title, user) = k.split_once('|')?;
+            Some((title.to_string(), user.parse().ok()?, stamp.clone()))
+        })
+        .collect()
 }
 
 // ── when to back up (pure, tested) ──────────────────────────────────────
@@ -1061,6 +1096,16 @@ fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, Decr
     // The server may be changed part-way through a long pass.
     let keep_going = || settings().target == target;
     let after_share = |host: &str, entry: &SaveEntry| {
+        {
+            let mut g = lock();
+            note_latest(
+                &mut g.state.latest,
+                &entry.title_id,
+                entry.user_id as u32,
+                local::stamp(local::now_ms()),
+            );
+            persist(&g);
+        }
         // A decrypted copy beside it, when asked for: never a reason the backup failed.
         if local::wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
             let r = export_decrypted(host, entry, Some(s.keep));
@@ -1651,6 +1696,7 @@ pub async fn put_settings(Json(p): Json<Patch>) -> Response {
         if next.target != before {
             g.state.done.clear();
             g.state.hosts.clear();
+            g.state.latest.clear();
             g.pending_tried.clear();
             persist(&g);
         }
@@ -1731,6 +1777,31 @@ pub async fn post_restore(Json(b): Json<local::RestoreBody>) -> Response {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_newest_share_backup_of_each_save_is_kept() {
+        let mut l = BTreeMap::new();
+        note_latest(&mut l, "ppsa01234", 0x1ea2f4d9, "2026-12-14_101500".into());
+        note_latest(&mut l, "PPSA01234", 0x1ea2f4d9, "2026-12-14_091500".into()); // older: kept out
+        note_latest(&mut l, "PPSA01234", 0x1ea2f4dd, "2026-12-13_080000".into());
+        assert_eq!(
+            latest_list(&l),
+            vec![
+                (
+                    "PPSA01234".to_string(),
+                    0x1ea2f4d9,
+                    "2026-12-14_101500".to_string()
+                ),
+                (
+                    "PPSA01234".to_string(),
+                    0x1ea2f4dd,
+                    "2026-12-13_080000".to_string()
+                ),
+            ]
+        );
+        note_latest(&mut l, "PPSA01234", 0x1ea2f4d9, "2026-12-15_000000".into());
+        assert_eq!(latest_list(&l)[0].2, "2026-12-15_000000");
+    }
     use super::*;
     use crate::remote::MemFs;
     use ps5upload_core::save_archive::zip_folder;
