@@ -143,6 +143,7 @@ import { exportDests, type ExportDest } from "./BackupLayoutChoice";
 import ExportDestDialog from "./ExportDestDialog";
 import { engineIsOnThisDevice } from "../../state/engine";
 import AutoBackupCard, { consoleDriveLabel } from "./AutoBackupCard";
+import OfflineBackups from "./OfflineBackups";
 import ServerBackupCard from "./ServerBackupCard";
 import { PairController, SaveSyncSettings, SyncChip, useSyncPairs, type PairSync } from "./SaveSyncCard";
 import MoveFromPs4 from "./MoveFromPs4";
@@ -2119,6 +2120,8 @@ export default function SavesScreen() {
           </div>
         )}
       </ConnectionGate>
+      {/* With no PS5 to ask: what is backed up, and when. */}
+      {payloadStatus !== "up" && <OfflineBackups />}
     </div>
     </SaveGamesContext.Provider>
     </ConsoleNamesContext.Provider>
