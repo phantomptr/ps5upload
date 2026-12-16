@@ -43,6 +43,9 @@ import { formatBytes } from "../../lib/format";
 import { basename } from "../../lib/uploadDest";
 import { isMobile } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
+import { isWebm } from "../../api/videoMp4";
+import { useVideoMp4 } from "../../state/videoMp4";
+import { Mp4Switch, useMp4Status } from "./Mp4Switch";
 import { labelEngineJob } from "../../lib/bgWork";
 import {
   dismissWatchedJob,
@@ -108,7 +111,8 @@ function joinDir(dir: string, name: string): string {
 /**
  * Video clips screen — mirrors Screenshots but simpler: PS5 gameplay clips
  * (`.webm`/`.mp4` under `/user/av_contents/video`) are already playable
- * formats, so there's no `.jxr → PNG` conversion step. List with checkbox
+ * formats, so they download as they are; "Save as MP4" has the engine convert
+ * each `.webm` after its download (#1260). List with checkbox
  * selection, per-row + bulk download to the host, and an inline `<video>`
  * preview (desktop only — the preview streams a downloaded copy via
  * convertFileSrc).
@@ -152,8 +156,14 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
   // Downloads run as watched jobs (#1062): a row is busy while its clip is downloading, also
   // after leaving this screen and coming back.
   const watched = useWatchedJobStore((s) => s.byKey);
+  const [mp4, readMp4] = useMp4Status();
+  const wantMp4 = useVideoMp4((s) => s.want) && !!mp4?.available;
+  const converting = useVideoMp4((s) => s.byKey);
+  const convert = useVideoMp4((s) => s.convert);
+  const isConverting = (path: string) => !!host && captureDownloadKey(host.trim(), path) in converting;
   const isDownloading = (path: string) =>
-    !!host && watchedJob({ byKey: watched }, captureDownloadKey(host.trim(), path))?.phase === "running";
+    isConverting(path) ||
+    (!!host && watchedJob({ byKey: watched }, captureDownloadKey(host.trim(), path))?.phase === "running");
   // Inline <video> preview is desktop-only (streams a downloaded copy from a
   // scratch dir via convertFileSrc — no mobile file-serving equivalent, and
   // no browser equivalent either since there's no host temp dir there).
@@ -215,6 +225,26 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
     setError(null);
   }, [host]);
 
+  /** A downloaded clip as MP4, when asked for. False (with the error shown) when it could not be:
+   *  the .webm is then still there. */
+  async function saveAsMp4(h: string, path: string, dest: string): Promise<boolean> {
+    if (!wantMp4 || !isWebm(path)) return true;
+    try {
+      await convert(captureDownloadKey(h, path), joinDir(dest, basename(path)));
+      return true;
+    } catch (e) {
+      console.warn("[videos] mp4 failed:", path, e);
+      setError(
+        tr(
+          "videos_mp4_failed",
+          { name: basename(path) },
+          `${basename(path)} was downloaded but could not be converted to MP4. The .webm is kept.`,
+        ),
+      );
+      return false;
+    }
+  }
+
   async function downloadOne(item: ScreenshotEntry) {
     if (!host?.trim()) return;
     const dest = await pickPath({
@@ -226,6 +256,7 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
     const h = host.trim();
     const job = await downloadClip(h, item.path, dest, captureDownloadKey(h, item.path));
     if (job?.phase === "failed") setError(humanizePs5Error(job.error ?? ""));
+    else if (job?.phase === "done") await saveAsMp4(h, item.path, dest);
   }
 
   async function downloadSelected() {
@@ -252,8 +283,10 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
       for (const [i, path] of paths.entries()) {
         setBulkAt({ n: i + 1, total: paths.length });
         const job = await downloadClip(h, path, dest, captureDownloadKey(h, path));
-        if (job?.phase === "done") okCount++;
-        else if (job && job.phase !== "stopped") {
+        if (job?.phase === "done") {
+          okCount++;
+          await saveAsMp4(h, path, dest);
+        } else if (job && job.phase !== "stopped") {
           failed.push(path);
           console.warn("[videos] download failed:", path, job.error);
         }
@@ -356,14 +389,14 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
         description={
           isTauriEnv()
             ? tr(
-                "videos_description_v3",
+                "videos_description_v4",
                 undefined,
-                "Video clips saved on the PS5 (its Capture Gallery). Download them to this computer as they are; no conversion is needed. Select some to delete them.",
+                "Video clips saved on the PS5 (its Capture Gallery). Download them to this device. Select some to delete them.",
               )
             : tr(
-                "videos_description_browser_v2",
+                "videos_description_browser_v3",
                 undefined,
-                "Video clips saved on the PS5 (its Capture Gallery). Download them as they are to a folder on the computer running ps5upload; no conversion is needed. Select some to delete them.",
+                "Video clips saved on the PS5 (its Capture Gallery). Download them to a folder on the computer running ps5upload. Select some to delete them.",
               )
         }
         right={
@@ -449,6 +482,8 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
           />
         )}
 
+        {items && items.length > 0 && <Mp4Switch status={mp4} onRead={readMp4} />}
+
         <div>
           {items && items.length > 0 && (
             <button
@@ -505,6 +540,17 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
                         jobKey={captureDownloadKey(host.trim(), item.path)}
                         name={basename(item.path)}
                       />
+                    )}
+                    {isConverting(item.path) && host && (
+                      <div className="text-[var(--color-muted)]" role="status">
+                        {converting[captureDownloadKey(host.trim(), item.path)] == null
+                          ? tr("videos_mp4_busy_start", undefined, "Converting to MP4…")
+                          : tr(
+                              "videos_mp4_busy",
+                              { pct: Math.floor(converting[captureDownloadKey(host.trim(), item.path)] ?? 0) },
+                              `Converting to MP4… ${Math.floor(converting[captureDownloadKey(host.trim(), item.path)] ?? 0)}%`,
+                            )}
+                      </div>
                     )}
                   </div>
                   {canPreview && (

@@ -14928,6 +14928,12 @@ fn build_app_and_mcp(
             post(collection_tidy_api::post_macos_spotlight),
         )
         .route("/api/local/list-dir", get(local_list_dir_handler))
+        .route(
+            "/api/video/mp4",
+            get(video_mp4::status).post(video_mp4::start),
+        )
+        .route("/api/video/mp4/job", get(video_mp4::job))
+        .route("/api/video/mp4/stop", post(video_mp4::stop))
         .route("/api/local/game-icon", get(local_game_icon_handler))
         .route("/api/local/storage-roots", get(local_storage_roots_handler))
         .route("/api/ps5/fs/delete", post(ps5_fs_delete))
@@ -18574,6 +18580,7 @@ mod stop_tests {
 #[cfg(test)]
 #[path = "../../../test-support/test_tmp.rs"]
 mod test_tmp;
+mod video_mp4;
 
 /// A per-process scratch folder that product code picks under `cfg!(test)` (a test data
 /// directory): under `cargo test` it is removed when the test process exits; otherwise unchanged.

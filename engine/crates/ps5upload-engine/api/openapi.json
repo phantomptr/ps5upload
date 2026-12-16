@@ -9143,17 +9143,6 @@
         ],
         "type": "object"
       },
-      "JobQuery": {
-        "properties": {
-          "job": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "job"
-        ],
-        "type": "object"
-      },
       "JobStage": {
         "description": "Where a staged job stands: the stage's id and place in the sequence, and its own bytes.",
         "properties": {
@@ -10672,6 +10661,10 @@
           "is_dir": {
             "type": "boolean"
           },
+          "mtime": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           },
@@ -10687,7 +10680,8 @@
           "name",
           "path",
           "is_dir",
-          "size"
+          "size",
+          "mtime"
         ],
         "type": "object"
       },
@@ -18230,102 +18224,6 @@
         ],
         "type": "object"
       },
-      "StartBody": {
-        "description": "No Debug: it can carry keys.",
-        "properties": {
-          "bitrate_kbps": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "codec": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "dualsense": {
-            "type": "boolean"
-          },
-          "fps": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "height": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "host": {
-            "type": "string",
-            "x-aliases": [
-              "addr",
-              "console"
-            ]
-          },
-          "keep_alive_s": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "keyboard": {
-            "type": "boolean"
-          },
-          "mic": {
-            "type": "boolean"
-          },
-          "regist_key": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "replay_s": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "rp_key": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "user": {
-            "description": "Which PS5 user to play as, when the console has more than one paired: an account id, a name\nas `GET /api/consoles` lists it under `rp_users` (any case), or its number there (1, 2, …).\nLeft out, the chosen user: the one picked last in Play, else the last paired. The console\nsigns that user in when the session starts. A session already running for the console as\nanother user answers 409 `busy_user`: stop it first.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "wait_s": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "width": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
       "StartDest": {
         "properties": {
           "key_id": {
@@ -21256,6 +21154,17 @@
         ],
         "type": "object"
       },
+      "engine.install.JobQuery": {
+        "properties": {
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
       "engine.install_cancel_api.CancelBody": {
         "properties": {
           "addr": {
@@ -21693,6 +21602,102 @@
         },
         "type": "object"
       },
+      "engine.rp_stream_api.control.StartBody": {
+        "description": "No Debug: it can carry keys.",
+        "properties": {
+          "bitrate_kbps": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "codec": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dualsense": {
+            "type": "boolean"
+          },
+          "fps": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "height": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          },
+          "keep_alive_s": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keyboard": {
+            "type": "boolean"
+          },
+          "mic": {
+            "type": "boolean"
+          },
+          "regist_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replay_s": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rp_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "Which PS5 user to play as, when the console has more than one paired: an account id, a name\nas `GET /api/consoles` lists it under `rp_users` (any case), or its number there (1, 2, …).\nLeft out, the chosen user: the one picked last in Play, else the last paired. The console\nsigns that user in when the session starts. A session already running for the console as\nanother user answers 409 `busy_user`: stop it first.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "wait_s": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "width": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "engine.save_backup.RestoreBody": {
         "properties": {
           "addr": {
@@ -21941,6 +21946,32 @@
         },
         "required": [
           "addr"
+        ],
+        "type": "object"
+      },
+      "engine.video_mp4.JobQuery": {
+        "properties": {
+          "id": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "engine.video_mp4.StartBody": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "remove_source": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
         ],
         "type": "object"
       },
@@ -36923,7 +36954,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/JobQuery"
+                "$ref": "#/components/schemas/engine.install.JobQuery"
               }
             }
           },
@@ -54939,7 +54970,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/StartBody"
+                "$ref": "#/components/schemas/engine.rp_stream_api.control.StartBody"
               }
             }
           },
@@ -66448,6 +66479,194 @@
         }
       }
     },
+    "/api/video/mp4": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "video"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.video_mp4.StartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "video"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/video/mp4/job": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "video"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/video/mp4/stop": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.video_mp4.JobQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "video"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/workshop/jobs": {
       "get": {
         "description": "`GET /api/workshop/jobs`.",
@@ -67240,6 +67459,9 @@
     {
       "description": "Console users and profiles.",
       "name": "users"
+    },
+    {
+      "name": "video"
     },
     {
       "description": "Package conversion, images, backporting and AMPR.",
