@@ -673,6 +673,17 @@ fn note_last(f: impl FnOnce(&mut serde_json::Value)) {
     }
 }
 
+/// The session's pairing is for a user who is not signed in on the PS5 (#1254): the page says so,
+/// since the PS5 streams the signed-in user instead.
+pub(crate) fn note_user_not_signed_in(uid: i64) {
+    note_last(|v| {
+        v["user_note"] = serde_json::json!({
+            "kind": "not_signed_in",
+            "uid": format!("0x{:08x}", uid as u32),
+        })
+    });
+}
+
 /// The newest session, as `last_session` has always been.
 pub(super) fn last_session() -> Option<serde_json::Value> {
     SESSIONS.lock().ok().and_then(|g| g.back().cloned())
@@ -2636,9 +2647,6 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
         "rp_stream: {}: starting a session: {asked}",
         start.host
     );
-    // Who is signed in on the PS5 now and while it runs (#1041): one line at the start, one per
-    // change, one at the end.
-    crate::rp_user_watch::begin(&start.host, &creds.regist_key, start.account_id.clone());
     if let Ok(mut g) = SESSIONS.lock() {
         if g.len() >= KEPT_SESSIONS {
             g.pop_front();
@@ -2651,6 +2659,9 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
             "end": null,
         }));
     }
+    // Who is signed in on the PS5 now and while it runs (#1041): one line at the start, one per
+    // change, one at the end. After the session's record, which a user note goes into (#1254).
+    crate::rp_user_watch::begin(&start.host, &creds.regist_key, start.account_id.clone());
     let live = Arc::new(Live::new(
         start.host.clone(),
         cfg.codec.is_hevc(),

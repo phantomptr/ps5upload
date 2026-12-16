@@ -116,6 +116,26 @@ fn tagged_users(r: &ps5upload_core::remoteplay::RemotePlayReadiness) -> Option<V
     (!list.is_empty()).then_some(list)
 }
 
+/// The pairing's user when it is not signed in on the PS5 (#1254): the pairing is one user's, only
+/// one user is signed in, and it is someone else, in front. The PS5 then streams the user who is
+/// signed in, not the one picked under Play as. None when any of it is not known.
+pub fn paired_user_signed_out(account: Option<&str>, snap: Option<&Snap>) -> Option<i64> {
+    let tag = account_tag(account?)?;
+    let snap = snap?;
+    let owners: Vec<i64> = snap
+        .tagged
+        .as_ref()?
+        .iter()
+        .filter(|(_, t)| *t == tag)
+        .map(|(u, _)| *u)
+        .collect();
+    let [owner] = owners.as_slice() else {
+        return None;
+    };
+    let front = snap.users.foreground.filter(|u| *u > 0)?;
+    (snap.users.signed_in == Some(1) && front != *owner).then_some(*owner)
+}
+
 /// Which console user a pairing made for `account` (base64) belongs to, for the start line: its
 /// user number, or that no user on the PS5 has that account any more. None when either is not
 /// known (a pairing from before accounts were kept, or a helper that does not tag users).
@@ -346,6 +366,15 @@ pub fn begin(host: &str, regist_key: &[u8], account: Option<String>) {
             let owner = pairing_owner(account_for_line.as_deref(), first.as_ref())
                 .map(|o| format!(", {o}"))
                 .unwrap_or_default();
+            if let Some(u) = paired_user_signed_out(account_for_line.as_deref(), first.as_ref()) {
+                crate::rp_stream_api::note_user_not_signed_in(u);
+                crate::log_at!(
+                    Info,
+                    "rp",
+                    "rp_stream: {host}: the pairing's user 0x{:08x} is not signed in on the PS5, so it streams the user who is",
+                    u as u32
+                );
+            }
             crate::log_at!(
                 Info,
                 "rp",
@@ -575,6 +604,43 @@ mod tests {
             pairing_owner(Some("AQIDBAUGBwg="), Some(&Snap::from_readiness(&twice))).as_deref(),
             Some("for users 0x10000001, 0x10000002 (one account id on several users)")
         );
+    }
+
+    /// #1254: User1's pairing while only User2 is signed in (and in front): said; both signed in,
+    /// or User1 in front, or not known: not said.
+    #[test]
+    fn a_pairing_whose_user_is_not_signed_in_is_noticed() {
+        let snap = |front: i64, n: i32| {
+            Snap::from_readiness(
+                &serde_json::from_value(serde_json::json!({
+                    "foreground_uid": front, "login_count": n, "fg_rc": 0,
+                    "slots": [
+                        {"slot": 1, "uid": 0x1000_0001, "ah": "2804678d"},
+                        {"slot": 2, "uid": 0x1000_0002, "ah": "c11540b5"},
+                    ]
+                }))
+                .unwrap(),
+            )
+        };
+        let user1 = Some("AQIDBAUGBwg=");
+        assert_eq!(
+            paired_user_signed_out(user1, Some(&snap(0x1000_0002, 1))),
+            Some(0x1000_0001)
+        );
+        assert_eq!(
+            paired_user_signed_out(user1, Some(&snap(0x1000_0002, 2))),
+            None
+        );
+        assert_eq!(
+            paired_user_signed_out(user1, Some(&snap(0x1000_0001, 1))),
+            None
+        );
+        assert_eq!(paired_user_signed_out(user1, Some(&snap(-1, 0))), None);
+        assert_eq!(
+            paired_user_signed_out(None, Some(&snap(0x1000_0002, 1))),
+            None
+        );
+        assert_eq!(paired_user_signed_out(user1, None), None);
     }
 
     const MAIN: &str = "AAAAAAAAAAE=";

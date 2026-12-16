@@ -611,6 +611,8 @@ export function StreamPanel({
   const rpPlaces = useRpUserPlaces(profile?.host, rpUsers, paired && !running);
   const rpChosenIndex = rpUsers.findIndex((u) => u.wake_regist_key === rpUser);
   const rpChosenGone = rpChosenIndex >= 0 && rpPlaces.get(rpUser ?? "")?.state === "gone";
+  const rpChosenPlace = rpPlaces.get(rpUser ?? "");
+  const rpChosenSignedOut = rpChosenPlace?.state === "here" && !!rpChosenPlace.signedOut;
   // "Create a Play Room" was left before its stream came up (the form is gone, nothing is
   // starting): its choices are not for a room opened later.
   useEffect(() => {
@@ -2057,6 +2059,18 @@ export function StreamPanel({
               {tr("play_setup_title", undefined, "Set up Play")}
             </Button>
           }
+        />
+      )}
+
+      {/* The chosen user is on the PS5 but not signed in: Start would stream whoever is (#1254). */}
+      {!running && paired && !rpChosenGone && rpChosenSignedOut && rpChosenIndex >= 0 && (
+        <Callout
+          tone="warn"
+          title={tr(
+            "rp_user_signed_out",
+            { name: rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr) },
+            `${rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr)} isn't signed in on this PS5, so Start would stream the user who is. Sign ${rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr)} in on the PS5 first, then press Start.`,
+          )}
         />
       )}
 

@@ -134,10 +134,17 @@ export function accountTag(accountB64: string | null | undefined): string | null
  *  - gone: no user on the PS5 has that account any more (removed, or the console was reset);
  *  - unknown: the pairing kept no account, or the helper does not tag its users (an older one,
  *    or no reading yet). */
-export type RpUserPlace = { state: "here"; uid: number; name: string | null } | { state: "gone" } | { state: "unknown" };
+/** `signedOut`: on the PS5, but only another user is signed in (and in front), so Start streams
+ *  that one instead (#1254). */
+export type RpUserPlace =
+  | { state: "here"; uid: number; name: string | null; signedOut?: boolean }
+  | { state: "gone" }
+  | { state: "unknown" };
 
 interface PlaceReadiness {
   slots?: readonly { uid: number; ah?: string | null }[] | null;
+  foreground_uid?: number | null;
+  login_count?: number | null;
 }
 interface PlaceInfo {
   users?: readonly { uid: number; username?: string | null }[] | null;
@@ -168,7 +175,9 @@ export function rpUserPlaces(
       continue;
     }
     const name = (info?.users ?? []).find((x) => x.uid >>> 0 === hit.uid >>> 0)?.username?.trim() || null;
-    out.set(key, { state: "here", uid: hit.uid, name });
+    const front = readiness?.foreground_uid ?? 0;
+    const signedOut = readiness?.login_count === 1 && front > 0 && front >>> 0 !== hit.uid >>> 0;
+    out.set(key, { state: "here", uid: hit.uid, name, ...(signedOut ? { signedOut: true } : {}) });
   }
   return out;
 }

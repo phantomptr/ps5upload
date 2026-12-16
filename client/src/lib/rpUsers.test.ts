@@ -94,6 +94,20 @@ describe("where a paired user stands on the console (#1009)", () => {
     expect(places.get(R3)).toEqual({ state: "unknown" });
   });
 
+  it("says when a paired user is on the PS5 but only someone else is signed in (#1254)", () => {
+    const slots = [
+      { uid: 0x10000001, ah: "2804678d" },
+      { uid: 0x10000002, ah: "c11540b5" },
+    ];
+    const place = (foreground_uid: number, login_count: number) =>
+      rpUserPlaces(users, { slots, foreground_uid, login_count }).get(R1);
+    expect(place(0x10000002, 1)).toEqual({ state: "here", uid: 0x10000001, name: null, signedOut: true });
+    // Both signed in, they are the one in front, or nobody is: nothing to say.
+    expect(place(0x10000002, 2)).toEqual({ state: "here", uid: 0x10000001, name: null });
+    expect(place(0x10000001, 1)).toEqual({ state: "here", uid: 0x10000001, name: null });
+    expect(place(-1, 0)).toEqual({ state: "here", uid: 0x10000001, name: null });
+  });
+
   it("says nothing is gone when the helper does not tag its users", () => {
     // An older helper: slots without tags, or no reading at all.
     for (const r of [{ slots: [{ uid: 0x10000001 }] }, { slots: null }, null]) {
