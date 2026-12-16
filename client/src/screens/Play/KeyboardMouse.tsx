@@ -15,8 +15,12 @@ import { engineIsOnThisDevice, getEngineUrl } from "../../state/engine";
 import { fetchKbmCaps, type KbmConsoleCaps } from "../../state/kbm";
 import { useConnectionStore } from "../../state/connection";
 import { useRemotePlayStore } from "../../state/remotePlay";
+import { findLayout, useKeyLayouts } from "../../state/keyLayouts";
 import { useTr, type Translator } from "../../state/lang";
-import { holdPageStill } from "./immersive";
+import type { KeyLayout } from "../../lib/keyLayouts";
+import { canDocFullscreen, holdPageStill, inAndroidApp, lockLandscape, setWindowFullscreen, unlockOrientation } from "./immersive";
+import { KeyLayer, KeyLayoutEditor } from "./KeyLayer";
+import { KeyLayoutPanel } from "./KeyLayoutPanel";
 import { PhoneKeyboardButton, TouchpadSurface, useHardwareKeys } from "./TouchpadOverlay";
 import { kbmBlockText } from "./useNativeKbm";
 import { keyboardMouseStage, type KeyboardMouseStage } from "./keyboardMouseStage";
@@ -56,6 +60,19 @@ export default function KeyboardMouse() {
   const keyboardOpen = useRemotePlayStore((s) => s.prefs.touchpadKeyboard);
   const setPrefs = useRemotePlayStore((s) => s.setPrefs);
   const [settings, setSettings] = useState(false);
+  const keysOn = useKeyLayouts((s) => findLayout(s.mine, s.chosen) !== null);
+  const saveKeys = useKeyLayouts((s) => s.save);
+  const [editing, setEditing] = useState<KeyLayout | null>(null);
+  // Sideways even when the phone's own rotation is off; given back on leaving.
+  const [sideways, setSideways] = useState(false);
+  useEffect(() => {
+    if (!sideways) return;
+    void setWindowFullscreen(true).then(lockLandscape);
+    return () => {
+      unlockOrientation();
+      void setWindowFullscreen(false);
+    };
+  }, [sideways]);
   const here = engineIsOnThisDevice();
   const [read, setCaps] = useState<KbmConsoleCaps | null>(null);
   const [status, setStatus] = useState<KbmStatus | null>(null);
@@ -75,7 +92,8 @@ export default function KeyboardMouse() {
     return () => holdPageStill(false);
   }, []);
   const leave = () => navigate("/play", { replace: true });
-  useScreenBack(true, leave);
+  // Back leaves the editor first, as its Cancel does.
+  useScreenBack(true, () => (editing ? setEditing(null) : leave()));
 
   // What another console said does not count.
   const caps = read?.host === host ? read : null;
@@ -143,7 +161,7 @@ export default function KeyboardMouse() {
             <p role="status" data-testid="keyboard-mouse-status">
               {text}
             </p>
-          ) : (
+          ) : keysOn ? null : (
             <>
               <p>
                 {tr(
@@ -176,6 +194,7 @@ export default function KeyboardMouse() {
             </div>
           )}
         </div>
+        <KeyLayer sink={ready && keyboard ? input : null} />
         <div
           className="absolute"
           style={{ right: "max(12px, env(safe-area-inset-right))", bottom: "max(12px, env(safe-area-inset-bottom))" }}
@@ -210,7 +229,7 @@ export default function KeyboardMouse() {
       </button>
       {settings && (
         <div
-          className="absolute w-64 max-w-[calc(100%-1.5rem)] space-y-3 rounded-2xl border border-white/20 bg-neutral-900 p-4 text-sm"
+          className="absolute z-10 max-h-[calc(100%-6rem)] w-72 max-w-[calc(100%-1.5rem)] space-y-3 overflow-y-auto rounded-2xl border border-white/20 bg-neutral-900 p-4 text-sm"
           style={{ left: "max(12px, env(safe-area-inset-left))", bottom: "calc(max(12px, env(safe-area-inset-bottom)) + 3.5rem)" }}
           data-testid="keyboard-mouse-settings-panel"
         >
@@ -235,7 +254,29 @@ export default function KeyboardMouse() {
               className="h-5 w-5 shrink-0 accent-white"
             />
           </label>
+          {(inAndroidApp() || canDocFullscreen()) && (
+            <label className="flex min-h-9 items-center justify-between gap-3">
+              {tr("kl_sideways", undefined, "Keep the screen sideways")}
+              <input type="checkbox" checked={sideways} onChange={(e) => setSideways(e.target.checked)} className="h-5 w-5 shrink-0 accent-white" />
+            </label>
+          )}
+          <KeyLayoutPanel
+            onEdit={(l) => {
+              setSettings(false);
+              setEditing(l);
+            }}
+          />
         </div>
+      )}
+      {editing && (
+        <KeyLayoutEditor
+          layout={editing}
+          onClose={() => setEditing(null)}
+          onSave={(l) => {
+            saveKeys(l);
+            setEditing(null);
+          }}
+        />
       )}
     </div>
   );

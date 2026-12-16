@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Gamepad2, Keyboard, Menu, Mouse, X } from "lucide-react";
 
 import { useTr } from "../../state/lang";
+import { KeyLayer } from "./KeyLayer";
 import { onAway } from "../../lib/away";
 import { PasteTyper, readPaste } from "../../lib/pasteTyper";
 import { takeAndroidMouse } from "../../lib/androidMouse";
@@ -692,6 +693,8 @@ export function TouchpadOverlay({
           />
         )
       )}
+      {/* The person's own keys (#1200), chosen on the Touchpad & keyboard page. */}
+      <KeyLayer sink={problem ? null : input} top="3rem" />
       <div
         className="absolute flex items-center gap-2"
         style={{ right: "max(12px, env(safe-area-inset-right))", bottom: "max(12px, env(safe-area-inset-bottom))" }}

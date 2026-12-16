@@ -1,0 +1,137 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { routeEngine, seedConsole } from "./fixtures/engine";
+
+// #1200: the person's own keys on Touchpad & keyboard. What the PS5 is sent is read from the
+// reports: [buttons, mods, dx16, dy16, wheel, hwheel, keys…].
+
+test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+const W = 0x1a;
+const C = 0x06;
+const CTRL = 1;
+
+async function open(page: Page) {
+  await page.addInitScript(() => {
+    const t = window as unknown as Record<string, unknown>;
+    let n = 0;
+    t.__TAURI_INTERNALS__ = {
+      invoke: async () => null,
+      transformCallback: () => ++n,
+      unregisterCallback: () => {},
+      convertFileSrc: (p: string) => p,
+      metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+      plugins: {},
+    };
+    t.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  });
+  await seedConsole(page);
+  await routeEngine(page, (path) => {
+    if (path === "/api/version") return { version: "13.1.39", caps: {} };
+    if (path.includes("vinput")) return { mouse: true, keyboard: true, supported: true, enabled: true };
+    return {};
+  });
+  const reports: number[][] = [];
+  await page.routeWebSocket(/\/api\/ps5\/vinput\/ws/, (ws) => {
+    ws.onMessage((m) => {
+      if (typeof m !== "string") return void reports.push([...new Uint8Array(m as Buffer)].slice(1));
+      const on = (JSON.parse(m) as { kbm: { on: boolean } }).kbm.on;
+      ws.send(JSON.stringify({ kbm: { on, mouse: on, keyboard: on, err: null, reason: null } }));
+    });
+  });
+  await page.goto("/play/keyboard", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Drag to move.")).toBeVisible({ timeout: 30_000 });
+  return reports;
+}
+
+const last = (r: number[][]) => [r.at(-1)?.[0], r.at(-1)?.[1], ...(r.at(-1)?.slice(8).filter(Boolean) ?? [])];
+
+test("ready-made keys hold for as long as a finger is on them, several at once", async ({ page }) => {
+  const reports = await open(page);
+  await expect(page.getByTestId("key-layer")).toHaveCount(0);
+  await page.getByTestId("keyboard-mouse-settings").tap();
+  await page.getByLabel("Keys on the touchpad").selectOption({ label: "Game keys (WASD)" });
+  await page.getByTestId("keyboard-mouse-settings").tap();
+  const key = (name: string) => page.getByTestId("key-layer").getByRole("button", { name, exact: true });
+  const finger = (name: string, type: string, id: number) =>
+    key(name).dispatchEvent(type, { pointerId: id, pointerType: "touch", bubbles: true, isPrimary: id === 1 });
+  await finger("W", "pointerdown", 1);
+  await expect.poll(() => last(reports)).toEqual([0, 0, W]);
+  await finger("MouseLeft", "pointerdown", 2);
+  await expect.poll(() => last(reports)).toEqual([1, 0, W]);
+  await finger("W", "pointerup", 1);
+  await expect.poll(() => last(reports)).toEqual([1, 0]);
+  // The page put away with a finger still down: nothing stays held on the PS5.
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect.poll(() => last(reports)).toEqual([0, 0]);
+  await page.screenshot({ path: test.info().outputPath("game-up.png") });
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: test.info().outputPath("game-side.png") });
+});
+
+test("a key is made, moved and resized, presses a combination, and goes to a friend as text", async ({ page }) => {
+  const reports = await open(page);
+  await page.getByTestId("keyboard-mouse-settings").tap();
+  await page.getByRole("button", { name: "Make my own" }).tap();
+  await page.getByTestId("key-editor-add").tap();
+  const key = page.getByTestId("key-editor-key");
+  await page.getByLabel("Change to…").selectOption("KeyC");
+  await page.getByLabel("Press together with…").selectOption("ControlLeft");
+  await expect(key).toHaveText("Ctrl+C");
+  const drag = (target: string, dx: number, dy: number) =>
+    page.getByTestId(target).evaluate(
+      (el, [x, y]) => {
+        const r = el.getBoundingClientRect();
+        const at = { x: r.left + 4, y: r.top + 4 };
+        const fire = (t: string, a: number, b: number) =>
+          el.dispatchEvent(new PointerEvent(t, { pointerId: 9, pointerType: "touch", bubbles: true, clientX: a, clientY: b }));
+        Element.prototype.setPointerCapture = () => {};
+        fire("pointerdown", at.x, at.y);
+        for (let i = 1; i <= 5; i++) fire("pointermove", at.x + (x * i) / 5, at.y + (y * i) / 5);
+        fire("pointerup", at.x + x, at.y + y);
+      },
+      [dx, dy] as const,
+    );
+  const was = (await key.boundingBox())!;
+  await drag("key-editor-key", -100, 150);
+  const moved = (await key.boundingBox())!;
+  expect(Math.round(moved.x - was.x)).toBeLessThan(-80);
+  expect(Math.round(moved.y - was.y)).toBeGreaterThan(130);
+  await drag("key-editor-corner", 60, 40);
+  const sized = (await key.boundingBox())!;
+  expect(sized.width - moved.width).toBeGreaterThan(45);
+  expect(sized.height - moved.height).toBeGreaterThan(25);
+  await page.screenshot({ path: test.info().outputPath("editor.png") });
+  // One Undo takes back the whole drag, not a step of it.
+  await page.getByRole("button", { name: "Undo" }).tap();
+  expect((await key.boundingBox())!.width).toBeCloseTo(moved.width, 0);
+  await page.getByTestId("key-editor-save").tap();
+  const made = page.getByTestId("key-layer").getByRole("button", { name: "Ctrl + C" });
+  await made.dispatchEvent("pointerdown", { pointerId: 1, pointerType: "touch", bubbles: true });
+  await expect.poll(() => last(reports)).toEqual([0, CTRL, C]);
+  await made.dispatchEvent("pointerup", { pointerId: 1, pointerType: "touch", bubbles: true });
+  await expect.poll(() => last(reports)).toEqual([0, 0]);
+
+  // Shared: the copied text, pasted, makes the same layout; other text says it is not one.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => void ((window as unknown as { copied: string }).copied = t) } });
+  });
+  await page.getByTestId("keyboard-mouse-settings").tap();
+  await page.getByRole("button", { name: "Copy to share" }).tap();
+  await expect(page.getByText("Copied. Send it to a friend")).toBeVisible();
+  const text = await page.evaluate(() => (window as unknown as { copied: string }).copied);
+  await page.getByRole("button", { name: "Delete" }).tap();
+  await page.getByRole("button", { name: "Tap again to delete" }).tap();
+  await expect(page.getByTestId("key-layer")).toHaveCount(0);
+  await page.getByRole("button", { name: "Paste a layout" }).tap();
+  const field = page.getByRole("textbox", { name: "Paste the text you were sent" });
+  await field.fill("hello");
+  await expect(page.getByText("That isn't a layout from PS5Upload.")).toBeVisible();
+  await field.fill(`look at this: ${text}`);
+  await expect(made).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("settings.png") });
+  // Kept for next time.
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(made).toBeVisible({ timeout: 30_000 });
+});
