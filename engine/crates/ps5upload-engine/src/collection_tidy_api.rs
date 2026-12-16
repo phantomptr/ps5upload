@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use axum::{http::StatusCode, response::Response, Json};
 use serde::{Deserialize, Serialize};
 
-use crate::collection::organize_fs::{path_string, raw_root, split_raw, tree_for, Meta, Tree};
+use crate::collection::organize_fs::{
+    self, path_string, raw_root, split_raw, tree_for, Meta, Tree,
+};
 use crate::collection::remove::{self, Inside, Removal, Server, Stood, Stopped, Why};
 use crate::collection::{junk, organize, split, store, Location};
 use crate::collection_api::{err, err_coded, library, settings};
@@ -868,6 +870,566 @@ pub async fn post_trash_apply(uses: InUse, Json(req): Json<TokenReq>) -> Respons
     .await;
     match out {
         Ok(out) => ok(&out),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+// ─── Rename ────────────────────────────────────────────────────────────
+
+/// Max characters in a new name, before the extension (the organizer's limit).
+const RENAME_MAX_CHARS: usize = 120;
+/// Max file name length on common file systems, in UTF-8 bytes.
+const RENAME_MAX_BYTES: usize = 255;
+
+#[derive(Debug, Deserialize)]
+pub struct RenameQuery {
+    pub path: String,
+}
+
+/// A copy's current name, as `GET /api/collection/rename` returns it.
+#[derive(Debug, Serialize)]
+pub struct RenameInfo {
+    pub path: String,
+    /// Current name of its first file, or of its folder.
+    pub name: String,
+    pub stem: String,
+    /// Kept on rename: `.pkg`, `.exfat`…, empty for a folder.
+    pub extension: String,
+    pub folder: bool,
+    /// All its file names, first file first (several for a split package).
+    pub files: Vec<String>,
+    /// Canonical name (`Title - TitleID - vVersion - Region - KIND`), if the copy was read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canonical: Option<String>,
+    /// Name of the saved server it is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    pub max_chars: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameReq {
+    pub path: String,
+    /// New name, without the extension.
+    pub name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Renamed {
+    /// New path of its first file.
+    pub path: String,
+    pub name: String,
+    /// New file names, first file first.
+    pub files: Vec<String>,
+    /// New paths of a split package's later parts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
+    /// False if it already had this name.
+    pub changed: bool,
+}
+
+/// A copy to rename, checked against the index and the disk.
+struct RenameTarget {
+    loc: Location,
+    /// Game title, for the canonical name.
+    title: String,
+    /// Its files as tree paths, first file first.
+    raw: Vec<PathBuf>,
+    extension: String,
+    server: Option<String>,
+    tree: Box<dyn Tree>,
+}
+
+impl RenameTarget {
+    fn folder(&self) -> bool {
+        self.loc.kind == "folder"
+    }
+
+    fn stem(&self) -> String {
+        if self.folder() {
+            return self.loc.name.clone();
+        }
+        organize::stem_of(&self.raw, &self.extension)
+    }
+
+    fn names_under(&self, stem: &str) -> Vec<String> {
+        if self.folder() {
+            return vec![stem.to_string()];
+        }
+        organize::names_under(&self.raw, stem, &self.extension)
+    }
+
+    fn files(&self) -> Vec<String> {
+        self.raw
+            .iter()
+            .map(|p| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    }
+
+    /// Its files as index paths.
+    fn indexed(&self) -> Vec<String> {
+        std::iter::once(&self.loc.absolute_path)
+            .chain(&self.loc.parts)
+            .cloned()
+            .collect()
+    }
+
+    fn canonical(&self) -> Option<String> {
+        let info = self.loc.pkg.as_ref()?;
+        if info.error.is_some() || !crate::collection::is_game_id(&info.title_id) {
+            return None;
+        }
+        let title = if self.title.trim().is_empty() {
+            &info.title
+        } else {
+            &self.title
+        };
+        let mut name = organize::clean_name(info, title);
+        // Fit the longest file name, part suffix included, in RENAME_MAX_BYTES.
+        let stem = self.stem();
+        let suffix = self
+            .files()
+            .iter()
+            .map(|f| f.len().saturating_sub(stem.len()))
+            .max();
+        let room = RENAME_MAX_BYTES.saturating_sub(suffix.unwrap_or(0));
+        while name.len() > room {
+            name.pop();
+        }
+        let name = name.trim_end_matches([' ', '.']).to_string();
+        Some(name).filter(|n| !n.is_empty())
+    }
+}
+
+/// Looks up the copy at `path` and checks it is unchanged since the scan. Blocking.
+fn rename_target(
+    lib: &crate::collection::Library,
+    roots: &[String],
+    path: &str,
+) -> Result<RenameTarget, Refused> {
+    let found = lib.games.values().find_map(|g| {
+        g.locations
+            .iter()
+            .find(|l| l.absolute_path == path)
+            .map(|l| (g, l))
+    });
+    let Some((g, l)) = found else {
+        return Err(Refused::bad(format!(
+            "not a copy in the collection: {path}"
+        )));
+    };
+    let supported = matches!(l.kind.as_str(), "pkg" | "folder")
+        || l.kind.starts_with("mount.")
+        || l.parts.is_empty();
+    if !supported {
+        return Err(Refused::coded(
+            "unsupported",
+            format!(
+                "{} is an archive in several volumes: rename its files yourself",
+                l.name
+            ),
+            &l.name,
+        ));
+    }
+    let files: Vec<String> = std::iter::once(&l.absolute_path)
+        .chain(&l.parts)
+        .cloned()
+        .collect();
+    if let Some(outside) = files.iter().find(|f| !strictly_under_a_root(f, roots)) {
+        return Err(Refused::bad(format!(
+            "{outside} is not inside a library folder"
+        )));
+    }
+    // Renaming a folder must not move other copies or library folders.
+    if let Some(why) = holds_more(lib, roots, l) {
+        return Err(why);
+    }
+    let server = match remote_path::parse(&l.absolute_path) {
+        Ok(at) => Some(
+            place_of(&at.connection_id)
+                .ok_or_else(|| {
+                    Refused::bad(format!("{} is on a server that is no longer saved", l.name))
+                })?
+                .0,
+        ),
+        Err(_) => None,
+    };
+    let lead = raw_root(&l.absolute_path);
+    let tree = tree_for(&lead).map_err(|e| Refused::of((Why::Offline, e), &l.name))?;
+    let raw: Vec<PathBuf> = if l.kind == "pkg" {
+        organize::split_siblings(tree.as_ref(), &lead)
+    } else {
+        vec![lead.clone()]
+    };
+    // The files on disk must match the index.
+    let as_listed = raw.len() == l.parts.len() + 1
+        && raw[1..]
+            .iter()
+            .zip(&l.parts)
+            .all(|(now, was)| path_str(now) == path_str(&raw_root(was)));
+    let there = raw
+        .iter()
+        .map(|p| tree.exists(p))
+        .collect::<Result<Vec<bool>, _>>()
+        .map_err(|e| Refused::of((Why::Offline, e.to_string()), &l.name))?
+        .into_iter()
+        .all(|b| b);
+    if !as_listed || !there {
+        return Err(Refused::of(
+            (
+                Why::Changed,
+                format!("{} changed since the last scan; scan again", l.name),
+            ),
+            &l.name,
+        ));
+    }
+    let extension = if l.kind == "folder" {
+        String::new()
+    } else {
+        lead.extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default()
+    };
+    Ok(RenameTarget {
+        loc: l.clone(),
+        title: g.title.clone(),
+        raw,
+        extension,
+        server,
+        tree,
+    })
+}
+
+/// Returns why `stem` is not a valid name, or `None`.
+fn bad_name(stem: &str) -> Option<String> {
+    if stem.is_empty() {
+        return Some("the new name is empty".into());
+    }
+    if stem.starts_with('.') {
+        return Some("a name that starts with a dot is hidden, and the Collection skips it".into());
+    }
+    if stem.chars().count() > RENAME_MAX_CHARS {
+        return Some(format!(
+            "the name is longer than {RENAME_MAX_CHARS} characters"
+        ));
+    }
+    // Windows device names, with or without an extension.
+    let device = stem.split('.').next().unwrap_or("").trim_end();
+    let reserved = ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|r| device.eq_ignore_ascii_case(r))
+        || (device.len() == 4
+            && ["COM", "LPT"]
+                .iter()
+                .any(|r| device.get(..3).is_some_and(|d| d.eq_ignore_ascii_case(r)))
+            && matches!(device.as_bytes()[3], b'1'..=b'9'));
+    if reserved {
+        return Some(format!("{device} is a name Windows keeps for a device"));
+    }
+    if organize::sanitize(stem) != stem {
+        return Some(
+            "a name can't hold < > : \" / \\ | ? * or a control character, more than one space \
+             in a row, or end in a space or a dot"
+                .into(),
+        );
+    }
+    None
+}
+
+/// Whether the new names would merge the package with other files into one split set.
+fn joins_other_files(t: &RenameTarget, new: &[String]) -> bool {
+    if t.loc.kind != "pkg" {
+        return false;
+    }
+    let Some(dir) = t.raw[0].parent() else {
+        return false;
+    };
+    let old = t.files();
+    let Some(listed) = t.tree.list(dir) else {
+        return false;
+    };
+    let mut names: Vec<String> = listed
+        .iter()
+        .filter(|e| e.is_file && !e.name.starts_with('.') && !junk::is_junk_name(&e.name))
+        .map(|e| e.name.clone())
+        .filter(|n| !old.contains(n))
+        .collect();
+    names.extend(new.iter().cloned());
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let sets = split::split_sets(&refs, &mut |n| {
+        if let Some(i) = new.iter().position(|x| x == n) {
+            return i == 0;
+        }
+        t.tree
+            .head(&dir.join(n))
+            .is_some_and(|h| split::is_package_head(&h))
+    });
+    let parts_now: Vec<&str> = sets
+        .iter()
+        .find(|s| s.lead == new[0])
+        .map(|s| s.parts.iter().map(|(p, _)| p.as_str()).collect())
+        .unwrap_or_default();
+    let in_another = sets
+        .iter()
+        .filter(|s| s.lead != new[0])
+        .any(|s| s.parts.iter().any(|(p, _)| new.contains(p)) || new.contains(&s.lead));
+    in_another || parts_now != new[1..].iter().map(String::as_str).collect::<Vec<_>>()
+}
+
+/// Whether two names match, ignoring case and Unicode normalization.
+fn same_name(a: &str, b: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let fold = |s: &str| s.nfc().collect::<String>().to_lowercase();
+    fold(a) == fold(b)
+}
+
+/// Renames without replacing, via a temporary name when only case or normalization changes.
+fn rename_in_place(
+    tree: &dyn Tree,
+    from: &FsPath,
+    to: &FsPath,
+) -> Result<(), organize_fs::OpError> {
+    let (a, b) = (path_str(from), path_str(to));
+    if a != b && same_name(&a, &b) {
+        let between = from.with_file_name(format!(".ps5upload-rename-{}", new_token()));
+        tree.rename_new(from, &between)?;
+        return tree.rename_new(&between, to).inspect_err(|_| {
+            let _ = tree.rename_new(&between, from);
+        });
+    }
+    tree.rename_new(from, to)
+}
+
+/// Renames every file of the copy, rolling back on failure.
+fn rename_files(t: &RenameTarget, new: &[String]) -> Result<Vec<PathBuf>, Stopped> {
+    let to: Vec<PathBuf> = t
+        .raw
+        .iter()
+        .zip(new)
+        .map(|(p, n)| p.with_file_name(n))
+        .collect();
+    for (i, (from, dest)) in t.raw.iter().zip(&to).enumerate() {
+        let Err(e) = rename_in_place(t.tree.as_ref(), from, dest) else {
+            continue;
+        };
+        let mut stuck = Vec::new();
+        for (back_from, back_to) in to[..i].iter().zip(&t.raw[..i]).rev() {
+            if rename_in_place(t.tree.as_ref(), back_from, back_to).is_err() {
+                stuck.push(path_str(back_from));
+            }
+        }
+        let why = match &e {
+            organize_fs::OpError::Exists(_) => Why::Other,
+            organize_fs::OpError::Lost(_) => Why::Offline,
+            organize_fs::OpError::Other(_)
+                if t.server.is_none() && remove::local_read_only(from) =>
+            {
+                Why::ReadOnly
+            }
+            organize_fs::OpError::Other(_) => Why::Other,
+        };
+        let mut msg = e.to_string();
+        if !stuck.is_empty() {
+            msg.push_str(&format!(
+                "; these parts kept their new names and could not be put back: {}",
+                stuck.join(", ")
+            ));
+        }
+        return Err((why, msg));
+    }
+    Ok(to)
+}
+
+/// Index path of `name` in the folder of `was`.
+fn beside(was: &str, name: &str) -> String {
+    if remote_path::is_remote(was) {
+        let dir = was.rsplit_once('/').map_or(was, |(d, _)| d);
+        format!("{dir}/{}", remote_path::encode_segment(name))
+    } else {
+        FsPath::new(was)
+            .with_file_name(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// Checks and renames a copy. Blocking.
+///
+/// Returns the result and the copy's old index paths (`None` if nothing changed).
+fn rename_checked(
+    lib: &crate::collection::Library,
+    roots: &[String],
+    req: &RenameReq,
+    uses: &InUse,
+) -> Result<(Renamed, Option<Vec<String>>), Refused> {
+    let stem = req.name.trim();
+    if let Some(why) = bad_name(stem) {
+        return Err(Refused::coded("bad_name", why, stem));
+    }
+    let t = rename_target(lib, roots, &req.path)?;
+    let name = t.loc.name.clone();
+    let new = t.names_under(stem);
+    if new.iter().any(|n| n.len() > RENAME_MAX_BYTES) {
+        return Err(Refused::coded(
+            "bad_name",
+            format!("the name is too long for a file name (at most {RENAME_MAX_BYTES} bytes)"),
+            stem,
+        ));
+    }
+    if new == t.files() {
+        return Ok((
+            Renamed {
+                path: t.loc.absolute_path.clone(),
+                name: new[0].clone(),
+                files: new,
+                parts: t.loc.parts.clone(),
+                changed: false,
+            },
+            None,
+        ));
+    }
+    let indexed = t.indexed();
+    if uses.holds(&indexed) {
+        return Err(Refused::of(in_use(&name), &name));
+    }
+    // Keep other jobs off the files until the rename is done.
+    let _claims = indexed
+        .iter()
+        .map(|f| Claim::take_to_remove(FsPath::new(f)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|why| Refused::of((Why::InUse, why), &name))?;
+    if t.server.is_none() && ps5_dump_forge_patch::journal_path(&t.raw[0]).exists() {
+        return Err(Refused::coded(
+            "in_use",
+            format!(
+                "{name} has an unfinished change of its own (an undo journal beside it): open \
+                 it in Workshop, or change its name inside the package, to settle that first"
+            ),
+            &name,
+        ));
+    }
+    for (from, n) in t.raw.iter().zip(&new) {
+        let dest = from.with_file_name(n);
+        let same = same_name(&path_str(from), &path_str(&dest));
+        match t.tree.exists(&dest) {
+            Ok(true) if !same => {
+                return Err(Refused::coded(
+                    "exists",
+                    format!("{n} is already in that folder"),
+                    &name,
+                ))
+            }
+            Ok(_) => {}
+            Err(e) => return Err(Refused::of((Why::Offline, e.to_string()), &name)),
+        }
+    }
+    if joins_other_files(&t, &new) {
+        return Err(Refused::coded(
+            "joins_set",
+            format!(
+                "{} would be read together with other files in that folder as one split \
+                 package: choose another name",
+                new[0]
+            ),
+            &name,
+        ));
+    }
+    rename_files(&t, &new).map_err(|why| Refused::of(why, &name))?;
+    let new_abs = beside(&t.loc.absolute_path, &new[0]);
+    let new_parts: Vec<String> = t
+        .loc
+        .parts
+        .iter()
+        .zip(&new[1..])
+        .map(|(was, n)| beside(was, n))
+        .collect();
+    for (was, now) in indexed
+        .iter()
+        .zip(std::iter::once(&new_abs).chain(&new_parts))
+    {
+        crate::engine_log::record("info", format!("collection: renamed {was} to {now}"));
+    }
+    Ok((
+        Renamed {
+            path: new_abs,
+            name: new[0].clone(),
+            files: new,
+            parts: new_parts,
+            changed: true,
+        },
+        Some(indexed),
+    ))
+}
+
+/// GET /api/collection/rename?path=…: a copy's name, extension and canonical name.
+///
+/// Errors: `changed`, `offline`, `holds_root`, `holds_others`, `unsupported`.
+pub async fn get_rename(axum::extract::Query(q): axum::extract::Query<RenameQuery>) -> Response {
+    let Some(lib) = library() else {
+        return err(
+            StatusCode::CONFLICT,
+            "the collection has not been scanned yet",
+        );
+    };
+    let roots = settings().roots;
+    let looked = tokio::task::spawn_blocking(move || {
+        let t = rename_target(&lib, &roots, &q.path)?;
+        Ok::<_, Refused>(RenameInfo {
+            path: t.loc.absolute_path.clone(),
+            name: t.loc.name.clone(),
+            stem: t.stem(),
+            extension: t.extension.clone(),
+            folder: t.folder(),
+            files: t.files(),
+            canonical: t.canonical(),
+            server: t.server.clone(),
+            max_chars: RENAME_MAX_CHARS,
+        })
+    })
+    .await;
+    match looked {
+        Ok(Ok(info)) => ok(&info),
+        Ok(Err(refused)) => refused.response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// POST /api/collection/rename `{path, name}`: renames a copy in place, keeping its extension.
+///
+/// A split package's parts are renamed with it. Nothing is ever replaced.
+///
+/// Errors: `exists`, `in_use`, `changed`, `joins_set`, `bad_name`.
+pub async fn post_rename(uses: InUse, Json(req): Json<RenameReq>) -> Response {
+    let Some(turn) = OrganizerTurn::take() else {
+        return organizer_busy();
+    };
+    let Some(lib) = library() else {
+        return err(
+            StatusCode::CONFLICT,
+            "the collection has not been scanned yet",
+        );
+    };
+    let roots = settings().roots;
+    let done = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        let (renamed, was) = rename_checked(&lib, &roots, &req, &uses)?;
+        if let Some(was) = was {
+            crate::collection_check_api::forget(&was);
+            let parts = renamed.parts.clone();
+            crate::collection_api::rename_copy(&was[0], &renamed.path, &parts);
+            rescan();
+        }
+        Ok::<_, Refused>(renamed)
+    })
+    .await;
+    match done {
+        Ok(Ok(r)) => ok(&r),
+        Ok(Err(refused)) => refused.response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -2875,5 +3437,201 @@ mod tests {
         let v = serde_json::to_value(&mixed.items).unwrap();
         assert_eq!(v[1]["mode"], "delete");
         assert!(v[1].get("stood").is_none() && v[1].get("place").is_none());
+    }
+
+    // ─── Rename ───
+
+    fn read_pkg(title: &str) -> crate::collection::PkgInfo {
+        crate::collection::PkgInfo {
+            platform: "PS5".into(),
+            title: title.into(),
+            title_id: "PPSA00001".into(),
+            content_id: "EP0000-PPSA00001_00-GAME000000000000".into(),
+            version: "01.000".into(),
+            region: "Europe".into(),
+            kind: "base".into(),
+            kind_confident: true,
+            complete: true,
+            ..Default::default()
+        }
+    }
+
+    /// Renames the only copy of a one-copy index under `root`.
+    fn rename_one(l: Location, root: &FsPath, name: &str) -> Result<Renamed, Refused> {
+        let req = RenameReq {
+            path: l.absolute_path.clone(),
+            name: name.into(),
+        };
+        let roots = vec![root.to_string_lossy().into_owned()];
+        rename_checked(
+            &index(vec![("PPSA00001", l)]),
+            &roots,
+            &req,
+            &nothing_running(),
+        )
+        .map(|(r, _)| r)
+    }
+
+    fn names_in(d: &FsPath) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_package_is_renamed_where_it_is_and_keeps_its_extension() {
+        let d = scratch("rename-one");
+        let f = file(&d, "dl_8231.pkg", 10);
+        let mut l = copy(&f, "pkg", 10, vec![]);
+        l.pkg = Some(read_pkg("Game"));
+        let roots = vec![d.to_string_lossy().into_owned()];
+        let t = rename_target(&index(vec![("PPSA00001", l.clone())]), &roots, &f)
+            .unwrap_or_else(|_| panic!("refused"));
+        assert_eq!(t.stem(), "dl_8231");
+        assert_eq!(t.extension, ".pkg");
+        assert_eq!(
+            t.canonical().as_deref(),
+            Some("Game - PPSA00001 - v01.000 - EU - BASE")
+        );
+        let r = rename_one(l, &d, "  Game - PPSA00001 - v01.000 - EU - BASE ")
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(r.changed);
+        assert_eq!(r.name, "Game - PPSA00001 - v01.000 - EU - BASE.pkg");
+        assert_eq!(r.path, d.join(&r.name).to_string_lossy());
+        assert_eq!(names_in(&d), vec![r.name.clone()]);
+        // Same name: no-op.
+        let again = rename_one(
+            copy(&r.path, "pkg", 10, vec![]),
+            &d,
+            "Game - PPSA00001 - v01.000 - EU - BASE",
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(!again.changed);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_split_package_is_renamed_whole_keeping_its_layout() {
+        let d = scratch("rename-split");
+        let lead = file(&d, "G_0.pkg", 100);
+        let part = file(&d, "G_1.pkg", 50);
+        let r = rename_one(copy(&lead, "pkg", 150, vec![part]), &d, "New")
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(r.files, vec!["New_0.pkg", "New_1.pkg"]);
+        assert_eq!(
+            r.parts,
+            vec![d.join("New_1.pkg").to_string_lossy().into_owned()]
+        );
+        assert_eq!(names_in(&d), vec!["New_0.pkg", "New_1.pkg"]);
+
+        let d2 = scratch("rename-suffix");
+        let lead = file(&d2, "G.pkg", 100);
+        let part = file(&d2, "G.pkg.0", 50);
+        let r = rename_one(copy(&lead, "pkg", 150, vec![part]), &d2, "New")
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(r.files, vec!["New.pkg", "New.pkg.0"]);
+        assert_eq!(names_in(&d2), vec!["New.pkg", "New.pkg.0"]);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    #[test]
+    fn a_rename_never_replaces_or_joins_other_files() {
+        let d = scratch("rename-refused");
+        let f = file(&d, "a.pkg", 10);
+        file(&d, "taken.pkg", 10);
+        file(&d, "other.pkg.0", 10);
+        let refused = |name: &str| {
+            rename_one(copy(&f, "pkg", 10, vec![]), &d, name)
+                .err()
+                .map(|r| r.code)
+        };
+        assert_eq!(refused("taken"), Some(Some("exists")));
+        assert_eq!(refused("other"), Some(Some("joins_set")));
+        for bad in [
+            "", "  ", ".hidden", "a/b", "a:b", "a  b", "x.", "CON", "nul.x", "Com1",
+        ] {
+            assert_eq!(refused(bad), Some(Some("bad_name")), "{bad:?}");
+        }
+        assert_eq!(refused(&"x".repeat(121)), Some(Some("bad_name")));
+        // 100 characters but 300 bytes.
+        assert_eq!(refused(&"ゲ".repeat(100)), Some(Some("bad_name")));
+        // Not device names.
+        for fine in ["Com10", "CONSOLE", "Nullpo", "a€"] {
+            assert!(bad_name(fine).is_none(), "{fine}");
+        }
+        assert_eq!(names_in(&d), vec!["a.pkg", "other.pkg.0", "taken.pkg"]);
+        // Changed since the scan.
+        assert!(rename_one(
+            copy(
+                &f,
+                "pkg",
+                10,
+                vec![d.join("a.pkg.0").to_string_lossy().into_owned()]
+            ),
+            &d,
+            "b"
+        )
+        .is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_change_of_case_alone_is_a_rename() {
+        let d = scratch("rename-case");
+        let f = file(&d, "game.exfat", 10);
+        let r = rename_one(copy(&f, "mount.exfat", 10, vec![]), &d, "Game")
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(r.changed);
+        assert_eq!(names_in(&d), vec!["Game.exfat"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_on_a_server_is_renamed_there() {
+        let (fs, root, at) = server(&[("a 100%25.pkg", PKG), ("b.pkg", PKG)]);
+        blocking(move || {
+            let path = format!("{root}/a 100%2525.pkg");
+            let l = copy(&path, "pkg", PKG.len() as u64, vec![]);
+            let req = RenameReq {
+                path: path.clone(),
+                name: "Game 50%".into(),
+            };
+            let (r, was) = rename_checked(
+                &index(vec![("PPSA00001", l)]),
+                std::slice::from_ref(&root),
+                &req,
+                &nothing_running(),
+            )
+            .unwrap_or_else(|e| panic!("{}", e.message));
+            assert_eq!(was, Some(vec![path]));
+            assert_eq!(r.name, "Game 50%.pkg");
+            assert_eq!(r.path, format!("{root}/Game 50%25.pkg"));
+            assert!(fs.bytes(&format!("{at}/a 100%25.pkg")).is_none());
+            assert_eq!(
+                fs.bytes(&format!("{at}/Game 50%.pkg")).as_deref(),
+                Some(PKG)
+            );
+            // A taken name is refused on a server too.
+            let refused = rename_checked(
+                &index(vec![(
+                    "PPSA00001",
+                    copy(&r.path, "pkg", PKG.len() as u64, vec![]),
+                )]),
+                std::slice::from_ref(&root),
+                &RenameReq {
+                    path: r.path.clone(),
+                    name: "b".into(),
+                },
+                &nothing_running(),
+            )
+            .unwrap_err();
+            assert_eq!(refused.code, Some("exists"));
+        })
+        .await;
     }
 }

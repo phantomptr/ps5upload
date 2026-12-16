@@ -1,7 +1,7 @@
 import { formatDate } from "../../lib/formatDate";
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Copy, Download, FolderOpen, Link2, PackageOpen, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Copy, Download, FolderOpen, Link2, PackageOpen, PencilLine, ShieldCheck, Trash2, Upload } from "lucide-react";
 
 import type { CollectionLocation } from "../../api/collection";
 import { Badge, OverflowMenu, Spinner, type OverflowMenuItem } from "../../components";
@@ -52,6 +52,7 @@ export function CopyRow({
   onConsole,
   game,
   onTrash,
+  onRename,
   onSend,
   removing = false,
 }: {
@@ -63,6 +64,8 @@ export function CopyRow({
   /** The game this copy belongs to, for the install queue's label and link. */
   game: { title: string; titleId: string };
   onTrash?: (paths: string[]) => void;
+  /** Opens the rename dialog. */
+  onRename?: () => void;
   /** Its files are being deleted now. */
   removing?: boolean;
   /** Opens the game's send panel with this copy picked. */
@@ -239,6 +242,22 @@ export function CopyRow({
               undefined,
               "Open it in Workshop: make an installable package, or a different game image.",
             ),
+          },
+        ]
+      : []),
+    // Not for multi-volume archives, which the engine refuses.
+    ...(onRename && (loc.type === "pkg" || !(loc.parts?.length ?? 0))
+      ? [
+          {
+            icon: <PencilLine size={12} />,
+            label: tr("collection.rename_action", undefined, "Rename…"),
+            title: tr(
+              "collection.rename_hint",
+              undefined,
+              "Give its file a new name where it is, or the canonical package name. A split package's parts are renamed with it.",
+            ),
+            onSelect: onRename,
+            testId: "copy-rename",
           },
         ]
       : []),
