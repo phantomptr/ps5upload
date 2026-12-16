@@ -250,6 +250,8 @@ export function ConsoleBadge({ state }: { state?: GameConsoleState }) {
           "The console has {have}; the collection has update {v}.",
         )}
       >
+        {/* Installed first: the update alone read as if the game were not on the console (#1165). */}
+        {tr("collection.badge_installed", undefined, "Installed")} ·{" "}
         {tr(
           "collection.badge_update",
           { v: state.update.version },
