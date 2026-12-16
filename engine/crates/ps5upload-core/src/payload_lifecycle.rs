@@ -1113,9 +1113,15 @@ mod tests {
     #[test]
     fn a_closed_port_runs_nothing_and_a_refused_one_is_tried_again() {
         use std::io::Read;
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = closed.local_addr().unwrap().port();
-        drop(closed);
+        // The port is held bound but not listening, so a connect is refused. Dropping a listener
+        // and binding its port again later raced other tests for the freed ephemeral port, and
+        // the retried connects could even take it themselves (a TCP self-connect): AddrInUse.
+        let closed =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        closed
+            .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        let port = closed.local_addr().unwrap().as_socket().unwrap().port();
         let mut ran = false;
         let e = stream_to_port("127.0.0.1", port, b"x", Duration::ZERO, || {
             ran = true;
@@ -1132,7 +1138,8 @@ mod tests {
 
         let opens = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(700));
-            let l = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            closed.listen(1).unwrap();
+            let l: std::net::TcpListener = closed.into();
             let (mut s, _) = l.accept().unwrap();
             let mut got = Vec::new();
             s.read_to_end(&mut got).unwrap();
