@@ -15096,6 +15096,63 @@
         ],
         "type": "object"
       },
+      "RenameInfo": {
+        "description": "A copy's current name, as `GET /api/collection/rename` returns it.",
+        "properties": {
+          "canonical": {
+            "description": "Canonical name (`Title - TitleID - vVersion - Region - KIND`), if the copy was read.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extension": {
+            "description": "Kept on rename: `.pkg`, `.exfat`…, empty for a folder.",
+            "type": "string"
+          },
+          "files": {
+            "description": "All its file names, first file first (several for a split package).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "folder": {
+            "type": "boolean"
+          },
+          "max_chars": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Current name of its first file, or of its folder.",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "server": {
+            "description": "Name of the saved server it is on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stem": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "stem",
+          "extension",
+          "folder",
+          "files",
+          "max_chars"
+        ],
+        "type": "object"
+      },
       "RenameOption": {
         "properties": {
           "all_languages": {
@@ -15108,6 +15165,22 @@
           }
         },
         "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "RenameReq": {
+        "properties": {
+          "name": {
+            "description": "New name, without the extension.",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
           "name"
         ],
         "type": "object"
@@ -24431,6 +24504,108 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/collection/rename": {
+      "get": {
+        "description": "GET /api/collection/rename?path=…: a copy's name, extension and canonical name.\n\nErrors: `changed`, `offline`, `holds_root`, `holds_others`, `unsupported`.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenameInfo"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "A copy's name, extension and canonical name",
+        "tags": [
+          "collection"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "struct"
+        }
+      },
+      "post": {
+        "description": "POST /api/collection/rename `{path, name}`: renames a copy in place, keeping its extension.\n\nA split package's parts are renamed with it. Nothing is ever replaced.\n\nErrors: `exists`, `in_use`, `changed`, `joins_set`, `bad_name`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Renames a copy in place, keeping its extension",
+        "tags": [
+          "collection"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
         }
       }
     },

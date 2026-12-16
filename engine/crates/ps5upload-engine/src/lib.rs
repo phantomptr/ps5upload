@@ -14876,6 +14876,13 @@ fn build_app_and_mcp(
             }),
         )
         .route(
+            "/api/collection/rename",
+            get(collection_tidy_api::get_rename).post({
+                let uses = trash_uses.clone();
+                move |req| collection_tidy_api::post_rename(uses.clone(), req)
+            }),
+        )
+        .route(
             "/api/collection/organize/plan",
             post(collection_tidy_api::post_organize_plan),
         )

@@ -1,6 +1,7 @@
 import { CircleDot, HardDrive, PackageOpen, ShieldCheck, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router";
 
+import type { CollectionLocation } from "../../api/collection";
 import type { GameView } from "../../api/games";
 import { Button, Card, ErrorCard } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -8,10 +9,11 @@ import { bestConvertible } from "../../lib/collectionConvert";
 import { formatCollectionBytes } from "../../lib/collectionView";
 import { duplicateSets, identicalCopies } from "../../lib/extraCopies";
 import { isRemotePath } from "../../lib/remotePath";
-import { useCollectionStore } from "../../state/collection";
+import { loadCollection, useCollectionStore } from "../../state/collection";
 import { useTr } from "../../state/lang";
 import { trashCopies, type RemovalTrouble } from "../Collection/trashCopies";
 import { CopyRow } from "./CopyRow";
+import { RenameCopyModal } from "./RenameCopyModal";
 import { KeepCopyPicker } from "./KeepCopyPicker";
 import { useSmpState } from "./SmpNeeded";
 import { firmwareShortfall } from "../../lib/collectionInsights";
@@ -34,7 +36,7 @@ export function DrivesCard({
   connectedHost: string;
   /** Opens the connected console's send panel with that copy picked. */
   onSend: (path: string) => void;
-  /** After copies moved to the Trash. */
+  /** Called after copies are trashed or renamed. */
   onChanged: () => void;
 }) {
   const tr = useTr();
@@ -54,6 +56,7 @@ export function DrivesCard({
   // A package row's button depends on whether Kraken Mount runs there: read it once.
   useSmpState(connectedHost && copies.some((l) => l.type === "pkg") ? connectedHost : "");
   const [removing, setRemoving] = useState<string[]>([]);
+  const [renaming, setRenaming] = useState<CollectionLocation | null>(null);
   // What could not be removed, and why: here, beside the copies, until the next try.
   const [trouble, setTrouble] = useState<RemovalTrouble | null>(null);
   const trash = (paths: string[]) =>
@@ -240,11 +243,23 @@ export function DrivesCard({
                 }}
                 // Offered without a Trash too: the answer says which setting allows it.
                 onTrash={trash}
+                onRename={() => setRenaming(l)}
                 removing={removing.includes(l.absolute_path)}
                 onSend={() => onSend(l.absolute_path)}
               />
             ))}
           </ul>
+          {renaming && (
+            <RenameCopyModal
+              loc={renaming}
+              onClose={() => setRenaming(null)}
+              onRenamed={() => {
+                // The engine's index already has the new name.
+                void loadCollection();
+                onChanged();
+              }}
+            />
+          )}
         </>
       )}
     </Card>
