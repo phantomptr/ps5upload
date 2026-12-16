@@ -716,6 +716,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ps5/leases/check"),
     ("GET", "/api/ps5/link-history"),
     ("GET", "/api/ps5/list-dir"),
+    ("POST", "/api/ps5/minion/relay"),
     ("POST", "/api/ps5/minion/tile"),
     ("GET", "/api/ps5/mounter/status"),
     ("GET", "/api/ps5/net/interfaces"),

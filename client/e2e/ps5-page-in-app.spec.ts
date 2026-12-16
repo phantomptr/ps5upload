@@ -10,7 +10,8 @@ import { expect, test, type Page } from "@playwright/test";
 const APP = "http://tauri.localhost";
 /** The production build (playwright.config.ts, serve-dist-csp.mjs). */
 const BUILT = `http://127.0.0.1:${(Number(process.env.PS5UPLOAD_VITE_PORT) || 14470) + 2}`;
-const PS5 = "http://192.168.0.5:9180";
+/** Where the app's engine puts the page (ps5_page_relay.rs). */
+const PS5 = "http://127.0.0.1:9180";
 const SOURCE = readFileSync(resolve(process.cwd(), "../payload/src/webui_api.c"), "utf8");
 const VERSION = (JSON.parse(readFileSync(resolve(process.cwd(), "package.json"), "utf8")) as { version: string }).version;
 const FRAME_RULE = /frame-ancestors [^\\"]+/.exec(SOURCE)![0];
@@ -73,7 +74,7 @@ async function app(page: Page, opts: { on: boolean; lan: boolean }) {
     { on: opts.on },
   );
   await page.route(
-    (u) => u.hostname === "127.0.0.1" && u.pathname.startsWith("/api/"),
+    (u) => u.hostname === "127.0.0.1" && u.port !== "9180" && u.pathname.startsWith("/api/"),
     (route) => {
       const url = new URL(route.request().url());
       const headers = { "access-control-allow-origin": APP, "access-control-allow-headers": "*" };
@@ -87,6 +88,7 @@ async function app(page: Page, opts: { on: boolean; lan: boolean }) {
         if (b.lan !== undefined) lan = b.lan;
         return json({ supported: true, tile: true, tile_busy: false, tile_failed: false, enabled: true, lan, saved: true, port: 9180 });
       }
+      if (url.pathname === "/api/ps5/minion/relay") return json({ ok: true, url: `${PS5}/` });
       return json({});
     },
   );

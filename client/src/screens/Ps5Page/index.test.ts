@@ -14,6 +14,6 @@ describe("Games and Files as the PS5's own page (#1226)", () => {
     expect(wantsPs5Page({ ...plain, asked: true })).toBe(false);
   });
   it("says what to open, in the app's language", () => {
-    expect(ps5PageSrc("192.168.1.5:9114", 9180, "files", "pt-BR")).toBe("http://192.168.1.5:9180/#app&open=files&lang=pt-BR");
+    expect(ps5PageSrc("http://127.0.0.1:9180/", "files", "pt-BR")).toBe("http://127.0.0.1:9180/#app&open=files&lang=pt-BR");
   });
 });

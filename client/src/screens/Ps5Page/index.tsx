@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, MonitorSmartphone } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 
-import { minionSet, type MinionTileState } from "../../api/consoleFiles";
+import { minionRelay, minionSet, type MinionTileState } from "../../api/consoleFiles";
 import { Button, EmptyState, Spinner } from "../../components";
 import { READY_MESSAGE } from "../../console/embed";
 import { useConnectionStore } from "../../state/connection";
@@ -11,7 +11,6 @@ import { useFsNavStore } from "../../state/fsNavigation";
 import { useLangStore, useTr } from "../../state/lang";
 import { ps5PagesOffered, usePs5Pages } from "../../state/ps5Pages";
 import { consoleOnTailnet, useTailnet } from "../../state/useTailnet";
-import { minionUrl } from "../Settings/MinionSettings";
 
 export type Ps5Section = "games" | "files";
 
@@ -20,8 +19,8 @@ export type Ps5Section = "games" | "files";
 const READY_MS = 12_000;
 
 /** The page's address for the app: what to open, in the app's language (console/embed.ts). */
-export function ps5PageSrc(host: string, port: number | undefined, section: Ps5Section, lang: string): string {
-  return `${minionUrl(host, port)}#app&open=${section}&lang=${encodeURIComponent(lang)}`;
+export function ps5PageSrc(page: string, section: Ps5Section, lang: string): string {
+  return `${page}#app&open=${section}&lang=${encodeURIComponent(lang)}`;
 }
 
 /** Whether a visit to Games or Files shows the PS5's page: the plain tab only. One that asks for
@@ -97,7 +96,21 @@ function Ps5Page({ host, section, onOwn }: { host: string; section: Ps5Section; 
   }, []);
 
   const closed = !!state?.supported && (state.enabled === false || state.lan !== true);
-  const src = state?.supported && !closed ? ps5PageSrc(host, state.port, section, lang) : null;
+  const port = state?.supported ? state.port : undefined;
+  const reachable = !!state?.supported && !closed;
+  const [page, setPage] = useState<string | null>(null);
+  useEffect(() => {
+    if (!reachable) return;
+    let live = true;
+    minionRelay(host, port).then(
+      (url) => live && setPage(url),
+      (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [reachable, host, port, attempt]);
+  const src = reachable && page ? ps5PageSrc(page, section, lang) : null;
 
   useEffect(() => {
     if (!src) return;
@@ -132,6 +145,7 @@ function Ps5Page({ host, section, onOwn }: { host: string; section: Ps5Section; 
   const retry = () => {
     setError(null);
     setState(null);
+    setPage(null);
     setReady(false);
     setLate(false);
     setAttempt((n) => n + 1);

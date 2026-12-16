@@ -142,6 +142,7 @@ mod play_discovery;
 mod pldmgr_api;
 mod profile_image;
 mod ps2_saves;
+mod ps5_page_relay;
 mod public_limit;
 mod queue_api;
 mod remote;
@@ -15491,6 +15492,7 @@ fn build_app_and_mcp(
             "/api/ps5/minion/tile",
             post(console_files_api::minion_tile_handler),
         )
+        .route("/api/ps5/minion/relay", post(ps5_page_relay::post_open))
         .route("/api/ps5/pkg/name", post(pkg_name_api::console_handler))
         .route(
             "/api/ps5/folder-rebind",

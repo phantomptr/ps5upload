@@ -5,6 +5,7 @@ import { create } from "zustand";
 
 import { isAndroid } from "../lib/platform";
 import { isTauriEnv } from "../lib/tauriEnv";
+import { engineIsOnThisDevice } from "./engine";
 
 const KEY = "ps5upload.ps5Pages";
 
@@ -16,9 +17,9 @@ function read(): boolean {
   }
 }
 
-/** Only the Android app: a browser can open the page itself, and nothing else may frame it. */
+/** Only the Android app with its own engine, which brings the page to it (minionRelay): a browser can open the page itself, and nothing else may frame it. */
 export function ps5PagesOffered(): boolean {
-  return isAndroid() && isTauriEnv();
+  return isAndroid() && isTauriEnv() && engineIsOnThisDevice();
 }
 
 export const usePs5Pages = create<{ on: boolean; set: (on: boolean) => void }>((set) => ({

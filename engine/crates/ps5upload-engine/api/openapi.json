@@ -11963,27 +11963,6 @@
         ],
         "type": "object"
       },
-      "OpenReq": {
-        "properties": {
-          "console": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "x-aliases": [
-              "addr",
-              "host"
-            ]
-          },
-          "open": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "open"
-        ],
-        "type": "object"
-      },
       "OpenSave": {
         "description": "What the helper has open (`save.mount` / `save.unmount`).",
         "properties": {
@@ -14763,6 +14742,10 @@
             "type": "array"
           }
         ]
+      },
+      "Relay": {
+        "description": "Written by hand in the engine: the source has no field list for this.",
+        "x-rust-type": "Relay"
       },
       "ReleaseBody": {
         "properties": {
@@ -21358,6 +21341,27 @@
         ],
         "type": "string"
       },
+      "engine.pad_link.OpenReq": {
+        "properties": {
+          "console": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "addr",
+              "host"
+            ]
+          },
+          "open": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open"
+        ],
+        "type": "object"
+      },
       "engine.payloads_api.AddBody": {
         "properties": {
           "file_name": {
@@ -21419,6 +21423,29 @@
           "filename",
           "local_path"
         ],
+        "type": "object"
+      },
+      "engine.ps5_page_relay.OpenReq": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "port": {
+            "description": "The page's port on the PS5 (`port` of /api/ps5/minion/tile).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "engine.queue_api.AddBody": {
@@ -50133,6 +50160,74 @@
         }
       }
     },
+    "/api/ps5/minion/relay": {
+      "post": {
+        "description": "`POST /api/ps5/minion/relay` — `{addr, port?}`: the PS5's page at this device's own address, for\nan app that may load plain http from its own device only. Answers `{ok, url}`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.ps5_page_relay.OpenReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{addr, port?}`: the PS5's page at this device's own address, for an app that may load plain http from its own device only",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/ps5/minion/tile": {
       "post": {
         "requestBody": {
@@ -50640,7 +50735,16 @@
                         "removed": {
                           "type": "boolean"
                         },
-                        "slot": {}
+                        "slot": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Relay"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
                       },
                       "type": "object"
                     }
@@ -54217,7 +54321,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OpenReq"
+                "$ref": "#/components/schemas/engine.pad_link.OpenReq"
               }
             }
           },
