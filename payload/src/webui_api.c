@@ -4441,15 +4441,17 @@ static const struct {
  * listed through the git-trees API; both answer CORS-open, and only GET), inline script/style (the page is one file),
  * no-cache rather than no-store (revalidated on every visit, but storable: the appcache keeps it as
  * the offline copy; webui_offline.h),
- * data:/blob: images; nosniff is on every response already. Never framed (frame-ancestors plus
- * X-Frame-Options for older engines): with LAN access on, another site could otherwise frame the
- * page, whose token works inside the frame, and click its buttons for the user. */
+ * data:/blob: images; nosniff is on every response already. Framed only by PS5Upload's own Android
+ * app (#1226: its Games and Files show this page), whose origin no website can have: the name
+ * tauri.localhost never leaves the device. Any other site stays refused: with LAN access on it could
+ * otherwise frame the page, whose token works inside the frame, and click its buttons for the user.
+ * X-Frame-Options is for engines too old for frame-ancestors; the others ignore it beside one. */
 #define PAGE_HEADERS                                                                       \
     "Content-Encoding: gzip\r\n"                                                          \
     "Cache-Control: no-cache\r\n"                                                         \
     "Content-Security-Policy: default-src 'self' 'unsafe-inline' data: blob:; "                \
     "connect-src 'self' https://raw.githubusercontent.com https://api.github.com; "        \
-    "frame-ancestors 'none'\r\n"                                                          \
+    "frame-ancestors http://tauri.localhost\r\n"                                           \
     "X-Frame-Options: DENY\r\n"
 /* webui_send_ex builds the head in 512 bytes and sends nothing when it does not fit: the fixed
  * part (status line, Content-Type text/html, a 10-digit length, Connection, Cache-Control,

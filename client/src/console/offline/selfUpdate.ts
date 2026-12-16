@@ -113,7 +113,7 @@ export const STEP_TIMEOUT_MS = 2000;
 interface WinLike {
   navigator: { serviceWorker?: { getRegistrations?: () => Promise<ReadonlyArray<{ unregister(): Promise<boolean> }>> } };
   caches?: { keys(): Promise<string[]>; delete(key: string): Promise<boolean> };
-  location: { replace(url: string): void };
+  location: { replace(url: string): void; hash?: string };
 }
 
 /**
@@ -136,7 +136,8 @@ export async function reloadFresh(version: string, win: WinLike = window as unkn
   } catch {
     /* no Cache Storage */
   }
-  win.location.replace(freshUrl(version));
+  // With what the Android app asked for (embed.ts): it stays open at Games or Files.
+  win.location.replace(freshUrl(version) + (win.location.hash ?? ""));
 }
 
 function storageOf(): StorageLike | null {

@@ -14,6 +14,7 @@ import AppShell from "./layout/AppShell";
 import { AndroidPipPicture, RemotePlayMini } from "./layout/RemotePlayMini";
 import { ConsoleAsks } from "./screens/Connection/consoles/ConsoleAsks";
 import { SaveSyncPrompt } from "./screens/Saves/SaveSyncPrompt";
+import { Ps5PageOr } from "./screens/Ps5Page";
 import { useRosterStore } from "./state/roster";
 import { isTauriEnv } from "./lib/tauriEnv";
 import { isTvRoute, useTvMode } from "./state/tvMode";
@@ -332,7 +333,9 @@ function AppRoutes({ location }: { location: Location }) {
           path="/games"
           element={
             <Suspense fallback={<ScreenLoader />}>
-              <GamesScreen />
+              <Ps5PageOr section="games">
+                <GamesScreen />
+              </Ps5PageOr>
             </Suspense>
           }
         />
@@ -367,7 +370,9 @@ function AppRoutes({ location }: { location: Location }) {
           path="/files"
           element={
             <Suspense fallback={<ScreenLoader />}>
-              <FileSystemScreen />
+              <Ps5PageOr section="files">
+                <FileSystemScreen />
+              </Ps5PageOr>
             </Suspense>
           }
         />

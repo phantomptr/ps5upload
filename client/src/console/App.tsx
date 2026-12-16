@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { call, isOffline, onTokenExpired } from "./api";
 import { CLOSE_REFUSED_EVENT, useBackLevel } from "./backHistory";
+import { embed } from "./embed";
 import { toggleFullscreen } from "./fullscreen";
 import { Controls } from "./help/Controls";
 import { HelpOverlay } from "./help/HelpOverlay";
@@ -28,9 +29,12 @@ function railButton(id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-rail-id="${id}"]`);
 }
 
+/** Where the page starts: Home, or what the Android app asked for (embed.ts). Back goes no further. */
+const START = SECTIONS.find((s) => s.id === embed?.open)?.id ?? SECTIONS[0].id;
+
 /** The page: top bar, rail of sections, the active section, hint bar, reload banner. */
 export function App({ inputMap }: { inputMap: InputMap }) {
-  const [active, setActive] = useState(SECTIONS[0].id);
+  const [active, setActive] = useState(START);
   const [expired, setExpired] = useState(false);
   const [status, setStatus] = useState<ConsoleStatus | null>(null);
   const [offline, setOffline] = useState(false);
@@ -51,13 +55,14 @@ export function App({ inputMap }: { inputMap: InputMap }) {
   }, []);
 
   // Away from Home, the browser's Back (○) comes back towards it (rail, then Home).
-  useBackLevel(active !== SECTIONS[0].id);
+  useBackLevel(active !== START);
 
   useEffect(() => onTokenExpired(() => setExpired(true)), []);
 
   // The saved start page (#584): with Cheats, the page opens there (the running game's cheats). Once,
   // and only while the page is still on Home: a press made before the answer wins.
   useEffect(() => {
+    if (START !== SECTIONS[0].id) return;
     let live = true;
     call<WebSettings>("/api/settings").then(
       (s) => {
@@ -162,13 +167,14 @@ export function App({ inputMap }: { inputMap: InputMap }) {
           return true;
         }
         if (action === "back") {
-          const inRail = !!document.activeElement?.closest(".cw-rail");
+          // (In the app a press of Back goes straight there: focus on the rail shows nothing on a phone.)
+          const inRail = !!embed || !!document.activeElement?.closest(".cw-rail");
           if (!inRail) {
             const el = railButton(active);
             if (el) focusElement(el);
-          } else if (active !== SECTIONS[0].id) {
-            show(SECTIONS[0].id);
-            const el = railButton(SECTIONS[0].id);
+          } else if (active !== START) {
+            show(START);
+            const el = railButton(START);
             if (el) focusElement(el);
           }
           return true;

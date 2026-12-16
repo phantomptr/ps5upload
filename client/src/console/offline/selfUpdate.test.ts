@@ -125,6 +125,12 @@ describe("onHelperVersion", () => {
 });
 
 describe("reloadFresh", () => {
+  it("stays open at what the Android app asked for (#1226)", async () => {
+    const opened: string[] = [];
+    await reloadFresh("11.6.1", { navigator: {}, location: { replace: (u) => opened.push(u), hash: "#app&open=files" } });
+    expect(opened).toEqual([`${freshUrl("11.6.1")}#app&open=files`]);
+  });
+
   it("drops the service worker and its caches, then opens a URL no appcache holds", async () => {
     const order: string[] = [];
     const win = {

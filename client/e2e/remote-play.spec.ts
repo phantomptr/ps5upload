@@ -1108,6 +1108,24 @@ test("Remote Play: the game's sound plays through the worklet, decoded in a work
 
 // Settings › Picture › Bitrate above Auto: the start asks the engine for it, and while streaming
 // the drawer says what the PS5 sends (its stream report's target).
+// #1254: the note lay over the PS5's own menus for the whole session.
+test("Remote Play: the note about silent sound can be closed, and stays closed", async ({ page }) => {
+  await rpPage(page);
+  await rpEngine(page, (ws, _n, repeat) => {
+    const silent = JSON.stringify({ stage: "stats", stats: { frames: 60, video_bytes: 1e6, units: 100, units_lost: 0, audio_frames_total: 0 } });
+    repeat(() => ws.send(silent), 400);
+  });
+  await page.goto("/play", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Play", exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("rp-start").click();
+  const note = page.getByTestId("rp-sound-missing");
+  await expect(note).toContainText("isn't sending any sound", { timeout: 30_000 });
+  await note.getByRole("button", { name: "Dismiss" }).click();
+  await expect(note).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  await expect(note).toHaveCount(0);
+});
+
 test("Remote Play asks for a high bitrate and shows what the PS5 sends", async ({ page }) => {
   await rpPage(page, { bitrateKbps: 30000 });
   const engine = await rpEngine(page, (ws, n, repeat) => {
