@@ -39,6 +39,23 @@ describe("clips as MP4 (#1260)", () => {
     await expect(convertToMp4("/tmp/a.webm", () => {}, now)).rejects.toThrow("gone");
   });
 
+  it("gives up on one that is stuck, not on one waiting its turn", async () => {
+    const asked: string[] = [];
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        asked.push(url);
+        if (!url.includes("/job")) return Promise.resolve(answer({ id: 3 }));
+        n++;
+        return Promise.resolve(answer(n <= 1000 ? { state: "waiting", percent: null } : { state: "running", percent: 12 }));
+      }),
+    );
+    await expect(convertToMp4("/tmp/a.webm", () => {}, now)).rejects.toThrow("no progress");
+    expect(n).toBeGreaterThan(1200);
+    expect(asked.at(-1)).toContain("/api/video/mp4/stop");
+  });
+
   it("an engine from before it offers nothing", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer({ error: "no such route" }, 404))));
     await expect(mp4Status()).resolves.toBeNull();

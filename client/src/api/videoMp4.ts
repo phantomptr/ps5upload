@@ -49,6 +49,9 @@ export function isWebm(path: string): boolean {
 const POLL_MS = 700;
 /** Status reads in a row that may fail (a busy computer) before the conversion counts as lost. */
 const MISSES = 20;
+/** Status reads in a row with no step forward while it runs (about 3 minutes) before it counts as
+ *  stuck: a phone's video chip can hang where the engine can't see it. The .webm is kept. */
+const STILL = 260;
 
 /** Converts `path` (on the engine's machine) and removes the .webm once the .mp4 is whole.
  *  Resolves with the .mp4's path; rejects with why not, the .webm then still there. */
@@ -59,6 +62,8 @@ export async function convertToMp4(
 ): Promise<string> {
   const { id } = await call<{ id: number }>("/api/video/mp4", { path, remove_source: true });
   let misses = 0;
+  let still = 0;
+  let last: number | null = null;
   for (;;) {
     await sleep(POLL_MS);
     let job: Mp4Job;
@@ -71,6 +76,13 @@ export async function convertToMp4(
     }
     if (job.state === "done") return job.out ?? "";
     if (job.state === "failed" || job.state === "stopped") throw new Error(job.message || job.error || job.state);
+    // One waiting for its turn is not stuck.
+    still = job.state === "running" && job.percent === last ? still + 1 : 0;
+    last = job.percent;
+    if (still >= STILL) {
+      void call("/api/video/mp4/stop", { id }).catch(() => undefined);
+      throw new Error("no progress");
+    }
     onPercent(job.percent);
   }
 }
