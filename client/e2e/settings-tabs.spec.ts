@@ -114,7 +114,8 @@ test("deep links: ?tab=ps5&console= opens that console, #tailscale opens App", a
   await expect(shown(page)).toContainText(B.name, { timeout: 30_000 });
   // The tab at the top follows the link, and one pressed after it wins.
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ps5upload.roster.v1") ?? "{}").active_id)).toBe(B.id);
-  await pick(page, A);
+  // (Again until it takes: the first press can come before the page that just loaded listens.)
+  await expect(() => pick(page, A)).toPass({ timeout: 30_000 });
 
   await page.goto("/settings#tailscale", { waitUntil: "domcontentloaded" });
   await expect(main(page).getByTestId("settings-app")).toBeVisible({ timeout: 30_000 });
