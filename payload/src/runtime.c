@@ -2768,6 +2768,39 @@ static int is_disc_read_path(const char *p) {
     return is_disc_lexical(resolved);
 }
 
+/* READ-ONLY exception, with unsafe_read only, for a running game's own files (#1263: "Dump this
+ * game" to the computer downloads them): /mnt/sandbox/pfsmnt/<ID>-app0 and the game's DLC mounts
+ * (<region>-<ID>_00-<LABEL>-ac), the folders app_dump_core.c reads for a dump on a drive. Nothing
+ * else under /mnt/sandbox (the -nest images, other processes' sandboxes). The canonical form must
+ * stay in the same mount. */
+static int is_game_mount_lexical(const char *p) {
+    static const char base[] = "/mnt/sandbox/pfsmnt/";
+    char mount[128];
+    const char *name = p + sizeof base - 1, *slash;
+    size_t len;
+    if (strncmp(p, base, sizeof base - 1) != 0 || path_has_dotdot_component(p)) return 0;
+    slash = strchr(name, '/');
+    len = slash ? (size_t)(slash - name) : strlen(name);
+    if (len < 14 || len >= sizeof mount) return 0;
+    memcpy(mount, name, len);
+    mount[len] = '\0';
+    /* <ID>-app0: four capital letters, five digits */
+    if (len == 14 && strcmp(mount + 9, "-app0") == 0) {
+        for (int i = 0; i < 9; i++)
+            if (i < 4 ? !(mount[i] >= 'A' && mount[i] <= 'Z') : !(mount[i] >= '0' && mount[i] <= '9')) return 0;
+        return 1;
+    }
+    /* a DLC: ..._00-<LABEL>-ac */
+    return len > 20 && strcmp(mount + len - 3, "-ac") == 0 && strstr(mount, "_00-") != NULL &&
+           strchr(mount, '.') == NULL;
+}
+static int is_game_mount_read_path(const char *p) {
+    char resolved[PATH_MAX];
+    if (!is_game_mount_lexical(p)) return 0;
+    if (realpath(p, resolved) == NULL) return errno == ENOENT;
+    return is_game_mount_lexical(resolved);
+}
+
 /* READ-ONLY exception for the user partition's other name: some consoles list /original_user next
  * to /user (the same data: av_contents, home, ...), and a /user path can resolve to it. The File
  * System browser lists it, so downloading from it (screenshots in av_contents/photo/<title>) must
@@ -11422,7 +11455,7 @@ static runtime_state_t *g_mgmt_fs_state;
 static int mgmt_fs_read_roots(const char *path, int unsafe_read) {
     return is_path_allowed(path) || is_profile_avatar_read_path(path) || is_disc_read_path(path) ||
            is_original_user_read_path(path) || is_hyperhen_ready_read_path(path) ||
-           (unsafe_read && is_safe_unsafe_read_path(path));
+           (unsafe_read && (is_safe_unsafe_read_path(path) || is_game_mount_read_path(path)));
 }
 
 int mgmt_fs_read_allowed(const char *path, int unsafe_read) {
