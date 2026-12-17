@@ -22,6 +22,14 @@
  *   Result: {"path","files","bytes","decrypted","decrypt_failed","decrypt_skipped","dlc":[..],"fw"},
  *   also written to <out>/dump-info.json with "title_id" and "finished" (unix seconds).
  *   One dump at a time ("dump_busy").
+ *
+ *   With "lite" (#1263: a dump that goes to the computer, PS5 titles only, else "dump_lite_ps5_only"),
+ *   nothing the computer can read from the mounted title itself is copied: <out> holds only what
+ *   is made on the console (the package's sce_sys entries that the mounted title does not have,
+ *   the appmeta, trophy and UDS files, and the decrypted executables, with decrypted/ for "fself"),
+ *   the same for each DLC. The engine copies the mounted title (<sandbox>/<ID>-app0, each DLC's
+ *   mount) to the computer and lays <out> over it: the same files, by the same precedence, as a
+ *   dump on a drive. The result adds "source_bytes", the size of what the engine copies itself.
  */
 #ifndef PS5UPLOAD_APP_DUMP_H
 #define PS5UPLOAD_APP_DUMP_H
@@ -35,12 +43,13 @@
 typedef struct {
     char title_id[16];
     char dest[APP_DUMP_PATH_MAX];
-    int decrypt, fself, dlc;
+    int decrypt, fself, dlc, lite;
 } app_dump_args_t;
 
 typedef struct {
     char path[APP_DUMP_PATH_MAX];
     uint64_t files, bytes, decrypted, decrypt_failed;
+    uint64_t source_bytes; /* lite: the mounted files the engine copies itself (app0 and DLC) */
     char decrypt_skipped[48];
     char dlc[APP_DUMP_MAX_DLC][96];
     unsigned dlc_count;

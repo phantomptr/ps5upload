@@ -17,7 +17,7 @@ const baseName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 /** Why a copy stayed, in plain words with what to do. `raw` is the system's own sentence, for a
  *  reason the app has no words for. */
-function reasonText(
+export function reasonText(
   tr: Translator,
   code: string | undefined,
   o: { name: string; server?: string | null; remote: boolean; raw: string },

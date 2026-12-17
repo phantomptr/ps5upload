@@ -643,6 +643,11 @@ pub struct AppDumpRequest {
     /// Also dump the title's mounted DLC (`-ac` folders).
     #[serde(default = "default_true")]
     pub dlc: bool,
+    /// #1263: only what is made on the console (package entries, appmeta, decrypted
+    /// executables): the engine copies the mounted title to the computer itself and lays this
+    /// over it. PS5 titles only. Left out of the request when off, for helpers before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lite: bool,
 }
 
 fn default_true() -> bool {
@@ -670,6 +675,13 @@ pub struct AppDumpResult {
     pub dlc: Vec<String>,
     #[serde(default)]
     pub fw: String,
+    /// `lite`: the size of the mounted files the engine copies itself.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub source_bytes: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Dump an installed, running title to a drive on the console (`JOB_OP_APP_DUMP`): its files,
@@ -2044,6 +2056,7 @@ mod tests {
             decrypt: false,
             fself: false,
             dlc: true,
+            lite: false,
         };
         assert_eq!(
             serde_json::to_string(&req).unwrap(),

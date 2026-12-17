@@ -18,7 +18,7 @@ import {
 } from "../lib/consoleSession";
 import { Channel } from "@tauri-apps/api/core";
 import { getEngineUrl } from "../state/engine";
-import { hostOf } from "../lib/addr";
+import { hostOf, PS5_LOADER_PORT } from "../lib/addr";
 import { LOADER_NOT_CHECKED, loaderCheckHeld } from "../lib/helperSendGate";
 import { kernelPatcherOf, rememberKernelSend } from "../lib/autoLoaderGuard";
 import { fetchConsoleStat, fetchConsoleStatOrMissing } from "./consoleFiles";
@@ -5808,6 +5808,24 @@ export async function portProbe(
   // starting. It took (or is taking) that send, so it reads as open; `error` says it was not
   // looked at.
   if (loaderCheckHeld(ip, port)) return { open: true, error: LOADER_NOT_CHECKED };
+  // #1265: on the desktop the loader port is checked through the engine too, never by the app
+  // opening its own socket. The engine leaves a loader that just came up alone while the console
+  // loads its own boot list (a check between two of its payloads stopped the rest), and writes
+  // every connection it does make to its log. Its own socket is the fallback when the engine
+  // does not answer.
+  if (port === PS5_LOADER_PORT && isTauriEnv()) {
+    try {
+      const q = new URLSearchParams({ ip, port: String(port) });
+      const res = await engineFetch(`${getEngineUrl()}/api/ps5/port-check?${q}`);
+      if (res.ok) {
+        const body = (await res.json()) as { open?: boolean; error?: string | null };
+        return { open: !!body?.open, error: body?.error ?? null };
+      }
+      void discardBody(res);
+    } catch {
+      // The engine did not answer: the app's own check below.
+    }
+  }
   const resp = await invoke<{ open?: boolean; error?: string }>("port_check", {
     ip,
     port,

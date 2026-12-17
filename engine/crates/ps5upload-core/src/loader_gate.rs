@@ -6,6 +6,14 @@
 //! connection to that port: status checks answer from what is known and say they did not look
 //! (#1006: loader checks landed on the port in the middle of a helper send).
 //!
+//! The same holds for the first minutes after a console's loader comes up (#1265): a console
+//! that jailbreaks itself at boot feeds its own list of payloads to the loader one at a time, and
+//! a check that lands between two of them (the loader is busy with it, or its port closes for a
+//! moment after the reset) made the rest of the list never load. Once the loader is seen to come
+//! up after being closed, it is left alone for [`BOOT_QUIET`]: the one check that saw it come up
+//! is the last until then. Sends are not held: a helper send waits on its own (the app's settle
+//! before an unattended send), and one someone asks for goes when asked.
+//!
 //! Every connection the engine does open to the loader port is written to the log with its
 //! purpose ([`note_connect`]), so a report shows what touched the loader and when.
 
@@ -15,6 +23,68 @@ use std::time::{Duration, Instant};
 
 /// How long after a helper send the loader is left alone: the new helper is starting.
 pub const SETTLE: Duration = Duration::from_secs(60);
+
+/// How long after a console's loader came up (it was closed before) the loader is left alone:
+/// the console may still be loading its own boot list (#1265: about 90 s for seven payloads with
+/// their pauses; a Payload Manager list of eleven took longer).
+pub const BOOT_QUIET: Duration = Duration::from_secs(150);
+
+/// What the engine has seen of one console's loader port, for [`BOOT_QUIET`].
+#[derive(Default)]
+struct Boot {
+    /// The port was seen closed (or the console gone) since the engine started: a later open is
+    /// a console starting, not one that was up all along.
+    saw_closed: bool,
+    /// When it was seen open again after that.
+    opened_at: Option<Instant>,
+}
+
+fn boots() -> MutexGuard<'static, HashMap<String, Boot>> {
+    static M: OnceLock<Mutex<HashMap<String, Boot>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a check of `host`'s loader port found: open or not (closed, refused, no answer). The
+/// first open after a closed one starts [`BOOT_QUIET`].
+pub fn note_loader(host: &str, open: bool) {
+    let mut map = boots();
+    let b = map.entry(key(host)).or_default();
+    if !open {
+        b.saw_closed = true;
+        b.opened_at = None;
+    } else if b.saw_closed && b.opened_at.is_none() {
+        b.opened_at = Some(Instant::now());
+        crate::core_log!(
+            "loader port: {} came up; left alone for {} s while the console may still load its own payloads",
+            crate::events::console_host(host),
+            BOOT_QUIET.as_secs()
+        );
+    }
+}
+
+/// The console stopped answering at all (off, rest mode, another network): its next loader is a
+/// start.
+pub fn note_console_gone(host: &str) {
+    note_loader(host, false);
+}
+
+/// Whether `host`'s loader came up less than [`BOOT_QUIET`] ago.
+fn booting(host: &str) -> bool {
+    boots()
+        .get(&key(host))
+        .and_then(|b| b.opened_at)
+        .is_some_and(|at| at.elapsed() < BOOT_QUIET)
+}
+
+/// Test seam: makes `host`'s loader look as if it came up `by` earlier.
+#[doc(hidden)]
+pub fn tests_age_boot(host: &str, by: Duration) {
+    if let Some(b) = boots().get_mut(&key(host)) {
+        b.opened_at = b.opened_at.and_then(|at| at.checked_sub(by));
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -47,6 +117,8 @@ pub struct Quiet {
     /// `Some(false)` it did not answer (the helper went through Payload Manager), `None` when
     /// no send has finished lately.
     pub loader_answered: Option<bool>,
+    /// No send is involved: the loader came up less than [`BOOT_QUIET`] ago (#1265).
+    pub booting: bool,
 }
 
 impl Quiet {
@@ -54,24 +126,35 @@ impl Quiet {
     pub fn why(&self) -> &'static str {
         if self.sending {
             "a helper is being sent"
+        } else if self.booting {
+            "the console started moments ago and may still be loading its own payloads"
         } else {
             "a helper was sent less than a minute ago"
         }
     }
 }
 
-/// Whether `host`'s loader must be left alone now: a helper send is running, or one reached
-/// the console less than [`SETTLE`] ago. Never blocks on anything but a short table lock.
+/// Whether `host`'s loader must be left alone now: a helper send is running, one reached the
+/// console less than [`SETTLE`] ago, or the loader came up less than [`BOOT_QUIET`] ago. Never
+/// blocks on anything but a short table lock.
 pub fn quiet(host: &str) -> Option<Quiet> {
-    let map = states();
-    let s = map.get(&key(host))?;
-    let recent = s.reached.filter(|(at, _)| at.elapsed() < SETTLE);
-    if s.sending == 0 && recent.is_none() {
-        return None;
-    }
-    Some(Quiet {
-        sending: s.sending > 0,
-        loader_answered: recent.map(|(_, took)| took),
+    let send = {
+        let map = states();
+        map.get(&key(host)).and_then(|s| {
+            let recent = s.reached.filter(|(at, _)| at.elapsed() < SETTLE);
+            (s.sending > 0 || recent.is_some()).then(|| Quiet {
+                sending: s.sending > 0,
+                loader_answered: recent.map(|(_, took)| took),
+                booting: false,
+            })
+        })
+    };
+    send.or_else(|| {
+        booting(host).then_some(Quiet {
+            sending: false,
+            loader_answered: None,
+            booting: true,
+        })
     })
 }
 
@@ -160,6 +243,23 @@ pub fn note_connect_addr(addr: &str, purpose: &str) {
         .and_then(|(_, p)| p.parse::<u16>().ok());
     if let Some(port) = port {
         note_connect(addr, port, purpose);
+    }
+}
+
+/// What a check of `host:port` found, when `port` is the loader's: feeds [`note_loader`]. Any
+/// other port is not recorded.
+pub fn note_probe(host: &str, port: u16, open: bool) {
+    if port == crate::payload_lifecycle::PS5_LOADER_PORT || test_loader_ports().contains(&port) {
+        note_loader(host, open);
+    }
+}
+
+/// [`note_probe`] for a `host:port` address.
+pub fn note_probe_addr(addr: &str, open: bool) {
+    if let Some((host, port)) = addr.trim().rsplit_once(':') {
+        if let Ok(port) = port.parse::<u16>() {
+            note_probe(host, port, open);
+        }
     }
 }
 
@@ -259,6 +359,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_loader_that_comes_up_after_being_closed_is_left_alone_for_the_boot_window() {
+        let host = "gate-boot.invalid";
+        // Seen open first (the engine started with the console up): not a start.
+        note_loader(host, true);
+        assert_eq!(quiet(host), None);
+        // Closed (restart), then open: the console is starting.
+        note_loader(host, false);
+        assert_eq!(quiet(host), None, "a closed loader is not held");
+        note_loader(host, true);
+        let q = quiet("GATE-BOOT.invalid:9021").expect("held while the console boots");
+        assert!(q.booting && !q.sending);
+        assert_eq!(q.loader_answered, None);
+        // A later open check does not restart the window.
+        tests_age_boot(host, BOOT_QUIET - Duration::from_secs(2));
+        note_loader(host, true);
+        assert!(quiet(host).is_some());
+        tests_age_boot(host, Duration::from_secs(3));
+        assert_eq!(
+            quiet(host),
+            None,
+            "past the window the loader is asked again"
+        );
+        // Gone again (off, rest): the next open is a new start.
+        note_console_gone(host);
+        note_loader(host, true);
+        assert!(quiet(host).is_some_and(|q| q.booting));
+    }
+
+    #[test]
+    fn only_the_loader_port_feeds_the_boot_window() {
+        let host = "gate-boot-port.invalid";
+        note_probe(host, 9120, false);
+        note_probe(host, 9120, true);
+        assert_eq!(
+            quiet(host),
+            None,
+            "the helper's port says nothing of the loader"
+        );
+        note_probe_addr(&format!("{host}:9021"), false);
+        note_probe_addr(&format!("{host}:9021"), true);
+        assert!(quiet(host).is_some_and(|q| q.booting));
+        assert!(held(host, 9021, "test").is_some());
+        assert!(held(host, 9120, "test").is_none());
+    }
+
+    #[test]
     fn a_send_is_quiet_while_it_runs_and_for_the_settle_window_after() {
         let host = "gate-a.invalid";
         assert_eq!(quiet(host), None);
@@ -267,7 +413,8 @@ mod tests {
             quiet(host),
             Some(Quiet {
                 sending: true,
-                loader_answered: None
+                loader_answered: None,
+                booting: false
             })
         );
         s.reached_console(true);
@@ -276,7 +423,8 @@ mod tests {
             quiet("gate-a.invalid:9120"),
             Some(Quiet {
                 sending: false,
-                loader_answered: Some(true)
+                loader_answered: Some(true),
+                booting: false
             })
         );
         tests_age_last_send(host, SETTLE - Duration::from_secs(2));

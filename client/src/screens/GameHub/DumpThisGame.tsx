@@ -3,6 +3,7 @@ import { FolderOpen, HardDriveDownload, Square, X } from "lucide-react";
 import { useNavigate } from "react-router";
 
 import { listDumps, type DumpRecord } from "../../api/appDump";
+import { collection } from "../../api/collection";
 import { listVolumes, type InstalledTitle, type Volume } from "../../api/ps5";
 import {
   Badge,
@@ -15,6 +16,7 @@ import {
 import { transferAddr } from "../../lib/addr";
 import { formatBytes } from "../../lib/format";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
+import { pickPath } from "../../lib/pickPath";
 import {
   dumpErrorKey,
   useAppDumpStore,
@@ -26,6 +28,19 @@ import { useTr } from "../../state/lang";
 
 /** Dumps go in this folder on the chosen drive, one `<ID>-app` folder each. */
 export const DUMP_FOLDER = "ps5upload-dumps";
+
+/** The Drive choice that sends the dump to the computer instead (#1263). */
+export const TO_COMPUTER = "@computer";
+
+/** A PS5 game can be dumped to the computer; a PS4 one is read out of its package on the PS5. */
+export function canDumpToComputer(titleId: string): boolean {
+  return !titleId.toUpperCase().startsWith("CUSA");
+}
+
+/** The folder a dump to the computer goes in at first: the first Collection folder on it. */
+export function firstLocalRoot(roots: string[]): string {
+  return roots.find((r) => r && !r.includes("://")) ?? "";
+}
 
 /** The last firmware the helper decrypts on; above it a dump is a plain copy. */
 const LAST_DECRYPT_FW = [13, 60];
@@ -127,7 +142,7 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
             {tr("dump_stop", undefined, "Stop")}
           </Button>
         )}
-        {job.state === "done" && job.result?.path && (
+        {job.state === "done" && job.result?.path && !job.req.toComputer && (
           <Button
             size="sm"
             variant="ghost"
@@ -238,10 +253,33 @@ export function DumpOptions({
   const [fself, setFself] = useState(false);
   const [dlc, setDlc] = useState(true);
   const [existing, setExisting] = useState<DumpRecord | null>(null);
+  const [localDir, setLocalDir] = useState("");
 
   const drives = useMemo(() => dumpDrives(vols ?? []), [vols]);
-  const root = drive ? `${drive}/${DUMP_FOLDER}` : "";
+  const toComputer = drive === TO_COMPUTER;
+  const root = drive && !toComputer ? `${drive}/${DUMP_FOLDER}` : "";
   const freeOn = drives.find((d) => d.path === drive);
+  const computerOk = canDumpToComputer(titleId);
+
+  // A dump to the computer starts in the first Collection folder there.
+  useEffect(() => {
+    if (!toComputer || localDir) return;
+    let live = true;
+    collection
+      .settings()
+      .then((s) => live && setLocalDir((d) => d || firstLocalRoot(s.roots)))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [toComputer, localDir]);
+  const chooseLocal = async () => {
+    const p = await pickPath({
+      mode: "folder",
+      title: tr("dump_computer_choose_title", undefined, "Where should the dump go?"),
+    });
+    if (p) setLocalDir(p);
+  };
 
   useEffect(() => {
     let live = true;
@@ -275,13 +313,14 @@ export function DumpOptions({
   }, [host, root, titleId]);
 
   const start = () => {
-    if (!root) return;
+    if (toComputer ? !localDir : !root) return;
     add(host, name || titleId, {
       titleId,
       dest: root,
       decrypt,
       fself: decrypt && fself,
       dlc,
+      ...(toComputer ? { toComputer: localDir } : {}),
     });
     onStarted?.();
   };
@@ -302,8 +341,8 @@ export function DumpOptions({
               )
             : undefined
         }
-        options={
-          drives.length
+        options={[
+          ...(drives.length
             ? drives.map((d) => ({ value: d.path, label: d.path }))
             : [
                 {
@@ -313,17 +352,52 @@ export function DumpOptions({
                       ? "…"
                       : tr("dump_no_drive", undefined, "No drive found"),
                 },
+              ]),
+          ...(computerOk
+            ? [
+                {
+                  value: TO_COMPUTER,
+                  label: tr("dump_to_computer", undefined, "This computer"),
+                },
               ]
-        }
+            : []),
+        ]}
       />
-      <p className="break-words text-xs text-[var(--color-muted)]">
-        {tr(
-          "dump_how",
-          { folder: root || `…/${DUMP_FOLDER}` },
-          `The game's files are copied to ${root || `…/${DUMP_FOLDER}`}. Its files exist only while it runs, so it is started if it is not running; leave it running until the dump finishes.`,
-        )}
-      </p>
-      {existing && (
+      {toComputer ? (
+        <div className="space-y-2" data-testid="dump-computer">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1 break-all font-mono text-xs">
+              {localDir ||
+                tr("dump_computer_no_folder", undefined, "No folder chosen")}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<FolderOpen size={12} />}
+              onClick={() => void chooseLocal()}
+              data-testid="dump-computer-choose"
+            >
+              {tr("dump_computer_choose", undefined, "Choose…")}
+            </Button>
+          </div>
+          <p className="break-words text-xs text-[var(--color-muted)]">
+            {tr(
+              "dump_computer_how",
+              undefined,
+              "The game's files come straight to this folder; only a few small files are made on the PS5. Its files exist only while it runs, so it is started if it is not running; leave it running until the dump finishes.",
+            )}
+          </p>
+        </div>
+      ) : (
+        <p className="break-words text-xs text-[var(--color-muted)]">
+          {tr(
+            "dump_how",
+            { folder: root || `…/${DUMP_FOLDER}` },
+            `The game's files are copied to ${root || `…/${DUMP_FOLDER}`}. Its files exist only while it runs, so it is started if it is not running; leave it running until the dump finishes.`,
+          )}
+        </p>
+      )}
+      {existing && !toComputer && (
         <Callout
           tone="info"
           title={tr(
@@ -422,7 +496,7 @@ export function DumpOptions({
         variant="primary"
         size="sm"
         leftIcon={<HardDriveDownload size={14} />}
-        disabled={!root || !!existing}
+        disabled={toComputer ? !localDir : !root || !!existing}
         onClick={start}
         data-testid="dump-start"
       >
