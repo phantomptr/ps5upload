@@ -98,7 +98,7 @@ export default function ProwlarrScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showGuide, setShowGuide] = useState(false);
-  const [showSettings, setShowSettings] = useState(true);
+  const [showSettings, setShowSettings] = useState(false);
   const settingsShownOnce = useRef(false);
   const autoTested = useRef(false);
   const isPhone = isMobile();
@@ -1073,7 +1073,7 @@ export default function ProwlarrScreen() {
             {tr(
               "prowlarr_imports_help",
               undefined,
-              "Grabbed releases show under Waiting for download first. When a download finishes in the watch folder it appears here: press Upload & Install to open the Upload & Install screen ready to send it (packages, archives, files and folders), or Workshop to convert it. Nothing is installed, unpacked or deleted by itself.",
+              "Grabbed releases show under Waiting for download first. When a download finishes in the watch folder, only PS5/PS4 content is listed here: .pkg/.fpkg packages, game folders and images, and archives that contain them; other files in the watch folder are ignored. Press Upload & Install to open the Upload & Install screen ready to send an item, or Workshop to convert it. Nothing is installed, unpacked or deleted by itself.",
             )}
           </p>
 
@@ -1642,7 +1642,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_guide_step5",
                   undefined,
-                  "Finished downloads show under Imports: every package, archive, file or folder gets two buttons. Upload & Install opens the Upload & Install screen with it ready to send to the PS5 (its own unpacking, destinations and options do the rest); Workshop opens it in Workshop to convert it. Nothing is installed or unpacked by itself, and nothing is deleted unless you press Delete files.",
+                  "Finished downloads show under Imports, filtered to PS5/PS4 content: packages, game folders/images and game archives (archives holding a package or game folder); loose non-game files and folders are ignored. Every item gets two buttons: Upload & Install opens the Upload & Install screen with it ready to send to the PS5 (its own unpacking, destinations and options do the rest); Workshop opens it in Workshop to convert it. Nothing is installed or unpacked by itself, and nothing is deleted unless you press Delete files.",
                 )}
               </li>
             </ol>

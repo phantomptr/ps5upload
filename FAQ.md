@@ -5457,9 +5457,12 @@ on the wrong network can't be recovered.
 
 **Q: What does the Prowlarr screen do?**
 It searches every indexer your Prowlarr has, sends a release you pick (Grab) to Prowlarr's own
-download client, and lists what lands in your watch folders: packages (with game name, title
-ID, version and Base/Update/DLC read from the package), archives, files and folders. Nothing is
-installed, unpacked or deleted by itself. You decide what happens next.
+download client, and lists what lands in your watch folders: only PS5/PS4 content — `.pkg`/`.fpkg`
+packages (with game name, title ID, version and Base/Update/DLC read from the package), game
+folders/images (a `sce_sys/param.json` or `param.sfo`, `eboot.bin`), and archives that hold a
+package, game folder or image. Loose files such as text, JSON or music, plain folders, and
+archives without PlayStation content are ignored. Nothing is installed, unpacked or deleted by
+itself. You decide what happens next.
 
 **Q: How do I get something onto the PS5?**
 On any import press **Upload & Install**: it opens the Upload & Install screen with that item

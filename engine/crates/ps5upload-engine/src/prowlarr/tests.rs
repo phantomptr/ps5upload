@@ -713,11 +713,20 @@ fn a_release_folder_gives_one_item_per_package() {
 #[test]
 fn archives_other_files_and_plain_folders_are_told_apart() {
     let dir = scratch("kinds");
-    std::fs::write(dir.join("pack.zip"), b"zipdata").unwrap();
+    write_zip(
+        &dir.join("pack.zip"),
+        &[("Release/game.pkg", b"pkgdata"), ("readme.nfo", b"info")],
+    );
+    // A music archive and loose non-PlayStation files are ignored.
+    write_zip(&dir.join("music.zip"), &[("track.mp3", b"sound")]);
     std::fs::write(dir.join("notes.txt"), b"note").unwrap();
-    let folder = dir.join("Stuff");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("readme.txt"), b"readme").unwrap();
+    let stuff = dir.join("Stuff");
+    std::fs::create_dir_all(&stuff).unwrap();
+    std::fs::write(stuff.join("readme.txt"), b"readme").unwrap();
+    let game = dir.join("Game Folder");
+    std::fs::create_dir_all(game.join("sce_sys")).unwrap();
+    std::fs::write(game.join("sce_sys/param.json"), b"{}").unwrap();
+    std::fs::write(game.join("eboot.bin"), b"bin").unwrap();
     let nested = dir.join("Nested");
     std::fs::create_dir_all(nested.join("inner")).unwrap();
     std::fs::write(nested.join("inner").join("game.pkg"), b"pkg").unwrap();
@@ -729,10 +738,18 @@ fn archives_other_files_and_plain_folders_are_told_apart() {
     let ready = watch::scan_folder(&dir, &mut seen, 1_010, 10).unwrap();
     let by_name = |name: &str| ready.iter().find(|c| c.name == name).cloned();
     assert_eq!(by_name("pack.zip").unwrap().kind, Kind::Archive);
-    assert_eq!(by_name("notes.txt").unwrap().kind, Kind::Other);
-    let stuff = by_name("Stuff").unwrap();
-    assert_eq!(stuff.kind, Kind::Folder);
-    assert_eq!(stuff.size, 6);
+    assert!(
+        by_name("music.zip").is_none(),
+        "a music archive is not a game"
+    );
+    assert!(
+        by_name("notes.txt").is_none(),
+        "loose non-PS files are ignored"
+    );
+    assert!(by_name("Stuff").is_none(), "plain folders are ignored");
+    let game_item = by_name("Game Folder").unwrap();
+    assert_eq!(game_item.kind, Kind::Folder);
+    assert_eq!(game_item.size, 5);
     let nested_pkg = by_name("game.pkg").unwrap();
     assert_eq!(nested_pkg.kind, Kind::Pkg);
     assert_eq!(nested_pkg.group, "Nested");
@@ -1096,7 +1113,7 @@ async fn an_import_can_be_forgotten_or_deleted_with_its_files() {
     let dir = scratch("remove");
     let watch_dir = dir.join("watch");
     std::fs::create_dir_all(&watch_dir).unwrap();
-    let note = watch_dir.join("notes.txt");
+    let note = watch_dir.join("game.pkg");
     std::fs::write(&note, b"hello").unwrap();
     let state = ProwlarrState::for_test(&dir);
     state

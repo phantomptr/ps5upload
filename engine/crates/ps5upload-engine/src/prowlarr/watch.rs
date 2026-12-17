@@ -227,9 +227,102 @@ pub(crate) enum RunError {
     Queue(String),
 }
 
-/// A file name ending in `.pkg` (any case).
+/// A PlayStation package: `.pkg` or a fake package `.fpkg` (any case).
 pub(crate) fn is_pkg(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".pkg")
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".pkg") || lower.ends_with(".fpkg")
+}
+
+/// A PlayStation game image file (PS5 exFAT dump, PFS image, compressed image).
+pub(crate) fn is_ps_image(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".exfat", ".ffpfs", ".ffpfsc"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+/// Whether a path inside a download is something only a PS4/PS5 game dump has.
+fn is_game_marker(path: &str) -> bool {
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    lower.ends_with(".pkg")
+        || lower.ends_with(".fpkg")
+        || lower.ends_with("/sce_sys/param.json")
+        || lower.ends_with("/sce_sys/param.sfo")
+        || lower.ends_with("/eboot.bin")
+        || is_ps_image(&lower)
+}
+
+/// Whether an archive looks like a PS5/PS4 download: it holds a package, a game folder's
+/// metadata or a game image. An archive that cannot be listed (an encrypted RAR, an unreadable
+/// or unsupported format) is kept rather than hiding a possible game release, and archives on
+/// saved servers are kept without a round trip.
+fn archive_looks_playstation(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    if crate::remote::path::is_remote(&raw) {
+        return true;
+    }
+    let lower = raw.to_ascii_lowercase();
+    let inspectable = [".zip", ".7z", ".rar"]
+        .iter()
+        .any(|ext| lower.ends_with(ext));
+    if !inspectable {
+        return true;
+    }
+    match ps5upload_core::archive_stream::list(path, None) {
+        Ok(listing) => listing.files.iter().any(|f| is_game_marker(&f.path)),
+        Err(_) => true,
+    }
+}
+
+/// Whether a folder looks like a PS4/PS5 game dump (has sce_sys metadata or an image, looking a
+/// few folders down like the rest of the watcher; remote folders cannot be checked cheaply and
+/// are kept).
+fn folder_looks_playstation(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    if crate::remote::path::is_remote(&raw) {
+        return true;
+    }
+    fn walk(dir: &Path, depth: usize) -> bool {
+        if depth > 4 {
+            return false;
+        }
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        let mut dirs = Vec::new();
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                dirs.push(entry.path());
+            } else {
+                let full = entry.path().to_string_lossy().to_string();
+                if is_game_marker(&full) {
+                    return true;
+                }
+            }
+        }
+        dirs.into_iter().any(|d| walk(&d, depth + 1))
+    }
+    walk(path, 0)
+}
+
+/// Whether an existing import is PS4/PS5 content worth showing.
+fn item_is_playstation(item: &Item) -> bool {
+    match item.kind {
+        Kind::Pkg => true,
+        Kind::Archive => archive_looks_playstation(Path::new(&item.path)),
+        Kind::Folder => folder_looks_playstation(Path::new(&item.path)),
+        Kind::Other => is_pkg(&item.name) || is_ps_image(&item.name),
+    }
 }
 
 /// A file name that is an archive ps5upload can unpack or send.
@@ -272,6 +365,8 @@ struct EntryScan {
     file_count: usize,
     pkg_files: Vec<PathBuf>,
     top_files: Vec<PathBuf>,
+    /// Inside a folder: has sce_sys metadata, eboot.bin or a game image.
+    ps_marker: bool,
 }
 
 fn scan_entry(path: &Path) -> std::io::Result<EntryScan> {
@@ -286,6 +381,7 @@ fn scan_entry(path: &Path) -> std::io::Result<EntryScan> {
         file_count: usize::from(meta.is_file()),
         pkg_files: Vec::new(),
         top_files: Vec::new(),
+        ps_marker: false,
     };
     if meta.is_file() {
         if is_pkg(&name) {
@@ -331,6 +427,9 @@ fn walk(dir: &Path, scan: &mut EntryScan, depth: usize) {
             scan.size = scan.size.saturating_add(meta.len());
             scan.file_count += 1;
             scan.newest_ms = scan.newest_ms.max(mtime_ms(&meta));
+            if is_game_marker(&path.to_string_lossy()) {
+                scan.ps_marker = true;
+            }
             if is_pkg(&name) {
                 scan.pkg_files.push(path.clone());
             }
@@ -397,6 +496,7 @@ fn scan_remote_entry(
         file_count: usize::from(!listed.is_dir),
         pkg_files: Vec::new(),
         top_files: Vec::new(),
+        ps_marker: false,
     };
     if listed.is_dir {
         walk_remote(rs, server_dir, url, &mut scan, 0);
@@ -442,6 +542,9 @@ fn walk_remote(
             scan.size = scan.size.saturating_add(e.size);
             scan.file_count += 1;
             scan.newest_ms = scan.newest_ms.max(remote_mtime_ms(&e));
+            if is_game_marker(&child_url.to_string_lossy()) {
+                scan.ps_marker = true;
+            }
             if is_pkg(&e.name) {
                 scan.pkg_files.push(child_url.clone());
             }
@@ -732,10 +835,13 @@ fn consider_entry(
             Some(rs) => archive_parts_in_remote(rs, &scan.top_files),
             None => archive_parts_in(&scan.top_files),
         };
-        let archives = archive_candidates(parts, Some(name));
+        let archives: Vec<Candidate> = archive_candidates(parts, Some(name))
+            .into_iter()
+            .filter(|c| archive_looks_playstation(&c.path))
+            .collect();
         if !archives.is_empty() {
             ready.extend(archives);
-        } else if scan.file_count > 0 {
+        } else if scan.ps_marker && scan.file_count > 0 {
             ready.push(Candidate {
                 path: path.to_path_buf(),
                 kind: Kind::Folder,
@@ -760,6 +866,9 @@ fn consider_entry(
         return;
     }
     if !stable {
+        return;
+    }
+    if !is_pkg(name) && !is_ps_image(name) {
         return;
     }
     let kind = if is_pkg(name) { Kind::Pkg } else { Kind::Other };
@@ -824,7 +933,11 @@ pub(crate) fn scan_folder_with_rt(
             &mut loose_parts,
         );
     }
-    ready.extend(archive_candidates(loose_parts, None));
+    ready.extend(
+        archive_candidates(loose_parts, None)
+            .into_iter()
+            .filter(|c| archive_looks_playstation(&c.path)),
+    );
     Ok(ready)
 }
 
@@ -868,7 +981,11 @@ fn scan_remote_folder(
             &mut loose_parts,
         );
     }
-    ready.extend(archive_candidates(loose_parts, None));
+    ready.extend(
+        archive_candidates(loose_parts, None)
+            .into_iter()
+            .filter(|c| archive_looks_playstation(&c.path)),
+    );
     Ok(ready)
 }
 
@@ -992,6 +1109,7 @@ impl ProwlarrState {
                 }
             }
             prune_seen(&mut data.seen, &folders);
+            data.ledger.items.retain(item_is_playstation);
             data.status.last_scan_ms = now;
             data.status.last_error = if errors.is_empty() {
                 None
@@ -1105,6 +1223,12 @@ impl ProwlarrState {
                 grab.arrived_ms.is_none() && now.saturating_sub(grab.grabbed_ms) < DAY_MS
             })
             .collect();
-        json!({ "items": data.ledger.items, "grabs": grabs })
+        let items: Vec<&Item> = data
+            .ledger
+            .items
+            .iter()
+            .filter(|item| item_is_playstation(item))
+            .collect();
+        json!({ "items": items, "grabs": grabs })
     }
 }
