@@ -797,6 +797,7 @@ pub(crate) fn record_candidate(
     let item_id = item.id.clone();
     data.ledger.items.insert(0, item);
     data.ledger.enforce_cap();
+    super::mark_grab_arrived(data, now_ms);
     action.map(|action| PendingAction { item_id, action })
 }
 
@@ -875,7 +876,7 @@ impl ProwlarrState {
     /// the actions for what it held (a `.pkg` to install, another archive to unpack, ...).
     async fn run_pending(&self, pending: PendingAction) -> Vec<PendingAction> {
         if pending.action == Action::ExtractArchive {
-            return self.extract_pending(&pending.item_id).await;
+            return self.extract_pending(&pending.item_id, None).await;
         }
         let item = {
             let data = self.lock();
@@ -947,7 +948,7 @@ impl ProwlarrState {
     /// `extracted` and records what it held: one item per `.pkg` (with the game info read from
     /// the package), nested archives to unpack in turn, or the folder/file itself for
     /// Upload & Install. Returns the actions for the new items (for example auto-install).
-    async fn extract_pending(&self, item_id: &str) -> Vec<PendingAction> {
+    async fn extract_pending(&self, item_id: &str, password: Option<&str>) -> Vec<PendingAction> {
         let (archive, folder) = {
             let mut data = self.lock();
             let folder = data.settings.watch_folder.clone();
@@ -978,12 +979,13 @@ impl ProwlarrState {
         );
         let source = PathBuf::from(&archive.path);
         let target = dest.clone();
+        let password = password.map(str::to_string);
         let result = tokio::task::spawn_blocking(move || {
             let cancel = std::sync::atomic::AtomicBool::new(false);
             ps5upload_core::archive_extract::extract(
                 &source,
                 &target,
-                None,
+                password.as_deref(),
                 &mut |_, _| {},
                 &cancel,
             )
@@ -1059,7 +1061,109 @@ impl ProwlarrState {
         self.save_best_effort(&data);
     }
 
-    /// Brings queued items' statuses up to date with the engine queue (done, failed, stopped).
+    /// Removes one import from the ledger (`POST /api/prowlarr/imports/{id}/remove`). With
+    /// `delete_files`, its file (or folder) is deleted too, and for an archive also its unpacked
+    /// copy under `.extracted` with the items that came from it. Only paths inside the watch
+    /// folder are ever deleted. A queued or unpacking item is refused (409).
+    pub(crate) async fn remove_import(
+        &self,
+        id: &str,
+        delete_files: bool,
+    ) -> Result<Value, RunError> {
+        let (item, folder, children) = {
+            let data = self.lock();
+            let item = data
+                .ledger
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .cloned()
+                .ok_or_else(|| RunError::NotFound(format!("no import {id}")))?;
+            if matches!(item.status, ImportStatus::Queued | ImportStatus::Extracting) {
+                return Err(RunError::Conflict(
+                    "This item is still in the engine queue or being unpacked. Wait until it \
+                     finishes, or stop it in the queue first."
+                        .to_string(),
+                ));
+            }
+            let folder = data.settings.watch_folder.trim().to_string();
+            let children: Vec<String> = if delete_files {
+                match &item.extracted_to {
+                    Some(dir) => data
+                        .ledger
+                        .items
+                        .iter()
+                        .filter(|other| {
+                            other.id != item.id && Path::new(&other.path).starts_with(dir)
+                        })
+                        .map(|other| other.id.clone())
+                        .collect(),
+                    None => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
+            (item, folder, children)
+        };
+        if delete_files {
+            if folder.is_empty() {
+                return Err(RunError::Bad(
+                    "Set the watch folder first: files are only deleted inside it.".to_string(),
+                ));
+            }
+            let root = PathBuf::from(&folder);
+            let mut targets: Vec<PathBuf> = Vec::new();
+            if let Some(dir) = &item.extracted_to {
+                let dir = PathBuf::from(dir);
+                if !dir.starts_with(&root) {
+                    return Err(RunError::Bad(
+                        "Refusing to delete a folder outside the watch folder.".to_string(),
+                    ));
+                }
+                targets.push(dir);
+            }
+            if !item.path.is_empty() {
+                let path = PathBuf::from(&item.path);
+                if !path.starts_with(&root) {
+                    return Err(RunError::Bad(
+                        "Refusing to delete a path outside the watch folder.".to_string(),
+                    ));
+                }
+                targets.push(path);
+            }
+            let deleted = tokio::task::spawn_blocking(move || -> Result<(), String> {
+                for target in targets {
+                    if target.exists() {
+                        ps5upload_core::archive_extract::remove_path_retrying(&target)
+                            .map_err(|e| format!("could not delete {}: {e}", target.display()))?;
+                    }
+                }
+                Ok(())
+            })
+            .await;
+            match deleted {
+                Ok(Ok(())) => {}
+                Ok(Err(problem)) => return Err(RunError::Queue(problem)),
+                Err(problem) => return Err(RunError::Queue(problem.to_string())),
+            }
+        }
+        let mut data = self.lock();
+        data.ledger
+            .items
+            .retain(|entry| entry.id != id && !children.contains(&entry.id));
+        if delete_files {
+            for entry in data.ledger.items.iter_mut() {
+                if entry.extracted_to.as_deref() == Some(item.path.as_str()) {
+                    entry.extracted_to = None;
+                }
+            }
+        }
+        self.save_best_effort(&data);
+        Ok(json!({ "ok": true, "id": id }))
+    }
+
+    /// Brings queued items' statuses up to date with the engine queue (done, failed, stopped),
+    /// and deletes files the settings say to delete once an install finished.
     pub(crate) fn sync_queue(&self) {
         let queued: Vec<(String, String)> = {
             let data = self.lock();
@@ -1079,6 +1183,7 @@ impl ProwlarrState {
         }
         let mut data = self.lock();
         let mut changed = false;
+        let mut newly_done: Vec<String> = Vec::new();
         for (item_id, queue_item) in queued {
             let Some(view) = self.queue().item_view(&queue_item) else {
                 // Removed from the queue in the app: the import can be run again.
@@ -1105,6 +1210,9 @@ impl ProwlarrState {
             if let Some(entry) = data.ledger.items.iter_mut().find(|item| item.id == item_id) {
                 if entry.status != next {
                     entry.status = next;
+                    if next == ImportStatus::Done {
+                        newly_done.push(item_id.clone());
+                    }
                     if next == ImportStatus::Failed {
                         entry.error = view
                             .get("error")
@@ -1116,16 +1224,105 @@ impl ProwlarrState {
                 }
             }
         }
-        if changed {
-            self.save_best_effort(&data);
+        if !changed {
+            return;
+        }
+        // Files the settings say to remove now that the install (or upload) finished.
+        let settings = data.settings.clone();
+        let watch_folder = settings.watch_folder.trim().to_string();
+        let extracted_root =
+            (!watch_folder.is_empty()).then(|| Path::new(&watch_folder).join(".extracted"));
+        let mut files_to_delete: Vec<(String, PathBuf)> = Vec::new();
+        let mut dirs_to_delete: Vec<PathBuf> = Vec::new();
+        for item_id in &newly_done {
+            let Some(entry) = data.ledger.items.iter().find(|item| &item.id == item_id) else {
+                continue;
+            };
+            let path = PathBuf::from(&entry.path);
+            let inside_watch = !watch_folder.is_empty() && path.starts_with(&watch_folder);
+            if entry.kind == Kind::Pkg && settings.delete_after_install && inside_watch {
+                files_to_delete.push((item_id.clone(), path.clone()));
+            }
+            if settings.delete_extracted_after_install {
+                if let Some(root) = &extracted_root {
+                    if let Ok(rel) = path.strip_prefix(root) {
+                        if let Some(first) = rel.components().next() {
+                            let dir = root.join(first.as_os_str());
+                            if !dirs_to_delete.contains(&dir) {
+                                // Keep the unpacked copy while anything else inside it still
+                                // needs its files (ready, queued, unpacking, or failed for a retry).
+                                let active = data.ledger.items.iter().any(|item| {
+                                    matches!(
+                                        item.status,
+                                        ImportStatus::Ready
+                                            | ImportStatus::Queued
+                                            | ImportStatus::Extracting
+                                            | ImportStatus::Failed
+                                    ) && Path::new(&item.path).starts_with(&dir)
+                                });
+                                if !active {
+                                    dirs_to_delete.push(dir);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for dir in &dirs_to_delete {
+            for entry in data.ledger.items.iter_mut() {
+                if entry
+                    .extracted_to
+                    .as_deref()
+                    .is_some_and(|e| Path::new(e) == dir)
+                {
+                    entry.extracted_to = None;
+                }
+            }
+        }
+        self.save_best_effort(&data);
+        drop(data);
+        for (item_id, path) in files_to_delete {
+            match ps5upload_core::archive_extract::remove_path_retrying(&path) {
+                Ok(()) => crate::log_info!("prowlarr: deleted {} after install", path.display()),
+                Err(e) => {
+                    crate::log_warn!("prowlarr: could not delete {}: {e}", path.display());
+                    let mut data = self.lock();
+                    if let Some(entry) =
+                        data.ledger.items.iter_mut().find(|item| item.id == item_id)
+                    {
+                        entry.error = Some(format!(
+                            "Installed, but the package file could not be deleted: {e}"
+                        ));
+                    }
+                    self.save_best_effort(&data);
+                }
+            }
+        }
+        for dir in dirs_to_delete {
+            match ps5upload_core::archive_extract::remove_path_retrying(&dir) {
+                Ok(()) => crate::log_info!("prowlarr: deleted unpacked {}", dir.display()),
+                Err(e) => crate::log_warn!("prowlarr: could not delete {}: {e}", dir.display()),
+            }
         }
     }
 
-    /// `{items: [...]}` for `GET /api/prowlarr/imports`, with queued items brought up to date.
+    /// `{items: [...], grabs: [...]}` for `GET /api/prowlarr/imports`: imports with queued items
+    /// brought up to date, and grabs sent to Prowlarr's download client that no import has
+    /// followed yet (up to a day).
     pub(crate) fn imports_view(&self) -> Value {
         self.sync_queue();
         let data = self.lock();
-        json!({ "items": data.ledger.items })
+        let now = crate::now_ms();
+        const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+        let grabs: Vec<&super::Grab> = data
+            .grabs
+            .iter()
+            .filter(|grab| {
+                grab.arrived_ms.is_none() && now.saturating_sub(grab.grabbed_ms) < DAY_MS
+            })
+            .collect();
+        json!({ "items": data.ledger.items, "grabs": grabs })
     }
 
     /// Queues one item now (auto-install off, or a retry, or an upload of other content).
@@ -1134,6 +1331,7 @@ impl ProwlarrState {
         id: &str,
         console_override: Option<String>,
         dest_override: Option<String>,
+        password: Option<&str>,
     ) -> Result<Value, RunError> {
         let (settings, item) = {
             let data = self.lock();
@@ -1186,7 +1384,7 @@ impl ProwlarrState {
                     ));
                 }
                 // A failed unpack can be tried again now that the archive is complete.
-                let mut more = self.extract_pending(id).await;
+                let mut more = self.extract_pending(id, password).await;
                 while let Some(action) = more.pop() {
                     more.extend(self.run_pending(action).await);
                 }

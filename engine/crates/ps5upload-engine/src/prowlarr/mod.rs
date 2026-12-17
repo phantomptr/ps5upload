@@ -77,6 +77,11 @@ pub(crate) struct Settings {
     pub(crate) upload_dest: String,
     /// Search results with fewer seeders are left out; 0 keeps all.
     pub(crate) min_seeders: u32,
+    /// Delete a `.pkg` from the watch folder once its install finished. Off: it stays, for
+    /// seeding or keeping.
+    pub(crate) delete_after_install: bool,
+    /// Delete an archive's unpacked copy under `.extracted` when all its packages are installed.
+    pub(crate) delete_extracted_after_install: bool,
 }
 
 impl Default for Settings {
@@ -89,6 +94,8 @@ impl Default for Settings {
             non_pkg_action: NonPkgAction::Ignore,
             upload_dest: "/data/ps5upload".to_string(),
             min_seeders: 0,
+            delete_after_install: false,
+            delete_extracted_after_install: false,
         }
     }
 }
@@ -131,6 +138,8 @@ pub(crate) struct Patch {
     pub(crate) non_pkg_action: Option<NonPkgAction>,
     pub(crate) upload_dest: Option<String>,
     pub(crate) min_seeders: Option<u32>,
+    pub(crate) delete_after_install: Option<bool>,
+    pub(crate) delete_extracted_after_install: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -180,6 +189,12 @@ pub(crate) fn apply_patch(
     }
     if let Some(min) = patch.min_seeders {
         next.min_seeders = min;
+    }
+    if let Some(delete) = patch.delete_after_install {
+        next.delete_after_install = delete;
+    }
+    if let Some(delete) = patch.delete_extracted_after_install {
+        next.delete_extracted_after_install = delete;
     }
     *settings = next.normalized();
     if let Some(key) = patch.api_key {
@@ -242,6 +257,40 @@ pub(crate) struct Status {
     pub(crate) last_error: Option<String>,
 }
 
+/// One release handed to Prowlarr's download client, shown under Imports while the download
+/// client works on it (until an import arrives, or for a day). Not a guarantee of progress: the
+/// engine never talks to the download client itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Grab {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    #[serde(default)]
+    pub(crate) indexer: String,
+    #[serde(default)]
+    pub(crate) size: u64,
+    #[serde(default)]
+    pub(crate) protocol: String,
+    #[serde(default)]
+    pub(crate) guid: String,
+    /// Unix ms it was grabbed.
+    pub(crate) grabbed_ms: u64,
+    /// Unix ms the first import after it was recorded (it is no longer shown as waiting).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) arrived_ms: Option<u64>,
+}
+
+/// The first grab still waiting counts as arrived once a download shows up in the watch folder.
+pub(crate) fn mark_grab_arrived(data: &mut Data, now_ms: u64) {
+    if let Some(grab) = data
+        .grabs
+        .iter_mut()
+        .filter(|grab| grab.arrived_ms.is_none())
+        .min_by_key(|grab| grab.grabbed_ms)
+    {
+        grab.arrived_ms = Some(now_ms);
+    }
+}
+
 /// On disk: `api_key` is the sealed key (`base64(nonce || ciphertext)`), never the key itself.
 #[derive(Default, Serialize, Deserialize)]
 struct Stored {
@@ -251,6 +300,8 @@ struct Stored {
     api_key: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     imports: Vec<watch::Item>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    grabs: Vec<Grab>,
 }
 
 /// Everything the handlers and the watcher share.
@@ -261,6 +312,8 @@ pub(crate) struct Data {
     pub(crate) status: Status,
     pub(crate) ledger: watch::Ledger,
     pub(crate) seen: watch::Seen,
+    /// Recent grabs shown as waiting for their download.
+    pub(crate) grabs: Vec<Grab>,
 }
 
 pub(crate) struct Inner {
@@ -311,6 +364,7 @@ impl ProwlarrState {
         let mut settings = Settings::default();
         let mut api_key = None;
         let mut items = Vec::new();
+        let mut grabs = Vec::new();
         if let Some(path) = &path {
             let mut stored: Option<Stored> = None;
             if path.exists() {
@@ -338,6 +392,7 @@ impl ProwlarrState {
             if let Some(stored) = stored {
                 settings = stored.settings.normalized();
                 items = stored.imports;
+                grabs = stored.grabs;
                 if let Some(blob) = stored.api_key {
                     match key.as_ref().and_then(|k| store::open_sealed(k, &blob)) {
                         Some(plain) => api_key = String::from_utf8(plain).ok(),
@@ -354,6 +409,7 @@ impl ProwlarrState {
             status: Status::default(),
             ledger: watch::Ledger::new(items),
             seen: watch::Seen::default(),
+            grabs,
         };
         Self(Arc::new(Inner {
             path,
@@ -391,6 +447,7 @@ impl ProwlarrState {
             settings: data.settings.clone(),
             api_key,
             imports: data.ledger.items.clone(),
+            grabs: data.grabs.clone(),
         };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -435,6 +492,39 @@ impl ProwlarrState {
             return Err(UpdateError::Unsaveable(msg));
         }
         Ok(view_of(&data))
+    }
+
+    /// Remembers a grab so the Imports card can show it while the download client works on it.
+    pub(crate) fn record_grab(
+        &self,
+        title: &str,
+        indexer: &str,
+        size: u64,
+        protocol: &str,
+        guid: &str,
+    ) {
+        let title = title.trim();
+        if title.is_empty() {
+            return;
+        }
+        let mut data = self.lock();
+        data.grabs
+            .retain(|grab| grab.arrived_ms.is_some() || grab.guid != guid);
+        data.grabs.insert(
+            0,
+            Grab {
+                id: format!("grab-{}", uuid::Uuid::new_v4().simple()),
+                title: title.to_string(),
+                indexer: indexer.trim().to_string(),
+                size,
+                protocol: protocol.trim().to_string(),
+                guid: guid.trim().to_string(),
+                grabbed_ms: crate::now_ms(),
+                arrived_ms: None,
+            },
+        );
+        data.grabs.truncate(50);
+        self.save_best_effort(&data);
     }
 
     /// The Prowlarr address and API key, for making a [`client::Client`]. `url` and `key` from a
@@ -484,6 +574,8 @@ fn view_of(data: &Data) -> Value {
             "non_pkg_action": s.non_pkg_action,
             "upload_dest": s.upload_dest,
             "min_seeders": s.min_seeders,
+            "delete_after_install": s.delete_after_install,
+            "delete_extracted_after_install": s.delete_extracted_after_install,
         },
         "status": {
             "configured": s.configured(has_key),

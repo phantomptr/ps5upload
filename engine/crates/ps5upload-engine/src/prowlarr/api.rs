@@ -26,6 +26,7 @@ pub(crate) fn router(state: ProwlarrState) -> Router {
         .route("/api/prowlarr/imports", get(get_imports))
         .route("/api/prowlarr/imports/scan", post(post_scan))
         .route("/api/prowlarr/imports/{id}/run", post(post_run))
+        .route("/api/prowlarr/imports/{id}/remove", post(post_remove))
         .with_state(state)
 }
 
@@ -70,8 +71,9 @@ async fn get_settings(State(state): State<ProwlarrState>) -> Response {
 }
 
 /// `PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `watch_folder`,
-/// `auto_install`, `default_console`, `non_pkg_action`, `upload_dest`, `min_seeders`);
-/// `api_key: ""` removes the saved key. Answers the new `{settings, status}`.
+/// `auto_install`, `default_console`, `non_pkg_action`, `upload_dest`, `min_seeders`,
+/// `delete_after_install`, `delete_extracted_after_install`); `api_key: ""` removes the saved
+/// key. Answers the new `{settings, status}`.
 async fn put_settings(State(state): State<ProwlarrState>, Json(patch): Json<Patch>) -> Response {
     match state.update(patch) {
         Ok(view) => Json(view).into_response(),
@@ -239,6 +241,12 @@ struct GrabBody {
     guid: String,
     #[serde(default)]
     title: String,
+    #[serde(default)]
+    indexer: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    protocol: String,
 }
 
 /// `POST /api/prowlarr/grab` `{indexer_id, guid, title?}` — grab a release from the search
@@ -273,6 +281,7 @@ async fn post_grab(State(state): State<ProwlarrState>, Json(body): Json<GrabBody
                 "prowlarr: grabbed \"{}\" (indexer {indexer_id})",
                 if title.is_empty() { &guid } else { &title }
             );
+            state.record_grab(&title, &body.indexer, body.size, &body.protocol, &guid);
             Json(json!({ "ok": true })).into_response()
         }
         Ok(Err(e)) => upstream_error(e),
@@ -303,19 +312,53 @@ struct RunBody {
     console: Option<String>,
     #[serde(default)]
     dest: Option<String>,
+    /// For retrying a failed archive unpack: a RAR password.
+    #[serde(default)]
+    password: Option<String>,
 }
 
-/// `POST /api/prowlarr/imports/{id}/run` `{console?, dest?}` — queue one import now: a `.pkg`
-/// is installed on `console` (default: the default console), other content is uploaded to
-/// `dest` (default: `upload_dest`). Answers `{ok: true, item}` with the item now queued.
+/// `POST /api/prowlarr/imports/{id}/run` `{console?, dest?, password?}` — queue one import
+/// now: a `.pkg` is installed on `console` (default: the default console), other content is
+/// uploaded to `dest` (default: `upload_dest`). On a failed archive it unpacks it again, with
+/// `password` when the RAR is encrypted. Answers `{ok: true, item}` with the item now queued
+/// (or, for an archive, unpacked).
 async fn post_run(
     State(state): State<ProwlarrState>,
     AxumPath(id): AxumPath<String>,
     body: Option<Json<RunBody>>,
 ) -> Response {
     let body = body.map(|Json(body)| body).unwrap_or_default();
-    match state.run_import(&id, body.console, body.dest).await {
+    match state
+        .run_import(&id, body.console, body.dest, body.password.as_deref())
+        .await
+    {
         Ok(item) => Json(json!({ "ok": true, "item": item })).into_response(),
+        Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
+        Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),
+        Err(RunError::Conflict(message)) => error(StatusCode::CONFLICT, "conflict", message),
+        Err(RunError::Queue(message)) => error(StatusCode::BAD_GATEWAY, "queue_error", message),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RemoveBody {
+    /// Delete the item's file or folder too (inside the watch folder); off: only forget it.
+    #[serde(default)]
+    delete_files: bool,
+}
+
+/// `POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` — forget an import. With
+/// `delete_files: true` its file or folder is deleted as well (only inside the watch folder),
+/// and for an archive its unpacked copy under `.extracted` with the items that came from it.
+/// A queued or unpacking item is refused (`409`).
+async fn post_remove(
+    State(state): State<ProwlarrState>,
+    AxumPath(id): AxumPath<String>,
+    body: Option<Json<RemoveBody>>,
+) -> Response {
+    let body = body.map(|Json(body)| body).unwrap_or_default();
+    match state.remove_import(&id, body.delete_files).await {
+        Ok(view) => Json(view).into_response(),
         Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
         Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),
         Err(RunError::Conflict(message)) => error(StatusCode::CONFLICT, "conflict", message),

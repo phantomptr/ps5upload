@@ -6627,7 +6627,17 @@
           "guid": {
             "type": "string"
           },
+          "indexer": {
+            "type": "string"
+          },
           "indexer_id": {
+            "type": "integer"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
             "type": "integer"
           },
           "title": {
@@ -15045,27 +15055,6 @@
         ],
         "type": "object"
       },
-      "RemoveBody": {
-        "properties": {
-          "addr": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "x-aliases": [
-              "console",
-              "host"
-            ]
-          },
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      },
       "RenameBody": {
         "properties": {
           "id": {
@@ -15982,6 +15971,13 @@
             ]
           },
           "dest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "description": "For retrying a failed archive unpack: a RAR password.",
             "type": [
               "string",
               "null"
@@ -20844,6 +20840,27 @@
         ],
         "type": "object"
       },
+      "engine.console_shares_api.RemoveBody": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "engine.console_sync_api.CheckBody": {
         "properties": {
           "addr": {
@@ -21458,6 +21475,18 @@
               "null"
             ]
           },
+          "delete_after_install": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "delete_extracted_after_install": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "min_seeders": {
             "minimum": 0,
             "type": [
@@ -21492,6 +21521,15 @@
               "string",
               "null"
             ]
+          }
+        },
+        "type": "object"
+      },
+      "engine.prowlarr.api.RemoveBody": {
+        "properties": {
+          "delete_files": {
+            "description": "Delete the item's file or folder too (inside the watch folder); off: only forget it.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -40132,9 +40170,76 @@
         }
       }
     },
+    "/api/prowlarr/imports/{id}/remove": {
+      "post": {
+        "description": "`POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` — forget an import. With\n`delete_files: true` its file or folder is deleted as well (only inside the watch folder),\nand for an archive its unpacked copy under `.extracted` with the items that came from it.\nA queued or unpacking item is refused (`409`).",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.prowlarr.api.RemoveBody"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Forget an import",
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/prowlarr/imports/{id}/run": {
       "post": {
-        "description": "`POST /api/prowlarr/imports/{id}/run` `{console?, dest?}` — queue one import now: a `.pkg`\nis installed on `console` (default: the default console), other content is uploaded to\n`dest` (default: `upload_dest`). Answers `{ok: true, item}` with the item now queued.",
+        "description": "`POST /api/prowlarr/imports/{id}/run` `{console?, dest?, password?}` — queue one import\nnow: a `.pkg` is installed on `console` (default: the default console), other content is\nuploaded to `dest` (default: `upload_dest`). On a failed archive it unpacks it again, with\n`password` when the RAR is encrypted. Answers `{ok: true, item}` with the item now queued\n(or, for an archive, unpacked).",
         "parameters": [
           {
             "in": "path",
@@ -40364,7 +40469,7 @@
         }
       },
       "put": {
-        "description": "`PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `watch_folder`,\n`auto_install`, `default_console`, `non_pkg_action`, `upload_dest`, `min_seeders`);\n`api_key: \"\"` removes the saved key. Answers the new `{settings, status}`.",
+        "description": "`PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `watch_folder`,\n`auto_install`, `default_console`, `non_pkg_action`, `upload_dest`, `min_seeders`,\n`delete_after_install`, `delete_extracted_after_install`); `api_key: \"\"` removes the saved\nkey. Answers the new `{settings, status}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -44409,7 +44514,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RemoveBody"
+                "$ref": "#/components/schemas/engine.console_shares_api.RemoveBody"
               }
             }
           },

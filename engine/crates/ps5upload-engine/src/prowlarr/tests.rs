@@ -55,6 +55,8 @@ fn settings_patch(watch: &std::path::Path) -> Patch {
         non_pkg_action: Some(NonPkgAction::Send),
         upload_dest: Some("/data/imports/".to_string()),
         min_seeders: Some(5000),
+        delete_after_install: Some(true),
+        delete_extracted_after_install: Some(true),
     }
 }
 
@@ -73,6 +75,8 @@ fn settings_default_to_an_unconfigured_integration() {
     assert_eq!(view["settings"]["non_pkg_action"], "ignore");
     assert_eq!(view["settings"]["upload_dest"], "/data/ps5upload");
     assert_eq!(view["settings"]["min_seeders"], 0);
+    assert_eq!(view["settings"]["delete_after_install"], false);
+    assert_eq!(view["settings"]["delete_extracted_after_install"], false);
     assert_eq!(view["status"]["configured"], false);
     assert_eq!(view["status"]["watching"], false);
 }
@@ -90,6 +94,8 @@ fn a_patch_is_checked_normalized_and_round_trips_across_a_restart() {
     assert_eq!(view["settings"]["non_pkg_action"], "send");
     assert_eq!(view["settings"]["upload_dest"], "/data/imports");
     assert_eq!(view["settings"]["min_seeders"], 1000, "clamped");
+    assert_eq!(view["settings"]["delete_after_install"], true);
+    assert_eq!(view["settings"]["delete_extracted_after_install"], true);
     assert_eq!(
         view["settings"]["watch_folder"],
         watch.to_string_lossy().as_ref()
@@ -119,6 +125,8 @@ fn a_patch_is_checked_normalized_and_round_trips_across_a_restart() {
     assert_eq!(view["settings"]["has_api_key"], true);
     assert_eq!(view["settings"]["auto_install"], true);
     assert_eq!(view["settings"]["non_pkg_action"], "send");
+    assert_eq!(view["settings"]["delete_after_install"], true);
+    assert_eq!(view["settings"]["delete_extracted_after_install"], true);
     let (url, key) = restarted.connection(None, None).unwrap();
     assert_eq!(url, "http://127.0.0.1:9696");
     assert_eq!(key, "secret-123");
@@ -601,6 +609,7 @@ fn data_with(settings: Settings) -> Data {
         status: Status::default(),
         ledger: Ledger::default(),
         seen: Seen::default(),
+        grabs: Vec::new(),
     }
 }
 
@@ -997,7 +1006,7 @@ async fn a_package_waits_ready_without_auto_install_and_runs_on_request() {
 
     // Run it now on another console, queued through the same queue.
     let run = state
-        .run_import(&id, Some("192.168.1.60".to_string()), None)
+        .run_import(&id, Some("192.168.1.60".to_string()), None, None)
         .await
         .unwrap();
     assert_eq!(run["status"], "queued");
@@ -1006,11 +1015,14 @@ async fn a_package_waits_ready_without_auto_install_and_runs_on_request() {
     assert_eq!(queue.item_view(&queue_item).unwrap()["kind"], "install");
 
     // Asking again while it is queued is a conflict, not a second install.
-    let err = state.run_import(&id, None, None).await.unwrap_err();
+    let err = state.run_import(&id, None, None, None).await.unwrap_err();
     assert!(matches!(err, RunError::Conflict(_)));
 
     // Unknown ids are not found.
-    let err = state.run_import("imp-nope", None, None).await.unwrap_err();
+    let err = state
+        .run_import("imp-nope", None, None, None)
+        .await
+        .unwrap_err();
     assert!(matches!(err, RunError::NotFound(_)));
 }
 
@@ -1059,7 +1071,10 @@ async fn a_finished_archive_is_unpacked_and_its_packages_become_imports() {
         .is_file());
     // An unpacked archive is not queued or run by hand.
     let archive_id = archive["id"].as_str().unwrap().to_string();
-    let err = state.run_import(&archive_id, None, None).await.unwrap_err();
+    let err = state
+        .run_import(&archive_id, None, None, None)
+        .await
+        .unwrap_err();
     assert!(matches!(err, RunError::Bad(_)));
 
     // The package inside the archive is a ready import of its own.
@@ -1074,7 +1089,7 @@ async fn a_finished_archive_is_unpacked_and_its_packages_become_imports() {
 
     // No default console: the package explains what to choose.
     let err = state
-        .run_import(&unpacked_id, None, None)
+        .run_import(&unpacked_id, None, None, None)
         .await
         .unwrap_err();
     match err {
@@ -1083,7 +1098,7 @@ async fn a_finished_archive_is_unpacked_and_its_packages_become_imports() {
     }
     // With a console named on the call it goes in.
     let run = state
-        .run_import(&unpacked_id, Some("192.168.1.70".to_string()), None)
+        .run_import(&unpacked_id, Some("192.168.1.70".to_string()), None, None)
         .await
         .unwrap();
     assert_eq!(run["status"], "queued");
@@ -1213,4 +1228,144 @@ async fn an_empty_watch_folder_setting_only_marks_the_scan_time() {
     assert_eq!(view["status"]["last_scan_ms"], 5_000);
     assert_eq!(view["status"]["watching"], false);
     assert_eq!(view["status"]["last_error"], Value::Null);
+}
+
+// ── waiting grabs and removing imports ───────────────────────────────────
+
+#[test]
+fn a_grabbed_release_waits_in_the_imports_view_until_an_import_arrives() {
+    let dir = scratch("grabs");
+    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    state.record_grab("Game PS5-DUPLEX", "TorrentDay", 1234, "torrent", "guid-1");
+    let view = state.imports_view();
+    let grabs = view["grabs"].as_array().unwrap();
+    assert_eq!(grabs.len(), 1);
+    assert_eq!(grabs[0]["title"], "Game PS5-DUPLEX");
+    assert_eq!(grabs[0]["indexer"], "TorrentDay");
+    assert_eq!(grabs[0]["size"], 1234);
+    assert_eq!(grabs[0]["protocol"], "torrent");
+    assert!(grabs[0].get("arrived_ms").is_none());
+
+    // The waiting grab is kept across a restart.
+    let restarted = ProwlarrState::for_test(&dir, quiet_queue());
+    assert_eq!(
+        restarted.imports_view()["grabs"].as_array().unwrap().len(),
+        1
+    );
+
+    // The first import recorded after it counts the grab as arrived.
+    let path = dir.join("game.pkg");
+    let mut data = restarted.lock();
+    let candidate = candidate(Kind::Other, &path, 10, 1);
+    assert!(watch::record_candidate(&mut data, candidate, 100).is_none());
+    restarted.save_best_effort(&data);
+    drop(data);
+    assert!(restarted.imports_view()["grabs"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn an_import_can_be_forgotten_or_deleted_with_its_files() {
+    let dir = scratch("remove");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    let note = watch_dir.join("notes.txt");
+    std::fs::write(&note, b"hello").unwrap();
+    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    state
+        .update(Patch {
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["status"], "ignored");
+    let id = items[0]["id"].as_str().unwrap().to_string();
+
+    // Forget: off the list, the file stays.
+    let removed = state.remove_import(&id, false).await.unwrap();
+    assert_eq!(removed["ok"], true);
+    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
+    assert!(note.is_file(), "the file stays when only forgetting");
+
+    // A fresh scan records it again; deleting removes the file too.
+    state.tick_at(1_020, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let id = items.as_array().unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    state.remove_import(&id, true).await.unwrap();
+    assert!(!note.exists(), "delete_files removes the file");
+    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
+
+    // Unknown ids are not found.
+    let err = state.remove_import("imp-nope", false).await.unwrap_err();
+    assert!(matches!(err, RunError::NotFound(_)));
+}
+
+#[tokio::test]
+async fn deleting_an_unpacked_archive_removes_its_extracted_items_too() {
+    let dir = scratch("remove-archive");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    let archive = watch_dir.join("pack.zip");
+    write_zip(&archive, &[("Release/game.pkg", b"pkgdata")]);
+    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    state
+        .update(Patch {
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let archive_item = items.iter().find(|i| i["kind"] == "archive").unwrap();
+    let extracted_to = archive_item["extracted_to"].as_str().unwrap().to_string();
+    assert!(Path::new(&extracted_to).is_dir());
+    let archive_id = archive_item["id"].as_str().unwrap().to_string();
+
+    // Deleting the archive also removes the unpacked copy and the item it produced.
+    state.remove_import(&archive_id, true).await.unwrap();
+    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
+    assert!(!archive.exists(), "the archive file is deleted");
+    assert!(
+        !Path::new(&extracted_to).exists(),
+        "the .extracted folder is deleted with it"
+    );
+}
+
+#[tokio::test]
+async fn a_queued_or_unpacking_item_cannot_be_removed() {
+    let dir = scratch("remove-busy");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    std::fs::write(watch_dir.join("game.pkg"), b"pkgdata").unwrap();
+    let queue = quiet_queue();
+    let state = ProwlarrState::for_test(&dir, queue);
+    state
+        .update(Patch {
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            auto_install: Some(true),
+            default_console: Some("192.168.1.50".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let item = &items.as_array().unwrap()[0];
+    assert_eq!(item["status"], "queued");
+    let id = item["id"].as_str().unwrap().to_string();
+    let err = state.remove_import(&id, false).await.unwrap_err();
+    assert!(matches!(err, RunError::Conflict(_)));
 }

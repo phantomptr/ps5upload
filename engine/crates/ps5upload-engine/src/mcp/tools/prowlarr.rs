@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::route::{route, text, whole};
+use super::route::{flag, route, text, whole};
 use super::{object, Kind, ToolDef};
 
 pub(super) fn tools() -> Vec<ToolDef> {
@@ -66,6 +66,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
                     "indexer_id": whole("The release's indexer_id from prowlarr_search."),
                     "guid": text("The release's guid from prowlarr_search."),
                     "title": text("The release's title, so an expired search can be repeated once."),
+                    "indexer": text("The release's indexer name, for the waiting list."),
+                    "size": whole("The release's size in bytes, for the waiting list."),
+                    "protocol": text("The release's protocol (torrent or usenet)."),
                 }),
                 &["indexer_id", "guid"],
             ),
@@ -82,8 +85,10 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           item per .pkg (base, update, DLC) with the game information read from \
                           the package (title, title id, version, platform), archive, other file \
                           or folder, with its status (ready, queued, done, failed, ignored, \
-                          extracting, extracted), console and queue item. Archives are unpacked \
-                          by themselves and what they held shows as separate items.",
+                          extracting, extracted), console and queue item; plus `grabs`, the \
+                          releases sent to Prowlarr's download client that no import has \
+                          followed yet. Archives are unpacked by themselves and what they held \
+                          shows as separate items.",
             kind: Kind::Read,
             schema: object(json!({}), &[]),
             run: route!(path: "/api/prowlarr/imports", done: "The imports."),
@@ -115,6 +120,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
                     "id": text("The import's id from prowlarr_imports."),
                     "console": text("The console's address for this run; left out, the default console."),
                     "dest": text("A folder on the console for an upload; left out, the upload destination setting."),
+                    "password": text("For retrying a failed archive unpack: a RAR password."),
                 }),
                 &["id"],
             ),
@@ -122,6 +128,28 @@ pub(super) fn tools() -> Vec<ToolDef> {
                 method: "POST",
                 path: "/api/prowlarr/imports/{id}/run",
                 done: "Queued for the PS5.",
+            ),
+        },
+        ToolDef {
+            name: "prowlarr_remove_import",
+            title: "Forget or delete a Prowlarr import",
+            description: "Removes one import from the list. With `delete_files: true` its file \
+                          or folder inside the watch folder is deleted too, and for an unpacked \
+                          archive its .extracted copy and the items from it. A queued or \
+                          unpacking item cannot be removed. Deleting files cannot be undone: \
+                          ask the user before setting delete_files.",
+            kind: Kind::Destructive { idempotent: true },
+            schema: object(
+                json!({
+                    "id": text("The import's id from prowlarr_imports."),
+                    "delete_files": flag("Also delete the file or folder from the watch folder."),
+                }),
+                &["id"],
+            ),
+            run: route!(
+                method: "POST",
+                path: "/api/prowlarr/imports/{id}/remove",
+                done: "The import was removed.",
             ),
         },
     ]
