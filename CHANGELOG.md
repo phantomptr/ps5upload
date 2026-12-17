@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.39
 
 - **Save Data: search, sort, and sync on each save (#1244).** Saves is now one list you can search by game, ID or user, and sort by last changed, name or size. Save sync no longer lists the same games a second time: each save shows where it stands, and a save that needs you opens by itself. Thanks to @omg66 for building this.
 - **Save Data: see your backups with the PS5 off.** Save Data lists what is in your backup folder and on your network share, with every version and when it was made. Connect the PS5 to restore one.
