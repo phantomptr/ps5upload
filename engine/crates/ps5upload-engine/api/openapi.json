@@ -504,6 +504,11 @@
           },
           "path": {
             "type": "string"
+          },
+          "source_bytes": {
+            "description": "`lite`: the size of the mounted files the engine copies itself.",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -4509,6 +4514,13 @@
           },
           "title_id": {
             "type": "string"
+          },
+          "to_computer": {
+            "description": "#1263: a folder on this computer instead of `dest` on the console.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
