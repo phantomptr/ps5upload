@@ -39,6 +39,7 @@ import {
   EmptyState,
   Input,
   PageHeader,
+  ProgressBar,
   Select,
   Textarea,
   Toggle,
@@ -73,7 +74,7 @@ import {
 } from "./prowlarrView";
 
 /** How often the imports (and waiting grabs) are refreshed while the screen is open. */
-const IMPORTS_POLL_MS = 10_000;
+const IMPORTS_POLL_MS = 5_000;
 /** How many releases one search asks for. The engine sorts and returns up to 300. */
 const SEARCH_LIMIT = 100;
 /** Search choices (categories, indexers, sort) are remembered in this browser. */
@@ -711,7 +712,7 @@ export default function ProwlarrScreen() {
       case "failed":
         return tr("prowlarr_status_failed", undefined, "Failed");
       case "ignored":
-        return tr("prowlarr_status_ignored", undefined, "Ignored");
+        return tr("prowlarr_status_ignored", undefined, "Not sent");
       case "extracting":
         return tr("prowlarr_status_extracting", undefined, "Unpacking…");
       case "extracted":
@@ -1269,6 +1270,12 @@ export default function ProwlarrScreen() {
                   item.size > consoleFree;
                 const busy = running === item.id || removing === item.id;
                 const canRemove = item.status !== "queued" && item.status !== "extracting";
+                const unpackProgress =
+                  item.status === "extracting" && item.progress_total && item.progress_total > 0
+                    ? Math.min(1, (item.progress_done ?? 0) / item.progress_total)
+                    : null;
+                const unpackPercent =
+                  unpackProgress !== null ? Math.min(100, Math.round(unpackProgress * 100)) : null;
                 return (
                   <li
                     key={item.id}
@@ -1332,6 +1339,28 @@ export default function ProwlarrScreen() {
                         </div>
                       )}
                       <p className="break-all font-mono text-[11px] text-[var(--color-muted)]">{item.path}</p>
+                      {item.status === "extracting" && (
+                        <div className="max-w-md space-y-1">
+                          <ProgressBar
+                            value={unpackProgress}
+                            size="sm"
+                            label={tr("prowlarr_unpacking_label", undefined, "Unpacking the archive")}
+                          />
+                          <p className="text-xs text-[var(--color-muted)]">
+                            {unpackPercent !== null && item.progress_total
+                              ? tr(
+                                  "prowlarr_unpacking_progress",
+                                  {
+                                    percent: unpackPercent,
+                                    done: formatBytes(item.progress_done ?? 0),
+                                    total: formatBytes(item.progress_total),
+                                  },
+                                  "Unpacking… {percent}% ({done} of {total})",
+                                )
+                              : tr("prowlarr_unpacking", undefined, "Unpacking…")}
+                          </p>
+                        </div>
+                      )}
                       {item.error && <p className="text-xs text-[var(--color-danger)]">{item.error}</p>}
                       {item.kind === "archive" && item.status === "ready" && (
                         <p className="text-xs text-[var(--color-muted)]">
@@ -1344,7 +1373,7 @@ export default function ProwlarrScreen() {
                       )}
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-1">
-                      {item.status === "ready" && item.kind !== "archive" && (
+                      {(item.status === "ready" || item.status === "ignored") && item.kind !== "archive" && (
                         <Button
                           variant="primary"
                           size="sm"
@@ -1371,9 +1400,9 @@ export default function ProwlarrScreen() {
                         </Button>
                       )}
                       {(item.status === "ready" ||
+                        item.status === "ignored" ||
                         item.status === "failed" ||
-                        item.status === "extracted") &&
-                        item.kind !== "folder" && (
+                        item.status === "extracted") && (
                           <Button
                             variant="secondary"
                             size="sm"
@@ -1597,7 +1626,7 @@ export default function ProwlarrScreen() {
                   label: tr(
                     "prowlarr_non_pkg_ignore",
                     undefined,
-                    "Leave it in the folder, listed as Ignored (you can still Send it by hand)",
+                    "Leave it in the folder; send it by hand with Send to PS5 or Workshop",
                   ),
                 },
                 {
@@ -1744,7 +1773,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_limit_progress",
                   undefined,
-                  "Progress is not shown here: the engine never signs in to your download client. The Waiting for download list shows what was grabbed; open qBittorrent, SABnzbd or your client for the percentage.",
+                  "Download progress is not shown here: the engine never signs in to your download client. The Waiting for download list shows what was grabbed; open qBittorrent, SABnzbd or your client for the percentage. Unpacking an archive does show its own progress under Imports.",
                 )}
               </li>
               <li>

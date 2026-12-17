@@ -145,6 +145,11 @@ pub(crate) struct Item {
     /// For an extracted archive: the folder under `<watch>/.extracted/` it was unpacked into.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) extracted_to: Option<String>,
+    /// While an archive is unpacking: bytes unpacked so far and the unpacked size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) progress_done: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) progress_total: Option<u64>,
 }
 
 /// The import ledger, kept in `prowlarr.json`.
@@ -692,13 +697,8 @@ pub(crate) fn item_id(kind: Kind, path: &Path, size: u64, modified_ms: u64) -> S
 
 /// What a newly seen item's status is before anything is queued: ignored content is marked so
 /// at once; everything else waits as ready.
-fn initial_status(settings: &Settings, kind: Kind) -> ImportStatus {
-    if matches!(kind, Kind::Other | Kind::Folder) && settings.non_pkg_action == NonPkgAction::Ignore
-    {
-        ImportStatus::Ignored
-    } else {
-        ImportStatus::Ready
-    }
+fn initial_status(_settings: &Settings, _kind: Kind) -> ImportStatus {
+    ImportStatus::Ready
 }
 
 /// What the settings say to do with an item by themselves. `None`: it waits as ready.
@@ -798,6 +798,8 @@ pub(crate) fn record_candidate(
         error: None,
         package,
         extracted_to: None,
+        progress_done: None,
+        progress_total: None,
     };
     let action = if status == ImportStatus::Ignored {
         None
@@ -972,6 +974,8 @@ impl ProwlarrState {
             };
             item.status = ImportStatus::Extracting;
             item.error = None;
+            item.progress_done = None;
+            item.progress_total = None;
             let archive = item.clone();
             // The unpacked copy lives under the watch folder the archive sits in.
             let folder = folders
@@ -1002,13 +1006,31 @@ impl ProwlarrState {
         let source = PathBuf::from(&archive.path);
         let target = dest.clone();
         let password = password.map(str::to_string);
+        // Unpacking a big archive takes a while: report how far it is every quarter second (the
+        // Imports list polls, so the user sees a percentage instead of a silent "Unpacking…").
+        let progress_state = self.clone();
+        let progress_id = item_id.to_string();
+        let mut last_report = 0u64;
+        let mut on_bytes = move |done: u64, total: u64| {
+            let now = crate::now_ms();
+            if now.saturating_sub(last_report) < 250 && done < total {
+                return;
+            }
+            last_report = now;
+            if let Some(mut data) = progress_state.try_lock() {
+                if let Some(entry) = data.ledger.items.iter_mut().find(|i| i.id == progress_id) {
+                    entry.progress_done = Some(done);
+                    entry.progress_total = Some(total);
+                }
+            }
+        };
         let result = tokio::task::spawn_blocking(move || {
             let cancel = std::sync::atomic::AtomicBool::new(false);
             ps5upload_core::archive_extract::extract(
                 &source,
                 &target,
                 password.as_deref(),
-                &mut |_, _| {},
+                &mut on_bytes,
                 &cancel,
             )
         })
@@ -1044,10 +1066,14 @@ impl ProwlarrState {
             if candidates.is_empty() {
                 entry.status = ImportStatus::Failed;
                 entry.error = Some("The archive held nothing to import.".to_string());
+                entry.progress_done = None;
+                entry.progress_total = None;
             } else {
                 entry.status = ImportStatus::Extracted;
                 entry.error = None;
                 entry.extracted_to = Some(dest.to_string_lossy().into_owned());
+                entry.progress_done = None;
+                entry.progress_total = None;
                 crate::log_info!(
                     "prowlarr: unpacked {} into {} item(s)",
                     archive.name,
@@ -1079,6 +1105,8 @@ impl ProwlarrState {
         if let Some(entry) = data.ledger.items.iter_mut().find(|i| i.id == item_id) {
             entry.status = ImportStatus::Failed;
             entry.error = Some(format!("Could not unpack {name}: {why}"));
+            entry.progress_done = None;
+            entry.progress_total = None;
         }
         self.save_best_effort(&data);
     }

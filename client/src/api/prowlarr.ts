@@ -160,6 +160,9 @@ export interface ProwlarrImportItem {
   package?: ProwlarrPackageInfo;
   /** For an unpacked archive: the folder under `<watch>/.extracted/` it was unpacked into. */
   extracted_to?: string;
+  /** While an archive is unpacking: bytes unpacked so far and the unpacked size. */
+  progress_done?: number;
+  progress_total?: number;
 }
 
 /** A release sent to Prowlarr's download client, shown until an import follows it (or a day). */

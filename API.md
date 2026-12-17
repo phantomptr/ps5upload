@@ -342,7 +342,8 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run
   the header and PARAM.SFO could be read: `{title, title_id, app_ver, kind, platform,
   content_id}` (`kind` is `base`, `patch` or `dlc`; `platform` is `ps5` or `ps4`).
   An `archive` is unpacked by itself into the hidden `<watch>/.extracted/<item id>/` folder
-  (`status: extracting`, then `extracted`); what it held is recorded as its own items: each
+  (`status: extracting` with `progress_done` and `progress_total` bytes while it runs, then
+  `extracted`); what it held is recorded as its own items: each
   `.pkg` found anywhere inside (with its `package` info), nested archives to unpack in turn, or
   one `folder`/`other` item of the unpacked content for Upload & Install (`Send to PS5`). A
   failed unpack leaves the archive `failed` with the error; `run` on it tries again. Disk space
@@ -350,9 +351,10 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run
   With `auto_install` on and a `default_console` set, packages are queued for installation in
   order base, update, then DLC; otherwise they wait as `ready`. With `non_pkg_action: send`,
   other content (including what an unpacked archive held when it is not a package) is uploaded
-  to `upload_dest`, or to `dest` named on `run`, on `default_console`. `status` is `ready`,
-  `queued`, `done`, `failed`, `ignored`, `extracting` or `extracted`; a queued item names its
-  `queue_item` and `console`.
+  to `upload_dest`, or to `dest` named on `run`, on `default_console`; without `send` it waits
+  as `ready` so `run` can send it by hand (older engines marked such items `ignored`, which is
+  still read). `status` is `ready`, `queued`, `done`, `failed`, `ignored`, `extracting` or
+  `extracted`; a queued item names its `queue_item` and `console`.
 - **Run one now.** `POST /api/prowlarr/imports/{id}/run` takes `{console?, dest?, password?}`;
   a ready `.pkg` is installed, other content is uploaded to `dest` (default `upload_dest`). A
   failed archive is unpacked again, with `password` when the RAR is encrypted; an archive that

@@ -809,12 +809,13 @@ fn a_candidate_is_recorded_once_and_a_newer_copy_replaces_an_unqueued_item() {
 }
 
 #[test]
-fn other_content_is_ignored_unless_the_settings_say_to_send_it() {
+fn other_content_waits_for_a_manual_send_unless_the_settings_say_to_send_it() {
     let dir = scratch("other");
     let path = dir.join("notes.txt");
     let mut data = data_with(Settings::default());
+    // Off by default: it stays listed as ready for "Send to PS5" or Workshop, nothing is queued.
     assert!(watch::record_candidate(&mut data, candidate(Kind::Other, &path, 5, 1), 10).is_none());
-    assert_eq!(data.ledger.items[0].status, ImportStatus::Ignored);
+    assert_eq!(data.ledger.items[0].status, ImportStatus::Ready);
 
     let send = Settings {
         non_pkg_action: NonPkgAction::Send,
@@ -848,6 +849,8 @@ fn plan_action_follows_the_settings() {
         error: None,
         package: None,
         extracted_to: None,
+        progress_done: None,
+        progress_total: None,
     };
     let pkg = item(Kind::Pkg, &file);
     // Off unless auto_install is on and a console is set.
@@ -1290,7 +1293,7 @@ async fn an_import_can_be_forgotten_or_deleted_with_its_files() {
     let items = state.imports_view()["items"].clone();
     let items = items.as_array().unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["status"], "ignored");
+    assert_eq!(items[0]["status"], "ready");
     let id = items[0]["id"].as_str().unwrap().to_string();
 
     // Forget: off the list, the file stays.

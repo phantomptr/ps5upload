@@ -458,6 +458,12 @@ impl ProwlarrState {
         self.0.data.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The state only if it is free right now (extraction progress reports use this so a busy
+    /// state never stalls unpacking).
+    pub(crate) fn try_lock(&self) -> Option<MutexGuard<'_, Data>> {
+        self.0.data.try_lock().ok()
+    }
+
     pub(crate) fn queue(&self) -> &QueueState {
         &self.0.queue
     }

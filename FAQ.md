@@ -5474,7 +5474,9 @@ Docker, enter the path as the container sees it, not the desktop path.
 **Q: Why is there no download percentage?**
 The engine never signs in to your download client. Grabs you sent show under Waiting for
 download until the first finished download appears in the watch folder (or for a day). The
-percentage is in qBittorrent or SABnzbd; the engine watches the folder they save into.
+percentage of a download is in qBittorrent or SABnzbd; the engine watches the folder they save
+into. Once an archive is in the watch folder and is being unpacked, Imports shows the unpacking
+progress (percent and bytes).
 
 **Q: Can Prowlarr keep another category for other things?**
 Prowlarr decides the download client and its category for every grab it makes. The Test
