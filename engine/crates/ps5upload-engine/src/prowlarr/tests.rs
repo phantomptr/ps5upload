@@ -227,8 +227,13 @@ fn a_test_connection_can_use_unsaved_values_or_the_saved_key() {
 fn tilde_paths_expand_to_home() {
     let home = std::env::var("HOME").unwrap();
     assert_eq!(expand_tilde("~/watch"), format!("{home}/watch"));
+    assert_eq!(
+        expand_tilde("~\\watch"),
+        std::path::Path::new(&home).join("watch").to_string_lossy()
+    );
     assert_eq!(expand_tilde("~"), home);
     assert_eq!(expand_tilde("/abs/path"), "/abs/path");
+    assert_eq!(expand_tilde("C:\\Games\\watch"), "C:\\Games\\watch");
 }
 
 // ── the Prowlarr client ──────────────────────────────────────────────────

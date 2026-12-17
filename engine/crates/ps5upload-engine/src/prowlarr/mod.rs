@@ -237,11 +237,22 @@ pub(crate) fn validate_url(raw: &str) -> Result<String, String> {
 
 /// `~/x` becomes `<home>/x`; anything else is left as it is.
 pub(crate) fn expand_tilde(path: &str) -> String {
+    // HOME on Unix and macOS; USERPROFILE on Windows.
+    let home = || {
+        std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.trim().is_empty())
+            .or_else(|| {
+                std::env::var("USERPROFILE")
+                    .ok()
+                    .filter(|h| !h.trim().is_empty())
+            })
+    };
     if path == "~" {
-        return std::env::var("HOME").unwrap_or_else(|_| path.to_string());
+        return home().unwrap_or_else(|| path.to_string());
     }
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
+    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+        if let Some(home) = home() {
             return Path::new(&home).join(rest).to_string_lossy().into_owned();
         }
     }

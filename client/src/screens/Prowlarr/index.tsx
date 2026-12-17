@@ -762,14 +762,14 @@ export default function ProwlarrScreen() {
               {tr(
                 "prowlarr_guide_step2",
                 undefined,
-                "In that download client (e.g. qBittorrent) make sure the same category exists and note its save folder. qBittorrent saves a category into its default save folder plus the category's save path (e.g. category “prowlarr” with save path “prowlarr” under /downloads/torrents becomes /downloads/torrents/prowlarr).",
+                "In that download client (e.g. qBittorrent) make sure the same category exists and note its save folder. qBittorrent saves a category into its default save folder plus the category's save path: category “prowlarr” with save path “prowlarr” under /downloads/torrents becomes /downloads/torrents/prowlarr on Linux/macOS, or e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr on Windows.",
               )}
             </li>
             <li>
               {tr(
                 "prowlarr_guide_step3",
                 undefined,
-                "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), set Watch folder to that category's save folder as seen by the computer running PS5Upload, press Save, then Test connection. The test shows which client and category Prowlarr uses. In Docker, use the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr), not the path on your desktop.",
+                "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), set Watch folder to that category's save folder as seen by the computer running PS5Upload, press Save, then Test connection. The test shows which client and category Prowlarr uses. PS5Upload installed on the same Windows PC as Prowlarr and qBittorrent uses the normal Windows path (e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr). Only when the engine runs in Docker on a NAS or mini PC do you use the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
               )}
             </li>
             <li>
@@ -1400,7 +1400,7 @@ export default function ProwlarrScreen() {
               placeholder={tr(
                 "prowlarr_watch_folder_placeholder",
                 undefined,
-                "The download client's save folder for its category",
+                "e.g. C:\\Users\\you\\Downloads\\prowlarr or /downloads/prowlarr",
               )}
               value={watchFolder}
               onChange={(e) => setWatchFolder(e.target.value)}
@@ -1414,7 +1414,7 @@ export default function ProwlarrScreen() {
                   : tr(
                       "prowlarr_watch_folder_hint",
                       undefined,
-                      "Where the download client saves grabs (qBittorrent: the category's save path). Test the connection to see which category Prowlarr uses.",
+                      "Where the download client saves grabs on this computer (qBittorrent: the category's save path; e.g. C:\\Users\\you\\Downloads\\prowlarr on Windows). Test the connection to see which category Prowlarr uses.",
                     )
               }
             />
