@@ -24,6 +24,7 @@ More than 120 tools, all of them thin layers over [the engine's API](API.md):
 | Files | `files_*` | List, read, write, copy, move, delete, hash, extract, mount, eject |
 | Moving things | `upload_*`, `queue_*`, `files_download`, `sources_*`, `jobs_*` | Send a file or folder or archive, line work up per console, follow it, pause or stop it, fetch from a NAS |
 | Installs | `install_*` | Install a package by the best route, check first, wait for it, read why one failed (`install_watch`: the error code, free space, the TV's picture); read or change a fake package's name before it goes |
+| Prowlarr | `prowlarr_*` | Settings and connection test, search the indexers, grab a release into Prowlarr's download client, see the watch-folder imports and run one |
 | Convert | `convert_*` | Whether an archive can give its space back while it unpacks; put the AMPR emulator on a console for Convert on the PS5 (a conversion itself goes through `api_request`) |
 | Games | `games_*`, `processes_*`, `saves_*`, `cheats_*` | Installed titles, launch and stop, back up saves, cheats |
 | Hardware | `hw_*`, `power_*`, `notifications_*`, `health_*`, `disk_usage_*`, `folder_sizes*`, `cleanup_*`, `shell_run` | Temperatures, rest and wake, health checks and repairs, what fills the drive, folder sizes |

@@ -274,6 +274,68 @@ Known gaps:
   those items come back `interrupted` with the code `secret_not_kept`, and `resume` answers `409`: add
   them again.
 
+## Prowlarr
+
+`/api/prowlarr/*` connects the engine to a Prowlarr server: search every indexer, grab a
+release into the download client Prowlarr is set up with, and bring whatever lands in a watch
+folder to the PS5. The engine never talks to the torrent client itself; Prowlarr's own grab does
+(`POST /api/v1/search`), and its download client saves into a category folder the engine watches.
+
+```sh
+# Save the connection. The API key is sealed on disk and never returned again.
+curl -s -X PUT http://127.0.0.1:19113/api/prowlarr/settings -H 'content-type: application/json' -d \
+  '{"url":"http://127.0.0.1:9696","api_key":"<prowlarr api key>","category":"ps5upload",
+    "watch_folder":"/downloads/ps5upload","auto_install":true,"default_console":"192.168.1.100"}'
+# Test the connection: version, indexers, download clients, warnings.
+curl -s -X POST http://127.0.0.1:19113/api/prowlarr/test -H 'content-type: application/json' -d '{}'
+# Search (comma-separated category / indexer ids; limit 1-300, default 100).
+curl -s 'http://127.0.0.1:19113/api/prowlarr/search?query=ps5&categories=1000&limit=25'
+# Grab one result from those search results: Prowlarr sends it to its download client.
+curl -s -X POST http://127.0.0.1:19113/api/prowlarr/grab -H 'content-type: application/json' -d \
+  '{"indexer_id":2,"guid":"<guid from the search>","title":"<title>"}'
+# What the watch folder has produced, and where it is.
+curl -s http://127.0.0.1:19113/api/prowlarr/imports
+# Scan now, or queue one ready import on a console.
+curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
+curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run \
+  -H 'content-type: application/json' -d '{"console":"192.168.1.100"}'
+```
+
+- **Settings.** `GET /api/prowlarr/settings` answers `{settings, status}`: `url`, `has_api_key`
+  (never the key), `category` (default `prowlarr`), `download_client_id` (0: Prowlarr's own
+  default), `watch_folder`, `auto_install`, `default_console`, `non_pkg_action` (`ignore` or
+  `send`), `upload_dest`, `min_seeders`; and whether the connection (`configured`) and the
+  watcher (`watching`, `folder_exists`) are up. `PUT` takes any of them; `api_key: ""` removes
+  the saved key and `download_client_id: 0` goes back to Prowlarr's default download client.
+- **Search.** Results are normalized (title, indexer, size, seeders, leechers, date, protocol,
+  categories, `info_url`); Prowlarr's proxy `downloadUrl`/`magnetUrl` carry the API key and are
+  never included. Results under `min_seeders` are left out; the rest are sorted by seeders,
+  then newest first, and paged with `offset` and `limit`. Answers `{releases, total}`.
+- **Grab.** Prowlarr keeps a release 30 minutes after the search that returned it (`404`): the
+  engine repeats the search once by `title` and tries the grab again. Prowlarr sends the grab
+  to the download client chosen with `download_client_id` (0: Prowlarr's default). If that
+  client's category is not the one set here, `test` names it in `warnings`.
+- **Its own category (for example `ps5upload`).** Prowlarr's download client has one category,
+  and changing it moves every grab Prowlarr itself makes. To use a separate category only for
+  ps5upload without touching the others, add a second download client in Prowlarr (for example
+  another qBittorrent entry with its own save path and category `ps5upload`), then choose that
+  client in `download_client_id` and set `category` and `watch_folder` to match it. Left at 0,
+  Prowlarr's default applies; its category is then what `category` (default `prowlarr`) and the
+  watch folder must match. Radarr, Sonarr and Lidarr use their own download clients and
+  categories, which Prowlarr does not change.
+- **Imports.** The watcher looks at the watch folder every 5 seconds. A top-level entry is
+  finished when nothing in it ends in `.!qB` and its size and newest modification stay the same
+  for 10 seconds. A folder with `.pkg` files gives one item per `.pkg` (base, update and DLC
+  separately); an archive is one `archive` item (not installed automatically); anything else is
+  `other` (or `folder` for a directory). A `.pkg` is installed through the engine queue when
+  `auto_install` is on and a `default_console` is set, otherwise it waits as `ready`. With
+  `non_pkg_action: send`, other content is uploaded to `upload_dest` on `default_console`.
+  `status` is `ready`, `queued`, `done`, `failed` or `ignored`; a queued item names its
+  `queue_item` and `console`.
+- **Run one now.** `POST /api/prowlarr/imports/{id}/run` takes `{console?, dest?}`; a ready
+  `.pkg` is installed, other content is uploaded. An archive is refused (`400`) until it is
+  unpacked; send it with Upload & Install.
+
 ## Events
 
 `GET /api/events` is a server-sent event stream.
@@ -337,6 +399,7 @@ places to start.
 | `jobs` | `/api/jobs/*`, `/api/ops/*`, `/api/ps5/console-tasks`, `/api/activity` | Following and stopping work. |
 | `queue` | `/api/queue/*` | The engine's own line of uploads, downloads and installs. |
 | `install` | `/api/pkg/*`, `/api/ps5/pkg/*`, `/pkg-host/*` | Package installs and links. |
+| `prowlarr` | `/api/prowlarr/*` | Searching Prowlarr, grabbing releases and the watch-folder imports. See [Prowlarr](#prowlarr). |
 | `games` | `/api/games/*`, `/api/ps5/app/*`, `/api/ps5/apps/*`, `/api/ps5/appdb`, `/api/ps5/process/*`, `/api/ps5/dump`, `/api/ps5/sdk/*` | Titles, launching and stopping, processes. |
 | `saves` | `/api/ps5/saves/*`, `/api/save-backup/*`, `/api/ps5/backup/*` | Save data and backups. |
 | `cheats`, `payloads` | `/api/ps5/cheats/*`; `/api/payload*`, `/api/ps5/pldmgr/*`, `/api/ps5/helper/*` | Cheats; the helper and other payloads. |
