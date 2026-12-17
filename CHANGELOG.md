@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.40
 
 - **A PS5 that loads its own payloads at start is left alone while it does (#1265).** With PS5Upload open, the app checked the PS5's payload loader every few seconds while the PS5 was starting, and a check between two payloads of the PS5's own start-up list could stop the rest of the list from loading. Now, once the loader comes up, the app leaves it alone for about two and a half minutes. Thanks to @appleforever11 for the detailed logs. Not tested on a PS5 that runs a start-up list yet.
 - **Sending the helper is more reliable on a slow connection (#1266).** The helper file is 17% smaller (12 MB instead of 14.5 MB), so it takes less time to send. Updating the payload loader no longer fails right after the app checks it. A failed send now records how far it got. After the PS5 stops answering right after a helper send, the app waits 30 minutes before trying again by itself, and that wait now also holds after you restart the app. Thanks to @br8nfroze.
