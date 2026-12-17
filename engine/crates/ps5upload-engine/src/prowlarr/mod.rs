@@ -63,8 +63,9 @@ pub(crate) enum NonPkgAction {
 pub(crate) struct Settings {
     /// Prowlarr's address, e.g. `http://127.0.0.1:9696`.
     pub(crate) url: String,
-    /// The folder on this computer the download client saves grabs into (its category's save
-    /// path). Prowlarr decides the client and its category; the connection test shows which one.
+    /// The folders on this computer (or its network shares) the download clients save grabs
+    /// into, one per line. Prowlarr decides the client and its category; the connection test
+    /// shows which one.
     pub(crate) watch_folder: String,
     /// Install a finished `.pkg` on `default_console` by itself. Off: it waits as `ready` in the
     /// imports list until someone runs it.
@@ -105,7 +106,14 @@ impl Settings {
     /// (turning the connection or the watcher off).
     pub(crate) fn normalized(mut self) -> Self {
         self.url = self.url.trim().trim_end_matches('/').to_string();
-        self.watch_folder = expand_tilde(self.watch_folder.trim());
+        self.watch_folder = self
+            .watch_folder
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(expand_tilde)
+            .collect::<Vec<_>>()
+            .join("\n");
         self.default_console = self.default_console.trim().to_string();
         let dest = self.upload_dest.trim();
         self.upload_dest = if dest == "/" {
@@ -161,12 +169,8 @@ pub(crate) fn apply_patch(
     if let Some(url) = patch.url {
         next.url = validate_url(&url)?;
     }
-    if let Some(folder) = patch.watch_folder {
-        let folder = expand_tilde(folder.trim());
-        if !folder.is_empty() && !Path::new(&folder).is_absolute() {
-            return Err("watch folder must be an absolute path on this computer".to_string());
-        }
-        next.watch_folder = folder;
+    if let Some(folders) = patch.watch_folder {
+        next.watch_folder = folders;
     }
     if let Some(auto_install) = patch.auto_install {
         next.auto_install = auto_install;
@@ -196,7 +200,16 @@ pub(crate) fn apply_patch(
     if let Some(delete) = patch.delete_extracted_after_install {
         next.delete_extracted_after_install = delete;
     }
-    *settings = next.normalized();
+    let next = next.normalized();
+    for line in next.watch_folder.lines() {
+        if !Path::new(line).is_absolute() {
+            return Err(
+                "each watch folder must be an absolute path on this computer (one per line)"
+                    .to_string(),
+            );
+        }
+    }
+    *settings = next;
     if let Some(key) = patch.api_key {
         let key = key.trim();
         *api_key = if key.is_empty() {
@@ -257,6 +270,17 @@ pub(crate) fn expand_tilde(path: &str) -> String {
         }
     }
     path.to_string()
+}
+
+/// The watch folders in the settings: one per line, trimmed, `~` expanded, empties dropped.
+pub(crate) fn watch_folders(settings: &Settings) -> Vec<String> {
+    settings
+        .watch_folder
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(expand_tilde)
+        .collect()
 }
 
 /// The last check of the watch folder.
@@ -574,7 +598,9 @@ fn view_of(data: &Data) -> Value {
         .as_ref()
         .is_some_and(|key| !key.trim().is_empty());
     let s = &data.settings;
-    let folder_exists = !s.watch_folder.is_empty() && Path::new(&s.watch_folder).is_dir();
+    let folders = watch_folders(s);
+    let folder_exists =
+        !folders.is_empty() && folders.iter().all(|folder| Path::new(folder).is_dir());
     json!({
         "settings": {
             "url": s.url,

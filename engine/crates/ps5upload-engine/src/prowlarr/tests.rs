@@ -1374,3 +1374,96 @@ async fn a_queued_or_unpacking_item_cannot_be_removed() {
     let err = state.remove_import(&id, false).await.unwrap_err();
     assert!(matches!(err, RunError::Conflict(_)));
 }
+
+// ── several watch folders and cleaning unpacked copies ───────────────────
+
+#[tokio::test]
+async fn several_watch_folders_are_scanned_into_one_list() {
+    let dir = scratch("two-folders");
+    let first = dir.join("torrents");
+    let second = dir.join("usenet");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    std::fs::write(first.join("one.pkg"), b"one").unwrap();
+    std::fs::write(second.join("two.pkg"), b"two").unwrap();
+    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    state
+        .update(Patch {
+            watch_folder: Some(format!(
+                "{}\n{}",
+                first.to_string_lossy(),
+                second.to_string_lossy()
+            )),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(state.view()["status"]["folder_exists"], true);
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let names: Vec<String> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names.contains(&"one.pkg".to_string()));
+    assert!(names.contains(&"two.pkg".to_string()));
+    // One folder missing makes folder_exists false, but the other is still watched.
+    std::fs::remove_dir_all(&second).unwrap();
+    assert_eq!(state.view()["status"]["folder_exists"], false);
+    state.tick_at(1_020, 10).await;
+    assert_eq!(state.imports_view()["items"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn cleanup_removes_unpacked_copies_only_when_their_packages_are_finished() {
+    let dir = scratch("cleanup");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    let archive = watch_dir.join("pack.zip");
+    write_zip(&archive, &[("Release/game.pkg", b"pkgdata")]);
+    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    state
+        .update(Patch {
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let items = items.as_array().unwrap();
+    let archive_item = items.iter().find(|i| i["kind"] == "archive").unwrap();
+    let extracted_to = archive_item["extracted_to"].as_str().unwrap().to_string();
+    assert!(Path::new(&extracted_to).is_dir());
+
+    // A package inside is still ready: cleanup leaves the unpacked copy alone.
+    let cleaned = state.cleanup_extracted().await.unwrap();
+    assert_eq!(cleaned["removed"], 0);
+    assert!(Path::new(&extracted_to).is_dir());
+
+    // Once its package is done, cleanup deletes the copy and keeps the archive.
+    {
+        let mut data = state.lock();
+        for item in data.ledger.items.iter_mut() {
+            if item.kind == Kind::Pkg {
+                item.status = ImportStatus::Done;
+            }
+        }
+        state.save_best_effort(&data);
+    }
+    let cleaned = state.cleanup_extracted().await.unwrap();
+    assert_eq!(cleaned["removed"], 1);
+    assert!(!Path::new(&extracted_to).exists());
+    assert!(archive.is_file());
+    let items = state.imports_view()["items"].clone();
+    let archive_item = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "archive")
+        .unwrap();
+    assert!(archive_item.get("extracted_to").is_none());
+}

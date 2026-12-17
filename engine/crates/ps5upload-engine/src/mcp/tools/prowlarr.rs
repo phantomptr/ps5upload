@@ -131,6 +131,21 @@ pub(super) fn tools() -> Vec<ToolDef> {
             ),
         },
         ToolDef {
+            name: "prowlarr_cleanup_unpacked",
+            title: "Delete unpacked archive copies",
+            description: "Deletes the .extracted folders of unpacked archives once their \
+                          packages are all finished, freeing disk space. Archive files and the \
+                          downloads themselves stay. Deleting cannot be undone: ask the user \
+                          before calling it.",
+            kind: Kind::Destructive { idempotent: true },
+            schema: object(json!({}), &[]),
+            run: route!(
+                method: "POST",
+                path: "/api/prowlarr/cleanup",
+                done: "The unpacked copies were deleted.",
+            ),
+        },
+        ToolDef {
             name: "prowlarr_remove_import",
             title: "Forget or delete a Prowlarr import",
             description: "Removes one import from the list. With `delete_files: true` its file \

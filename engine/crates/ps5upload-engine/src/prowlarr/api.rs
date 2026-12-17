@@ -27,6 +27,7 @@ pub(crate) fn router(state: ProwlarrState) -> Router {
         .route("/api/prowlarr/imports/scan", post(post_scan))
         .route("/api/prowlarr/imports/{id}/run", post(post_run))
         .route("/api/prowlarr/imports/{id}/remove", post(post_remove))
+        .route("/api/prowlarr/cleanup", post(post_cleanup))
         .with_state(state)
 }
 
@@ -358,6 +359,19 @@ async fn post_remove(
 ) -> Response {
     let body = body.map(|Json(body)| body).unwrap_or_default();
     match state.remove_import(&id, body.delete_files).await {
+        Ok(view) => Json(view).into_response(),
+        Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
+        Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),
+        Err(RunError::Conflict(message)) => error(StatusCode::CONFLICT, "conflict", message),
+        Err(RunError::Queue(message)) => error(StatusCode::BAD_GATEWAY, "queue_error", message),
+    }
+}
+
+/// `POST /api/prowlarr/cleanup` — delete the unpacked `.extracted` copies of archives whose
+/// packages are all finished (done, ignored or no longer listed). Archive files and downloads
+/// are kept. Answers `{ok, removed}` with how many folders were deleted.
+async fn post_cleanup(State(state): State<ProwlarrState>) -> Response {
+    match state.cleanup_extracted().await {
         Ok(view) => Json(view).into_response(),
         Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
         Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),

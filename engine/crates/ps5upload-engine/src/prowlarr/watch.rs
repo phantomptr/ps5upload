@@ -506,6 +506,19 @@ fn archive_parts_in(files: &[PathBuf]) -> Vec<ArchivePart> {
     parts
 }
 
+/// Drops what `seen` remembers about entries that are no longer in any watch folder.
+fn prune_seen(seen: &mut Seen, folders: &[String]) {
+    let mut keep = std::collections::HashSet::new();
+    for folder in folders {
+        if let Ok(read) = std::fs::read_dir(folder) {
+            for entry in read.flatten() {
+                keep.insert(entry.path());
+            }
+        }
+    }
+    seen.entries.retain(|path, _| keep.contains(path));
+}
+
 /// Looks at `folder` at `now_ms`: updates what has been seen and returns the candidates of the
 /// top-level entries that are finished and stable (`stable_ms` unchanged). A folder that does
 /// not exist yet (the download client creates it at the first grab) is no error.
@@ -625,7 +638,6 @@ pub(crate) fn scan_folder(
         });
     }
     ready.extend(archive_candidates(loose_parts, None));
-    seen.entries.retain(|path, _| paths.contains(path));
     Ok(ready)
 }
 
@@ -810,57 +822,60 @@ impl ProwlarrState {
 
     /// [`Self::tick`] with the clock and the stability window given (tests drive both).
     pub(crate) async fn tick_at(&self, now: u64, stable_ms: u64) {
-        let folder = {
+        let folders = {
             let mut data = self.lock();
-            let folder = data.settings.watch_folder.clone();
-            if folder.is_empty() {
+            let folders = super::watch_folders(&data.settings);
+            if folders.is_empty() {
                 data.status.last_scan_ms = now;
                 data.status.last_error = None;
             }
-            folder
+            folders
         };
-        if folder.is_empty() {
+        if folders.is_empty() {
             self.sync_queue();
             return;
         }
         let state = self.clone();
         let scan = tokio::task::spawn_blocking(move || {
             let mut data = state.lock();
-            let folder_path = Path::new(&folder);
-            match scan_folder(folder_path, &mut data.seen, now, stable_ms) {
-                Err(problem) => {
-                    data.status.last_scan_ms = now;
-                    data.status.last_error = Some(problem);
-                    Vec::new()
-                }
-                Ok(candidates) => {
-                    let mut pending = Vec::new();
-                    for candidate in candidates {
-                        if let Some(action) = record_candidate(&mut data, candidate, now) {
-                            pending.push(action);
+            let mut pending = Vec::new();
+            let mut errors: Vec<String> = Vec::new();
+            for folder in &folders {
+                match scan_folder(Path::new(folder), &mut data.seen, now, stable_ms) {
+                    Err(problem) => errors.push(problem),
+                    Ok(candidates) => {
+                        for candidate in candidates {
+                            if let Some(action) = record_candidate(&mut data, candidate, now) {
+                                pending.push(action);
+                            }
                         }
                     }
-                    data.status.last_scan_ms = now;
-                    data.status.last_error = None;
-                    // Base before its update before its DLC: the queue installs in this order.
-                    let rank = |kind: Option<&str>| match kind {
-                        Some("base") => 0u8,
-                        Some("patch") => 1,
-                        Some("dlc") => 2,
-                        _ => 3,
-                    };
-                    pending.sort_by_key(|action| {
-                        data.ledger
-                            .items
-                            .iter()
-                            .find(|item| item.id == action.item_id)
-                            .map(|item| rank(item.package.as_ref().map(|p| p.kind.as_str())))
-                            .unwrap_or(3)
-                    });
-                    state.save_best_effort(&data);
-                    pending
                 }
             }
+            prune_seen(&mut data.seen, &folders);
+            data.status.last_scan_ms = now;
+            data.status.last_error = if errors.is_empty() {
+                None
+            } else {
+                Some(errors.join(" "))
+            };
+            // Base before its update before its DLC: the queue installs in this order.
+            let rank = |kind: Option<&str>| match kind {
+                Some("base") => 0u8,
+                Some("patch") => 1,
+                Some("dlc") => 2,
+                _ => 3,
+            };
+            pending.sort_by_key(|action| {
+                data.ledger
+                    .items
+                    .iter()
+                    .find(|item| item.id == action.item_id)
+                    .map(|item| rank(item.package.as_ref().map(|p| p.kind.as_str())))
+                    .unwrap_or(3)
+            });
+            state.save_best_effort(&data);
+            pending
         })
         .await
         .unwrap_or_default();
@@ -951,13 +966,20 @@ impl ProwlarrState {
     async fn extract_pending(&self, item_id: &str, password: Option<&str>) -> Vec<PendingAction> {
         let (archive, folder) = {
             let mut data = self.lock();
-            let folder = data.settings.watch_folder.clone();
+            let folders = super::watch_folders(&data.settings);
             let Some(item) = data.ledger.items.iter_mut().find(|i| i.id == item_id) else {
                 return Vec::new();
             };
             item.status = ImportStatus::Extracting;
             item.error = None;
             let archive = item.clone();
+            // The unpacked copy lives under the watch folder the archive sits in.
+            let folder = folders
+                .iter()
+                .find(|folder| Path::new(&archive.path).starts_with(folder))
+                .cloned()
+                .or_else(|| folders.first().cloned())
+                .unwrap_or_default();
             self.save_best_effort(&data);
             (archive, folder)
         };
@@ -1070,7 +1092,7 @@ impl ProwlarrState {
         id: &str,
         delete_files: bool,
     ) -> Result<Value, RunError> {
-        let (item, folder, children) = {
+        let (item, folders, children) = {
             let data = self.lock();
             let item = data
                 .ledger
@@ -1086,7 +1108,7 @@ impl ProwlarrState {
                         .to_string(),
                 ));
             }
-            let folder = data.settings.watch_folder.trim().to_string();
+            let folders = super::watch_folders(&data.settings);
             let children: Vec<String> = if delete_files {
                 match &item.extracted_to {
                     Some(dir) => data
@@ -1103,30 +1125,30 @@ impl ProwlarrState {
             } else {
                 Vec::new()
             };
-            (item, folder, children)
+            (item, folders, children)
         };
         if delete_files {
-            if folder.is_empty() {
+            if folders.is_empty() {
                 return Err(RunError::Bad(
                     "Set the watch folder first: files are only deleted inside it.".to_string(),
                 ));
             }
-            let root = PathBuf::from(&folder);
+            let inside_watch = |path: &Path| folders.iter().any(|f| path.starts_with(f));
             let mut targets: Vec<PathBuf> = Vec::new();
             if let Some(dir) = &item.extracted_to {
                 let dir = PathBuf::from(dir);
-                if !dir.starts_with(&root) {
+                if !inside_watch(&dir) {
                     return Err(RunError::Bad(
-                        "Refusing to delete a folder outside the watch folder.".to_string(),
+                        "Refusing to delete a folder outside the watch folders.".to_string(),
                     ));
                 }
                 targets.push(dir);
             }
             if !item.path.is_empty() {
                 let path = PathBuf::from(&item.path);
-                if !path.starts_with(&root) {
+                if !inside_watch(&path) {
                     return Err(RunError::Bad(
-                        "Refusing to delete a path outside the watch folder.".to_string(),
+                        "Refusing to delete a path outside the watch folders.".to_string(),
                     ));
                 }
                 targets.push(path);
@@ -1160,6 +1182,82 @@ impl ProwlarrState {
         }
         self.save_best_effort(&data);
         Ok(json!({ "ok": true, "id": id }))
+    }
+
+    /// Deletes the unpacked `.extracted` copies of archives whose packages are all finished
+    /// (done, ignored or no longer listed), so disk space can be freed without touching the
+    /// archives or the downloads. Answers `{ok, removed}` with how many folders were deleted.
+    pub(crate) async fn cleanup_extracted(&self) -> Result<Value, RunError> {
+        let dirs = {
+            let mut data = self.lock();
+            let folders = super::watch_folders(&data.settings);
+            if folders.is_empty() {
+                return Err(RunError::Bad(
+                    "Set the watch folder first: files are only deleted inside it.".to_string(),
+                ));
+            }
+            let mut dirs: Vec<PathBuf> = Vec::new();
+            for item in &data.ledger.items {
+                let Some(extracted) = &item.extracted_to else {
+                    continue;
+                };
+                let dir = PathBuf::from(extracted);
+                if !folders.iter().any(|f| dir.starts_with(f)) || dirs.contains(&dir) {
+                    continue;
+                }
+                // Anything inside still needed (ready, queued, unpacking, or failed for a retry)
+                // keeps the folder.
+                let active = data.ledger.items.iter().any(|other| {
+                    matches!(
+                        other.status,
+                        ImportStatus::Ready
+                            | ImportStatus::Queued
+                            | ImportStatus::Extracting
+                            | ImportStatus::Failed
+                    ) && Path::new(&other.path).starts_with(&dir)
+                });
+                if !active {
+                    dirs.push(dir);
+                }
+            }
+            for dir in &dirs {
+                for item in data.ledger.items.iter_mut() {
+                    if item
+                        .extracted_to
+                        .as_deref()
+                        .is_some_and(|e| Path::new(e) == dir)
+                    {
+                        item.extracted_to = None;
+                    }
+                }
+            }
+            if !dirs.is_empty() {
+                self.save_best_effort(&data);
+            }
+            dirs
+        };
+        let count = dirs.len();
+        if dirs.is_empty() {
+            return Ok(json!({ "ok": true, "removed": 0 }));
+        }
+        let deleted = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            for dir in dirs {
+                if dir.exists() {
+                    ps5upload_core::archive_extract::remove_path_retrying(&dir)
+                        .map_err(|e| format!("could not delete {}: {e}", dir.display()))?;
+                }
+            }
+            Ok(())
+        })
+        .await;
+        match deleted {
+            Ok(Ok(())) => {
+                crate::log_info!("prowlarr: cleaned {count} unpacked archive folder(s)");
+                Ok(json!({ "ok": true, "removed": count }))
+            }
+            Ok(Err(problem)) => Err(RunError::Queue(problem)),
+            Err(problem) => Err(RunError::Queue(problem.to_string())),
+        }
     }
 
     /// Brings queued items' statuses up to date with the engine queue (done, failed, stopped),
@@ -1229,9 +1327,11 @@ impl ProwlarrState {
         }
         // Files the settings say to remove now that the install (or upload) finished.
         let settings = data.settings.clone();
-        let watch_folder = settings.watch_folder.trim().to_string();
-        let extracted_root =
-            (!watch_folder.is_empty()).then(|| Path::new(&watch_folder).join(".extracted"));
+        let folders = super::watch_folders(&settings);
+        let extracted_roots: Vec<PathBuf> = folders
+            .iter()
+            .map(|folder| Path::new(folder).join(".extracted"))
+            .collect();
         let mut files_to_delete: Vec<(String, PathBuf)> = Vec::new();
         let mut dirs_to_delete: Vec<PathBuf> = Vec::new();
         for item_id in &newly_done {
@@ -1239,32 +1339,35 @@ impl ProwlarrState {
                 continue;
             };
             let path = PathBuf::from(&entry.path);
-            let inside_watch = !watch_folder.is_empty() && path.starts_with(&watch_folder);
+            let inside_watch = folders.iter().any(|folder| path.starts_with(folder));
             if entry.kind == Kind::Pkg && settings.delete_after_install && inside_watch {
                 files_to_delete.push((item_id.clone(), path.clone()));
             }
             if settings.delete_extracted_after_install {
-                if let Some(root) = &extracted_root {
-                    if let Ok(rel) = path.strip_prefix(root) {
-                        if let Some(first) = rel.components().next() {
-                            let dir = root.join(first.as_os_str());
-                            if !dirs_to_delete.contains(&dir) {
-                                // Keep the unpacked copy while anything else inside it still
-                                // needs its files (ready, queued, unpacking, or failed for a retry).
-                                let active = data.ledger.items.iter().any(|item| {
-                                    matches!(
-                                        item.status,
-                                        ImportStatus::Ready
-                                            | ImportStatus::Queued
-                                            | ImportStatus::Extracting
-                                            | ImportStatus::Failed
-                                    ) && Path::new(&item.path).starts_with(&dir)
-                                });
-                                if !active {
-                                    dirs_to_delete.push(dir);
-                                }
-                            }
-                        }
+                for root in &extracted_roots {
+                    let Ok(rel) = path.strip_prefix(root) else {
+                        continue;
+                    };
+                    let Some(first) = rel.components().next() else {
+                        continue;
+                    };
+                    let dir = root.join(first.as_os_str());
+                    if dirs_to_delete.contains(&dir) {
+                        continue;
+                    }
+                    // Keep the unpacked copy while anything else inside it still needs its files
+                    // (ready, queued, unpacking, or failed for a retry).
+                    let active = data.ledger.items.iter().any(|item| {
+                        matches!(
+                            item.status,
+                            ImportStatus::Ready
+                                | ImportStatus::Queued
+                                | ImportStatus::Extracting
+                                | ImportStatus::Failed
+                        ) && Path::new(&item.path).starts_with(&dir)
+                    });
+                    if !active {
+                        dirs_to_delete.push(dir);
                     }
                 }
             }

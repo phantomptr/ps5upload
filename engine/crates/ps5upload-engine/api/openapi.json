@@ -40040,6 +40040,53 @@
         }
       }
     },
+    "/api/prowlarr/cleanup": {
+      "post": {
+        "description": "`POST /api/prowlarr/cleanup` — delete the unpacked `.extracted` copies of archives whose\npackages are all finished (done, ignored or no longer listed). Archive files and downloads\nare kept. Answers `{ok, removed}` with how many folders were deleted.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Delete the unpacked `.extracted` copies of archives whose packages are all finished (done, ignored or no longer listed)",
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/prowlarr/grab": {
       "post": {
         "description": "`POST /api/prowlarr/grab` `{indexer_id, guid, title?}` — grab a release from the search\nresults: Prowlarr sends it to its download client, which saves it into its category's\nfolder, which the watcher then picks up. Prowlarr keeps a release only 30 minutes after a\nsearch (`404`): with `title` the engine searches once more and tries the grab again.",
