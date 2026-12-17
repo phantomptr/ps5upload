@@ -2595,6 +2595,15 @@ refuses to start the title. Check these in order.
    one part, so the PS5 answered "no such part" for the rest. Convert the
    game again with 13.1.0 or later and install the new package: it declares
    every part the game uses, and each part shows as installed.
+8. **A PS4 repack installs, then the PS5 crashes when the game starts.** Some
+   PS4 repacks unlock their DLC with `dlcldr.prx`, from the PS4 eboot DLC
+   patcher. The patcher's first build of that file was made with OpenOrbis, and
+   repacks that carry it may crash the console with a kernel panic on start
+   (seen on 13.42 and 13.60). The game's page warns about such copies once
+   **Games** has scanned your folders (scan again after updating ps5upload).
+   The Install list marks them "check package". Use the base game, update and
+   DLC packages instead, or a repack made with the patcher's newer 7.x-fix
+   build: that one is fine.
 
 ## Games and the Collection
 

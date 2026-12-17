@@ -75,6 +75,10 @@ pub struct PkgInfo {
     /// names a PS4 firmware, which says nothing about a PS5's.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub min_fw: String,
+    /// Why starting this copy may crash the console: a DLC unlocker known to do it
+    /// (`ps5upload_fpkg::dlc_unlocker`). Set from [`IDENTIFY_VERSION`] 9 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_risk: Option<String>,
     /// Why it could not be read, when it could not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -208,7 +212,7 @@ pub struct PkgCacheEntry {
 }
 
 /// Raised whenever identification changes, so cached identities are read again.
-pub const IDENTIFY_VERSION: u32 = 8;
+pub const IDENTIFY_VERSION: u32 = 9;
 
 /// The whole index, written to `<data dir>/collection/index.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

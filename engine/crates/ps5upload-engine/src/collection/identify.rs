@@ -84,6 +84,7 @@ fn from_inspection(g: &GameInspection) -> PkgInfo {
         kind_reason: reason,
         complete: true,
         min_fw: g.specs.min_fw.clone().unwrap_or_default(),
+        launch_risk: g.launch_risk.clone(),
         error: None,
     }
 }
@@ -269,6 +270,7 @@ fn package_from(
                 kind_reason: p.kind_reason,
                 complete: p.complete,
                 min_fw: String::new(),
+                launch_risk: None,
                 error: None,
             },
             Err(e) => failed(e),
@@ -349,6 +351,10 @@ fn package_from(
         } else {
             head.title_id.clone()
         };
+    }
+    if short.is_none() && info.platform == "PS4" {
+        // Not in the container header: read from the image (cached with the rest).
+        info.launch_risk = crate::inspect::ps4_launch_risk(path);
     }
     if let Some(why) = short {
         info.complete = false;

@@ -28,6 +28,11 @@ pub struct GameInspection {
     /// `fake`, `retail`, `debug` or `unknown` for a package; `none` otherwise.
     pub authenticity: String,
     pub warnings: Vec<String>,
+    /// Why starting this game may crash the console (also in `warnings`): a DLC unlocker known
+    /// to do it, see `ps5upload_fpkg::dlc_unlocker`. Set for folders and images; a PS4 package
+    /// is checked by [`ps4_launch_risk`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_risk: Option<String>,
     /// Only header facts: PARAM was missing or encrypted.
     pub partial: bool,
 }
@@ -591,6 +596,10 @@ fn inspect_opened(
     }
     // What the source leaves out: a patch package's files that need the base game.
     g.warnings.extend(tree.notes());
+    if let Some(w) = ps5upload_fpkg::dlc_unlocker::check(tree.as_mut()) {
+        g.warnings.push(w.clone());
+        g.launch_risk = Some(w);
+    }
     g.specs.file_count = Some(files.len() as u64);
     if has("eboot.bin") {
         g.identity.exe_platform = eboot_platform(tree.as_mut()).map(str::to_string);
@@ -613,6 +622,25 @@ fn eboot_platform(tree: &mut dyn ps5upload_fpkg::source::SourceTree) -> Option<&
     let site = param_site_from_header(&head)?;
     let chunk = tree.read_range("eboot.bin", site as u64, 0x18).ok()?;
     platform_of_sdk_pair(sdk_pair_at(&chunk)?)
+}
+
+/// What a PS4 package on this computer holds that its container header can't show: a DLC
+/// unlocker known to crash the console (see `ps5upload_fpkg::dlc_unlocker`). Reads the
+/// image's file list, and the unlocker when there is one. `None` for anything else.
+pub(crate) fn ps4_launch_risk(path: &Path) -> Option<String> {
+    if remote_source::is_remote(path) {
+        return None;
+    }
+    let mut magic = [0u8; 4];
+    let ps4 = std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+        .is_ok()
+        && ps5upload_fpkg::ps4_pkg::is_ps4_magic(&magic);
+    if !ps4 {
+        return None;
+    }
+    let mut tree = ps5upload_fpkg::source::open(path).ok()?;
+    ps5upload_fpkg::dlc_unlocker::check(tree.as_mut())
 }
 
 /// One of [`IMAGE_NAMES`] from an inspected source.
@@ -718,7 +746,10 @@ impl InspectCache {
                 return Ok((e.token.clone(), e.inspection.clone()));
             }
         }
-        let inspection = inspect_local(path)?;
+        let mut inspection = inspect_local(path)?;
+        if inspection.source.format == "pkg" {
+            inspection.warnings.extend(ps4_launch_risk(path));
+        }
         let token = new_token()?;
         let mut entries = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         entries.push(CacheEntry {
