@@ -292,9 +292,12 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/test -H 'content-type: appli
 curl -s 'http://127.0.0.1:19113/api/prowlarr/search?query=ps5&categories=1000&limit=25'
 # Grab one result from those search results: Prowlarr sends it to its download client.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/grab -H 'content-type: application/json' -d \
-  '{"indexer_id":2,"guid":"<guid from the search>","title":"<title>"}'
-# What the watch folder has produced, and where it is.
+  '{"indexer_id":2,"guid":"<guid from the search>","title":"<title>","indexer":"<indexer>","size":123,"protocol":"torrent"}'
+# What the watch folder has produced, where it is, and which grabs are still waiting.
 curl -s http://127.0.0.1:19113/api/prowlarr/imports
+# Forget an import (and optionally delete its files inside the watch folder).
+curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/remove \
+  -H 'content-type: application/json' -d '{"delete_files":false}'
 # Scan now, or queue one ready import on a console.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run \
@@ -303,9 +306,12 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run
 
 - **Settings.** `GET /api/prowlarr/settings` answers `{settings, status}`: `url`, `has_api_key`
   (never the key), `watch_folder`, `auto_install`, `default_console`, `non_pkg_action` (`ignore`
-  or `send`), `upload_dest`, `min_seeders`; and whether the connection (`configured`) and the
-  watcher (`watching`, `folder_exists`) are up. `PUT` takes any of them; `api_key: ""` removes
-  the saved key.
+  or `send`), `upload_dest`, `min_seeders`, `delete_after_install` (delete a `.pkg` from the
+  watch folder once its install finished; off by default so seeding keeps working) and
+  `delete_extracted_after_install` (delete an archive's unpacked copy under `.extracted` when
+  all its packages are installed); and whether the connection (`configured`) and the watcher
+  (`watching`, `folder_exists`) are up. `PUT` takes any of them; `api_key: ""` removes the
+  saved key.
 - **Search.** Results are normalized (title, indexer, size, seeders, leechers, date, protocol,
   categories, `info_url`); Prowlarr's proxy `downloadUrl`/`magnetUrl` carry the API key and are
   never included. Results under `min_seeders` are left out; the rest are sorted by seeders,
@@ -318,7 +324,11 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run
   folder of the category grabs land in. Prowlarr's API does not expose the download client's
   save path, so `watch_folder` stays a path on the engine's computer (for qBittorrent: the
   category's save path).
-- **Imports.** The watcher looks at the watch folder every 5 seconds. A top-level entry is
+- **Imports.** `GET /api/prowlarr/imports` answers `{items, grabs}`. `grabs` are releases sent
+  to Prowlarr's download client that no import has followed yet (up to a day); the engine
+  never talks to the download client, so there is no percentage — the client's own screen has
+  progress. The first import recorded after a grab counts it as arrived. The watcher looks at
+  the watch folder every 5 seconds. A top-level entry is
   finished when nothing in it ends in `.!qB` and its size and newest modification stay the same
   for 10 seconds. A folder with `.pkg` files gives one item per `.pkg` (base, update and DLC
   separately); a `.zip`, `.7z`, `.rar` (a single file, a `.partNN.rar` set or a `.rar` + `.rNN`
@@ -338,10 +348,18 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run
   to `upload_dest`, or to `dest` named on `run`, on `default_console`. `status` is `ready`,
   `queued`, `done`, `failed`, `ignored`, `extracting` or `extracted`; a queued item names its
   `queue_item` and `console`.
-- **Run one now.** `POST /api/prowlarr/imports/{id}/run` takes `{console?, dest?}`; a ready
-  `.pkg` is installed, other content is uploaded to `dest` (default `upload_dest`). A failed
-  archive is unpacked again; an archive that is not failed is refused (`400`) — it unpacks
-  itself and its contents are separate items.
+- **Run one now.** `POST /api/prowlarr/imports/{id}/run` takes `{console?, dest?, password?}`;
+  a ready `.pkg` is installed, other content is uploaded to `dest` (default `upload_dest`). A
+  failed archive is unpacked again, with `password` when the RAR is encrypted; an archive that
+  is not failed is refused (`400`) — it unpacks itself and its contents are separate items.
+- **Remove.** `POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` forgets an import. With
+  `delete_files: true` its file or folder inside the watch folder is deleted too (nothing
+  outside the watch folder is ever deleted), and for an archive its `.extracted` copy and the
+  items that came from it. A queued or unpacking item is refused (`409`). With
+  `delete_after_install` on, a `.pkg` is deleted once its install finishes; with
+  `delete_extracted_after_install` on, an archive's `.extracted` folder is deleted when its
+  last waiting package is installed (an archive file itself is only deleted by the first
+  setting or by hand).
 - **Usenet (`.nzb`).** Nothing is torrent-specific: `protocol` travels through from the search
   results, and a grab goes to whichever download client Prowlarr has for that protocol. What a
   Usenet client leaves in its category's completed folder is picked up the same way (a `.pkg`,
