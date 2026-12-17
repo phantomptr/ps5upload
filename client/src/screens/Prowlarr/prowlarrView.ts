@@ -17,12 +17,16 @@ export interface CategoryPreset {
 
 /** The Newznab categories console releases are filed under. There is no separate PS5 category
  *  in the standard tree: trackers usually file PS5 releases under Console (1000) or
- *  Console/PS3 (1080), and PS4 releases under Console/PS4 (1180). */
+ *  Console/PS3 (1080), and PS4 releases under Console/PS4 (1180). The engine has no category
+ *  setting of its own; these ids are passed to Prowlarr's search. */
 export const CATEGORY_PRESETS: CategoryPreset[] = [
-  { id: 1000, key: "prowlarr_cat_console", label: "Console" },
-  { id: 1080, key: "prowlarr_cat_ps3", label: "PS3 (many PS5 releases)" },
-  { id: 1180, key: "prowlarr_cat_ps4", label: "Console/PS4" },
+  { id: 1000, key: "prowlarr_cat_console", label: "Console (all)" },
+  { id: 1080, key: "prowlarr_cat_ps3", label: "PS3 / PS5 releases" },
+  { id: 1180, key: "prowlarr_cat_ps4", label: "PS4 releases" },
 ];
+
+/** The categories chosen for a new user: the console ones, so results are games, not films. */
+export const DEFAULT_CATEGORIES: number[] = CATEGORY_PRESETS.map((p) => p.id);
 
 export type ReleaseSort = "seeders" | "size" | "date" | "title" | "indexer";
 
@@ -135,7 +139,11 @@ const SORTS: ReleaseSort[] = ["seeders", "size", "date", "title", "indexer"];
 
 /** Reads saved search choices; anything unknown or invalid falls back to the defaults. */
 export function loadSearchPrefs(raw: string | null | undefined): SearchPrefs {
-  const fallback: SearchPrefs = { categories: [], indexers: [], sort: "seeders" };
+  const fallback: SearchPrefs = {
+    categories: [...DEFAULT_CATEGORIES],
+    indexers: [],
+    sort: "seeders",
+  };
   if (!raw) return fallback;
   let parsed: unknown;
   try {
@@ -148,7 +156,7 @@ export function loadSearchPrefs(raw: string | null | undefined): SearchPrefs {
   const known = new Set(CATEGORY_PRESETS.map((p) => p.id));
   const categories = Array.isArray(data.categories)
     ? data.categories.filter((id): id is number => typeof id === "number" && known.has(id))
-    : [];
+    : [...DEFAULT_CATEGORIES];
   const indexers = Array.isArray(data.indexers)
     ? data.indexers.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
     : [];
@@ -163,4 +171,22 @@ export function saveSearchPrefs(prefs: SearchPrefs): string {
     indexers: prefs.indexers,
     sort: prefs.sort,
   });
+}
+
+/** How long ago an event at `ms` was: `just now`, `12m`, `3h`, `2d`. */
+export function formatSince(ms: number, nowMs: number = Date.now()): string {
+  const minutes = Math.floor(Math.max(0, nowMs - ms) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
+/** The folder that holds `path` (both `/` and `\\` separators understood). */
+export function parentDir(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (cut <= 0) return cut === 0 ? "/" : "";
+  return trimmed.slice(0, cut);
 }

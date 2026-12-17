@@ -1,17 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import {
+  BookOpen,
+  CheckCircle2,
+  Clock,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderOpen,
+  Hammer,
   Inbox,
   Play,
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Trash2,
+  X,
 } from "lucide-react";
 
 import {
   prowlarrApi,
+  type ProwlarrGrab,
   type ProwlarrImportItem,
   type ProwlarrImportStatus,
   type ProwlarrNonPkgAction,
@@ -20,6 +30,7 @@ import {
   type ProwlarrTestResult,
   type ProwlarrView,
 } from "../../api/prowlarr";
+import { appsInstalled, listVolumes, volumeAllocatableBytes } from "../../api/ps5";
 import {
   Badge,
   Button,
@@ -32,18 +43,25 @@ import {
   Toggle,
 } from "../../components";
 import type { SelectOption } from "../../components/Select";
+import { transferAddr } from "../../lib/addr";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { openLocalPath } from "../../lib/openLocalPath";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
+import { isTauriEnv } from "../../lib/tauriEnv";
 import { useTr } from "../../state/lang";
+import { pushNotification } from "../../state/notifications";
 import { consoleName, useRosterStore } from "../../state/roster";
+import { useConfirm, usePrompt } from "../../components/ConfirmDialog";
 import {
   CATEGORY_PRESETS,
   categoryName,
   formatAge,
+  formatSince,
   importKindLabel,
   importStatusTone,
   loadSearchPrefs,
+  parentDir,
   parseMinSeeders,
   releaseKey,
   saveSearchPrefs,
@@ -51,12 +69,12 @@ import {
   type ReleaseSort,
 } from "./prowlarrView";
 
-/** How often the imports list is refreshed while the screen is open. */
+/** How often the imports (and waiting grabs) are refreshed while the screen is open. */
 const IMPORTS_POLL_MS = 10_000;
-/** How many releases one search shows. The engine caps at 300. */
+/** How many releases one search asks for. The engine sorts and returns up to 300. */
 const SEARCH_LIMIT = 100;
-/** Where the chosen categories, indexers and sort order are remembered (this browser). */
-const SEARCH_PREFS_KEY = "ps5upload.prowlarr.search";
+/** Search choices (categories, indexers, sort) are remembered in this browser. */
+const SEARCH_PREFS_KEY = "ps5upload.prowlarr.search.v2";
 
 const EMPTY_IMPORTS: ProwlarrImportItem[] = [];
 
@@ -64,12 +82,17 @@ const EMPTY_IMPORTS: ProwlarrImportItem[] = [];
  *  finished downloads come in for the PS5 (engine prowlarr/). */
 export default function ProwlarrScreen() {
   const tr = useTr();
+  const navigate = useNavigate();
   const profiles = useRosterStore((s) => s.profiles);
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  const { prompt, dialog: promptDialog } = usePrompt();
 
   const [view, setView] = useState<ProwlarrView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [showGuide, setShowGuide] = useState(true);
   const autoTested = useRef(false);
+  const isDesktop = isTauriEnv();
 
   // Settings form (the API key is write-only: the engine only says whether one is saved).
   const [url, setUrl] = useState("");
@@ -80,6 +103,8 @@ export default function ProwlarrScreen() {
   const [nonPkgAction, setNonPkgAction] = useState<ProwlarrNonPkgAction>("ignore");
   const [uploadDest, setUploadDest] = useState("/data/ps5upload");
   const [minSeeders, setMinSeeders] = useState("0");
+  const [deleteAfterInstall, setDeleteAfterInstall] = useState(false);
+  const [deleteExtractedAfterInstall, setDeleteExtractedAfterInstall] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -101,13 +126,21 @@ export default function ProwlarrScreen() {
   const [grabbing, setGrabbing] = useState<string | null>(null);
   const [grabNotice, setGrabNotice] = useState<string | null>(null);
 
-  // Imports.
+  // Imports and waiting grabs.
   const [imports, setImports] = useState<ProwlarrImportItem[]>(EMPTY_IMPORTS);
+  const [grabs, setGrabs] = useState<ProwlarrGrab[]>([]);
   const [scanning, setScanning] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importConsole, setImportConsole] = useState("");
   const [importDest, setImportDest] = useState("/data/ps5upload");
+  const prevStatuses = useRef<Map<string, ProwlarrImportStatus>>(new Map());
+  const firstLoad = useRef(true);
+
+  // What the selected console has installed and how much room it has (best effort).
+  const [installedTitleIds, setInstalledTitleIds] = useState<Set<string>>(new Set());
+  const [consoleFree, setConsoleFree] = useState<number | null>(null);
 
   const applySettings = useCallback((settings: ProwlarrSettings) => {
     setUrl(settings.url);
@@ -118,38 +151,89 @@ export default function ProwlarrScreen() {
     setUploadDest(settings.upload_dest);
     setImportDest(settings.upload_dest || "/data/ps5upload");
     setMinSeeders(String(settings.min_seeders));
+    setDeleteAfterInstall(settings.delete_after_install);
+    setDeleteExtractedAfterInstall(settings.delete_extracted_after_install);
     setApiKey("");
   }, []);
 
-  const runTest = useCallback(
-    async (unsaved?: { url?: string; api_key?: string }) => {
-      setTesting(true);
-      setTestError(null);
-      try {
-        const result = await prowlarrApi.test(unsaved);
-        setTestResult(result);
-        // Keep only indexer filters that still exist and are enabled.
-        const enabled = new Set(result.indexers.filter((i) => i.enable).map((i) => i.id));
-        setSelectedIndexers((current) => current.filter((id) => enabled.has(id)));
-      } catch (e) {
-        setTestResult(null);
-        setTestError(humanizeCaught(e));
-      } finally {
-        setTesting(false);
-      }
-    },
-    [],
-  );
-
-  const refreshImports = useCallback(async (showError = false) => {
+  const runTest = useCallback(async (unsaved?: { url?: string; api_key?: string }) => {
+    setTesting(true);
+    setTestError(null);
     try {
-      const data = await prowlarrApi.imports();
-      setImports(data.items);
-      if (showError) setImportError(null);
+      const result = await prowlarrApi.test(unsaved);
+      setTestResult(result);
+      // Keep only indexer filters that still exist and are enabled.
+      const enabled = new Set(result.indexers.filter((i) => i.enable).map((i) => i.id));
+      setSelectedIndexers((current) => current.filter((id) => enabled.has(id)));
     } catch (e) {
-      if (showError) setImportError(humanizeCaught(e));
+      setTestResult(null);
+      setTestError(humanizeCaught(e));
+    } finally {
+      setTesting(false);
     }
   }, []);
+
+  /** Tells the user when a new package arrives or an import finishes or fails. */
+  const announce = useCallback(
+    (items: ProwlarrImportItem[]) => {
+      const previous = prevStatuses.current;
+      if (firstLoad.current) {
+        firstLoad.current = false;
+        prevStatuses.current = new Map(items.map((item) => [item.id, item.status]));
+        return;
+      }
+      for (const item of items) {
+        const before = previous.get(item.id);
+        const label = item.package?.title || item.name;
+        if (before === undefined && item.kind === "pkg" && (item.status === "ready" || item.status === "queued")) {
+          pushNotification(
+            "success",
+            tr("prowlarr_notif_new_pkg", { name: label }, "Package ready: {name}"),
+            {
+              body:
+                item.status === "queued"
+                  ? tr("prowlarr_notif_queued", undefined, "Queued for install on the PS5.")
+                  : tr("prowlarr_notif_ready_body", undefined, "Ready to install on the PS5."),
+              link: "/prowlarr",
+            },
+          );
+        } else if (before !== undefined && before !== item.status) {
+          if (item.status === "done") {
+            pushNotification(
+              "success",
+              item.kind === "pkg"
+                ? tr("prowlarr_notif_installed", { name: label }, "Installed on the PS5: {name}")
+                : tr("prowlarr_notif_done", { name: label }, "Finished on the PS5: {name}"),
+              { link: "/prowlarr" },
+            );
+          } else if (item.status === "failed") {
+            pushNotification(
+              "error",
+              tr("prowlarr_notif_failed", { name: label }, "Import failed: {name}"),
+              { body: item.error ?? "", link: "/prowlarr" },
+            );
+          }
+        }
+      }
+      prevStatuses.current = new Map(items.map((item) => [item.id, item.status]));
+    },
+    [tr],
+  );
+
+  const refreshImports = useCallback(
+    async (showError = false) => {
+      try {
+        const data = await prowlarrApi.imports();
+        setImports(data.items);
+        setGrabs(data.grabs ?? []);
+        announce(data.items);
+        if (showError) setImportError(null);
+      } catch (e) {
+        if (showError) setImportError(humanizeCaught(e));
+      }
+    },
+    [announce],
+  );
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -187,19 +271,76 @@ export default function ProwlarrScreen() {
     );
   }, [selectedCategories, selectedIndexers, sort]);
 
-  const configured = view?.status.configured ?? false;
   const hasSavedKey = view?.settings.has_api_key ?? false;
+  const configured = view?.status.configured ?? false;
+
+  // The console manual installs/sends go to (the chosen one, else the default).
+  const activeConsole = importConsole.trim() || defaultConsole.trim();
+  const pkgKey = useMemo(
+    () =>
+      imports
+        .filter(
+          (item) =>
+            item.kind === "pkg" &&
+            item.package?.title_id &&
+            (item.status === "ready" || item.status === "queued"),
+        )
+        .map((item) => `${item.id}:${item.package?.title_id}`)
+        .join(","),
+    [imports],
+  );
+
+  // Where the selected console stands: installed titles (for the "Installed" badge) and free
+  // space across its volumes (for the size warning). Quietly skipped when it does not answer.
+  useEffect(() => {
+    if (!activeConsole) {
+      setInstalledTitleIds(new Set());
+      setConsoleFree(null);
+      return;
+    }
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const installed = await appsInstalled(transferAddr(activeConsole));
+        if (!cancelled) {
+          setInstalledTitleIds(
+            new Set((installed.titles ?? []).map((title) => title.titleId.toUpperCase())),
+          );
+        }
+      } catch {
+        if (!cancelled) setInstalledTitleIds(new Set());
+      }
+      try {
+        const volumes = await listVolumes(transferAddr(activeConsole));
+        if (!cancelled) {
+          setConsoleFree(
+            volumes.reduce((sum, volume) => sum + volumeAllocatableBytes(volume), 0),
+          );
+        }
+      } catch {
+        if (!cancelled) setConsoleFree(null);
+      }
+    };
+    void check();
+    const timer = setInterval(() => {
+      void check();
+    }, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeConsole, pkgKey]);
 
   const consoleOptions: SelectOption[] = useMemo(() => {
     const known = profiles.map((p) => ({ value: p.host, label: consoleName(p.name, p.host) }));
-    const withCurrent = (current: string, noneLabel: string): SelectOption[] => {
-      const list: SelectOption[] = [{ value: "", label: noneLabel }, ...known];
-      if (current.trim() && !known.some((o) => o.value === current.trim())) {
-        list.push({ value: current.trim(), label: current.trim() });
-      }
-      return list;
-    };
-    return withCurrent(defaultConsole, tr("prowlarr_console_none", undefined, "None — ask when running"));
+    const list: SelectOption[] = [
+      { value: "", label: tr("prowlarr_console_none", undefined, "None — ask when running") },
+      ...known,
+    ];
+    if (defaultConsole.trim() && !known.some((o) => o.value === defaultConsole.trim())) {
+      list.push({ value: defaultConsole.trim(), label: defaultConsole.trim() });
+    }
+    return list;
   }, [defaultConsole, profiles, tr]);
 
   const importConsoleOptions: SelectOption[] = useMemo(() => {
@@ -229,7 +370,11 @@ export default function ProwlarrScreen() {
     const seeders = parseMinSeeders(minSeeders);
     if (seeders === null) {
       setSaveError(
-        tr("prowlarr_min_seeders_invalid", undefined, "Minimum seeders must be a whole number from 0 to 1000."),
+        tr(
+          "prowlarr_min_seeders_invalid",
+          undefined,
+          "Minimum seeders must be a whole number from 0 to 1000.",
+        ),
       );
       return;
     }
@@ -243,6 +388,8 @@ export default function ProwlarrScreen() {
         non_pkg_action: nonPkgAction,
         upload_dest: uploadDest,
         min_seeders: seeders,
+        delete_after_install: deleteAfterInstall,
+        delete_extracted_after_install: deleteExtractedAfterInstall,
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       });
       setView(updated);
@@ -259,6 +406,8 @@ export default function ProwlarrScreen() {
     applySettings,
     autoInstall,
     defaultConsole,
+    deleteAfterInstall,
+    deleteExtractedAfterInstall,
     minSeeders,
     nonPkgAction,
     runTest,
@@ -339,7 +488,7 @@ export default function ProwlarrScreen() {
           tr(
             "prowlarr_grab_sent",
             { title: release.title },
-            "Sent “{title}” to Prowlarr's download client. It will show under Imports when it finishes downloading.",
+            "Sent “{title}” to Prowlarr's download client. It shows under Waiting for download until it finishes.",
           ),
         );
         void refreshImports(false);
@@ -358,15 +507,17 @@ export default function ProwlarrScreen() {
     try {
       const data = await prowlarrApi.scan();
       setImports(data.items);
+      setGrabs(data.grabs ?? []);
+      announce(data.items);
     } catch (e) {
       setImportError(humanizeCaught(e));
     } finally {
       setScanning(false);
     }
-  }, []);
+  }, [announce]);
 
   const runImport = useCallback(
-    async (item: ProwlarrImportItem) => {
+    async (item: ProwlarrImportItem, password?: string) => {
       setRunning(item.id);
       setImportError(null);
       try {
@@ -375,6 +526,7 @@ export default function ProwlarrScreen() {
         await prowlarrApi.runImport(item.id, {
           ...(target ? { console: target } : {}),
           ...(item.kind !== "pkg" && dest ? { dest } : {}),
+          ...(password && password.trim() ? { password: password.trim() } : {}),
         });
         await refreshImports(true);
       } catch (e) {
@@ -385,6 +537,92 @@ export default function ProwlarrScreen() {
     },
     [defaultConsole, importConsole, importDest, refreshImports],
   );
+
+  /** A failed archive may be password-protected: ask for the password (optional), then retry. */
+  const retryImport = useCallback(
+    async (item: ProwlarrImportItem) => {
+      let password: string | undefined;
+      if (item.kind === "archive") {
+        const entered = await prompt({
+          title: tr("prowlarr_rar_password_title", undefined, "RAR password"),
+          message: tr(
+            "prowlarr_rar_password_message",
+            undefined,
+            "If this archive is password-protected, type its password. Leave it empty if it has none.",
+          ),
+          placeholder: tr("prowlarr_rar_password_placeholder", undefined, "Password (optional)"),
+          okLabel: tr("prowlarr_rar_password_ok", undefined, "Unpack"),
+          password: true,
+        });
+        if (entered === null) return;
+        password = entered;
+      }
+      await runImport(item, password);
+    },
+    [prompt, runImport, tr],
+  );
+
+  const forgetImport = useCallback(
+    async (item: ProwlarrImportItem, deleteFiles: boolean) => {
+      if (deleteFiles) {
+        const lines = [item.path];
+        if (item.extracted_to) lines.push(item.extracted_to);
+        const ok = await confirm({
+          title: tr("prowlarr_delete_files_title", undefined, "Delete the import and its files?"),
+          message: tr(
+            "prowlarr_delete_files_message",
+            undefined,
+            "This removes the import from the list and deletes the files below from the watch folder. It cannot be undone, and a torrent that is still seeding will stop seeding.",
+          ),
+          details: lines,
+          destructive: true,
+          confirmLabel: tr("prowlarr_delete_files_ok", undefined, "Delete files"),
+        });
+        if (!ok) return;
+      }
+      setRemoving(item.id);
+      setImportError(null);
+      try {
+        await prowlarrApi.removeImport(item.id, deleteFiles);
+        await refreshImports(true);
+      } catch (e) {
+        setImportError(humanizeCaught(e));
+      } finally {
+        setRemoving(null);
+      }
+    },
+    [confirm, refreshImports, tr],
+  );
+
+  const openFolder = useCallback(async (item: ProwlarrImportItem) => {
+    const target = item.kind === "folder" ? item.path : parentDir(item.path);
+    if (!(await openLocalPath(target))) {
+      setImportError(
+        tr("prowlarr_open_folder_failed", { path: target }, "Could not open the folder: {path}"),
+      );
+    }
+  }, [tr]);
+
+  const convertInWorkshop = useCallback(
+    (item: ProwlarrImportItem) => {
+      // Workshop can start from an archive, a game folder, an image or a package.
+      navigate("/workshop", { state: { source: item.path } });
+    },
+    [navigate],
+  );
+
+  const pkgKindLabel = (kind: string): string => {
+    switch (kind) {
+      case "base":
+        return tr("prowlarr_pkg_base", undefined, "Base");
+      case "patch":
+        return tr("prowlarr_pkg_patch", undefined, "Update");
+      case "dlc":
+        return tr("prowlarr_pkg_dlc", undefined, "DLC");
+      default:
+        return kind;
+    }
+  };
 
   const statusLabel = (value: ProwlarrImportStatus): string => {
     switch (value) {
@@ -402,19 +640,6 @@ export default function ProwlarrScreen() {
         return tr("prowlarr_status_extracting", undefined, "Unpacking…");
       case "extracted":
         return tr("prowlarr_status_extracted", undefined, "Unpacked");
-    }
-  };
-
-  const pkgKindLabel = (kind: string): string => {
-    switch (kind) {
-      case "base":
-        return tr("prowlarr_pkg_base", undefined, "Base");
-      case "patch":
-        return tr("prowlarr_pkg_patch", undefined, "Update");
-      case "dlc":
-        return tr("prowlarr_pkg_dlc", undefined, "DLC");
-      default:
-        return kind;
     }
   };
 
@@ -444,14 +669,20 @@ export default function ProwlarrScreen() {
         {
           version: testResult.version,
           indexers: testResult.indexers.filter((i) => i.enable).length,
-          clients: testResult.download_clients.filter((c) => c.enable).length,
+          clients: enabledClients.length,
         },
         "Connected to Prowlarr {version}: {indexers} enabled indexer(s), {clients} download client(s).",
       )
     : null;
 
+  const hasNonPkgReady = imports.some(
+    (item) => (item.kind === "other" || item.kind === "folder") && item.status === "ready",
+  );
+
   return (
     <div className="app-page flex flex-col gap-3">
+      {confirmDialog}
+      {promptDialog}
       <PageHeader
         icon={Search}
         title={tr("prowlarr_title", undefined, "Prowlarr")}
@@ -501,6 +732,64 @@ export default function ProwlarrScreen() {
         </Callout>
       )}
 
+      {/* Beginner guide */}
+      <Card
+        title={tr("prowlarr_guide_title", undefined, "How to set it up")}
+        icon={BookOpen}
+        right={
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={showGuide ? <EyeOff size={14} /> : <Eye size={14} />}
+            onClick={() => setShowGuide((v) => !v)}
+          >
+            {showGuide
+              ? tr("prowlarr_guide_hide", undefined, "Hide guide")
+              : tr("prowlarr_guide_show", undefined, "Show guide")}
+          </Button>
+        }
+      >
+        {showGuide && (
+          <ol className="list-decimal space-y-2 ps-5 text-sm leading-relaxed">
+            <li>
+              {tr(
+                "prowlarr_guide_step1",
+                undefined,
+                "In Prowlarr open Settings › Download Clients and look at the client Prowlarr grabs with (for example qBittorrent). Note its Category; Prowlarr's default is “prowlarr”.",
+              )}
+            </li>
+            <li>
+              {tr(
+                "prowlarr_guide_step2",
+                undefined,
+                "In that download client (e.g. qBittorrent) make sure the same category exists and note its save folder. qBittorrent saves a category into its default save folder plus the category's save path (e.g. category “prowlarr” with save path “prowlarr” under /downloads/torrents becomes /downloads/torrents/prowlarr).",
+              )}
+            </li>
+            <li>
+              {tr(
+                "prowlarr_guide_step3",
+                undefined,
+                "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), set Watch folder to that category's save folder as seen by the computer running PS5Upload, press Save, then Test connection. The test shows which client and category Prowlarr uses. In Docker, use the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr), not the path on your desktop.",
+              )}
+            </li>
+            <li>
+              {tr(
+                "prowlarr_guide_step4",
+                undefined,
+                "Search for a game and press Grab on a release. Prowlarr sends it to the download client; it shows under Waiting for download until the download finishes.",
+              )}
+            </li>
+            <li>
+              {tr(
+                "prowlarr_guide_step5",
+                undefined,
+                "Finished downloads show under Imports: .pkg packages get Install on PS5, archives unpack by themselves, and other files get Send to PS5. With Install finished packages by themselves turned on, packages are installed as soon as they arrive.",
+              )}
+            </li>
+          </ol>
+        )}
+      </Card>
+
       {/* Search */}
       <Card
         title={tr("prowlarr_search_title", undefined, "Search releases")}
@@ -513,11 +802,18 @@ export default function ProwlarrScreen() {
           ) : undefined
         }
       >
+        <p className="mb-4 text-sm text-[var(--color-muted)]">
+          {tr(
+            "prowlarr_search_help",
+            undefined,
+            "1. Type a game name below. 2. Keep the console categories (or change them). 3. Press Search, then Grab on the release you want.",
+          )}
+        </p>
         <form onSubmit={(e) => void search(e)} className="space-y-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <Input
-              label={tr("prowlarr_query", undefined, "Search")}
-              placeholder={tr("prowlarr_query_placeholder", undefined, "Game title, release name…")}
+              label={tr("prowlarr_query", undefined, "1. Game or release name")}
+              placeholder={tr("prowlarr_query_placeholder", undefined, "e.g. Astro Bot, or a release name")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               leftIcon={<Search size={14} />}
@@ -534,10 +830,21 @@ export default function ProwlarrScreen() {
           </div>
 
           <div className="space-y-1">
-            <p className="text-xs font-medium text-[var(--color-muted)]">
-              {tr("prowlarr_categories", undefined, "Categories")}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[var(--color-muted)]">
+                {tr("prowlarr_categories", undefined, "2. Categories")}
+              </p>
+              {selectedCategories.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategories([])}
+                  className="text-xs font-medium text-[var(--color-accent-bright)] hover:underline"
+                >
+                  {tr("prowlarr_categories_clear", undefined, "Search every category")}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
               {CATEGORY_PRESETS.map((preset) => {
                 const active = selectedCategories.includes(preset.id);
                 return (
@@ -546,7 +853,7 @@ export default function ProwlarrScreen() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => toggleCategory(preset.id)}
-                    className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    className={`max-w-full rounded-full border px-3 py-1 text-start text-xs leading-snug font-medium break-words whitespace-normal transition-colors ${
                       active
                         ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
                         : "border-[var(--color-border-strong)] text-[var(--color-muted)] hover:text-[var(--color-text)]"
@@ -557,19 +864,21 @@ export default function ProwlarrScreen() {
                 );
               })}
             </div>
-            {selectedCategories.length === 0 && (
-              <p className="text-xs text-[var(--color-muted)]">
-                {tr("prowlarr_categories_all", undefined, "No category chosen: every category is searched.")}
-              </p>
-            )}
+            <p className="text-xs text-[var(--color-muted)]">
+              {tr(
+                "prowlarr_categories_hint",
+                undefined,
+                "Prowlarr has no separate PS5 category: PS5 releases are usually filed under Console or PS3 / PS5 releases. Click a chip to turn it off; with none chosen every category (films, music, books…) is searched.",
+              )}
+            </p>
           </div>
 
           {enabledIndexers.length > 0 && (
             <div className="space-y-1">
               <p className="text-xs font-medium text-[var(--color-muted)]">
-                {tr("prowlarr_indexers", undefined, "Indexers")}
+                {tr("prowlarr_indexers", undefined, "Indexers (optional)")}
               </p>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {enabledIndexers.map((indexer) => {
                   const active = selectedIndexers.includes(indexer.id);
                   return (
@@ -578,7 +887,7 @@ export default function ProwlarrScreen() {
                       type="button"
                       aria-pressed={active}
                       onClick={() => toggleIndexer(indexer.id)}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                      className={`max-w-full rounded-full border px-3 py-1 text-start text-xs leading-snug font-medium break-words whitespace-normal transition-colors ${
                         active
                           ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
                           : "border-[var(--color-border-strong)] text-[var(--color-muted)] hover:text-[var(--color-text)]"
@@ -619,7 +928,7 @@ export default function ProwlarrScreen() {
                   ? tr(
                       "prowlarr_no_search_body",
                       undefined,
-                      "Type a name above and pick a result to send to Prowlarr's download client.",
+                      "Type a game name above, press Search, and pick a result with Grab.",
                     )
                   : tr(
                       "prowlarr_not_configured",
@@ -641,7 +950,7 @@ export default function ProwlarrScreen() {
               message={tr(
                 "prowlarr_no_results_body",
                 undefined,
-                "Try a shorter name, other categories, or lower the minimum seeders in the settings.",
+                "Try a shorter name, a category the game may be filed under, or lower the minimum seeders in the settings.",
               )}
             />
           )}
@@ -670,68 +979,74 @@ export default function ProwlarrScreen() {
                   />
                 </div>
               </div>
-              <ul className="divide-y divide-[var(--color-border)]">
-                {shownReleases.map((release) => {
-                  const key = releaseKey(release);
-                  const busy = grabbing === key;
-                  const cats = categoryName(release.categories);
-                  const age = formatAge(release.publish_date);
-                  return (
-                    <li key={key} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 space-y-1">
-                        <p className="font-medium break-words">{release.title}</p>
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-muted)]">
-                          <Badge tone="neutral" size="sm">
-                            {release.indexer || tr("prowlarr_unknown_indexer", undefined, "Indexer")}
-                          </Badge>
-                          {release.protocol && release.protocol !== "torrent" && (
+              {/* About ten releases at a time; the rest scroll inside the card. */}
+              <div className="max-h-[44rem] overflow-y-auto pe-1">
+                <ul className="divide-y divide-[var(--color-border)]">
+                  {shownReleases.map((release) => {
+                    const key = releaseKey(release);
+                    const busy = grabbing === key;
+                    const cats = categoryName(release.categories);
+                    const age = formatAge(release.publish_date);
+                    return (
+                      <li
+                        key={key}
+                        className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <p className="font-medium break-words">{release.title}</p>
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-muted)]">
                             <Badge tone="neutral" size="sm">
-                              {release.protocol}
+                              {release.indexer || tr("prowlarr_unknown_indexer", undefined, "Indexer")}
                             </Badge>
-                          )}
-                          {cats && <span>{cats}</span>}
-                          <span>{formatBytes(release.size)}</span>
-                          {release.seeders !== null && (
-                            <span>
-                              {tr("prowlarr_seeders", { count: release.seeders }, "{count} seeders")}
-                            </span>
-                          )}
-                          {release.leechers !== null && release.leechers > 0 && (
-                            <span>
-                              {tr("prowlarr_leechers", { count: release.leechers }, "{count} leechers")}
-                            </span>
-                          )}
-                          {age && <span>{tr("prowlarr_age", { age }, "{age} ago")}</span>}
+                            {release.protocol && release.protocol !== "torrent" && (
+                              <Badge tone="neutral" size="sm">
+                                {release.protocol}
+                              </Badge>
+                            )}
+                            {cats && <span>{cats}</span>}
+                            <span>{formatBytes(release.size)}</span>
+                            {release.seeders !== null && (
+                              <span>
+                                {tr("prowlarr_seeders", { count: release.seeders }, "{count} seeders")}
+                              </span>
+                            )}
+                            {release.leechers !== null && release.leechers > 0 && (
+                              <span>
+                                {tr("prowlarr_leechers", { count: release.leechers }, "{count} leechers")}
+                              </span>
+                            )}
+                            {age && <span>{tr("prowlarr_age", { age }, "{age} ago")}</span>}
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {release.info_url && (
-                          <a
-                            href={release.info_url}
-                            target="_blank"
-                            rel="noreferrer noopener"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--color-muted)] hover:text-[var(--color-text)]"
-                            aria-label={tr("prowlarr_open_details", undefined, "Open the release page")}
-                            title={tr("prowlarr_open_details", undefined, "Open the release page")}
+                        <div className="flex shrink-0 items-center gap-1">
+                          {release.info_url && (
+                            <a
+                              href={release.info_url}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--color-muted)] hover:text-[var(--color-text)]"
+                              aria-label={tr("prowlarr_open_details", undefined, "Open the release page")}
+                              title={tr("prowlarr_open_details", undefined, "Open the release page")}
+                            >
+                              <ExternalLink size={14} />
+                            </a>
+                          )}
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            loading={busy}
+                            disabled={grabbing !== null}
+                            leftIcon={<Download size={14} />}
+                            onClick={() => void grab(release)}
                           >
-                            <ExternalLink size={14} />
-                          </a>
-                        )}
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          loading={busy}
-                          disabled={grabbing !== null}
-                          leftIcon={<Download size={14} />}
-                          onClick={() => void grab(release)}
-                        >
-                          {tr("prowlarr_grab", undefined, "Grab")}
-                        </Button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                            {tr("prowlarr_grab", undefined, "Grab")}
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             </>
           )}
         </div>
@@ -758,7 +1073,7 @@ export default function ProwlarrScreen() {
             {tr(
               "prowlarr_imports_help",
               undefined,
-              "Finished downloads in the watch folder appear here. Packages are installed through the engine queue; other content is uploaded only when the settings say so.",
+              "Grabbed releases show under Waiting for download first. When a download finishes in the watch folder it appears here: .pkg packages get Install on PS5, archives unpack by themselves, and other content gets Send to PS5 (or Workshop to convert it).",
             )}
           </p>
 
@@ -772,6 +1087,40 @@ export default function ProwlarrScreen() {
                 )}
               </p>
             </Callout>
+          )}
+
+          {grabs.length > 0 && (
+            <div className="rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
+              <div className="mb-1 flex items-center gap-2 text-sm font-medium">
+                <Clock size={14} className="text-[var(--color-accent-bright)]" />
+                {tr("prowlarr_waiting_title", undefined, "Waiting for download")}
+              </div>
+              <p className="mb-2 text-xs text-[var(--color-muted)]">
+                {tr(
+                  "prowlarr_waiting_help",
+                  undefined,
+                  "Prowlarr sent these to your download client. A download shows under Imports below as soon as it finishes in the watch folder; progress is in your download client.",
+                )}
+              </p>
+              <ul className="divide-y divide-[var(--color-border)]">
+                {grabs.map((grab) => (
+                  <li key={grab.id} className="flex flex-col gap-1 py-2 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="break-words text-sm">{grab.title}</p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-muted)]">
+                      {grab.indexer && (
+                        <Badge tone="neutral" size="sm">
+                          {grab.indexer}
+                        </Badge>
+                      )}
+                      {grab.size > 0 && <span>{formatBytes(grab.size)}</span>}
+                      <span>
+                        {tr("prowlarr_sent_ago", { when: formatSince(grab.grabbed_ms) }, "Sent {when}")}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {importError && (
@@ -788,7 +1137,7 @@ export default function ProwlarrScreen() {
                 onChange={(e) => setImportConsole(e.target.value)}
                 options={importConsoleOptions}
               />
-              {imports.some((i) => (i.kind === "other" || i.kind === "folder") && i.status === "ready") && (
+              {hasNonPkgReady && (
                 <Input
                   label={tr("prowlarr_import_dest", undefined, "Destination on the PS5 for “Send”")}
                   placeholder="/data/ps5upload"
@@ -811,26 +1160,37 @@ export default function ProwlarrScreen() {
               message={tr(
                 "prowlarr_no_imports_body",
                 undefined,
-                "When a download finishes in the watch folder, it shows up here.",
+                "Grab a release under Search, or put a file into the watch folder. When the download finishes it shows up here automatically.",
               )}
             />
           ) : (
             <ul className="divide-y divide-[var(--color-border)]">
-              {imports.map((item) => (
-                <li key={item.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="font-medium break-words">{item.name}</p>
-                      <Badge tone="neutral" size="sm">
-                        {importKindLabel(item.kind)}
-                      </Badge>
-                      <Badge tone={importStatusTone(item.status)} size="sm">
-                        {statusLabel(item.status)}
-                      </Badge>
-                    </div>
-                    {item.package && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        {item.package.platform && (
+              {imports.map((item) => {
+                const displayName = item.package?.title || item.name;
+                const releaseName = item.group && item.group !== item.name ? item.group : "";
+                const titleId = item.package?.title_id?.toUpperCase() ?? "";
+                const installed = titleId !== "" && installedTitleIds.has(titleId);
+                const tooBig =
+                  item.kind === "pkg" &&
+                  consoleFree !== null &&
+                  item.size > 0 &&
+                  item.size > consoleFree;
+                const busy = running === item.id || removing === item.id;
+                const canRemove = item.status !== "queued" && item.status !== "extracting";
+                return (
+                  <li
+                    key={item.id}
+                    className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={importStatusTone(item.status)} size="sm">
+                          {statusLabel(item.status)}
+                        </Badge>
+                        <Badge tone="neutral" size="sm">
+                          {importKindLabel(item.kind)}
+                        </Badge>
+                        {item.package?.platform && (
                           <Badge
                             tone={
                               item.package.platform === "ps5"
@@ -844,64 +1204,148 @@ export default function ProwlarrScreen() {
                             {item.package.platform.toUpperCase()}
                           </Badge>
                         )}
-                        {item.package.kind && (
+                        {item.package?.kind && (
                           <Badge tone="neutral" size="sm">
                             {pkgKindLabel(item.package.kind)}
                           </Badge>
                         )}
-                        {(item.package.title || item.package.title_id) && (
-                          <span className="font-medium text-[var(--color-text)]">
-                            {item.package.title || item.package.title_id}
-                          </span>
+                        {installed && (
+                          <Badge tone="good" size="sm" icon={CheckCircle2}>
+                            {tr("prowlarr_installed_badge", undefined, "Installed on PS5")}
+                          </Badge>
                         )}
-                        {item.package.title_id && item.package.title && (
-                          <span className="font-mono text-[var(--color-muted)]">
-                            {item.package.title_id}
-                          </span>
+                        {tooBig && (
+                          <Badge tone="warn" size="sm">
+                            {tr("prowlarr_no_space_badge", undefined, "Not enough free space")}
+                          </Badge>
                         )}
-                        {item.package.app_ver && (
-                          <span className="text-[var(--color-muted)]">
-                            {tr("prowlarr_pkg_version", { version: item.package.app_ver }, "v{version}")}
-                          </span>
-                        )}
+                        <p className="font-medium break-words">{displayName}</p>
                       </div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-muted)]">
-                      {item.group && item.group !== item.name && <span>{item.group}</span>}
-                      <span>{formatBytes(item.size)}</span>
-                      {item.console && <span>{tr("prowlarr_on_console", { console: item.console }, "→ {console}")}</span>}
-                      {item.queue_item && <span>{item.queue_item}</span>}
+                      {(item.package?.title_id || item.package?.app_ver || releaseName || item.size > 0) && (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-muted)]">
+                          {item.package?.title_id && (
+                            <span className="font-mono">{item.package.title_id}</span>
+                          )}
+                          {item.package?.app_ver && (
+                            <span>
+                              {tr("prowlarr_pkg_version", { version: item.package.app_ver }, "v{version}")}
+                            </span>
+                          )}
+                          {releaseName && <span>{releaseName}</span>}
+                          <span>{formatBytes(item.size)}</span>
+                          {item.console && (
+                            <span>{tr("prowlarr_on_console", { console: item.console }, "→ {console}")}</span>
+                          )}
+                          {item.queue_item && <span>{item.queue_item}</span>}
+                        </div>
+                      )}
+                      <p className="break-all font-mono text-[11px] text-[var(--color-muted)]">{item.path}</p>
+                      {item.error && <p className="text-xs text-[var(--color-danger)]">{item.error}</p>}
+                      {item.kind === "archive" && item.status === "ready" && (
+                        <p className="text-xs text-[var(--color-muted)]">
+                          {tr(
+                            "prowlarr_archive_note",
+                            undefined,
+                            "The archive is unpacked by itself; what it holds appears as separate imports.",
+                          )}
+                        </p>
+                      )}
                     </div>
-                    <p className="break-all font-mono text-[11px] text-[var(--color-muted)]">{item.path}</p>
-                    {item.error && <p className="text-xs text-[var(--color-danger)]">{item.error}</p>}
-                    {item.kind === "archive" && item.status === "ready" && (
-                      <p className="text-xs text-[var(--color-muted)]">
-                        {tr(
-                          "prowlarr_archive_note",
-                          undefined,
-                          "Archives are not installed automatically: unpack it, or send it with Upload & Install.",
+                    <div className="flex shrink-0 flex-wrap items-center gap-1">
+                      {item.status === "ready" && item.kind !== "archive" && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          loading={busy}
+                          disabled={running !== null || removing !== null}
+                          leftIcon={item.kind === "pkg" ? <Play size={14} /> : <FolderOpen size={14} />}
+                          onClick={() => void runImport(item)}
+                        >
+                          {item.kind === "pkg"
+                            ? tr("prowlarr_install_now", undefined, "Install on PS5")
+                            : tr("prowlarr_send_now", undefined, "Send to PS5")}
+                        </Button>
+                      )}
+                      {item.status === "failed" && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          loading={busy}
+                          disabled={running !== null || removing !== null}
+                          leftIcon={<RefreshCw size={14} />}
+                          onClick={() => void retryImport(item)}
+                        >
+                          {tr("prowlarr_retry", undefined, "Retry")}
+                        </Button>
+                      )}
+                      {(item.status === "ready" ||
+                        item.status === "failed" ||
+                        item.status === "extracted") &&
+                        item.kind !== "folder" && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={busy}
+                            leftIcon={<Hammer size={14} />}
+                            title={tr(
+                              "prowlarr_workshop_title",
+                              undefined,
+                              "Open in Workshop to convert it (package, image, folder or backport)",
+                            )}
+                            onClick={() => convertInWorkshop(item)}
+                          >
+                            {tr("prowlarr_workshop", undefined, "Workshop")}
+                          </Button>
                         )}
-                      </p>
-                    )}
-                  </div>
-                  {item.status === "ready" && item.kind !== "archive" && (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        loading={running === item.id}
-                        disabled={running !== null}
-                        leftIcon={item.kind === "pkg" ? <Play size={14} /> : <FolderOpen size={14} />}
-                        onClick={() => void runImport(item)}
-                      >
-                        {item.kind === "pkg"
-                          ? tr("prowlarr_install_now", undefined, "Install on PS5")
-                          : tr("prowlarr_send_now", undefined, "Send to PS5")}
-                      </Button>
+                      {isDesktop && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          leftIcon={<FolderOpen size={14} />}
+                          title={tr("prowlarr_open_folder", undefined, "Open the folder")}
+                          aria-label={tr("prowlarr_open_folder", undefined, "Open the folder")}
+                          onClick={() => void openFolder(item)}
+                        />
+                      )}
+                      {canRemove && (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            leftIcon={<X size={14} />}
+                            title={tr(
+                              "prowlarr_forget_title",
+                              undefined,
+                              "Remove from the list (the files stay)",
+                            )}
+                            aria-label={tr("prowlarr_forget_title", undefined, "Remove from the list (the files stay)")}
+                            onClick={() => void forgetImport(item, false)}
+                          />
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            leftIcon={<Trash2 size={14} />}
+                            title={tr(
+                              "prowlarr_delete_files",
+                              undefined,
+                              "Remove from the list and delete the files",
+                            )}
+                            aria-label={tr(
+                              "prowlarr_delete_files",
+                              undefined,
+                              "Remove from the list and delete the files",
+                            )}
+                            onClick={() => void forgetImport(item, true)}
+                          />
+                        </>
+                      )}
                     </div>
-                  )}
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -912,6 +1356,13 @@ export default function ProwlarrScreen() {
         title={tr("prowlarr_settings_title", undefined, "Connection & settings")}
         icon={SlidersHorizontal}
       >
+        <p className="mb-4 text-sm text-[var(--color-muted)]">
+          {tr(
+            "prowlarr_settings_help",
+            undefined,
+            "Fill this in once: Prowlarr URL, API key and the watch folder, then press Save and Test connection. The test tells you which category Prowlarr saves grabs into.",
+          )}
+        </p>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -925,7 +1376,11 @@ export default function ProwlarrScreen() {
               placeholder="http://127.0.0.1:9696"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              hint={tr("prowlarr_url_hint", undefined, "The address you open Prowlarr at, with http:// or https://.")}
+              hint={tr(
+                "prowlarr_url_hint",
+                undefined,
+                "The address you open Prowlarr at, with http:// or https://. The engine must be able to reach it.",
+              )}
             />
             <Input
               label={tr("prowlarr_api_key", undefined, "API key")}
@@ -942,7 +1397,11 @@ export default function ProwlarrScreen() {
             />
             <Input
               label={tr("prowlarr_watch_folder", undefined, "Watch folder on this computer")}
-              placeholder={tr("prowlarr_watch_folder_placeholder", undefined, "The download client's save folder for its category")}
+              placeholder={tr(
+                "prowlarr_watch_folder_placeholder",
+                undefined,
+                "The download client's save folder for its category",
+              )}
               value={watchFolder}
               onChange={(e) => setWatchFolder(e.target.value)}
               hint={
@@ -950,7 +1409,7 @@ export default function ProwlarrScreen() {
                   ? tr(
                       "prowlarr_watch_folder_hint_cat",
                       { category: detectedCategory },
-                      "Prowlarr saves grabs into category “{category}”. Set this to that category's save folder on this computer.",
+                      "Prowlarr saves grabs into category “{category}”. Set this to that category's save folder on this computer (in Docker: the path inside the engine container).",
                     )
                   : tr(
                       "prowlarr_watch_folder_hint",
@@ -964,7 +1423,11 @@ export default function ProwlarrScreen() {
               value={defaultConsole}
               onChange={(e) => setDefaultConsole(e.target.value)}
               options={consoleOptions}
-              hint={tr("prowlarr_default_console_hint", undefined, "Installs and uploads go here unless another console is chosen.")}
+              hint={tr(
+                "prowlarr_default_console_hint",
+                undefined,
+                "Installs and uploads go here unless another console is chosen above the Imports list.",
+              )}
             />
             <Input
               label={tr("prowlarr_min_seeders", undefined, "Minimum seeders")}
@@ -985,9 +1448,36 @@ export default function ProwlarrScreen() {
             hint={tr(
               "prowlarr_auto_install_hint",
               undefined,
-              "A finished .pkg is queued for the default console. Off: it waits as “ready” under Imports until you run it.",
+              "A finished .pkg is queued for the default console in order: base, update, then DLC. Off: it waits as “Ready” under Imports until you press Install on PS5.",
             )}
           />
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Toggle
+              checked={deleteAfterInstall}
+              onChange={setDeleteAfterInstall}
+              label={tr("prowlarr_delete_after_install", undefined, "Delete the .pkg after it is installed")}
+              hint={tr(
+                "prowlarr_delete_after_install_hint",
+                undefined,
+                "Frees the space the package took in the watch folder. Off: the file stays, so the torrent can keep seeding.",
+              )}
+            />
+            <Toggle
+              checked={deleteExtractedAfterInstall}
+              onChange={setDeleteExtractedAfterInstall}
+              label={tr(
+                "prowlarr_delete_extracted_after_install",
+                undefined,
+                "Delete the unpacked copy (.extracted) once its packages are installed",
+              )}
+              hint={tr(
+                "prowlarr_delete_extracted_after_install_hint",
+                undefined,
+                "Removes the archive's unpacked folder after its last package is installed. The archive file itself is kept unless the toggle beside this one is on.",
+              )}
+            />
+          </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Select
@@ -995,8 +1485,18 @@ export default function ProwlarrScreen() {
               value={nonPkgAction}
               onChange={(e) => setNonPkgAction(e.target.value as ProwlarrNonPkgAction)}
               options={[
-                { value: "ignore", label: tr("prowlarr_non_pkg_ignore", undefined, "Leave it in the folder (listed as ignored)") },
-                { value: "send", label: tr("prowlarr_non_pkg_send", undefined, "Upload it to the console") },
+                {
+                  value: "ignore",
+                  label: tr(
+                    "prowlarr_non_pkg_ignore",
+                    undefined,
+                    "Leave it in the folder, listed as Ignored (you can still Send it by hand)",
+                  ),
+                },
+                {
+                  value: "send",
+                  label: tr("prowlarr_non_pkg_send", undefined, "Upload it to the console by itself"),
+                },
               ]}
             />
             {nonPkgAction === "send" && (
@@ -1005,7 +1505,11 @@ export default function ProwlarrScreen() {
                 placeholder="/data/ps5upload"
                 value={uploadDest}
                 onChange={(e) => setUploadDest(e.target.value)}
-                hint={tr("prowlarr_upload_dest_hint", undefined, "A folder on the console, such as /data/ps5upload, /mnt/ext0 or /mnt/usb0.")}
+                hint={tr(
+                  "prowlarr_upload_dest_hint",
+                  undefined,
+                  "A folder on the console, such as /data/ps5upload, /mnt/ext0 or /mnt/usb0.",
+                )}
               />
             )}
           </div>

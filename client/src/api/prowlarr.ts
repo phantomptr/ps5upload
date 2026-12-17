@@ -20,6 +20,10 @@ export interface ProwlarrSettings {
   /** Where `non_pkg_action: send` uploads files on the console. */
   upload_dest: string;
   min_seeders: number;
+  /** Delete a `.pkg` from the watch folder once its install finished (off: keep it, for seeding). */
+  delete_after_install: boolean;
+  /** Delete an archive's unpacked copy under `.extracted` when all its packages are installed. */
+  delete_extracted_after_install: boolean;
 }
 
 export interface ProwlarrStatus {
@@ -48,6 +52,8 @@ export interface ProwlarrSettingsPatch {
   non_pkg_action?: ProwlarrNonPkgAction;
   upload_dest?: string;
   min_seeders?: number;
+  delete_after_install?: boolean;
+  delete_extracted_after_install?: boolean;
 }
 
 export interface ProwlarrIndexer {
@@ -151,10 +157,25 @@ export interface ProwlarrImportItem {
   error?: string;
   /** For a `.pkg`: the game inside it, when the engine could read the header and SFO. */
   package?: ProwlarrPackageInfo;
+  /** For an unpacked archive: the folder under `<watch>/.extracted/` it was unpacked into. */
+  extracted_to?: string;
+}
+
+/** A release sent to Prowlarr's download client, shown until an import follows it (or a day). */
+export interface ProwlarrGrab {
+  id: string;
+  title: string;
+  indexer: string;
+  size: number;
+  protocol: string;
+  guid: string;
+  grabbed_ms: number;
 }
 
 export interface ProwlarrImports {
   items: ProwlarrImportItem[];
+  /** Grabs the download client is still working on (no import has shown up for them yet). */
+  grabs?: ProwlarrGrab[];
 }
 
 /** Search across indexers and a grab can take a while; the engine waits for Prowlarr. */
@@ -194,7 +215,7 @@ export const prowlarrApi = {
     if (params.offset !== undefined) qs.set("offset", String(params.offset));
     return call<ProwlarrSearchResult>(`/search?${qs.toString()}`, LONG);
   },
-  grab: (release: Pick<ProwlarrRelease, "indexer_id" | "guid" | "title">) =>
+  grab: (release: Pick<ProwlarrRelease, "indexer_id" | "guid" | "title" | "indexer" | "size" | "protocol">) =>
     call<{ ok: boolean }>("/grab", {
       ...LONG,
       method: "POST",
@@ -202,13 +223,22 @@ export const prowlarrApi = {
         indexer_id: release.indexer_id,
         guid: release.guid,
         title: release.title,
+        indexer: release.indexer,
+        size: release.size,
+        protocol: release.protocol,
       }),
     }),
   imports: () => call<ProwlarrImports>("/imports"),
   scan: () => call<ProwlarrImports>("/imports/scan", { ...LONG, method: "POST" }),
-  runImport: (id: string, options?: { console?: string; dest?: string }) =>
+  runImport: (id: string, options?: { console?: string; dest?: string; password?: string }) =>
     call<{ ok: boolean; item: ProwlarrImportItem }>(
       `/imports/${encodeURIComponent(id)}/run`,
       { ...LONG, method: "POST", body: JSON.stringify(options ?? {}) },
+    ),
+  /** Forget an import, optionally deleting its file or folder inside the watch folder too. */
+  removeImport: (id: string, deleteFiles: boolean) =>
+    call<{ ok: boolean; id: string }>(
+      `/imports/${encodeURIComponent(id)}/remove`,
+      { ...LONG, method: "POST", body: JSON.stringify({ delete_files: deleteFiles }) },
     ),
 };

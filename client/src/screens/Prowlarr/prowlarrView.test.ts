@@ -3,9 +3,11 @@ import {
   CATEGORY_PRESETS,
   categoryName,
   formatAge,
+  formatSince,
   importKindLabel,
   loadSearchPrefs,
   importStatusTone,
+  parentDir,
   parseMinSeeders,
   releaseKey,
   saveSearchPrefs,
@@ -121,10 +123,18 @@ describe("remembered search choices", () => {
     const prefs = { categories: [1000, 1080], indexers: [2, 3], sort: "date" as const };
     expect(loadSearchPrefs(saveSearchPrefs(prefs))).toEqual(prefs);
   });
-  it("falls back for missing or broken input", () => {
-    expect(loadSearchPrefs(null)).toEqual({ categories: [], indexers: [], sort: "seeders" });
-    expect(loadSearchPrefs("{not json")).toEqual({ categories: [], indexers: [], sort: "seeders" });
-    expect(loadSearchPrefs("42")).toEqual({ categories: [], indexers: [], sort: "seeders" });
+  it("falls back to the console categories for missing or broken input", () => {
+    const defaults = { categories: [1000, 1080, 1180], indexers: [], sort: "seeders" };
+    expect(loadSearchPrefs(null)).toEqual(defaults);
+    expect(loadSearchPrefs("{not json")).toEqual(defaults);
+    expect(loadSearchPrefs("42")).toEqual(defaults);
+  });
+  it("keeps an empty category list the user chose on purpose", () => {
+    expect(loadSearchPrefs(JSON.stringify({ categories: [], indexers: [], sort: "seeders" }))).toEqual({
+      categories: [],
+      indexers: [],
+      sort: "seeders",
+    });
   });
   it("drops unknown categories, bad indexers and unknown sorts", () => {
     expect(
@@ -136,5 +146,22 @@ describe("remembered search choices", () => {
         }),
       ),
     ).toEqual({ categories: [1000], indexers: [2], sort: "seeders" });
+  });
+});
+
+describe("time since and folders", () => {
+  const now = Date.parse("2026-12-17T12:00:00Z");
+  it("says just now, then minutes, hours and days", () => {
+    expect(formatSince(now - 20_000, now)).toBe("just now");
+    expect(formatSince(now - 12 * 60_000, now)).toBe("12m");
+    expect(formatSince(now - 3 * 3_600_000, now)).toBe("3h");
+    expect(formatSince(now - 2 * 86_400_000, now)).toBe("2d");
+  });
+  it("finds the folder that holds a path", () => {
+    expect(parentDir("/storage/downloads/torrents/game.pkg")).toBe("/storage/downloads/torrents");
+    expect(parentDir("/storage/downloads/torrents/")).toBe("/storage/downloads");
+    expect(parentDir("game.pkg")).toBe("");
+    expect(parentDir("/game.pkg")).toBe("/");
+    expect(parentDir("C:\\Games\\game.pkg")).toBe("C:\\Games");
   });
 });

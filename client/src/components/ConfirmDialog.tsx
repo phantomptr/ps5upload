@@ -417,6 +417,8 @@ export interface PromptOptions {
   okLabel?: string;
   /** Cancel button label. Defaults to "Cancel". */
   cancelLabel?: string;
+  /** Hide what is typed (a password or key). */
+  password?: boolean;
 }
 
 interface PromptPending extends PromptOptions {
@@ -505,6 +507,8 @@ export function usePrompt(): {
         )}
         <input
           ref={inputRef}
+          type={pending.password ? "password" : "text"}
+          autoComplete={pending.password ? "off" : undefined}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
