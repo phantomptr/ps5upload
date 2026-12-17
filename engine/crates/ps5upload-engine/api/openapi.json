@@ -1853,6 +1853,22 @@
         ],
         "type": "object"
       },
+      "Category": {
+        "description": "One indexer category, flattened from Prowlarr's nested `categories` list. Prowlarr sends\nsome with only an id (site categories): `name` is then empty.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "Change": {
         "description": "One key that differs between two snapshots.",
         "properties": {
@@ -6603,6 +6619,23 @@
         },
         "required": [
           "title_id"
+        ],
+        "type": "object"
+      },
+      "GrabBody": {
+        "properties": {
+          "guid": {
+            "type": "string"
+          },
+          "indexer_id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "indexer_id"
         ],
         "type": "object"
       },
@@ -11685,6 +11718,14 @@
         ],
         "type": "object"
       },
+      "NonPkgAction": {
+        "description": "What to do with finished downloads that are not a `.pkg`.",
+        "enum": [
+          "ignore",
+          "send"
+        ],
+        "type": "string"
+      },
       "NotifClearResult": {
         "description": "Result of clearing the notification ring.",
         "properties": {
@@ -12498,137 +12539,6 @@
         "required": [
           "drive"
         ],
-        "type": "object"
-      },
-      "Patch": {
-        "properties": {
-          "close_notice": {
-            "description": "\"After a game is closed\": a notice on the PS5 when the check that follows ends (#1187).",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "console_drive": {
-            "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none (#885).",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "console_keep": {
-            "description": "Versions of each save kept on that drive, 1 to 50; 0: as many as `keep`.",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "decrypted_copy": {
-            "description": "By user: a decrypted copy with each backup of a PS5 save.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "every_hours": {
-            "description": "Hours between interval passes, 1 to 168 (clears `every_minutes`).",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "every_minutes": {
-            "description": "Minutes between interval passes, 10 to 10080 (10 min, 30 min, 1 hour, 6 hours, a day…).",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "folders": {
-            "description": "Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "game_names": {
-            "description": "By user: name a game's new folder after the game too.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "hosts": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "keep": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "layout": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Layout"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "`by_game` or `by_user` (#886)."
-          },
-          "mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Mode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "target": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "users": {
-            "items": {
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "users_skip": {
-            "description": "Console users left out of the backup (with `users` empty: everyone but these).",
-            "items": {
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
         "type": "object"
       },
       "PatchBody": {
@@ -14747,6 +14657,74 @@
         "description": "Written by hand in the engine: the source has no field list for this.",
         "x-rust-type": "Relay"
       },
+      "Release": {
+        "description": "A search result, normalized: no proxy links (they carry the API key), only what the app\nshows and what a grab needs.",
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/Category"
+            },
+            "type": "array"
+          },
+          "guid": {
+            "type": "string"
+          },
+          "indexer": {
+            "type": "string"
+          },
+          "indexer_id": {
+            "type": "integer"
+          },
+          "info_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "leechers": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "publish_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seeders": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "guid",
+          "title",
+          "indexer_id",
+          "indexer",
+          "size",
+          "seeders",
+          "leechers",
+          "publish_date",
+          "protocol",
+          "categories",
+          "info_url"
+        ],
+        "type": "object"
+      },
       "ReleaseBody": {
         "properties": {
           "console": {
@@ -15993,6 +15971,23 @@
           "source",
           "started_at_ms"
         ],
+        "type": "object"
+      },
+      "RunBody": {
+        "properties": {
+          "console": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "RunReq": {
@@ -18662,6 +18657,35 @@
         "required": [
           "archive_path"
         ],
+        "type": "object"
+      },
+      "TestBody": {
+        "properties": {
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "download_client_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "TestGuestAct": {
@@ -21425,6 +21449,77 @@
         ],
         "type": "object"
       },
+      "engine.prowlarr.Patch": {
+        "description": "A partial change to the settings: absent fields stay as they are. An `api_key` of `\"\"`\nremoves the saved key.",
+        "properties": {
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auto_install": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_console": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "download_client_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "min_seeders": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "non_pkg_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonPkgAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upload_dest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "watch_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "engine.ps5_page_relay.OpenReq": {
         "properties": {
           "addr": {
@@ -21866,6 +21961,137 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "engine.save_backup_server.Patch": {
+        "properties": {
+          "close_notice": {
+            "description": "\"After a game is closed\": a notice on the PS5 when the check that follows ends (#1187).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "console_drive": {
+            "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none (#885).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "console_keep": {
+            "description": "Versions of each save kept on that drive, 1 to 50; 0: as many as `keep`.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decrypted_copy": {
+            "description": "By user: a decrypted copy with each backup of a PS5 save.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "every_hours": {
+            "description": "Hours between interval passes, 1 to 168 (clears `every_minutes`).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "every_minutes": {
+            "description": "Minutes between interval passes, 10 to 10080 (10 min, 30 min, 1 hour, 6 hours, a day…).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folders": {
+            "description": "Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "game_names": {
+            "description": "By user: name a game's new folder after the game too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "keep": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Layout"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`by_game` or `by_user` (#886)."
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Mode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "users": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "users_skip": {
+            "description": "Console users left out of the backup (with `users` empty: everyone but these).",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -39797,6 +40023,473 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/prowlarr/grab": {
+      "post": {
+        "description": "`POST /api/prowlarr/grab` `{indexer_id, guid, title?}` — grab a release from the search\nresults: Prowlarr sends it to its download client (the chosen `download_client_id`, or\nProwlarr's default), which saves it into the category's folder, which the watcher then picks\nup. Prowlarr keeps a release only 30 minutes after a search (`404`): with `title` the engine\nsearches once more and tries the grab again.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrabBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/prowlarr/imports": {
+      "get": {
+        "description": "`GET /api/prowlarr/imports` — `{items: [...]}`: what the watcher found in the watch folder\nand where it is (ready, queued, done, failed, ignored), newest first.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{items: [...]}`: what the watcher found in the watch folder and where it is (ready, queued, done, failed, ignored), newest first",
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/prowlarr/imports/scan": {
+      "post": {
+        "description": "`POST /api/prowlarr/imports/scan` — look at the watch folder now instead of waiting for\nthe next pass; answers the same `{items: [...]}` as `GET /api/prowlarr/imports`.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Look at the watch folder now instead of waiting for the next pass; answers the same `{items: [...]}` as `GET /api/prowlarr/imports`",
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/prowlarr/imports/{id}/run": {
+      "post": {
+        "description": "`POST /api/prowlarr/imports/{id}/run` `{console?, dest?}` — queue one import now: a `.pkg`\nis installed on `console` (default: the default console), other content is uploaded to\n`dest` (default: `upload_dest`). Answers `{ok: true, item}` with the item now queued.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunBody"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "item": {},
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Queue one import now: a `.pkg` is installed on `console` (default: the default console), other content is uploaded to `dest` (default: `upload_dest`)",
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [],
+            "in": "body",
+            "name": "console",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/prowlarr/search": {
+      "get": {
+        "description": "`GET /api/prowlarr/search?query=&categories=&indexers=&limit=&offset=` — search every\nProwlarr indexer. `categories` and `indexers` are comma-separated ids; `limit` is 1–300\n(default 100). Releases are normalized (no proxy links with the API key), those under the\n`min_seeders` setting are left out, and the rest are sorted by seeders, then newest first;\n`offset` and `limit` page through that order. Answers `{releases, total}`.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "categories",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "indexers",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "releases": {
+                      "items": {
+                        "$ref": "#/components/schemas/Release"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Search every Prowlarr indexer",
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/prowlarr/settings": {
+      "get": {
+        "description": "`GET /api/prowlarr/settings` — `{settings, status}`: the URL, whether an API key is saved\n(`has_api_key`, never the key), category, watch folder, console and upload choices, and\nwhether the watcher is running.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "put": {
+        "description": "`PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `category`,\n`download_client_id`, `watch_folder`, `auto_install`, `default_console`, `non_pkg_action`,\n`upload_dest`, `min_seeders`); `api_key: \"\"` removes the saved key and `download_client_id:\n0` goes back to Prowlarr's default download client. Answers the new `{settings, status}`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.prowlarr.Patch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "description": "Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/prowlarr/test": {
+      "post": {
+        "description": "`POST /api/prowlarr/test` — ask Prowlarr for its version, indexers and download clients\n(with unsaved `url`, `api_key`, `category` and `download_client_id` from the form when\nsent); answers `{ok, app_name, version, indexers, download_clients, warnings}`. The download\nclient grabs go to (the chosen `download_client_id`, or every enabled one for Prowlarr's\ndefault) is checked: a category other than the one the watch folder expects is named in\n`warnings`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestBody"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "prowlarr"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
         }
       }
     },
@@ -58535,21 +59228,9 @@
           "201": {
             "description": "Success."
           },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "description": "Bad request"
-          },
           "403": {
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "description": "Conflict"
-          },
-          "413": {
-            "$ref": "#/components/responses/Error",
-            "description": "Too large"
           },
           "default": {
             "$ref": "#/components/responses/Error",
@@ -61545,7 +62226,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Patch"
+                "$ref": "#/components/schemas/engine.save_backup_server.Patch"
               }
             }
           },
@@ -67510,6 +68191,9 @@
     {
       "description": "Rest, reboot, wake.",
       "name": "power"
+    },
+    {
+      "name": "prowlarr"
     },
     {
       "description": "The engine's own queue: uploads, downloads and installs, in order, one at a time per console.",

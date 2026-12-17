@@ -163,7 +163,7 @@ fn engine_on(path: Option<PathBuf>, fake: Option<&Fake>) -> Engine {
         events_tx,
     };
     let installs = pkg_install::PkgInstallStateHandle::default();
-    let (app, _) = build_app_and_mcp(
+    let (app, _, _) = build_app_and_mcp(
         state,
         installs.clone(),
         LoopbackGuardConfig {

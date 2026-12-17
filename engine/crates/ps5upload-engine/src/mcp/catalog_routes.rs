@@ -588,6 +588,14 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/profile/trophies/fix"),
     ("POST", "/api/profile/trophies/restore"),
     ("POST", "/api/profile/username"),
+    ("POST", "/api/prowlarr/grab"),
+    ("GET", "/api/prowlarr/imports"),
+    ("POST", "/api/prowlarr/imports/scan"),
+    ("POST", "/api/prowlarr/imports/{id}/run"),
+    ("GET", "/api/prowlarr/search"),
+    ("GET", "/api/prowlarr/settings"),
+    ("PUT", "/api/prowlarr/settings"),
+    ("POST", "/api/prowlarr/test"),
     ("GET", "/api/ps5/activity/db-query"),
     ("GET", "/api/ps5/activity/get"),
     ("POST", "/api/ps5/activity/reset"),
@@ -1110,6 +1118,10 @@ mod tests {
             "pub fn router<",
         )));
         routes.extend(routes_in(function(
+            include_str!("../prowlarr/api.rs"),
+            "pub(crate) fn router(",
+        )));
+        routes.extend(routes_in(function(
             include_str!("../ops.rs"),
             "pub(crate) fn router(",
         )));
@@ -1160,6 +1172,7 @@ mod tests {
             "payloads_api::router",
             "pkg_install::api_router",
             "pkg_install::host_router",
+            "prowlarr::router",
             "queue_api::router",
             "remote_download::router",
         ]);

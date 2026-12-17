@@ -141,6 +141,7 @@ mod play_app_install;
 mod play_discovery;
 mod pldmgr_api;
 mod profile_image;
+mod prowlarr;
 mod ps2_saves;
 mod ps5_page_relay;
 mod public_limit;
@@ -14281,7 +14282,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     let sweep_installs = pkg_state.clone();
     // Packages the PS5's own page asks this engine to install (#1170; off unless turned on).
     install_help::spawn(pkg_state.clone());
-    let (app, mcp_state) = build_app_and_mcp(
+    let (app, mcp_state, prowlarr_state) = build_app_and_mcp(
         state,
         pkg_state,
         guard_cfg,
@@ -14317,6 +14318,8 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     save_sync::spawn();
     // Mesh Drive folders are kept in sync here too, app open or not.
     mesh_drive::spawn();
+    // The Prowlarr watch folder: finished downloads are queued for the PS5 here too.
+    prowlarr::spawn(prowlarr_state);
     pkg_install::spawn_stale_upload_sweep(sweep_installs);
     // What the other devices see of this engine, with no window open to say so.
     mesh_api::spawn_presence(state_jobs_for_presence);
@@ -14446,7 +14449,8 @@ fn build_app_and_mcp(
     guard_cfg: LoopbackGuardConfig,
     base: &str,
     queue: queue_api::QueueState,
-) -> (Router, mcp::McpState) {
+) -> (Router, mcp::McpState, prowlarr::ProwlarrState) {
+    let prowlarr_state = prowlarr::ProwlarrState::from_env(queue.clone());
     let mcp_events = state.events_tx.clone();
     let ps5_addr = state.default_ps5_addr.clone();
     // Job snapshots onto the numbered feed of `GET /api/events`.
@@ -15674,6 +15678,7 @@ fn build_app_and_mcp(
             remote_download::DownloadRegistry::default(),
         )))
         .merge(queue_api::router(queue.clone()))
+        .merge(prowlarr::router(prowlarr_state.clone()))
         .merge(ops_router);
 
     // Queue items call this same API in-process, as the MCP server does.
@@ -15784,7 +15789,7 @@ fn build_app_and_mcp(
         // Outside the allowlist it feeds: behind a trusted proxy, the address that counts is the
         // client's.
         .layer(middleware::from_fn(host_guard::apply_trusted_proxy));
-    (app, mcp_state)
+    (app, mcp_state, prowlarr_state)
 }
 
 fn rebind_signal() -> &'static tokio::sync::Notify {

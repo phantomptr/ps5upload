@@ -1494,125 +1494,172 @@ struct AddBody {
     stop_on_failure: bool,
 }
 
-/// POST /api/queue — adds an item. 201 with the item.
-async fn add_handler(State(queue): State<QueueState>, Json(body): Json<AddBody>) -> Response {
-    let Some((addr, console)) = named_console(body.console) else {
-        return no_console();
-    };
-    let Some(kind) = ItemKind::parse(&body.kind) else {
-        return fail(
-            StatusCode::BAD_REQUEST,
-            "unknown_kind",
-            format!("kind cannot be {}: use one of {KIND_NAMES}", body.kind),
-        );
-    };
-    let Value::Object(mut fields) = body.request else {
-        return fail(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            format!(
-                "request must be an object: the body of {} without the console",
-                kind.route()
-            ),
-        );
-    };
-    // The item's console is the only one: an alias left in would make the field a duplicate.
-    for alias in ["addr", "console", "host", "ps5_addr"] {
-        fields.remove(alias);
-    }
-    fields.insert(kind.console_field().to_string(), json!(addr));
-    if kind.resumes() && fields.get("tx_id").is_none_or(Value::is_null) {
-        // Its own id from the start, so a pause or a retry picks up what already landed.
-        fields.insert(
-            "tx_id".to_string(),
-            json!(uuid::Uuid::new_v4().simple().to_string()),
-        );
-    }
-    let mut request = Value::Object(fields);
-    if let Err(problem) = kind.check(&request) {
-        return fail(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            format!("request does not fit {}: {problem}", kind.route()),
-        );
-    }
-    if let Some(tx_id) = request.get("tx_id").and_then(Value::as_str) {
-        if let Err(problem) = crate::parse_or_random_tx_id(Some(tx_id)) {
-            return fail(StatusCode::BAD_REQUEST, "bad_request", problem.to_string());
+/// What adding an item can go wrong with: the HTTP status, the reason code and the message.
+type AddError = (StatusCode, &'static str, String);
+
+impl QueueState {
+    /// Adds one item from a client's body (or an internal caller's [`AddBody`]).
+    async fn add_body(&self, body: AddBody) -> Result<Value, AddError> {
+        let Some((addr, console)) = named_console(body.console) else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "missing_console",
+                "console is required: say which console this acts on".to_string(),
+            ));
+        };
+        let Some(kind) = ItemKind::parse(&body.kind) else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "unknown_kind",
+                format!("kind cannot be {}: use one of {KIND_NAMES}", body.kind),
+            ));
+        };
+        let Value::Object(mut fields) = body.request else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                format!(
+                    "request must be an object: the body of {} without the console",
+                    kind.route()
+                ),
+            ));
+        };
+        // The item's console is the only one: an alias left in would make the field a duplicate.
+        for alias in ["addr", "console", "host", "ps5_addr"] {
+            fields.remove(alias);
         }
-    }
-    if request.to_string().len() > MAX_REQUEST_BYTES {
-        return fail(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "request_too_large",
-            format!(
-                "this request is over {} MiB, too large to keep in the queue: call {} directly",
-                MAX_REQUEST_BYTES / (1024 * 1024),
-                kind.route()
-            ),
-        );
-    }
-    let secrets = take_secrets(kind, &mut request);
-    let label = body
-        .label
-        .map(|label| {
-            label
-                .trim()
-                .chars()
-                .take(MAX_LABEL_CHARS)
-                .collect::<String>()
-        })
-        .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| default_label(kind, &request));
-    let id = format!("q-{}", uuid::Uuid::new_v4().simple());
-    let item = Item {
-        id: id.clone(),
-        console: console.clone(),
-        kind,
-        label,
-        status: Status::Queued,
-        request,
-        stop_on_failure: body.stop_on_failure,
-        added_at_ms: crate::now_ms(),
-        started_at_ms: None,
-        finished_at_ms: None,
-        job_id: None,
-        runs: 0,
-        error: None,
-        code: None,
-        verdict: None,
-        hint: None,
-        progress: None,
-        secret_in_memory: !secrets.is_empty(),
-        secrets,
-        intent: None,
-    };
-    let view = {
-        let mut book = queue.book();
-        let waiting = book
-            .items
-            .iter()
-            .filter(|other| other.console == console && other.status.waiting())
-            .count();
-        if waiting >= MAX_WAITING {
-            return fail(
-                StatusCode::CONFLICT,
-                "queue_full",
-                format!("{console} already has {MAX_WAITING} items waiting"),
+        fields.insert(kind.console_field().to_string(), json!(addr));
+        if kind.resumes() && fields.get("tx_id").is_none_or(Value::is_null) {
+            // Its own id from the start, so a pause or a retry picks up what already landed.
+            fields.insert(
+                "tx_id".to_string(),
+                json!(uuid::Uuid::new_v4().simple().to_string()),
             );
         }
-        book.items.push(item);
-        if let Some(position) = body.position {
-            let at = book.items.len() - 1;
-            book.place(at, position);
+        let mut request = Value::Object(fields);
+        if let Err(problem) = kind.check(&request) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                format!("request does not fit {}: {problem}", kind.route()),
+            ));
         }
-        let at = book.find(&id).unwrap_or(0);
-        book.view(&book.items[at])
-    };
-    queue.announce("added", &id);
-    queue.save().await;
-    queue.kick(&console);
-    (StatusCode::CREATED, Json(view)).into_response()
+        if let Some(tx_id) = request.get("tx_id").and_then(Value::as_str) {
+            if let Err(problem) = crate::parse_or_random_tx_id(Some(tx_id)) {
+                return Err((StatusCode::BAD_REQUEST, "bad_request", problem.to_string()));
+            }
+        }
+        if request.to_string().len() > MAX_REQUEST_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request_too_large",
+                format!(
+                    "this request is over {} MiB, too large to keep in the queue: call {} directly",
+                    MAX_REQUEST_BYTES / (1024 * 1024),
+                    kind.route()
+                ),
+            ));
+        }
+        let secrets = take_secrets(kind, &mut request);
+        let label = body
+            .label
+            .map(|label| {
+                label
+                    .trim()
+                    .chars()
+                    .take(MAX_LABEL_CHARS)
+                    .collect::<String>()
+            })
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| default_label(kind, &request));
+        let id = format!("q-{}", uuid::Uuid::new_v4().simple());
+        let item = Item {
+            id: id.clone(),
+            console: console.clone(),
+            kind,
+            label,
+            status: Status::Queued,
+            request,
+            stop_on_failure: body.stop_on_failure,
+            added_at_ms: crate::now_ms(),
+            started_at_ms: None,
+            finished_at_ms: None,
+            job_id: None,
+            runs: 0,
+            error: None,
+            code: None,
+            verdict: None,
+            hint: None,
+            progress: None,
+            secret_in_memory: !secrets.is_empty(),
+            secrets,
+            intent: None,
+        };
+        let view = {
+            let mut book = self.book();
+            let waiting = book
+                .items
+                .iter()
+                .filter(|other| other.console == console && other.status.waiting())
+                .count();
+            if waiting >= MAX_WAITING {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "queue_full",
+                    format!("{console} already has {MAX_WAITING} items waiting"),
+                ));
+            }
+            book.items.push(item);
+            if let Some(position) = body.position {
+                let at = book.items.len() - 1;
+                book.place(at, position);
+            }
+            let at = book.find(&id).unwrap_or(0);
+            book.view(&book.items[at])
+        };
+        self.announce("added", &id);
+        self.save().await;
+        self.kick(&console);
+        Ok(view)
+    }
+
+    /// Adds an item from inside the engine (the Prowlarr watcher): `request` is the route's
+    /// body without the console; the item goes at the end of the line on `console`. Answers
+    /// the item as `POST /api/queue` would.
+    pub(crate) async fn add_item(
+        &self,
+        kind: &str,
+        console: &str,
+        request: Value,
+        label: Option<String>,
+    ) -> Result<Value, String> {
+        self.add_body(AddBody {
+            console: Some(console.to_string()),
+            kind: kind.to_string(),
+            request,
+            label,
+            position: None,
+            stop_on_failure: false,
+        })
+        .await
+        .map_err(|(_, code, message)| format!("{code}: {message}"))
+    }
+
+    /// One item of this queue, as `GET /api/queue/{id}` shows it; `None` when the queue has
+    /// no such item.
+    pub(crate) fn item_view(&self, id: &str) -> Option<Value> {
+        let book = self.book();
+        let at = book.find(id)?;
+        Some(book.view(&book.items[at]))
+    }
+}
+
+/// POST /api/queue — adds an item. 201 with the item.
+async fn add_handler(State(queue): State<QueueState>, Json(body): Json<AddBody>) -> Response {
+    match queue.add_body(body).await {
+        Ok(view) => (StatusCode::CREATED, Json(view)).into_response(),
+        Err((status, code, message)) => fail(status, code, message),
+    }
 }
 
 /// GET /api/queue/{id}
