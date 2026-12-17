@@ -5453,6 +5453,59 @@ feature, creates no obligation for either of us and isn't refundable. Every feat
 everyone. Ko-fi and the crypto networks handle the payment under their own terms, and crypto sent
 on the wrong network can't be recovered.
 
+## Prowlarr integration
+
+**Q: What does the Prowlarr screen do?**
+It searches every indexer your Prowlarr has, sends a release you pick (Grab) to Prowlarr's own
+download client, and brings what lands in a watch folder to the PS5: `.pkg` packages become
+installable imports (with game name, title ID, version and Base/Update/DLC read from the
+package), archives are unpacked by themselves, and anything else can be sent to the PS5 or
+opened in Workshop.
+
+**Q: How do I know what the watch folder should be?**
+In Prowlarr open Settings › Download Clients and check the client Prowlarr grabs with and its
+Category (Prowlarr's default category is `prowlarr`). In that download client find where the
+category is saved: qBittorrent saves into its default save folder plus the category's save
+path, e.g. `/downloads/torrents` + `prowlarr` = `/downloads/torrents/prowlarr`, or
+`C:\Users\you\Downloads\torrents\prowlarr` on Windows. Put that folder in Watch folders on
+the engine's computer (one per line), press Save, then Test connection. If the engine runs in
+Docker, enter the path as the container sees it, not the desktop path.
+
+**Q: Why is there no download percentage?**
+The engine never signs in to your download client. Grabs you sent show under Waiting for
+download until the first finished download appears in the watch folder (or for a day). The
+percentage is in qBittorrent or SABnzbd; the engine watches the folder they save into.
+
+**Q: Can Prowlarr keep another category for other things?**
+Prowlarr decides the download client and its category for every grab it makes. The Test
+connection shows which client and category it uses. Radarr, Sonarr and Lidarr have their own
+download clients and categories in their own settings; Prowlarr only feeds them indexers.
+
+**Q: Does it work on Android, iPhone, macOS and Windows?**
+macOS, Windows and Linux desktop apps run the engine on the same computer, so everything
+works. Android and iPhone: searching, grabbing and the waiting list work, but RAR archives
+cannot be unpacked on a phone and the watch folder must be a folder the phone can read. With
+Prowlarr and a download client on a NAS or PC, run the engine in Docker on that machine and
+open the web UI from the phone's browser.
+
+**Q: What about archives and passwords?**
+A multi-part `.rar` (`.part01.rar`… or `.rar` + `.r00`…), `.zip`, `.7z`, tar or `.zst` is one
+archive item, unpacked into a hidden `.extracted` folder inside the watch folder. A
+password-protected RAR asks for the password when you press Retry after the unpack failed.
+ZIP/7z passwords and split `.7z.001` archives are not supported by the unpacker.
+
+**Q: How do I save disk space without stopping seeding?**
+By default nothing is deleted. In the settings, Delete the .pkg after it is installed removes
+the package file once its install finished; Delete the unpacked copy (.extracted) once its
+packages are installed removes only the hidden unpacked copy. Delete files per import (with
+confirmation) can remove the download too, which stops a torrent's seeding; leaving a torrent
+seeding without files makes the client report a missing file.
+
+**Q: Does a Usenet (NZB) setup work?**
+Yes. Set the watch folder to the Usenet client's completed-downloads folder for its category.
+If SABnzbd or NZBGet unpacks archives itself, only the finished result (packages or a game
+folder) is imported.
+
 ## Disclaimer
 
 **Use this software entirely at your own risk.** Provided "as is",

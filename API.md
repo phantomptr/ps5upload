@@ -280,6 +280,8 @@ Known gaps:
 release into the download client Prowlarr is set up with, and bring whatever lands in a watch
 folder to the PS5. The engine never talks to the torrent client itself; Prowlarr's own grab does
 (`POST /api/v1/search`), and its download client saves into a category folder the engine watches.
+`watch_folder` may hold several folders, one per line (for example a torrent category and a
+Usenet client's folder).
 
 ```sh
 # Save the connection. The API key is sealed on disk and never returned again.
@@ -298,6 +300,8 @@ curl -s http://127.0.0.1:19113/api/prowlarr/imports
 # Forget an import (and optionally delete its files inside the watch folder).
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/remove \
   -H 'content-type: application/json' -d '{"delete_files":false}'
+# Delete the unpacked .extracted copies of unpacked archives whose packages are all finished.
+curl -s -X POST http://127.0.0.1:19113/api/prowlarr/cleanup'
 # Scan now, or queue one ready import on a console.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run \
@@ -310,8 +314,9 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run
   watch folder once its install finished; off by default so seeding keeps working) and
   `delete_extracted_after_install` (delete an archive's unpacked copy under `.extracted` when
   all its packages are installed); and whether the connection (`configured`) and the watcher
-  (`watching`, `folder_exists`) are up. `PUT` takes any of them; `api_key: ""` removes the
-  saved key.
+  (`watching`, `folder_exists`) are up. `watch_folder` holds one or more folders, one per line;
+  `folder_exists` is true when every one of them exists, and `last_error` names any folder that
+  could not be read. `PUT` takes any of them; `api_key: ""` removes the saved key.
 - **Search.** Results are normalized (title, indexer, size, seeders, leechers, date, protocol,
   categories, `info_url`); Prowlarr's proxy `downloadUrl`/`magnetUrl` carry the API key and are
   never included. Results under `min_seeders` are left out; the rest are sorted by seeders,
@@ -352,6 +357,9 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run
   a ready `.pkg` is installed, other content is uploaded to `dest` (default `upload_dest`). A
   failed archive is unpacked again, with `password` when the RAR is encrypted; an archive that
   is not failed is refused (`400`) — it unpacks itself and its contents are separate items.
+- **Clean up unpacked copies.** `POST /api/prowlarr/cleanup` deletes the `.extracted` folders
+  of archives whose packages are all finished (done, ignored, or no longer listed); archive
+  files and downloads stay. Answers `{ok, removed}`.
 - **Remove.** `POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` forgets an import. With
   `delete_files: true` its file or folder inside the watch folder is deleted too (nothing
   outside the watch folder is ever deleted), and for an archive its `.extracted` copy and the
