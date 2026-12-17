@@ -5478,7 +5478,8 @@ Windows/macOS/Linux desktop the system folder dialog opens; in the web UI or on 
 in-app picker browses the engine's disk, so in Docker pick the path inside the container). Add
 another folder for another category or a Usenet client. On a NAS or server saved under **Shared
 Folders** (SMB, FTP, SFTP or WebDAV), press **Add a folder on …** and pick the folder on the
-server; nothing needs to be typed or mounted. Press Save, then Test connection. A **Mesh Drive**
+server; nothing needs to be typed or mounted. Watch folders are applied as soon as you add or remove
+one; press Save for the URL and API key, then Test connection. A **Mesh Drive**
 folder appears too (its folder on this computer is just a local folder), but a download saved
 into a Mesh Drive is also synced to its console home and every device in that drive; for
 Prowlarr downloads it is usually better to watch a folder outside Mesh Drive.

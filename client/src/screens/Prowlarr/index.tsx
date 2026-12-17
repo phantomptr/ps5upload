@@ -97,7 +97,7 @@ export default function ProwlarrScreen() {
   const [view, setView] = useState<ProwlarrView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [showGuide, setShowGuide] = useState(true);
+  const [showGuide, setShowGuide] = useState(false);
   const [showSettings, setShowSettings] = useState(true);
   const settingsShownOnce = useRef(false);
   const autoTested = useRef(false);
@@ -112,6 +112,9 @@ export default function ProwlarrScreen() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [watchSaving, setWatchSaving] = useState(false);
+  const [watchError, setWatchError] = useState<string | null>(null);
+  const watchSaveSeq = useRef(0);
   const [servers, setServers] = useState<Connection[]>([]);
   const [meshFolders, setMeshFolders] = useState<LocalFolder[]>([]);
 
@@ -156,17 +159,6 @@ export default function ProwlarrScreen() {
   }, []);
 
   const watchFolders = useMemo(() => parseWatchFolders(watchFolder), [watchFolder]);
-  const setWatchFolders = useCallback(
-    (list: string[]) => setWatchFolder(joinWatchFolders(list)),
-    [],
-  );
-  const addWatchFolder = useCallback(
-    (path: string | null | undefined) => {
-      if (!path) return;
-      setWatchFolder((current) => joinWatchFolders([...parseWatchFolders(current), path]));
-    },
-    [],
-  );
   useEffect(() => {
     if (!showSettings) return;
     remoteApi
@@ -246,6 +238,49 @@ export default function ProwlarrScreen() {
       }
     },
     [announce],
+  );
+
+  /** Watch folders apply as soon as they are added or removed: no Save click needed. */
+  const persistWatchFolders = useCallback(
+    async (list: string[]) => {
+      const normalized = joinWatchFolders(list);
+      const seq = ++watchSaveSeq.current;
+      setWatchSaving(true);
+      setWatchError(null);
+      try {
+        const updated = await prowlarrApi.setSettings({ watch_folder: normalized });
+        if (seq !== watchSaveSeq.current) return;
+        setView(updated);
+        setWatchFolder(normalized);
+        void refreshImports(false);
+      } catch (e) {
+        if (seq === watchSaveSeq.current) setWatchError(humanizeCaught(e));
+      } finally {
+        if (seq === watchSaveSeq.current) setWatchSaving(false);
+      }
+    },
+    [refreshImports],
+  );
+
+  const addWatchFolder = useCallback(
+    (path: string | null | undefined) => {
+      if (!path) return;
+      const current = parseWatchFolders(watchFolder);
+      if (current.includes(path)) return;
+      const list = [...current, path];
+      setWatchFolder(joinWatchFolders(list));
+      void persistWatchFolders(list);
+    },
+    [persistWatchFolders, watchFolder],
+  );
+
+  const removeWatchFolder = useCallback(
+    (folder: string) => {
+      const list = parseWatchFolders(watchFolder).filter((f) => f !== folder);
+      setWatchFolder(joinWatchFolders(list));
+      void persistWatchFolders(list);
+    },
+    [persistWatchFolders, watchFolder],
   );
 
   const load = useCallback(async () => {
@@ -408,6 +443,7 @@ export default function ProwlarrScreen() {
   const save = useCallback(async () => {
     setSaveError(null);
     setSavedNotice(false);
+    setWatchError(null);
     const seeders = parseMinSeeders(minSeeders);
     if (seeders === null) {
       setSaveError(
@@ -1365,9 +1401,7 @@ export default function ProwlarrScreen() {
                           </span>
                           <button
                             type="button"
-                            onClick={() =>
-                              setWatchFolders(watchFolders.filter((f) => f !== folder))
-                            }
+                            onClick={() => removeWatchFolder(folder)}
                             className="shrink-0 rounded p-1 text-[var(--color-muted)] hover:text-[var(--color-bad)]"
                             title={tr(
                               "prowlarr_watch_remove",
@@ -1449,17 +1483,31 @@ export default function ProwlarrScreen() {
                       {tr("browse_add_connection", undefined, "Add a connection…")}
                     </Button>
                   </div>
+                  {watchSaving && (
+                    <p className="text-xs text-[var(--color-muted)]">
+                      {tr("prowlarr_watch_saving", undefined, "Saving the watch folders…")}
+                    </p>
+                  )}
+                  {watchError && (
+                    <p className="text-xs text-[var(--color-bad)]">
+                      {tr(
+                        "prowlarr_watch_save_failed",
+                        { error: watchError },
+                        "The watch folder was not saved: {error}",
+                      )}
+                    </p>
+                  )}
                   <p className="text-xs text-[var(--color-muted)]">
                     {detectedCategory
                       ? tr(
                           "prowlarr_watch_folder_hint_cat",
                           { category: detectedCategory },
-                          "Prowlarr saves grabs into category “{category}”. Pick that category's save folder: on this computer, in Docker the path inside the engine container, or a folder on a saved server. Add a folder for another category or a Usenet client's folder.",
+                          "Prowlarr saves grabs into category “{category}”. Pick that category's save folder: on this computer, in Docker the path inside the engine container, or a folder on a saved server. Add a folder for another category or a Usenet client's folder. Folders are saved as soon as you add or remove one.",
                         )
                       : tr(
                           "prowlarr_watch_folder_hint",
                           undefined,
-                          "Pick where the download client saves grabs: on this computer or on a saved server (SMB, FTP, SFTP/WebDAV) without mounting it. Test the connection to see which category Prowlarr uses.",
+                          "Pick where the download client saves grabs: on this computer or on a saved server (SMB, FTP, SFTP/WebDAV) without mounting it. Folders are saved as soon as you add or remove one; Test the connection to see which category Prowlarr uses.",
                         )}
                     {meshFolders.length > 0 && (
                       <>
@@ -1580,7 +1628,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_guide_step3",
                   undefined,
-                  "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), pick that category's save folder under Watch folders with Add folder (or Add a folder on a saved server for a NAS/FTP/SFTP connection), press Save, then Test connection. The test shows each download client with its category and which client each indexer uses. In the Windows/macOS/Linux app the folder dialog opens on this computer; in the Docker web UI the picker browses the engine's filesystem, so pick the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
+                  "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), then pick that category's save folder under Watch folders with Add folder (or Add a folder on a saved server for a NAS/FTP/SFTP connection). Watch folders are saved the moment you add or remove one. Enter the URL and API key and press Save, then Test connection: it shows each download client with its category and which client each indexer uses. In the Windows/macOS/Linux app the folder dialog opens on this computer; in the Docker web UI the picker browses the engine's filesystem, so pick the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
                 )}
               </li>
               <li>

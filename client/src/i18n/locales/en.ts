@@ -12194,7 +12194,7 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "prowlarr_guide_show": "Show guide",
 "prowlarr_guide_step1": "In Prowlarr open Settings › Download Clients and look at the client(s) Prowlarr offers (for example qBittorrent). Note each one's Category; Prowlarr's default is “prowlarr”. Prowlarr picks the client set as Download Client on each indexer (Prowlarr › Indexers), or its default when an indexer has none. Want a client only for PS5Upload? Add a second one with its own category (e.g. ps5upload) and choose it on the indexers you use here.",
 "prowlarr_guide_step2": "In that download client (e.g. qBittorrent) make sure the same category exists and note its save folder. qBittorrent saves a category into its default save folder plus the category's save path: category “prowlarr” with save path “prowlarr” under /downloads/torrents becomes /downloads/torrents/prowlarr on Linux/macOS, or e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr on Windows.",
-"prowlarr_guide_step3": "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), pick that category's save folder under Watch folders with Add folder (or Add a folder on a saved server for a NAS/FTP/SFTP connection), press Save, then Test connection. The test shows each download client with its category and which client each indexer uses. In the Windows/macOS/Linux app the folder dialog opens on this computer; in the Docker web UI the picker browses the engine's filesystem, so pick the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
+"prowlarr_guide_step3": "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), then pick that category's save folder under Watch folders with Add folder (or Add a folder on a saved server for a NAS/FTP/SFTP connection). Watch folders are saved the moment you add or remove one. Enter the URL and API key and press Save, then Test connection: it shows each download client with its category and which client each indexer uses. In the Windows/macOS/Linux app the folder dialog opens on this computer; in the Docker web UI the picker browses the engine's filesystem, so pick the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
 "prowlarr_guide_step4": "Search for a game and press Grab on a release. Prowlarr sends it to the download client set on its indexer (or its default); it shows under Waiting for download until the download finishes. Clear empties the search and its results.",
 "prowlarr_guide_step5": "Finished downloads show under Imports: every package, archive, file or folder gets two buttons. Upload & Install opens the Upload & Install screen with it ready to send to the PS5 (its own unpacking, destinations and options do the rest); Workshop opens it in Workshop to convert it. Nothing is installed or unpacked by itself, and nothing is deleted unless you press Delete files.",
 "prowlarr_guide_title": "How to set it up",
@@ -12286,8 +12286,8 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "prowlarr_waiting_title": "Waiting for download",
 "prowlarr_warnings": "Check your Prowlarr setup",
 "prowlarr_watch_folder": "Watch folders",
-"prowlarr_watch_folder_hint": "Pick where the download client saves grabs: on this computer or on a saved server (SMB, FTP, SFTP/WebDAV) without mounting it. Test the connection to see which category Prowlarr uses.",
-"prowlarr_watch_folder_hint_cat": "Prowlarr saves grabs into category “{category}”. Pick that category's save folder: on this computer, in Docker the path inside the engine container, or a folder on a saved server. Add a folder for another category or a Usenet client's folder.",
+"prowlarr_watch_folder_hint": "Pick where the download client saves grabs: on this computer or on a saved server (SMB, FTP, SFTP/WebDAV) without mounting it. Folders are saved as soon as you add or remove one; Test the connection to see which category Prowlarr uses.",
+"prowlarr_watch_folder_hint_cat": "Prowlarr saves grabs into category “{category}”. Pick that category's save folder: on this computer, in Docker the path inside the engine container, or a folder on a saved server. Add a folder for another category or a Usenet client's folder. Folders are saved as soon as you add or remove one.",
 "prowlarr_workshop": "Workshop",
 "prowlarr_workshop_title": "Open in Workshop to convert it (package, image, folder or backport)",
 "prowlarr_forget_confirm_title": "Remove from the list?",
@@ -12306,6 +12306,8 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "prowlarr_watch_add_server_folder": "Add a folder on {name}",
 "prowlarr_watch_add_mesh_folder": "Mesh Drive: {name}",
 "prowlarr_watch_mesh_hint": "A Mesh Drive folder you add here also syncs everything the download client saves there to its console home and other devices, so it is normally better to watch a folder outside Mesh Drive.",
+"prowlarr_watch_saving": "Saving the watch folders…",
+"prowlarr_watch_save_failed": "The watch folder was not saved: {error}",
 };
 
 export default en;
