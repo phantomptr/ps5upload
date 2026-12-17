@@ -513,8 +513,14 @@ fn view_of(data: &Data) -> Value {
         .is_some_and(|key| !key.trim().is_empty());
     let s = &data.settings;
     let folders = watch_folders(s);
-    let folder_exists =
-        !folders.is_empty() && folders.iter().all(|folder| Path::new(folder).is_dir());
+    let folder_exists = !folders.is_empty()
+        && folders.iter().all(|folder| {
+            if crate::remote::path::is_remote(folder) {
+                crate::remote::path::parse(folder).is_ok()
+            } else {
+                Path::new(folder).is_dir()
+            }
+        });
     json!({
         "settings": {
             "url": s.url,

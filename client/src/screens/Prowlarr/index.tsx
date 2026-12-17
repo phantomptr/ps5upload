@@ -9,11 +9,15 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  FolderPlus,
   Hammer,
+  HardDrive,
   Inbox,
+  Plus,
   RefreshCw,
   Search,
   Send as SendIcon,
+  Server,
   SlidersHorizontal,
   Trash2,
   X,
@@ -39,8 +43,10 @@ import {
   Input,
   PageHeader,
   Select,
-  Textarea,
 } from "../../components";
+import { remoteApi, type Connection } from "../../api/remote";
+import { fetchLocalFolders, type LocalFolder } from "../../api/meshDrive";
+import { pickPath } from "../../lib/pickPath";
 import { transferAddr } from "../../lib/addr";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
@@ -59,10 +65,12 @@ import {
   formatSince,
   importKindLabel,
   importStatusTone,
+  joinWatchFolders,
   loadSearchPrefs,
   parentDir,
   parseCategoryIds,
   parseMinSeeders,
+  parseWatchFolders,
   releaseKey,
   saveSearchPrefs,
   sortReleases,
@@ -104,6 +112,8 @@ export default function ProwlarrScreen() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [servers, setServers] = useState<Connection[]>([]);
+  const [meshFolders, setMeshFolders] = useState<LocalFolder[]>([]);
 
   // Connection test.
   const [testing, setTesting] = useState(false);
@@ -144,6 +154,29 @@ export default function ProwlarrScreen() {
     setMinSeeders(String(settings.min_seeders));
     setApiKey("");
   }, []);
+
+  const watchFolders = useMemo(() => parseWatchFolders(watchFolder), [watchFolder]);
+  const setWatchFolders = useCallback(
+    (list: string[]) => setWatchFolder(joinWatchFolders(list)),
+    [],
+  );
+  const addWatchFolder = useCallback(
+    (path: string | null | undefined) => {
+      if (!path) return;
+      setWatchFolder((current) => joinWatchFolders([...parseWatchFolders(current), path]));
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!showSettings) return;
+    remoteApi
+      .list()
+      .then(setServers)
+      .catch(() => setServers([]));
+    fetchLocalFolders()
+      .then(setMeshFolders)
+      .catch(() => setMeshFolders([]));
+  }, [showSettings]);
 
   const runTest = useCallback(async (unsaved?: { url?: string; api_key?: string }) => {
     setTesting(true);
@@ -333,6 +366,45 @@ export default function ProwlarrScreen() {
     [results, sort],
   );
 
+  const pickLocalWatchFolder = useCallback(async () => {
+    const path = await pickPath({
+      mode: "folder",
+      title: tr(
+        "prowlarr_watch_pick_title",
+        undefined,
+        "Choose the download client's category folder",
+      ),
+      purpose: "settings",
+    });
+    addWatchFolder(path);
+  }, [addWatchFolder, tr]);
+
+  const pickServerWatchFolder = useCallback(
+    async (connection: Connection) => {
+      const path = await pickPath({
+        mode: "folder",
+        title: tr(
+          "prowlarr_watch_pick_server_title",
+          { name: connection.name },
+          "Choose the watch folder on {name}",
+        ),
+        source: { connectionId: connection.id },
+      });
+      addWatchFolder(path);
+    },
+    [addWatchFolder, tr],
+  );
+
+  const shownFolder = useCallback(
+    (folder: string) => {
+      const match = /^remote:\/\/([^/]+)(\/.*)?$/.exec(folder);
+      if (!match) return folder;
+      const name = servers.find((c) => c.id === match[1])?.name ?? match[1];
+      return `${name} · ${match[2] ?? "/"}`;
+    },
+    [servers],
+  );
+
   const save = useCallback(async () => {
     setSaveError(null);
     setSavedNotice(false);
@@ -351,7 +423,7 @@ export default function ProwlarrScreen() {
     try {
       const updated = await prowlarrApi.setSettings({
         url,
-        watch_folder: watchFolder,
+        watch_folder: joinWatchFolders(watchFolders),
         min_seeders: seeders,
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       });
@@ -364,7 +436,7 @@ export default function ProwlarrScreen() {
     } finally {
       setSaving(false);
     }
-  }, [apiKey, applySettings, minSeeders, runTest, url, watchFolder, tr]);
+  }, [apiKey, applySettings, minSeeders, runTest, url, watchFolders, tr]);
 
   const removeKey = useCallback(async () => {
     setSaveError(null);
@@ -1047,7 +1119,14 @@ export default function ProwlarrScreen() {
               )}
             />
           ) : (
-            <ul className="divide-y divide-[var(--color-border)]">
+            <ul
+              className={
+                "divide-y divide-[var(--color-border)]" +
+                (imports.length > 10
+                  ? " max-h-[52rem] overflow-y-auto pe-4 [scrollbar-gutter:stable]"
+                  : "")
+              }
+            >
               {imports.map((item) => {
                 const displayName = item.package?.title || item.name;
                 const releaseName = item.group && item.group !== item.name ? item.group : "";
@@ -1264,30 +1343,136 @@ export default function ProwlarrScreen() {
                   onChange={(e) => setApiKey(e.target.value)}
                   hint={tr("prowlarr_api_key_hint", undefined, "Kept sealed on this computer and never shown again.")}
                 />
-                <Textarea
-                  label={tr("prowlarr_watch_folder", undefined, "Watch folders on this computer (one per line)")}
-                  rows={2}
-                  placeholder={tr(
-                    "prowlarr_watch_folder_placeholder",
-                    undefined,
-                    "e.g. C:\\Users\\you\\Downloads\\prowlarr or /downloads/prowlarr",
+                <div className="space-y-2 sm:col-span-2">
+                  <p className="text-xs font-medium text-[var(--color-muted)]">
+                    {tr("prowlarr_watch_folder", undefined, "Watch folders")}
+                  </p>
+                  {watchFolders.length > 0 ? (
+                    <ul className="flex flex-col gap-1.5">
+                      {watchFolders.map((folder) => (
+                        <li
+                          key={folder}
+                          className="flex items-center gap-2 rounded-2xl border border-[var(--glass-edge)] bg-[var(--color-surface)] px-3 py-2"
+                        >
+                          {folder.startsWith("remote://") && (
+                            <Server size={13} className="shrink-0 text-[var(--color-muted)]" />
+                          )}
+                          <span
+                            className="min-w-0 flex-1 break-all font-mono text-xs"
+                            title={folder}
+                          >
+                            {shownFolder(folder)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWatchFolders(watchFolders.filter((f) => f !== folder))
+                            }
+                            className="shrink-0 rounded p-1 text-[var(--color-muted)] hover:text-[var(--color-bad)]"
+                            title={tr(
+                              "prowlarr_watch_remove",
+                              undefined,
+                              "Remove this watch folder",
+                            )}
+                            aria-label={tr(
+                              "prowlarr_watch_remove",
+                              undefined,
+                              "Remove this watch folder",
+                            )}
+                          >
+                            <X size={14} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-[var(--color-muted)]">
+                      {tr(
+                        "prowlarr_watch_empty",
+                        undefined,
+                        "No watch folder chosen yet. Pick the folder your download client saves grabs into.",
+                      )}
+                    </p>
                   )}
-                  value={watchFolder}
-                  onChange={(e) => setWatchFolder(e.target.value)}
-                  hint={
-                    detectedCategory
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      leftIcon={<FolderPlus size={14} />}
+                      onClick={() => void pickLocalWatchFolder()}
+                    >
+                      {tr("prowlarr_watch_add_folder", undefined, "Add folder")}
+                    </Button>
+                    {servers.map((connection) => (
+                      <Button
+                        key={connection.id}
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        leftIcon={<Server size={14} />}
+                        onClick={() => void pickServerWatchFolder(connection)}
+                      >
+                        {tr(
+                          "prowlarr_watch_add_server_folder",
+                          { name: connection.name },
+                          "Add a folder on {name}",
+                        )}
+                      </Button>
+                    ))}
+                    {meshFolders
+                      .filter((folder) => folder.path)
+                      .map((folder) => (
+                        <Button
+                          key={`${folder.drive}:${folder.member}:${folder.path}`}
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          leftIcon={<HardDrive size={14} />}
+                          title={folder.path}
+                          onClick={() => addWatchFolder(folder.path)}
+                        >
+                          {tr(
+                            "prowlarr_watch_add_mesh_folder",
+                            { name: folder.name || tr("drive_title", undefined, "Mesh Drive") },
+                            "Mesh Drive: {name}",
+                          )}
+                        </Button>
+                      ))}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      leftIcon={<Plus size={14} />}
+                      onClick={() => navigate("/shared-folders?add=1")}
+                    >
+                      {tr("browse_add_connection", undefined, "Add a connection…")}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-[var(--color-muted)]">
+                    {detectedCategory
                       ? tr(
                           "prowlarr_watch_folder_hint_cat",
                           { category: detectedCategory },
-                          "Prowlarr saves grabs into category “{category}”. Put that category's save folder on this computer here (one folder per line; in Docker: the path inside the engine container). Add a second line for another category or a Usenet client's folder.",
+                          "Prowlarr saves grabs into category “{category}”. Pick that category's save folder: on this computer, in Docker the path inside the engine container, or a folder on a saved server. Add a folder for another category or a Usenet client's folder.",
                         )
                       : tr(
                           "prowlarr_watch_folder_hint",
                           undefined,
-                          "Where the download client saves grabs on this computer, one folder per line (qBittorrent: the category's save path; e.g. C:\\Users\\you\\Downloads\\prowlarr on Windows). Test the connection to see which category Prowlarr uses.",
-                        )
-                  }
-                />
+                          "Pick where the download client saves grabs: on this computer or on a saved server (SMB, FTP, SFTP/WebDAV) without mounting it. Test the connection to see which category Prowlarr uses.",
+                        )}
+                    {meshFolders.length > 0 && (
+                      <>
+                        {" "}
+                        {tr(
+                          "prowlarr_watch_mesh_hint",
+                          undefined,
+                          "A Mesh Drive folder you add here also syncs everything the download client saves there to its console home and other devices, so it is normally better to watch a folder outside Mesh Drive.",
+                        )}
+                      </>
+                    )}
+                  </p>
+                </div>
                 <Input
                   label={tr("prowlarr_min_seeders", undefined, "Minimum seeders")}
                   type="number"
@@ -1395,7 +1580,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_guide_step3",
                   undefined,
-                  "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), set Watch folders to that category's save folder as seen by the computer running PS5Upload, press Save, then Test connection. The test shows each download client with its category and which client each indexer uses. PS5Upload installed on the same Windows PC as Prowlarr and qBittorrent uses the normal Windows path (e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr). Only when the engine runs in Docker on a NAS or mini PC do you use the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
+                  "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), pick that category's save folder under Watch folders with Add folder (or Add a folder on a saved server for a NAS/FTP/SFTP connection), press Save, then Test connection. The test shows each download client with its category and which client each indexer uses. In the Windows/macOS/Linux app the folder dialog opens on this computer; in the Docker web UI the picker browses the engine's filesystem, so pick the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
                 )}
               </li>
               <li>
@@ -1436,7 +1621,7 @@ export default function ProwlarrScreen() {
                   {tr(
                     "prowlarr_limit_remote",
                     undefined,
-                    "A watch folder must be readable by the computer (or phone) running the engine. A folder on a NAS is not visible unless the engine runs on that NAS (Docker) or the folder is mounted or synced locally.",
+                    "Watch folders are read by the engine: local folders on its computer, or folders on a server saved under Shared Folders (SMB, FTP, SFTP/WebDAV). A NAS folder that is neither saved as a connection nor mounted locally is not visible.",
                   )}
                 </li>
                 <li>

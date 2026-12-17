@@ -5472,10 +5472,16 @@ In Prowlarr open Settings › Download Clients and check the client Prowlarr gra
 Category (Prowlarr's default category is `prowlarr`). In that download client find where the
 category is saved: qBittorrent saves into its default save folder plus the category's save
 path, e.g. `/downloads/torrents` + `prowlarr` = `/downloads/torrents/prowlarr`, or
-`C:\Users\you\Downloads\torrents\prowlarr` on Windows. Put that folder in Watch folders on
-the engine's computer (one per line, e.g. a torrent category and a Usenet client's folder),
-press Save, then Test connection. If the engine runs in Docker, enter the path as the container
-sees it, not the desktop path.
+`C:\Users\you\Downloads\torrents\prowlarr` on Windows. In PS5Upload under Connection &
+settings press **Add folder** and choose that folder in the folder picker (on the
+Windows/macOS/Linux desktop the system folder dialog opens; in the web UI or on a phone the
+in-app picker browses the engine's disk, so in Docker pick the path inside the container). Add
+another folder for another category or a Usenet client. On a NAS or server saved under **Shared
+Folders** (SMB, FTP, SFTP or WebDAV), press **Add a folder on …** and pick the folder on the
+server; nothing needs to be typed or mounted. Press Save, then Test connection. A **Mesh Drive**
+folder appears too (its folder on this computer is just a local folder), but a download saved
+into a Mesh Drive is also synced to its console home and every device in that drive; for
+Prowlarr downloads it is usually better to watch a folder outside Mesh Drive.
 
 **Q: Why is there no download percentage?**
 The engine never signs in to your download client. Grabs you sent show under Waiting for

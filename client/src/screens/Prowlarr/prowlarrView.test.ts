@@ -10,6 +10,8 @@ import {
   parseCategoryIds,
   PLAYSTATION_CATEGORIES,
   parseMinSeeders,
+  parseWatchFolders,
+  joinWatchFolders,
   releaseKey,
   saveSearchPrefs,
   sortReleases,
@@ -183,5 +185,12 @@ describe("time since and folders", () => {
     expect(parentDir("game.pkg")).toBe("");
     expect(parentDir("/game.pkg")).toBe("/");
     expect(parentDir("C:\\Games\\game.pkg")).toBe("C:\\Games");
+  });
+});
+
+describe("watch folders", () => {
+  it("parses lines, trims and drops duplicates", () => {
+    expect(parseWatchFolders(" /a \n\n/b\r\n/a ")).toEqual(["/a", "/b"]);
+    expect(joinWatchFolders(["/a", " /b ", "/a", ""])).toBe("/a\n/b");
   });
 });

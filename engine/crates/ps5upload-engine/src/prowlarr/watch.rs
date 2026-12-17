@@ -94,7 +94,21 @@ pub(crate) struct PackageInfo {
 /// Reads a `.pkg`'s game info; `None` when it is not a package this parser knows (a plain or
 /// truncated file) or has neither a title nor a title id.
 pub(crate) fn read_package_info(path: &Path) -> Option<PackageInfo> {
-    let meta = ps5upload_pkg::parse_pkg(path).ok()?;
+    let raw = path.to_string_lossy();
+    let meta = if crate::remote::path::is_remote(&raw) {
+        // A package in a watch folder on a saved server: read its header through the same
+        // connection the upload uses (seekable read-ahead, only the header bytes are fetched).
+        use ps5upload_core::source_fs::SourceFs;
+        let handle = tokio::runtime::Handle::try_current().ok()?;
+        let (fs, server) = handle
+            .block_on(crate::remote::source_fs::RemoteSourceFs::for_path(&raw))
+            .ok()?;
+        let info = fs.metadata(Path::new(&server)).ok()?;
+        let mut reader = fs.open(Path::new(&server)).ok()?;
+        ps5upload_pkg::parse_pkg_from(&mut reader, info.len, path).ok()?
+    } else {
+        ps5upload_pkg::parse_pkg(path).ok()?
+    };
     let title = meta.title.trim().to_string();
     let title_id = meta.title_id.trim().to_string();
     if title.is_empty() && title_id.is_empty() {
@@ -327,6 +341,167 @@ fn walk(dir: &Path, scan: &mut EntryScan, depth: usize) {
     }
 }
 
+/// A watch folder on a saved server (`remote://<id>/<path>`): listings and file reads go
+/// through the server's connection. A grab's download client can save straight to a NAS folder.
+struct RemoteScan {
+    fs: std::sync::Arc<crate::remote::source_fs::RemoteSourceFs>,
+    /// The folder's `remote://` URL without a trailing slash.
+    root_url: String,
+}
+
+impl RemoteScan {
+    fn open(folder: &str, rt: Option<&tokio::runtime::Handle>) -> Result<Self, String> {
+        let parsed = crate::remote::path::parse(folder).map_err(|e| e.to_string())?;
+        let _ = parsed;
+        let handle = rt
+            .cloned()
+            .or_else(|| tokio::runtime::Handle::try_current().ok())
+            .ok_or_else(|| format!("{folder}: no runtime to reach the server from"))?;
+        let (fs, _) = handle
+            .block_on(crate::remote::source_fs::RemoteSourceFs::for_path(folder))
+            .map_err(|e| format!("{folder}: {e}"))?;
+        Ok(Self {
+            fs,
+            root_url: folder.trim_end_matches('/').to_string(),
+        })
+    }
+
+    fn child_url(&self, parent_url: &str, name: &str) -> PathBuf {
+        PathBuf::from(format!(
+            "{}/{}",
+            parent_url.trim_end_matches('/'),
+            crate::remote::path::encode_segment(name)
+        ))
+    }
+}
+
+fn remote_mtime_ms(e: &crate::remote::Entry) -> u64 {
+    e.mtime
+        .filter(|t| *t > 0)
+        .map(|t| t as u64 * 1000)
+        .unwrap_or(0)
+}
+
+fn scan_remote_entry(
+    rs: &RemoteScan,
+    server_dir: &str,
+    url: &Path,
+    listed: &crate::remote::Entry,
+) -> EntryScan {
+    let name = file_name(url);
+    let mut scan = EntryScan {
+        is_dir: listed.is_dir,
+        incomplete: !listed.is_dir && is_incomplete(&name),
+        size: if listed.is_dir { 0 } else { listed.size },
+        newest_ms: remote_mtime_ms(listed),
+        file_count: usize::from(!listed.is_dir),
+        pkg_files: Vec::new(),
+        top_files: Vec::new(),
+    };
+    if listed.is_dir {
+        walk_remote(rs, server_dir, url, &mut scan, 0);
+        scan.pkg_files.sort();
+        scan.top_files.sort();
+    } else {
+        if is_pkg(&name) {
+            scan.pkg_files.push(url.to_path_buf());
+        }
+        scan.top_files.push(url.to_path_buf());
+    }
+    scan
+}
+
+fn walk_remote(
+    rs: &RemoteScan,
+    server_dir: &str,
+    parent_url: &Path,
+    scan: &mut EntryScan,
+    depth: usize,
+) {
+    if depth >= MAX_DEPTH {
+        return;
+    }
+    let Ok(entries) = rs.fs.entries(server_dir) else {
+        return;
+    };
+    for e in entries {
+        if e.name.starts_with('.') {
+            continue;
+        }
+        if is_incomplete(&e.name) {
+            scan.incomplete = true;
+            continue;
+        }
+        let Ok(child_server) = crate::remote::path::join(server_dir, &e.name) else {
+            continue;
+        };
+        let child_url = rs.child_url(&parent_url.to_string_lossy(), &e.name);
+        if e.is_dir {
+            walk_remote(rs, &child_server, &child_url, scan, depth + 1);
+        } else {
+            scan.size = scan.size.saturating_add(e.size);
+            scan.file_count += 1;
+            scan.newest_ms = scan.newest_ms.max(remote_mtime_ms(&e));
+            if is_pkg(&e.name) {
+                scan.pkg_files.push(child_url.clone());
+            }
+            if depth == 0 {
+                scan.top_files.push(child_url);
+            }
+        }
+    }
+}
+
+/// Remote counterpart of `pkg_candidates`: sizes and times through the connection.
+fn pkg_candidates_remote(rs: &RemoteScan, paths: &[PathBuf], group: &str) -> Vec<Candidate> {
+    use ps5upload_core::source_fs::SourceFs;
+    paths
+        .iter()
+        .filter_map(|path| {
+            let raw = path.to_string_lossy();
+            let parsed = crate::remote::path::parse(&raw).ok()?;
+            let meta = rs.fs.metadata(Path::new(&parsed.path)).ok()?;
+            let modified_ms = rs.fs.mtime(Path::new(&parsed.path)).unwrap_or(0) * 1000;
+            Some(Candidate {
+                path: path.clone(),
+                kind: Kind::Pkg,
+                size: meta.len,
+                modified_ms,
+                name: file_name(path),
+                group: group.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Remote counterpart of `archive_parts_in`.
+fn archive_parts_in_remote(rs: &RemoteScan, files: &[PathBuf]) -> Vec<ArchivePart> {
+    use ps5upload_core::source_fs::SourceFs;
+    let mut parts = Vec::new();
+    for path in files {
+        let name = file_name(path);
+        if let Some((key, index, base)) = archive_part(&name) {
+            let raw = path.to_string_lossy();
+            let Ok(parsed) = crate::remote::path::parse(&raw) else {
+                continue;
+            };
+            let Ok(meta) = rs.fs.metadata(Path::new(&parsed.path)) else {
+                continue;
+            };
+            parts.push(ArchivePart {
+                key,
+                index,
+                base,
+                path: path.clone(),
+                size: meta.len,
+                modified_ms: rs.fs.mtime(Path::new(&parsed.path)).unwrap_or(0) * 1000,
+                ready: true,
+            });
+        }
+    }
+    parts
+}
+
 /// One file of an archive set (a single archive, a `.partNN.rar` set or a `.rar` + `.rNN` set).
 #[derive(Clone, Debug)]
 struct ArchivePart {
@@ -485,7 +660,14 @@ fn archive_parts_in(files: &[PathBuf]) -> Vec<ArchivePart> {
 fn prune_seen(seen: &mut Seen, folders: &[String]) {
     let mut keep = std::collections::HashSet::new();
     for folder in folders {
-        if let Ok(read) = std::fs::read_dir(folder) {
+        if crate::remote::path::is_remote(folder) {
+            let prefix = format!("{}/", folder.trim_end_matches('/'));
+            for path in seen.entries.keys() {
+                if path.to_string_lossy().starts_with(&prefix) {
+                    keep.insert(path.clone());
+                }
+            }
+        } else if let Ok(read) = std::fs::read_dir(folder) {
             for entry in read.flatten() {
                 keep.insert(entry.path());
             }
@@ -494,15 +676,116 @@ fn prune_seen(seen: &mut Seen, folders: &[String]) {
     seen.entries.retain(|path, _| keep.contains(path));
 }
 
-/// Looks at `folder` at `now_ms`: updates what has been seen and returns the candidates of the
-/// top-level entries that are finished and stable (`stable_ms` unchanged). A folder that does
-/// not exist yet (the download client creates it at the first grab) is no error.
-pub(crate) fn scan_folder(
+/// One finished/stable top-level entry: what it becomes and whether it is stable yet.
+#[allow(clippy::too_many_arguments)]
+fn consider_entry(
+    path: &Path,
+    scan: EntryScan,
+    name: &str,
+    seen: &mut Seen,
+    now_ms: u64,
+    stable_ms: u64,
+    remote: Option<&RemoteScan>,
+    ready: &mut Vec<Candidate>,
+    loose_parts: &mut Vec<ArchivePart>,
+) {
+    let signature = (scan.size, scan.newest_ms, scan.file_count);
+    let stable = if scan.incomplete {
+        seen.entries.insert(
+            path.to_path_buf(),
+            SeenEntry {
+                signature,
+                since_ms: now_ms,
+            },
+        );
+        false
+    } else {
+        match seen.entries.get_mut(path) {
+            Some(entry) if entry.signature == signature => {
+                now_ms.saturating_sub(entry.since_ms) >= stable_ms
+            }
+            _ => {
+                seen.entries.insert(
+                    path.to_path_buf(),
+                    SeenEntry {
+                        signature,
+                        since_ms: now_ms,
+                    },
+                );
+                false
+            }
+        }
+    };
+    if scan.is_dir {
+        if !stable {
+            return;
+        }
+        if !scan.pkg_files.is_empty() {
+            let candidates = match remote {
+                Some(rs) => pkg_candidates_remote(rs, &scan.pkg_files, name),
+                None => pkg_candidates(&scan.pkg_files, name),
+            };
+            ready.extend(candidates);
+            return;
+        }
+        let parts = match remote {
+            Some(rs) => archive_parts_in_remote(rs, &scan.top_files),
+            None => archive_parts_in(&scan.top_files),
+        };
+        let archives = archive_candidates(parts, Some(name));
+        if !archives.is_empty() {
+            ready.extend(archives);
+        } else if scan.file_count > 0 {
+            ready.push(Candidate {
+                path: path.to_path_buf(),
+                kind: Kind::Folder,
+                size: scan.size,
+                modified_ms: scan.newest_ms,
+                name: name.to_string(),
+                group: name.to_string(),
+            });
+        }
+        return;
+    }
+    if let Some((key, index, base)) = archive_part(name) {
+        loose_parts.push(ArchivePart {
+            key,
+            index,
+            base,
+            path: path.to_path_buf(),
+            size: scan.size,
+            modified_ms: scan.newest_ms,
+            ready: stable,
+        });
+        return;
+    }
+    if !stable {
+        return;
+    }
+    let kind = if is_pkg(name) { Kind::Pkg } else { Kind::Other };
+    ready.push(Candidate {
+        path: path.to_path_buf(),
+        kind,
+        size: scan.size,
+        modified_ms: scan.newest_ms,
+        name: name.to_string(),
+        group: name.to_string(),
+    });
+}
+
+/// Looks at `folder` at `now_ms` while the engine runtime is reachable; a `remote://` folder is
+/// read through its saved server connection.
+pub(crate) fn scan_folder_with_rt(
     folder: &Path,
     seen: &mut Seen,
     now_ms: u64,
     stable_ms: u64,
+    rt: Option<&tokio::runtime::Handle>,
 ) -> Result<Vec<Candidate>, String> {
+    let raw = folder.to_string_lossy();
+    if crate::remote::path::is_remote(&raw) {
+        return scan_remote_folder(&raw, seen, now_ms, stable_ms, rt);
+    }
     if !folder.exists() {
         seen.entries.clear();
         return Ok(Vec::new());
@@ -528,92 +811,78 @@ pub(crate) fn scan_folder(
         let Ok(scan) = scan_entry(path) else {
             continue;
         };
-        let signature = (scan.size, scan.newest_ms, scan.file_count);
-        let stable = if scan.incomplete {
-            // Still being written: whatever was there before, it starts over now.
-            seen.entries.insert(
-                path.clone(),
-                SeenEntry {
-                    signature,
-                    since_ms: now_ms,
-                },
-            );
-            false
-        } else {
-            match seen.entries.get_mut(path) {
-                Some(entry) if entry.signature == signature => {
-                    now_ms.saturating_sub(entry.since_ms) >= stable_ms
-                }
-                _ => {
-                    seen.entries.insert(
-                        path.clone(),
-                        SeenEntry {
-                            signature,
-                            since_ms: now_ms,
-                        },
-                    );
-                    false
-                }
-            }
-        };
         let name = file_name(path);
-        if scan.is_dir {
-            if !stable {
-                continue;
-            }
-            if !scan.pkg_files.is_empty() {
-                ready.extend(pkg_candidates(&scan.pkg_files, &name));
-                continue;
-            }
-            let parts = archive_parts_in(&scan.top_files);
-            let archives = archive_candidates(parts, Some(&name));
-            if !archives.is_empty() {
-                ready.extend(archives);
-            } else if scan.file_count > 0 {
-                ready.push(Candidate {
-                    path: path.clone(),
-                    kind: Kind::Folder,
-                    size: scan.size,
-                    modified_ms: scan.newest_ms,
-                    name: name.clone(),
-                    group: name,
-                });
-            }
-            continue;
-        }
-        // A loose file: an archive volume (possibly still `.!qB`) joins its set; anything else
-        // waits for its own stability and is then an item by itself.
-        if let Some((key, index, base)) = archive_part(&name) {
-            loose_parts.push(ArchivePart {
-                key,
-                index,
-                base,
-                path: path.clone(),
-                size: scan.size,
-                modified_ms: scan.newest_ms,
-                ready: stable,
-            });
-            continue;
-        }
-        if !stable {
-            continue;
-        }
-        let kind = if is_pkg(&name) {
-            Kind::Pkg
-        } else {
-            Kind::Other
-        };
-        ready.push(Candidate {
-            path: path.clone(),
-            kind,
-            size: scan.size,
-            modified_ms: scan.newest_ms,
-            name: name.clone(),
-            group: name,
-        });
+        consider_entry(
+            path,
+            scan,
+            &name,
+            seen,
+            now_ms,
+            stable_ms,
+            None,
+            &mut ready,
+            &mut loose_parts,
+        );
     }
     ready.extend(archive_candidates(loose_parts, None));
     Ok(ready)
+}
+
+fn scan_remote_folder(
+    folder: &str,
+    seen: &mut Seen,
+    now_ms: u64,
+    stable_ms: u64,
+    rt: Option<&tokio::runtime::Handle>,
+) -> Result<Vec<Candidate>, String> {
+    let parsed = crate::remote::path::parse(folder).map_err(|e| e.to_string())?;
+    let rs = RemoteScan::open(folder, rt)?;
+    let root = match rs.fs.entries(&parsed.path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("could not read the watch folder {folder}: {e}")),
+    };
+    let mut entries: Vec<crate::remote::Entry> = root
+        .into_iter()
+        .filter(|e| !e.name.starts_with('.'))
+        .collect();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let mut ready = Vec::new();
+    let mut loose_parts: Vec<ArchivePart> = Vec::new();
+    for entry in &entries {
+        let Ok(child_server) = crate::remote::path::join(&parsed.path, &entry.name) else {
+            continue;
+        };
+        let path = rs.child_url(&rs.root_url, &entry.name);
+        let scan = scan_remote_entry(&rs, &child_server, &path, entry);
+        consider_entry(
+            &path,
+            scan,
+            &entry.name,
+            seen,
+            now_ms,
+            stable_ms,
+            Some(&rs),
+            &mut ready,
+            &mut loose_parts,
+        );
+    }
+    ready.extend(archive_candidates(loose_parts, None));
+    Ok(ready)
+}
+
+/// Looks at `folder` at `now_ms`: updates what has been seen and returns the candidates of the
+/// top-level entries that are finished and stable (`stable_ms` unchanged). A folder that does
+/// not exist yet (the download client creates it at the first grab) is no error.
+#[cfg(test)]
+pub(crate) fn scan_folder(
+    folder: &Path,
+    seen: &mut Seen,
+    now_ms: u64,
+    stable_ms: u64,
+) -> Result<Vec<Candidate>, String> {
+    scan_folder_with_rt(folder, seen, now_ms, stable_ms, None)
 }
 
 /// A stable id for a candidate: kind, path, size and modification time.
@@ -702,11 +971,18 @@ impl ProwlarrState {
             return;
         }
         let state = self.clone();
+        let rt = tokio::runtime::Handle::current();
         let _ = tokio::task::spawn_blocking(move || {
             let mut data = state.lock();
             let mut errors: Vec<String> = Vec::new();
             for folder in &folders {
-                match scan_folder(Path::new(folder), &mut data.seen, now, stable_ms) {
+                match scan_folder_with_rt(
+                    Path::new(folder),
+                    &mut data.seen,
+                    now,
+                    stable_ms,
+                    Some(&rt),
+                ) {
                     Err(problem) => errors.push(problem),
                     Ok(candidates) => {
                         for candidate in candidates {
@@ -753,17 +1029,50 @@ impl ProwlarrState {
                     "Set the watch folder first: files are only deleted inside it.".to_string(),
                 ));
             }
-            if item.path.is_empty()
-                || !folders
+            let remote_target = crate::remote::path::is_remote(&item.path);
+            let inside_watch = if item.path.is_empty() {
+                false
+            } else if remote_target {
+                folders.iter().any(|folder| {
+                    let base = folder.trim_end_matches('/');
+                    item.path.starts_with(&format!("{base}/"))
+                })
+            } else {
+                folders
                     .iter()
                     .any(|folder| Path::new(&item.path).starts_with(folder))
-            {
+            };
+            if !inside_watch {
                 return Err(RunError::Bad(
                     "Refusing to delete a path outside the watch folders.".to_string(),
                 ));
             }
+            let is_folder = item.kind == Kind::Folder;
+            let remote_path = item.path.clone();
             let target = PathBuf::from(&item.path);
             let deleted = tokio::task::spawn_blocking(move || -> Result<(), String> {
+                if remote_target {
+                    let (server, path) = crate::collection::remove::Server::of(&remote_path)?;
+                    if is_folder {
+                        let inside = server.inside(&path).map_err(|(_, why)| why)?;
+                        let removal = server.remove_folder(&path, inside);
+                        if let Some((_, why)) = removal.stopped {
+                            return Err(format!("could not delete {remote_path}: {why}"));
+                        }
+                        if !removal.left.is_empty() {
+                            return Err(format!(
+                                "could not delete everything in {remote_path}: {} item(s) left",
+                                removal.left.len()
+                            ));
+                        }
+                    } else {
+                        let removal = server.remove_files(&[path]);
+                        if let Some((_, why)) = removal.stopped {
+                            return Err(format!("could not delete {remote_path}: {why}"));
+                        }
+                    }
+                    return Ok(());
+                }
                 if target.exists() {
                     ps5upload_core::archive_extract::remove_path_retrying(&target)
                         .map_err(|e| format!("could not delete {}: {e}", target.display()))?;

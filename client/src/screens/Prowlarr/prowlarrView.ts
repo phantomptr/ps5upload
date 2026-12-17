@@ -104,6 +104,21 @@ export function importKindLabel(kind: ProwlarrImportKind): string {
   }
 }
 
+/** Watch folders from the saved multi-line setting: trimmed, empty lines and duplicates gone. */
+export function parseWatchFolders(raw: string): string[] {
+  const out: string[] = [];
+  for (const part of raw.split(/\r?\n/)) {
+    const value = part.trim();
+    if (value && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+/** The saved form of the picker's watch folders. */
+export function joinWatchFolders(folders: string[]): string {
+  return parseWatchFolders(folders.join("\n")).join("\n");
+}
+
 /** Minimum seeders from the form: empty is 0, digits up to 1000; `null` for anything else. */
 export function parseMinSeeders(raw: string): number | null {
   const trimmed = raw.trim();

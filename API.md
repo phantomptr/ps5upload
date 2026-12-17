@@ -305,7 +305,8 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
 ```
 
 - **Settings.** `GET /api/prowlarr/settings` answers `{settings, status}`: `url`, `has_api_key`
-  (never the key), `watch_folder` (one or more folders, one per line) and `min_seeders`; and
+  (never the key), `watch_folder` (one or more folders, one per line; local paths and `remote://<connection-id>/<path>`
+  folders on saved SMB/FTP/SFTP/WebDAV servers) and `min_seeders`; and
   whether the connection (`configured`) and the watcher (`watching`, `folder_exists`) are up.
   `folder_exists` is true when every watch folder exists, and `last_error` names any folder
   that could not be read. `PUT` takes any of them; `api_key: ""` removes the saved key.
@@ -338,7 +339,7 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
   and folders to Upload & Install or Workshop; this API has no run/install/upload route.
 - **Remove.** `POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` forgets an import. With
   `delete_files: true` its file or folder inside a watch folder is deleted too (nothing outside
-  the watch folders is ever deleted). `status` is `ready` or `failed` (`extracting`/`extracted`
+  the watch folders is ever deleted; a `remote://` item is deleted through its server connection). `status` is `ready` or `failed` (`extracting`/`extracted`
   and older engines' `ignored`, `queued` and `done` are read and normalized to `ready` when the
   ledger loads).
 
