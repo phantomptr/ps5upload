@@ -158,6 +158,17 @@ impl Client {
             .collect())
     }
 
+    /// `/api/v1/health`: what Prowlarr itself says is wrong (an indexer failing, a download
+    /// client it cannot reach). Best effort: an older Prowlarr without the route answers 404 and
+    /// the connection test just has no health lines.
+    pub(crate) fn health(&self) -> Result<Vec<Value>, ApiError> {
+        let value = self.get("/api/v1/health")?;
+        Ok(match value {
+            Value::Array(items) => items,
+            _ => Vec::new(),
+        })
+    }
+
     /// `/api/v1/search?type=search`: Prowlarr's search, raw release objects.
     pub(crate) fn search(&self, query: &SearchQuery) -> Result<Vec<Value>, ApiError> {
         let mut path = format!(
@@ -194,21 +205,16 @@ impl Client {
     }
 
     /// Grabs a release by asking Prowlarr to send it to its download client (`POST
-    /// /api/v1/search` with the release's `indexerId` and `guid`, and `downloadClientId` when a
-    /// particular Prowlarr download client is chosen: 0 is Prowlarr's own default). Prowlarr
-    /// remembers a search's releases for 30 minutes; when that has run out (404) and a title is
-    /// known, the search is made once more and the grab tried again.
+    /// /api/v1/search` with the release's `indexerId` and `guid`). Prowlarr picks the client and
+    /// its category. Prowlarr remembers a search's releases for 30 minutes; when that has run
+    /// out (404) and a title is known, the search is made once more and the grab tried again.
     pub(crate) fn grab(
         &self,
         indexer_id: i64,
         guid: &str,
         title: Option<&str>,
-        download_client_id: i64,
     ) -> Result<(), ApiError> {
-        let mut body = json!({ "indexerId": indexer_id, "guid": guid });
-        if download_client_id > 0 {
-            body["downloadClientId"] = json!(download_client_id);
-        }
+        let body = json!({ "indexerId": indexer_id, "guid": guid });
         match self.post("/api/v1/search", &body) {
             Ok(_) => Ok(()),
             Err(error) if error.status == Some(404) => {
@@ -436,66 +442,63 @@ fn collect_categories(value: Option<&Value>, out: &mut Vec<Category>) {
     }
 }
 
-/// What `/api/prowlarr/test` answers: the live Prowlarr and what about its setup would keep a
-/// grab from landing in the watch folder. `selected_client_id` is the Prowlarr download client
-/// grabs are sent to (0: Prowlarr's default, so every enabled client has to match).
-pub(crate) fn probe(
-    client: &Client,
-    expected_category: &str,
-    selected_client_id: i64,
-) -> Result<Value, ApiError> {
+/// What `/api/prowlarr/test` answers: the live Prowlarr, its indexers and download clients
+/// (each with the category it saves into, so the app can say which folder to watch).
+pub(crate) fn probe(client: &Client) -> Result<Value, ApiError> {
     let status = client.status()?;
     let indexers = client.indexers()?;
     let download_clients = client.download_clients()?;
     let mut warnings = Vec::new();
+    // What Prowlarr itself reports as wrong (its own health checks: a broken indexer or
+    // download client). Missing on an older Prowlarr: no lines then.
+    if let Ok(items) = client.health() {
+        for item in items.iter().take(5) {
+            let level = item.get("type").and_then(Value::as_str).unwrap_or("");
+            let message = item
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !message.is_empty() && matches!(level, "warning" | "error") {
+                warnings.push(format!("Prowlarr reports: {message}"));
+            }
+        }
+    }
     let enabled_indexers = indexers.iter().filter(|i| i.enable).count();
     if enabled_indexers == 0 {
         warnings.push("Prowlarr has no enabled indexers.".to_string());
     }
     let enabled_clients: Vec<&DownloadClient> =
         download_clients.iter().filter(|c| c.enable).collect();
-    let checked: Vec<&DownloadClient> = if selected_client_id > 0 {
-        match enabled_clients.iter().find(|c| c.id == selected_client_id) {
-            Some(selected) => vec![*selected],
-            None => {
-                warnings.push(format!(
-                    "Prowlarr has no enabled download client with id {selected_client_id}. Choose \
-                     another download client in the settings, or Prowlarr's default."
-                ));
-                Vec::new()
-            }
+    if enabled_clients.is_empty() {
+        warnings.push(
+            "Prowlarr has no enabled download client: a grab has nowhere to send the release."
+                .to_string(),
+        );
+    }
+    let mut categories: Vec<&str> = Vec::new();
+    for client in &enabled_clients {
+        let category = client.category.as_deref().unwrap_or("").trim();
+        if !categories.contains(&category) {
+            categories.push(category);
         }
-    } else {
-        if enabled_clients.is_empty() {
-            warnings.push(
-                "Prowlarr has no enabled download client: a grab has nowhere to send the \
-                 release."
-                    .to_string(),
-            );
-        }
-        enabled_clients
-    };
-    for client in &checked {
-        let category = client.category.as_deref().unwrap_or("");
-        if category != expected_category {
-            let which = if selected_client_id > 0 {
-                format!("Prowlarr's chosen download client \"{}\"", client.name)
-            } else {
-                format!("Prowlarr's download client \"{}\"", client.name)
-            };
-            warnings.push(format!(
-                "{which} uses category \"{}\", not \"{}\". Set the category in Prowlarr under \
-                 Settings › Download Clients to \"{}\", or change the download category here, so \
-                 grabs land in the folder ps5upload watches.",
-                if category.is_empty() {
-                    "(none)"
-                } else {
-                    category
-                },
-                expected_category,
-                expected_category
-            ));
-        }
+    }
+    if categories.len() > 1 {
+        let named: Vec<String> = enabled_clients
+            .iter()
+            .map(|client| {
+                format!(
+                    "{} ({})",
+                    client.name,
+                    client.category.as_deref().unwrap_or("no category")
+                )
+            })
+            .collect();
+        warnings.push(format!(
+            "Prowlarr's enabled download clients use different categories: {}. Grabs go to the \
+             one Prowlarr picks, so set the watch folder to that category's save folder.",
+            named.join(", ")
+        ));
     }
     Ok(json!({
         "ok": true,

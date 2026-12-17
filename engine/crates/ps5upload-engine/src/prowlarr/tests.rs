@@ -33,12 +33,22 @@ fn quiet_queue() -> QueueState {
     )
 }
 
+/// Writes a zip archive with the given entries (tests make real archives to unpack).
+fn write_zip(path: &std::path::Path, entries: &[(&str, &[u8])]) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut writer = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, bytes) in entries {
+        writer.start_file(*name, options).unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    writer.finish().unwrap();
+}
+
 fn settings_patch(watch: &std::path::Path) -> Patch {
     Patch {
         url: Some("http://127.0.0.1:9696/".to_string()),
         api_key: Some("secret-123".to_string()),
-        category: Some(" ps5upload ".to_string()),
-        download_client_id: Some(2),
         watch_folder: Some(watch.to_string_lossy().into_owned()),
         auto_install: Some(true),
         default_console: Some(" 192.168.1.50 ".to_string()),
@@ -57,8 +67,6 @@ fn settings_default_to_an_unconfigured_integration() {
     let view = state.view();
     assert_eq!(view["settings"]["url"], "");
     assert_eq!(view["settings"]["has_api_key"], false);
-    assert_eq!(view["settings"]["category"], "prowlarr");
-    assert_eq!(view["settings"]["download_client_id"], 0);
     assert_eq!(view["settings"]["watch_folder"], "");
     assert_eq!(view["settings"]["auto_install"], false);
     assert_eq!(view["settings"]["default_console"], "");
@@ -77,8 +85,6 @@ fn a_patch_is_checked_normalized_and_round_trips_across_a_restart() {
     let state = ProwlarrState::for_test(&dir, quiet_queue());
     let view = state.update(settings_patch(&watch)).unwrap();
     assert_eq!(view["settings"]["url"], "http://127.0.0.1:9696");
-    assert_eq!(view["settings"]["category"], "ps5upload");
-    assert_eq!(view["settings"]["download_client_id"], 2);
     assert_eq!(view["settings"]["has_api_key"], true);
     assert_eq!(view["settings"]["default_console"], "192.168.1.50");
     assert_eq!(view["settings"]["non_pkg_action"], "send");
@@ -113,7 +119,6 @@ fn a_patch_is_checked_normalized_and_round_trips_across_a_restart() {
     assert_eq!(view["settings"]["has_api_key"], true);
     assert_eq!(view["settings"]["auto_install"], true);
     assert_eq!(view["settings"]["non_pkg_action"], "send");
-    assert_eq!(view["settings"]["download_client_id"], 2);
     let (url, key) = restarted.connection(None, None).unwrap();
     assert_eq!(url, "http://127.0.0.1:9696");
     assert_eq!(key, "secret-123");
@@ -157,19 +162,11 @@ fn an_invalid_patch_changes_nothing() {
             ..Default::default()
         },
         Patch {
-            category: Some("  ".to_string()),
-            ..Default::default()
-        },
-        Patch {
             watch_folder: Some("relative/folder".to_string()),
             ..Default::default()
         },
         Patch {
             upload_dest: Some("data/without/slash".to_string()),
-            ..Default::default()
-        },
-        Patch {
-            download_client_id: Some(-1),
             ..Default::default()
         },
     ] {
@@ -393,6 +390,7 @@ fn answer(
                 }])
                 .to_string(),
             ),
+            ("GET", "/api/v1/health") => (200, "[]".to_string()),
             ("GET", "/api/v1/search") => (200, mock_releases().to_string()),
             ("POST", "/api/v1/search") => {
                 if expire_once.swap(false, Ordering::SeqCst) {
@@ -520,49 +518,26 @@ fn search_sends_the_query_the_type_and_repeated_ids() {
 }
 
 #[test]
-fn probe_reports_the_mismatched_download_client_category() {
+fn probe_reports_prowlarr_and_its_clients_with_their_categories() {
     let mock = MockProwlarr::start(false);
     let client = Client::new(&mock.base(), "test-key");
-    let view = client::probe(&client, "ps5upload", 0).unwrap();
+    let view = client::probe(&client).unwrap();
     assert_eq!(view["ok"], true);
     assert_eq!(view["version"], "3.1.0.5799");
     assert_eq!(view["indexers"].as_array().unwrap().len(), 2);
-    assert_eq!(view["download_clients"].as_array().unwrap().len(), 1);
-    let warnings = view["warnings"].as_array().unwrap();
-    assert_eq!(warnings.len(), 1);
-    let warning = warnings[0].as_str().unwrap();
-    assert!(warning.contains("qBittorrent"));
-    assert!(warning.contains("prowlarr"));
-    assert!(warning.contains("ps5upload"));
-    // No warning when the categories agree.
-    let same = client::probe(&client, "prowlarr", 0).unwrap();
-    assert!(same["warnings"].as_array().unwrap().is_empty());
-
-    // A chosen download client is the only one checked, and its own category is named.
-    let chosen = client::probe(&client, "ps5upload", 1).unwrap();
-    let warnings = chosen["warnings"].as_array().unwrap();
-    assert_eq!(warnings.len(), 1);
-    assert!(warnings[0]
-        .as_str()
-        .unwrap()
-        .contains("chosen download client"));
-    assert!(client::probe(&client, "prowlarr", 1).unwrap()["warnings"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-
-    // A chosen client Prowlarr does not have (or has disabled) is its own warning.
-    let missing = client::probe(&client, "prowlarr", 99).unwrap();
-    let warnings = missing["warnings"].as_array().unwrap();
-    assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].as_str().unwrap().contains("id 99"));
+    let clients = view["download_clients"].as_array().unwrap();
+    assert_eq!(clients.len(), 1);
+    assert_eq!(clients[0]["name"], "qBittorrent");
+    assert_eq!(clients[0]["category"], "prowlarr");
+    // One enabled indexer and one enabled client with one category: nothing to warn about.
+    assert!(view["warnings"].as_array().unwrap().is_empty());
 }
 
 #[test]
 fn a_grab_posts_indexer_and_guid_and_retries_an_expired_search_once() {
     let mock = MockProwlarr::start(true);
     let client = Client::new(&mock.base(), "test-key");
-    client.grab(2, "guid-1", Some("Game"), 0).unwrap();
+    client.grab(2, "guid-1", Some("Game")).unwrap();
     let requests = mock.requests();
     let posts: Vec<&Request> = requests
         .iter()
@@ -588,25 +563,10 @@ fn a_grab_posts_indexer_and_guid_and_retries_an_expired_search_once() {
 }
 
 #[test]
-fn a_grab_can_name_the_prowlarr_download_client() {
-    let mock = MockProwlarr::start(false);
-    let client = Client::new(&mock.base(), "test-key");
-    client.grab(2, "guid-1", None, 7).unwrap();
-    let requests = mock.requests();
-    let post = requests
-        .iter()
-        .find(|r| r.method == "POST" && r.target == "/api/v1/search")
-        .unwrap();
-    let body: Value = serde_json::from_str(&post.body).unwrap();
-    assert_eq!(body["downloadClientId"], 7);
-    assert_eq!(body["indexerId"], 2);
-}
-
-#[test]
 fn an_expired_release_without_a_title_is_left_for_the_app_to_search_again() {
     let mock = MockProwlarr::start(true);
     let client = Client::new(&mock.base(), "test-key");
-    let err = client.grab(2, "guid-1", None, 0).unwrap_err();
+    let err = client.grab(2, "guid-1", None).unwrap_err();
     assert_eq!(err.status, Some(404));
     assert!(err.message.contains("cache"));
     let requests = mock.requests();
@@ -750,6 +710,20 @@ fn archives_other_files_and_plain_folders_are_told_apart() {
 }
 
 #[test]
+fn a_package_that_is_not_readable_still_imports_without_game_info() {
+    let dir = scratch("pkginfo");
+    let path = dir.join("broken.pkg");
+    std::fs::write(&path, b"not a package").unwrap();
+    assert!(watch::read_package_info(&path).is_none());
+    let mut data = data_with(Settings::default());
+    assert!(watch::record_candidate(&mut data, candidate(Kind::Pkg, &path, 13, 1), 10).is_none());
+    assert_eq!(data.ledger.items.len(), 1);
+    assert!(data.ledger.items[0].package.is_none());
+    let json = serde_json::to_value(&data.ledger.items[0]).unwrap();
+    assert!(json.get("package").is_none());
+}
+
+#[test]
 fn an_empty_folder_or_a_missing_watch_folder_yields_nothing() {
     let dir = scratch("empty");
     let empty = dir.join("Empty");
@@ -858,6 +832,8 @@ fn plan_action_follows_the_settings() {
         console: None,
         queue_item: None,
         error: None,
+        package: None,
+        extracted_to: None,
     };
     let pkg = item(Kind::Pkg, &file);
     // Off unless auto_install is on and a console is set.
@@ -1039,11 +1015,17 @@ async fn a_package_waits_ready_without_auto_install_and_runs_on_request() {
 }
 
 #[tokio::test]
-async fn an_archive_is_not_installed_by_itself_and_a_missing_console_is_explained() {
+async fn a_finished_archive_is_unpacked_and_its_packages_become_imports() {
     let dir = scratch("tick-archive");
     let watch_dir = dir.join("watch");
     std::fs::create_dir_all(&watch_dir).unwrap();
-    std::fs::write(watch_dir.join("pack.zip"), b"zipdata").unwrap();
+    write_zip(
+        &watch_dir.join("pack.zip"),
+        &[
+            ("Release/game.pkg", b"pkgdata"),
+            ("Release/readme.nfo", b"info"),
+        ],
+    );
     std::fs::write(watch_dir.join("game.pkg"), b"pkgdata").unwrap();
 
     let queue = quiet_queue();
@@ -1055,33 +1037,170 @@ async fn an_archive_is_not_installed_by_itself_and_a_missing_console_is_explaine
             ..Default::default()
         })
         .unwrap();
+    // The first look only remembers the entries.
     state.tick_at(1_000, 10).await;
+    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
+    // Stable: the loose package is recorded and the archive is unpacked in the same pass.
     state.tick_at(1_010, 10).await;
     let items = state.imports_view()["items"].clone();
     let items = items.as_array().unwrap();
-    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items.len(),
+        3,
+        "two packages and the unpacked archive: {items:?}"
+    );
 
     let archive = items.iter().find(|i| i["kind"] == "archive").unwrap();
+    assert_eq!(archive["status"], "extracted");
+    let extracted_to = archive["extracted_to"].as_str().unwrap();
+    assert!(extracted_to.contains(".extracted"));
+    assert!(std::path::Path::new(extracted_to)
+        .join("Release/game.pkg")
+        .is_file());
+    // An unpacked archive is not queued or run by hand.
     let archive_id = archive["id"].as_str().unwrap().to_string();
-    assert_eq!(archive["status"], "ready");
     let err = state.run_import(&archive_id, None, None).await.unwrap_err();
     assert!(matches!(err, RunError::Bad(_)));
 
+    // The package inside the archive is a ready import of its own.
+    let unpacked = items
+        .iter()
+        .find(|i| i["kind"] == "pkg" && i["path"].as_str().unwrap().contains(".extracted"))
+        .expect("the package from the archive");
+    assert_eq!(unpacked["status"], "ready");
+    assert_eq!(unpacked["name"], "game.pkg");
+    assert_eq!(unpacked["group"], "pack.zip");
+    let unpacked_id = unpacked["id"].as_str().unwrap().to_string();
+
     // No default console: the package explains what to choose.
-    let pkg = items.iter().find(|i| i["kind"] == "pkg").unwrap();
-    let pkg_id = pkg["id"].as_str().unwrap().to_string();
-    let err = state.run_import(&pkg_id, None, None).await.unwrap_err();
+    let err = state
+        .run_import(&unpacked_id, None, None)
+        .await
+        .unwrap_err();
     match err {
         RunError::Bad(message) => assert!(message.contains("console")),
         other => panic!("unexpected: {other:?}"),
     }
     // With a console named on the call it goes in.
     let run = state
-        .run_import(&pkg_id, Some("192.168.1.70".to_string()), None)
+        .run_import(&unpacked_id, Some("192.168.1.70".to_string()), None)
         .await
         .unwrap();
     assert_eq!(run["status"], "queued");
     assert_eq!(run["console"], "192.168.1.70");
+}
+
+#[tokio::test]
+async fn an_unpacked_archive_without_packages_is_a_folder_to_send_to_the_ps5() {
+    let dir = scratch("tick-archive-folder");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    write_zip(
+        &watch_dir.join("Game Backport.zip"),
+        &[
+            ("Game/sce_sys/param.json", b"{}"),
+            ("Game/eboot.bin", b"bin"),
+        ],
+    );
+    let queue = quiet_queue();
+    let state = ProwlarrState::for_test(&dir, queue.clone());
+    state
+        .update(Patch {
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            auto_install: Some(false),
+            non_pkg_action: Some(NonPkgAction::Send),
+            default_console: Some("192.168.1.50".to_string()),
+            upload_dest: Some("/data/ps5upload".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let items = items.as_array().unwrap();
+    let archive = items.iter().find(|i| i["kind"] == "archive").unwrap();
+    assert_eq!(archive["status"], "extracted");
+    // What the archive held is a folder, queued for upload like any "send to PS5" item.
+    let folder = items
+        .iter()
+        .find(|i| i["kind"] == "folder")
+        .expect("the unpacked folder");
+    assert_eq!(folder["name"], "Game Backport");
+    assert_eq!(folder["status"], "queued");
+    assert_eq!(folder["console"], "192.168.1.50");
+    let queue_item = folder["queue_item"].as_str().unwrap();
+    let view = queue.item_view(queue_item).unwrap();
+    assert_eq!(view["kind"], "upload_dir");
+    assert_eq!(
+        view["request"]["dest_root"],
+        "/data/ps5upload/Game Backport"
+    );
+}
+
+#[test]
+fn a_release_of_rar_parts_is_one_archive_until_every_part_is_there_and_stable() {
+    let dir = scratch("rar-parts");
+    std::fs::write(dir.join("Game.part01.rar"), b"one").unwrap();
+    std::fs::write(dir.join("Game.part02.rar"), b"two").unwrap();
+    let mut seen = Seen::default();
+    assert!(watch::scan_folder(&dir, &mut seen, 1_000, 10)
+        .unwrap()
+        .is_empty());
+    let ready = watch::scan_folder(&dir, &mut seen, 1_010, 10).unwrap();
+    assert_eq!(ready.len(), 1, "one archive, not one per part");
+    assert_eq!(ready[0].kind, Kind::Archive);
+    assert_eq!(ready[0].name, "Game");
+    assert_eq!(ready[0].path, dir.join("Game.part01.rar"));
+    assert_eq!(ready[0].size, 6);
+
+    // A third part still being written keeps the whole set from being ready.
+    std::fs::write(dir.join("Game.part03.rar.!qB"), b"three").unwrap();
+    assert!(watch::scan_folder(&dir, &mut seen, 1_020, 10)
+        .unwrap()
+        .is_empty());
+    // Finished, but only stable after the window.
+    std::fs::rename(dir.join("Game.part03.rar.!qB"), dir.join("Game.part03.rar")).unwrap();
+    assert!(watch::scan_folder(&dir, &mut seen, 1_030, 10)
+        .unwrap()
+        .is_empty());
+    let ready = watch::scan_folder(&dir, &mut seen, 1_040, 10).unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].size, 11);
+}
+
+#[test]
+fn old_style_rar_volumes_group_with_their_rar() {
+    let dir = scratch("rar-old");
+    std::fs::write(dir.join("Game.rar"), b"a").unwrap();
+    std::fs::write(dir.join("Game.r00"), b"bb").unwrap();
+    std::fs::write(dir.join("Game.r01"), b"ccc").unwrap();
+    let mut seen = Seen::default();
+    watch::scan_folder(&dir, &mut seen, 1_000, 10).unwrap();
+    let ready = watch::scan_folder(&dir, &mut seen, 1_010, 10).unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].kind, Kind::Archive);
+    assert_eq!(ready[0].name, "Game");
+    assert_eq!(ready[0].path, dir.join("Game.rar"));
+    assert_eq!(ready[0].size, 6);
+}
+
+#[test]
+fn a_folder_of_rar_parts_is_one_archive_set() {
+    let dir = scratch("rar-folder");
+    let release = dir.join("Big Game PS5-DUPLEX");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::write(release.join("biggame.part01.rar"), b"one").unwrap();
+    std::fs::write(release.join("biggame.part02.rar"), b"two").unwrap();
+    std::fs::write(release.join("info.nfo"), b"info").unwrap();
+    let mut seen = Seen::default();
+    watch::scan_folder(&dir, &mut seen, 1_000, 10).unwrap();
+    let ready = watch::scan_folder(&dir, &mut seen, 1_010, 10).unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].kind, Kind::Archive);
+    assert_eq!(ready[0].name, "biggame");
+    assert_eq!(ready[0].group, "Big Game PS5-DUPLEX");
+    assert_eq!(ready[0].path, release.join("biggame.part01.rar"));
+    assert_eq!(ready[0].size, 6);
 }
 
 #[tokio::test]

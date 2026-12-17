@@ -11,9 +11,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "prowlarr_settings",
             title: "Prowlarr settings and status",
-            description: "The saved Prowlarr settings (URL, category, watch folder, console, \
-                          minimum seeders) and whether the connection and the watcher are up. \
-                          Never the API key: `has_api_key` says whether one is saved.",
+            description: "The saved Prowlarr settings (URL, watch folder, console, minimum \
+                          seeders) and whether the connection and the watcher are up. Never the \
+                          API key: `has_api_key` says whether one is saved.",
             kind: Kind::Read,
             schema: object(json!({}), &[]),
             run: route!(path: "/api/prowlarr/settings", done: "The Prowlarr settings."),
@@ -21,9 +21,10 @@ pub(super) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "prowlarr_test",
             title: "Test the Prowlarr connection",
-            description: "Asks Prowlarr for its version, indexers and download clients, and \
-                          lists what would keep a grab from landing in the watch folder (for \
-                          example a download client whose category differs).",
+            description: "Asks Prowlarr for its version, indexers and download clients, each \
+                          with the category it saves into (so the watch folder can be set to \
+                          that category's folder), and lists what would keep a grab from \
+                          landing there.",
             kind: Kind::Read,
             schema: object(json!({}), &[]),
             run: route!(
@@ -78,9 +79,11 @@ pub(super) fn tools() -> Vec<ToolDef> {
             name: "prowlarr_imports",
             title: "Prowlarr watch-folder imports",
             description: "What has appeared in the watch folder: each finished download as one \
-                          item per .pkg (base, update, DLC), archive, other file or folder, with \
-                          its status (ready, queued, done, failed, ignored), console and queue \
-                          item. POST-style scan: prowlarr_scan runs a scan now.",
+                          item per .pkg (base, update, DLC) with the game information read from \
+                          the package (title, title id, version, platform), archive, other file \
+                          or folder, with its status (ready, queued, done, failed, ignored, \
+                          extracting, extracted), console and queue item. Archives are unpacked \
+                          by themselves and what they held shows as separate items.",
             kind: Kind::Read,
             schema: object(json!({}), &[]),
             run: route!(path: "/api/prowlarr/imports", done: "The imports."),
@@ -104,8 +107,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             title: "Install or send a Prowlarr import",
             description: "Queues one ready import: a .pkg is installed on `console` (left out: \
                           the default console), other content is uploaded to `dest` (left out: \
-                          the upload destination setting). Archives are refused: unpack them \
-                          first or send them with Upload & Install.",
+                          the upload destination setting). An archive that failed to unpack is \
+                          unpacked again; other archives unpack by themselves.",
             kind: Kind::Write { idempotent: false },
             schema: object(
                 json!({

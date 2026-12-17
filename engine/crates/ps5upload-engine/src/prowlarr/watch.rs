@@ -60,8 +60,58 @@ pub(crate) enum ImportStatus {
     Ignored,
     /// Its queue item finished.
     Done,
+    /// An archive being unpacked into the hidden `.extracted` folder.
+    Extracting,
+    /// An archive that was unpacked; what it held is shown as its own items.
+    Extracted,
     /// Its queue item failed, was stopped or was interrupted.
     Failed,
+}
+
+/// What a `.pkg` says about the game inside it, read from its header and PARAM.SFO (the same
+/// parser the install and Library use). Shown beside the import so a release of several
+/// packages can be told apart (base, update, DLC; PS5 or PS4; which version).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PackageInfo {
+    /// The game's title (`PARAM.SFO` TITLE), empty when the package has none.
+    pub(crate) title: String,
+    /// The title id (`PPSA01234`, `CUSA12345`), empty when unknown.
+    pub(crate) title_id: String,
+    /// The version this package brings (`01.04`), empty when unknown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) app_ver: String,
+    /// `base`, `patch` (an update) or `dlc`.
+    #[serde(default)]
+    pub(crate) kind: String,
+    /// `ps5`, `ps4`, or empty when the header does not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) platform: String,
+    /// The 36-character content id, when the package has one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) content_id: String,
+}
+
+/// Reads a `.pkg`'s game info; `None` when it is not a package this parser knows (a plain or
+/// truncated file) or has neither a title nor a title id.
+pub(crate) fn read_package_info(path: &Path) -> Option<PackageInfo> {
+    let meta = ps5upload_pkg::parse_pkg(path).ok()?;
+    let title = meta.title.trim().to_string();
+    let title_id = meta.title_id.trim().to_string();
+    if title.is_empty() && title_id.is_empty() {
+        return None;
+    }
+    let kind = ps5upload_pkg::kind::classify(meta.content_type, meta.content_flags, &meta.category)
+        .0
+        .as_str()
+        .to_string();
+    Some(PackageInfo {
+        title,
+        title_id,
+        app_ver: meta.app_ver.trim().to_string(),
+        kind,
+        platform: meta.platform.trim().to_ascii_lowercase(),
+        content_id: meta.content_id.trim().to_string(),
+    })
 }
 
 /// One file (or folder) the watcher is looking after, as the app sees it.
@@ -89,6 +139,12 @@ pub(crate) struct Item {
     pub(crate) queue_item: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
+    /// For a `.pkg`: the game inside it, when the header and PARAM.SFO could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) package: Option<PackageInfo>,
+    /// For an extracted archive: the folder under `<watch>/.extracted/` it was unpacked into.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) extracted_to: Option<String>,
 }
 
 /// The import ledger, kept in `prowlarr.json`.
@@ -122,7 +178,8 @@ struct SeenEntry {
     since_ms: u64,
 }
 
-/// What a finished top-level entry holds: one candidate per `.pkg`, archive or other thing.
+/// What a finished top-level entry holds: one candidate per `.pkg`, archive set, other file or
+/// folder.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Candidate {
     pub(crate) path: PathBuf,
@@ -149,9 +206,11 @@ pub(crate) enum Action {
         src: String,
         dest_root: String,
     },
+    /// Unpack an archive into the hidden `.extracted` folder, then record what it held.
+    ExtractArchive,
 }
 
-/// An item recorded by a scan that still has to go into the engine queue.
+/// An item recorded by a scan that still has to go into the engine queue (or be unpacked).
 #[derive(Debug)]
 pub(crate) struct PendingAction {
     pub(crate) item_id: String,
@@ -293,75 +352,158 @@ fn walk(dir: &Path, scan: &mut EntryScan, depth: usize) {
     }
 }
 
-/// The items a finished top-level entry comes to.
-fn candidates_for(entry: &Path, scan: &EntryScan) -> Vec<Candidate> {
-    let group = file_name(entry);
-    if !scan.is_dir {
-        let kind = if is_pkg(&group) {
-            Kind::Pkg
-        } else if is_archive(&group) {
-            Kind::Archive
-        } else {
-            Kind::Other
+/// One file of an archive set (a single archive, a `.partNN.rar` set or a `.rar` + `.rNN` set).
+#[derive(Clone, Debug)]
+struct ArchivePart {
+    key: String,
+    index: u32,
+    base: String,
+    path: PathBuf,
+    size: u64,
+    modified_ms: u64,
+    ready: bool,
+}
+
+/// How a file name takes part in an archive set: its set key, its place in the set (0 is the
+/// `.rar` of an old-style set, 1 the first `.partNN.rar`), and the base name without the
+/// volume suffix. `.!qB` is ignored first, so a volume still being written belongs to the set
+/// and keeps it from being ready.
+fn archive_part(name: &str) -> Option<(String, u32, String)> {
+    let name = name.strip_suffix(".!qB").unwrap_or(name);
+    if name.starts_with('.') {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    if !is_archive(name) && ps5upload_core::archive_extract::rar_old_volume_index(name).is_none() {
+        return None;
+    }
+    if lower.ends_with(".rar") {
+        let stem = &lower[..lower.len() - 4];
+        if let Some(pos) = stem.rfind(".part") {
+            let digits = &stem[pos + 5..];
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(index) = digits.parse::<u32>() {
+                    let base = &name[..pos];
+                    return Some((
+                        format!("rar-part:{}", base.to_ascii_lowercase()),
+                        index,
+                        base.to_string(),
+                    ));
+                }
+            }
+        }
+        let base = &name[..name.len() - 4];
+        return Some((
+            format!("rar-old:{}", base.to_ascii_lowercase()),
+            0,
+            base.to_string(),
+        ));
+    }
+    if let Some((stem, index)) = ps5upload_core::archive_extract::rar_old_volume_index(name) {
+        return Some((
+            format!("rar-old:{}", stem.to_ascii_lowercase()),
+            index + 1,
+            stem.to_string(),
+        ));
+    }
+    Some((format!("single:{}", lower), 0, name.to_string()))
+}
+
+/// The name a packed game is shown under once unpacked: the file name without its archive
+/// extension (`Game.part01.rar` is already `Game`; `Game.zip` becomes `Game`).
+fn archive_stem(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    for ext in [
+        ".tar.zst", ".tar.gz", ".tar.xz", ".tar.bz2", ".zip", ".7z", ".rar", ".tar", ".zst",
+    ] {
+        if lower.ends_with(ext) && name.len() > ext.len() {
+            return name[..name.len() - ext.len()].to_string();
+        }
+    }
+    name.to_string()
+}
+
+/// One candidate per archive set whose parts are all `ready` (not still being written and held
+/// still long enough). `group_name` is the download's own name when the set is inside a folder.
+fn archive_candidates(parts: Vec<ArchivePart>, group_name: Option<&str>) -> Vec<Candidate> {
+    use std::collections::BTreeMap;
+    let mut sets: BTreeMap<String, Vec<ArchivePart>> = BTreeMap::new();
+    for part in parts {
+        sets.entry(part.key.clone()).or_default().push(part);
+    }
+    let mut out = Vec::new();
+    for (key, mut members) in sets {
+        if members.iter().any(|p| !p.ready) {
+            continue;
+        }
+        members.sort_by_key(|p| p.index);
+        // Old-style volumes without their `.rar` are not an archive we can open.
+        if key.starts_with("rar-old:") && members.first().is_none_or(|p| p.index != 0) {
+            continue;
+        }
+        let Some(primary) = members.first().cloned() else {
+            continue;
         };
-        return vec![Candidate {
-            path: entry.to_path_buf(),
-            kind,
-            size: scan.size,
-            modified_ms: scan.newest_ms,
-            name: group.clone(),
-            group,
-        }];
-    }
-    if !scan.pkg_files.is_empty() {
-        return scan
-            .pkg_files
+        let size = members
             .iter()
-            .filter_map(|path| {
-                let meta = std::fs::metadata(path).ok()?;
-                Some(Candidate {
-                    path: path.clone(),
-                    kind: Kind::Pkg,
-                    size: meta.len(),
-                    modified_ms: mtime_ms(&meta),
-                    name: file_name(path),
-                    group: group.clone(),
-                })
-            })
-            .collect();
+            .fold(0u64, |sum, p| sum.saturating_add(p.size));
+        let modified_ms = members.iter().map(|p| p.modified_ms).max().unwrap_or(0);
+        let multi = members.len() > 1 || key.starts_with("rar-part:");
+        let name = if multi {
+            archive_stem(&primary.base)
+        } else {
+            file_name(&primary.path)
+        };
+        let group = group_name.unwrap_or(&name).to_string();
+        out.push(Candidate {
+            path: primary.path,
+            kind: Kind::Archive,
+            size,
+            modified_ms,
+            name,
+            group,
+        });
     }
-    let archives: Vec<&PathBuf> = scan
-        .top_files
+    out
+}
+
+fn pkg_candidates(paths: &[PathBuf], group: &str) -> Vec<Candidate> {
+    paths
         .iter()
-        .filter(|path| is_archive(&file_name(path)))
-        .collect();
-    if !archives.is_empty() {
-        return archives
-            .into_iter()
-            .filter_map(|path| {
-                let meta = std::fs::metadata(path).ok()?;
-                Some(Candidate {
+        .filter_map(|path| {
+            let meta = std::fs::metadata(path).ok()?;
+            Some(Candidate {
+                path: path.clone(),
+                kind: Kind::Pkg,
+                size: meta.len(),
+                modified_ms: mtime_ms(&meta),
+                name: file_name(path),
+                group: group.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The archive sets among a folder's top-level files, all already complete.
+fn archive_parts_in(files: &[PathBuf]) -> Vec<ArchivePart> {
+    let mut parts = Vec::new();
+    for path in files {
+        let name = file_name(path);
+        if let Some((key, index, base)) = archive_part(&name) {
+            if let Ok(meta) = std::fs::metadata(path) {
+                parts.push(ArchivePart {
+                    key,
+                    index,
+                    base,
                     path: path.clone(),
-                    kind: Kind::Archive,
                     size: meta.len(),
                     modified_ms: mtime_ms(&meta),
-                    name: file_name(path),
-                    group: group.clone(),
-                })
-            })
-            .collect();
+                    ready: true,
+                });
+            }
+        }
     }
-    if scan.file_count == 0 {
-        return Vec::new();
-    }
-    vec![Candidate {
-        path: entry.to_path_buf(),
-        kind: Kind::Folder,
-        size: scan.size,
-        modified_ms: scan.newest_ms,
-        name: group.clone(),
-        group,
-    }]
+    parts
 }
 
 /// Looks at `folder` at `now_ms`: updates what has been seen and returns the candidates of the
@@ -393,12 +535,13 @@ pub(crate) fn scan_folder(
     paths.sort();
 
     let mut ready = Vec::new();
+    let mut loose_parts: Vec<ArchivePart> = Vec::new();
     for path in &paths {
         let Ok(scan) = scan_entry(path) else {
             continue;
         };
         let signature = (scan.size, scan.newest_ms, scan.file_count);
-        if scan.incomplete {
+        let stable = if scan.incomplete {
             // Still being written: whatever was there before, it starts over now.
             seen.entries.insert(
                 path.clone(),
@@ -407,27 +550,115 @@ pub(crate) fn scan_folder(
                     since_ms: now_ms,
                 },
             );
-            continue;
-        }
-        match seen.entries.get_mut(path) {
-            Some(entry) if entry.signature == signature => {
-                if now_ms.saturating_sub(entry.since_ms) >= stable_ms {
-                    ready.extend(candidates_for(path, &scan));
+            false
+        } else {
+            match seen.entries.get_mut(path) {
+                Some(entry) if entry.signature == signature => {
+                    now_ms.saturating_sub(entry.since_ms) >= stable_ms
+                }
+                _ => {
+                    seen.entries.insert(
+                        path.clone(),
+                        SeenEntry {
+                            signature,
+                            since_ms: now_ms,
+                        },
+                    );
+                    false
                 }
             }
-            _ => {
-                seen.entries.insert(
-                    path.clone(),
-                    SeenEntry {
-                        signature,
-                        since_ms: now_ms,
-                    },
-                );
+        };
+        let name = file_name(path);
+        if scan.is_dir {
+            if !stable {
+                continue;
             }
+            if !scan.pkg_files.is_empty() {
+                ready.extend(pkg_candidates(&scan.pkg_files, &name));
+                continue;
+            }
+            let parts = archive_parts_in(&scan.top_files);
+            let archives = archive_candidates(parts, Some(&name));
+            if !archives.is_empty() {
+                ready.extend(archives);
+            } else if scan.file_count > 0 {
+                ready.push(Candidate {
+                    path: path.clone(),
+                    kind: Kind::Folder,
+                    size: scan.size,
+                    modified_ms: scan.newest_ms,
+                    name: name.clone(),
+                    group: name,
+                });
+            }
+            continue;
         }
+        // A loose file: an archive volume (possibly still `.!qB`) joins its set; anything else
+        // waits for its own stability and is then an item by itself.
+        if let Some((key, index, base)) = archive_part(&name) {
+            loose_parts.push(ArchivePart {
+                key,
+                index,
+                base,
+                path: path.clone(),
+                size: scan.size,
+                modified_ms: scan.newest_ms,
+                ready: stable,
+            });
+            continue;
+        }
+        if !stable {
+            continue;
+        }
+        let kind = if is_pkg(&name) {
+            Kind::Pkg
+        } else {
+            Kind::Other
+        };
+        ready.push(Candidate {
+            path: path.clone(),
+            kind,
+            size: scan.size,
+            modified_ms: scan.newest_ms,
+            name: name.clone(),
+            group: name,
+        });
     }
+    ready.extend(archive_candidates(loose_parts, None));
     seen.entries.retain(|path, _| paths.contains(path));
     Ok(ready)
+}
+
+/// What an extracted archive's folder holds: one item per `.pkg` found anywhere inside, else
+/// nested archives as archive sets, else the folder (or file) itself for Upload & Install.
+fn extracted_candidates(dest: &Path, archive: &Item) -> Vec<Candidate> {
+    let Ok(scan) = scan_entry(dest) else {
+        return Vec::new();
+    };
+    let group = if archive.group.is_empty() {
+        archive.name.clone()
+    } else {
+        archive.group.clone()
+    };
+    if !scan.pkg_files.is_empty() {
+        return pkg_candidates(&scan.pkg_files, &group);
+    }
+    let parts = archive_parts_in(&scan.top_files);
+    let archives = archive_candidates(parts, Some(&group));
+    if !archives.is_empty() {
+        return archives;
+    }
+    if scan.file_count == 0 {
+        return Vec::new();
+    }
+    vec![Candidate {
+        path: dest.to_path_buf(),
+        kind: Kind::Folder,
+        size: scan.size,
+        modified_ms: scan.newest_ms,
+        name: archive_stem(&archive.name),
+        group,
+    }]
 }
 
 /// A stable id for a candidate: kind, path, size and modification time.
@@ -506,16 +737,35 @@ pub(crate) fn record_candidate(
 ) -> Option<PendingAction> {
     let path = candidate.path.to_string_lossy().into_owned();
     if let Some(position) = data.ledger.items.iter().position(|item| item.path == path) {
-        let existing = &data.ledger.items[position];
+        let existing = &mut data.ledger.items[position];
         if existing.size == candidate.size && existing.modified_ms == candidate.modified_ms {
+            // A package recorded by an engine before game info was read gets it now.
+            if candidate.kind == Kind::Pkg && existing.package.is_none() {
+                existing.package = read_package_info(&candidate.path);
+            }
+            // An archive recorded by an engine before archives were unpacked is unpacked now.
+            if candidate.kind == Kind::Archive
+                && existing.status == ImportStatus::Ready
+                && existing.extracted_to.is_none()
+            {
+                return Some(PendingAction {
+                    item_id: existing.id.clone(),
+                    action: Action::ExtractArchive,
+                });
+            }
             return None;
         }
-        if existing.status == ImportStatus::Queued {
+        if existing.status == ImportStatus::Queued || existing.status == ImportStatus::Extracting {
             return None;
         }
         data.ledger.items.remove(position);
     }
     let status = initial_status(&data.settings, candidate.kind);
+    let package = if candidate.kind == Kind::Pkg {
+        read_package_info(&candidate.path)
+    } else {
+        None
+    };
     let item = Item {
         id: item_id(
             candidate.kind,
@@ -534,9 +784,13 @@ pub(crate) fn record_candidate(
         console: None,
         queue_item: None,
         error: None,
+        package,
+        extracted_to: None,
     };
     let action = if status == ImportStatus::Ignored {
         None
+    } else if candidate.kind == Kind::Archive {
+        Some(Action::ExtractArchive)
     } else {
         plan_action(&data.settings, &item)
     };
@@ -587,6 +841,21 @@ impl ProwlarrState {
                     }
                     data.status.last_scan_ms = now;
                     data.status.last_error = None;
+                    // Base before its update before its DLC: the queue installs in this order.
+                    let rank = |kind: Option<&str>| match kind {
+                        Some("base") => 0u8,
+                        Some("patch") => 1,
+                        Some("dlc") => 2,
+                        _ => 3,
+                    };
+                    pending.sort_by_key(|action| {
+                        data.ledger
+                            .items
+                            .iter()
+                            .find(|item| item.id == action.item_id)
+                            .map(|item| rank(item.package.as_ref().map(|p| p.kind.as_str())))
+                            .unwrap_or(3)
+                    });
                     state.save_best_effort(&data);
                     pending
                 }
@@ -595,13 +864,19 @@ impl ProwlarrState {
         .await
         .unwrap_or_default();
 
-        for pending in scan {
-            self.run_pending(pending).await;
+        let mut pending = scan;
+        while let Some(action) = pending.pop() {
+            pending.extend(self.run_pending(action).await);
         }
         self.sync_queue();
     }
 
-    async fn run_pending(&self, pending: PendingAction) {
+    /// Runs one pending action. Queue actions return nothing new; unpacking an archive returns
+    /// the actions for what it held (a `.pkg` to install, another archive to unpack, ...).
+    async fn run_pending(&self, pending: PendingAction) -> Vec<PendingAction> {
+        if pending.action == Action::ExtractArchive {
+            return self.extract_pending(&pending.item_id).await;
+        }
         let item = {
             let data = self.lock();
             data.ledger
@@ -611,7 +886,7 @@ impl ProwlarrState {
                 .cloned()
         };
         let Some(item) = item else {
-            return;
+            return Vec::new();
         };
         let (kind, console, request) = match &pending.action {
             Action::Install { console } => (
@@ -633,6 +908,7 @@ impl ProwlarrState {
                 console.clone(),
                 json!({ "src_dir": src, "dest_root": dest_root }),
             ),
+            Action::ExtractArchive => unreachable!("handled above"),
         };
         let label = format!("Prowlarr: {}", item.name);
         let result = self
@@ -662,6 +938,123 @@ impl ProwlarrState {
                     entry.error = Some(problem);
                 }
             }
+        }
+        self.save_best_effort(&data);
+        Vec::new()
+    }
+
+    /// Unpacks an archive item into `<watch>/.extracted/<item id>/`, marks the archive
+    /// `extracted` and records what it held: one item per `.pkg` (with the game info read from
+    /// the package), nested archives to unpack in turn, or the folder/file itself for
+    /// Upload & Install. Returns the actions for the new items (for example auto-install).
+    async fn extract_pending(&self, item_id: &str) -> Vec<PendingAction> {
+        let (archive, folder) = {
+            let mut data = self.lock();
+            let folder = data.settings.watch_folder.clone();
+            let Some(item) = data.ledger.items.iter_mut().find(|i| i.id == item_id) else {
+                return Vec::new();
+            };
+            item.status = ImportStatus::Extracting;
+            item.error = None;
+            let archive = item.clone();
+            self.save_best_effort(&data);
+            (archive, folder)
+        };
+        if folder.trim().is_empty() {
+            let mut data = self.lock();
+            if let Some(entry) = data.ledger.items.iter_mut().find(|i| i.id == item_id) {
+                entry.status = ImportStatus::Failed;
+                entry.error = Some("The watch folder is not set any more.".to_string());
+            }
+            self.save_best_effort(&data);
+            return Vec::new();
+        }
+        let dest = Path::new(&folder).join(".extracted").join(item_id);
+        let _ = ps5upload_core::archive_extract::remove_path_retrying(&dest);
+        crate::log_info!(
+            "prowlarr: unpacking {} into {}",
+            archive.path,
+            dest.display()
+        );
+        let source = PathBuf::from(&archive.path);
+        let target = dest.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            ps5upload_core::archive_extract::extract(
+                &source,
+                &target,
+                None,
+                &mut |_, _| {},
+                &cancel,
+            )
+        })
+        .await;
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                self.fail_extract(item_id, &archive.name, &e.to_string());
+                return Vec::new();
+            }
+            Err(e) => {
+                self.fail_extract(item_id, &archive.name, &e.to_string());
+                return Vec::new();
+            }
+        }
+        let mut data = self.lock();
+        let archive_now = data
+            .ledger
+            .items
+            .iter()
+            .find(|i| i.id == item_id)
+            .cloned()
+            .unwrap_or(archive.clone());
+        let candidates = extracted_candidates(&dest, &archive_now);
+        let now = crate::now_ms();
+        let mut pending: Vec<PendingAction> = Vec::new();
+        for candidate in &candidates {
+            if let Some(action) = record_candidate(&mut data, candidate.clone(), now) {
+                pending.push(action);
+            }
+        }
+        if let Some(entry) = data.ledger.items.iter_mut().find(|i| i.id == item_id) {
+            if candidates.is_empty() {
+                entry.status = ImportStatus::Failed;
+                entry.error = Some("The archive held nothing to import.".to_string());
+            } else {
+                entry.status = ImportStatus::Extracted;
+                entry.error = None;
+                entry.extracted_to = Some(dest.to_string_lossy().into_owned());
+                crate::log_info!(
+                    "prowlarr: unpacked {} into {} item(s)",
+                    archive.name,
+                    candidates.len()
+                );
+            }
+        }
+        // Base before its update before its DLC, as in the watch-folder scan.
+        let rank = |kind: Option<&str>| match kind {
+            Some("base") => 0u8,
+            Some("patch") => 1,
+            Some("dlc") => 2,
+            _ => 3,
+        };
+        pending.sort_by_key(|action| {
+            data.ledger
+                .items
+                .iter()
+                .find(|item| item.id == action.item_id)
+                .map(|item| rank(item.package.as_ref().map(|p| p.kind.as_str())))
+                .unwrap_or(3)
+        });
+        self.save_best_effort(&data);
+        pending
+    }
+
+    fn fail_extract(&self, item_id: &str, name: &str, why: &str) {
+        let mut data = self.lock();
+        if let Some(entry) = data.ledger.items.iter_mut().find(|i| i.id == item_id) {
+            entry.status = ImportStatus::Failed;
+            entry.error = Some(format!("Could not unpack {name}: {why}"));
         }
         self.save_best_effort(&data);
     }
@@ -785,11 +1178,27 @@ impl ProwlarrState {
                 )
             }
             Kind::Archive => {
-                return Err(RunError::Bad(
-                    "Archives are not installed automatically: unpack it, or send it with Upload \
-                     & Install."
-                        .to_string(),
-                ));
+                if item.status != ImportStatus::Failed {
+                    return Err(RunError::Bad(
+                        "Archives are unpacked by themselves: what they held appears as separate \
+                         imports."
+                            .to_string(),
+                    ));
+                }
+                // A failed unpack can be tried again now that the archive is complete.
+                let mut more = self.extract_pending(id).await;
+                while let Some(action) = more.pop() {
+                    more.extend(self.run_pending(action).await);
+                }
+                let data = self.lock();
+                let updated = data
+                    .ledger
+                    .items
+                    .iter()
+                    .find(|item| item.id == id)
+                    .cloned()
+                    .ok_or_else(|| RunError::NotFound(format!("no import {id}")))?;
+                return Ok(json!(updated));
             }
             Kind::Other => {
                 let console = console.ok_or_else(|| {

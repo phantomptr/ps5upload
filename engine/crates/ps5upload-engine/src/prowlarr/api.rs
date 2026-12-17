@@ -63,16 +63,15 @@ fn upstream_error(e: client::ApiError) -> Response {
 }
 
 /// `GET /api/prowlarr/settings` — `{settings, status}`: the URL, whether an API key is saved
-/// (`has_api_key`, never the key), category, watch folder, console and upload choices, and
-/// whether the watcher is running.
+/// (`has_api_key`, never the key), watch folder, console and upload choices, and whether the
+/// watcher is running.
 async fn get_settings(State(state): State<ProwlarrState>) -> Response {
     Json(state.view()).into_response()
 }
 
-/// `PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `category`,
-/// `download_client_id`, `watch_folder`, `auto_install`, `default_console`, `non_pkg_action`,
-/// `upload_dest`, `min_seeders`); `api_key: ""` removes the saved key and `download_client_id:
-/// 0` goes back to Prowlarr's default download client. Answers the new `{settings, status}`.
+/// `PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `watch_folder`,
+/// `auto_install`, `default_console`, `non_pkg_action`, `upload_dest`, `min_seeders`);
+/// `api_key: ""` removes the saved key. Answers the new `{settings, status}`.
 async fn put_settings(State(state): State<ProwlarrState>, Json(patch): Json<Patch>) -> Response {
     match state.update(patch) {
         Ok(view) => Json(view).into_response(),
@@ -91,41 +90,21 @@ struct TestBody {
     url: Option<String>,
     #[serde(default)]
     api_key: Option<String>,
-    #[serde(default)]
-    category: Option<String>,
-    #[serde(default)]
-    download_client_id: Option<i64>,
 }
 
 /// `POST /api/prowlarr/test` — ask Prowlarr for its version, indexers and download clients
-/// (with unsaved `url`, `api_key`, `category` and `download_client_id` from the form when
-/// sent); answers `{ok, app_name, version, indexers, download_clients, warnings}`. The download
-/// client grabs go to (the chosen `download_client_id`, or every enabled one for Prowlarr's
-/// default) is checked: a category other than the one the watch folder expects is named in
-/// `warnings`.
+/// (with unsaved `url`/`api_key` from the form when sent); answers `{ok, app_name, version,
+/// indexers, download_clients, warnings}`. Each download client carries its category, so the
+/// app can say which folder to watch; warnings name what would keep a grab from landing there.
 async fn post_test(State(state): State<ProwlarrState>, body: Option<Json<TestBody>>) -> Response {
     let body = body.map(|Json(body)| body).unwrap_or_default();
     let (url, key) = match state.connection(body.url.as_deref(), body.api_key.as_deref()) {
         Ok(connection) => connection,
         Err(message) => return error(StatusCode::BAD_REQUEST, "prowlarr_not_configured", message),
     };
-    let (saved_category, saved_client) = state.test_target();
-    let category = body
-        .category
-        .map(|c| c.trim().to_string())
-        .filter(|c| !c.is_empty())
-        .unwrap_or(saved_category);
-    let download_client_id = body.download_client_id.unwrap_or(saved_client);
-    if download_client_id < 0 {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "download_client_id must be 0 (Prowlarr's default) or a client id",
-        );
-    }
     let result = tokio::task::spawn_blocking(move || {
         let client = Client::new(&url, &key);
-        client::probe(&client, &category, download_client_id)
+        client::probe(&client)
     })
     .await;
     match result {
@@ -263,10 +242,9 @@ struct GrabBody {
 }
 
 /// `POST /api/prowlarr/grab` `{indexer_id, guid, title?}` — grab a release from the search
-/// results: Prowlarr sends it to its download client (the chosen `download_client_id`, or
-/// Prowlarr's default), which saves it into the category's folder, which the watcher then picks
-/// up. Prowlarr keeps a release only 30 minutes after a search (`404`): with `title` the engine
-/// searches once more and tries the grab again.
+/// results: Prowlarr sends it to its download client, which saves it into its category's
+/// folder, which the watcher then picks up. Prowlarr keeps a release only 30 minutes after a
+/// search (`404`): with `title` the engine searches once more and tries the grab again.
 async fn post_grab(State(state): State<ProwlarrState>, Json(body): Json<GrabBody>) -> Response {
     let guid = body.guid.trim().to_string();
     if body.indexer_id <= 0 || guid.is_empty() {
@@ -284,15 +262,9 @@ async fn post_grab(State(state): State<ProwlarrState>, Json(body): Json<GrabBody
     let title_opt = (!title.is_empty()).then(|| title.clone());
     let indexer_id = body.indexer_id;
     let guid_for_task = guid.clone();
-    let download_client_id = state.lock().settings.download_client_id;
     let result = tokio::task::spawn_blocking(move || {
         let client = Client::new(&url, &key);
-        client.grab(
-            indexer_id,
-            &guid_for_task,
-            title_opt.as_deref(),
-            download_client_id,
-        )
+        client.grab(indexer_id, &guid_for_task, title_opt.as_deref())
     })
     .await;
     match result {

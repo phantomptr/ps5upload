@@ -18667,18 +18667,6 @@
               "null"
             ]
           },
-          "category": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "download_client_id": {
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "url": {
             "type": [
               "string",
@@ -21464,21 +21452,9 @@
               "null"
             ]
           },
-          "category": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "default_console": {
             "type": [
               "string",
-              "null"
-            ]
-          },
-          "download_client_id": {
-            "type": [
-              "integer",
               "null"
             ]
           },
@@ -40028,7 +40004,7 @@
     },
     "/api/prowlarr/grab": {
       "post": {
-        "description": "`POST /api/prowlarr/grab` `{indexer_id, guid, title?}` — grab a release from the search\nresults: Prowlarr sends it to its download client (the chosen `download_client_id`, or\nProwlarr's default), which saves it into the category's folder, which the watcher then picks\nup. Prowlarr keeps a release only 30 minutes after a search (`404`): with `title` the engine\nsearches once more and tries the grab again.",
+        "description": "`POST /api/prowlarr/grab` `{indexer_id, guid, title?}` — grab a release from the search\nresults: Prowlarr sends it to its download client, which saves it into its category's\nfolder, which the watcher then picks up. Prowlarr keeps a release only 30 minutes after a\nsearch (`404`): with `title` the engine searches once more and tries the grab again.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -40084,6 +40060,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
+        "summary": "Grab a release from the search results: Prowlarr sends it to its download client, which saves it into its category's folder, which the watcher then picks up",
         "tags": [
           "prowlarr"
         ],
@@ -40359,7 +40336,7 @@
     },
     "/api/prowlarr/settings": {
       "get": {
-        "description": "`GET /api/prowlarr/settings` — `{settings, status}`: the URL, whether an API key is saved\n(`has_api_key`, never the key), category, watch folder, console and upload choices, and\nwhether the watcher is running.",
+        "description": "`GET /api/prowlarr/settings` — `{settings, status}`: the URL, whether an API key is saved\n(`has_api_key`, never the key), watch folder, console and upload choices, and whether the\nwatcher is running.",
         "responses": {
           "200": {
             "content": {
@@ -40387,7 +40364,7 @@
         }
       },
       "put": {
-        "description": "`PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `category`,\n`download_client_id`, `watch_folder`, `auto_install`, `default_console`, `non_pkg_action`,\n`upload_dest`, `min_seeders`); `api_key: \"\"` removes the saved key and `download_client_id:\n0` goes back to Prowlarr's default download client. Answers the new `{settings, status}`.",
+        "description": "`PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `watch_folder`,\n`auto_install`, `default_console`, `non_pkg_action`, `upload_dest`, `min_seeders`);\n`api_key: \"\"` removes the saved key. Answers the new `{settings, status}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -40435,7 +40412,7 @@
     },
     "/api/prowlarr/test": {
       "post": {
-        "description": "`POST /api/prowlarr/test` — ask Prowlarr for its version, indexers and download clients\n(with unsaved `url`, `api_key`, `category` and `download_client_id` from the form when\nsent); answers `{ok, app_name, version, indexers, download_clients, warnings}`. The download\nclient grabs go to (the chosen `download_client_id`, or every enabled one for Prowlarr's\ndefault) is checked: a category other than the one the watch folder expects is named in\n`warnings`.",
+        "description": "`POST /api/prowlarr/test` — ask Prowlarr for its version, indexers and download clients\n(with unsaved `url`/`api_key` from the form when sent); answers `{ok, app_name, version,\nindexers, download_clients, warnings}`. Each download client carries its category, so the\napp can say which folder to watch; warnings name what would keep a grab from landing there.",
         "requestBody": {
           "content": {
             "application/json": {

@@ -4,8 +4,8 @@
 //! * `GET  /api/prowlarr/settings` — `{settings, status}` (never the API key itself).
 //! * `PUT  /api/prowlarr/settings` — change any of the settings; `api_key` is sealed on disk
 //!   with a per-install key (`prowlarr.key`), as saved servers are (`remote/store.rs`).
-//! * `POST /api/prowlarr/test` — Prowlarr's version, indexers, download clients and what looks
-//!   out of place (a download client whose category is not the one the watch folder expects).
+//! * `POST /api/prowlarr/test` — Prowlarr's version, indexers and download clients (with the
+//!   category each one saves into, so the watch folder can be set to that category's folder).
 //! * `GET  /api/prowlarr/search` — Prowlarr's search, normalized and sorted; never hands out
 //!   Prowlarr's proxy links, which carry the API key.
 //! * `POST /api/prowlarr/grab` — Prowlarr's own grab (`POST /api/v1/search`): Prowlarr sends
@@ -63,16 +63,8 @@ pub(crate) enum NonPkgAction {
 pub(crate) struct Settings {
     /// Prowlarr's address, e.g. `http://127.0.0.1:9696`.
     pub(crate) url: String,
-    /// The download client's category (and its folder name). Must match the category of the
-    /// Prowlarr download client grabs go to; the test says when it does not. Prowlarr's default is
-    /// `prowlarr`.
-    pub(crate) category: String,
-    /// The Prowlarr download client grabs go to: 0 is Prowlarr's own default, any other value
-    /// is a download client id from Prowlarr (`/api/v1/downloadclient`). A dedicated client
-    /// (for example a second qBittorrent entry with category `ps5upload`) lets this integration
-    /// use its own category without changing where other Prowlarr grabs go.
-    pub(crate) download_client_id: i64,
-    /// The folder on this computer the download client saves that category into.
+    /// The folder on this computer the download client saves grabs into (its category's save
+    /// path). Prowlarr decides the client and its category; the connection test shows which one.
     pub(crate) watch_folder: String,
     /// Install a finished `.pkg` on `default_console` by itself. Off: it waits as `ready` in the
     /// imports list until someone runs it.
@@ -91,8 +83,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             url: String::new(),
-            category: "prowlarr".to_string(),
-            download_client_id: 0,
             watch_folder: String::new(),
             auto_install: false,
             default_console: String::new(),
@@ -104,19 +94,12 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Trims what can be trimmed, expands `~` and fills a category left empty. Keeps a cleared
-    /// URL or watch folder empty (turning the connection or the watcher off).
+    /// Trims what can be trimmed and expands `~`. Keeps a cleared URL or watch folder empty
+    /// (turning the connection or the watcher off).
     pub(crate) fn normalized(mut self) -> Self {
         self.url = self.url.trim().trim_end_matches('/').to_string();
-        self.category = self.category.trim().to_string();
-        if self.category.is_empty() {
-            self.category = Settings::default().category;
-        }
         self.watch_folder = expand_tilde(self.watch_folder.trim());
         self.default_console = self.default_console.trim().to_string();
-        if self.download_client_id < 0 {
-            self.download_client_id = 0;
-        }
         let dest = self.upload_dest.trim();
         self.upload_dest = if dest == "/" {
             "/".to_string()
@@ -142,8 +125,6 @@ impl Settings {
 pub(crate) struct Patch {
     pub(crate) url: Option<String>,
     pub(crate) api_key: Option<String>,
-    pub(crate) category: Option<String>,
-    pub(crate) download_client_id: Option<i64>,
     pub(crate) watch_folder: Option<String>,
     pub(crate) auto_install: Option<bool>,
     pub(crate) default_console: Option<String>,
@@ -170,21 +151,6 @@ pub(crate) fn apply_patch(
     let mut next = settings.clone();
     if let Some(url) = patch.url {
         next.url = validate_url(&url)?;
-    }
-    if let Some(category) = patch.category {
-        let category = category.trim();
-        if category.is_empty() {
-            return Err("category must not be empty".to_string());
-        }
-        next.category = category.to_string();
-    }
-    if let Some(id) = patch.download_client_id {
-        if id < 0 {
-            return Err(
-                "download client id must be 0 (Prowlarr's default) or a client id".to_string(),
-            );
-        }
-        next.download_client_id = id;
     }
     if let Some(folder) = patch.watch_folder {
         let folder = expand_tilde(folder.trim());
@@ -498,16 +464,6 @@ impl ProwlarrState {
         };
         Ok((url, key))
     }
-
-    /// What the connection test checks grabs against: the expected category and the chosen
-    /// download client (0: Prowlarr's default).
-    pub(crate) fn test_target(&self) -> (String, i64) {
-        let data = self.lock();
-        (
-            data.settings.category.clone(),
-            data.settings.download_client_id,
-        )
-    }
 }
 
 /// The `{settings, status}` view of a locked state: `has_api_key`, never the key itself.
@@ -522,8 +478,6 @@ fn view_of(data: &Data) -> Value {
         "settings": {
             "url": s.url,
             "has_api_key": has_key,
-            "category": s.category,
-            "download_client_id": s.download_client_id,
             "watch_folder": s.watch_folder,
             "auto_install": s.auto_install,
             "default_console": s.default_console,
