@@ -67,7 +67,11 @@ pub fn health_answer(host: &str, port: u16) -> HealthAnswer {
         return HealthAnswer {
             health,
             probed: false,
-            reason: Some("helper_send_settling"),
+            reason: Some(if q.booting {
+                "console_booting"
+            } else {
+                "helper_send_settling"
+            }),
         };
     }
     let health = probe(
@@ -109,8 +113,10 @@ pub fn probe(ip: &str, port: u16, connect_timeout: Duration, reply_timeout: Dura
         .into_iter()
         .find_map(|sa| TcpStream::connect_timeout(&sa, connect_timeout).ok())
     else {
+        ps5upload_core::loader_gate::note_probe(&ip, port, false);
         return Health::Absent;
     };
+    ps5upload_core::loader_gate::note_probe(&ip, port, true);
     let _ = c.set_write_timeout(Some(connect_timeout));
     let _ = c.set_read_timeout(Some(reply_timeout));
     if c.write_all(PROBE).is_err() {

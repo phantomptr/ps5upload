@@ -6,6 +6,13 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A PS5 that loads its own payloads at start is left alone while it does (#1265).** With PS5Upload open, the app checked the PS5's payload loader every few seconds while the PS5 was starting, and a check between two payloads of the PS5's own start-up list could stop the rest of the list from loading. Now, once the loader comes up, the app leaves it alone for about two and a half minutes. Thanks to @appleforever11 for the detailed logs. Not tested on a PS5 that runs a start-up list yet.
+- **Sending the helper is more reliable on a slow connection (#1266).** The helper file is 17% smaller (12 MB instead of 14.5 MB), so it takes less time to send. Updating the payload loader no longer fails right after the app checks it. A failed send now records how far it got. After the PS5 stops answering right after a helper send, the app waits 30 minutes before trying again by itself, and that wait now also holds after you restart the app. Thanks to @br8nfroze.
+- **Dump a game straight to this computer (#1263).** In **Dump this game**, choose **This computer** under **Drive**. The game's files come straight to a folder on your computer (your first Collection folder unless you choose another), so you no longer need a game's worth of free space on the PS5. The result is the same folder as a dump on a PS5 drive. PS5 games only. Thanks to @s-aadsaleh for the idea. Tested on a PS5 Pro, FW 13.60, without decryption.
+- **Games: rename a copy (#1262).** On a game's page, **Rename…** on a copy gives its file a new name where it is, on this computer or on a saved server. **Suggested name** gives it the name Organize would give it. The parts of a split package are renamed together, and nothing is ever replaced. Thanks to @r4yan2 for building this.
+
+## 13.1.39
+
 - **Save Data: search, sort, and sync on each save (#1244).** Saves is now one list you can search by game, ID or user, and sort by last changed, name or size. Save sync no longer lists the same games a second time: each save shows where it stands, and a save that needs you opens by itself. Thanks to @omg66 for building this.
 - **Save Data: see your backups with the PS5 off.** Save Data lists what is in your backup folder and on your network share, with every version and when it was made. Connect the PS5 to restore one.
 - **Video clips: Save as MP4 (#1260).** The PS5 saves clips as .webm, which many apps can't open. Turn on **Save as MP4** in **Screenshots & Clips** and each clip is converted after it is downloaded. On a computer it needs a free helper (ffmpeg) that PS5Upload downloads once; the Android app needs nothing. Tested with 1080p and 4K clips we made, not with one from a PS5 yet.

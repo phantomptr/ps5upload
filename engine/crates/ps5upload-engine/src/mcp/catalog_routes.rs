@@ -343,6 +343,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/collection/organize/plan/status"),
     ("POST", "/api/collection/organize/revert"),
     ("GET", "/api/collection/organize/runs"),
+    ("GET", "/api/collection/rename"),
+    ("POST", "/api/collection/rename"),
     ("GET", "/api/collection/scan"),
     ("POST", "/api/collection/scan"),
     ("POST", "/api/collection/scan/cancel"),

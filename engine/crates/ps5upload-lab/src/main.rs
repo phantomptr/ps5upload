@@ -1087,6 +1087,7 @@ fn do_dump(addr: &str, title_id: &str, dest: &str, flags: &[String]) -> Result<(
         decrypt: false,
         fself: false,
         dlc: true,
+        lite: false,
     };
     for f in flags {
         match f.as_str() {

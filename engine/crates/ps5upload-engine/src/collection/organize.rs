@@ -401,6 +401,40 @@ fn slots_for(parts: &[PathBuf]) -> Vec<Slot> {
         .collect()
 }
 
+/// File name for `slot` under `stem`.
+fn slot_name(slot: Slot, stem: &str, extension: &str) -> String {
+    match slot {
+        Slot::Whole => format!("{stem}{extension}"),
+        Slot::Named(n) => format!("{stem}_{n}.pkg"),
+        Slot::Suffix(n) => format!("{stem}{extension}.{n}"),
+    }
+}
+
+/// New file names for `parts` under `stem`, keeping a split set's layout and numbering.
+pub fn names_under(parts: &[PathBuf], stem: &str, extension: &str) -> Vec<String> {
+    slots_for(parts)
+        .into_iter()
+        .map(|s| slot_name(s, stem, extension))
+        .collect()
+}
+
+/// Current stem of `parts`: the first file's name without `extension` (and `_0` for a set).
+pub fn stem_of(parts: &[PathBuf], extension: &str) -> String {
+    let name = parts
+        .first()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let [Slot::Named(_), ..] = slots_for(parts).as_slice() {
+        if let Some((stem, _)) = split::named_part(&name) {
+            return stem.to_string();
+        }
+    }
+    name.get(..name.len().saturating_sub(extension.len()))
+        .unwrap_or(&name)
+        .to_string()
+}
+
 /// A part is missing from the run of a set's slots.
 fn set_has_gap(slots: &[Slot]) -> bool {
     let numbers = slots.iter().filter_map(|s| match s {
@@ -670,11 +704,7 @@ fn unique_names(
     let slots = |stem: &str| -> Vec<String> {
         file_slots
             .iter()
-            .map(|s| match s {
-                Slot::Whole => format!("{stem}{extension}"),
-                Slot::Named(n) => format!("{stem}_{n}.pkg"),
-                Slot::Suffix(n) => format!("{stem}{extension}.{n}"),
-            })
+            .map(|s| slot_name(*s, stem, extension))
             .collect()
     };
     let mut stems = vec![base.to_string()];

@@ -119,6 +119,70 @@ pub(crate) fn forget_copies(gone: &[String]) {
     }
 }
 
+/// `rel` with its last segment replaced by `name`.
+fn with_name(rel: &str, name: &str) -> String {
+    match rel.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{name}"),
+        None => name.to_string(),
+    }
+}
+
+/// Returns `lib` with the copy at `old` moved to `new_abs` and `new_parts`.
+///
+/// Its scan cache entries move too, so the next scan does not read it again.
+fn with_renamed(lib: &Library, old: &str, new_abs: &str, new_parts: &[String]) -> Library {
+    let mut lib = lib.clone();
+    let mut moved: Vec<(String, String)> = Vec::new();
+    for g in lib.games.values_mut() {
+        for l in g.locations.iter_mut().filter(|l| l.absolute_path == old) {
+            let name_of = |p: &str| {
+                let last = p.rsplit(['/', '\\']).next().unwrap_or(p);
+                if crate::remote::path::is_remote(p) {
+                    crate::remote::path::decode_rel(last)
+                } else {
+                    last.to_string()
+                }
+            };
+            let new_name = name_of(new_abs);
+            let new_rel = with_name(&l.path, &new_name);
+            moved.push((
+                format!("{}|{}", l.root, l.path),
+                format!("{}|{new_rel}", l.root),
+            ));
+            for (was, now) in l.parts.iter().zip(new_parts) {
+                moved.push((
+                    format!("{}|{}", l.root, with_name(&l.path, &name_of(was))),
+                    format!("{}|{}", l.root, with_name(&l.path, &name_of(now))),
+                ));
+            }
+            l.name = new_name;
+            l.path = new_rel;
+            l.absolute_path = new_abs.to_string();
+            l.parts = new_parts.to_vec();
+        }
+    }
+    for (was, now) in moved {
+        if let Some(entry) = lib.pkg_cache.remove(&was) {
+            lib.pkg_cache.insert(now, entry);
+        }
+    }
+    lib
+}
+
+/// Applies a rename to the index now; a scan already running drops the old path.
+pub(crate) fn rename_copy(old: &str, new_abs: &str, new_parts: &[String]) {
+    let s = state();
+    s.removed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((Instant::now(), old.to_string()));
+    let mut lib = s.library.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(l) = lib.as_ref() {
+        *lib = Some(Arc::new(with_renamed(l, old, new_abs, new_parts)));
+        s.saved_ms.store(0, Ordering::Relaxed);
+    }
+}
+
 /// A scan that found no change does not write the index again (it can be megabytes, and scans run
 /// every minute), but at least this often, so its date on disk does not fall far behind.
 const SAVE_UNCHANGED_EVERY_MS: u64 = 60 * 60 * 1000;

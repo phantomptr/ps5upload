@@ -8,6 +8,14 @@
 //! go through `op-status` / `op-cancel` with `op_id`, like an archive extract. 200 with the
 //! result; 409 cancelled; 502 with the helper's cause (`dump_exists`, `dump_no_space`,
 //! `dump_not_running`, …).
+//!
+//! With `to_computer` (a folder on the computer the engine runs on, #1263), nothing as big as
+//! the game is written on the console: the helper makes a light dump in a staging folder on
+//! /data (only what is made there: the package's sce_sys entries, appmeta, trophy files and the
+//! decrypted executables), the engine downloads the mounted game (and each DLC) to the
+//! computer, lays the light dump over it, and removes the staging folder. The result is the
+//! same folder a dump on a drive makes (payload/tests/app_dump_selftest.c checks the overlay).
+//! PS5 titles only (`dump_lite_ps5_only`). Progress and Stop go through the same op id.
 
 use std::time::{Duration, Instant};
 
@@ -40,6 +48,9 @@ pub struct DumpReq {
     dlc: bool,
     #[serde(default)]
     op_id: u64,
+    /// #1263: a folder on this computer instead of `dest` on the console.
+    #[serde(default)]
+    to_computer: Option<String>,
 }
 
 fn yes() -> bool {
@@ -84,8 +95,8 @@ fn ensure_running(addr: &str, title_id: &str) -> anyhow::Result<()> {
     anyhow::bail!("dump_not_running: the game did not start, so its files could not be read")
 }
 
-pub async fn dump(Json(req): Json<DumpReq>) -> Response {
-    let Some(addr) = required_console_addr(req.addr) else {
+pub async fn dump(Json(mut req): Json<DumpReq>) -> Response {
+    let Some(addr) = required_console_addr(req.addr.take()) else {
         return missing_console_addr();
     };
     // Counted busy from here: a stop or removal of the helper running now refuses this.
@@ -94,6 +105,9 @@ pub async fn dump(Json(req): Json<DumpReq>) -> Response {
     };
     if !valid_title_id(&req.title_id) {
         return json_err(StatusCode::BAD_REQUEST, "dump_bad_title_id").into_response();
+    }
+    if let Some(local) = req.to_computer.clone().filter(|l| !l.trim().is_empty()) {
+        return to_computer::dump(addr, busy, req, local).await;
     }
     if !req.dest.starts_with('/') || req.dest.contains("..") {
         return json_err(StatusCode::BAD_REQUEST, "dump_bad_dest").into_response();
@@ -105,6 +119,7 @@ pub async fn dump(Json(req): Json<DumpReq>) -> Response {
         decrypt: req.decrypt,
         fself: req.fself && req.decrypt,
         dlc: req.dlc,
+        lite: false,
     };
     let op_id = req.op_id;
     let started = Instant::now();
@@ -161,9 +176,433 @@ pub async fn dump(Json(req): Json<DumpReq>) -> Response {
     }
 }
 
+mod to_computer {
+    //! The dump to a folder on the computer (#1263): see the module notes.
+
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
+    use axum::Json;
+    use ps5upload_core::download::DownloadKind;
+
+    use super::{ensure_running, mount_path, DumpReq, DUMP_DEADLINE};
+    use crate::json_err;
+
+    /// Where the light dump is made on the console. Removed before and after every dump.
+    pub(super) const STAGE: &str = "/data/ps5upload/dump-stage";
+
+    /// The helper's own op id for the light dump: the client's id is the engine's operation.
+    fn helper_op(op_id: u64) -> u64 {
+        op_id ^ (1 << 53)
+    }
+
+    /// The working folder on the computer, beside the dump, removed at the end.
+    pub(super) fn work_dir(local: &Path, title_id: &str) -> PathBuf {
+        local.join(format!(".{title_id}-app.ps5upload-dump"))
+    }
+
+    pub(super) async fn dump(
+        addr: String,
+        busy: crate::helper_stop::BusyGuard,
+        req: DumpReq,
+        local: String,
+    ) -> Response {
+        if req.title_id.starts_with("CUSA") {
+            return json_err(StatusCode::BAD_REQUEST, "dump_lite_ps5_only").into_response();
+        }
+        let local = PathBuf::from(local.trim());
+        if !local.is_absolute() {
+            return json_err(StatusCode::BAD_REQUEST, "dump_bad_dest").into_response();
+        }
+        let title = req.title_id.clone();
+        let op_id = req.op_id;
+        crate::log_info!(
+            "app_dump to the computer: addr={addr} title={title} folder={} decrypt={} fself={} dlc={} op_id={op_id}",
+            local.display(),
+            req.decrypt,
+            req.fself && req.decrypt,
+            req.dlc
+        );
+        let started = Instant::now();
+        let r = tokio::task::spawn_blocking(move || {
+            let _busy = busy;
+            run(&addr, &req, &local)
+        })
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|r| r);
+        match r {
+            Ok(done) => {
+                crate::log_info!(
+                    "app_dump to the computer ok: {title} -> {} ({} files, {} bytes, {} decrypted, {} failed) in {} s",
+                    done.path,
+                    done.files,
+                    done.bytes,
+                    done.decrypted,
+                    done.decrypt_failed,
+                    started.elapsed().as_secs()
+                );
+                let mut v = serde_json::to_value(&done).unwrap_or_default();
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("ok".into(), true.into());
+                }
+                Json(v).into_response()
+            }
+            Err(e) if e.to_string() == "cancelled" => {
+                json_err(StatusCode::CONFLICT, "cancelled").into_response()
+            }
+            Err(e) => {
+                crate::log_warn!("app_dump to the computer failed: {title}: {e:#}");
+                json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
+            }
+        }
+    }
+
+    fn run(
+        addr: &str,
+        req: &DumpReq,
+        local: &Path,
+    ) -> anyhow::Result<ps5upload_core::fs_ops::AppDumpResult> {
+        let id = &req.title_id;
+        let out = local.join(format!("{id}-app"));
+        if std::fs::symlink_metadata(&out).is_ok() {
+            anyhow::bail!("dump_exists: {} is already there", out.display());
+        }
+        std::fs::create_dir_all(local)
+            .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", local.display()))?;
+        let op = ps5upload_ava1::copy::register_engine_op(
+            req.op_id,
+            "app_dump",
+            &mount_path(id),
+            &out.to_string_lossy(),
+        )?;
+        let work = work_dir(local, id);
+        let outcome = (|| {
+            ensure_running(addr, id)?;
+            if op.cancelled() {
+                anyhow::bail!("cancelled");
+            }
+            // A staging folder left by an earlier dump would make the helper answer dump_exists.
+            let _ = ps5upload_core::fs_ops::fs_delete(addr, STAGE);
+            let lite = light_dump(addr, req, &op)?;
+            let total = lite.source_bytes + lite.bytes;
+            check_room(local, total)?;
+            remove_tree(&work);
+            let mut got = 0u64;
+            let mut fetch = |src: &str, into: &Path, unsafe_read: bool| -> anyhow::Result<()> {
+                std::fs::create_dir_all(into)
+                    .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", into.display()))?;
+                download(addr, src, into, unsafe_read, &op, &mut got, total)
+            };
+            // The mounted game, then the light dump over it.
+            fetch(&mount_path(id), &work.join("m"), true)?;
+            fetch(&format!("{STAGE}/{id}-app"), &work.join("s"), false)?;
+            let game = work.join("m").join(format!("{id}-app0"));
+            overlay(&work.join("s").join(format!("{id}-app")), &game)?;
+            let mut dlc = Vec::new();
+            for name in &lite.dlc {
+                if std::fs::symlink_metadata(local.join(name)).is_ok() {
+                    crate::log_info!(
+                        "app_dump: {name} is already in {}; that DLC is not dumped again",
+                        local.display()
+                    );
+                    continue;
+                }
+                fetch(
+                    &format!("/mnt/sandbox/pfsmnt/{name}"),
+                    &work.join("m"),
+                    true,
+                )?;
+                fetch(&format!("{STAGE}/{name}"), &work.join("s"), false)?;
+                overlay(&work.join("s").join(name), &work.join("m").join(name))?;
+                dlc.push(name.clone());
+            }
+            // In place: the game, then its DLC beside it.
+            std::fs::rename(&game, &out)
+                .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", out.display()))?;
+            for name in &dlc {
+                let _ = std::fs::rename(work.join("m").join(name), local.join(name));
+            }
+            let (files, bytes) = count_tree(&out);
+            let done = ps5upload_core::fs_ops::AppDumpResult {
+                path: out.to_string_lossy().into_owned(),
+                files,
+                bytes,
+                decrypted: lite.decrypted,
+                decrypt_failed: lite.decrypt_failed,
+                decrypt_skipped: lite.decrypt_skipped.clone(),
+                dlc,
+                fw: lite.fw.clone(),
+                source_bytes: 0,
+            };
+            write_info(&out, id, &done);
+            Ok(done)
+        })();
+        remove_tree(&work);
+        let _ = ps5upload_core::fs_ops::fs_delete(addr, STAGE);
+        outcome
+    }
+
+    /// The light dump on the console, stopped with the engine's operation.
+    fn light_dump(
+        addr: &str,
+        req: &DumpReq,
+        op: &ps5upload_ava1::copy::EngineOp,
+    ) -> anyhow::Result<ps5upload_core::fs_ops::AppDumpResult> {
+        let x = ps5upload_core::fs_ops::AppDumpRequest {
+            title_id: req.title_id.clone(),
+            dest: STAGE.into(),
+            decrypt: req.decrypt,
+            fself: req.fself && req.decrypt,
+            dlc: req.dlc,
+            lite: true,
+        };
+        let helper = helper_op(req.op_id);
+        let stop = Arc::new(AtomicBool::new(false));
+        let watcher = {
+            let (flag, stop, addr) = (op.cancel_flag(), stop.clone(), addr.to_string());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    if flag.load(Ordering::Relaxed) {
+                        let _ = ps5upload_core::fs_ops::fs_op_cancel(&addr, helper);
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            })
+        };
+        let r = ps5upload_core::fs_ops::app_dump(addr, &x, helper, DUMP_DEADLINE);
+        stop.store(true, Ordering::Relaxed);
+        let _ = watcher.join();
+        let r = r.map_err(|e| {
+            if format!("{e:#}").contains("dump_not_running") {
+                anyhow::anyhow!("dump_game_closed: the game closed before its files were copied")
+            } else {
+                e
+            }
+        })?;
+        if r.source_bytes == 0 {
+            // A helper from before the light dump copied the whole game into the staging folder.
+            anyhow::bail!(
+                "dump_helper_too_old: the PS5's helper is older than this app; send the helper again"
+            );
+        }
+        Ok(r)
+    }
+
+    /// One folder from the console into `into` (as `into/<its name>`), counting toward `total`.
+    fn download(
+        addr: &str,
+        src: &str,
+        into: &Path,
+        unsafe_read: bool,
+        op: &ps5upload_ava1::copy::EngineOp,
+        got: &mut u64,
+        total: u64,
+    ) -> anyhow::Result<()> {
+        let counters = ps5upload_ava1::download::Counters::default();
+        let bytes = counters.bytes.clone();
+        let base = *got;
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    op.progress(base + bytes.load(Ordering::Relaxed), total);
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            });
+            let r = ps5upload_ava1::download::to_local(
+                addr,
+                src,
+                DownloadKind::Folder,
+                into,
+                unsafe_read,
+                *uuid::Uuid::new_v4().as_bytes(),
+                &counters,
+                Some(op.cancel_flag()),
+            );
+            stop.store(true, Ordering::Relaxed);
+            match r {
+                Ok(n) => {
+                    *got = base + n;
+                    op.progress(*got, total);
+                    Ok(())
+                }
+                Err(_) if op.cancelled() => Err(anyhow::anyhow!("cancelled")),
+                Err(e) => Err(e.context(format!("dump_io_failed: copying {src}"))),
+            }
+        })
+    }
+
+    /// Refused before anything is copied when the computer's drive has no room.
+    fn check_room(local: &Path, need: u64) -> anyhow::Result<()> {
+        // The same margin the helper keeps.
+        const MARGIN: u64 = 64 * 1024 * 1024;
+        if let Some(free) = ps5upload_fpkg::build::free_bytes(local) {
+            if free < need + MARGIN {
+                anyhow::bail!(
+                    "dump_no_space: the game needs {} MiB, {} has {} MiB free",
+                    (need + MARGIN) >> 20,
+                    local.display(),
+                    free >> 20
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Every file under `src` moved over the same place under `dst` (replacing it): the light
+    /// dump laid over the game. Both in the working folder (one drive), so these are renames.
+    pub(super) fn overlay(src: &Path, dst: &Path) -> anyhow::Result<()> {
+        let Ok(rd) = std::fs::read_dir(src) else {
+            return Ok(()); // nothing made on the console for this one
+        };
+        std::fs::create_dir_all(dst)
+            .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", dst.display()))?;
+        for e in rd.flatten() {
+            let (from, to) = (e.path(), dst.join(e.file_name()));
+            let ft = e
+                .file_type()
+                .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", from.display()))?;
+            if ft.is_dir() {
+                if std::fs::symlink_metadata(&to).is_ok_and(|m| !m.is_dir()) {
+                    let _ = std::fs::remove_file(&to);
+                }
+                overlay(&from, &to)?;
+            } else {
+                if std::fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir()) {
+                    let _ = std::fs::remove_dir_all(&to);
+                }
+                std::fs::rename(&from, &to)
+                    .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", to.display()))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Files and bytes under `dir`.
+    pub(super) fn count_tree(dir: &Path) -> (u64, u64) {
+        let mut n = (0, 0);
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => {
+                        let (f, b) = count_tree(&e.path());
+                        n = (n.0 + f, n.1 + b);
+                    }
+                    Ok(t) if t.is_file() => {
+                        n.0 += 1;
+                        n.1 += e.metadata().map(|m| m.len()).unwrap_or(0);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        n
+    }
+
+    /// The dump's dump-info.json, as a dump on a drive has it (the light dump's own one counted
+    /// only what was made on the console).
+    pub(super) fn write_info(
+        out: &Path,
+        title_id: &str,
+        r: &ps5upload_core::fs_ops::AppDumpResult,
+    ) {
+        let finished = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut v = serde_json::to_value(r).unwrap_or_default();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("title_id".into(), title_id.into());
+            o.insert("finished".into(), finished.into());
+        }
+        let mut body = serde_json::to_vec(&v).unwrap_or_default();
+        body.push(b'\n');
+        if let Err(e) = std::fs::write(out.join("dump-info.json"), body) {
+            crate::log_warn!(
+                "app_dump: could not write dump-info.json in {}: {e}",
+                out.display()
+            );
+        }
+    }
+
+    fn remove_tree(p: &Path) {
+        if std::fs::symlink_metadata(p).is_ok() {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1263: the light dump goes over the game (replacing what both have), folders are merged,
+    /// and the result is counted and described as a dump on a drive.
+    #[test]
+    fn the_light_dump_is_laid_over_the_game() {
+        let d = std::env::temp_dir().join(format!("p5u-dump-overlay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (game, light) = (d.join("game"), d.join("light"));
+        for (p, b) in [
+            ("eboot.bin", "ENCRYPTED"),
+            ("sce_sys/param.json", "GAME"),
+            ("data/big.dat", "0123456789"),
+            ("sce_module/libc.prx", "ENC"),
+        ] {
+            let f = game.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b).unwrap();
+        }
+        for (p, b) in [
+            ("eboot.bin", "ELF-decrypted"),
+            ("sce_sys/icon0.png", "APPMETA"),
+            ("sce_sys/trophy2/trophy00.ucp", "TROPHY"),
+            ("decrypted/eboot.bin", "ELF"),
+        ] {
+            let f = light.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, b).unwrap();
+        }
+        to_computer::overlay(&light, &game).unwrap();
+        let read = |p: &str| std::fs::read_to_string(game.join(p)).unwrap();
+        assert_eq!(read("eboot.bin"), "ELF-decrypted");
+        assert_eq!(read("sce_sys/param.json"), "GAME");
+        assert_eq!(read("sce_sys/icon0.png"), "APPMETA");
+        assert_eq!(read("sce_sys/trophy2/trophy00.ucp"), "TROPHY");
+        assert_eq!(read("data/big.dat"), "0123456789");
+        assert_eq!(read("sce_module/libc.prx"), "ENC");
+        assert_eq!(read("decrypted/eboot.bin"), "ELF");
+        // Nothing made on the console (a DLC with no package entries): nothing to do.
+        to_computer::overlay(&d.join("missing"), &game).unwrap();
+
+        let r = ps5upload_core::fs_ops::AppDumpResult {
+            path: game.to_string_lossy().into_owned(),
+            files: 7,
+            bytes: 9,
+            decrypted: 1,
+            ..Default::default()
+        };
+        to_computer::write_info(&game, "PPSA01234", &r);
+        let info: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(game.join("dump-info.json")).unwrap()).unwrap();
+        assert_eq!(info["title_id"], "PPSA01234");
+        assert_eq!(info["decrypted"], 1);
+        assert!(info["finished"].as_u64().unwrap() > 0);
+        assert!(info.get("source_bytes").is_none());
+        let (files, _) = to_computer::count_tree(&game);
+        assert_eq!(files, 8);
+        assert_eq!(
+            to_computer::work_dir(&d, "PPSA01234"),
+            d.join(".PPSA01234-app.ps5upload-dump")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn title_ids() {

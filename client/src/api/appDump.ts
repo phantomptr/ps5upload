@@ -12,6 +12,9 @@ export interface AppDumpRequest {
   /** Fake-signed copies of the decrypted executables, for backporting. */
   fself: boolean;
   dlc: boolean;
+  /** #1263: a folder on the computer the engine runs on. The game's files go straight there;
+   *  only a few small files are made on the PS5 (`dest` is not used then). */
+  toComputer?: string;
 }
 
 export interface AppDumpResult {
@@ -41,6 +44,7 @@ export async function appDump(transferAddr: string, req: AppDumpRequest, opId: n
       fself: req.fself,
       dlc: req.dlc,
       op_id: opId,
+      ...(req.toComputer ? { to_computer: req.toComputer } : {}),
     }),
   });
   const out = (await res.json().catch(() => ({}))) as Partial<AppDumpResult> & { error?: string };

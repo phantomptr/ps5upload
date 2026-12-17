@@ -452,6 +452,150 @@ static void test_decrypt(void) {
     CHECK(app_dump_platform.decrypt_supported() == 0 && app_dump_platform.fw_version() == 0);
 }
 
+/* ---- lite (#1263): the mounted tree with the lite dump laid over it is the full dump ---- */
+
+/* `src` copied over `dst` (absolute paths), replacing files: what the engine does on the computer. */
+static void overlay(const char *src, const char *dst) {
+    DIR *d = opendir(src);
+    struct dirent *e;
+    char sp[1024], dp[1024];
+    if (!d) return;
+    (void)ad_mkdirs(dst);
+    while ((e = readdir(d)) != NULL) {
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(sp, sizeof sp, "%s/%s", src, e->d_name);
+        snprintf(dp, sizeof dp, "%s/%s", dst, e->d_name);
+        if (stat(sp, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            overlay(sp, dp);
+        } else {
+            int in = open(sp, O_RDONLY);
+            CHECK(in >= 0 && ad_copy_range(in, 0, (uint64_t)st.st_size, dp, NULL, 0) == 0);
+            if (in >= 0) close(in);
+        }
+    }
+    closedir(d);
+}
+
+/* 1 when the two trees hold the same files with the same bytes (dump-info.json left out: its
+ * counts differ by design). Says which file differs. */
+static int same_tree(const char *a, const char *b, int depth) {
+    DIR *d;
+    struct dirent *e;
+    char ap[1024], bp[1024];
+    int ok = 1, pass;
+    if (depth > 16) return 0;
+    for (pass = 0; pass < 2; pass++) {
+        const char *x = pass ? b : a, *y = pass ? a : b;
+        if (!(d = opendir(x))) return 0;
+        while ((e = readdir(d)) != NULL) {
+            struct stat sx, sy;
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !strcmp(e->d_name, "dump-info.json")) continue;
+            snprintf(ap, sizeof ap, "%s/%s", x, e->d_name);
+            snprintf(bp, sizeof bp, "%s/%s", y, e->d_name);
+            if (stat(ap, &sx) != 0 || stat(bp, &sy) != 0 || S_ISDIR(sx.st_mode) != S_ISDIR(sy.st_mode)) {
+                printf("  only in %s: %s\n", x, e->d_name);
+                ok = 0;
+                continue;
+            }
+            if (S_ISDIR(sx.st_mode)) {
+                if (!pass && !same_tree(ap, bp, depth + 1)) ok = 0;
+            } else if (!pass) {
+                static char ba[4 * 1024 * 1024], bb[4 * 1024 * 1024];
+                int fa = open(ap, O_RDONLY), fb = open(bp, O_RDONLY);
+                ssize_t na = fa >= 0 ? read(fa, ba, sizeof ba) : -1, nb = fb >= 0 ? read(fb, bb, sizeof bb) : -1;
+                if (fa >= 0) close(fa);
+                if (fb >= 0) close(fb);
+                if (na < 0 || na != nb || memcmp(ba, bb, (size_t)na) != 0) {
+                    printf("  differs: %s\n", ap);
+                    ok = 0;
+                }
+            }
+        }
+        closedir(d);
+    }
+    return ok;
+}
+
+/* One lite run against the full dump made with the same choices. */
+static void check_lite(int decrypt, int fself) {
+    char full_rel[64], lite_rel[64], made_rel[64], p1[1024], p2[1024], m[1024], buf[16384];
+    app_dump_args_t a;
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h;
+    snprintf(full_rel, sizeof full_rel, "litefull%d%d", decrypt, fself);
+    snprintf(lite_rel, sizeof lite_rel, "lite%d%d", decrypt, fself);
+    snprintf(made_rel, sizeof made_rel, "litemade%d%d", decrypt, fself);
+    a = args(PS5_ID, full_rel, decrypt, fself, 1);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+
+    a = args(PS5_ID, lite_rel, decrypt, fself, 1);
+    a.lite = 1;
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    /* Nothing the computer reads itself is here: no big data, and no plain copy of an executable. */
+    snprintf(p1, sizeof p1, "%s/" PS5_ID "-app/data/big.dat", lite_rel);
+    CHECK(!exists(p1));
+    snprintf(p1, sizeof p1, "%s/" PS5_ID "-app/sce_module/readme.bin", lite_rel);
+    CHECK(!exists(p1));
+    snprintf(p1, sizeof p1, "%s/" DLC_NAME "/music/track1.at9", lite_rel);
+    CHECK(!exists(p1));
+    /* The package's param.json is the mounted one's to give: pruned here. */
+    snprintf(p1, sizeof p1, "%s/" PS5_ID "-app/sce_sys/param.json", lite_rel);
+    CHECK(!exists(p1));
+    CHECK(r.source_bytes == sizeof "SELF-eboot" - 1 + sizeof "{\"titleId\":\"" PS5_ID "\"}" - 1 + 3 * 1024 * 1024 + 7 +
+                                sizeof "FAIL-libc" - 1 + sizeof "not a self" - 1 + sizeof "TRACK" - 1);
+    CHECK(r.dlc_count == 1);
+    CHECK(app_dump_result_json(&r, PS5_ID, 0, 0, buf, sizeof buf) > 0 && strstr(buf, "\"source_bytes\":"));
+
+    /* What the engine does: the mounted trees, then the lite dump over them. */
+    path_of(m, sizeof m, "root/mnt/sandbox/pfsmnt/" PS5_ID "-app0");
+    snprintf(p1, sizeof p1, "%s/%s/" PS5_ID "-app", g_tmp, made_rel);
+    overlay(m, p1);
+    snprintf(p2, sizeof p2, "%s/%s/" PS5_ID "-app", g_tmp, lite_rel);
+    overlay(p2, p1);
+    path_of(m, sizeof m, "root/mnt/sandbox/pfsmnt/" DLC_NAME);
+    snprintf(p1, sizeof p1, "%s/%s/" DLC_NAME, g_tmp, made_rel);
+    overlay(m, p1);
+    snprintf(p2, sizeof p2, "%s/%s/" DLC_NAME, g_tmp, lite_rel);
+    overlay(p2, p1);
+
+    snprintf(p1, sizeof p1, "%s/%s", g_tmp, made_rel);
+    snprintf(p2, sizeof p2, "%s/%s", g_tmp, full_rel);
+    if (!same_tree(p1, p2, 0)) printf("  lite (decrypt %d, fself %d) differs from the full dump\n", decrypt, fself);
+    CHECK(same_tree(p1, p2, 0));
+}
+
+static void test_lite(void) {
+    app_dump_platform_t keep = app_dump_platform;
+    app_dump_args_t a;
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h;
+    char buf[256];
+    check_lite(0, 0);
+    app_dump_platform.fw_version = fake_fw;
+    app_dump_platform.decrypt_supported = fake_supported;
+    app_dump_platform.decrypt_self = fake_decrypt;
+    check_lite(1, 0);
+    check_lite(1, 1);
+    app_dump_platform = keep;
+    /* A PS4 title is refused: it is read out of its package image on the console. */
+    a = args("CUSA00900", "lite4", 0, 0, 0);
+    a.lite = 1;
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) != APP_DUMP_OK);
+    CHECK(!strcmp(r.cause, "dump_lite_ps5_only") || !strcmp(r.cause, "dump_not_running"));
+    /* The args read "lite". */
+    snprintf(buf, sizeof buf, "{\"title_id\":\"" PS5_ID "\",\"dest\":\"/data/x\",\"lite\":true}");
+    CHECK(app_dump_parse_args(buf, strlen(buf), &a) == NULL && a.lite == 1);
+    snprintf(buf, sizeof buf, "{\"title_id\":\"" PS5_ID "\",\"dest\":\"/data/x\"}");
+    CHECK(app_dump_parse_args(buf, strlen(buf), &a) == NULL && a.lite == 0);
+}
+
 static void test_elf2fself(void) {
     uint8_t elf[0x100];
     ad_ehdr_t *eh = (ad_ehdr_t *)elf;
@@ -595,6 +739,7 @@ int main(void) {
     test_ps5_dump();
     test_cancel();
     test_decrypt();
+    test_lite();
     test_elf2fself();
     test_ps4_dump();
     test_ps4_dump_with_patch();

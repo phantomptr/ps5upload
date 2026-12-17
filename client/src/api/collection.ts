@@ -368,6 +368,35 @@ export interface MacSettings {
 }
 
 /** A refusal from the engine: `code` says which, for the words in the user's language. */
+/** A copy's current name (`GET /api/collection/rename`). */
+export interface CopyNameInfo {
+  path: string;
+  /** Current name of its first file, or of its folder. */
+  name: string;
+  /** Name without the extension. */
+  stem: string;
+  /** Kept on rename: `.pkg`, `.exfat`…, empty for a folder. */
+  extension: string;
+  folder: boolean;
+  /** All its file names, first file first (several for a split package). */
+  files: string[];
+  /** Canonical name (`Title - TitleID - vVersion - Region - KIND`), if the copy was read. */
+  canonical?: string | null;
+  /** Name of the saved server it is on. */
+  server?: string | null;
+  max_chars: number;
+}
+
+export interface CopyRenamed {
+  /** New path of its first file. */
+  path: string;
+  name: string;
+  files: string[];
+  parts?: string[];
+  /** False if it already had this name. */
+  changed: boolean;
+}
+
 export class CollectionApiError extends Error {
   code?: string;
   /** The copy a refusal is about. */
@@ -445,6 +474,16 @@ export const collection = {
       timeoutMs: ENGINE_LONG_TIMEOUT_MS,
       method: "POST",
       body: JSON.stringify({ token }),
+    }),
+  /** Gets a copy's current and canonical names. */
+  renameInfo: (path: string) =>
+    call<CopyNameInfo>(`/rename?path=${encodeURIComponent(path)}`),
+  /** Renames the copy at `path` in place; `name` excludes the extension. */
+  rename: (path: string, name: string) =>
+    call<CopyRenamed>("/rename", {
+      timeoutMs: ENGINE_LONG_TIMEOUT_MS,
+      method: "POST",
+      body: JSON.stringify({ path, name }),
     }),
   organizePlan: () =>
     call<OrganizePlan>("/organize/plan", { method: "POST", body: "{}" }),
