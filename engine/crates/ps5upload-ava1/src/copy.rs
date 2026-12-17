@@ -108,6 +108,44 @@ fn register(op_id: u64, kind: &str, from: &str, to: &str) -> Result<(Registered,
     Ok((Registered(op_id), cancel))
 }
 
+/// An operation the engine runs itself under a client's op id (#1263: a game dumped to the
+/// computer), shown and stopped through the same `op-status` / `op-cancel` routes as a copy.
+/// Gone from the registry when dropped.
+pub struct EngineOp {
+    _registered: Registered,
+    op_id: u64,
+    cancel: Arc<AtomicBool>,
+}
+
+/// Registers `op_id` (refused when it already runs). A Stop pressed before this is applied.
+pub fn register_engine_op(op_id: u64, kind: &str, from: &str, to: &str) -> Result<EngineOp> {
+    let (registered, cancel) = register(op_id, kind, from, to)?;
+    Ok(EngineOp {
+        _registered: registered,
+        op_id,
+        cancel,
+    })
+}
+
+impl EngineOp {
+    /// What is done of how much, in bytes.
+    pub fn progress(&self, done: u64, total: u64) {
+        if let Some(op) = ops().lock().unwrap().get_mut(&self.op_id) {
+            op.snap.total_bytes = total;
+            op.snap.bytes_copied = done.min(total.max(done));
+        }
+    }
+
+    /// The flag a Stop sets.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+}
+
 /// Publishes the console's progress under `op_id` (a no-op for an id this module does
 /// not own). Public as the tests' seam.
 pub fn record_status(op_id: u64, st: &Status) {

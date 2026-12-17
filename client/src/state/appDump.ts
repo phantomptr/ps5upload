@@ -113,6 +113,10 @@ export function dumpErrorKey(error: string): { key: string; fallback: string } {
     return { key: "dump_err_closed", fallback: "The game closed before its files were copied. Keep it running (on its start screen) until the dump finishes." };
   if (error.includes("dump_not_running"))
     return { key: "dump_err_not_running", fallback: "The game did not start, so its files could not be read. Start it on the PS5 and try again." };
+  if (error.includes("dump_helper_too_old"))
+    return { key: "dump_err_helper_old", fallback: "The helper on the PS5 is older than this app. Send the helper again, then dump." };
+  if (error.includes("dump_lite_ps5_only"))
+    return { key: "dump_err_ps5_only", fallback: "Only PS5 games can be dumped to this computer. Dump this one to a drive on the PS5." };
   if (error.includes("dump_busy") || error.includes("BUSY"))
     return { key: "dump_err_busy", fallback: "The PS5 is already dumping a game." };
   return { key: "dump_err_other", fallback: "The dump stopped." };

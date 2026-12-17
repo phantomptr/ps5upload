@@ -261,6 +261,8 @@ const char *app_dump_parse_args(const char *json, size_t n, app_dump_args_t *a) 
     if (v == 0) a->fself = 0;
     if ((v = webui_json_bool(json, n, "dlc", &a->dlc)) < 0) return "dump_bad_args";
     if (v == 0) a->dlc = 1;
+    if ((v = webui_json_bool(json, n, "lite", &a->lite)) < 0) return "dump_bad_args";
+    if (v == 0) a->lite = 0;
     return NULL;
 }
 
@@ -323,6 +325,8 @@ int app_dump_result_json(const app_dump_result_t *r, const char *title_id, long 
     for (i = 0; i < r->dlc_count && i < APP_DUMP_MAX_DLC; i++)
         if ((i && put_raw(out, cap, &at, ",") != 0) || put_str(out, cap, &at, r->dlc[i]) != 0) return -1;
     if (put_raw(out, cap, &at, "],\"fw\":") != 0 || put_str(out, cap, &at, r->fw) != 0) return -1;
+    if (r->source_bytes && put_raw(out, cap, &at, ",\"source_bytes\":%llu", (unsigned long long)r->source_bytes) != 0)
+        return -1;
     if (info && put_raw(out, cap, &at, ",\"finished\":%lld", finished) != 0) return -1;
     if (put_raw(out, cap, &at, "}") != 0) return -1;
     return (int)at;
@@ -669,6 +673,29 @@ static int ps5_extras(dump_t *d, const char *out) {
     return 0;
 }
 
+/* lite: removes each file under `staged` that `mounted` has at the same place. The mounted copy is
+ * the one a full dump keeps (copied over the package's sce_sys entries), and the engine copies it
+ * itself. Empty folders left behind are removed too. Never fatal. */
+static void prune_shadowed(const char *staged, const char *mounted, int depth) {
+    char sp[APP_DUMP_PATH_MAX], mp[APP_DUMP_PATH_MAX];
+    DIR *dp;
+    struct dirent *e;
+    struct stat st;
+    if (depth > AD_MAX_DEPTH || !is_dir(mounted) || !(dp = opendir(staged))) return;
+    while ((e = readdir(dp)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (join(sp, sizeof sp, staged, e->d_name) != 0 || join(mp, sizeof mp, mounted, e->d_name) != 0) continue;
+        if (lstat(sp, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            prune_shadowed(sp, mp, depth + 1);
+            (void)rmdir(sp); /* only when empty */
+        } else if (is_file(mp)) {
+            (void)unlink(sp);
+        }
+    }
+    closedir(dp);
+}
+
 static int ps5_dump(dump_t *d, const char *out) {
     char pkg[APP_DUMP_PATH_MAX], src[APP_DUMP_PATH_MAX];
     const char *id = d->a->title_id;
@@ -678,8 +705,13 @@ static int ps5_dump(dump_t *d, const char *out) {
         if (app_dump_unpkg_ps5(pkg, out, d->h) == -2) return -2;
     }
     if (cpath(src, sizeof src, "/mnt/sandbox/pfsmnt/%s-app0", id) != 0) return fail_io(d, "path", id);
-    note(d->h, "copying");
-    if ((rc = copy_tree(d, src, out, 0, 1)) != 0) return rc;
+    if (d->a->lite) {
+        /* The engine copies the mounted title; what it has wins over the package's entries. */
+        prune_shadowed(out, src, 0);
+    } else {
+        note(d->h, "copying");
+        if ((rc = copy_tree(d, src, out, 0, 1)) != 0) return rc;
+    }
     note(d->h, "copying appmeta and trophies");
     if ((rc = ps5_extras(d, out)) != 0) return rc;
     if (d->decrypt_on) return decrypt_tree(d, src, out, 0);
@@ -817,8 +849,12 @@ static int dlc_dump(dump_t *d, const char *name, const char *out) {
     const char *id = d->a->title_id, *label = strstr(name, "_00-");
     int label_len, i, rc;
     if (cpath(src, sizeof src, "/mnt/sandbox/pfsmnt/%s", name) != 0) return fail_io(d, "path", name);
-    note(d->h, "copying DLC %s", name);
-    if ((rc = copy_tree(d, src, out, 0, 1)) != 0) return rc;
+    if (d->a->lite) {
+        if (ad_mkdirs(out) != 0) return fail_io(d, "mkdir", out);
+    } else {
+        note(d->h, "copying DLC %s", name);
+        if ((rc = copy_tree(d, src, out, 0, 1)) != 0) return rc;
+    }
     /* The label between _00- and -ac is what the content is called. */
     label = label ? label + 4 : name;
     label_len = (int)strlen(label) - 3;
@@ -829,6 +865,7 @@ static int dlc_dump(dump_t *d, const char *name, const char *out) {
         if (rc == -2) return -2;
         break;
     }
+    if (d->a->lite) prune_shadowed(out, src, 0);
     if (cpath(src, sizeof src, "/user/appmeta/addcont/%s/%.*s", id, label_len, label) == 0 &&
         join(sce, sizeof sce, out, "sce_sys") == 0)
         return extra_tree(d, src, sce);
@@ -867,6 +904,11 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
 
     if (!app_dump_title_ok(a->title_id)) {
         snprintf(r->cause, sizeof r->cause, "dump_bad_title_id");
+        return APP_DUMP_E_IO;
+    }
+    if (a->lite && ps4) {
+        /* A PS4 title is read out of its package image here: the computer cannot copy it itself. */
+        snprintf(r->cause, sizeof r->cause, "dump_lite_ps5_only");
         return APP_DUMP_E_IO;
     }
     if (cpath(sand, sizeof sand, "/mnt/sandbox/pfsmnt/%s-app0", a->title_id) != 0 || !is_dir(sand)) {
@@ -952,6 +994,12 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
         return APP_DUMP_E_CANCELLED;
     }
     if (!d.decrypt_on) sz.self_files = sz.self_bytes = 0;
+    if (a->lite) {
+        /* Only what is made here is written here: the decrypted executables (twice with fself), and
+         * the package entries and appmeta within the margin. */
+        r->source_bytes = sz.bytes;
+        sz.files = sz.bytes = 0;
+    }
 
     if (ad_mkdirs(a->dest) != 0) {
         fail_io(&d, "mkdir", a->dest);
@@ -959,7 +1007,8 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
     }
     if (statvfs(a->dest, &sv) == 0) {
         uint64_t avail = statvfs_avail_bytes(&sv);
-        uint64_t need = sz.bytes + (d.fself_on ? sz.self_bytes : 0) + AD_SPACE_MARGIN;
+        /* lite: the decrypted executables are new files here, not written over copies. */
+        uint64_t need = sz.bytes + (a->lite ? sz.self_bytes : 0) + (d.fself_on ? sz.self_bytes : 0) + AD_SPACE_MARGIN;
         if (need > avail) {
             fprintf(stderr, "app_dump: %s needs %llu MiB, %s has %llu MiB free\n", a->title_id,
                     (unsigned long long)(need >> 20), a->dest, (unsigned long long)(avail >> 20));
