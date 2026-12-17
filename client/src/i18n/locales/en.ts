@@ -12247,6 +12247,8 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "prowlarr_open_details": "Open the release page",
 "prowlarr_open_folder": "Open the folder",
 "prowlarr_open_folder_failed": "Could not open the folder: {path}",
+"prowlarr_phone_body": "The watch folder must be a folder this device can read (for example one synced to it). If Prowlarr and your download client run on a NAS or PC, that watch folder is not visible here, so imports cannot appear automatically; searching, grabbing and the waiting list still work. RAR archives cannot be unpacked on a phone: use .zip, .7z or .tar archives, or run PS5Upload on a computer.",
+"prowlarr_phone_title": "On a phone or tablet",
 "prowlarr_pkg_base": "Base",
 "prowlarr_pkg_dlc": "DLC",
 "prowlarr_pkg_patch": "Update",

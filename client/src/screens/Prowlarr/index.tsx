@@ -47,6 +47,7 @@ import { transferAddr } from "../../lib/addr";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { openLocalPath } from "../../lib/openLocalPath";
+import { isMobile } from "../../lib/platform";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { useTr } from "../../state/lang";
@@ -92,7 +93,8 @@ export default function ProwlarrScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showGuide, setShowGuide] = useState(true);
   const autoTested = useRef(false);
-  const isDesktop = isTauriEnv();
+  const isPhone = isMobile();
+  const isDesktop = isTauriEnv() && !isPhone;
 
   // Settings form (the API key is write-only: the engine only says whether one is saved).
   const [url, setUrl] = useState("");
@@ -1076,6 +1078,18 @@ export default function ProwlarrScreen() {
               "Grabbed releases show under Waiting for download first. When a download finishes in the watch folder it appears here: .pkg packages get Install on PS5, archives unpack by themselves, and other content gets Send to PS5 (or Workshop to convert it).",
             )}
           </p>
+
+          {isPhone && (
+            <Callout tone="info" title={tr("prowlarr_phone_title", undefined, "On a phone or tablet")}>
+              <p>
+                {tr(
+                  "prowlarr_phone_body",
+                  undefined,
+                  "The watch folder must be a folder this device can read (for example one synced to it). If Prowlarr and your download client run on a NAS or PC, that watch folder is not visible here, so imports cannot appear automatically; searching, grabbing and the waiting list still work. RAR archives cannot be unpacked on a phone: use .zip, .7z or .tar archives, or run PS5Upload on a computer.",
+                )}
+              </p>
+            </Callout>
+          )}
 
           {status?.watching && !status.folder_exists && (
             <Callout tone="info" title={tr("prowlarr_folder_missing", undefined, "The watch folder does not exist yet")}>
