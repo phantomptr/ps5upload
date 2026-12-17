@@ -586,6 +586,19 @@ export default function ProwlarrScreen() {
         `${client.name} — ${client.category ?? tr("prowlarr_dc_no_category", undefined, "no category")}`,
     )
     .join(", ");
+  const indexerClientsSummary = (testResult?.indexers ?? [])
+    .filter((indexer) => indexer.enable)
+    .map((indexer) => {
+      const pinned = (indexer.download_client_id ?? 0) > 0
+        ? enabledClients.find((client) => client.id === indexer.download_client_id)
+        : undefined;
+      const client =
+        (indexer.download_client_id ?? 0) > 0
+          ? pinned?.name ?? tr("prowlarr_dc_missing", undefined, "unavailable client")
+          : tr("prowlarr_dc_default", undefined, "Prowlarr's default");
+      return `${indexer.name} → ${client}`;
+    })
+    .join(", ");
   const connectionSummary = testResult
     ? tr(
         "prowlarr_test_ok",
@@ -1216,7 +1229,7 @@ export default function ProwlarrScreen() {
               {tr(
                 "prowlarr_settings_help",
                 undefined,
-                "Fill this in once: Prowlarr URL, API key and the watch folders, then press Save and Test connection. Prowlarr itself chooses the download client and its category; there is nothing to pick here, and the test shows the client(s) and category Prowlarr reports.",
+                "Fill this in once: Prowlarr URL, API key and the watch folders, then press Save and Test connection. Prowlarr chooses the download client and its category: each indexer sends grabs to the Download Client set on it in Prowlarr (or Prowlarr's default when none is set). For a client that only PS5Upload uses, add a second client with its own category in Prowlarr and pick it on the indexers you use here; Test connection shows every client, indexer and category.",
               )}
             </p>
             <form
@@ -1308,6 +1321,15 @@ export default function ProwlarrScreen() {
                       {tr("prowlarr_download_clients", { clients: clientsSummary }, "Download clients: {clients}")}
                     </p>
                   )}
+                  {indexerClientsSummary && (
+                    <p className="mt-1 text-xs">
+                      {tr(
+                        "prowlarr_indexer_clients",
+                        { list: indexerClientsSummary },
+                        "Indexer → download client: {list}",
+                      )}
+                    </p>
+                  )}
                 </Callout>
               )}
 
@@ -1359,7 +1381,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_guide_step1",
                   undefined,
-                  "In Prowlarr open Settings › Download Clients and look at the client Prowlarr grabs with (for example qBittorrent). Note its Category; Prowlarr's default is “prowlarr”.",
+                  "In Prowlarr open Settings › Download Clients and look at the client(s) Prowlarr offers (for example qBittorrent). Note each one's Category; Prowlarr's default is “prowlarr”. Prowlarr picks the client set as Download Client on each indexer (Prowlarr › Indexers), or its default when an indexer has none. Want a client only for PS5Upload? Add a second one with its own category (e.g. ps5upload) and choose it on the indexers you use here.",
                 )}
               </li>
               <li>
@@ -1373,14 +1395,14 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_guide_step3",
                   undefined,
-                  "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), set Watch folders to that category's save folder as seen by the computer running PS5Upload, press Save, then Test connection. The test shows which client and category Prowlarr uses. PS5Upload installed on the same Windows PC as Prowlarr and qBittorrent uses the normal Windows path (e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr). Only when the engine runs in Docker on a NAS or mini PC do you use the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
+                  "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), set Watch folders to that category's save folder as seen by the computer running PS5Upload, press Save, then Test connection. The test shows each download client with its category and which client each indexer uses. PS5Upload installed on the same Windows PC as Prowlarr and qBittorrent uses the normal Windows path (e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr). Only when the engine runs in Docker on a NAS or mini PC do you use the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
                 )}
               </li>
               <li>
                 {tr(
                   "prowlarr_guide_step4",
                   undefined,
-                  "Search for a game and press Grab on a release. Prowlarr sends it to the download client; it shows under Waiting for download until the download finishes. Clear empties the search and its results.",
+                  "Search for a game and press Grab on a release. Prowlarr sends it to the download client set on its indexer (or its default); it shows under Waiting for download until the download finishes. Clear empties the search and its results.",
                 )}
               </li>
               <li>
@@ -1407,7 +1429,7 @@ export default function ProwlarrScreen() {
                   {tr(
                     "prowlarr_limit_client",
                     undefined,
-                    "Prowlarr decides the download client and its category. Test connection shows which client and category it uses; the watch folder must be that category's save folder.",
+                    "Prowlarr decides the download client and its category (per indexer in Prowlarr, or its default). PS5Upload has no separate client picker because Prowlarr ignores a client sent with a grab. Test connection shows each client, which client each indexer uses, and the categories the watch folders need.",
                   )}
                 </li>
                 <li>

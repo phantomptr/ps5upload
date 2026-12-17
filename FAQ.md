@@ -5491,10 +5491,16 @@ trackers file PS5 releases too, and PS3/PS4/PS5 releases sit under Console/PS4 (
 which would flood the results. **All categories** searches everything (films, music, books…).
 Custom category ids can be added for trackers that use their own.
 
-**Q: Can Prowlarr keep another category for other things?**
-Prowlarr decides the download client and its category for every grab it makes. The Test
-connection shows which client and category it uses. Radarr, Sonarr and Lidarr have their own
-download clients and categories in their own settings; Prowlarr only feeds them indexers.
+**Q: Can Prowlarr keep another category for other things? Or a download client just for PS5Upload?**
+Yes. Prowlarr decides the download client and its category for every grab it makes: it uses the
+Download Client set on the indexer in Prowlarr (Indexers › edit) or its default client when the
+indexer has none. To keep a client only for PS5Upload, add a second client in Prowlarr ›
+Settings › Download Clients with its own category and save path (for example `ps5upload`), pick
+it as the Download Client on the indexers you use here, and put that category's save folder in
+Watch folders. PS5Upload has no client picker of its own because Prowlarr ignores a client sent
+with a grab; Test connection shows every client with its category and which client each indexer
+uses. Radarr, Sonarr and Lidarr have their own download clients and categories in their own
+settings; Prowlarr only feeds them indexers.
 
 **Q: Does it work on Android, iPhone, macOS and Windows?**
 macOS, Windows and Linux desktop apps run the engine on the same computer, so everything

@@ -117,6 +117,10 @@ impl Client {
                     name: string_at(item, "name"),
                     enable: item.get("enable").and_then(Value::as_bool).unwrap_or(false),
                     protocol: string_at(item, "protocol"),
+                    download_client_id: item
+                        .get("downloadClientId")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0),
                 })
             })
             .collect())
@@ -336,6 +340,8 @@ pub(crate) struct Indexer {
     pub(crate) name: String,
     pub(crate) enable: bool,
     pub(crate) protocol: String,
+    /// The download client this indexer is pinned to in Prowlarr (0 = Prowlarr's default).
+    pub(crate) download_client_id: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -476,28 +482,49 @@ pub(crate) fn probe(client: &Client) -> Result<Value, ApiError> {
                 .to_string(),
         );
     }
-    let mut categories: Vec<&str> = Vec::new();
-    for client in &enabled_clients {
-        let category = client.category.as_deref().unwrap_or("").trim();
-        if !categories.contains(&category) {
-            categories.push(category);
+    // Prowlarr sends a grab to the download client set on that indexer in Prowlarr, or to its
+    // default (priority) client when the indexer has none. Only the clients grabs can actually
+    // land in decide which categories the watch folders need.
+    let mut used_categories: Vec<String> = Vec::new();
+    let mut used_clients: Vec<String> = Vec::new();
+    for indexer in indexers.iter().filter(|i| i.enable) {
+        let mut picked: Vec<&DownloadClient> = Vec::new();
+        if indexer.download_client_id > 0 {
+            match enabled_clients
+                .iter()
+                .find(|c| c.id == indexer.download_client_id)
+            {
+                Some(client) => picked.push(client),
+                None => warnings.push(format!(
+                    "Indexer {} uses a download client that is disabled or missing in Prowlarr.",
+                    indexer.name
+                )),
+            }
+        } else {
+            picked.extend(enabled_clients.iter().copied());
+        }
+        for client in picked {
+            let category = client.category.as_deref().unwrap_or("").trim().to_string();
+            if !used_categories.contains(&category) {
+                used_categories.push(category);
+            }
+            let named = format!(
+                "{} ({})",
+                client.name,
+                client.category.as_deref().unwrap_or("no category")
+            );
+            if !used_clients.contains(&named) {
+                used_clients.push(named);
+            }
         }
     }
-    if categories.len() > 1 {
-        let named: Vec<String> = enabled_clients
-            .iter()
-            .map(|client| {
-                format!(
-                    "{} ({})",
-                    client.name,
-                    client.category.as_deref().unwrap_or("no category")
-                )
-            })
-            .collect();
+    if used_categories.len() > 1 {
         warnings.push(format!(
-            "Prowlarr's enabled download clients use different categories: {}. Grabs go to the \
-             one Prowlarr picks, so set the watch folder to that category's save folder.",
-            named.join(", ")
+            "Prowlarr grabs can land in different download clients/categories: {}. Prowlarr \
+             sends each grab to the Download Client set on its indexer (or its default when an \
+             indexer has none), so add the save folder of every category used here to Watch \
+             folders.",
+            used_clients.join(", ")
         ));
     }
     Ok(json!({

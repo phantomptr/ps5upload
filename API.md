@@ -315,11 +315,14 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
   then newest first, and paged with `offset` and `limit`. Answers `{releases, total}`.
 - **Grab.** Prowlarr keeps a release 30 minutes after the search that returned it (`404`): the
   engine repeats the search once by `title` and tries the grab again. Prowlarr itself decides
-  the download client and its category. `test` returns every download client with its
-  `category`, and warns when no client or indexer is enabled or when enabled clients use
-  different categories, so the watch folders can be set to the save folder of the category
-  grabs land in. Prowlarr's API does not expose the download client's save path, so
-  `watch_folder` stays a path on the engine's computer.
+  the download client and its category (the Download Client set on each indexer, or its default
+  client); a `downloadClientId` sent with a grab is not used by Prowlarr. `test` returns every
+  download client with its `category` and every indexer with its `download_client_id` (0 means
+  Prowlarr's default), and warns when no client or indexer is enabled, when an indexer points
+  at a disabled/missing client, or when the clients grabs can actually land in use different
+  categories, so the watch folders can be set to the save folders of those categories.
+  Prowlarr's API does not expose the download client's save path, so `watch_folder` stays a
+  path on the engine's computer.
 - **Imports.** `GET /api/prowlarr/imports` answers `{items, grabs}`. `grabs` are releases sent
   to Prowlarr's download client that no import has followed yet (up to a day); the first import
   recorded after a grab counts it as arrived. The watcher looks at the watch folders every 5

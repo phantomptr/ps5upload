@@ -44,6 +44,8 @@ export interface ProwlarrIndexer {
   name: string;
   enable: boolean;
   protocol: string;
+  /** Download client set on this indexer in Prowlarr; 0 means Prowlarr's default client. */
+  download_client_id?: number;
 }
 
 export interface ProwlarrDownloadClient {
