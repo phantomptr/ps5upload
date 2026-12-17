@@ -40,6 +40,7 @@ import {
   Input,
   PageHeader,
   Select,
+  Textarea,
   Toggle,
 } from "../../components";
 import type { SelectOption } from "../../components/Select";
@@ -63,6 +64,7 @@ import {
   importStatusTone,
   loadSearchPrefs,
   parentDir,
+  parseCategoryIds,
   parseMinSeeders,
   releaseKey,
   saveSearchPrefs,
@@ -120,6 +122,9 @@ export default function ProwlarrScreen() {
   const [initialPrefs] = useState(() => loadSearchPrefs(safeGetItem(SEARCH_PREFS_KEY)));
   const [query, setQuery] = useState("");
   const [selectedCategories, setSelectedCategories] = useState<number[]>(initialPrefs.categories);
+  const [customCategoriesRaw, setCustomCategoriesRaw] = useState(
+    initialPrefs.customCategories.join(", "),
+  );
   const [selectedIndexers, setSelectedIndexers] = useState<number[]>(initialPrefs.indexers);
   const [sort, setSort] = useState<ReleaseSort>(initialPrefs.sort);
   const [searching, setSearching] = useState(false);
@@ -134,6 +139,7 @@ export default function ProwlarrScreen() {
   const [scanning, setScanning] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importConsole, setImportConsole] = useState("");
   const [importDest, setImportDest] = useState("/data/ps5upload");
@@ -266,12 +272,26 @@ export default function ProwlarrScreen() {
     return () => clearInterval(timer);
   }, [refreshImports]);
 
+  const customCategories = useMemo(
+    () => parseCategoryIds(customCategoriesRaw),
+    [customCategoriesRaw],
+  );
+  const searchCategories = useMemo(
+    () => [...new Set([...selectedCategories, ...customCategories])],
+    [selectedCategories, customCategories],
+  );
+
   useEffect(() => {
     safeSetItem(
       SEARCH_PREFS_KEY,
-      saveSearchPrefs({ categories: selectedCategories, indexers: selectedIndexers, sort }),
+      saveSearchPrefs({
+        categories: selectedCategories,
+        indexers: selectedIndexers,
+        customCategories,
+        sort,
+      }),
     );
-  }, [selectedCategories, selectedIndexers, sort]);
+  }, [selectedCategories, selectedIndexers, customCategories, sort]);
 
   const hasSavedKey = view?.settings.has_api_key ?? false;
   const configured = view?.status.configured ?? false;
@@ -463,7 +483,7 @@ export default function ProwlarrScreen() {
       try {
         const response = await prowlarrApi.search({
           query: q,
-          categories: selectedCategories,
+          categories: searchCategories,
           indexers: selectedIndexers,
           limit: SEARCH_LIMIT,
         });
@@ -475,7 +495,7 @@ export default function ProwlarrScreen() {
         setSearching(false);
       }
     },
-    [query, selectedCategories, selectedIndexers],
+    [query, searchCategories, selectedIndexers],
   );
 
   const grab = useCallback(
@@ -596,6 +616,53 @@ export default function ProwlarrScreen() {
     [confirm, refreshImports, tr],
   );
 
+  const retryAllFailed = useCallback(async () => {
+    const targets = imports.filter((item) => item.status === "failed" && item.kind !== "archive");
+    if (targets.length === 0) return;
+    setBulkBusy(true);
+    setImportError(null);
+    try {
+      const target = importConsole.trim() || defaultConsole.trim();
+      const dest = importDest.trim();
+      for (const item of targets) {
+        await prowlarrApi.runImport(item.id, {
+          ...(target ? { console: target } : {}),
+          ...(item.kind !== "pkg" && dest ? { dest } : {}),
+        });
+      }
+      await refreshImports(true);
+    } catch (e) {
+      setImportError(humanizeCaught(e));
+      await refreshImports(false);
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [defaultConsole, importConsole, importDest, imports, refreshImports]);
+
+  const cleanUnpacked = useCallback(async () => {
+    const ok = await confirm({
+      title: tr("prowlarr_cleanup_title", undefined, "Delete unpacked copies?"),
+      message: tr(
+        "prowlarr_cleanup_message",
+        undefined,
+        "Removes the .extracted folders of unpacked archives whose packages are all finished. Archive files and the downloads stay, and seeding is not touched.",
+      ),
+      destructive: true,
+      confirmLabel: tr("prowlarr_cleanup_ok", undefined, "Delete unpacked copies"),
+    });
+    if (!ok) return;
+    setBulkBusy(true);
+    setImportError(null);
+    try {
+      await prowlarrApi.cleanupUnpacked();
+      await refreshImports(true);
+    } catch (e) {
+      setImportError(humanizeCaught(e));
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [confirm, refreshImports, tr]);
+
   const openFolder = useCallback(async (item: ProwlarrImportItem) => {
     const target = item.kind === "folder" ? item.path : parentDir(item.path);
     if (!(await openLocalPath(target))) {
@@ -680,6 +747,8 @@ export default function ProwlarrScreen() {
   const hasNonPkgReady = imports.some(
     (item) => (item.kind === "other" || item.kind === "folder") && item.status === "ready",
   );
+  const failedToRetry = imports.filter((item) => item.status === "failed" && item.kind !== "archive");
+  const hasUnpacked = imports.some((item) => item.extracted_to);
 
   return (
     <div className="app-page flex flex-col gap-3">
@@ -734,64 +803,6 @@ export default function ProwlarrScreen() {
         </Callout>
       )}
 
-      {/* Beginner guide */}
-      <Card
-        title={tr("prowlarr_guide_title", undefined, "How to set it up")}
-        icon={BookOpen}
-        right={
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={showGuide ? <EyeOff size={14} /> : <Eye size={14} />}
-            onClick={() => setShowGuide((v) => !v)}
-          >
-            {showGuide
-              ? tr("prowlarr_guide_hide", undefined, "Hide guide")
-              : tr("prowlarr_guide_show", undefined, "Show guide")}
-          </Button>
-        }
-      >
-        {showGuide && (
-          <ol className="list-decimal space-y-2 ps-5 text-sm leading-relaxed">
-            <li>
-              {tr(
-                "prowlarr_guide_step1",
-                undefined,
-                "In Prowlarr open Settings › Download Clients and look at the client Prowlarr grabs with (for example qBittorrent). Note its Category; Prowlarr's default is “prowlarr”.",
-              )}
-            </li>
-            <li>
-              {tr(
-                "prowlarr_guide_step2",
-                undefined,
-                "In that download client (e.g. qBittorrent) make sure the same category exists and note its save folder. qBittorrent saves a category into its default save folder plus the category's save path: category “prowlarr” with save path “prowlarr” under /downloads/torrents becomes /downloads/torrents/prowlarr on Linux/macOS, or e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr on Windows.",
-              )}
-            </li>
-            <li>
-              {tr(
-                "prowlarr_guide_step3",
-                undefined,
-                "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), set Watch folder to that category's save folder as seen by the computer running PS5Upload, press Save, then Test connection. The test shows which client and category Prowlarr uses. PS5Upload installed on the same Windows PC as Prowlarr and qBittorrent uses the normal Windows path (e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr). Only when the engine runs in Docker on a NAS or mini PC do you use the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
-              )}
-            </li>
-            <li>
-              {tr(
-                "prowlarr_guide_step4",
-                undefined,
-                "Search for a game and press Grab on a release. Prowlarr sends it to the download client; it shows under Waiting for download until the download finishes.",
-              )}
-            </li>
-            <li>
-              {tr(
-                "prowlarr_guide_step5",
-                undefined,
-                "Finished downloads show under Imports: .pkg packages get Install on PS5, archives unpack by themselves, and other files get Send to PS5. With Install finished packages by themselves turned on, packages are installed as soon as they arrive.",
-              )}
-            </li>
-          </ol>
-        )}
-      </Card>
-
       {/* Search */}
       <Card
         title={tr("prowlarr_search_title", undefined, "Search releases")}
@@ -836,10 +847,13 @@ export default function ProwlarrScreen() {
               <p className="text-xs font-medium text-[var(--color-muted)]">
                 {tr("prowlarr_categories", undefined, "2. Categories")}
               </p>
-              {selectedCategories.length > 0 && (
+              {(selectedCategories.length > 0 || customCategories.length > 0) && (
                 <button
                   type="button"
-                  onClick={() => setSelectedCategories([])}
+                  onClick={() => {
+                    setSelectedCategories([]);
+                    setCustomCategoriesRaw("");
+                  }}
                   className="text-xs font-medium text-[var(--color-accent-bright)] hover:underline"
                 >
                   {tr("prowlarr_categories_clear", undefined, "Search every category")}
@@ -873,6 +887,17 @@ export default function ProwlarrScreen() {
                 "Prowlarr has no separate PS5 category: PS5 releases are usually filed under Console or PS3 / PS5 releases. Click a chip to turn it off; with none chosen every category (films, music, books…) is searched.",
               )}
             </p>
+            <Input
+              label={tr("prowlarr_custom_categories", undefined, "Custom category IDs (optional)")}
+              placeholder="e.g. 100018, 2000"
+              value={customCategoriesRaw}
+              onChange={(e) => setCustomCategoriesRaw(e.target.value)}
+              hint={tr(
+                "prowlarr_custom_categories_hint",
+                undefined,
+                "Comma-separated Newznab category ids, added to the chips above. Some trackers file console releases under their own ids shown in the search results or in Prowlarr.",
+              )}
+            />
           </div>
 
           {enabledIndexers.length > 0 && (
@@ -1143,6 +1168,35 @@ export default function ProwlarrScreen() {
             </Callout>
           )}
 
+          {(failedToRetry.length > 0 || hasUnpacked) && (
+            <div className="flex flex-wrap gap-2">
+              {failedToRetry.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={bulkBusy}
+                  disabled={bulkBusy || running !== null || removing !== null}
+                  leftIcon={<RefreshCw size={14} />}
+                  onClick={() => void retryAllFailed()}
+                >
+                  {tr("prowlarr_retry_failed", { count: failedToRetry.length }, "Retry failed ({count})")}
+                </Button>
+              )}
+              {hasUnpacked && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={bulkBusy}
+                  disabled={bulkBusy || running !== null || removing !== null}
+                  leftIcon={<Trash2 size={14} />}
+                  onClick={() => void cleanUnpacked()}
+                >
+                  {tr("prowlarr_cleanup_button", undefined, "Clean unpacked copies")}
+                </Button>
+              )}
+            </div>
+          )}
+
           {imports.length > 0 && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Select
@@ -1409,8 +1463,9 @@ export default function ProwlarrScreen() {
               onChange={(e) => setApiKey(e.target.value)}
               hint={tr("prowlarr_api_key_hint", undefined, "Kept sealed on this computer and never shown again.")}
             />
-            <Input
-              label={tr("prowlarr_watch_folder", undefined, "Watch folder on this computer")}
+            <Textarea
+              label={tr("prowlarr_watch_folder", undefined, "Watch folders on this computer (one per line)")}
+              rows={2}
               placeholder={tr(
                 "prowlarr_watch_folder_placeholder",
                 undefined,
@@ -1423,12 +1478,12 @@ export default function ProwlarrScreen() {
                   ? tr(
                       "prowlarr_watch_folder_hint_cat",
                       { category: detectedCategory },
-                      "Prowlarr saves grabs into category “{category}”. Set this to that category's save folder on this computer (in Docker: the path inside the engine container).",
+                      "Prowlarr saves grabs into category “{category}”. Put that category's save folder on this computer here (one folder per line; in Docker: the path inside the engine container). Add a second line for another category or a Usenet client's folder.",
                     )
                   : tr(
                       "prowlarr_watch_folder_hint",
                       undefined,
-                      "Where the download client saves grabs on this computer (qBittorrent: the category's save path; e.g. C:\\Users\\you\\Downloads\\prowlarr on Windows). Test the connection to see which category Prowlarr uses.",
+                      "Where the download client saves grabs on this computer, one folder per line (qBittorrent: the category's save path; e.g. C:\\Users\\you\\Downloads\\prowlarr on Windows). Test the connection to see which category Prowlarr uses.",
                     )
               }
             />
@@ -1582,6 +1637,136 @@ export default function ProwlarrScreen() {
             )}
           </div>
         </form>
+      </Card>
+
+      {/* Beginner guide */}
+      <Card
+        title={tr("prowlarr_guide_title", undefined, "How to set it up")}
+        icon={BookOpen}
+        right={
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={showGuide ? <EyeOff size={14} /> : <Eye size={14} />}
+            onClick={() => setShowGuide((v) => !v)}
+          >
+            {showGuide
+              ? tr("prowlarr_guide_hide", undefined, "Hide guide")
+              : tr("prowlarr_guide_show", undefined, "Show guide")}
+          </Button>
+        }
+      >
+        {showGuide && (
+          <>
+            <ol className="list-decimal space-y-2 ps-5 text-sm leading-relaxed">
+            <li>
+              {tr(
+                "prowlarr_guide_step1",
+                undefined,
+                "In Prowlarr open Settings › Download Clients and look at the client Prowlarr grabs with (for example qBittorrent). Note its Category; Prowlarr's default is “prowlarr”.",
+              )}
+            </li>
+            <li>
+              {tr(
+                "prowlarr_guide_step2",
+                undefined,
+                "In that download client (e.g. qBittorrent) make sure the same category exists and note its save folder. qBittorrent saves a category into its default save folder plus the category's save path: category “prowlarr” with save path “prowlarr” under /downloads/torrents becomes /downloads/torrents/prowlarr on Linux/macOS, or e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr on Windows.",
+              )}
+            </li>
+            <li>
+              {tr(
+                "prowlarr_guide_step3",
+                undefined,
+                "Below, enter the Prowlarr URL and API key (Prowlarr › Settings › General), set Watch folder to that category's save folder as seen by the computer running PS5Upload, press Save, then Test connection. The test shows which client and category Prowlarr uses. PS5Upload installed on the same Windows PC as Prowlarr and qBittorrent uses the normal Windows path (e.g. C:\\Users\\you\\Downloads\\torrents\\prowlarr). Only when the engine runs in Docker on a NAS or mini PC do you use the path inside the engine container (e.g. /storage/downloads/torrents/prowlarr).",
+              )}
+            </li>
+            <li>
+              {tr(
+                "prowlarr_guide_step4",
+                undefined,
+                "Search for a game and press Grab on a release. Prowlarr sends it to the download client; it shows under Waiting for download until the download finishes.",
+              )}
+            </li>
+            <li>
+              {tr(
+                "prowlarr_guide_step5",
+                undefined,
+                "Finished downloads show under Imports: .pkg packages get Install on PS5, archives unpack by themselves, and other files get Send to PS5. With Install finished packages by themselves turned on, packages are installed as soon as they arrive.",
+              )}
+            </li>
+          </ol>
+          <div className="mt-4 space-y-2 border-t border-[var(--color-border)] pt-3">
+            <p className="text-sm font-medium">
+              {tr("prowlarr_limits_title", undefined, "Good to know & limitations")}
+            </p>
+            <ul className="list-disc space-y-1.5 ps-5 text-xs leading-relaxed text-[var(--color-muted)]">
+              <li>
+                {tr(
+                  "prowlarr_limit_progress",
+                  undefined,
+                  "Progress is not shown here: the engine never signs in to your download client. The Waiting for download list shows what was grabbed; open qBittorrent, SABnzbd or your client for the percentage.",
+                )}
+              </li>
+              <li>
+                {tr(
+                  "prowlarr_limit_client",
+                  undefined,
+                  "Prowlarr decides the download client and its category. Test connection shows which client and category it uses; the watch folder must be that category's save folder.",
+                )}
+              </li>
+              <li>
+                {tr(
+                  "prowlarr_limit_remote",
+                  undefined,
+                  "A watch folder must be readable by the computer (or phone) running the engine. A folder on a NAS is not visible unless the engine runs on that NAS (Docker) or the folder is mounted or synced locally.",
+                )}
+              </li>
+              <li>
+                {tr(
+                  "prowlarr_limit_docker",
+                  undefined,
+                  "Engine in Docker: enter paths as the container sees them (e.g. /storage/downloads/torrents/prowlarr), not the path on your desktop.",
+                )}
+              </li>
+              <li>
+                {tr(
+                  "prowlarr_limit_seeding",
+                  undefined,
+                  "Packages and unpacked copies stay on disk by default so torrents keep seeding. The delete toggles below free space after an install; deleting a torrent's files stops its seeding.",
+                )}
+              </li>
+              <li>
+                {tr(
+                  "prowlarr_limit_archives",
+                  undefined,
+                  "Archives are unpacked into a hidden .extracted folder inside the watch folder and need roughly that much free space again. A password-protected RAR is unpacked on Retry with its password; ZIP/7z passwords and split .7z.001 archives are not supported.",
+                )}
+              </li>
+              <li>
+                {tr(
+                  "prowlarr_limit_phone",
+                  undefined,
+                  "Android/iOS: searching, grabbing and the waiting list work, but RAR archives cannot be unpacked on a phone and the watch folder must be a folder the phone can read. For a NAS setup use the Docker web UI in the phone's browser.",
+                )}
+              </li>
+              <li>
+                {tr(
+                  "prowlarr_limit_nzb",
+                  undefined,
+                  "Usenet (NZB) works through Prowlarr's Usenet client: set the watch folder to that client's completed-downloads folder for the category. If the client unpacks archives itself, only the finished result is imported.",
+                )}
+              </li>
+              <li>
+                {tr(
+                  "prowlarr_limit_console",
+                  undefined,
+                  "Installed on PS5 and free-space badges read the selected console when it answers; if the console is unreachable they are simply left out.",
+                )}
+              </li>
+            </ul>
+          </div>
+          </>
+        )}
       </Card>
     </div>
   );

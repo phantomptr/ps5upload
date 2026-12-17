@@ -10,8 +10,9 @@ export interface ProwlarrSettings {
   url: string;
   /** Whether an API key is saved. The key itself is never sent back by the engine. */
   has_api_key: boolean;
-  /** The folder on the engine's computer the download client saves grabs into (its category's
-   *  save path). Prowlarr decides the client and its category; the connection test shows both. */
+  /** The folders on the engine's computer (or its mounted shares) the download clients save
+   *  grabs into, one per line. Prowlarr decides the client and its category; the connection test
+   *  shows both. */
   watch_folder: string;
   /** Install a finished `.pkg` on `default_console` by itself. */
   auto_install: boolean;
@@ -241,4 +242,7 @@ export const prowlarrApi = {
       `/imports/${encodeURIComponent(id)}/remove`,
       { ...LONG, method: "POST", body: JSON.stringify({ delete_files: deleteFiles }) },
     ),
+  /** Delete the unpacked .extracted copies of archives whose packages are all finished. */
+  cleanupUnpacked: () =>
+    call<{ ok: boolean; removed: number }>("/cleanup", { ...LONG, method: "POST" }),
 };

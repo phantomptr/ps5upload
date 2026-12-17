@@ -8,6 +8,7 @@ import {
   loadSearchPrefs,
   importStatusTone,
   parentDir,
+  parseCategoryIds,
   parseMinSeeders,
   releaseKey,
   saveSearchPrefs,
@@ -120,21 +121,31 @@ describe("labels and parsing", () => {
 
 describe("remembered search choices", () => {
   it("round-trips valid choices", () => {
-    const prefs = { categories: [1000, 1080], indexers: [2, 3], sort: "date" as const };
+    const prefs = {
+      categories: [1000, 1080],
+      indexers: [2, 3],
+      customCategories: [100018],
+      sort: "date" as const,
+    };
     expect(loadSearchPrefs(saveSearchPrefs(prefs))).toEqual(prefs);
   });
   it("falls back to the console categories for missing or broken input", () => {
-    const defaults = { categories: [1000, 1080, 1180], indexers: [], sort: "seeders" };
+    const defaults = {
+      categories: [1000, 1080, 1180],
+      indexers: [],
+      customCategories: [],
+      sort: "seeders",
+    };
     expect(loadSearchPrefs(null)).toEqual(defaults);
     expect(loadSearchPrefs("{not json")).toEqual(defaults);
     expect(loadSearchPrefs("42")).toEqual(defaults);
   });
   it("keeps an empty category list the user chose on purpose", () => {
-    expect(loadSearchPrefs(JSON.stringify({ categories: [], indexers: [], sort: "seeders" }))).toEqual({
-      categories: [],
-      indexers: [],
-      sort: "seeders",
-    });
+    expect(
+      loadSearchPrefs(
+        JSON.stringify({ categories: [], indexers: [], customCategories: [], sort: "seeders" }),
+      ),
+    ).toEqual({ categories: [], indexers: [], customCategories: [], sort: "seeders" });
   });
   it("drops unknown categories, bad indexers and unknown sorts", () => {
     expect(
@@ -145,7 +156,17 @@ describe("remembered search choices", () => {
           sort: "sideways",
         }),
       ),
-    ).toEqual({ categories: [1000], indexers: [2], sort: "seeders" });
+    ).toEqual({ categories: [1000], indexers: [2], customCategories: [], sort: "seeders" });
+  });
+});
+
+describe("custom category ids", () => {
+  it("reads comma- or space-separated positive ids", () => {
+    expect(parseCategoryIds("100018, 1080 4050,100018")).toEqual([100018, 4050]);
+  });
+  it("leaves the preset ids to their chips and ignores junk", () => {
+    expect(parseCategoryIds("1000, 2000, abc, -5, 0, 3.5")).toEqual([2000]);
+    expect(parseCategoryIds("")).toEqual([]);
   });
 });
 
