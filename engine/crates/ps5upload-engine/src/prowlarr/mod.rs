@@ -122,9 +122,14 @@ pub(crate) fn apply_patch(
     }
     let next = next.normalized();
     for line in next.watch_folder.lines() {
-        if !Path::new(line).is_absolute() {
+        // A saved server's folder (`remote://id/path`) is watched through its connection; a
+        // local folder must be an absolute path on this computer.
+        let remote =
+            crate::remote::path::is_remote(line) && crate::remote::path::parse(line).is_ok();
+        if !remote && !Path::new(line).is_absolute() {
             return Err(
-                "each watch folder must be an absolute path on this computer (one per line)"
+                "each watch folder must be an absolute path on this computer or a folder on a \
+                 saved server (one per line)"
                     .to_string(),
             );
         }

@@ -115,6 +115,37 @@ fn a_patch_is_checked_normalized_and_round_trips_across_a_restart() {
 }
 
 #[test]
+fn settings_accept_a_watch_folder_on_a_saved_server() {
+    let mut settings = Settings::default();
+    let mut key = None;
+    apply_patch(
+        &mut settings,
+        &mut key,
+        Patch {
+            watch_folder: Some("/downloads\nremote://mini-pc/downloads/torrents/ps5".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        settings.watch_folder,
+        "/downloads\nremote://mini-pc/downloads/torrents/ps5"
+    );
+    // A relative local path is still refused.
+    let mut key = None;
+    let err = apply_patch(
+        &mut settings,
+        &mut key,
+        Patch {
+            watch_folder: Some("downloads".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("absolute path"));
+}
+
+#[test]
 fn an_invalid_patch_changes_nothing() {
     let dir = scratch("invalid");
     let watch = dir.join("watch");
