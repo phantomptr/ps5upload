@@ -5459,22 +5459,13 @@ on the wrong network can't be recovered.
 It searches every indexer your Prowlarr has, sends a release you pick (Grab) to Prowlarr's own
 download client, and lists what lands in your watch folders: packages (with game name, title
 ID, version and Base/Update/DLC read from the package), archives, files and folders. Nothing is
-installed, uploaded, unpacked or deleted by itself.
+installed, unpacked or deleted by itself. You decide what happens next.
 
 **Q: How do I get something onto the PS5?**
-On a package, file or folder under Imports press **Upload & Install**: it opens the Upload &
-Install screen with that item ready to send, so you pick the destination and options there as
-usual (a `.pkg` gets its install options, a game folder or file gets the normal upload choices).
-**Workshop** opens the item in Workshop if you want to convert it instead (package, game image,
-folder, backport). An archive can also be opened in Workshop or Upload & Install directly.
-
-**Q: What happens with an archive?**
-A `.zip`, `.7z`, `.rar` (single file, `.partNN.rar` set, or `.rar` + `.r00`… set), tar or `.zst`
-is shown as one archive item and waits. Press **Unpack** to unpack it into a hidden `.extracted`
-folder inside the watch folder; the row shows the unpacking progress (percent and bytes) and
-what it held appears as separate imports (each `.pkg` with its game info, nested archives, or
-the folder/file itself). A password-protected RAR asks for the password when you press Retry
-after a failed unpack. ZIP/7z passwords and split `.7z.001` archives are not supported.
+On any import press **Upload & Install**: it opens the Upload & Install screen with that item
+ready to send (packages, archives, files and folders all go there; that screen handles sending,
+destinations, install options and unpacking archives its own way). **Workshop** opens the item
+in Workshop if you want to convert it instead (package, game image, folder, backport).
 
 **Q: How do I know what the watch folder should be?**
 In Prowlarr open Settings › Download Clients and check the client Prowlarr grabs with and its
@@ -5490,7 +5481,7 @@ sees it, not the desktop path.
 The engine never signs in to your download client. Grabs you sent show under Waiting for
 download until the first finished download appears in the watch folder (or for a day). The
 percentage of a download is in qBittorrent or SABnzbd; the engine watches the folder they save
-into. Unpacking an archive does show its own progress under Imports.
+into. Sending, unpacking and install progress is shown on the Upload & Install screen.
 
 **Q: Why is a PS5 release under Console/PS3?**
 Prowlarr's category tree has no separate PS5 category. Console (1000) covers console releases,
@@ -5506,17 +5497,14 @@ download clients and categories in their own settings; Prowlarr only feeds them 
 
 **Q: Does it work on Android, iPhone, macOS and Windows?**
 macOS, Windows and Linux desktop apps run the engine on the same computer, so everything
-works. Android and iPhone: searching, grabbing and the waiting list work, but RAR archives
-cannot be unpacked on a phone and the watch folder must be a folder the phone can read. With
-Prowlarr and a download client on a NAS or PC, run the engine in Docker on that machine and
-open the web UI from the phone's browser.
+works. Android and iPhone: searching, grabbing and the waiting list work, but the watch folder
+must be a folder the phone can read. With Prowlarr and a download client on a NAS or PC, run
+the engine in Docker on that machine and open the web UI from the phone's browser.
 
 **Q: How do I free disk space without stopping seeding?**
-Nothing is deleted automatically. Unpacking an archive makes a copy in the hidden `.extracted`
-folder inside the watch folder, which stays until you remove it yourself, or press the trash
-button (Delete files) on the archive import — that removes the archive, its `.extracted` copy
-and the items that came from it, and a torrent whose files are deleted stops seeding. The X
-button only removes an import from the list and leaves files where they are. Deleting a
+Nothing is deleted automatically. The X button only removes an import from the list and leaves
+files where they are. The trash button (Delete files) removes the import and deletes its file
+or folder inside the watch folder; a torrent whose files are deleted stops seeding. Deleting a
 torrent's files while it still seeds makes the client report a missing file.
 
 **Q: Does a Usenet (NZB) setup work?**

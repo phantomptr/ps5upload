@@ -15954,18 +15954,6 @@
         ],
         "type": "object"
       },
-      "RunBody": {
-        "properties": {
-          "password": {
-            "description": "For a password-protected RAR: its password.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
       "RunReq": {
         "properties": {
           "host": {
@@ -40050,7 +40038,7 @@
     },
     "/api/prowlarr/imports": {
       "get": {
-        "description": "`GET /api/prowlarr/imports` — `{items: [...]}`: what the watcher found in the watch folder\nand where it is (ready, queued, done, failed, ignored), newest first.",
+        "description": "`GET /api/prowlarr/imports` — `{items: [...], grabs: [...]}`: what the watcher found in the\nwatch folders (newest first, waiting as `ready`) and the grabs no import has followed yet.",
         "responses": {
           "200": {
             "content": {
@@ -40069,7 +40057,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "`{items: [...]}`: what the watcher found in the watch folder and where it is (ready, queued, done, failed, ignored), newest first",
+        "summary": "`{items: [...], grabs: [...]}`: what the watcher found in the watch folders (newest first, waiting as `ready`) and the grabs no import has followed yet",
         "tags": [
           "prowlarr"
         ],
@@ -40112,7 +40100,7 @@
     },
     "/api/prowlarr/imports/{id}/remove": {
       "post": {
-        "description": "`POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` — forget an import. With\n`delete_files: true` its file or folder is deleted as well (only inside the watch folder),\nand for an archive its unpacked copy under `.extracted` with the items that came from it.\nA queued or unpacking item is refused (`409`).",
+        "description": "`POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` — forget an import. With\n`delete_files: true` its file or folder is deleted as well (only inside the watch folders).",
         "parameters": [
           {
             "in": "path",
@@ -40154,10 +40142,6 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "description": "Conflict"
-          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -40174,81 +40158,6 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "json-unknown"
-        }
-      }
-    },
-    "/api/prowlarr/imports/{id}/run": {
-      "post": {
-        "description": "`POST /api/prowlarr/imports/{id}/run` `{password?}` — unpack an archive now (or try again\nafter a failed unpack), with `password` when the RAR is encrypted. Packages, files and\nfolders are not installed or uploaded from here: the app hands them to Upload & Install or\nWorkshop. Answers `{ok: true, item}` with the archive's new state.",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunBody"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "item": {},
-                    "ok": {
-                      "type": "boolean"
-                    }
-                  },
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "description": "Bad request"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "description": "Not found"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "description": "Conflict"
-          },
-          "502": {
-            "$ref": "#/components/responses/Error",
-            "description": "The console or remote end failed"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error",
-            "description": "Any other failure, in the same shape."
-          }
-        },
-        "summary": "Unpack an archive now (or try again after a failed unpack), with `password` when the RAR is encrypted",
-        "tags": [
-          "prowlarr"
-        ],
-        "x-ps5upload": {
-          "access": "loopback",
-          "response_schema": "literal"
         }
       }
     },

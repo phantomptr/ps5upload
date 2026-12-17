@@ -279,9 +279,9 @@ Known gaps:
 `/api/prowlarr/*` connects the engine to a Prowlarr server: search every indexer, grab a
 release into the download client Prowlarr is set up with, and list what lands in the watch
 folders so the app can hand it to Upload & Install or Workshop. The engine never talks to the
-torrent client itself and never installs, uploads or unpacks anything by itself: Prowlarr's own
-grab does (`POST /api/v1/search`), and `watch_folder` holds one or more folders, one per line
-(for example a torrent category and a Usenet client's folder).
+torrent client itself and never installs, uploads, unpacks or deletes anything by itself:
+Prowlarr's own grab does (`POST /api/v1/search`), and `watch_folder` holds one or more folders,
+one per line (for example a torrent category and a Usenet client's folder).
 
 ```sh
 # Save the connection. The API key is sealed on disk and never returned again.
@@ -300,10 +300,8 @@ curl -s http://127.0.0.1:19113/api/prowlarr/imports
 # Forget an import (and optionally delete its files inside the watch folder).
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/remove \
   -H 'content-type: application/json' -d '{"delete_files":false}'
-# Scan now, or unpack one archive (password for an encrypted RAR).
+# Scan now.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
-curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run \
-  -H 'content-type: application/json' -d '{}'
 ```
 
 - **Settings.** `GET /api/prowlarr/settings` answers `{settings, status}`: `url`, `has_api_key`
@@ -333,20 +331,13 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run
   directory). A `.pkg` item carries `package` when the header and PARAM.SFO could be read:
   `{title, title_id, app_ver, kind, platform, content_id}` (`kind` is `base`, `patch` or `dlc`;
   `platform` is `ps5` or `ps4`). Items are listed newest first and wait as `ready`: nothing is
-  installed, uploaded or unpacked by itself.
-- **Unpack an archive.** `POST /api/prowlarr/imports/{id}/run` `{password?}` unpacks an
-  `archive` item (ready, or failed to try again, with `password` for an encrypted RAR) into the
-  hidden `<watch folder>/.extracted/<item id>/` folder. While it runs the item is `extracting`
-  with `progress_done` and `progress_total` bytes; then it is `extracted` and what it held is
-  recorded as its own items: each `.pkg` found anywhere inside (with its `package` info),
-  nested archives, or one `folder`/`other` item of the unpacked content. A failed unpack is
-  `failed` with the error. Running a package, file or folder is refused (`400`): the app hands
-  those to Upload & Install or Workshop.
+  installed, uploaded, unpacked or deleted by itself. The app hands packages, archives, files
+  and folders to Upload & Install or Workshop; this API has no run/install/upload route.
 - **Remove.** `POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` forgets an import. With
   `delete_files: true` its file or folder inside a watch folder is deleted too (nothing outside
-  the watch folders is ever deleted), and for an archive its `.extracted` copy and the items
-  that came from it. An item being unpacked is refused (`409`). `status` is `ready`, `failed`,
-  `extracting` or `extracted` (older engines' `ignored`, `queued` and `done` are still read).
+  the watch folders is ever deleted). `status` is `ready` or `failed` (`extracting`/`extracted`
+  and older engines' `ignored`, `queued` and `done` are read and normalized to `ready` when the
+  ledger loads).
 
 ## Events
 

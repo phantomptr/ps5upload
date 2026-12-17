@@ -925,11 +925,6 @@ async fn a_stable_package_becomes_a_ready_import_without_being_queued() {
     assert_eq!(item["status"], "ready");
     assert!(item.get("queue_item").is_none());
     assert_eq!(item["path"].as_str().unwrap(), pkg_path.to_string_lossy());
-    // Running a package is not the Prowlarr engine's job: Upload & Install handles it.
-    let id = item["id"].as_str().unwrap().to_string();
-    let err = state.run_import(&id, None).await.unwrap_err();
-    assert!(matches!(err, RunError::Bad(_)));
-
     // A second look does not add it again; it survives a restart.
     state.tick_at(1_020, 10).await;
     assert_eq!(state.imports_view()["items"].as_array().unwrap().len(), 1);
@@ -940,7 +935,7 @@ async fn a_stable_package_becomes_a_ready_import_without_being_queued() {
 }
 
 #[tokio::test]
-async fn an_archive_waits_ready_until_unpack_is_pressed_then_unpacks_with_progress_cleared() {
+async fn an_archive_stays_one_ready_item_and_is_never_unpacked_by_the_engine() {
     let dir = scratch("tick-archive");
     let watch_dir = dir.join("watch");
     std::fs::create_dir_all(&watch_dir).unwrap();
@@ -965,81 +960,18 @@ async fn an_archive_waits_ready_until_unpack_is_pressed_then_unpacks_with_progre
     assert_eq!(
         items.len(),
         1,
-        "the archive waits: nothing is unpacked by itself"
+        "one archive item, nothing unpacked: {items:?}"
     );
     let archive = &items[0];
     assert_eq!(archive["kind"], "archive");
     assert_eq!(archive["status"], "ready");
     assert!(archive.get("extracted_to").is_none());
-    assert!(!watch_dir.join(".extracted").exists());
-    let archive_id = archive["id"].as_str().unwrap().to_string();
-
-    // Pressing Unpack unpacks it into .extracted and records what it held.
-    let unpacked = state.run_import(&archive_id, None).await.unwrap();
-    assert_eq!(unpacked["status"], "extracted");
-    let items = state.imports_view()["items"].clone();
-    let items = items.as_array().unwrap();
-    assert_eq!(
-        items.len(),
-        2,
-        "the archive and the package inside it: {items:?}"
-    );
-    let archive = items.iter().find(|i| i["kind"] == "archive").unwrap();
-    assert_eq!(archive["status"], "extracted");
     assert!(archive.get("progress_done").is_none());
-    assert!(archive.get("progress_total").is_none());
-    let extracted_to = archive["extracted_to"].as_str().unwrap();
-    assert!(extracted_to.contains(".extracted"));
-    assert!(Path::new(extracted_to).join("Release/game.pkg").is_file());
-    let package = items
-        .iter()
-        .find(|i| i["kind"] == "pkg" && i["path"].as_str().unwrap().contains(".extracted"))
-        .expect("the package from the archive");
-    assert_eq!(package["status"], "ready");
-    assert_eq!(package["name"], "game.pkg");
-    assert_eq!(package["group"], "pack.zip");
-}
-
-#[tokio::test]
-async fn an_unpacked_archive_without_packages_is_a_ready_folder_for_upload_and_install() {
-    let dir = scratch("tick-archive-folder");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    write_zip(
-        &watch_dir.join("Game Backport.zip"),
-        &[
-            ("Game/sce_sys/param.json", b"{}"),
-            ("Game/eboot.bin", b"bin"),
-        ],
-    );
-    let state = ProwlarrState::for_test(&dir);
-    state
-        .update(Patch {
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .unwrap();
-    state.tick_at(1_000, 10).await;
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let archive_id = items.as_array().unwrap()[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    state.run_import(&archive_id, None).await.unwrap();
-    let items = state.imports_view()["items"].clone();
-    let items = items.as_array().unwrap();
-    let folder = items
-        .iter()
-        .find(|i| i["kind"] == "folder")
-        .expect("the unpacked folder");
-    assert_eq!(folder["name"], "Game Backport");
-    assert_eq!(folder["status"], "ready");
-    assert!(folder.get("queue_item").is_none());
-    let folder_id = folder["id"].as_str().unwrap().to_string();
-    // Sending files and folders belongs to Upload & Install.
-    let err = state.run_import(&folder_id, None).await.unwrap_err();
-    assert!(matches!(err, RunError::Bad(_)));
+    assert!(!watch_dir.join(".extracted").exists());
+    // Later scans still leave it alone: Upload & Install or Workshop handles it.
+    state.tick_at(1_020, 10).await;
+    assert_eq!(state.imports_view()["items"].as_array().unwrap().len(), 1);
+    assert!(!watch_dir.join(".extracted").exists());
 }
 
 #[tokio::test]
@@ -1053,7 +985,7 @@ async fn an_empty_watch_folder_setting_only_marks_the_scan_time() {
     assert_eq!(view["status"]["last_error"], Value::Null);
 }
 
-// ── waits, several folders, removing imports and cleaning unpacked copies ─
+// ── waits, several folders and removing imports ───────────────────────────
 
 #[test]
 fn a_grabbed_release_waits_in_the_imports_view_until_an_import_arrives() {
@@ -1170,69 +1102,4 @@ async fn an_import_can_be_forgotten_or_deleted_with_its_files() {
     // Unknown ids are not found.
     let err = state.remove_import("imp-nope", false).await.unwrap_err();
     assert!(matches!(err, RunError::NotFound(_)));
-}
-
-#[tokio::test]
-async fn deleting_an_unpacked_archive_removes_its_extracted_items_too() {
-    let dir = scratch("remove-archive");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    let archive = watch_dir.join("pack.zip");
-    write_zip(&archive, &[("Release/game.pkg", b"pkgdata")]);
-    let state = ProwlarrState::for_test(&dir);
-    state
-        .update(Patch {
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .unwrap();
-    state.tick_at(1_000, 10).await;
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let archive_id = items.as_array().unwrap()[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    state.run_import(&archive_id, None).await.unwrap();
-    let items = state.imports_view()["items"].clone();
-    let items = items.as_array().unwrap();
-    assert_eq!(items.len(), 2);
-    let archive_item = items.iter().find(|i| i["kind"] == "archive").unwrap();
-    let extracted_to = archive_item["extracted_to"].as_str().unwrap().to_string();
-    assert!(Path::new(&extracted_to).is_dir());
-
-    // Deleting the archive also removes the unpacked copy and the item it produced.
-    state.remove_import(&archive_id, true).await.unwrap();
-    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
-    assert!(!archive.exists(), "the archive file is deleted");
-    assert!(
-        !Path::new(&extracted_to).exists(),
-        "the .extracted folder is deleted with it"
-    );
-}
-
-#[tokio::test]
-async fn an_item_being_unpacked_cannot_be_removed() {
-    let dir = scratch("remove-busy");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    std::fs::write(watch_dir.join("pack.zip"), b"not yet").unwrap();
-    let state = ProwlarrState::for_test(&dir);
-    state
-        .update(Patch {
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .unwrap();
-    state.tick_at(1_000, 10).await;
-    state.tick_at(1_010, 10).await;
-    let id = {
-        let mut data = state.lock();
-        data.ledger.items[0].status = ImportStatus::Extracting;
-        let id = data.ledger.items[0].id.clone();
-        state.save_best_effort(&data);
-        id
-    };
-    let err = state.remove_import(&id, false).await.unwrap_err();
-    assert!(matches!(err, RunError::Conflict(_)));
 }

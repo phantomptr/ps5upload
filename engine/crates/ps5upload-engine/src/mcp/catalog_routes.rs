@@ -592,7 +592,6 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/prowlarr/imports"),
     ("POST", "/api/prowlarr/imports/scan"),
     ("POST", "/api/prowlarr/imports/{id}/remove"),
-    ("POST", "/api/prowlarr/imports/{id}/run"),
     ("GET", "/api/prowlarr/search"),
     ("GET", "/api/prowlarr/settings"),
     ("PUT", "/api/prowlarr/settings"),

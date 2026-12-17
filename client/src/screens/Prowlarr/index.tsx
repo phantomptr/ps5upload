@@ -38,7 +38,6 @@ import {
   EmptyState,
   Input,
   PageHeader,
-  ProgressBar,
   Select,
   Textarea,
 } from "../../components";
@@ -52,7 +51,7 @@ import { isTauriEnv } from "../../lib/tauriEnv";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
-import { useConfirm, usePrompt } from "../../components/ConfirmDialog";
+import { useConfirm } from "../../components/ConfirmDialog";
 import {
   PLAYSTATION_CATEGORIES,
   categoryName,
@@ -86,7 +85,6 @@ export default function ProwlarrScreen() {
   const navigate = useNavigate();
   const consoleHost = useConnectionStore((s) => s.host);
   const { confirm, dialog: confirmDialog } = useConfirm();
-  const { prompt, dialog: promptDialog } = usePrompt();
 
   const [view, setView] = useState<ProwlarrView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -131,7 +129,6 @@ export default function ProwlarrScreen() {
   const [imports, setImports] = useState<ProwlarrImportItem[]>(EMPTY_IMPORTS);
   const [grabs, setGrabs] = useState<ProwlarrGrab[]>([]);
   const [scanning, setScanning] = useState(false);
-  const [running, setRunning] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const prevStatuses = useRef<Map<string, ProwlarrImportStatus>>(new Map());
@@ -462,53 +459,10 @@ export default function ProwlarrScreen() {
     }
   }, [announce]);
 
-  /** Unprepares nothing by itself: ask for the password when retrying a failed archive. */
-  const runImport = useCallback(
-    async (item: ProwlarrImportItem, password?: string) => {
-      setRunning(item.id);
-      setImportError(null);
-      try {
-        await prowlarrApi.runImport(item.id, {
-          ...(password && password.trim() ? { password: password.trim() } : {}),
-        });
-        await refreshImports(true);
-      } catch (e) {
-        setImportError(humanizeCaught(e));
-      } finally {
-        setRunning(null);
-      }
-    },
-    [refreshImports],
-  );
-
-  const unpackArchive = useCallback(
-    async (item: ProwlarrImportItem) => {
-      if (item.status !== "failed") {
-        await runImport(item);
-        return;
-      }
-      const entered = await prompt({
-        title: tr("prowlarr_rar_password_title", undefined, "RAR password"),
-        message: tr(
-          "prowlarr_rar_password_message",
-          undefined,
-          "If this archive is password-protected, type its password. Leave it empty if it has none.",
-        ),
-        placeholder: tr("prowlarr_rar_password_placeholder", undefined, "Password (optional)"),
-        okLabel: tr("prowlarr_rar_password_ok", undefined, "Unpack"),
-        password: true,
-      });
-      if (entered === null) return;
-      await runImport(item, entered);
-    },
-    [prompt, runImport, tr],
-  );
-
   const forgetImport = useCallback(
     async (item: ProwlarrImportItem, deleteFiles: boolean) => {
       if (deleteFiles) {
         const lines = [item.path];
-        if (item.extracted_to) lines.push(item.extracted_to);
         const ok = await confirm({
           title: tr("prowlarr_delete_files_title", undefined, "Delete the import and its files?"),
           message: tr(
@@ -632,7 +586,6 @@ export default function ProwlarrScreen() {
   return (
     <div className="app-page flex flex-col gap-3">
       {confirmDialog}
-      {promptDialog}
       <PageHeader
         icon={Search}
         title={tr("prowlarr_title", undefined, "Prowlarr")}
@@ -991,7 +944,7 @@ export default function ProwlarrScreen() {
             {tr(
               "prowlarr_imports_help",
               undefined,
-              "Grabbed releases show under Waiting for download first. When a download finishes in the watch folder it appears here: press Upload & Install to send a package, file or folder to the PS5 with all its options, or Workshop to convert it. Archives wait until you press Unpack (or open one in Workshop).",
+              "Grabbed releases show under Waiting for download first. When a download finishes in the watch folder it appears here: press Upload & Install to open the Upload & Install screen ready to send it (packages, archives, files and folders), or Workshop to convert it. Nothing is installed, unpacked or deleted by itself.",
             )}
           </p>
 
@@ -1001,7 +954,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_phone_body",
                   undefined,
-                  "The watch folder must be a folder this device can read (for example one synced to it). If Prowlarr and your download client run on a NAS or PC, that watch folder is not visible here, so imports cannot appear automatically; searching, grabbing and the waiting list still work. RAR archives cannot be unpacked on a phone: use .zip, .7z or .tar archives, or run PS5Upload on a computer.",
+                  "The watch folder must be a folder this device can read (for example one synced to it). If Prowlarr and your download client run on a NAS or PC, that watch folder is not visible here, so imports cannot appear automatically; searching, grabbing and the waiting list still work.",
                 )}
               </p>
             </Callout>
@@ -1084,14 +1037,7 @@ export default function ProwlarrScreen() {
                   consoleFree !== null &&
                   item.size > 0 &&
                   item.size > consoleFree;
-                const busy = running === item.id || removing === item.id;
-                const canRemove = item.status !== "extracting";
-                const unpackProgress =
-                  item.status === "extracting" && item.progress_total && item.progress_total > 0
-                    ? Math.min(1, (item.progress_done ?? 0) / item.progress_total)
-                    : null;
-                const unpackPercent =
-                  unpackProgress !== null ? Math.min(100, Math.round(unpackProgress * 100)) : null;
+                const busy = removing === item.id;
                 const showWorkshop =
                   item.status === "ready" ||
                   item.status === "ignored" ||
@@ -1156,106 +1102,23 @@ export default function ProwlarrScreen() {
                         </div>
                       )}
                       <p className="break-all font-mono text-[11px] text-[var(--color-muted)]">{item.path}</p>
-                      {item.status === "extracting" && (
-                        <div className="max-w-md space-y-1">
-                          <ProgressBar
-                            value={unpackProgress}
-                            size="sm"
-                            label={tr("prowlarr_unpacking_label", undefined, "Unpacking the archive")}
-                          />
-                          <p className="text-xs text-[var(--color-muted)]">
-                            {unpackPercent !== null && item.progress_total
-                              ? tr(
-                                  "prowlarr_unpacking_progress",
-                                  {
-                                    percent: unpackPercent,
-                                    done: formatBytes(item.progress_done ?? 0),
-                                    total: formatBytes(item.progress_total),
-                                  },
-                                  "Unpacking… {percent}% ({done} of {total})",
-                                )
-                              : tr("prowlarr_unpacking", undefined, "Unpacking…")}
-                          </p>
-                        </div>
-                      )}
                       {item.error && <p className="text-xs text-[var(--color-danger)]">{item.error}</p>}
-                      {item.kind === "archive" && item.status === "ready" && (
-                        <p className="text-xs text-[var(--color-muted)]">
-                          {tr(
-                            "prowlarr_archive_note",
-                            undefined,
-                            "Archives are not unpacked automatically. Press Unpack to unpack it here, or open it in Workshop.",
-                          )}
-                        </p>
-                      )}
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-1">
-                      {item.kind === "archive" && item.status === "ready" && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          loading={busy}
-                          disabled={running !== null || removing !== null}
-                          leftIcon={<FolderOpen size={14} />}
-                          title={tr(
-                            "prowlarr_unpack_title",
-                            undefined,
-                            "Unpack the archive into the watch folder so its packages and folders can be sent",
-                          )}
-                          onClick={() => void unpackArchive(item)}
-                        >
-                          {tr("prowlarr_unpack", undefined, "Unpack")}
-                        </Button>
-                      )}
-                      {item.kind === "archive" && item.status === "failed" && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          loading={busy}
-                          disabled={running !== null || removing !== null}
-                          leftIcon={<RefreshCw size={14} />}
-                          title={tr(
-                            "prowlarr_unpack_retry_title",
-                            undefined,
-                            "Try unpacking the archive again (asks for a password if it has one)",
-                          )}
-                          onClick={() => void unpackArchive(item)}
-                        >
-                          {tr("prowlarr_retry", undefined, "Retry")}
-                        </Button>
-                      )}
-                      {item.kind !== "archive" && item.status !== "extracting" && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          disabled={busy}
-                          leftIcon={<SendIcon size={14} />}
-                          title={tr(
-                            "prowlarr_upload_install_title",
-                            undefined,
-                            "Open in Upload & Install, ready to send to the PS5",
-                          )}
-                          onClick={() => openInUploadAndInstall(item)}
-                        >
-                          {tr("prowlarr_upload_install", undefined, "Upload & Install")}
-                        </Button>
-                      )}
-                      {item.kind === "archive" && item.status === "extracted" && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={busy}
-                          leftIcon={<SendIcon size={14} />}
-                          title={tr(
-                            "prowlarr_upload_install_archive_title",
-                            undefined,
-                            "Open the archive in Upload & Install instead of using what was unpacked",
-                          )}
-                          onClick={() => openInUploadAndInstall(item)}
-                        >
-                          {tr("prowlarr_upload_install", undefined, "Upload & Install")}
-                        </Button>
-                      )}
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={busy}
+                        leftIcon={<SendIcon size={14} />}
+                        title={tr(
+                          "prowlarr_upload_install_title",
+                          undefined,
+                          "Open in Upload & Install, ready to send to the PS5",
+                        )}
+                        onClick={() => openInUploadAndInstall(item)}
+                      >
+                        {tr("prowlarr_upload_install", undefined, "Upload & Install")}
+                      </Button>
                       {showWorkshop && (
                         <Button
                           variant="secondary"
@@ -1283,8 +1146,6 @@ export default function ProwlarrScreen() {
                           onClick={() => void openFolder(item)}
                         />
                       )}
-                      {canRemove && (
-                        <>
                           <Button
                             variant="ghost"
                             size="sm"
@@ -1315,8 +1176,6 @@ export default function ProwlarrScreen() {
                             )}
                             onClick={() => void forgetImport(item, true)}
                           />
-                        </>
-                      )}
                     </div>
                   </li>
                 );
@@ -1520,7 +1379,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_guide_step5",
                   undefined,
-                  "Finished downloads show under Imports. Press Upload & Install on a package, file or folder to open the Upload & Install screen ready to send it to the PS5, or Workshop to convert it. An archive waits until you press its Unpack button (progress shows on the row), or you can open the archive in Workshop or Upload & Install directly.",
+                  "Finished downloads show under Imports: every package, archive, file or folder gets two buttons. Upload & Install opens the Upload & Install screen with it ready to send to the PS5 (its own unpacking, destinations and options do the rest); Workshop opens it in Workshop to convert it. Nothing is installed or unpacked by itself, and nothing is deleted unless you press Delete files.",
                 )}
               </li>
             </ol>
@@ -1533,7 +1392,7 @@ export default function ProwlarrScreen() {
                   {tr(
                     "prowlarr_limit_progress",
                     undefined,
-                    "Download progress is not shown here: the engine never signs in to your download client. The Waiting for download list shows what was grabbed; open qBittorrent, SABnzbd or your client for the percentage. Unpacking an archive does show its own progress under Imports.",
+                    "Download progress is not shown here: the engine never signs in to your download client. The Waiting for download list shows what was grabbed; open qBittorrent, SABnzbd or your client for the percentage. Unpacking and install progress is shown on the Upload & Install screen after you press its button.",
                   )}
                 </li>
                 <li>
@@ -1561,28 +1420,14 @@ export default function ProwlarrScreen() {
                   {tr(
                     "prowlarr_limit_files",
                     undefined,
-                    "Imports never install or upload by themselves: packages, files and folders go through Upload & Install, where you pick the destination and options, and nothing is deleted unless you press Delete files (which stops a torrent's seeding).",
-                  )}
-                </li>
-                <li>
-                  {tr(
-                    "prowlarr_limit_extracted",
-                    undefined,
-                    "Unpacking an archive puts a copy in a hidden .extracted folder inside the watch folder, so it needs roughly that much free space again until you delete the import with its files or remove the folder yourself.",
-                  )}
-                </li>
-                <li>
-                  {tr(
-                    "prowlarr_limit_archives",
-                    undefined,
-                    "A password-protected RAR is unpacked when you press Unpack or Retry and type its password; ZIP/7z passwords and split .7z.001 archives are not supported.",
+                    "Imports never install, unpack or upload by themselves: packages, archives, files and folders all go through Upload & Install (where you pick the destination and options and archives are handled its way) or Workshop. Nothing is deleted unless you press Delete files (which stops a torrent's seeding).",
                   )}
                 </li>
                 <li>
                   {tr(
                     "prowlarr_limit_phone",
                     undefined,
-                    "Android/iOS: searching, grabbing and the waiting list work, but RAR archives cannot be unpacked on a phone and the watch folder must be a folder the phone can read. For a NAS setup use the Docker web UI in the phone's browser.",
+                    "Android/iOS: searching, grabbing and the waiting list work; the watch folder must be a folder the phone can read. For a NAS setup use the Docker web UI in the phone's browser.",
                   )}
                 </li>
                 <li>

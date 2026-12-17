@@ -84,11 +84,10 @@ pub(super) fn tools() -> Vec<ToolDef> {
             description: "What has appeared in the watch folders: each finished download as one \
                           item per .pkg (base, update, DLC) with the game information read from \
                           the package (title, title id, version, platform), archive, other file \
-                          or folder, with its status (ready, failed, extracting, extracted), \
-                          plus `grabs` sent to Prowlarr's download client that no import has \
-                          followed yet. Nothing is installed, uploaded or unpacked by itself: \
-                          packages, files and folders go through Upload & Install or Workshop \
-                          in the app; archives wait for prowlarr_run_import.",
+                          or folder, with its status, plus `grabs` sent to Prowlarr's download \
+                          client that no import has followed yet. Nothing is installed, \
+                          uploaded, unpacked or deleted by itself: the app hands items to \
+                          Upload & Install or Workshop.",
             kind: Kind::Read,
             schema: object(json!({}), &[]),
             run: route!(path: "/api/prowlarr/imports", done: "The imports."),
@@ -104,27 +103,6 @@ pub(super) fn tools() -> Vec<ToolDef> {
                 method: "POST",
                 path: "/api/prowlarr/imports/scan",
                 done: "The watch folders were scanned.",
-            ),
-        },
-        ToolDef {
-            name: "prowlarr_run_import",
-            title: "Unpack a Prowlarr archive",
-            description: "Unpacks one archive import (ready, or failed to try again), with \
-                          `password` when the RAR is encrypted. Packages, files and folders are \
-                          not installed or uploaded from here: the app hands them to Upload & \
-                          Install or Workshop.",
-            kind: Kind::Write { idempotent: false },
-            schema: object(
-                json!({
-                    "id": text("The import's id from prowlarr_imports."),
-                    "password": text("A RAR password, when the archive is protected."),
-                }),
-                &["id"],
-            ),
-            run: route!(
-                method: "POST",
-                path: "/api/prowlarr/imports/{id}/run",
-                done: "The archive was unpacked.",
             ),
         },
     ]

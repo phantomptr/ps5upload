@@ -25,7 +25,6 @@ pub(crate) fn router(state: ProwlarrState) -> Router {
         .route("/api/prowlarr/grab", post(post_grab))
         .route("/api/prowlarr/imports", get(get_imports))
         .route("/api/prowlarr/imports/scan", post(post_scan))
-        .route("/api/prowlarr/imports/{id}/run", post(post_run))
         .route("/api/prowlarr/imports/{id}/remove", post(post_remove))
         .with_state(state)
 }
@@ -291,8 +290,8 @@ async fn post_grab(State(state): State<ProwlarrState>, Json(body): Json<GrabBody
     }
 }
 
-/// `GET /api/prowlarr/imports` — `{items: [...]}`: what the watcher found in the watch folder
-/// and where it is (ready, queued, done, failed, ignored), newest first.
+/// `GET /api/prowlarr/imports` — `{items: [...], grabs: [...]}`: what the watcher found in the
+/// watch folders (newest first, waiting as `ready`) and the grabs no import has followed yet.
 async fn get_imports(State(state): State<ProwlarrState>) -> Response {
     Json(state.imports_view()).into_response()
 }
@@ -305,32 +304,6 @@ async fn post_scan(State(state): State<ProwlarrState>) -> Response {
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct RunBody {
-    /// For a password-protected RAR: its password.
-    #[serde(default)]
-    password: Option<String>,
-}
-
-/// `POST /api/prowlarr/imports/{id}/run` `{password?}` — unpack an archive now (or try again
-/// after a failed unpack), with `password` when the RAR is encrypted. Packages, files and
-/// folders are not installed or uploaded from here: the app hands them to Upload & Install or
-/// Workshop. Answers `{ok: true, item}` with the archive's new state.
-async fn post_run(
-    State(state): State<ProwlarrState>,
-    AxumPath(id): AxumPath<String>,
-    body: Option<Json<RunBody>>,
-) -> Response {
-    let body = body.map(|Json(body)| body).unwrap_or_default();
-    match state.run_import(&id, body.password.as_deref()).await {
-        Ok(item) => Json(json!({ "ok": true, "item": item })).into_response(),
-        Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
-        Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),
-        Err(RunError::Conflict(message)) => error(StatusCode::CONFLICT, "conflict", message),
-        Err(RunError::Queue(message)) => error(StatusCode::BAD_GATEWAY, "queue_error", message),
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
 struct RemoveBody {
     /// Delete the item's file or folder too (inside the watch folder); off: only forget it.
     #[serde(default)]
@@ -338,9 +311,7 @@ struct RemoveBody {
 }
 
 /// `POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` — forget an import. With
-/// `delete_files: true` its file or folder is deleted as well (only inside the watch folder),
-/// and for an archive its unpacked copy under `.extracted` with the items that came from it.
-/// A queued or unpacking item is refused (`409`).
+/// `delete_files: true` its file or folder is deleted as well (only inside the watch folders).
 async fn post_remove(
     State(state): State<ProwlarrState>,
     AxumPath(id): AxumPath<String>,
@@ -351,7 +322,6 @@ async fn post_remove(
         Ok(view) => Json(view).into_response(),
         Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
         Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),
-        Err(RunError::Conflict(message)) => error(StatusCode::CONFLICT, "conflict", message),
         Err(RunError::Queue(message)) => error(StatusCode::BAD_GATEWAY, "queue_error", message),
     }
 }

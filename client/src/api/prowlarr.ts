@@ -140,11 +140,6 @@ export interface ProwlarrImportItem {
   error?: string;
   /** For a `.pkg`: the game inside it, when the engine could read the header and SFO. */
   package?: ProwlarrPackageInfo;
-  /** For an unpacked archive: the folder under `<watch>/.extracted/` it was unpacked into. */
-  extracted_to?: string;
-  /** While an archive is unpacking: bytes unpacked so far and the unpacked size. */
-  progress_done?: number;
-  progress_total?: number;
 }
 
 /** A release sent to Prowlarr's download client, shown until an import follows it (or a day). */
@@ -216,12 +211,6 @@ export const prowlarrApi = {
     }),
   imports: () => call<ProwlarrImports>("/imports"),
   scan: () => call<ProwlarrImports>("/imports/scan", { ...LONG, method: "POST" }),
-  /** Unpack an archive item (ready, or failed to try again), with a RAR password if it has one. */
-  runImport: (id: string, options?: { password?: string }) =>
-    call<{ ok: boolean; item: ProwlarrImportItem }>(
-      `/imports/${encodeURIComponent(id)}/run`,
-      { ...LONG, method: "POST", body: JSON.stringify(options ?? {}) },
-    ),
   /** Forget an import, optionally deleting its file or folder inside the watch folder too. */
   removeImport: (id: string, deleteFiles: boolean) =>
     call<{ ok: boolean; id: string }>(
