@@ -169,7 +169,7 @@ export function RenameCopyModal({
           <div className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] px-3 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-[var(--color-text)]">
-                {tr("collection.rename_canonical", undefined, "Canonical package name")}
+                {tr("collection.rename_canonical", undefined, "Suggested name")}
               </span>
               <Button
                 size="sm"
@@ -194,14 +194,14 @@ export function RenameCopyModal({
                 : tr(
                     "collection.rename_canonical_none",
                     undefined,
-                    "Not known: what this copy is has not been read (scan again, or check the copy).",
+                    "Not known yet. Scan again, or check the copy.",
                   )}
             </p>
             <p className="mt-1 text-[0.6875rem] text-[var(--color-muted)]">
               {tr(
                 "collection.rename_canonical_hint",
                 undefined,
-                "The name Organize gives it: Title - TitleID - vVersion - Region - KIND.",
+                "The name Organize would give it: Title - TitleID - vVersion - Region - KIND.",
               )}
             </p>
           </div>

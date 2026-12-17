@@ -254,7 +254,7 @@ export function CopyRow({
             title: tr(
               "collection.rename_hint",
               undefined,
-              "Give its file a new name where it is, or the canonical package name. A split package's parts are renamed with it.",
+              "Give its file a new name where it is, or use the suggested name. The parts of a split package are renamed with it.",
             ),
             onSelect: onRename,
             testId: "copy-rename",
