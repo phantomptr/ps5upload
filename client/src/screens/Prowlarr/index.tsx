@@ -34,6 +34,7 @@ import {
 import type { SelectOption } from "../../components/Select";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 import { useTr } from "../../state/lang";
 import { consoleName, useRosterStore } from "../../state/roster";
 import {
@@ -42,8 +43,10 @@ import {
   formatAge,
   importKindLabel,
   importStatusTone,
+  loadSearchPrefs,
   parseMinSeeders,
   releaseKey,
+  saveSearchPrefs,
   sortReleases,
   type ReleaseSort,
 } from "./prowlarrView";
@@ -52,6 +55,8 @@ import {
 const IMPORTS_POLL_MS = 10_000;
 /** How many releases one search shows. The engine caps at 300. */
 const SEARCH_LIMIT = 100;
+/** Where the chosen categories, indexers and sort order are remembered (this browser). */
+const SEARCH_PREFS_KEY = "ps5upload.prowlarr.search";
 
 const EMPTY_IMPORTS: ProwlarrImportItem[] = [];
 
@@ -69,8 +74,6 @@ export default function ProwlarrScreen() {
   // Settings form (the API key is write-only: the engine only says whether one is saved).
   const [url, setUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [category, setCategory] = useState("prowlarr");
-  const [downloadClientId, setDownloadClientId] = useState("");
   const [watchFolder, setWatchFolder] = useState("");
   const [autoInstall, setAutoInstall] = useState(false);
   const [defaultConsole, setDefaultConsole] = useState("");
@@ -86,11 +89,12 @@ export default function ProwlarrScreen() {
   const [testResult, setTestResult] = useState<ProwlarrTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
 
-  // Search.
+  // Search. The chosen categories, indexers and sort order are remembered in this browser.
+  const [initialPrefs] = useState(() => loadSearchPrefs(safeGetItem(SEARCH_PREFS_KEY)));
   const [query, setQuery] = useState("");
-  const [selectedCategories, setSelectedCategories] = useState<number[]>([]);
-  const [selectedIndexers, setSelectedIndexers] = useState<number[]>([]);
-  const [sort, setSort] = useState<ReleaseSort>("seeders");
+  const [selectedCategories, setSelectedCategories] = useState<number[]>(initialPrefs.categories);
+  const [selectedIndexers, setSelectedIndexers] = useState<number[]>(initialPrefs.indexers);
+  const [sort, setSort] = useState<ReleaseSort>(initialPrefs.sort);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [results, setResults] = useState<{ releases: ProwlarrRelease[]; total: number } | null>(null);
@@ -103,27 +107,22 @@ export default function ProwlarrScreen() {
   const [running, setRunning] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importConsole, setImportConsole] = useState("");
+  const [importDest, setImportDest] = useState("/data/ps5upload");
 
   const applySettings = useCallback((settings: ProwlarrSettings) => {
     setUrl(settings.url);
-    setCategory(settings.category);
-    setDownloadClientId(settings.download_client_id ? String(settings.download_client_id) : "");
     setWatchFolder(settings.watch_folder);
     setAutoInstall(settings.auto_install);
     setDefaultConsole(settings.default_console);
     setNonPkgAction(settings.non_pkg_action);
     setUploadDest(settings.upload_dest);
+    setImportDest(settings.upload_dest || "/data/ps5upload");
     setMinSeeders(String(settings.min_seeders));
     setApiKey("");
   }, []);
 
   const runTest = useCallback(
-    async (unsaved?: {
-      url?: string;
-      api_key?: string;
-      category?: string;
-      download_client_id?: number;
-    }) => {
+    async (unsaved?: { url?: string; api_key?: string }) => {
       setTesting(true);
       setTestError(null);
       try {
@@ -181,6 +180,13 @@ export default function ProwlarrScreen() {
     return () => clearInterval(timer);
   }, [refreshImports]);
 
+  useEffect(() => {
+    safeSetItem(
+      SEARCH_PREFS_KEY,
+      saveSearchPrefs({ categories: selectedCategories, indexers: selectedIndexers, sort }),
+    );
+  }, [selectedCategories, selectedIndexers, sort]);
+
   const configured = view?.status.configured ?? false;
   const hasSavedKey = view?.settings.has_api_key ?? false;
 
@@ -195,29 +201,6 @@ export default function ProwlarrScreen() {
     };
     return withCurrent(defaultConsole, tr("prowlarr_console_none", undefined, "None — ask when running"));
   }, [defaultConsole, profiles, tr]);
-
-  const downloadClientOptions: SelectOption[] = useMemo(() => {
-    const list: SelectOption[] = [
-      {
-        value: "",
-        label: tr(
-          "prowlarr_dc_default",
-          undefined,
-          "Prowlarr's default (every enabled client must match the category)",
-        ),
-      },
-    ];
-    for (const client of testResult?.download_clients ?? []) {
-      const cat = client.category ?? tr("prowlarr_dc_no_category", undefined, "no category");
-      const disabled = client.enable ? "" : ` (${tr("prowlarr_dc_disabled", undefined, "disabled")})`;
-      list.push({ value: String(client.id), label: `${client.name} — ${cat}${disabled}` });
-    }
-    const current = downloadClientId.trim();
-    if (current && !list.some((o) => o.value === current)) {
-      list.push({ value: current, label: `#${current}` });
-    }
-    return list;
-  }, [downloadClientId, testResult, tr]);
 
   const importConsoleOptions: SelectOption[] = useMemo(() => {
     const list: SelectOption[] = [
@@ -254,8 +237,6 @@ export default function ProwlarrScreen() {
     try {
       const updated = await prowlarrApi.setSettings({
         url,
-        category,
-        download_client_id: Number(downloadClientId) || 0,
         watch_folder: watchFolder,
         auto_install: autoInstall,
         default_console: defaultConsole,
@@ -277,9 +258,7 @@ export default function ProwlarrScreen() {
     apiKey,
     applySettings,
     autoInstall,
-    category,
     defaultConsole,
-    downloadClientId,
     minSeeders,
     nonPkgAction,
     runTest,
@@ -307,13 +286,8 @@ export default function ProwlarrScreen() {
   }, [applySettings]);
 
   const testNow = useCallback(() => {
-    void runTest({
-      url,
-      category,
-      download_client_id: Number(downloadClientId) || 0,
-      ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
-    });
-  }, [apiKey, category, downloadClientId, runTest, url]);
+    void runTest({ url, ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}) });
+  }, [apiKey, runTest, url]);
 
   const toggleCategory = useCallback((id: number) => {
     setSelectedCategories((current) =>
@@ -397,7 +371,11 @@ export default function ProwlarrScreen() {
       setImportError(null);
       try {
         const target = importConsole.trim() || defaultConsole.trim();
-        await prowlarrApi.runImport(item.id, target ? { console: target } : undefined);
+        const dest = importDest.trim();
+        await prowlarrApi.runImport(item.id, {
+          ...(target ? { console: target } : {}),
+          ...(item.kind !== "pkg" && dest ? { dest } : {}),
+        });
         await refreshImports(true);
       } catch (e) {
         setImportError(humanizeCaught(e));
@@ -405,7 +383,7 @@ export default function ProwlarrScreen() {
         setRunning(null);
       }
     },
-    [defaultConsole, importConsole, refreshImports],
+    [defaultConsole, importConsole, importDest, refreshImports],
   );
 
   const statusLabel = (value: ProwlarrImportStatus): string => {
@@ -420,10 +398,46 @@ export default function ProwlarrScreen() {
         return tr("prowlarr_status_failed", undefined, "Failed");
       case "ignored":
         return tr("prowlarr_status_ignored", undefined, "Ignored");
+      case "extracting":
+        return tr("prowlarr_status_extracting", undefined, "Unpacking…");
+      case "extracted":
+        return tr("prowlarr_status_extracted", undefined, "Unpacked");
+    }
+  };
+
+  const pkgKindLabel = (kind: string): string => {
+    switch (kind) {
+      case "base":
+        return tr("prowlarr_pkg_base", undefined, "Base");
+      case "patch":
+        return tr("prowlarr_pkg_patch", undefined, "Update");
+      case "dlc":
+        return tr("prowlarr_pkg_dlc", undefined, "DLC");
+      default:
+        return kind;
     }
   };
 
   const status = view?.status;
+  const enabledClients = useMemo(
+    () => (testResult?.download_clients ?? []).filter((c) => c.enable),
+    [testResult],
+  );
+  const detectedCategories = useMemo(() => {
+    const seen = new Set<string>();
+    for (const client of enabledClients) {
+      const category = (client.category ?? "").trim();
+      if (category) seen.add(category);
+    }
+    return [...seen];
+  }, [enabledClients]);
+  const detectedCategory = detectedCategories.length === 1 ? detectedCategories[0] : null;
+  const clientsSummary = enabledClients
+    .map(
+      (client) =>
+        `${client.name} — ${client.category ?? tr("prowlarr_dc_no_category", undefined, "no category")}`,
+    )
+    .join(", ");
   const connectionSummary = testResult
     ? tr(
         "prowlarr_test_ok",
@@ -437,7 +451,7 @@ export default function ProwlarrScreen() {
     : null;
 
   return (
-    <div className="space-y-6">
+    <div className="app-page flex flex-col gap-3">
       <PageHeader
         icon={Search}
         title={tr("prowlarr_title", undefined, "Prowlarr")}
@@ -767,13 +781,26 @@ export default function ProwlarrScreen() {
           )}
 
           {imports.length > 0 && (
-            <div className="max-w-md">
+            <div className="grid gap-4 sm:grid-cols-2">
               <Select
                 label={tr("prowlarr_import_console", undefined, "Console for “Install” / “Send” below")}
                 value={importConsole}
                 onChange={(e) => setImportConsole(e.target.value)}
                 options={importConsoleOptions}
               />
+              {imports.some((i) => (i.kind === "other" || i.kind === "folder") && i.status === "ready") && (
+                <Input
+                  label={tr("prowlarr_import_dest", undefined, "Destination on the PS5 for “Send”")}
+                  placeholder="/data/ps5upload"
+                  value={importDest}
+                  onChange={(e) => setImportDest(e.target.value)}
+                  hint={tr(
+                    "prowlarr_import_dest_hint",
+                    undefined,
+                    "A file or folder is uploaded to <destination>/<name>, like Upload & Install.",
+                  )}
+                />
+              )}
             </div>
           )}
 
@@ -801,6 +828,44 @@ export default function ProwlarrScreen() {
                         {statusLabel(item.status)}
                       </Badge>
                     </div>
+                    {item.package && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        {item.package.platform && (
+                          <Badge
+                            tone={
+                              item.package.platform === "ps5"
+                                ? "ps5"
+                                : item.package.platform === "ps4"
+                                  ? "ps4"
+                                  : "neutral"
+                            }
+                            size="sm"
+                          >
+                            {item.package.platform.toUpperCase()}
+                          </Badge>
+                        )}
+                        {item.package.kind && (
+                          <Badge tone="neutral" size="sm">
+                            {pkgKindLabel(item.package.kind)}
+                          </Badge>
+                        )}
+                        {(item.package.title || item.package.title_id) && (
+                          <span className="font-medium text-[var(--color-text)]">
+                            {item.package.title || item.package.title_id}
+                          </span>
+                        )}
+                        {item.package.title_id && item.package.title && (
+                          <span className="font-mono text-[var(--color-muted)]">
+                            {item.package.title_id}
+                          </span>
+                        )}
+                        {item.package.app_ver && (
+                          <span className="text-[var(--color-muted)]">
+                            {tr("prowlarr_pkg_version", { version: item.package.app_ver }, "v{version}")}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-muted)]">
                       {item.group && item.group !== item.name && <span>{item.group}</span>}
                       <span>{formatBytes(item.size)}</span>
@@ -876,36 +941,23 @@ export default function ProwlarrScreen() {
               hint={tr("prowlarr_api_key_hint", undefined, "Kept sealed on this computer and never shown again.")}
             />
             <Input
-              label={tr("prowlarr_category_setting", undefined, "Download category")}
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              hint={tr(
-                "prowlarr_category_hint",
-                undefined,
-                "Must match the category of the Prowlarr download client grabs go to. Prowlarr's default category is “prowlarr”.",
-              )}
-            />
-            <Select
-              label={tr("prowlarr_download_client", undefined, "Prowlarr download client")}
-              value={downloadClientId}
-              onChange={(e) => setDownloadClientId(e.target.value)}
-              options={downloadClientOptions}
-              hint={tr(
-                "prowlarr_download_client_hint",
-                undefined,
-                "Prowlarr's default sends with the category set in Prowlarr. Add a dedicated client there (for example one with category ps5upload) and choose it here to use a separate category only for these grabs.",
-              )}
-            />
-            <Input
               label={tr("prowlarr_watch_folder", undefined, "Watch folder on this computer")}
-              placeholder={tr("prowlarr_watch_folder_placeholder", undefined, "The download client's folder for that category")}
+              placeholder={tr("prowlarr_watch_folder_placeholder", undefined, "The download client's save folder for its category")}
               value={watchFolder}
               onChange={(e) => setWatchFolder(e.target.value)}
-              hint={tr(
-                "prowlarr_watch_folder_hint",
-                undefined,
-                "Where the download client saves that category (qBittorrent: its category save path).",
-              )}
+              hint={
+                detectedCategory
+                  ? tr(
+                      "prowlarr_watch_folder_hint_cat",
+                      { category: detectedCategory },
+                      "Prowlarr saves grabs into category “{category}”. Set this to that category's save folder on this computer.",
+                    )
+                  : tr(
+                      "prowlarr_watch_folder_hint",
+                      undefined,
+                      "Where the download client saves grabs (qBittorrent: the category's save path). Test the connection to see which category Prowlarr uses.",
+                    )
+              }
             />
             <Select
               label={tr("prowlarr_default_console", undefined, "Default console")}
@@ -974,6 +1026,11 @@ export default function ProwlarrScreen() {
           {connectionSummary && !testError && (
             <Callout tone="success" title={tr("prowlarr_test_title", undefined, "Connection OK")}>
               <p>{connectionSummary}</p>
+              {clientsSummary && (
+                <p className="mt-1 text-xs">
+                  {tr("prowlarr_download_clients", { clients: clientsSummary }, "Download clients: {clients}")}
+                </p>
+              )}
             </Callout>
           )}
 

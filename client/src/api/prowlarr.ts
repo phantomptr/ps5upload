@@ -10,11 +10,8 @@ export interface ProwlarrSettings {
   url: string;
   /** Whether an API key is saved. The key itself is never sent back by the engine. */
   has_api_key: boolean;
-  /** The download client's category (and its folder name). Default `prowlarr`. */
-  category: string;
-  /** The Prowlarr download client grabs go to: 0 is Prowlarr's default, else a client id. */
-  download_client_id: number;
-  /** The folder on the engine's computer the category's downloads land in. */
+  /** The folder on the engine's computer the download client saves grabs into (its category's
+   *  save path). Prowlarr decides the client and its category; the connection test shows both. */
   watch_folder: string;
   /** Install a finished `.pkg` on `default_console` by itself. */
   auto_install: boolean;
@@ -45,8 +42,6 @@ export interface ProwlarrView {
 export interface ProwlarrSettingsPatch {
   url?: string;
   api_key?: string;
-  category?: string;
-  download_client_id?: number;
   watch_folder?: string;
   auto_install?: boolean;
   default_console?: string;
@@ -117,7 +112,29 @@ export interface ProwlarrSearchParams {
 }
 
 export type ProwlarrImportKind = "pkg" | "archive" | "other" | "folder";
-export type ProwlarrImportStatus = "ready" | "queued" | "ignored" | "done" | "failed";
+export type ProwlarrImportStatus =
+  | "ready"
+  | "queued"
+  | "ignored"
+  | "done"
+  | "failed"
+  | "extracting"
+  | "extracted";
+
+/** What a `.pkg` says about the game inside it, read by the engine from its header/SFO. */
+export interface ProwlarrPackageInfo {
+  /** The game's title; may be empty when the package has none. */
+  title: string;
+  /** `PPSA01234`, `CUSA12345`; may be empty when unknown. */
+  title_id: string;
+  /** The version this package brings (e.g. `01.04`), when known. */
+  app_ver?: string;
+  /** `base`, `patch` (an update) or `dlc`. */
+  kind?: string;
+  /** `ps5`, `ps4`, or absent when the header does not say. */
+  platform?: string;
+  content_id?: string;
+}
 
 export interface ProwlarrImportItem {
   id: string;
@@ -132,6 +149,8 @@ export interface ProwlarrImportItem {
   console?: string;
   queue_item?: string;
   error?: string;
+  /** For a `.pkg`: the game inside it, when the engine could read the header and SFO. */
+  package?: ProwlarrPackageInfo;
 }
 
 export interface ProwlarrImports {
@@ -164,12 +183,8 @@ export const prowlarrApi = {
   setSettings: (patch: ProwlarrSettingsPatch) =>
     call<ProwlarrView>("/settings", { method: "PUT", body: JSON.stringify(patch) }),
   /** Test the connection with the saved settings, or with values typed but not saved yet. */
-  test: (unsaved?: {
-    url?: string;
-    api_key?: string;
-    category?: string;
-    download_client_id?: number;
-  }) => call<ProwlarrTestResult>("/test", { ...LONG, method: "POST", body: JSON.stringify(unsaved ?? {}) }),
+  test: (unsaved?: { url?: string; api_key?: string }) =>
+    call<ProwlarrTestResult>("/test", { ...LONG, method: "POST", body: JSON.stringify(unsaved ?? {}) }),
   search: (params: ProwlarrSearchParams) => {
     const qs = new URLSearchParams();
     qs.set("query", params.query);

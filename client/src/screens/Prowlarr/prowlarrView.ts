@@ -15,17 +15,13 @@ export interface CategoryPreset {
   label: string;
 }
 
-/** Newznab categories most releases for a PS5 fall under, plus the usual media ones. */
+/** The Newznab categories console releases are filed under. There is no separate PS5 category
+ *  in the standard tree: trackers usually file PS5 releases under Console (1000) or
+ *  Console/PS3 (1080), and PS4 releases under Console/PS4 (1180). */
 export const CATEGORY_PRESETS: CategoryPreset[] = [
   { id: 1000, key: "prowlarr_cat_console", label: "Console" },
   { id: 1080, key: "prowlarr_cat_ps3", label: "PS3 (many PS5 releases)" },
   { id: 1180, key: "prowlarr_cat_ps4", label: "Console/PS4" },
-  { id: 4000, key: "prowlarr_cat_pc", label: "PC" },
-  { id: 4050, key: "prowlarr_cat_pc_games", label: "PC/Games" },
-  { id: 2000, key: "prowlarr_cat_movies", label: "Movies" },
-  { id: 5000, key: "prowlarr_cat_tv", label: "TV" },
-  { id: 3000, key: "prowlarr_cat_audio", label: "Audio" },
-  { id: 7000, key: "prowlarr_cat_books", label: "Books" },
 ];
 
 export type ReleaseSort = "seeders" | "size" | "date" | "title" | "indexer";
@@ -86,7 +82,10 @@ export function formatAge(publishDate: string | null, nowMs: number = Date.now()
 export function importStatusTone(status: ProwlarrImportStatus): BadgeTone {
   switch (status) {
     case "done":
+    case "extracted":
       return "good";
+    case "extracting":
+      return "accent";
     case "failed":
       return "bad";
     case "queued":
@@ -123,4 +122,45 @@ export function parseMinSeeders(raw: string): number | null {
 /** Release key for React lists and the in-flight grab. */
 export function releaseKey(release: Pick<ProwlarrRelease, "indexer_id" | "guid">): string {
   return `${release.indexer_id}:${release.guid}`;
+}
+
+/** Search choices remembered between visits (categories, indexers, sort order). */
+export interface SearchPrefs {
+  categories: number[];
+  indexers: number[];
+  sort: ReleaseSort;
+}
+
+const SORTS: ReleaseSort[] = ["seeders", "size", "date", "title", "indexer"];
+
+/** Reads saved search choices; anything unknown or invalid falls back to the defaults. */
+export function loadSearchPrefs(raw: string | null | undefined): SearchPrefs {
+  const fallback: SearchPrefs = { categories: [], indexers: [], sort: "seeders" };
+  if (!raw) return fallback;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+  if (!parsed || typeof parsed !== "object") return fallback;
+  const data = parsed as Record<string, unknown>;
+  const known = new Set(CATEGORY_PRESETS.map((p) => p.id));
+  const categories = Array.isArray(data.categories)
+    ? data.categories.filter((id): id is number => typeof id === "number" && known.has(id))
+    : [];
+  const indexers = Array.isArray(data.indexers)
+    ? data.indexers.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0)
+    : [];
+  const sort = SORTS.includes(data.sort as ReleaseSort) ? (data.sort as ReleaseSort) : "seeders";
+  return { categories: [...new Set(categories)], indexers: [...new Set(indexers)], sort };
+}
+
+/** The saved form of search choices, for localStorage. */
+export function saveSearchPrefs(prefs: SearchPrefs): string {
+  return JSON.stringify({
+    categories: prefs.categories,
+    indexers: prefs.indexers,
+    sort: prefs.sort,
+  });
 }

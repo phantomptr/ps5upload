@@ -4,9 +4,11 @@ import {
   categoryName,
   formatAge,
   importKindLabel,
+  loadSearchPrefs,
   importStatusTone,
   parseMinSeeders,
   releaseKey,
+  saveSearchPrefs,
   sortReleases,
 } from "./prowlarrView";
 import type { ProwlarrRelease } from "../../api/prowlarr";
@@ -111,5 +113,28 @@ describe("labels and parsing", () => {
   });
   it("keys a release by indexer and guid", () => {
     expect(releaseKey({ indexer_id: 2, guid: "abc" })).toBe("2:abc");
+  });
+});
+
+describe("remembered search choices", () => {
+  it("round-trips valid choices", () => {
+    const prefs = { categories: [1000, 1080], indexers: [2, 3], sort: "date" as const };
+    expect(loadSearchPrefs(saveSearchPrefs(prefs))).toEqual(prefs);
+  });
+  it("falls back for missing or broken input", () => {
+    expect(loadSearchPrefs(null)).toEqual({ categories: [], indexers: [], sort: "seeders" });
+    expect(loadSearchPrefs("{not json")).toEqual({ categories: [], indexers: [], sort: "seeders" });
+    expect(loadSearchPrefs("42")).toEqual({ categories: [], indexers: [], sort: "seeders" });
+  });
+  it("drops unknown categories, bad indexers and unknown sorts", () => {
+    expect(
+      loadSearchPrefs(
+        JSON.stringify({
+          categories: [1000, 2000, "x", 1000],
+          indexers: [2, 2, -1, "a"],
+          sort: "sideways",
+        }),
+      ),
+    ).toEqual({ categories: [1000], indexers: [2], sort: "seeders" });
   });
 });
