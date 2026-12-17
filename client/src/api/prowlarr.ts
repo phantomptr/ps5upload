@@ -3,9 +3,6 @@
 import { getEngineUrl } from "../state/engine";
 import { ENGINE_LONG_TIMEOUT_MS, engineFetch, type EngineFetchInit } from "../lib/engineFetch";
 
-/** What a finished download that is not a `.pkg` does. */
-export type ProwlarrNonPkgAction = "ignore" | "send";
-
 export interface ProwlarrSettings {
   url: string;
   /** Whether an API key is saved. The key itself is never sent back by the engine. */
@@ -14,17 +11,8 @@ export interface ProwlarrSettings {
    *  grabs into, one per line. Prowlarr decides the client and its category; the connection test
    *  shows both. */
   watch_folder: string;
-  /** Install a finished `.pkg` on `default_console` by itself. */
-  auto_install: boolean;
-  default_console: string;
-  non_pkg_action: ProwlarrNonPkgAction;
-  /** Where `non_pkg_action: send` uploads files on the console. */
-  upload_dest: string;
+  /** Search results with fewer seeders are left out; 0 keeps all. */
   min_seeders: number;
-  /** Delete a `.pkg` from the watch folder once its install finished (off: keep it, for seeding). */
-  delete_after_install: boolean;
-  /** Delete an archive's unpacked copy under `.extracted` when all its packages are installed. */
-  delete_extracted_after_install: boolean;
 }
 
 export interface ProwlarrStatus {
@@ -48,13 +36,7 @@ export interface ProwlarrSettingsPatch {
   url?: string;
   api_key?: string;
   watch_folder?: string;
-  auto_install?: boolean;
-  default_console?: string;
-  non_pkg_action?: ProwlarrNonPkgAction;
-  upload_dest?: string;
   min_seeders?: number;
-  delete_after_install?: boolean;
-  delete_extracted_after_install?: boolean;
 }
 
 export interface ProwlarrIndexer {
@@ -234,7 +216,8 @@ export const prowlarrApi = {
     }),
   imports: () => call<ProwlarrImports>("/imports"),
   scan: () => call<ProwlarrImports>("/imports/scan", { ...LONG, method: "POST" }),
-  runImport: (id: string, options?: { console?: string; dest?: string; password?: string }) =>
+  /** Unpack an archive item (ready, or failed to try again), with a RAR password if it has one. */
+  runImport: (id: string, options?: { password?: string }) =>
     call<{ ok: boolean; item: ProwlarrImportItem }>(
       `/imports/${encodeURIComponent(id)}/run`,
       { ...LONG, method: "POST", body: JSON.stringify(options ?? {}) },
@@ -245,7 +228,4 @@ export const prowlarrApi = {
       `/imports/${encodeURIComponent(id)}/remove`,
       { ...LONG, method: "POST", body: JSON.stringify({ delete_files: deleteFiles }) },
     ),
-  /** Delete the unpacked .extracted copies of archives whose packages are all finished. */
-  cleanupUnpacked: () =>
-    call<{ ok: boolean; removed: number }>("/cleanup", { ...LONG, method: "POST" }),
 };

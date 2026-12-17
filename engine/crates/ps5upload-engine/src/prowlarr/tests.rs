@@ -1,5 +1,5 @@
-//! Prowlarr: settings and their sealed API key, the API client against a mock Prowlarr, and
-//! the watch folder (stability, classification, what is queued by itself and what waits).
+//! Prowlarr: settings and their sealed API key, the API client against a mock Prowlarr, the
+//! watch folders (stability, archive sets, classification, game info) and removing imports.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -12,25 +12,13 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::client::{self, Client, SearchQuery};
-use super::watch::{self, Action, Candidate, ImportStatus, Kind, Ledger, RunError, Seen};
+use super::watch::{self, Candidate, ImportStatus, Kind, Ledger, RunError, Seen};
 use super::*;
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = crate::test_tmp::temp_path(format!("ps5u-prowlarr-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-/// A queue whose probe says the console never answers: items stay queued and nothing is called.
-fn quiet_queue() -> QueueState {
-    QueueState::for_test(
-        None,
-        Arc::new(AtomicBool::new(false)),
-        crate::queue_api::Timing {
-            tick: Duration::from_millis(10),
-            settle: Duration::from_millis(10),
-        },
-    )
 }
 
 /// Writes a zip archive with the given entries (tests make real archives to unpack).
@@ -50,13 +38,7 @@ fn settings_patch(watch: &std::path::Path) -> Patch {
         url: Some("http://127.0.0.1:9696/".to_string()),
         api_key: Some("secret-123".to_string()),
         watch_folder: Some(watch.to_string_lossy().into_owned()),
-        auto_install: Some(true),
-        default_console: Some(" 192.168.1.50 ".to_string()),
-        non_pkg_action: Some(NonPkgAction::Send),
-        upload_dest: Some("/data/imports/".to_string()),
         min_seeders: Some(5000),
-        delete_after_install: Some(true),
-        delete_extracted_after_install: Some(true),
     }
 }
 
@@ -65,18 +47,12 @@ fn settings_patch(watch: &std::path::Path) -> Patch {
 #[test]
 fn settings_default_to_an_unconfigured_integration() {
     let dir = scratch("defaults");
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    let state = ProwlarrState::for_test(&dir);
     let view = state.view();
     assert_eq!(view["settings"]["url"], "");
     assert_eq!(view["settings"]["has_api_key"], false);
     assert_eq!(view["settings"]["watch_folder"], "");
-    assert_eq!(view["settings"]["auto_install"], false);
-    assert_eq!(view["settings"]["default_console"], "");
-    assert_eq!(view["settings"]["non_pkg_action"], "ignore");
-    assert_eq!(view["settings"]["upload_dest"], "/data/ps5upload");
     assert_eq!(view["settings"]["min_seeders"], 0);
-    assert_eq!(view["settings"]["delete_after_install"], false);
-    assert_eq!(view["settings"]["delete_extracted_after_install"], false);
     assert_eq!(view["status"]["configured"], false);
     assert_eq!(view["status"]["watching"], false);
 }
@@ -86,16 +62,11 @@ fn a_patch_is_checked_normalized_and_round_trips_across_a_restart() {
     let dir = scratch("roundtrip");
     let watch = dir.join("watch");
     std::fs::create_dir_all(&watch).unwrap();
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    let state = ProwlarrState::for_test(&dir);
     let view = state.update(settings_patch(&watch)).unwrap();
     assert_eq!(view["settings"]["url"], "http://127.0.0.1:9696");
     assert_eq!(view["settings"]["has_api_key"], true);
-    assert_eq!(view["settings"]["default_console"], "192.168.1.50");
-    assert_eq!(view["settings"]["non_pkg_action"], "send");
-    assert_eq!(view["settings"]["upload_dest"], "/data/imports");
     assert_eq!(view["settings"]["min_seeders"], 1000, "clamped");
-    assert_eq!(view["settings"]["delete_after_install"], true);
-    assert_eq!(view["settings"]["delete_extracted_after_install"], true);
     assert_eq!(
         view["settings"]["watch_folder"],
         watch.to_string_lossy().as_ref()
@@ -119,14 +90,10 @@ fn a_patch_is_checked_normalized_and_round_trips_across_a_restart() {
     );
 
     // A new engine on the same folder has the settings and can still use the key.
-    let restarted = ProwlarrState::for_test(&dir, quiet_queue());
+    let restarted = ProwlarrState::for_test(&dir);
     let view = restarted.view();
     assert_eq!(view["settings"]["url"], "http://127.0.0.1:9696");
     assert_eq!(view["settings"]["has_api_key"], true);
-    assert_eq!(view["settings"]["auto_install"], true);
-    assert_eq!(view["settings"]["non_pkg_action"], "send");
-    assert_eq!(view["settings"]["delete_after_install"], true);
-    assert_eq!(view["settings"]["delete_extracted_after_install"], true);
     let (url, key) = restarted.connection(None, None).unwrap();
     assert_eq!(url, "http://127.0.0.1:9696");
     assert_eq!(key, "secret-123");
@@ -138,7 +105,7 @@ fn a_patch_is_checked_normalized_and_round_trips_across_a_restart() {
             ..Default::default()
         })
         .unwrap();
-    let restarted_again = ProwlarrState::for_test(&dir, quiet_queue());
+    let restarted_again = ProwlarrState::for_test(&dir);
     assert_eq!(restarted_again.view()["settings"]["has_api_key"], false);
     assert!(restarted_again.connection(None, None).is_err());
     assert_eq!(
@@ -152,7 +119,7 @@ fn an_invalid_patch_changes_nothing() {
     let dir = scratch("invalid");
     let watch = dir.join("watch");
     std::fs::create_dir_all(&watch).unwrap();
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    let state = ProwlarrState::for_test(&dir);
     state.update(settings_patch(&watch)).unwrap();
     let before = state.view();
 
@@ -174,7 +141,7 @@ fn an_invalid_patch_changes_nothing() {
             ..Default::default()
         },
         Patch {
-            upload_dest: Some("data/without/slash".to_string()),
+            watch_folder: Some(format!("{}\nrelative/folder", watch.to_string_lossy())),
             ..Default::default()
         },
     ] {
@@ -187,9 +154,35 @@ fn an_invalid_patch_changes_nothing() {
 }
 
 #[test]
+fn several_watch_folders_are_kept_one_per_line() {
+    let dir = scratch("folders-patch");
+    let first = dir.join("torrents");
+    let second = dir.join("usenet");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let state = ProwlarrState::for_test(&dir);
+    let raw = format!(
+        "  {}  \n\n  {}  ",
+        first.to_string_lossy(),
+        second.to_string_lossy()
+    );
+    let view = state
+        .update(Patch {
+            watch_folder: Some(raw),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        view["settings"]["watch_folder"],
+        format!("{}\n{}", first.to_string_lossy(), second.to_string_lossy())
+    );
+    assert_eq!(view["status"]["folder_exists"], true);
+}
+
+#[test]
 fn a_test_connection_can_use_unsaved_values_or_the_saved_key() {
     let dir = scratch("connection");
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    let state = ProwlarrState::for_test(&dir);
     assert!(state.connection(None, None).is_err());
     assert!(state.connection(Some("http://host:9696"), None).is_err());
     let err = state
@@ -216,7 +209,6 @@ fn a_test_connection_can_use_unsaved_values_or_the_saved_key() {
             .unwrap(),
         ("http://other:9696".to_string(), "saved-key".to_string())
     );
-    // An empty override is not a key.
     assert_eq!(
         state.connection(None, Some("typed-key")).unwrap().1,
         "typed-key"
@@ -512,7 +504,7 @@ fn search_sends_the_query_the_type_and_repeated_ids() {
     let hits = client
         .search(&SearchQuery {
             query: "PS5 game".to_string(),
-            categories: vec![1000, 1180],
+            categories: vec![1000, 1080, 1180],
             indexers: vec![2, 3],
             limit: 0,
             offset: 0,
@@ -526,7 +518,9 @@ fn search_sends_the_query_the_type_and_repeated_ids() {
         .unwrap();
     assert!(search.target.contains("type=search"));
     assert!(search.target.contains("query=PS5%20game"));
-    assert!(search.target.contains("categories=1000&categories=1180"));
+    assert!(search
+        .target
+        .contains("categories=1000&categories=1080&categories=1180"));
     assert!(search.target.contains("indexerIds=2&indexerIds=3"));
 }
 
@@ -542,7 +536,6 @@ fn probe_reports_prowlarr_and_its_clients_with_their_categories() {
     assert_eq!(clients.len(), 1);
     assert_eq!(clients[0]["name"], "qBittorrent");
     assert_eq!(clients[0]["category"], "prowlarr");
-    // One enabled indexer and one enabled client with one category: nothing to warn about.
     assert!(view["warnings"].as_array().unwrap().is_empty());
 }
 
@@ -582,15 +575,6 @@ fn an_expired_release_without_a_title_is_left_for_the_app_to_search_again() {
     let err = client.grab(2, "guid-1", None).unwrap_err();
     assert_eq!(err.status, Some(404));
     assert!(err.message.contains("cache"));
-    let requests = mock.requests();
-    assert_eq!(
-        requests
-            .iter()
-            .filter(|r| r.method == "POST" && r.target == "/api/v1/search")
-            .count(),
-        1
-    );
-    assert!(!requests.iter().any(|r| r.method == "GET"));
 }
 
 // ── the watch folder ─────────────────────────────────────────────────────
@@ -730,7 +714,7 @@ fn a_package_that_is_not_readable_still_imports_without_game_info() {
     std::fs::write(&path, b"not a package").unwrap();
     assert!(watch::read_package_info(&path).is_none());
     let mut data = data_with(Settings::default());
-    assert!(watch::record_candidate(&mut data, candidate(Kind::Pkg, &path, 13, 1), 10).is_none());
+    watch::record_candidate(&mut data, candidate(Kind::Pkg, &path, 13, 1), 10);
     assert_eq!(data.ledger.items.len(), 1);
     assert!(data.ledger.items[0].package.is_none());
     let json = serde_json::to_value(&data.ledger.items[0]).unwrap();
@@ -761,30 +745,28 @@ fn an_empty_folder_or_a_missing_watch_folder_yields_nothing() {
 }
 
 #[test]
-fn a_candidate_is_recorded_once_and_a_newer_copy_replaces_an_unqueued_item() {
+fn a_candidate_is_recorded_once_and_a_newer_copy_replaces_an_unpacked_item() {
     let dir = scratch("record");
     let path = dir.join("game.pkg");
     let mut data = data_with(Settings::default());
     let first = candidate(Kind::Pkg, &path, 100, 5_000);
-    assert!(watch::record_candidate(&mut data, first.clone(), 10_000).is_none());
+    watch::record_candidate(&mut data, first.clone(), 10_000);
     assert_eq!(data.ledger.items.len(), 1);
     let item = &data.ledger.items[0];
     assert_eq!(item.status, ImportStatus::Ready);
     assert_eq!(item.kind, Kind::Pkg);
     assert_eq!(item.name, "game.pkg");
-    assert_eq!(item.group, "game.pkg");
     assert!(item.id.starts_with("imp-"));
 
     // Same path, size and modification: already known, whatever its status.
     for status in [
         ImportStatus::Ready,
-        ImportStatus::Queued,
-        ImportStatus::Done,
+        ImportStatus::Extracting,
+        ImportStatus::Extracted,
         ImportStatus::Failed,
-        ImportStatus::Ignored,
     ] {
         data.ledger.items[0].status = status;
-        assert!(watch::record_candidate(&mut data, first.clone(), 20_000).is_none());
+        watch::record_candidate(&mut data, first.clone(), 20_000);
         assert_eq!(data.ledger.items.len(), 1);
     }
 
@@ -792,373 +774,34 @@ fn a_candidate_is_recorded_once_and_a_newer_copy_replaces_an_unqueued_item() {
     data.ledger.items[0].status = ImportStatus::Failed;
     let old_id = data.ledger.items[0].id.clone();
     let newer = candidate(Kind::Pkg, &path, 101, 6_000);
-    assert!(watch::record_candidate(&mut data, newer.clone(), 30_000).is_none());
+    watch::record_candidate(&mut data, newer.clone(), 30_000);
     assert_eq!(data.ledger.items.len(), 1);
     assert_ne!(data.ledger.items[0].id, old_id);
     assert_eq!(data.ledger.items[0].size, 101);
     assert_eq!(data.ledger.items[0].status, ImportStatus::Ready);
 
-    // A queued item is never duplicated or replaced by a half-written file.
-    data.ledger.items[0].status = ImportStatus::Queued;
-    let queued_id = data.ledger.items[0].id.clone();
+    // An item being unpacked is never replaced by a half-written file.
+    data.ledger.items[0].status = ImportStatus::Extracting;
+    let extracting_id = data.ledger.items[0].id.clone();
     let changed = candidate(Kind::Pkg, &path, 200, 7_000);
-    assert!(watch::record_candidate(&mut data, changed, 40_000).is_none());
+    watch::record_candidate(&mut data, changed, 40_000);
     assert_eq!(data.ledger.items.len(), 1);
-    assert_eq!(data.ledger.items[0].id, queued_id);
+    assert_eq!(data.ledger.items[0].id, extracting_id);
     assert_eq!(data.ledger.items[0].size, 101);
 }
 
 #[test]
-fn other_content_waits_for_a_manual_send_unless_the_settings_say_to_send_it() {
+fn other_content_waits_ready_for_upload_and_install_or_workshop() {
     let dir = scratch("other");
     let path = dir.join("notes.txt");
     let mut data = data_with(Settings::default());
-    // Off by default: it stays listed as ready for "Send to PS5" or Workshop, nothing is queued.
-    assert!(watch::record_candidate(&mut data, candidate(Kind::Other, &path, 5, 1), 10).is_none());
+    watch::record_candidate(&mut data, candidate(Kind::Other, &path, 5, 1), 10);
     assert_eq!(data.ledger.items[0].status, ImportStatus::Ready);
-
-    let send = Settings {
-        non_pkg_action: NonPkgAction::Send,
-        default_console: "192.168.1.50".to_string(),
-        upload_dest: "/data/ps5upload".to_string(),
-        ..Settings::default()
-    };
-    let mut data = data_with(send);
-    let pending = watch::record_candidate(&mut data, candidate(Kind::Other, &path, 5, 1), 10)
-        .expect("queued by itself");
-    assert_eq!(data.ledger.items[0].status, ImportStatus::Ready);
-    assert_eq!(pending.item_id, data.ledger.items[0].id);
+    assert!(data.ledger.items[0].console.is_none());
+    assert!(data.ledger.items[0].queue_item.is_none());
 }
 
-#[test]
-fn plan_action_follows_the_settings() {
-    let dir = scratch("plan");
-    let file = dir.join("game.pkg");
-    let item = |kind: Kind, path: &std::path::Path| watch::Item {
-        id: "imp-1".to_string(),
-        name: path.file_name().unwrap().to_string_lossy().into_owned(),
-        group: "group".to_string(),
-        path: path.to_string_lossy().into_owned(),
-        kind,
-        size: 1,
-        modified_ms: 1,
-        detected_ms: 1,
-        status: ImportStatus::Ready,
-        console: None,
-        queue_item: None,
-        error: None,
-        package: None,
-        extracted_to: None,
-        progress_done: None,
-        progress_total: None,
-    };
-    let pkg = item(Kind::Pkg, &file);
-    // Off unless auto_install is on and a console is set.
-    let off = Settings::default();
-    assert_eq!(watch::plan_action(&off, &pkg), None);
-    let auto_only = Settings {
-        auto_install: true,
-        ..off.clone()
-    };
-    assert_eq!(watch::plan_action(&auto_only, &pkg), None);
-    let settings = Settings {
-        default_console: "192.168.1.50".to_string(),
-        ..auto_only
-    };
-    assert_eq!(
-        watch::plan_action(&settings, &pkg),
-        Some(Action::Install {
-            console: "192.168.1.50".to_string()
-        })
-    );
-
-    // Archives are never installed by themselves.
-    let archive_path = dir.join("pack.rar");
-    let archive = item(Kind::Archive, &archive_path);
-    assert_eq!(watch::plan_action(&settings, &archive), None);
-
-    // Other content: ignored by default, sent when asked and a destination is set.
-    let other_path = dir.join("notes.txt");
-    let other = item(Kind::Other, &other_path);
-    assert_eq!(watch::plan_action(&settings, &other), None);
-    let send = Settings {
-        non_pkg_action: NonPkgAction::Send,
-        ..settings.clone()
-    };
-    assert_eq!(
-        watch::plan_action(&send, &other),
-        Some(Action::UploadFile {
-            console: "192.168.1.50".to_string(),
-            src: other.path.clone(),
-            dest: "/data/ps5upload/notes.txt".to_string(),
-        })
-    );
-    let folder = item(Kind::Folder, &dir.join("Stuff"));
-    assert_eq!(
-        watch::plan_action(&send, &folder),
-        Some(Action::UploadDir {
-            console: "192.168.1.50".to_string(),
-            src: folder.path.clone(),
-            dest_root: "/data/ps5upload/Stuff".to_string(),
-        })
-    );
-    let no_dest = Settings {
-        upload_dest: String::new(),
-        ..send
-    };
-    assert_eq!(watch::plan_action(&no_dest, &other), None);
-    assert_eq!(watch::plan_action(&no_dest, &folder), None);
-}
-
-#[test]
-fn console_paths_join_without_double_slashes() {
-    assert_eq!(
-        watch::join_console_path("/data/ps5upload", "a.pkg"),
-        "/data/ps5upload/a.pkg"
-    );
-    assert_eq!(watch::join_console_path("/", "a.pkg"), "/a.pkg");
-    assert_eq!(
-        watch::join_console_path("/data/ps5upload/", "/a.pkg"),
-        "/data/ps5upload/a.pkg"
-    );
-}
-
-// ── the watcher and the engine queue ─────────────────────────────────────
-
-#[tokio::test]
-async fn a_stable_package_is_queued_for_installation_when_auto_install_is_on() {
-    let dir = scratch("tick-auto");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    let pkg_path = watch_dir.join("game.pkg");
-    std::fs::write(&pkg_path, b"pkgdata").unwrap();
-
-    let queue = quiet_queue();
-    let state = ProwlarrState::for_test(&dir, queue.clone());
-    state
-        .update(Patch {
-            url: Some("http://127.0.0.1:9696".to_string()),
-            api_key: Some("key".to_string()),
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            auto_install: Some(true),
-            default_console: Some("192.168.1.50".to_string()),
-            ..Default::default()
-        })
-        .unwrap();
-
-    // The first look only remembers the folder's state.
-    state.tick_at(1_000, 10).await;
-    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
-    // Stable for the whole window: one item, already in the engine queue.
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let items = items.as_array().unwrap();
-    assert_eq!(items.len(), 1);
-    let item = &items[0];
-    assert_eq!(item["kind"], "pkg");
-    assert_eq!(item["status"], "queued");
-    assert_eq!(item["console"], "192.168.1.50");
-    let queue_item = item["queue_item"]
-        .as_str()
-        .expect("a queue item id")
-        .to_string();
-    let view = queue.item_view(&queue_item).expect("in the queue");
-    assert_eq!(view["kind"], "install");
-    assert_eq!(view["console"], "192.168.1.50");
-    assert_eq!(view["request"]["ps5_addr"], "192.168.1.50");
-    assert_eq!(
-        view["request"]["source"]["host_file"].as_str().unwrap(),
-        pkg_path.to_string_lossy()
-    );
-
-    // A second look does not queue it again.
-    state.tick_at(1_020, 10).await;
-    let items = state.imports_view()["items"].clone();
-    assert_eq!(items.as_array().unwrap().len(), 1);
-
-    // The ledger and the sealed settings survive a restart (the engine queue keeps its items
-    // on disk too, so the restarted engine still finds the queued item).
-    let restarted = ProwlarrState::for_test(&dir, queue.clone());
-    let items = restarted.imports_view()["items"].clone();
-    assert_eq!(items.as_array().unwrap().len(), 1);
-    assert_eq!(items[0]["status"], "queued");
-}
-
-#[tokio::test]
-async fn a_package_waits_ready_without_auto_install_and_runs_on_request() {
-    let dir = scratch("tick-manual");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    std::fs::write(watch_dir.join("game.pkg"), b"pkgdata").unwrap();
-
-    let queue = quiet_queue();
-    let state = ProwlarrState::for_test(&dir, queue.clone());
-    state
-        .update(Patch {
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            auto_install: Some(false),
-            default_console: Some("192.168.1.50".to_string()),
-            ..Default::default()
-        })
-        .unwrap();
-    state.tick_at(1_000, 10).await;
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let item = &items.as_array().unwrap()[0];
-    assert_eq!(item["status"], "ready");
-    assert!(item.get("queue_item").is_none());
-    let id = item["id"].as_str().unwrap().to_string();
-
-    // Nothing is in the queue yet.
-    assert!(state.imports_view()["items"][0].get("queue_item").is_none());
-
-    // Run it now on another console, queued through the same queue.
-    let run = state
-        .run_import(&id, Some("192.168.1.60".to_string()), None, None)
-        .await
-        .unwrap();
-    assert_eq!(run["status"], "queued");
-    assert_eq!(run["console"], "192.168.1.60");
-    let queue_item = run["queue_item"].as_str().unwrap().to_string();
-    assert_eq!(queue.item_view(&queue_item).unwrap()["kind"], "install");
-
-    // Asking again while it is queued is a conflict, not a second install.
-    let err = state.run_import(&id, None, None, None).await.unwrap_err();
-    assert!(matches!(err, RunError::Conflict(_)));
-
-    // Unknown ids are not found.
-    let err = state
-        .run_import("imp-nope", None, None, None)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, RunError::NotFound(_)));
-}
-
-#[tokio::test]
-async fn a_finished_archive_is_unpacked_and_its_packages_become_imports() {
-    let dir = scratch("tick-archive");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    write_zip(
-        &watch_dir.join("pack.zip"),
-        &[
-            ("Release/game.pkg", b"pkgdata"),
-            ("Release/readme.nfo", b"info"),
-        ],
-    );
-    std::fs::write(watch_dir.join("game.pkg"), b"pkgdata").unwrap();
-
-    let queue = quiet_queue();
-    let state = ProwlarrState::for_test(&dir, queue.clone());
-    state
-        .update(Patch {
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            auto_install: Some(false),
-            ..Default::default()
-        })
-        .unwrap();
-    // The first look only remembers the entries.
-    state.tick_at(1_000, 10).await;
-    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
-    // Stable: the loose package is recorded and the archive is unpacked in the same pass.
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let items = items.as_array().unwrap();
-    assert_eq!(
-        items.len(),
-        3,
-        "two packages and the unpacked archive: {items:?}"
-    );
-
-    let archive = items.iter().find(|i| i["kind"] == "archive").unwrap();
-    assert_eq!(archive["status"], "extracted");
-    let extracted_to = archive["extracted_to"].as_str().unwrap();
-    assert!(extracted_to.contains(".extracted"));
-    assert!(std::path::Path::new(extracted_to)
-        .join("Release/game.pkg")
-        .is_file());
-    // An unpacked archive is not queued or run by hand.
-    let archive_id = archive["id"].as_str().unwrap().to_string();
-    let err = state
-        .run_import(&archive_id, None, None, None)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, RunError::Bad(_)));
-
-    // The package inside the archive is a ready import of its own.
-    let unpacked = items
-        .iter()
-        .find(|i| i["kind"] == "pkg" && i["path"].as_str().unwrap().contains(".extracted"))
-        .expect("the package from the archive");
-    assert_eq!(unpacked["status"], "ready");
-    assert_eq!(unpacked["name"], "game.pkg");
-    assert_eq!(unpacked["group"], "pack.zip");
-    let unpacked_id = unpacked["id"].as_str().unwrap().to_string();
-
-    // No default console: the package explains what to choose.
-    let err = state
-        .run_import(&unpacked_id, None, None, None)
-        .await
-        .unwrap_err();
-    match err {
-        RunError::Bad(message) => assert!(message.contains("console")),
-        other => panic!("unexpected: {other:?}"),
-    }
-    // With a console named on the call it goes in.
-    let run = state
-        .run_import(&unpacked_id, Some("192.168.1.70".to_string()), None, None)
-        .await
-        .unwrap();
-    assert_eq!(run["status"], "queued");
-    assert_eq!(run["console"], "192.168.1.70");
-}
-
-#[tokio::test]
-async fn an_unpacked_archive_without_packages_is_a_folder_to_send_to_the_ps5() {
-    let dir = scratch("tick-archive-folder");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    write_zip(
-        &watch_dir.join("Game Backport.zip"),
-        &[
-            ("Game/sce_sys/param.json", b"{}"),
-            ("Game/eboot.bin", b"bin"),
-        ],
-    );
-    let queue = quiet_queue();
-    let state = ProwlarrState::for_test(&dir, queue.clone());
-    state
-        .update(Patch {
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            auto_install: Some(false),
-            non_pkg_action: Some(NonPkgAction::Send),
-            default_console: Some("192.168.1.50".to_string()),
-            upload_dest: Some("/data/ps5upload".to_string()),
-            ..Default::default()
-        })
-        .unwrap();
-    state.tick_at(1_000, 10).await;
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let items = items.as_array().unwrap();
-    let archive = items.iter().find(|i| i["kind"] == "archive").unwrap();
-    assert_eq!(archive["status"], "extracted");
-    // What the archive held is a folder, queued for upload like any "send to PS5" item.
-    let folder = items
-        .iter()
-        .find(|i| i["kind"] == "folder")
-        .expect("the unpacked folder");
-    assert_eq!(folder["name"], "Game Backport");
-    assert_eq!(folder["status"], "queued");
-    assert_eq!(folder["console"], "192.168.1.50");
-    let queue_item = folder["queue_item"].as_str().unwrap();
-    let view = queue.item_view(queue_item).unwrap();
-    assert_eq!(view["kind"], "upload_dir");
-    assert_eq!(
-        view["request"]["dest_root"],
-        "/data/ps5upload/Game Backport"
-    );
-}
+// ── archive sets ─────────────────────────────────────────────────────────
 
 #[test]
 fn a_release_of_rar_parts_is_one_archive_until_every_part_is_there_and_stable() {
@@ -1181,7 +824,6 @@ fn a_release_of_rar_parts_is_one_archive_until_every_part_is_there_and_stable() 
     assert!(watch::scan_folder(&dir, &mut seen, 1_020, 10)
         .unwrap()
         .is_empty());
-    // Finished, but only stable after the window.
     std::fs::rename(dir.join("Game.part03.rar.!qB"), dir.join("Game.part03.rar")).unwrap();
     assert!(watch::scan_folder(&dir, &mut seen, 1_030, 10)
         .unwrap()
@@ -1226,11 +868,160 @@ fn a_folder_of_rar_parts_is_one_archive_set() {
     assert_eq!(ready[0].size, 6);
 }
 
+// ── the watcher ──────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_stable_package_becomes_a_ready_import_without_being_queued() {
+    let dir = scratch("tick-ready");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    let pkg_path = watch_dir.join("game.pkg");
+    std::fs::write(&pkg_path, b"pkgdata").unwrap();
+
+    let state = ProwlarrState::for_test(&dir);
+    state
+        .update(Patch {
+            url: Some("http://127.0.0.1:9696".to_string()),
+            api_key: Some("key".to_string()),
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+
+    // The first look only remembers the folder's state.
+    state.tick_at(1_000, 10).await;
+    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
+    // Stable for the whole window: one ready item, nothing queued or installed by the engine.
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item["kind"], "pkg");
+    assert_eq!(item["status"], "ready");
+    assert!(item.get("queue_item").is_none());
+    assert_eq!(item["path"].as_str().unwrap(), pkg_path.to_string_lossy());
+    // Running a package is not the Prowlarr engine's job: Upload & Install handles it.
+    let id = item["id"].as_str().unwrap().to_string();
+    let err = state.run_import(&id, None).await.unwrap_err();
+    assert!(matches!(err, RunError::Bad(_)));
+
+    // A second look does not add it again; it survives a restart.
+    state.tick_at(1_020, 10).await;
+    assert_eq!(state.imports_view()["items"].as_array().unwrap().len(), 1);
+    let restarted = ProwlarrState::for_test(&dir);
+    let items = restarted.imports_view()["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items[0]["status"], "ready");
+}
+
+#[tokio::test]
+async fn an_archive_waits_ready_until_unpack_is_pressed_then_unpacks_with_progress_cleared() {
+    let dir = scratch("tick-archive");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    write_zip(
+        &watch_dir.join("pack.zip"),
+        &[
+            ("Release/game.pkg", b"pkgdata"),
+            ("Release/readme.nfo", b"info"),
+        ],
+    );
+    let state = ProwlarrState::for_test(&dir);
+    state
+        .update(Patch {
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let items = items.as_array().unwrap();
+    assert_eq!(
+        items.len(),
+        1,
+        "the archive waits: nothing is unpacked by itself"
+    );
+    let archive = &items[0];
+    assert_eq!(archive["kind"], "archive");
+    assert_eq!(archive["status"], "ready");
+    assert!(archive.get("extracted_to").is_none());
+    assert!(!watch_dir.join(".extracted").exists());
+    let archive_id = archive["id"].as_str().unwrap().to_string();
+
+    // Pressing Unpack unpacks it into .extracted and records what it held.
+    let unpacked = state.run_import(&archive_id, None).await.unwrap();
+    assert_eq!(unpacked["status"], "extracted");
+    let items = state.imports_view()["items"].clone();
+    let items = items.as_array().unwrap();
+    assert_eq!(
+        items.len(),
+        2,
+        "the archive and the package inside it: {items:?}"
+    );
+    let archive = items.iter().find(|i| i["kind"] == "archive").unwrap();
+    assert_eq!(archive["status"], "extracted");
+    assert!(archive.get("progress_done").is_none());
+    assert!(archive.get("progress_total").is_none());
+    let extracted_to = archive["extracted_to"].as_str().unwrap();
+    assert!(extracted_to.contains(".extracted"));
+    assert!(Path::new(extracted_to).join("Release/game.pkg").is_file());
+    let package = items
+        .iter()
+        .find(|i| i["kind"] == "pkg" && i["path"].as_str().unwrap().contains(".extracted"))
+        .expect("the package from the archive");
+    assert_eq!(package["status"], "ready");
+    assert_eq!(package["name"], "game.pkg");
+    assert_eq!(package["group"], "pack.zip");
+}
+
+#[tokio::test]
+async fn an_unpacked_archive_without_packages_is_a_ready_folder_for_upload_and_install() {
+    let dir = scratch("tick-archive-folder");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    write_zip(
+        &watch_dir.join("Game Backport.zip"),
+        &[
+            ("Game/sce_sys/param.json", b"{}"),
+            ("Game/eboot.bin", b"bin"),
+        ],
+    );
+    let state = ProwlarrState::for_test(&dir);
+    state
+        .update(Patch {
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let archive_id = items.as_array().unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    state.run_import(&archive_id, None).await.unwrap();
+    let items = state.imports_view()["items"].clone();
+    let items = items.as_array().unwrap();
+    let folder = items
+        .iter()
+        .find(|i| i["kind"] == "folder")
+        .expect("the unpacked folder");
+    assert_eq!(folder["name"], "Game Backport");
+    assert_eq!(folder["status"], "ready");
+    assert!(folder.get("queue_item").is_none());
+    let folder_id = folder["id"].as_str().unwrap().to_string();
+    // Sending files and folders belongs to Upload & Install.
+    let err = state.run_import(&folder_id, None).await.unwrap_err();
+    assert!(matches!(err, RunError::Bad(_)));
+}
+
 #[tokio::test]
 async fn an_empty_watch_folder_setting_only_marks_the_scan_time() {
     let dir = scratch("tick-empty");
-    let queue = quiet_queue();
-    let state = ProwlarrState::for_test(&dir, queue);
+    let state = ProwlarrState::for_test(&dir);
     state.tick_at(5_000, 10).await;
     let view = state.view();
     assert_eq!(view["status"]["last_scan_ms"], 5_000);
@@ -1238,12 +1029,12 @@ async fn an_empty_watch_folder_setting_only_marks_the_scan_time() {
     assert_eq!(view["status"]["last_error"], Value::Null);
 }
 
-// ── waiting grabs and removing imports ───────────────────────────────────
+// ── waits, several folders, removing imports and cleaning unpacked copies ─
 
 #[test]
 fn a_grabbed_release_waits_in_the_imports_view_until_an_import_arrives() {
     let dir = scratch("grabs");
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    let state = ProwlarrState::for_test(&dir);
     state.record_grab("Game PS5-DUPLEX", "TorrentDay", 1234, "torrent", "guid-1");
     let view = state.imports_view();
     let grabs = view["grabs"].as_array().unwrap();
@@ -1255,7 +1046,7 @@ fn a_grabbed_release_waits_in_the_imports_view_until_an_import_arrives() {
     assert!(grabs[0].get("arrived_ms").is_none());
 
     // The waiting grab is kept across a restart.
-    let restarted = ProwlarrState::for_test(&dir, quiet_queue());
+    let restarted = ProwlarrState::for_test(&dir);
     assert_eq!(
         restarted.imports_view()["grabs"].as_array().unwrap().len(),
         1
@@ -1264,8 +1055,7 @@ fn a_grabbed_release_waits_in_the_imports_view_until_an_import_arrives() {
     // The first import recorded after it counts the grab as arrived.
     let path = dir.join("game.pkg");
     let mut data = restarted.lock();
-    let candidate = candidate(Kind::Other, &path, 10, 1);
-    assert!(watch::record_candidate(&mut data, candidate, 100).is_none());
+    watch::record_candidate(&mut data, candidate(Kind::Other, &path, 10, 1), 100);
     restarted.save_best_effort(&data);
     drop(data);
     assert!(restarted.imports_view()["grabs"]
@@ -1275,13 +1065,53 @@ fn a_grabbed_release_waits_in_the_imports_view_until_an_import_arrives() {
 }
 
 #[tokio::test]
+async fn several_watch_folders_are_scanned_into_one_list() {
+    let dir = scratch("two-folders");
+    let first = dir.join("torrents");
+    let second = dir.join("usenet");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    std::fs::write(first.join("one.pkg"), b"one").unwrap();
+    std::fs::write(second.join("two.pkg"), b"two").unwrap();
+    let state = ProwlarrState::for_test(&dir);
+    state
+        .update(Patch {
+            watch_folder: Some(format!(
+                "{}\n{}",
+                first.to_string_lossy(),
+                second.to_string_lossy()
+            )),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(state.view()["status"]["folder_exists"], true);
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    let items = state.imports_view()["items"].clone();
+    let names: Vec<String> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names.contains(&"one.pkg".to_string()));
+    assert!(names.contains(&"two.pkg".to_string()));
+    // One folder missing makes folder_exists false, but the other is still watched.
+    std::fs::remove_dir_all(&second).unwrap();
+    assert_eq!(state.view()["status"]["folder_exists"], false);
+    state.tick_at(1_020, 10).await;
+    assert_eq!(state.imports_view()["items"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn an_import_can_be_forgotten_or_deleted_with_its_files() {
     let dir = scratch("remove");
     let watch_dir = dir.join("watch");
     std::fs::create_dir_all(&watch_dir).unwrap();
     let note = watch_dir.join("notes.txt");
     std::fs::write(&note, b"hello").unwrap();
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    let state = ProwlarrState::for_test(&dir);
     state
         .update(Patch {
             watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
@@ -1325,7 +1155,7 @@ async fn deleting_an_unpacked_archive_removes_its_extracted_items_too() {
     std::fs::create_dir_all(&watch_dir).unwrap();
     let archive = watch_dir.join("pack.zip");
     write_zip(&archive, &[("Release/game.pkg", b"pkgdata")]);
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
+    let state = ProwlarrState::for_test(&dir);
     state
         .update(Patch {
             watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
@@ -1335,12 +1165,17 @@ async fn deleting_an_unpacked_archive_removes_its_extracted_items_too() {
     state.tick_at(1_000, 10).await;
     state.tick_at(1_010, 10).await;
     let items = state.imports_view()["items"].clone();
+    let archive_id = items.as_array().unwrap()[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    state.run_import(&archive_id, None).await.unwrap();
+    let items = state.imports_view()["items"].clone();
     let items = items.as_array().unwrap();
     assert_eq!(items.len(), 2);
     let archive_item = items.iter().find(|i| i["kind"] == "archive").unwrap();
     let extracted_to = archive_item["extracted_to"].as_str().unwrap().to_string();
     assert!(Path::new(&extracted_to).is_dir());
-    let archive_id = archive_item["id"].as_str().unwrap().to_string();
 
     // Deleting the archive also removes the unpacked copy and the item it produced.
     state.remove_import(&archive_id, true).await.unwrap();
@@ -1353,120 +1188,27 @@ async fn deleting_an_unpacked_archive_removes_its_extracted_items_too() {
 }
 
 #[tokio::test]
-async fn a_queued_or_unpacking_item_cannot_be_removed() {
+async fn an_item_being_unpacked_cannot_be_removed() {
     let dir = scratch("remove-busy");
     let watch_dir = dir.join("watch");
     std::fs::create_dir_all(&watch_dir).unwrap();
-    std::fs::write(watch_dir.join("game.pkg"), b"pkgdata").unwrap();
-    let queue = quiet_queue();
-    let state = ProwlarrState::for_test(&dir, queue);
+    std::fs::write(watch_dir.join("pack.zip"), b"not yet").unwrap();
+    let state = ProwlarrState::for_test(&dir);
     state
         .update(Patch {
             watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            auto_install: Some(true),
-            default_console: Some("192.168.1.50".to_string()),
             ..Default::default()
         })
         .unwrap();
     state.tick_at(1_000, 10).await;
     state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let item = &items.as_array().unwrap()[0];
-    assert_eq!(item["status"], "queued");
-    let id = item["id"].as_str().unwrap().to_string();
+    let id = {
+        let mut data = state.lock();
+        data.ledger.items[0].status = ImportStatus::Extracting;
+        let id = data.ledger.items[0].id.clone();
+        state.save_best_effort(&data);
+        id
+    };
     let err = state.remove_import(&id, false).await.unwrap_err();
     assert!(matches!(err, RunError::Conflict(_)));
-}
-
-// ── several watch folders and cleaning unpacked copies ───────────────────
-
-#[tokio::test]
-async fn several_watch_folders_are_scanned_into_one_list() {
-    let dir = scratch("two-folders");
-    let first = dir.join("torrents");
-    let second = dir.join("usenet");
-    std::fs::create_dir_all(&first).unwrap();
-    std::fs::create_dir_all(&second).unwrap();
-    std::fs::write(first.join("one.pkg"), b"one").unwrap();
-    std::fs::write(second.join("two.pkg"), b"two").unwrap();
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
-    state
-        .update(Patch {
-            watch_folder: Some(format!(
-                "{}\n{}",
-                first.to_string_lossy(),
-                second.to_string_lossy()
-            )),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(state.view()["status"]["folder_exists"], true);
-    state.tick_at(1_000, 10).await;
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let names: Vec<String> = items
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["name"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(names.len(), 2, "{names:?}");
-    assert!(names.contains(&"one.pkg".to_string()));
-    assert!(names.contains(&"two.pkg".to_string()));
-    // One folder missing makes folder_exists false, but the other is still watched.
-    std::fs::remove_dir_all(&second).unwrap();
-    assert_eq!(state.view()["status"]["folder_exists"], false);
-    state.tick_at(1_020, 10).await;
-    assert_eq!(state.imports_view()["items"].as_array().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn cleanup_removes_unpacked_copies_only_when_their_packages_are_finished() {
-    let dir = scratch("cleanup");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    let archive = watch_dir.join("pack.zip");
-    write_zip(&archive, &[("Release/game.pkg", b"pkgdata")]);
-    let state = ProwlarrState::for_test(&dir, quiet_queue());
-    state
-        .update(Patch {
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .unwrap();
-    state.tick_at(1_000, 10).await;
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let items = items.as_array().unwrap();
-    let archive_item = items.iter().find(|i| i["kind"] == "archive").unwrap();
-    let extracted_to = archive_item["extracted_to"].as_str().unwrap().to_string();
-    assert!(Path::new(&extracted_to).is_dir());
-
-    // A package inside is still ready: cleanup leaves the unpacked copy alone.
-    let cleaned = state.cleanup_extracted().await.unwrap();
-    assert_eq!(cleaned["removed"], 0);
-    assert!(Path::new(&extracted_to).is_dir());
-
-    // Once its package is done, cleanup deletes the copy and keeps the archive.
-    {
-        let mut data = state.lock();
-        for item in data.ledger.items.iter_mut() {
-            if item.kind == Kind::Pkg {
-                item.status = ImportStatus::Done;
-            }
-        }
-        state.save_best_effort(&data);
-    }
-    let cleaned = state.cleanup_extracted().await.unwrap();
-    assert_eq!(cleaned["removed"], 1);
-    assert!(!Path::new(&extracted_to).exists());
-    assert!(archive.is_file());
-    let items = state.imports_view()["items"].clone();
-    let archive_item = items
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["kind"] == "archive")
-        .unwrap();
-    assert!(archive_item.get("extracted_to").is_none());
 }

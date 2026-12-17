@@ -5457,10 +5457,24 @@ on the wrong network can't be recovered.
 
 **Q: What does the Prowlarr screen do?**
 It searches every indexer your Prowlarr has, sends a release you pick (Grab) to Prowlarr's own
-download client, and brings what lands in a watch folder to the PS5: `.pkg` packages become
-installable imports (with game name, title ID, version and Base/Update/DLC read from the
-package), archives are unpacked by themselves, and anything else can be sent to the PS5 or
-opened in Workshop.
+download client, and lists what lands in your watch folders: packages (with game name, title
+ID, version and Base/Update/DLC read from the package), archives, files and folders. Nothing is
+installed, uploaded, unpacked or deleted by itself.
+
+**Q: How do I get something onto the PS5?**
+On a package, file or folder under Imports press **Upload & Install**: it opens the Upload &
+Install screen with that item ready to send, so you pick the destination and options there as
+usual (a `.pkg` gets its install options, a game folder or file gets the normal upload choices).
+**Workshop** opens the item in Workshop if you want to convert it instead (package, game image,
+folder, backport). An archive can also be opened in Workshop or Upload & Install directly.
+
+**Q: What happens with an archive?**
+A `.zip`, `.7z`, `.rar` (single file, `.partNN.rar` set, or `.rar` + `.r00`… set), tar or `.zst`
+is shown as one archive item and waits. Press **Unpack** to unpack it into a hidden `.extracted`
+folder inside the watch folder; the row shows the unpacking progress (percent and bytes) and
+what it held appears as separate imports (each `.pkg` with its game info, nested archives, or
+the folder/file itself). A password-protected RAR asks for the password when you press Retry
+after a failed unpack. ZIP/7z passwords and split `.7z.001` archives are not supported.
 
 **Q: How do I know what the watch folder should be?**
 In Prowlarr open Settings › Download Clients and check the client Prowlarr grabs with and its
@@ -5468,15 +5482,22 @@ Category (Prowlarr's default category is `prowlarr`). In that download client fi
 category is saved: qBittorrent saves into its default save folder plus the category's save
 path, e.g. `/downloads/torrents` + `prowlarr` = `/downloads/torrents/prowlarr`, or
 `C:\Users\you\Downloads\torrents\prowlarr` on Windows. Put that folder in Watch folders on
-the engine's computer (one per line), press Save, then Test connection. If the engine runs in
-Docker, enter the path as the container sees it, not the desktop path.
+the engine's computer (one per line, e.g. a torrent category and a Usenet client's folder),
+press Save, then Test connection. If the engine runs in Docker, enter the path as the container
+sees it, not the desktop path.
 
 **Q: Why is there no download percentage?**
 The engine never signs in to your download client. Grabs you sent show under Waiting for
 download until the first finished download appears in the watch folder (or for a day). The
 percentage of a download is in qBittorrent or SABnzbd; the engine watches the folder they save
-into. Once an archive is in the watch folder and is being unpacked, Imports shows the unpacking
-progress (percent and bytes).
+into. Unpacking an archive does show its own progress under Imports.
+
+**Q: Why is a PS5 release under Console/PS3?**
+Prowlarr's category tree has no separate PS5 category. Console (1000) covers console releases,
+Console/PS3 (1080) is where many trackers file PS5 releases too, and PS4 releases are under
+Console/PS4 (1180). The **PlayStation (PS3 / PS4 / PS5)** choice sends all three ids at once so
+nothing is missed; **All categories** searches everything (films, music, books…). Custom
+category ids can be added for trackers that use their own.
 
 **Q: Can Prowlarr keep another category for other things?**
 Prowlarr decides the download client and its category for every grab it makes. The Test
@@ -5490,18 +5511,13 @@ cannot be unpacked on a phone and the watch folder must be a folder the phone ca
 Prowlarr and a download client on a NAS or PC, run the engine in Docker on that machine and
 open the web UI from the phone's browser.
 
-**Q: What about archives and passwords?**
-A multi-part `.rar` (`.part01.rar`… or `.rar` + `.r00`…), `.zip`, `.7z`, tar or `.zst` is one
-archive item, unpacked into a hidden `.extracted` folder inside the watch folder. A
-password-protected RAR asks for the password when you press Retry after the unpack failed.
-ZIP/7z passwords and split `.7z.001` archives are not supported by the unpacker.
-
-**Q: How do I save disk space without stopping seeding?**
-By default nothing is deleted. In the settings, Delete the .pkg after it is installed removes
-the package file once its install finished; Delete the unpacked copy (.extracted) once its
-packages are installed removes only the hidden unpacked copy. Delete files per import (with
-confirmation) can remove the download too, which stops a torrent's seeding; leaving a torrent
-seeding without files makes the client report a missing file.
+**Q: How do I free disk space without stopping seeding?**
+Nothing is deleted automatically. Unpacking an archive makes a copy in the hidden `.extracted`
+folder inside the watch folder, which stays until you remove it yourself, or press the trash
+button (Delete files) on the archive import — that removes the archive, its `.extracted` copy
+and the items that came from it, and a torrent whose files are deleted stops seeding. The X
+button only removes an import from the list and leaves files where they are. Deleting a
+torrent's files while it still seeds makes the client report a missing file.
 
 **Q: Does a Usenet (NZB) setup work?**
 Yes. Set the watch folder to the Usenet client's completed-downloads folder for its category.

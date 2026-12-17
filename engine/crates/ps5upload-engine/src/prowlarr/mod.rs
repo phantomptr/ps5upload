@@ -33,7 +33,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::queue_api::QueueState;
 use crate::remote::store;
 
 /// The settings and the import ledger, under the engine's state folder.
@@ -45,20 +44,9 @@ pub(crate) const TICK: Duration = Duration::from_secs(5);
 /// A finished download's size and newest modification must stay the same this long.
 pub(crate) const STABLE_MS: u64 = 10_000;
 
-/// What to do with finished downloads that are not a `.pkg`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum NonPkgAction {
-    /// Leave it in the folder; it still shows in the imports list.
-    #[default]
-    Ignore,
-    /// Upload it to the console (`upload_dest`) through the engine queue.
-    Send,
-}
-
 /// The Prowlarr settings. Kept in `prowlarr.json`; the API key is sealed separately (see
 /// [`Stored`]) and only ever reported as `has_api_key`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     /// Prowlarr's address, e.g. `http://127.0.0.1:9696`.
@@ -67,38 +55,8 @@ pub(crate) struct Settings {
     /// into, one per line. Prowlarr decides the client and its category; the connection test
     /// shows which one.
     pub(crate) watch_folder: String,
-    /// Install a finished `.pkg` on `default_console` by itself. Off: it waits as `ready` in the
-    /// imports list until someone runs it.
-    pub(crate) auto_install: bool,
-    /// The console installs and uploads go to unless `run` names another.
-    pub(crate) default_console: String,
-    /// What a finished download that is not a `.pkg` does.
-    pub(crate) non_pkg_action: NonPkgAction,
-    /// On the console: where `non_pkg_action: send` uploads files to.
-    pub(crate) upload_dest: String,
     /// Search results with fewer seeders are left out; 0 keeps all.
     pub(crate) min_seeders: u32,
-    /// Delete a `.pkg` from the watch folder once its install finished. Off: it stays, for
-    /// seeding or keeping.
-    pub(crate) delete_after_install: bool,
-    /// Delete an archive's unpacked copy under `.extracted` when all its packages are installed.
-    pub(crate) delete_extracted_after_install: bool,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            url: String::new(),
-            watch_folder: String::new(),
-            auto_install: false,
-            default_console: String::new(),
-            non_pkg_action: NonPkgAction::Ignore,
-            upload_dest: "/data/ps5upload".to_string(),
-            min_seeders: 0,
-            delete_after_install: false,
-            delete_extracted_after_install: false,
-        }
-    }
 }
 
 impl Settings {
@@ -114,13 +72,6 @@ impl Settings {
             .map(expand_tilde)
             .collect::<Vec<_>>()
             .join("\n");
-        self.default_console = self.default_console.trim().to_string();
-        let dest = self.upload_dest.trim();
-        self.upload_dest = if dest == "/" {
-            "/".to_string()
-        } else {
-            dest.trim_end_matches('/').to_string()
-        };
         self.min_seeders = self.min_seeders.min(1000);
         self
     }
@@ -141,13 +92,7 @@ pub(crate) struct Patch {
     pub(crate) url: Option<String>,
     pub(crate) api_key: Option<String>,
     pub(crate) watch_folder: Option<String>,
-    pub(crate) auto_install: Option<bool>,
-    pub(crate) default_console: Option<String>,
-    pub(crate) non_pkg_action: Option<NonPkgAction>,
-    pub(crate) upload_dest: Option<String>,
     pub(crate) min_seeders: Option<u32>,
-    pub(crate) delete_after_install: Option<bool>,
-    pub(crate) delete_extracted_after_install: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -172,33 +117,8 @@ pub(crate) fn apply_patch(
     if let Some(folders) = patch.watch_folder {
         next.watch_folder = folders;
     }
-    if let Some(auto_install) = patch.auto_install {
-        next.auto_install = auto_install;
-    }
-    if let Some(console) = patch.default_console {
-        next.default_console = console.trim().to_string();
-    }
-    if let Some(action) = patch.non_pkg_action {
-        next.non_pkg_action = action;
-    }
-    if let Some(dest) = patch.upload_dest {
-        let dest = dest.trim();
-        if !dest.is_empty() && !dest.starts_with('/') {
-            return Err(
-                "upload destination must be an absolute path on the PS5, such as /data/ps5upload"
-                    .to_string(),
-            );
-        }
-        next.upload_dest = dest.to_string();
-    }
     if let Some(min) = patch.min_seeders {
         next.min_seeders = min;
-    }
-    if let Some(delete) = patch.delete_after_install {
-        next.delete_after_install = delete;
-    }
-    if let Some(delete) = patch.delete_extracted_after_install {
-        next.delete_extracted_after_install = delete;
     }
     let next = next.normalized();
     for line in next.watch_folder.lines() {
@@ -356,7 +276,6 @@ pub(crate) struct Inner {
     path: Option<PathBuf>,
     /// The key the API key is sealed with; `None` in memory-only instances.
     key: Option<[u8; 32]>,
-    queue: QueueState,
     data: Mutex<Data>,
 }
 
@@ -367,25 +286,25 @@ pub(crate) struct ProwlarrState(Arc<Inner>);
 impl ProwlarrState {
     /// The running engine's state: `<state dir>/prowlarr.json`. A test (`cfg!(test)`) gets a
     /// memory-only instance, so no test writes to the user's settings.
-    pub(crate) fn from_env(queue: QueueState) -> Self {
+    pub(crate) fn from_env() -> Self {
         if cfg!(test) {
-            return Self::open(None, None, queue);
+            return Self::open(None, None);
         }
         match ps5upload_core::state_dir::state_dir() {
-            Some(dir) => Self::open(Some(dir.join(FILE)), Some(dir.join(KEY_FILE)), queue),
+            Some(dir) => Self::open(Some(dir.join(FILE)), Some(dir.join(KEY_FILE))),
             None => {
                 crate::log_warn!("prowlarr: no state folder: settings will not be kept");
-                Self::open(None, None, queue)
+                Self::open(None, None)
             }
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn for_test(dir: &Path, queue: QueueState) -> Self {
-        Self::open(Some(dir.join(FILE)), Some(dir.join(KEY_FILE)), queue)
+    pub(crate) fn for_test(dir: &Path) -> Self {
+        Self::open(Some(dir.join(FILE)), Some(dir.join(KEY_FILE)))
     }
 
-    fn open(path: Option<PathBuf>, key_path: Option<PathBuf>, queue: QueueState) -> Self {
+    fn open(path: Option<PathBuf>, key_path: Option<PathBuf>) -> Self {
         let mut key = None;
         if let Some(key_path) = &key_path {
             if let Some(parent) = key_path.parent() {
@@ -449,7 +368,6 @@ impl ProwlarrState {
         Self(Arc::new(Inner {
             path,
             key,
-            queue,
             data: Mutex::new(data),
         }))
     }
@@ -462,10 +380,6 @@ impl ProwlarrState {
     /// state never stalls unpacking).
     pub(crate) fn try_lock(&self) -> Option<MutexGuard<'_, Data>> {
         self.0.data.try_lock().ok()
-    }
-
-    pub(crate) fn queue(&self) -> &QueueState {
-        &self.0.queue
     }
 
     /// Writes the settings, the sealed API key and the import ledger to `prowlarr.json` whole or
@@ -612,13 +526,7 @@ fn view_of(data: &Data) -> Value {
             "url": s.url,
             "has_api_key": has_key,
             "watch_folder": s.watch_folder,
-            "auto_install": s.auto_install,
-            "default_console": s.default_console,
-            "non_pkg_action": s.non_pkg_action,
-            "upload_dest": s.upload_dest,
             "min_seeders": s.min_seeders,
-            "delete_after_install": s.delete_after_install,
-            "delete_extracted_after_install": s.delete_extracted_after_install,
         },
         "status": {
             "configured": s.configured(has_key),

@@ -27,7 +27,6 @@ pub(crate) fn router(state: ProwlarrState) -> Router {
         .route("/api/prowlarr/imports/scan", post(post_scan))
         .route("/api/prowlarr/imports/{id}/run", post(post_run))
         .route("/api/prowlarr/imports/{id}/remove", post(post_remove))
-        .route("/api/prowlarr/cleanup", post(post_cleanup))
         .with_state(state)
 }
 
@@ -65,16 +64,14 @@ fn upstream_error(e: client::ApiError) -> Response {
 }
 
 /// `GET /api/prowlarr/settings` — `{settings, status}`: the URL, whether an API key is saved
-/// (`has_api_key`, never the key), watch folder, console and upload choices, and whether the
+/// (`has_api_key`, never the key), the watch folders and the minimum seeders, and whether the
 /// watcher is running.
 async fn get_settings(State(state): State<ProwlarrState>) -> Response {
     Json(state.view()).into_response()
 }
 
 /// `PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `watch_folder`,
-/// `auto_install`, `default_console`, `non_pkg_action`, `upload_dest`, `min_seeders`,
-/// `delete_after_install`, `delete_extracted_after_install`); `api_key: ""` removes the saved
-/// key. Answers the new `{settings, status}`.
+/// `min_seeders`); `api_key: ""` removes the saved key. Answers the new `{settings, status}`.
 async fn put_settings(State(state): State<ProwlarrState>, Json(patch): Json<Patch>) -> Response {
     match state.update(patch) {
         Ok(view) => Json(view).into_response(),
@@ -309,30 +306,22 @@ async fn post_scan(State(state): State<ProwlarrState>) -> Response {
 
 #[derive(Debug, Default, Deserialize)]
 struct RunBody {
-    #[serde(default)]
-    console: Option<String>,
-    #[serde(default)]
-    dest: Option<String>,
-    /// For retrying a failed archive unpack: a RAR password.
+    /// For a password-protected RAR: its password.
     #[serde(default)]
     password: Option<String>,
 }
 
-/// `POST /api/prowlarr/imports/{id}/run` `{console?, dest?, password?}` — queue one import
-/// now: a `.pkg` is installed on `console` (default: the default console), other content is
-/// uploaded to `dest` (default: `upload_dest`). On a failed archive it unpacks it again, with
-/// `password` when the RAR is encrypted. Answers `{ok: true, item}` with the item now queued
-/// (or, for an archive, unpacked).
+/// `POST /api/prowlarr/imports/{id}/run` `{password?}` — unpack an archive now (or try again
+/// after a failed unpack), with `password` when the RAR is encrypted. Packages, files and
+/// folders are not installed or uploaded from here: the app hands them to Upload & Install or
+/// Workshop. Answers `{ok: true, item}` with the archive's new state.
 async fn post_run(
     State(state): State<ProwlarrState>,
     AxumPath(id): AxumPath<String>,
     body: Option<Json<RunBody>>,
 ) -> Response {
     let body = body.map(|Json(body)| body).unwrap_or_default();
-    match state
-        .run_import(&id, body.console, body.dest, body.password.as_deref())
-        .await
-    {
+    match state.run_import(&id, body.password.as_deref()).await {
         Ok(item) => Json(json!({ "ok": true, "item": item })).into_response(),
         Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
         Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),
@@ -359,19 +348,6 @@ async fn post_remove(
 ) -> Response {
     let body = body.map(|Json(body)| body).unwrap_or_default();
     match state.remove_import(&id, body.delete_files).await {
-        Ok(view) => Json(view).into_response(),
-        Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
-        Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),
-        Err(RunError::Conflict(message)) => error(StatusCode::CONFLICT, "conflict", message),
-        Err(RunError::Queue(message)) => error(StatusCode::BAD_GATEWAY, "queue_error", message),
-    }
-}
-
-/// `POST /api/prowlarr/cleanup` — delete the unpacked `.extracted` copies of archives whose
-/// packages are all finished (done, ignored or no longer listed). Archive files and downloads
-/// are kept. Answers `{ok, removed}` with how many folders were deleted.
-async fn post_cleanup(State(state): State<ProwlarrState>) -> Response {
-    match state.cleanup_extracted().await {
         Ok(view) => Json(view).into_response(),
         Err(RunError::NotFound(message)) => error(StatusCode::NOT_FOUND, "not_found", message),
         Err(RunError::Bad(message)) => error(StatusCode::BAD_REQUEST, "bad_request", message),

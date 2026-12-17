@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{Data, NonPkgAction, ProwlarrState, Settings, STABLE_MS};
+use super::{Data, ProwlarrState, STABLE_MS};
 
 /// How many finished imports are kept in the ledger (the newest are kept).
 pub(crate) const MAX_ITEMS: usize = 200;
@@ -195,33 +195,6 @@ pub(crate) struct Candidate {
     pub(crate) group: String,
 }
 
-/// What a finished item should do next.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Action {
-    Install {
-        console: String,
-    },
-    UploadFile {
-        console: String,
-        src: String,
-        dest: String,
-    },
-    UploadDir {
-        console: String,
-        src: String,
-        dest_root: String,
-    },
-    /// Unpack an archive into the hidden `.extracted` folder, then record what it held.
-    ExtractArchive,
-}
-
-/// An item recorded by a scan that still has to go into the engine queue (or be unpacked).
-#[derive(Debug)]
-pub(crate) struct PendingAction {
-    pub(crate) item_id: String,
-    action: Action,
-}
-
 /// Why `POST /api/prowlarr/imports/{id}/run` refused.
 #[derive(Debug)]
 pub(crate) enum RunError {
@@ -264,18 +237,6 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-/// `dest` on the console plus `name`: `/data/ps5upload` and `a.pkg` → `/data/ps5upload/a.pkg`;
-/// `/` and `a.pkg` → `/a.pkg`.
-pub(crate) fn join_console_path(dest: &str, name: &str) -> String {
-    let dest = dest.trim().trim_end_matches('/');
-    let name = name.trim_start_matches('/');
-    if dest.is_empty() {
-        format!("/{name}")
-    } else {
-        format!("{dest}/{name}")
-    }
 }
 
 /// Walks one top-level entry: total size, file count, newest modification, any `.!qB`, and
@@ -695,84 +656,24 @@ pub(crate) fn item_id(kind: Kind, path: &Path, size: u64, modified_ms: u64) -> S
     format!("imp-{hex}")
 }
 
-/// What a newly seen item's status is before anything is queued: ignored content is marked so
-/// at once; everything else waits as ready.
-fn initial_status(_settings: &Settings, _kind: Kind) -> ImportStatus {
-    ImportStatus::Ready
-}
-
-/// What the settings say to do with an item by themselves. `None`: it waits as ready.
-pub(crate) fn plan_action(settings: &Settings, item: &Item) -> Option<Action> {
-    let console = settings.default_console.trim();
-    if console.is_empty() {
-        return None;
-    }
-    match item.kind {
-        Kind::Pkg => settings.auto_install.then(|| Action::Install {
-            console: console.to_string(),
-        }),
-        Kind::Archive => None,
-        Kind::Other => {
-            if settings.non_pkg_action != NonPkgAction::Send
-                || settings.upload_dest.trim().is_empty()
-            {
-                return None;
-            }
-            Some(Action::UploadFile {
-                console: console.to_string(),
-                src: item.path.clone(),
-                dest: join_console_path(&settings.upload_dest, &item.name),
-            })
-        }
-        Kind::Folder => {
-            if settings.non_pkg_action != NonPkgAction::Send
-                || settings.upload_dest.trim().is_empty()
-            {
-                return None;
-            }
-            Some(Action::UploadDir {
-                console: console.to_string(),
-                src: item.path.clone(),
-                dest_root: join_console_path(&settings.upload_dest, &item.name),
-            })
-        }
-    }
-}
-
-/// Records one finished candidate in the ledger. Returns the action to queue, when the settings
-/// ask for one. A candidate already known (same path, size and modification) is left alone;
-/// a newer copy replaces an item that is not queued.
-pub(crate) fn record_candidate(
-    data: &mut Data,
-    candidate: Candidate,
-    now_ms: u64,
-) -> Option<PendingAction> {
+/// Records one finished candidate in the ledger. A candidate already known (same path, size and
+/// modification) is left alone (game info is read for an older package that lacks it); a newer
+/// copy replaces an item that is not being unpacked.
+pub(crate) fn record_candidate(data: &mut Data, candidate: Candidate, now_ms: u64) {
     let path = candidate.path.to_string_lossy().into_owned();
     if let Some(position) = data.ledger.items.iter().position(|item| item.path == path) {
         let existing = &mut data.ledger.items[position];
         if existing.size == candidate.size && existing.modified_ms == candidate.modified_ms {
-            // A package recorded by an engine before game info was read gets it now.
             if candidate.kind == Kind::Pkg && existing.package.is_none() {
                 existing.package = read_package_info(&candidate.path);
             }
-            // An archive recorded by an engine before archives were unpacked is unpacked now.
-            if candidate.kind == Kind::Archive
-                && existing.status == ImportStatus::Ready
-                && existing.extracted_to.is_none()
-            {
-                return Some(PendingAction {
-                    item_id: existing.id.clone(),
-                    action: Action::ExtractArchive,
-                });
-            }
-            return None;
+            return;
         }
-        if existing.status == ImportStatus::Queued || existing.status == ImportStatus::Extracting {
-            return None;
+        if existing.status == ImportStatus::Extracting {
+            return;
         }
         data.ledger.items.remove(position);
     }
-    let status = initial_status(&data.settings, candidate.kind);
     let package = if candidate.kind == Kind::Pkg {
         read_package_info(&candidate.path)
     } else {
@@ -792,7 +693,7 @@ pub(crate) fn record_candidate(
         size: candidate.size,
         modified_ms: candidate.modified_ms,
         detected_ms: now_ms,
-        status,
+        status: ImportStatus::Ready,
         console: None,
         queue_item: None,
         error: None,
@@ -801,23 +702,13 @@ pub(crate) fn record_candidate(
         progress_done: None,
         progress_total: None,
     };
-    let action = if status == ImportStatus::Ignored {
-        None
-    } else if candidate.kind == Kind::Archive {
-        Some(Action::ExtractArchive)
-    } else {
-        plan_action(&data.settings, &item)
-    };
-    let item_id = item.id.clone();
     data.ledger.items.insert(0, item);
     data.ledger.enforce_cap();
     super::mark_grab_arrived(data, now_ms);
-    action.map(|action| PendingAction { item_id, action })
 }
 
 impl ProwlarrState {
-    /// One look at the watch folder: scan, record, queue what the settings say to queue, and
-    /// bring the ledger's queued items up to date with the engine queue.
+    /// One look at the watch folders: scan, record new finished downloads, prune gone entries.
     pub(crate) async fn tick(&self) {
         self.tick_at(crate::now_ms(), STABLE_MS).await;
     }
@@ -834,22 +725,18 @@ impl ProwlarrState {
             folders
         };
         if folders.is_empty() {
-            self.sync_queue();
             return;
         }
         let state = self.clone();
-        let scan = tokio::task::spawn_blocking(move || {
+        let _ = tokio::task::spawn_blocking(move || {
             let mut data = state.lock();
-            let mut pending = Vec::new();
             let mut errors: Vec<String> = Vec::new();
             for folder in &folders {
                 match scan_folder(Path::new(folder), &mut data.seen, now, stable_ms) {
                     Err(problem) => errors.push(problem),
                     Ok(candidates) => {
                         for candidate in candidates {
-                            if let Some(action) = record_candidate(&mut data, candidate, now) {
-                                pending.push(action);
-                            }
+                            record_candidate(&mut data, candidate, now);
                         }
                     }
                 }
@@ -861,123 +748,28 @@ impl ProwlarrState {
             } else {
                 Some(errors.join(" "))
             };
-            // Base before its update before its DLC: the queue installs in this order.
-            let rank = |kind: Option<&str>| match kind {
-                Some("base") => 0u8,
-                Some("patch") => 1,
-                Some("dlc") => 2,
-                _ => 3,
-            };
-            pending.sort_by_key(|action| {
-                data.ledger
-                    .items
-                    .iter()
-                    .find(|item| item.id == action.item_id)
-                    .map(|item| rank(item.package.as_ref().map(|p| p.kind.as_str())))
-                    .unwrap_or(3)
-            });
             state.save_best_effort(&data);
-            pending
         })
-        .await
-        .unwrap_or_default();
-
-        let mut pending = scan;
-        while let Some(action) = pending.pop() {
-            pending.extend(self.run_pending(action).await);
-        }
-        self.sync_queue();
+        .await;
     }
 
-    /// Runs one pending action. Queue actions return nothing new; unpacking an archive returns
-    /// the actions for what it held (a `.pkg` to install, another archive to unpack, ...).
-    async fn run_pending(&self, pending: PendingAction) -> Vec<PendingAction> {
-        if pending.action == Action::ExtractArchive {
-            return self.extract_pending(&pending.item_id, None).await;
-        }
-        let item = {
-            let data = self.lock();
-            data.ledger
-                .items
-                .iter()
-                .find(|item| item.id == pending.item_id)
-                .cloned()
-        };
-        let Some(item) = item else {
-            return Vec::new();
-        };
-        let (kind, console, request) = match &pending.action {
-            Action::Install { console } => (
-                "install",
-                console.clone(),
-                json!({ "source": { "host_file": item.path } }),
-            ),
-            Action::UploadFile { console, src, dest } => (
-                "upload_file",
-                console.clone(),
-                json!({ "src": src, "dest": dest }),
-            ),
-            Action::UploadDir {
-                console,
-                src,
-                dest_root,
-            } => (
-                "upload_dir",
-                console.clone(),
-                json!({ "src_dir": src, "dest_root": dest_root }),
-            ),
-            Action::ExtractArchive => unreachable!("handled above"),
-        };
-        let label = format!("Prowlarr: {}", item.name);
-        let result = self
-            .queue()
-            .add_item(kind, &console, request, Some(label))
-            .await;
-        let mut data = self.lock();
-        if let Some(entry) = data
-            .ledger
-            .items
-            .iter_mut()
-            .find(|entry| entry.id == pending.item_id)
-        {
-            match result {
-                Ok(view) => {
-                    entry.status = ImportStatus::Queued;
-                    entry.console = Some(console.clone());
-                    entry.queue_item = view.get("id").and_then(Value::as_str).map(str::to_string);
-                    entry.error = None;
-                    crate::log_info!(
-                        "prowlarr: queued {} ({}) for {console}",
-                        entry.name,
-                        entry.kind.as_str()
-                    );
-                }
-                Err(problem) => {
-                    entry.error = Some(problem);
-                }
-            }
-        }
-        self.save_best_effort(&data);
-        Vec::new()
-    }
-
-    /// Unpacks an archive item into `<watch>/.extracted/<item id>/`, marks the archive
-    /// `extracted` and records what it held: one item per `.pkg` (with the game info read from
-    /// the package), nested archives to unpack in turn, or the folder/file itself for
-    /// Upload & Install. Returns the actions for the new items (for example auto-install).
-    async fn extract_pending(&self, item_id: &str, password: Option<&str>) -> Vec<PendingAction> {
+    /// Unpacks an archive item into `<watch>/.extracted/<item id>/` (the watch folder the
+    /// archive sits in), marks the archive `extracted` and records what it held: one item per
+    /// `.pkg` (with the game info read from the package), nested archives, or the unpacked
+    /// folder/file itself for Upload & Install or Workshop. Progress is reported on the item
+    /// while it runs.
+    async fn extract_pending(&self, item_id: &str, password: Option<&str>) {
         let (archive, folder) = {
             let mut data = self.lock();
             let folders = super::watch_folders(&data.settings);
             let Some(item) = data.ledger.items.iter_mut().find(|i| i.id == item_id) else {
-                return Vec::new();
+                return;
             };
             item.status = ImportStatus::Extracting;
             item.error = None;
             item.progress_done = None;
             item.progress_total = None;
             let archive = item.clone();
-            // The unpacked copy lives under the watch folder the archive sits in.
             let folder = folders
                 .iter()
                 .find(|folder| Path::new(&archive.path).starts_with(folder))
@@ -994,7 +786,7 @@ impl ProwlarrState {
                 entry.error = Some("The watch folder is not set any more.".to_string());
             }
             self.save_best_effort(&data);
-            return Vec::new();
+            return;
         }
         let dest = Path::new(&folder).join(".extracted").join(item_id);
         let _ = ps5upload_core::archive_extract::remove_path_retrying(&dest);
@@ -1039,11 +831,11 @@ impl ProwlarrState {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 self.fail_extract(item_id, &archive.name, &e.to_string());
-                return Vec::new();
+                return;
             }
             Err(e) => {
                 self.fail_extract(item_id, &archive.name, &e.to_string());
-                return Vec::new();
+                return;
             }
         }
         let mut data = self.lock();
@@ -1056,11 +848,8 @@ impl ProwlarrState {
             .unwrap_or(archive.clone());
         let candidates = extracted_candidates(&dest, &archive_now);
         let now = crate::now_ms();
-        let mut pending: Vec<PendingAction> = Vec::new();
         for candidate in &candidates {
-            if let Some(action) = record_candidate(&mut data, candidate.clone(), now) {
-                pending.push(action);
-            }
+            record_candidate(&mut data, candidate.clone(), now);
         }
         if let Some(entry) = data.ledger.items.iter_mut().find(|i| i.id == item_id) {
             if candidates.is_empty() {
@@ -1081,23 +870,7 @@ impl ProwlarrState {
                 );
             }
         }
-        // Base before its update before its DLC, as in the watch-folder scan.
-        let rank = |kind: Option<&str>| match kind {
-            Some("base") => 0u8,
-            Some("patch") => 1,
-            Some("dlc") => 2,
-            _ => 3,
-        };
-        pending.sort_by_key(|action| {
-            data.ledger
-                .items
-                .iter()
-                .find(|item| item.id == action.item_id)
-                .map(|item| rank(item.package.as_ref().map(|p| p.kind.as_str())))
-                .unwrap_or(3)
-        });
         self.save_best_effort(&data);
-        pending
     }
 
     fn fail_extract(&self, item_id: &str, name: &str, why: &str) {
@@ -1212,237 +985,9 @@ impl ProwlarrState {
         Ok(json!({ "ok": true, "id": id }))
     }
 
-    /// Deletes the unpacked `.extracted` copies of archives whose packages are all finished
-    /// (done, ignored or no longer listed), so disk space can be freed without touching the
-    /// archives or the downloads. Answers `{ok, removed}` with how many folders were deleted.
-    pub(crate) async fn cleanup_extracted(&self) -> Result<Value, RunError> {
-        let dirs = {
-            let mut data = self.lock();
-            let folders = super::watch_folders(&data.settings);
-            if folders.is_empty() {
-                return Err(RunError::Bad(
-                    "Set the watch folder first: files are only deleted inside it.".to_string(),
-                ));
-            }
-            let mut dirs: Vec<PathBuf> = Vec::new();
-            for item in &data.ledger.items {
-                let Some(extracted) = &item.extracted_to else {
-                    continue;
-                };
-                let dir = PathBuf::from(extracted);
-                if !folders.iter().any(|f| dir.starts_with(f)) || dirs.contains(&dir) {
-                    continue;
-                }
-                // Anything inside still needed (ready, queued, unpacking, or failed for a retry)
-                // keeps the folder.
-                let active = data.ledger.items.iter().any(|other| {
-                    matches!(
-                        other.status,
-                        ImportStatus::Ready
-                            | ImportStatus::Queued
-                            | ImportStatus::Extracting
-                            | ImportStatus::Failed
-                    ) && Path::new(&other.path).starts_with(&dir)
-                });
-                if !active {
-                    dirs.push(dir);
-                }
-            }
-            for dir in &dirs {
-                for item in data.ledger.items.iter_mut() {
-                    if item
-                        .extracted_to
-                        .as_deref()
-                        .is_some_and(|e| Path::new(e) == dir)
-                    {
-                        item.extracted_to = None;
-                    }
-                }
-            }
-            if !dirs.is_empty() {
-                self.save_best_effort(&data);
-            }
-            dirs
-        };
-        let count = dirs.len();
-        if dirs.is_empty() {
-            return Ok(json!({ "ok": true, "removed": 0 }));
-        }
-        let deleted = tokio::task::spawn_blocking(move || -> Result<(), String> {
-            for dir in dirs {
-                if dir.exists() {
-                    ps5upload_core::archive_extract::remove_path_retrying(&dir)
-                        .map_err(|e| format!("could not delete {}: {e}", dir.display()))?;
-                }
-            }
-            Ok(())
-        })
-        .await;
-        match deleted {
-            Ok(Ok(())) => {
-                crate::log_info!("prowlarr: cleaned {count} unpacked archive folder(s)");
-                Ok(json!({ "ok": true, "removed": count }))
-            }
-            Ok(Err(problem)) => Err(RunError::Queue(problem)),
-            Err(problem) => Err(RunError::Queue(problem.to_string())),
-        }
-    }
-
-    /// Brings queued items' statuses up to date with the engine queue (done, failed, stopped),
-    /// and deletes files the settings say to delete once an install finished.
-    pub(crate) fn sync_queue(&self) {
-        let queued: Vec<(String, String)> = {
-            let data = self.lock();
-            data.ledger
-                .items
-                .iter()
-                .filter(|item| item.status == ImportStatus::Queued)
-                .filter_map(|item| {
-                    item.queue_item
-                        .clone()
-                        .map(|queue_item| (item.id.clone(), queue_item))
-                })
-                .collect()
-        };
-        if queued.is_empty() {
-            return;
-        }
-        let mut data = self.lock();
-        let mut changed = false;
-        let mut newly_done: Vec<String> = Vec::new();
-        for (item_id, queue_item) in queued {
-            let Some(view) = self.queue().item_view(&queue_item) else {
-                // Removed from the queue in the app: the import can be run again.
-                if let Some(entry) = data.ledger.items.iter_mut().find(|item| item.id == item_id) {
-                    entry.status = ImportStatus::Failed;
-                    entry.error = Some(
-                        "The queue item is no longer in the engine queue. Run the import again \
-                         to retry."
-                            .to_string(),
-                    );
-                    changed = true;
-                }
-                continue;
-            };
-            let queue_status = view.get("status").and_then(Value::as_str).unwrap_or("");
-            let next = match queue_status {
-                "done" => Some(ImportStatus::Done),
-                "failed" | "cancelled" | "interrupted" => Some(ImportStatus::Failed),
-                _ => None,
-            };
-            let Some(next) = next else {
-                continue;
-            };
-            if let Some(entry) = data.ledger.items.iter_mut().find(|item| item.id == item_id) {
-                if entry.status != next {
-                    entry.status = next;
-                    if next == ImportStatus::Done {
-                        newly_done.push(item_id.clone());
-                    }
-                    if next == ImportStatus::Failed {
-                        entry.error = view
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .or_else(|| entry.error.clone());
-                    }
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            return;
-        }
-        // Files the settings say to remove now that the install (or upload) finished.
-        let settings = data.settings.clone();
-        let folders = super::watch_folders(&settings);
-        let extracted_roots: Vec<PathBuf> = folders
-            .iter()
-            .map(|folder| Path::new(folder).join(".extracted"))
-            .collect();
-        let mut files_to_delete: Vec<(String, PathBuf)> = Vec::new();
-        let mut dirs_to_delete: Vec<PathBuf> = Vec::new();
-        for item_id in &newly_done {
-            let Some(entry) = data.ledger.items.iter().find(|item| &item.id == item_id) else {
-                continue;
-            };
-            let path = PathBuf::from(&entry.path);
-            let inside_watch = folders.iter().any(|folder| path.starts_with(folder));
-            if entry.kind == Kind::Pkg && settings.delete_after_install && inside_watch {
-                files_to_delete.push((item_id.clone(), path.clone()));
-            }
-            if settings.delete_extracted_after_install {
-                for root in &extracted_roots {
-                    let Ok(rel) = path.strip_prefix(root) else {
-                        continue;
-                    };
-                    let Some(first) = rel.components().next() else {
-                        continue;
-                    };
-                    let dir = root.join(first.as_os_str());
-                    if dirs_to_delete.contains(&dir) {
-                        continue;
-                    }
-                    // Keep the unpacked copy while anything else inside it still needs its files
-                    // (ready, queued, unpacking, or failed for a retry).
-                    let active = data.ledger.items.iter().any(|item| {
-                        matches!(
-                            item.status,
-                            ImportStatus::Ready
-                                | ImportStatus::Queued
-                                | ImportStatus::Extracting
-                                | ImportStatus::Failed
-                        ) && Path::new(&item.path).starts_with(&dir)
-                    });
-                    if !active {
-                        dirs_to_delete.push(dir);
-                    }
-                }
-            }
-        }
-        for dir in &dirs_to_delete {
-            for entry in data.ledger.items.iter_mut() {
-                if entry
-                    .extracted_to
-                    .as_deref()
-                    .is_some_and(|e| Path::new(e) == dir)
-                {
-                    entry.extracted_to = None;
-                }
-            }
-        }
-        self.save_best_effort(&data);
-        drop(data);
-        for (item_id, path) in files_to_delete {
-            match ps5upload_core::archive_extract::remove_path_retrying(&path) {
-                Ok(()) => crate::log_info!("prowlarr: deleted {} after install", path.display()),
-                Err(e) => {
-                    crate::log_warn!("prowlarr: could not delete {}: {e}", path.display());
-                    let mut data = self.lock();
-                    if let Some(entry) =
-                        data.ledger.items.iter_mut().find(|item| item.id == item_id)
-                    {
-                        entry.error = Some(format!(
-                            "Installed, but the package file could not be deleted: {e}"
-                        ));
-                    }
-                    self.save_best_effort(&data);
-                }
-            }
-        }
-        for dir in dirs_to_delete {
-            match ps5upload_core::archive_extract::remove_path_retrying(&dir) {
-                Ok(()) => crate::log_info!("prowlarr: deleted unpacked {}", dir.display()),
-                Err(e) => crate::log_warn!("prowlarr: could not delete {}: {e}", dir.display()),
-            }
-        }
-    }
-
-    /// `{items: [...], grabs: [...]}` for `GET /api/prowlarr/imports`: imports with queued items
-    /// brought up to date, and grabs sent to Prowlarr's download client that no import has
-    /// followed yet (up to a day).
+    /// `{items: [...], grabs: [...]}` for `GET /api/prowlarr/imports`: the imports newest first,
+    /// and grabs sent to Prowlarr's download client that no import has followed yet (up to a day).
     pub(crate) fn imports_view(&self) -> Value {
-        self.sync_queue();
         let data = self.lock();
         let now = crate::now_ms();
         const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -1456,143 +1001,44 @@ impl ProwlarrState {
         json!({ "items": data.ledger.items, "grabs": grabs })
     }
 
-    /// Queues one item now (auto-install off, or a retry, or an upload of other content).
+    /// Unpacks an archive (ready, or failed and tried again with `password` for a protected
+    /// RAR). Packages, files and folders are sent from Upload & Install, or opened in Workshop;
+    /// the Prowlarr screen hands them over there.
     pub(crate) async fn run_import(
         &self,
         id: &str,
-        console_override: Option<String>,
-        dest_override: Option<String>,
         password: Option<&str>,
     ) -> Result<Value, RunError> {
-        let (settings, item) = {
+        let item = {
             let data = self.lock();
-            let item = data
-                .ledger
+            data.ledger
                 .items
                 .iter()
                 .find(|item| item.id == id)
                 .cloned()
-                .ok_or_else(|| RunError::NotFound(format!("no import {id}")))?;
-            (data.settings.clone(), item)
+                .ok_or_else(|| RunError::NotFound(format!("no import {id}")))?
         };
-        if item.status == ImportStatus::Queued {
+        if item.status == ImportStatus::Extracting {
             return Err(RunError::Conflict(
-                "this item is already in the engine queue".to_string(),
+                "this item is being unpacked right now".to_string(),
             ));
         }
-        let console = console_override
-            .map(|c| c.trim().to_string())
-            .filter(|c| !c.is_empty())
-            .or_else(|| {
-                let default = settings.default_console.trim();
-                (!default.is_empty()).then(|| default.to_string())
-            });
-        let dest = dest_override
-            .map(|d| d.trim().to_string())
-            .filter(|d| !d.is_empty())
-            .unwrap_or_else(|| settings.upload_dest.clone());
-        let (kind, request, console_used) = match item.kind {
-            Kind::Pkg => {
-                let console = console.ok_or_else(|| {
-                    RunError::Bad(
-                        "Choose a console for this install, or set a default console in the \
-                         settings."
-                            .to_string(),
-                    )
-                })?;
-                (
-                    "install",
-                    json!({ "source": { "host_file": item.path } }),
-                    console,
-                )
-            }
-            Kind::Archive => {
-                if item.status != ImportStatus::Failed {
-                    return Err(RunError::Bad(
-                        "Archives are unpacked by themselves: what they held appears as separate \
-                         imports."
-                            .to_string(),
-                    ));
-                }
-                // A failed unpack can be tried again now that the archive is complete.
-                let mut more = self.extract_pending(id, password).await;
-                while let Some(action) = more.pop() {
-                    more.extend(self.run_pending(action).await);
-                }
-                let data = self.lock();
-                let updated = data
-                    .ledger
-                    .items
-                    .iter()
-                    .find(|item| item.id == id)
-                    .cloned()
-                    .ok_or_else(|| RunError::NotFound(format!("no import {id}")))?;
-                return Ok(json!(updated));
-            }
-            Kind::Other => {
-                let console = console.ok_or_else(|| {
-                    RunError::Bad("Choose a console to upload this file to.".to_string())
-                })?;
-                if dest.is_empty() {
-                    return Err(RunError::Bad(
-                        "Set an upload destination first (Settings › Prowlarr).".to_string(),
-                    ));
-                }
-                (
-                    "upload_file",
-                    json!({
-                        "src": item.path,
-                        "dest": join_console_path(&dest, &item.name),
-                    }),
-                    console,
-                )
-            }
-            Kind::Folder => {
-                let console = console.ok_or_else(|| {
-                    RunError::Bad("Choose a console to upload this folder to.".to_string())
-                })?;
-                if dest.is_empty() {
-                    return Err(RunError::Bad(
-                        "Set an upload destination first (Settings › Prowlarr).".to_string(),
-                    ));
-                }
-                (
-                    "upload_dir",
-                    json!({
-                        "src_dir": item.path,
-                        "dest_root": join_console_path(&dest, &item.name),
-                    }),
-                    console,
-                )
-            }
-        };
-        let label = format!("Prowlarr: {}", item.name);
-        let result = self
-            .queue()
-            .add_item(kind, &console_used, request, Some(label))
-            .await;
-        let mut data = self.lock();
-        let entry = data
+        if item.kind != Kind::Archive {
+            return Err(RunError::Bad(
+                "Packages, files and folders are sent from Upload & Install, or opened in \
+                 Workshop."
+                    .to_string(),
+            ));
+        }
+        self.extract_pending(id, password).await;
+        let data = self.lock();
+        let updated = data
             .ledger
             .items
-            .iter_mut()
-            .find(|entry| entry.id == id)
+            .iter()
+            .find(|item| item.id == id)
+            .cloned()
             .ok_or_else(|| RunError::NotFound(format!("no import {id}")))?;
-        match result {
-            Ok(view) => {
-                entry.status = ImportStatus::Queued;
-                entry.console = Some(console_used);
-                entry.queue_item = view.get("id").and_then(Value::as_str).map(str::to_string);
-                entry.error = None;
-                let out = entry.clone();
-                self.save_best_effort(&data);
-                Ok(json!(out))
-            }
-            Err(problem) => {
-                entry.error = Some(problem.clone());
-                self.save_best_effort(&data);
-                Err(RunError::Queue(problem))
-            }
-        }
+        Ok(json!(updated))
     }
 }

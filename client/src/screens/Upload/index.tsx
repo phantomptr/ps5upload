@@ -64,7 +64,8 @@ import { hostOf } from "../../lib/addr";
 import { Modal } from "../../components/Modal";
 import { pushNotification } from "../../state/notifications";
 import { useRosterStore } from "../../state/roster";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
+import { takeHandOver } from "../../lib/convertFirst";
 import { gamePath, hasTitleId } from "../../lib/gamePage";
 import {
   PageHeader,
@@ -403,6 +404,19 @@ export default function UploadScreen({
       if (unlisten) safeUnlisten(unlisten);
     };
   }, [pickFile, pickFolder]);
+
+  // A file, folder or package handed over from another screen (e.g. a Prowlarr import):
+  // picked as if it had been dropped here, once per navigation.
+  const location = useLocation();
+  const handedState = location.state as { sendPath?: string; sendIsDir?: boolean } | null;
+  const handedPath = handedState?.sendPath;
+  useEffect(() => {
+    if (!handedPath || !takeHandOver(`${location.key}:send`)) return;
+    if (handedState?.sendIsDir) void pickFolder(handedPath);
+    else void pickFile(handedPath);
+    // Once per hand-over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handedPath]);
 
   /** Start or extend the review list; a single source picked before joins it. */
   const addToBatch = (entries: BatchEntry[]) => {

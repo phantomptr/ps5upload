@@ -11728,14 +11728,6 @@
         ],
         "type": "object"
       },
-      "NonPkgAction": {
-        "description": "What to do with finished downloads that are not a `.pkg`.",
-        "enum": [
-          "ignore",
-          "send"
-        ],
-        "type": "string"
-      },
       "NotifClearResult": {
         "description": "Result of clearing the notification ring.",
         "properties": {
@@ -15964,20 +15956,8 @@
       },
       "RunBody": {
         "properties": {
-          "console": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "dest": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "password": {
-            "description": "For retrying a failed archive unpack: a RAR password.",
+            "description": "For a password-protected RAR: its password.",
             "type": [
               "string",
               "null"
@@ -21463,50 +21443,10 @@
               "null"
             ]
           },
-          "auto_install": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "default_console": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "delete_after_install": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "delete_extracted_after_install": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "min_seeders": {
             "minimum": 0,
             "type": [
               "integer",
-              "null"
-            ]
-          },
-          "non_pkg_action": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/NonPkgAction"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "upload_dest": {
-            "type": [
-              "string",
               "null"
             ]
           },
@@ -40040,53 +39980,6 @@
         }
       }
     },
-    "/api/prowlarr/cleanup": {
-      "post": {
-        "description": "`POST /api/prowlarr/cleanup` — delete the unpacked `.extracted` copies of archives whose\npackages are all finished (done, ignored or no longer listed). Archive files and downloads\nare kept. Answers `{ok, removed}` with how many folders were deleted.",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "description": "Bad request"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "description": "Not found"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "description": "Conflict"
-          },
-          "502": {
-            "$ref": "#/components/responses/Error",
-            "description": "The console or remote end failed"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error",
-            "description": "Any other failure, in the same shape."
-          }
-        },
-        "summary": "Delete the unpacked `.extracted` copies of archives whose packages are all finished (done, ignored or no longer listed)",
-        "tags": [
-          "prowlarr"
-        ],
-        "x-ps5upload": {
-          "access": "loopback",
-          "response_schema": "json-unknown"
-        }
-      }
-    },
     "/api/prowlarr/grab": {
       "post": {
         "description": "`POST /api/prowlarr/grab` `{indexer_id, guid, title?}` — grab a release from the search\nresults: Prowlarr sends it to its download client, which saves it into its category's\nfolder, which the watcher then picks up. Prowlarr keeps a release only 30 minutes after a\nsearch (`404`): with `title` the engine searches once more and tries the grab again.",
@@ -40286,7 +40179,7 @@
     },
     "/api/prowlarr/imports/{id}/run": {
       "post": {
-        "description": "`POST /api/prowlarr/imports/{id}/run` `{console?, dest?, password?}` — queue one import\nnow: a `.pkg` is installed on `console` (default: the default console), other content is\nuploaded to `dest` (default: `upload_dest`). On a failed archive it unpacks it again, with\n`password` when the RAR is encrypted. Answers `{ok: true, item}` with the item now queued\n(or, for an archive, unpacked).",
+        "description": "`POST /api/prowlarr/imports/{id}/run` `{password?}` — unpack an archive now (or try again\nafter a failed unpack), with `password` when the RAR is encrypted. Packages, files and\nfolders are not installed or uploaded from here: the app hands them to Upload & Install or\nWorkshop. Answers `{ok: true, item}` with the archive's new state.",
         "parameters": [
           {
             "in": "path",
@@ -40349,18 +40242,12 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Queue one import now: a `.pkg` is installed on `console` (default: the default console), other content is uploaded to `dest` (default: `upload_dest`)",
+        "summary": "Unpack an archive now (or try again after a failed unpack), with `password` when the RAR is encrypted",
         "tags": [
           "prowlarr"
         ],
         "x-ps5upload": {
           "access": "loopback",
-          "console": {
-            "aliases": [],
-            "in": "body",
-            "name": "console",
-            "required": false
-          },
           "response_schema": "literal"
         }
       }
@@ -40488,7 +40375,7 @@
     },
     "/api/prowlarr/settings": {
       "get": {
-        "description": "`GET /api/prowlarr/settings` — `{settings, status}`: the URL, whether an API key is saved\n(`has_api_key`, never the key), watch folder, console and upload choices, and whether the\nwatcher is running.",
+        "description": "`GET /api/prowlarr/settings` — `{settings, status}`: the URL, whether an API key is saved\n(`has_api_key`, never the key), the watch folders and the minimum seeders, and whether the\nwatcher is running.",
         "responses": {
           "200": {
             "content": {
@@ -40516,7 +40403,7 @@
         }
       },
       "put": {
-        "description": "`PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `watch_folder`,\n`auto_install`, `default_console`, `non_pkg_action`, `upload_dest`, `min_seeders`,\n`delete_after_install`, `delete_extracted_after_install`); `api_key: \"\"` removes the saved\nkey. Answers the new `{settings, status}`.",
+        "description": "`PUT /api/prowlarr/settings` — change any of the settings (`url`, `api_key`, `watch_folder`,\n`min_seeders`); `api_key: \"\"` removes the saved key. Answers the new `{settings, status}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -40553,6 +40440,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
+        "summary": "Change any of the settings (`url`, `api_key`, `watch_folder`, `min_seeders`); `api_key: \"\"` removes the saved key",
         "tags": [
           "prowlarr"
         ],

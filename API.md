@@ -277,105 +277,76 @@ Known gaps:
 ## Prowlarr
 
 `/api/prowlarr/*` connects the engine to a Prowlarr server: search every indexer, grab a
-release into the download client Prowlarr is set up with, and bring whatever lands in a watch
-folder to the PS5. The engine never talks to the torrent client itself; Prowlarr's own grab does
-(`POST /api/v1/search`), and its download client saves into a category folder the engine watches.
-`watch_folder` may hold several folders, one per line (for example a torrent category and a
-Usenet client's folder).
+release into the download client Prowlarr is set up with, and list what lands in the watch
+folders so the app can hand it to Upload & Install or Workshop. The engine never talks to the
+torrent client itself and never installs, uploads or unpacks anything by itself: Prowlarr's own
+grab does (`POST /api/v1/search`), and `watch_folder` holds one or more folders, one per line
+(for example a torrent category and a Usenet client's folder).
 
 ```sh
 # Save the connection. The API key is sealed on disk and never returned again.
 curl -s -X PUT http://127.0.0.1:19113/api/prowlarr/settings -H 'content-type: application/json' -d \
   '{"url":"http://127.0.0.1:9696","api_key":"<prowlarr api key>",
-    "watch_folder":"/downloads/prowlarr","auto_install":true,"default_console":"192.168.1.100"}'
+    "watch_folder":"/downloads/prowlarr","min_seeders":0}'
 # Test the connection: version, indexers, download clients (each with its category), warnings.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/test -H 'content-type: application/json' -d '{}'
 # Search (comma-separated category / indexer ids; limit 1-300, default 100).
-curl -s 'http://127.0.0.1:19113/api/prowlarr/search?query=ps5&categories=1000&limit=25'
+curl -s 'http://127.0.0.1:19113/api/prowlarr/search?query=ps5&categories=1000,1080,1180&limit=25'
 # Grab one result from those search results: Prowlarr sends it to its download client.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/grab -H 'content-type: application/json' -d \
   '{"indexer_id":2,"guid":"<guid from the search>","title":"<title>","indexer":"<indexer>","size":123,"protocol":"torrent"}'
-# What the watch folder has produced, where it is, and which grabs are still waiting.
+# What the watch folders have produced, and which grabs are still waiting.
 curl -s http://127.0.0.1:19113/api/prowlarr/imports
 # Forget an import (and optionally delete its files inside the watch folder).
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/remove \
   -H 'content-type: application/json' -d '{"delete_files":false}'
-# Delete the unpacked .extracted copies of unpacked archives whose packages are all finished.
-curl -s -X POST http://127.0.0.1:19113/api/prowlarr/cleanup'
-# Scan now, or queue one ready import on a console.
+# Scan now, or unpack one archive (password for an encrypted RAR).
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/run \
-  -H 'content-type: application/json' -d '{"console":"192.168.1.100"}'
+  -H 'content-type: application/json' -d '{}'
 ```
 
 - **Settings.** `GET /api/prowlarr/settings` answers `{settings, status}`: `url`, `has_api_key`
-  (never the key), `watch_folder`, `auto_install`, `default_console`, `non_pkg_action` (`ignore`
-  or `send`), `upload_dest`, `min_seeders`, `delete_after_install` (delete a `.pkg` from the
-  watch folder once its install finished; off by default so seeding keeps working) and
-  `delete_extracted_after_install` (delete an archive's unpacked copy under `.extracted` when
-  all its packages are installed); and whether the connection (`configured`) and the watcher
-  (`watching`, `folder_exists`) are up. `watch_folder` holds one or more folders, one per line;
-  `folder_exists` is true when every one of them exists, and `last_error` names any folder that
-  could not be read. `PUT` takes any of them; `api_key: ""` removes the saved key.
+  (never the key), `watch_folder` (one or more folders, one per line) and `min_seeders`; and
+  whether the connection (`configured`) and the watcher (`watching`, `folder_exists`) are up.
+  `folder_exists` is true when every watch folder exists, and `last_error` names any folder
+  that could not be read. `PUT` takes any of them; `api_key: ""` removes the saved key.
 - **Search.** Results are normalized (title, indexer, size, seeders, leechers, date, protocol,
   categories, `info_url`); Prowlarr's proxy `downloadUrl`/`magnetUrl` carry the API key and are
   never included. Results under `min_seeders` are left out; the rest are sorted by seeders,
   then newest first, and paged with `offset` and `limit`. Answers `{releases, total}`.
 - **Grab.** Prowlarr keeps a release 30 minutes after the search that returned it (`404`): the
   engine repeats the search once by `title` and tries the grab again. Prowlarr itself decides
-  the download client and its category (the engine sends no `downloadClientId`). `test` returns
-  every download client with its `category`, and warns when no client or indexer is enabled or
-  when enabled clients use different categories, so the watch folder can be set to the save
-  folder of the category grabs land in. Prowlarr's API does not expose the download client's
-  save path, so `watch_folder` stays a path on the engine's computer (for qBittorrent: the
-  category's save path).
+  the download client and its category. `test` returns every download client with its
+  `category`, and warns when no client or indexer is enabled or when enabled clients use
+  different categories, so the watch folders can be set to the save folder of the category
+  grabs land in. Prowlarr's API does not expose the download client's save path, so
+  `watch_folder` stays a path on the engine's computer.
 - **Imports.** `GET /api/prowlarr/imports` answers `{items, grabs}`. `grabs` are releases sent
-  to Prowlarr's download client that no import has followed yet (up to a day); the engine
-  never talks to the download client, so there is no percentage — the client's own screen has
-  progress. The first import recorded after a grab counts it as arrived. The watcher looks at
-  the watch folder every 5 seconds. A top-level entry is
-  finished when nothing in it ends in `.!qB` and its size and newest modification stay the same
-  for 10 seconds. A folder with `.pkg` files gives one item per `.pkg` (base, update and DLC
-  separately); a `.zip`, `.7z`, `.rar` (a single file, a `.partNN.rar` set or a `.rar` + `.rNN`
-  set), tar or `.zst` is one `archive` item, even when its parts sit loose in the watch folder;
-  anything else is `other` (or `folder` for a directory). A `.pkg` item carries `package` when
-  the header and PARAM.SFO could be read: `{title, title_id, app_ver, kind, platform,
-  content_id}` (`kind` is `base`, `patch` or `dlc`; `platform` is `ps5` or `ps4`).
-  An `archive` is unpacked by itself into the hidden `<watch>/.extracted/<item id>/` folder
-  (`status: extracting` with `progress_done` and `progress_total` bytes while it runs, then
-  `extracted`); what it held is recorded as its own items: each
-  `.pkg` found anywhere inside (with its `package` info), nested archives to unpack in turn, or
-  one `folder`/`other` item of the unpacked content for Upload & Install (`Send to PS5`). A
-  failed unpack leaves the archive `failed` with the error; `run` on it tries again. Disk space
-  for the unpacked copy is needed beside the archive until the `.extracted` folder is removed.
-  With `auto_install` on and a `default_console` set, packages are queued for installation in
-  order base, update, then DLC; otherwise they wait as `ready`. With `non_pkg_action: send`,
-  other content (including what an unpacked archive held when it is not a package) is uploaded
-  to `upload_dest`, or to `dest` named on `run`, on `default_console`; without `send` it waits
-  as `ready` so `run` can send it by hand (older engines marked such items `ignored`, which is
-  still read). `status` is `ready`, `queued`, `done`, `failed`, `ignored`, `extracting` or
-  `extracted`; a queued item names its `queue_item` and `console`.
-- **Run one now.** `POST /api/prowlarr/imports/{id}/run` takes `{console?, dest?, password?}`;
-  a ready `.pkg` is installed, other content is uploaded to `dest` (default `upload_dest`). A
-  failed archive is unpacked again, with `password` when the RAR is encrypted; an archive that
-  is not failed is refused (`400`) — it unpacks itself and its contents are separate items.
-- **Clean up unpacked copies.** `POST /api/prowlarr/cleanup` deletes the `.extracted` folders
-  of archives whose packages are all finished (done, ignored, or no longer listed); archive
-  files and downloads stay. Answers `{ok, removed}`.
+  to Prowlarr's download client that no import has followed yet (up to a day); the first import
+  recorded after a grab counts it as arrived. The watcher looks at the watch folders every 5
+  seconds: a top-level entry is finished when nothing in it ends in `.!qB` and its size and
+  newest modification stay the same for 10 seconds. A folder with `.pkg` files gives one item
+  per `.pkg` (base, update and DLC separately); a `.zip`, `.7z`, `.rar` (single file,
+  `.partNN.rar` set, or `.rar` + `.rNN` set), tar or `.zst` is one `archive` item, even when
+  its parts sit loose in the watch folder; anything else is `other` (or `folder` for a
+  directory). A `.pkg` item carries `package` when the header and PARAM.SFO could be read:
+  `{title, title_id, app_ver, kind, platform, content_id}` (`kind` is `base`, `patch` or `dlc`;
+  `platform` is `ps5` or `ps4`). Items are listed newest first and wait as `ready`: nothing is
+  installed, uploaded or unpacked by itself.
+- **Unpack an archive.** `POST /api/prowlarr/imports/{id}/run` `{password?}` unpacks an
+  `archive` item (ready, or failed to try again, with `password` for an encrypted RAR) into the
+  hidden `<watch folder>/.extracted/<item id>/` folder. While it runs the item is `extracting`
+  with `progress_done` and `progress_total` bytes; then it is `extracted` and what it held is
+  recorded as its own items: each `.pkg` found anywhere inside (with its `package` info),
+  nested archives, or one `folder`/`other` item of the unpacked content. A failed unpack is
+  `failed` with the error. Running a package, file or folder is refused (`400`): the app hands
+  those to Upload & Install or Workshop.
 - **Remove.** `POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` forgets an import. With
-  `delete_files: true` its file or folder inside the watch folder is deleted too (nothing
-  outside the watch folder is ever deleted), and for an archive its `.extracted` copy and the
-  items that came from it. A queued or unpacking item is refused (`409`). With
-  `delete_after_install` on, a `.pkg` is deleted once its install finishes; with
-  `delete_extracted_after_install` on, an archive's `.extracted` folder is deleted when its
-  last waiting package is installed (an archive file itself is only deleted by the first
-  setting or by hand).
-- **Usenet (`.nzb`).** Nothing is torrent-specific: `protocol` travels through from the search
-  results, and a grab goes to whichever download client Prowlarr has for that protocol. What a
-  Usenet client leaves in its category's completed folder is picked up the same way (a `.pkg`,
-  a folder of them, or archives to unpack). The watch folder must be that client's completed
-  downloads folder for the category; the stability wait applies there too, there is just no
-  `.!qB` marker to watch for.
+  `delete_files: true` its file or folder inside a watch folder is deleted too (nothing outside
+  the watch folders is ever deleted), and for an archive its `.extracted` copy and the items
+  that came from it. An item being unpacked is refused (`409`). `status` is `ready`, `failed`,
+  `extracting` or `extracted` (older engines' `ignored`, `queued` and `done` are still read).
 
 ## Events
 

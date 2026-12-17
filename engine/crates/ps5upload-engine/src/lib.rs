@@ -14450,7 +14450,7 @@ fn build_app_and_mcp(
     base: &str,
     queue: queue_api::QueueState,
 ) -> (Router, mcp::McpState, prowlarr::ProwlarrState) {
-    let prowlarr_state = prowlarr::ProwlarrState::from_env(queue.clone());
+    let prowlarr_state = prowlarr::ProwlarrState::from_env();
     let mcp_events = state.events_tx.clone();
     let ps5_addr = state.default_ps5_addr.clone();
     // Job snapshots onto the numbered feed of `GET /api/events`.

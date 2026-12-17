@@ -1622,36 +1622,6 @@ impl QueueState {
         self.kick(&console);
         Ok(view)
     }
-
-    /// Adds an item from inside the engine (the Prowlarr watcher): `request` is the route's
-    /// body without the console; the item goes at the end of the line on `console`. Answers
-    /// the item as `POST /api/queue` would.
-    pub(crate) async fn add_item(
-        &self,
-        kind: &str,
-        console: &str,
-        request: Value,
-        label: Option<String>,
-    ) -> Result<Value, String> {
-        self.add_body(AddBody {
-            console: Some(console.to_string()),
-            kind: kind.to_string(),
-            request,
-            label,
-            position: None,
-            stop_on_failure: false,
-        })
-        .await
-        .map_err(|(_, code, message)| format!("{code}: {message}"))
-    }
-
-    /// One item of this queue, as `GET /api/queue/{id}` shows it; `None` when the queue has
-    /// no such item.
-    pub(crate) fn item_view(&self, id: &str) -> Option<Value> {
-        let book = self.book();
-        let at = book.find(id)?;
-        Some(book.view(&book.items[at]))
-    }
 }
 
 /// POST /api/queue — adds an item. 201 with the item.
