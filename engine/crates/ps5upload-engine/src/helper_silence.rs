@@ -121,13 +121,65 @@ struct Book {
 fn book() -> MutexGuard<'static, Book> {
     static M: OnceLock<Mutex<Book>> = OnceLock::new();
     M.get_or_init(|| {
+        // #1266: a hold outlives an app restart. Kept in memory only, closing and opening the
+        // app ended it, and the next automatic send went to a console that had just gone silent.
+        let now = now_ms();
+        let consoles = load_holds()
+            .into_iter()
+            .filter(|(_, until)| *until > now)
+            .map(|(k, until)| {
+                let c = Console {
+                    hold_until: Some(Instant::now() + Duration::from_millis(until - now)),
+                    ..Console::default()
+                };
+                (k, c)
+            })
+            .collect();
         Mutex::new(Book {
-            consoles: HashMap::new(),
+            consoles,
             recent: Vec::new(),
         })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where the holds are kept across restarts: console key -> until (Unix ms).
+fn holds_path() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        return None; // tests never touch the person's data folder
+    }
+    ps5upload_core::state_dir::state_dir().map(|d| d.join("helper_send_holds.json"))
+}
+
+fn load_holds() -> HashMap<String, u64> {
+    holds_path()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Writes the holds that still run. Called with the book locked, so writes never interleave.
+fn save_holds(b: &Book) {
+    let Some(p) = holds_path() else { return };
+    let now = now_ms();
+    let all: HashMap<&str, u64> = b
+        .consoles
+        .iter()
+        .filter_map(|(k, c)| {
+            let left = c.hold_until?.checked_duration_since(Instant::now())?;
+            Some((k.as_str(), now + left.as_millis() as u64))
+        })
+        .collect();
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(bytes) = serde_json::to_vec(&all) {
+        let tmp = p.with_extension("json.tmp");
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &p);
+        }
+    }
 }
 
 fn key(host: &str) -> String {
@@ -151,9 +203,13 @@ pub(crate) fn after_send(console: &str, facts: SendFacts) {
             crate::log_info!(
                 "helper send: sent by hand after the console went silent; automatic sends are on again"
             );
+            c.silence = None;
+            save_holds(&b);
+        } else {
+            c.silence = None;
         }
-        c.silence = None;
     }
+    let c = b.consoles.entry(key(console)).or_default();
     c.watch = Some(Watch {
         ended: Instant::now(),
         old_version: c.known.version.clone(),
@@ -236,6 +292,7 @@ pub(crate) fn after_status_failed(
         c.silence = Some(s.clone());
         c.answered_since = false;
         c.hold_until = Some(Instant::now() + HOLD);
+        save_holds(&b);
         b.recent.push(s.clone());
         let over = b.recent.len().saturating_sub(KEEP);
         b.recent.drain(..over);

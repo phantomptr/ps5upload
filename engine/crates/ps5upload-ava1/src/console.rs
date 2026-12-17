@@ -66,6 +66,12 @@ pub const HELPER_DOWN_LOADER_DOWN_MESSAGE: &str = "Nothing on the PS5 answers: n
 pub const HELPER_STARTING_MESSAGE: &str = "The ps5upload helper is being sent to this PS5 or \
     is still starting, so it does not answer yet. The payload loader (port 9021) was not checked \
     meanwhile. Give it a minute; if it still does not answer, send the helper again.";
+/// The helper's port is closed and the console's loader came up moments ago: the console may still
+/// be loading its own boot list, so the loader is not asked (#1265).
+pub const CONSOLE_STARTING_MESSAGE: &str = "This PS5 started moments ago and may still be \
+    loading the payloads it starts at boot, so its payload loader (port 9021) is left alone for a \
+    couple of minutes. If the ps5upload helper is in that list it comes up on its own; if not, \
+    press Send helper or let the app send it.";
 /// `helper_not_ava1` with the message that fits what was found: see the constants above.
 fn helper_not_ava1_because(detail: &'static str) -> UploadFailure {
     UploadFailure {
@@ -81,17 +87,29 @@ enum LoaderSeen {
     Down,
     /// Not asked: a helper is being sent or was a moment ago.
     NotProbed,
+    /// Not asked: the loader came up moments ago and the console may still be loading its own
+    /// boot list (#1265).
+    Booting,
 }
 
 /// [`loader_listening`], unless a helper is being sent to the console or was less than a minute
 /// ago (`ps5upload_core::loader_gate`): then the loader is left alone. `console` is the name the
 /// caller used and `addr` where its sessions go; a send is recorded under either.
 fn loader_seen(console: &str, addr: &str, loader_port: u16) -> LoaderSeen {
-    use ps5upload_core::loader_gate::quiet;
-    if quiet(console).or_else(|| quiet(addr)).is_some() {
-        return LoaderSeen::NotProbed;
+    use ps5upload_core::loader_gate::{note_probe, quiet};
+    if let Some(q) = quiet(console).or_else(|| quiet(addr)) {
+        return if q.booting {
+            LoaderSeen::Booting
+        } else {
+            LoaderSeen::NotProbed
+        };
     }
-    if loader_listening(addr, loader_port) {
+    let up = loader_listening(addr, loader_port);
+    // #1265: under both names, so either one's next check knows the console is starting.
+    let host = crate::pool::host_of(addr);
+    note_probe(&host, loader_port, up);
+    note_probe(console, loader_port, up);
+    if up {
         LoaderSeen::Up
     } else {
         LoaderSeen::Down
@@ -299,6 +317,12 @@ pub fn require_in_traced(
             if seen == LoaderSeen::NotProbed {
                 // Power not claimed: nothing was asked.
                 (helper_not_ava1_because(HELPER_STARTING_MESSAGE), None)
+            } else if seen == LoaderSeen::Booting {
+                // Its loader answered moments ago: awake.
+                (
+                    helper_not_ava1_because(CONSOLE_STARTING_MESSAGE),
+                    Some(Power::Awake),
+                )
             } else if seen == LoaderSeen::Up {
                 (
                     helper_not_ava1_because(HELPER_DOWN_LOADER_UP_MESSAGE),
@@ -350,6 +374,10 @@ fn no_tcp_answer(e: &Ava1Error) -> bool {
 /// "not answering" on silence, and the plain `ava1_unreachable` (with `detail`) when DDP says
 /// it is awake (something else is wrong on the way).
 fn silent(pool: &Pool, console: &str, detail: &str) -> (UploadFailure, Option<Power>) {
+    // #1265: a console that stops answering and comes back is starting; its loader's first
+    // minutes are left to its own boot list.
+    ps5upload_core::loader_gate::note_console_gone(console);
+    ps5upload_core::loader_gate::note_console_gone(&crate::pool::host_of(&pool.addr_for(console)));
     match pool.ddp_code(console) {
         Some(CODE_STANDBY) => (console_rest_mode(), Some(Power::Rest)),
         Some(CODE_AWAKE) => (

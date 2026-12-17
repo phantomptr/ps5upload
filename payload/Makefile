@@ -11,6 +11,7 @@ endif
 include sdk-crt.mk
 
 ELF := ps5upload.elf
+ELF_DEBUG := build/ps5upload.debug.elf
 
 # AVA1 (github.com/phantomptr/ava1) is the ../third_party/ava1 submodule; BLAKE3 and Monocypher
 # come with it, so the payload and the protocol library use one copy of each.
@@ -309,8 +310,16 @@ $(SQLITE_DIR)/sqlite3.c $(SQLITE_DIR)/sqlite3.h:
 # without this a change to either printed "Built" while leaving the previous
 # link in place. Adding -lSceIpmi did exactly that — the stale ELF had no
 # libSceIpmi in DT_NEEDED until the sources were touched.
-$(ELF): $(SRCS) $(HEADERS) $(SQLITE_OBJ) $(MONO_OBJ) $(BLAKE3_OBJS) $(AVA1_OBJS) $(SDK_CRT1) $(TAILNET_LIBS) Makefile
+#
+# #1266: the helper that is sent carries no debug data (about 2.4 MB, never loaded on the console):
+# a smaller send is a shorter one on a slow link. The symbol table stays, so a crash address still
+# names its function; the full build stays in build/ps5upload.debug.elf for a closer look.
+$(ELF_DEBUG): $(SRCS) $(HEADERS) $(SQLITE_OBJ) $(MONO_OBJ) $(BLAKE3_OBJS) $(AVA1_OBJS) $(SDK_CRT1) $(TAILNET_LIBS) Makefile
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -nostartfiles -o $@ $(SRCS) $(BLAKE3_OBJS) $(AVA1_OBJS) $(SQLITE_OBJ) $(MONO_OBJ) $(SDK_CRT1) $(TAILNET_LIBS) $(LIBS)
+
+$(ELF): $(ELF_DEBUG)
+	$(PS5_PAYLOAD_SDK)/bin/prospero-strip --strip-debug -o $@.tmp $(ELF_DEBUG) && mv $@.tmp $@
 
 # Always asks tailnet's Makefile (it knows its sources); the archives change only when they did.
 $(TAILNET_LIBS): FORCE
@@ -431,7 +440,7 @@ $(ELF).gz: $(ELF)
 	gzip -kf $<
 
 clean:
-	rm -f $(ELF) $(ELF).gz $(SQLITE_OBJ) $(MONO_OBJ)
+	rm -f $(ELF) $(ELF).gz $(ELF_DEBUG) $(SQLITE_OBJ) $(MONO_OBJ)
 	rm -rf build/ava1 build/blake3 $(SDK_CRT_BUILD)
 	$(MAKE) -C $(EXTRACTOR_DIR) clean
 	rm -f $(EXTRACTOR_ELF_C)

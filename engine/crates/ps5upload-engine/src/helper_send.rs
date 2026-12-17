@@ -686,7 +686,13 @@ pub(crate) fn send_helper_on(
             &console,
             crate::helper_silence::SendFacts {
                 new_version: image_version.clone(),
-                bytes: image.len() as u64,
+                // #1266: a stream that broke counts what went before it broke.
+                bytes: match &sent {
+                    Err(SendFailure::Broke(e)) => {
+                        pl::bytes_before_break(e).unwrap_or(image.len() as u64)
+                    }
+                    _ => image.len() as u64,
+                },
                 auto: mode == Mode::Auto,
                 via_loader: !matches!(&sent, Ok(s) if s.via_payload_manager),
                 complete: sent.is_ok(),

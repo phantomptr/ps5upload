@@ -195,6 +195,17 @@ fn write_image(stream: &mut TcpStream, image: &[u8], addr: &str) -> Result<(), S
     )
 }
 
+/// The words a broken send ends with: how much of the image had gone into the connection.
+fn written_note(written: usize, total: usize) -> String {
+    format!(" (after {written} of {total} bytes)")
+}
+
+/// How much of an image went before a send broke, read back from its error ([`written_note`]).
+pub fn bytes_before_break(err: &str) -> Option<u64> {
+    let tail = err.rsplit_once(" (after ")?.1;
+    tail.split_once(" of ")?.0.parse().ok()
+}
+
 fn write_image_within(
     stream: &mut TcpStream,
     image: &[u8],
@@ -207,21 +218,26 @@ fn write_image_within(
         stream
             .set_write_timeout(Some(stall))
             .map_err(|e| format!("set write timeout: {e}"))?;
+        let mut written = 0usize;
         for chunk in image.chunks(64 * 1024) {
             if std::time::Instant::now() >= give_up {
                 return Err(format!(
-                    "send timed out: {addr} took more than {} s for {} bytes",
+                    "send timed out: {addr} took more than {} s for {} bytes{}",
                     cap.as_secs(),
-                    image.len()
+                    image.len(),
+                    written_note(written, image.len())
                 ));
             }
+            // #1266: a broken send says how far it got (the record said the whole size).
             stream.write_all(chunk).map_err(|e| match e.kind() {
                 std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => format!(
-                    "send timed out: {addr} took nothing for {} s",
-                    stall.as_secs()
+                    "send timed out: {addr} took nothing for {} s{}",
+                    stall.as_secs(),
+                    written_note(written, image.len())
                 ),
-                _ => format!("write {addr}: {e}"),
+                _ => format!("write {addr}: {e}{}", written_note(written, image.len())),
             })?;
+            written += chunk.len();
         }
         stream.flush().map_err(|e| format!("flush {addr}: {e}"))
     })();
@@ -317,11 +333,14 @@ pub fn port_is_open(addr: &str, timeout: Duration) -> bool {
     };
     crate::loader_gate::note_connect_addr(addr, "port check");
     // A reset, not a plain close: a loader may take an empty connection's EOF as "run it".
-    targets.iter().any(|sa| {
+    let open = targets.iter().any(|sa| {
         TcpStream::connect_timeout(sa, timeout)
             .map(|s| abort_with_rst(&s))
             .is_ok()
-    })
+    });
+    // #1265: the loader coming up after being closed starts its boot window.
+    crate::loader_gate::note_probe_addr(addr, open);
+    open
 }
 
 /// Probe `host:port`, keeping "the name never resolved" distinct from
@@ -349,11 +368,13 @@ pub fn probe_port(host: &str, port: u16, timeout: Duration) -> Result<(), String
         match TcpStream::connect_timeout(sa, timeout) {
             Ok(s) => {
                 abort_with_rst(&s);
+                crate::loader_gate::note_probe(host, port, true);
                 return Ok(());
             }
             Err(e) => last = format!("connect {sa}: {e}"),
         }
     }
+    crate::loader_gate::note_probe(host, port, false);
     Err(last)
 }
 
@@ -434,11 +455,18 @@ pub fn send_elf_to_loader(
             &bytes[..bytes.len().min(4)]
         ));
     }
-    if port == PS5_LOADER_PORT {
-        settle_for_loader(ip);
-    }
+    // #1266: a refused loader is tried again, as the helper's own send does. elfldr closes its port
+    // for a few seconds after a failed accept, and the loader swap sends right after its read
+    // check reset a connection: sent at once, it was refused every time on a stock loader.
+    let retry_refused = if port != PS5_LOADER_PORT {
+        Duration::ZERO
+    } else if settle_for_loader(ip) {
+        crate::nexhen::PATIENT_REFUSED_RETRY
+    } else {
+        LOADER_REFUSED_RETRY
+    };
     let evict_host = should_evict_running_payload(port, image).then(|| ip.to_string());
-    let sent = connect_evict_stream(ip, port, bytes, move || {
+    let sent = connect_evict_stream(ip, port, bytes, retry_refused, move || {
         if let Some(host) = evict_host {
             evict_running_helper(host);
         }
@@ -477,9 +505,10 @@ fn connect_evict_stream(
     ip: &str,
     port: u16,
     bytes: &[u8],
+    retry_refused: Duration,
     evict: impl FnOnce(),
 ) -> Result<u64, String> {
-    connect_evict_stream_within(ip, port, bytes, evict, LOADER_IDLE_SAFE)
+    connect_evict_stream_within(ip, port, bytes, retry_refused, evict, LOADER_IDLE_SAFE)
 }
 
 /// How long the held loader connection may stay silent. Waiting for the old helper to be gone
@@ -488,26 +517,49 @@ fn connect_evict_stream(
 const LOADER_IDLE_SAFE: Duration = Duration::from_secs(10);
 
 /// [`connect_evict_stream`]; when `evict` ran longer than `idle_safe`, the held connection (which
-/// carried nothing) is reset and the image goes on a fresh one.
+/// carried nothing) is reset and the image goes on a fresh one. A refused connection is tried
+/// again for `retry_refused` (zero: once); a timeout is not.
 fn connect_evict_stream_within(
     ip: &str,
     port: u16,
     bytes: &[u8],
+    retry_refused: Duration,
     evict: impl FnOnce(),
     idle_safe: Duration,
 ) -> Result<u64, String> {
     let addr = join_host_port(ip, port);
     let targets = resolve_connect_targets(&addr).map_err(|e| format!("resolve {addr}: {e}"))?;
     let connect = |why: &str| -> Result<TcpStream, String> {
-        crate::loader_gate::note_connect(ip, port, why);
-        let mut last_err = String::new();
-        for sa in &targets {
-            match TcpStream::connect_timeout(sa, ELF_CONNECT_TIMEOUT) {
-                Ok(s) => return Ok(s),
-                Err(e) => last_err = format!("connect {addr}: {e}"),
+        let give_up = std::time::Instant::now() + retry_refused;
+        let mut tries = 0u32;
+        loop {
+            crate::loader_gate::note_connect(ip, port, why);
+            tries += 1;
+            let mut last_err = format!("connect {addr}: no addresses to try");
+            let mut refused = false;
+            for sa in &targets {
+                match TcpStream::connect_timeout(sa, ELF_CONNECT_TIMEOUT) {
+                    Ok(s) => {
+                        if tries > 1 {
+                            crate::clog!(
+                                Info,
+                                "payload",
+                                "loader {addr}: answered on try {tries} after refusing"
+                            );
+                        }
+                        return Ok(s);
+                    }
+                    Err(e) => {
+                        refused = e.kind() == std::io::ErrorKind::ConnectionRefused;
+                        last_err = format!("connect {addr}: {e}");
+                    }
+                }
             }
+            if !refused || std::time::Instant::now() >= give_up {
+                return Err(last_err);
+            }
+            std::thread::sleep(LOADER_REFUSED_POLL);
         }
-        Err(last_err)
     };
     let mut stream = connect("send a payload")?;
     let started = std::time::Instant::now();
@@ -540,6 +592,13 @@ fn connect_evict_stream_within(
 /// nothing: a new helper that finds an old one alive takes over by itself.
 fn evict_running_helper(host: String) {
     let life = has_life_port(&host);
+    // A helper whose port answers is running, whatever its stop call says (one may exit before
+    // it replies): it is waited for. With the port closed and no answer, nothing runs there.
+    let was_up = life
+        || port_is_open(
+            &join_host_port(&host, HELPER_PORT),
+            Duration::from_millis(800),
+        );
     let (tx, rx) = std::sync::mpsc::channel();
     let h = host.clone();
     std::thread::spawn(move || {
@@ -547,7 +606,9 @@ fn evict_running_helper(host: String) {
     });
     let answered = rx.recv_timeout(EVICT_BUDGET);
     std::thread::sleep(EVICT_GRACE);
-    if answered.is_ok() {
+    // Only a helper that agreed to stop is waited for. A call that came back without an answer
+    // (nothing runs there) used to wait 15 s all the same (#1266).
+    if was_up || matches!(answered, Ok(Ok(true))) {
         wait_old_helper_gone(&host, life);
     }
 }
@@ -1207,6 +1268,8 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("took nothing for"), "{e}");
+        // #1266: it says how far it got.
+        assert!(bytes_before_break(&e).is_some(), "{e}");
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         hold.join().unwrap();
         assert!(SendFailure::Broke(e).past_connect());
@@ -1371,13 +1434,48 @@ mod tests {
             .expect("free port")
             .port();
         let mut evicted = false;
-        let err = connect_evict_stream("127.0.0.1", port, b"\x7FELF", || evicted = true)
-            .expect_err("nothing listens");
+        let err = connect_evict_stream("127.0.0.1", port, b"\x7FELF", Duration::ZERO, || {
+            evicted = true
+        })
+        .expect_err("nothing listens");
         assert!(err.starts_with("connect "), "{err}");
         assert!(
             !evicted,
             "the helper was stopped for a loader that is not there"
         );
+    }
+
+    /// #1266: a loader that refuses for a moment (elfldr after a failed accept) is waited for, and
+    /// the image goes to it once it listens again.
+    #[test]
+    fn a_loader_that_refuses_for_a_moment_is_tried_again() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        let port = TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("free port")
+            .port();
+        let image = b"\x7FELF-after-a-refusal".to_vec();
+        let server = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(900));
+            let l = TcpListener::bind(("127.0.0.1", port)).expect("rebind");
+            let (mut c, _) = l.accept().expect("accept");
+            let mut got = Vec::new();
+            c.read_to_end(&mut got).expect("read");
+            got
+        });
+        let sent = connect_evict_stream("127.0.0.1", port, &image, Duration::from_secs(5), || {})
+            .expect("sent once the loader listens again");
+        assert_eq!(sent, image.len() as u64);
+        assert_eq!(server.join().unwrap(), image);
+        // With no retry it fails at once, as before.
+        let free = TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("free port")
+            .port();
+        let started = std::time::Instant::now();
+        assert!(connect_evict_stream("127.0.0.1", free, &image, Duration::ZERO, || {}).is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     /// One connection, opened before the eviction, carries the whole image. A second connection
@@ -1390,7 +1488,7 @@ mod tests {
         let port = listener.local_addr().expect("addr").port();
         let image = b"\x7FELF-the-new-helper".to_vec();
         let mut seen_at_eviction = None;
-        let sent = connect_evict_stream("127.0.0.1", port, &image, || {
+        let sent = connect_evict_stream("127.0.0.1", port, &image, Duration::ZERO, || {
             // The loader has the connection and no bytes yet.
             let (mut sock, _) = listener.accept().expect("connected before the eviction");
             sock.set_nonblocking(true).expect("nonblocking");
@@ -1467,6 +1565,7 @@ mod tests {
             "127.0.0.1",
             port,
             &image,
+            Duration::ZERO,
             || {
                 let (sock, _) = listener.accept().expect("first connection");
                 first = Some(sock);
