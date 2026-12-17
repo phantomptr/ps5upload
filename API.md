@@ -291,7 +291,7 @@ curl -s -X PUT http://127.0.0.1:19113/api/prowlarr/settings -H 'content-type: ap
 # Test the connection: version, indexers, download clients (each with its category), warnings.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/test -H 'content-type: application/json' -d '{}'
 # Search (comma-separated category / indexer ids; limit 1-300, default 100).
-curl -s 'http://127.0.0.1:19113/api/prowlarr/search?query=ps5&categories=1000,1080,1180&limit=25'
+curl -s 'http://127.0.0.1:19113/api/prowlarr/search?query=ps5&categories=1080,1180&limit=25'
 # Grab one result from those search results: Prowlarr sends it to its download client.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/grab -H 'content-type: application/json' -d \
   '{"indexer_id":2,"guid":"<guid from the search>","title":"<title>","indexer":"<indexer>","size":123,"protocol":"torrent"}'

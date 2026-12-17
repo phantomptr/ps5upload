@@ -9,11 +9,11 @@ import type {
 import type { BadgeTone } from "../../components/Badge";
 
 /** The Newznab categories PlayStation releases are filed under. The standard tree has no PS5
- *  category: Prowlarr's Console (1000) covers console releases as a whole, Console/PS3 (1080)
- *  is where many trackers file PS5 releases too, and PS4 releases sit under Console/PS4
- *  (1180). The search therefore sends all three ids together for the one "PlayStation" choice;
- *  Prowlarr matches any of them. No ids at all mean every category is searched. */
-export const PLAYSTATION_CATEGORIES: number[] = [1000, 1080, 1180];
+ *  category: Console/PS3 (1080) is where many trackers file PS5 releases too, and PS3/PS4/PS5
+ *  releases sit under Console/PS4 (1180). The Console root (1000) is deliberately left out:
+ *  asking for it makes trackers like TorrentLeech return the whole console tree (Xbox, PSP,
+ *  Wii, DS...), flooding the results. No ids at all mean every category is searched. */
+export const PLAYSTATION_CATEGORIES: number[] = [1080, 1180];
 
 /** The categories chosen for a new user: the PlayStation ones, so results are games, not films. */
 export const DEFAULT_CATEGORIES: number[] = [...PLAYSTATION_CATEGORIES];

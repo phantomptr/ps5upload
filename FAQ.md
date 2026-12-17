@@ -5484,11 +5484,12 @@ percentage of a download is in qBittorrent or SABnzbd; the engine watches the fo
 into. Sending, unpacking and install progress is shown on the Upload & Install screen.
 
 **Q: Why is a PS5 release under Console/PS3?**
-Prowlarr's category tree has no separate PS5 category. Console (1000) covers console releases,
-Console/PS3 (1080) is where many trackers file PS5 releases too, and PS4 releases are under
-Console/PS4 (1180). The **PlayStation (PS3 / PS4 / PS5)** choice sends all three ids at once so
-nothing is missed; **All categories** searches everything (films, music, books…). Custom
-category ids can be added for trackers that use their own.
+Prowlarr's category tree has no separate PS5 category. Console/PS3 (1080) is where many
+trackers file PS5 releases too, and PS3/PS4/PS5 releases sit under Console/PS4 (1180). The
+**PlayStation (PS3 / PS4 / PS5)** choice sends those two ids. It does not send the Console root
+(1000): trackers such as TorrentLeech map that whole tree to Xbox, PSP, Wii and DS releases,
+which would flood the results. **All categories** searches everything (films, music, books…).
+Custom category ids can be added for trackers that use their own.
 
 **Q: Can Prowlarr keep another category for other things?**
 Prowlarr decides the download client and its category for every grab it makes. The Test

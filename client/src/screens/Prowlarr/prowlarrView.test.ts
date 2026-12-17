@@ -35,7 +35,7 @@ function release(over: Partial<ProwlarrRelease>): ProwlarrRelease {
 
 describe("PlayStation category choice", () => {
   it("covers Console, Console/PS3 and Console/PS4 together", () => {
-    expect(PLAYSTATION_CATEGORIES).toEqual([1000, 1080, 1180]);
+    expect(PLAYSTATION_CATEGORIES).toEqual([1080, 1180]);
   });
 });
 
@@ -121,7 +121,7 @@ describe("labels and parsing", () => {
 describe("remembered search choices", () => {
   it("round-trips valid choices", () => {
     const prefs = {
-      categories: [1000, 1080],
+      categories: [1080, 1180],
       indexers: [2, 3],
       customCategories: [100018],
       sort: "date" as const,
@@ -130,7 +130,7 @@ describe("remembered search choices", () => {
   });
   it("falls back to the console categories for missing or broken input", () => {
     const defaults = {
-      categories: [1000, 1080, 1180],
+      categories: [1080, 1180],
       indexers: [],
       customCategories: [],
       sort: "date",
@@ -146,7 +146,7 @@ describe("remembered search choices", () => {
       ),
     ).toEqual({ categories: [], indexers: [], customCategories: [], sort: "seeders" });
   });
-  it("drops unknown categories, bad indexers and unknown sorts", () => {
+  it("drops the old console-root category and unknown choices", () => {
     expect(
       loadSearchPrefs(
         JSON.stringify({
@@ -155,7 +155,7 @@ describe("remembered search choices", () => {
           sort: "sideways",
         }),
       ),
-    ).toEqual({ categories: [1000], indexers: [2], customCategories: [], sort: "date" });
+    ).toEqual({ categories: [], indexers: [2], customCategories: [], sort: "date" });
   });
 });
 
@@ -164,7 +164,7 @@ describe("custom category ids", () => {
     expect(parseCategoryIds("100018, 1080 4050,100018")).toEqual([100018, 4050]);
   });
   it("leaves the preset ids to their chips and ignores junk", () => {
-    expect(parseCategoryIds("1000, 2000, abc, -5, 0, 3.5")).toEqual([2000]);
+    expect(parseCategoryIds("1000, 2000, abc, -5, 0, 3.5")).toEqual([1000, 2000]);
     expect(parseCategoryIds("")).toEqual([]);
   });
 });

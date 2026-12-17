@@ -419,6 +419,13 @@ export default function ProwlarrScreen() {
     [query, searchCategories, selectedIndexers],
   );
 
+  const clearSearch = useCallback(() => {
+    setQuery("");
+    setResults(null);
+    setSearchError(null);
+    setGrabNotice(null);
+  }, []);
+
   const grab = useCallback(
     async (release: ProwlarrRelease) => {
       const key = releaseKey(release);
@@ -461,21 +468,29 @@ export default function ProwlarrScreen() {
 
   const forgetImport = useCallback(
     async (item: ProwlarrImportItem, deleteFiles: boolean) => {
-      if (deleteFiles) {
-        const lines = [item.path];
-        const ok = await confirm({
-          title: tr("prowlarr_delete_files_title", undefined, "Delete the import and its files?"),
-          message: tr(
-            "prowlarr_delete_files_message",
-            undefined,
-            "This removes the import from the list and deletes the files below from the watch folder. It cannot be undone, and a torrent that is still seeding will stop seeding.",
-          ),
-          details: lines,
-          destructive: true,
-          confirmLabel: tr("prowlarr_delete_files_ok", undefined, "Delete files"),
-        });
-        if (!ok) return;
-      }
+      const ok = deleteFiles
+        ? await confirm({
+            title: tr("prowlarr_delete_files_title", undefined, "Delete the import and its files?"),
+            message: tr(
+              "prowlarr_delete_files_message",
+              undefined,
+              "This removes the import from the list and deletes the files below from the watch folder. It cannot be undone, and a torrent that is still seeding will stop seeding.",
+            ),
+            details: [item.path],
+            destructive: true,
+            confirmLabel: tr("prowlarr_delete_files_ok", undefined, "Delete files"),
+          })
+        : await confirm({
+            title: tr("prowlarr_forget_confirm_title", undefined, "Remove from the list?"),
+            message: tr(
+              "prowlarr_forget_confirm_message",
+              undefined,
+              "This only removes the import from the list. The files stay where they are in the watch folder.",
+            ),
+            details: [item.path],
+            confirmLabel: tr("prowlarr_forget_confirm_ok", undefined, "Remove from list"),
+          });
+      if (!ok) return;
       setRemoving(item.id);
       setImportError(null);
       try {
@@ -647,29 +662,6 @@ export default function ProwlarrScreen() {
           ) : undefined
         }
       >
-        <ol className="mb-4 list-decimal space-y-1 ps-5 text-sm text-[var(--color-muted)]">
-          <li>
-            {tr(
-              "prowlarr_search_help_1",
-              undefined,
-              "Type a game name (or part of a release name) below.",
-            )}
-          </li>
-          <li>
-            {tr(
-              "prowlarr_search_help_2",
-              undefined,
-              "Keep the PlayStation categories on, or choose All categories; add a custom category id if a tracker files the game elsewhere.",
-            )}
-          </li>
-          <li>
-            {tr(
-              "prowlarr_search_help_3",
-              undefined,
-              "Press Search, then Grab on the release you want. It is sent to Prowlarr's download client.",
-            )}
-          </li>
-        </ol>
         <form onSubmit={(e) => void search(e)} className="space-y-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <Input
@@ -688,6 +680,22 @@ export default function ProwlarrScreen() {
             >
               {tr("prowlarr_search_button", undefined, "Search")}
             </Button>
+            {(query.trim() !== "" || results !== null || searchError !== null) && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={searching}
+                leftIcon={<X size={14} />}
+                title={tr(
+                  "prowlarr_clear_title",
+                  undefined,
+                  "Clear the search text and results",
+                )}
+                onClick={clearSearch}
+              >
+                {tr("prowlarr_clear", undefined, "Clear")}
+              </Button>
+            )}
           </div>
 
           <div className="space-y-1">
@@ -727,7 +735,7 @@ export default function ProwlarrScreen() {
               {tr(
                 "prowlarr_categories_hint",
                 undefined,
-                "Prowlarr has no separate PS5 category: PlayStation releases are filed under Console, Console/PS3 (many trackers put PS5 releases here too) and Console/PS4, so PlayStation searches all three at once. All categories searches everything, including films, music and books.",
+                "Prowlarr has no separate PS5 category: PlayStation releases are filed under Console/PS3 (many trackers put PS5 releases here too) and Console/PS4, so PlayStation searches both. It skips the Console root, which on some trackers also brings Xbox, PSP, Wii and DS releases. All categories searches everything, including films, music and books.",
               )}
             </p>
             <Input
@@ -1208,7 +1216,7 @@ export default function ProwlarrScreen() {
               {tr(
                 "prowlarr_settings_help",
                 undefined,
-                "Fill this in once: Prowlarr URL, API key and the watch folders, then press Save and Test connection. The test tells you which category Prowlarr saves grabs into.",
+                "Fill this in once: Prowlarr URL, API key and the watch folders, then press Save and Test connection. Prowlarr itself chooses the download client and its category; there is nothing to pick here, and the test shows the client(s) and category Prowlarr reports.",
               )}
             </p>
             <form
@@ -1372,7 +1380,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_guide_step4",
                   undefined,
-                  "Search for a game and press Grab on a release. Prowlarr sends it to the download client; it shows under Waiting for download until the download finishes.",
+                  "Search for a game and press Grab on a release. Prowlarr sends it to the download client; it shows under Waiting for download until the download finishes. Clear empties the search and its results.",
                 )}
               </li>
               <li>

@@ -1927,7 +1927,7 @@ function Step2Options(props: {
 
       {/* Lead with the RAR card (multi-part guidance + password) so a blocked
           archive prompts first, before the extract/destination config. */}
-      {isRarSource && <RarSourceCard key={source.path} />}
+      {isRarSource && <RarSourceCard path={source.path} />}
 
       {source.kind === "archive" && source.zipInfo && (
         <ZipArchiveCard info={source.zipInfo} unpacks={unpacks} />
@@ -3601,7 +3601,7 @@ function PreflightEtaBanner({
  *
  *  RAR is desktop-only (the unrar dep is excluded from the Android build); on
  *  Android we render a friendly "not supported" notice instead of inspecting. */
-function RarSourceCard() {
+function RarSourceCard({ path }: { path: string }) {
   const tr = useTr();
   const password = useUploadStore((s) => s.rarPassword);
   const detecting = useUploadStore((s) => s.detecting);
@@ -3610,6 +3610,10 @@ function RarSourceCard() {
   const setRarPassword = useUploadStore((s) => s.setRarPassword);
   const onApply = (pw: string) => void setRarPassword(pw);
   const [draft, setDraft] = useState(password ?? "");
+  // Reset the password field when another archive takes the card's place.
+  useEffect(() => {
+    setDraft(useUploadStore.getState().rarPassword ?? "");
+  }, [path]);
   const needsPw = !!error && error.includes("rar_password_required");
   const wrongPw = !!error && error.includes("rar_password_wrong");
   // A non-password failure (most often an incomplete multi-volume set, or the
