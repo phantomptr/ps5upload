@@ -47,6 +47,7 @@ const SettingsScreen = lazyWithReload(() => import("./screens/Settings"));
 const MoreScreen = lazyWithReload(() => import("./screens/More"));
 const SendScreen = lazyWithReload(() => import("./screens/Send"));
 const WorkshopScreen = lazyWithReload(() => import("./screens/FpkgConvert"));
+const ProwlarrScreen = lazyWithReload(() => import("./screens/Prowlarr"));
 const GamesScreen = lazyWithReload(() => import("./screens/Games"));
 const VolumesScreen = lazyWithReload(() => import("./screens/Volumes"));
 const FileSystemScreen = lazyWithReload(() => import("./screens/FileSystem"));
@@ -322,6 +323,14 @@ function AppRoutes({ location }: { location: Location }) {
           element={
             <Suspense fallback={<ScreenLoader />}>
               <WorkshopScreen />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/prowlarr"
+          element={
+            <Suspense fallback={<ScreenLoader />}>
+              <ProwlarrScreen />
             </Suspense>
           }
         />

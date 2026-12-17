@@ -41,6 +41,7 @@ import {
   ArchiveRestore,
   Inbox,
   Globe,
+  Search,
 } from "lucide-react";
 
 export interface NavItem {
@@ -105,6 +106,13 @@ export const NAV_ITEMS: NavItem[] = [
     key: "workshop_title",
     fallback: "Workshop",
     icon: Hammer,
+  },
+  // Search Prowlarr's indexers and bring what they download onto the PS5.
+  {
+    to: "/prowlarr",
+    key: "prowlarr_title",
+    fallback: "Prowlarr",
+    icon: Search,
   },
   { to: "/saves", key: "saves", fallback: "Save Data", icon: Save },
   {
