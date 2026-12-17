@@ -24,6 +24,7 @@ mod more_files;
 mod notifications;
 mod payloads;
 mod power;
+mod prowlarr;
 mod queue;
 pub(crate) mod route;
 mod rp;
@@ -111,6 +112,7 @@ fn all() -> &'static [ToolDef] {
             payloads::tools(),
             disk::tools(),
             sources::tools(),
+            prowlarr::tools(),
             settings::tools(),
             mesh::tools(),
             rp::tools(),
