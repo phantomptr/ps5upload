@@ -160,7 +160,20 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    pub(crate) fn new(items: Vec<Item>) -> Self {
+    pub(crate) fn new(mut items: Vec<Item>) -> Self {
+        // Ledgers written when the Prowlarr watcher queued installs and uploads itself carry
+        // statuses that no longer exist (queued, done, ignored); everything waits as ready now
+        // and the app hands it to Upload & Install or Workshop.
+        for item in items.iter_mut() {
+            if matches!(
+                item.status,
+                ImportStatus::Queued | ImportStatus::Done | ImportStatus::Ignored
+            ) {
+                item.status = ImportStatus::Ready;
+            }
+            item.console = None;
+            item.queue_item = None;
+        }
         let mut ledger = Self { items };
         ledger.enforce_cap();
         ledger

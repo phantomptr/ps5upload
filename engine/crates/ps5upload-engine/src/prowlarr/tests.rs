@@ -801,6 +801,30 @@ fn other_content_waits_ready_for_upload_and_install_or_workshop() {
     assert!(data.ledger.items[0].queue_item.is_none());
 }
 
+#[test]
+fn a_ledger_from_the_queue_based_version_loads_as_ready_items() {
+    let dir = scratch("legacy-ledger");
+    let mut data = data_with(Settings::default());
+    watch::record_candidate(
+        &mut data,
+        candidate(Kind::Other, &dir.join("a.txt"), 5, 1),
+        10,
+    );
+    for status in [
+        ImportStatus::Queued,
+        ImportStatus::Done,
+        ImportStatus::Ignored,
+    ] {
+        data.ledger.items[0].status = status;
+        data.ledger.items[0].console = Some("192.168.1.50".to_string());
+        data.ledger.items[0].queue_item = Some("q-1".to_string());
+        let ledger = watch::Ledger::new(data.ledger.items.clone());
+        assert_eq!(ledger.items[0].status, ImportStatus::Ready);
+        assert!(ledger.items[0].console.is_none());
+        assert!(ledger.items[0].queue_item.is_none());
+    }
+}
+
 // ── archive sets ─────────────────────────────────────────────────────────
 
 #[test]
