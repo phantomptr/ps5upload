@@ -57,7 +57,7 @@ import { pushNotification } from "../../state/notifications";
 import { consoleName, useRosterStore } from "../../state/roster";
 import { useConfirm, usePrompt } from "../../components/ConfirmDialog";
 import {
-  CATEGORY_PRESETS,
+  PLAYSTATION_CATEGORIES,
   categoryName,
   formatAge,
   formatSince,
@@ -78,7 +78,7 @@ const IMPORTS_POLL_MS = 5_000;
 /** How many releases one search asks for. The engine sorts and returns up to 300. */
 const SEARCH_LIMIT = 100;
 /** Search choices (categories, indexers, sort) are remembered in this browser. */
-const SEARCH_PREFS_KEY = "ps5upload.prowlarr.search.v3";
+const SEARCH_PREFS_KEY = "ps5upload.prowlarr.search.v4";
 
 const EMPTY_IMPORTS: ProwlarrImportItem[] = [];
 
@@ -467,12 +467,6 @@ export default function ProwlarrScreen() {
   const testNow = useCallback(() => {
     void runTest({ url, ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}) });
   }, [apiKey, runTest, url]);
-
-  const toggleCategory = useCallback((id: number) => {
-    setSelectedCategories((current) =>
-      current.includes(id) ? current.filter((c) => c !== id) : [...current, id],
-    );
-  }, []);
 
   const toggleIndexer = useCallback((id: number) => {
     setSelectedIndexers((current) =>
@@ -867,48 +861,43 @@ export default function ProwlarrScreen() {
           </div>
 
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-medium text-[var(--color-muted)]">
-                {tr("prowlarr_categories", undefined, "2. Categories")}
-              </p>
-              {(selectedCategories.length > 0 || customCategories.length > 0) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCategories([]);
-                    setCustomCategoriesRaw("");
-                  }}
-                  className="text-xs font-medium text-[var(--color-accent-bright)] hover:underline"
-                >
-                  {tr("prowlarr_categories_clear", undefined, "Search every category")}
-                </button>
-              )}
-            </div>
+            <p className="text-xs font-medium text-[var(--color-muted)]">
+              {tr("prowlarr_categories", undefined, "2. Categories")}
+            </p>
             <div className="flex flex-wrap items-center gap-1.5">
-              {CATEGORY_PRESETS.map((preset) => {
-                const active = selectedCategories.includes(preset.id);
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => toggleCategory(preset.id)}
-                    className={`max-w-full rounded-full border px-3 py-1 text-start text-xs leading-snug font-medium break-words whitespace-normal transition-colors ${
-                      active
-                        ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
-                        : "border-[var(--color-border-strong)] text-[var(--color-muted)] hover:text-[var(--color-text)]"
-                    }`}
-                  >
-                    {tr(preset.key, undefined, preset.label)}
-                  </button>
-                );
-              })}
+              <button
+                type="button"
+                aria-pressed={selectedCategories.length > 0}
+                onClick={() => setSelectedCategories([...PLAYSTATION_CATEGORIES])}
+                className={`max-w-full rounded-full border px-3 py-1 text-start text-xs leading-snug font-medium break-words whitespace-normal transition-colors ${
+                  selectedCategories.length > 0
+                    ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
+                    : "border-[var(--color-border-strong)] text-[var(--color-muted)] hover:text-[var(--color-text)]"
+                }`}
+              >
+                {tr("prowlarr_cat_playstation", undefined, "PlayStation (PS3 / PS4 / PS5)")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={selectedCategories.length === 0 && customCategories.length === 0}
+                onClick={() => {
+                  setSelectedCategories([]);
+                  setCustomCategoriesRaw("");
+                }}
+                className={`max-w-full rounded-full border px-3 py-1 text-start text-xs leading-snug font-medium break-words whitespace-normal transition-colors ${
+                  selectedCategories.length === 0 && customCategories.length === 0
+                    ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-white"
+                    : "border-[var(--color-border-strong)] text-[var(--color-muted)] hover:text-[var(--color-text)]"
+                }`}
+              >
+                {tr("prowlarr_cat_all", undefined, "All categories")}
+              </button>
             </div>
             <p className="text-xs text-[var(--color-muted)]">
               {tr(
                 "prowlarr_categories_hint",
                 undefined,
-                "Prowlarr has no separate PS5 category: PS5 releases are usually filed under Console or PS3 / PS5 releases. Click a chip to turn it off; with none chosen every category (films, music, books…) is searched.",
+                "Prowlarr has no separate PS5 category: PlayStation releases are filed under Console, Console/PS3 (many trackers put PS5 releases here too) and Console/PS4, so PlayStation searches all three at once. All categories searches everything, including films, music and books.",
               )}
             </p>
             <Input

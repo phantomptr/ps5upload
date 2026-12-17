@@ -8,25 +8,15 @@ import type {
 } from "../../api/prowlarr";
 import type { BadgeTone } from "../../components/Badge";
 
-export interface CategoryPreset {
-  id: number;
-  /** i18n key; the English fallback is `label`. */
-  key: string;
-  label: string;
-}
+/** The Newznab categories PlayStation releases are filed under. The standard tree has no PS5
+ *  category: Prowlarr's Console (1000) covers console releases as a whole, Console/PS3 (1080)
+ *  is where many trackers file PS5 releases too, and PS4 releases sit under Console/PS4
+ *  (1180). The search therefore sends all three ids together for the one "PlayStation" choice;
+ *  Prowlarr matches any of them. No ids at all mean every category is searched. */
+export const PLAYSTATION_CATEGORIES: number[] = [1000, 1080, 1180];
 
-/** The Newznab categories console releases are filed under. There is no separate PS5 category
- *  in the standard tree: trackers usually file PS5 releases under Console (1000) or
- *  Console/PS3 (1080), and PS4 releases under Console/PS4 (1180). The engine has no category
- *  setting of its own; these ids are passed to Prowlarr's search. */
-export const CATEGORY_PRESETS: CategoryPreset[] = [
-  { id: 1000, key: "prowlarr_cat_console", label: "Console (all)" },
-  { id: 1080, key: "prowlarr_cat_ps3", label: "PS3 / PS5 releases" },
-  { id: 1180, key: "prowlarr_cat_ps4", label: "PS4 releases" },
-];
-
-/** The categories chosen for a new user: the console ones, so results are games, not films. */
-export const DEFAULT_CATEGORIES: number[] = CATEGORY_PRESETS.map((p) => p.id);
+/** The categories chosen for a new user: the PlayStation ones, so results are games, not films. */
+export const DEFAULT_CATEGORIES: number[] = [...PLAYSTATION_CATEGORIES];
 
 export type ReleaseSort = "seeders" | "size" | "date" | "title" | "indexer";
 
@@ -156,7 +146,7 @@ export function loadSearchPrefs(raw: string | null | undefined): SearchPrefs {
   }
   if (!parsed || typeof parsed !== "object") return fallback;
   const data = parsed as Record<string, unknown>;
-  const known = new Set(CATEGORY_PRESETS.map((p) => p.id));
+  const known = new Set(PLAYSTATION_CATEGORIES);
   const categories = Array.isArray(data.categories)
     ? data.categories.filter((id): id is number => typeof id === "number" && known.has(id))
     : [...DEFAULT_CATEGORIES];
@@ -197,7 +187,7 @@ export function parseCategoryIds(raw: string): number[] {
     if (!/^\d+$/.test(text)) continue;
     const id = Number(text);
     if (!Number.isSafeInteger(id) || id <= 0) continue;
-    if (CATEGORY_PRESETS.some((preset) => preset.id === id)) continue;
+    if (PLAYSTATION_CATEGORIES.includes(id)) continue;
     if (!out.includes(id)) out.push(id);
   }
   return out;

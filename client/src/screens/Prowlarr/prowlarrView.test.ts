@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  CATEGORY_PRESETS,
   categoryName,
   formatAge,
   formatSince,
@@ -9,6 +8,7 @@ import {
   importStatusTone,
   parentDir,
   parseCategoryIds,
+  PLAYSTATION_CATEGORIES,
   parseMinSeeders,
   releaseKey,
   saveSearchPrefs,
@@ -33,10 +33,9 @@ function release(over: Partial<ProwlarrRelease>): ProwlarrRelease {
   };
 }
 
-describe("category presets", () => {
-  it("offers unique ids", () => {
-    const ids = CATEGORY_PRESETS.map((p) => p.id);
-    expect(new Set(ids).size).toBe(ids.length);
+describe("PlayStation category choice", () => {
+  it("covers Console, Console/PS3 and Console/PS4 together", () => {
+    expect(PLAYSTATION_CATEGORIES).toEqual([1000, 1080, 1180]);
   });
 });
 
