@@ -1029,8 +1029,9 @@ export default function ProwlarrScreen() {
                   />
                 </div>
               </div>
-              {/* About ten releases at a time; the rest scroll inside the card. */}
-              <div className="max-h-[44rem] overflow-y-auto pe-1">
+              {/* About ten releases at a time; the rest scroll inside the card. The gutter
+                  keeps the scrollbar in its own lane so the Grab buttons never sit under it. */}
+              <div className="max-h-[44rem] overflow-y-auto pe-4 [scrollbar-gutter:stable]">
                 <ul className="divide-y divide-[var(--color-border)]">
                   {shownReleases.map((release) => {
                     const key = releaseKey(release);
