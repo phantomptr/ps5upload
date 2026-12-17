@@ -145,7 +145,7 @@ export function loadSearchPrefs(raw: string | null | undefined): SearchPrefs {
     categories: [...DEFAULT_CATEGORIES],
     indexers: [],
     customCategories: [],
-    sort: "seeders",
+    sort: "date",
   };
   if (!raw) return fallback;
   let parsed: unknown;
@@ -169,7 +169,7 @@ export function loadSearchPrefs(raw: string | null | undefined): SearchPrefs {
           typeof id === "number" && Number.isInteger(id) && id > 0 && !known.has(id),
       )
     : [];
-  const sort = SORTS.includes(data.sort as ReleaseSort) ? (data.sort as ReleaseSort) : "seeders";
+  const sort = SORTS.includes(data.sort as ReleaseSort) ? (data.sort as ReleaseSort) : "date";
   return {
     categories: [...new Set(categories)],
     indexers: [...new Set(indexers)],

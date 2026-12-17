@@ -77,7 +77,7 @@ const IMPORTS_POLL_MS = 10_000;
 /** How many releases one search asks for. The engine sorts and returns up to 300. */
 const SEARCH_LIMIT = 100;
 /** Search choices (categories, indexers, sort) are remembered in this browser. */
-const SEARCH_PREFS_KEY = "ps5upload.prowlarr.search.v2";
+const SEARCH_PREFS_KEY = "ps5upload.prowlarr.search.v3";
 
 const EMPTY_IMPORTS: ProwlarrImportItem[] = [];
 
@@ -94,6 +94,8 @@ export default function ProwlarrScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showGuide, setShowGuide] = useState(true);
+  const [showSettings, setShowSettings] = useState(true);
+  const settingsShownOnce = useRef(false);
   const autoTested = useRef(false);
   const isPhone = isMobile();
   const isDesktop = isTauriEnv() && !isPhone;
@@ -249,6 +251,11 @@ export default function ProwlarrScreen() {
       const loaded = await prowlarrApi.settings();
       setView(loaded);
       applySettings(loaded.settings);
+      // Settings start folded once the connection is already set up.
+      if (!settingsShownOnce.current) {
+        settingsShownOnce.current = true;
+        setShowSettings(!loaded.status.configured);
+      }
       void refreshImports(false);
       if (loaded.status.configured && !autoTested.current) {
         autoTested.current = true;
@@ -815,13 +822,29 @@ export default function ProwlarrScreen() {
           ) : undefined
         }
       >
-        <p className="mb-4 text-sm text-[var(--color-muted)]">
-          {tr(
-            "prowlarr_search_help",
-            undefined,
-            "1. Type a game name below. 2. Keep the console categories (or change them). 3. Press Search, then Grab on the release you want.",
-          )}
-        </p>
+        <ol className="mb-4 list-decimal space-y-1 ps-5 text-sm text-[var(--color-muted)]">
+          <li>
+            {tr(
+              "prowlarr_search_help_1",
+              undefined,
+              "Type a game name (or part of a release name) below.",
+            )}
+          </li>
+          <li>
+            {tr(
+              "prowlarr_search_help_2",
+              undefined,
+              "Keep the console categories on, or change them; add a custom category id if a tracker files the game elsewhere.",
+            )}
+          </li>
+          <li>
+            {tr(
+              "prowlarr_search_help_3",
+              undefined,
+              "Press Search, then Grab on the release you want. It is sent to Prowlarr's download client.",
+            )}
+          </li>
+        </ol>
         <form onSubmit={(e) => void search(e)} className="space-y-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <Input
@@ -1423,7 +1446,21 @@ export default function ProwlarrScreen() {
       <Card
         title={tr("prowlarr_settings_title", undefined, "Connection & settings")}
         icon={SlidersHorizontal}
+        right={
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={showSettings ? <EyeOff size={14} /> : <Eye size={14} />}
+            onClick={() => setShowSettings((v) => !v)}
+          >
+            {showSettings
+              ? tr("prowlarr_settings_hide", undefined, "Hide settings")
+              : tr("prowlarr_settings_show", undefined, "Show settings")}
+          </Button>
+        }
       >
+        {showSettings && (
+        <>
         <p className="mb-4 text-sm text-[var(--color-muted)]">
           {tr(
             "prowlarr_settings_help",
@@ -1637,6 +1674,8 @@ export default function ProwlarrScreen() {
             )}
           </div>
         </form>
+        </>
+        )}
       </Card>
 
       {/* Beginner guide */}

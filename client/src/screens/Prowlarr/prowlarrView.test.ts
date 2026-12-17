@@ -134,7 +134,7 @@ describe("remembered search choices", () => {
       categories: [1000, 1080, 1180],
       indexers: [],
       customCategories: [],
-      sort: "seeders",
+      sort: "date",
     };
     expect(loadSearchPrefs(null)).toEqual(defaults);
     expect(loadSearchPrefs("{not json")).toEqual(defaults);
@@ -156,7 +156,7 @@ describe("remembered search choices", () => {
           sort: "sideways",
         }),
       ),
-    ).toEqual({ categories: [1000], indexers: [2], customCategories: [], sort: "seeders" });
+    ).toEqual({ categories: [1000], indexers: [2], customCategories: [], sort: "date" });
   });
 });
 
