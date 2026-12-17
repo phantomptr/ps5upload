@@ -1230,11 +1230,21 @@ button {
   flex-direction: column;
   min-width: 0;
 }
+/* Long names and hints wrap (#1259: two languages side by side, Russian under English): two lines
+ * on a card, all of it on the card that has focus, which grows to fit. */
 .cw-cheat-name,
 .cw-cheat-desc {
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.cw-cheat:focus .cw-cheat-name,
+.cw-cheat:focus .cw-cheat-desc {
+  display: block;
+  -webkit-line-clamp: none;
+  overflow: visible;
 }
 .cw-cheat-name {
   font-weight: 600;

@@ -1677,6 +1677,9 @@ pub(crate) struct Guest {
     /// PS down in their last state: each new PS press after the pick is logged, with whether it
     /// was taken or sent on (a friend's "PS does nothing" report needs that line).
     ps_down: bool,
+    /// When their last PS press reached the PS5 (Block PS & Create off): a stream that ends soon
+    /// after most likely ended because the PS5 switched to their user (#1177).
+    ps_sent_at: Option<Instant>,
     cross_open: bool,
     /// The PS-press and held-back-✕ lines, each at most one a second ([`LogGate`]): nothing
     /// limits how fast a guest's page sends pad states.
@@ -2931,6 +2934,7 @@ impl Party {
             moved: false,
             cross_down: false,
             ps_down: false,
+            ps_sent_at: None,
             cross_open: false,
             ps_log: LogGate::default(),
             cross_log: LogGate::default(),
@@ -3347,6 +3351,9 @@ impl Party {
         let new_ps = ps && !g.ps_down;
         g.ps_down = ps;
         let player = g.player;
+        if new_ps && g.playing && !block {
+            g.ps_sent_at = Some(now);
+        }
         let ps_line = if new_ps && g.playing {
             g.ps_log.pass(now).map(|skipped| {
                 format!(
@@ -3596,8 +3603,10 @@ impl Party {
                                 "most likely a player picked the host's profile on the PS5{}",
                                 e.player.map(|n| format!(": Player {n}")).unwrap_or_default()
                             )
+                        } else if let Some(n) = e.ps_player {
+                            format!("most likely Player {n} pressed PS and the PS5 switched to their user (Block PS & Create is off)")
                         } else {
-                            "no player's pick seen".to_string()
+                            "no player picked the host's profile".to_string()
                         }
                     )));
                 }
@@ -4351,6 +4360,9 @@ pub(crate) struct StreamEnd {
     pub(crate) host_pick: bool,
     pub(crate) player: Option<u8>,
     pub(crate) name: Option<String>,
+    /// No pick of the host's profile, but this player's PS press reached the PS5 just before:
+    /// the PS5 switches to the user in front, which ends the host's Remote Play (#1177).
+    pub(crate) ps_player: Option<u8>,
 }
 
 /// A pick of the host's profile seen on a pad this long before the end counts as its reason.
@@ -4459,11 +4471,26 @@ impl Party {
             })
             .flatten()
         });
+        let host_pick = blamed.is_some() || seen;
+        let ps_player = (!host_pick)
+            .then(|| {
+                self.guests
+                    .iter()
+                    .filter(|g| {
+                        g.active()
+                            && g.ps_sent_at
+                                .is_some_and(|t| now.saturating_duration_since(t) < END_PICK_RECENT)
+                    })
+                    .max_by_key(|g| g.ps_sent_at)
+                    .map(|g| g.player)
+            })
+            .flatten();
         StreamEnd {
             at: now,
-            host_pick: blamed.is_some() || seen,
+            host_pick,
             player: who.map(|g| g.player),
             name: who.map(|g| g.name.clone()),
+            ps_player,
         }
     }
 }
@@ -11765,6 +11792,12 @@ mod tests {
             line.contains("pressed PS: sent to the PS5 (1 more not logged)"),
             "{line}"
         );
+        // A stream that ends soon after names that press as the likely reason (#1177: the PS5
+        // switched to the friend's user and ended the host's Remote Play); later on, it doesn't.
+        let soon = p.why_ended(a_second_on + Duration::from_secs(5));
+        assert!(!soon.host_pick);
+        assert_eq!(soon.ps_player, Some(2));
+        assert_eq!(p.why_ended(a_second_on + END_PICK_RECENT).ps_player, None);
         assert_eq!(p.saw_input(id, 0, a_second_on), None);
         p.settings.block_system_buttons = true;
         // a new pad (helper restart) asks who they are again: the old move does not carry over

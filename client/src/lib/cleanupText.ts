@@ -103,6 +103,12 @@ export function stateText(t: CleanupT, item: CleanupItem): string {
       return t("cw_cleanup_state_playgo_orphan");
     case "duplicate":
       return t("cw_cleanup_state_duplicate");
+    case "duplicate_installed":
+      return t("cw_cleanup_state_duplicate_installed");
+    case "source_gone":
+      return t("cw_cleanup_state_source_gone", { path: item.source ?? item.path });
+    case "no_source":
+      return t("cw_cleanup_state_no_source");
     case "system_update_file":
       return t("cw_cleanup_state_system_update_file");
     case "large_file":
@@ -119,7 +125,7 @@ export function itemDetails(t: CleanupT, item: CleanupItem): string {
   const bits: string[] = item.kept === "kraken" ? [krakenText(t, "cleanup_kept_kraken")] : [];
   bits.push(stateText(t, item));
   if (item.version) bits.push(t("cw_cleanup_version", { version: item.version }));
-  if (item.installed_version && item.cat === "C")
+  if (item.installed_version && (item.cat === "C" || item.state === "duplicate_installed"))
     bits.push(t("cw_cleanup_installed_version", { version: item.installed_version }));
   if (item.installed_version && item.cat === "A")
     bits.push(t("cw_cleanup_base_version", { version: item.installed_version }));

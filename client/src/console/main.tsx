@@ -8,6 +8,7 @@ import { App } from "./App";
 import { call, helperVersionFromToken, probeHelper } from "./api";
 import { INPUT_LOG_SWITCH, setInputLogEnabled } from "./inputLog";
 import { installBackHistory } from "./backHistory";
+import { embed, tellApp } from "./embed";
 import { installFullscreen } from "./fullscreen";
 import { installMarquee } from "./ui/marquee";
 import { DEFAULT_INPUT_MAP, dispatchNav, installNavigation } from "./nav";
@@ -22,10 +23,11 @@ import { getLanguage, onLanguageChange, setLanguage, stringsVersion, t } from ".
 applyStoredTheme(); // before the first paint: no flash of the wrong theme
 // English is in the page; the detected (or stored) language loads from the helper and the page
 // re-renders in it when it arrives (<html lang/dir> follow).
-setLanguage(getLanguage());
+// Inside the Android app it speaks the app's language, without changing what this browser keeps.
+setLanguage(embed?.lang ?? getLanguage());
 installNavigation(DEFAULT_INPUT_MAP);
 // Full screen on the first press while the Settings switch is on (the default).
-installFullscreen();
+if (!embed) installFullscreen();
 // The browser's Back (the PS5's ○) steps back inside the page: see backHistory.ts.
 installBackHistory(() => dispatchNav("back"));
 // Long names scroll inside their row while focused.
@@ -95,6 +97,7 @@ function Root() {
 
 const root = document.getElementById("root");
 if (root) {
+  tellApp();
   createRoot(root).render(
     <StrictMode>
       <Root />

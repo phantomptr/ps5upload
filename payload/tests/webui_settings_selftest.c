@@ -64,7 +64,7 @@ static int count_entries(const char *dir) {
 
 static void missing_file_gives_defaults(void) {
     char p[512];
-    webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7 };
+    webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7 };
     snprintf(p, sizeof p, "%s/none.json", g_dir);
     CHECK(webui_settings_load(p, &s) == 1);
     CHECK(s.lan == 0 && s.tile == 1 && s.enabled == 1 && s.smb_read_ahead == 1);
@@ -85,14 +85,14 @@ static void garbled_file_gives_defaults(void) {
     size_t i;
     snprintf(p, sizeof p, "%s/bad.json", g_dir);
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-        webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7 };
+        webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7 };
         put_file(p, bad[i]);
         CHECK(webui_settings_load(p, &s) == 1);
         CHECK(s.lan == 0 && s.tile == 1 && s.enabled == 1 && s.smb_read_ahead == 1);
     }
     /* A valid object missing a key keeps that key's default. */
     {
-        webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7 };
+        webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7 };
         put_file(p, "{\"lan\":true}");
         CHECK(webui_settings_load(p, &s) == 0);
         CHECK(s.lan == 1 && s.tile == 1);
@@ -120,7 +120,7 @@ static void garbled_file_gives_defaults(void) {
 /* A file saved before the setting existed (or with it never turned off) reads it as on (#1017:
  * on by default since the window). */
 static int back_default_read_ahead_on(const char *p) {
-    webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7 };
+    webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7 };
     return webui_settings_load(p, &back) == 0 && back.smb_read_ahead == 1;
 }
 
@@ -131,14 +131,14 @@ static void save_then_load_round_trips(void) {
     for (lan = 0; lan < 2; lan++)
         for (tile = 0; tile < 2; tile++)
             for (enabled = 0; enabled < 2; enabled++) {
-                webui_settings_t in = { lan, tile, enabled, 0, 0, 0, 1 }, out = { 7, 7, 7, 7, 7, 7, 7 };
+                webui_settings_t in = { lan, tile, enabled, 0, 0, 0, 1, 0 }, out = { 7, 7, 7, 7, 7, 7, 7, 7 };
                 CHECK(webui_settings_save(p, &in) == 0);
                 CHECK(webui_settings_load(p, &out) == 0);
                 CHECK(out.lan == lan && out.tile == tile && out.enabled == enabled);
             }
     /* The exact file text, and nothing left behind but the file itself. */
     {
-        webui_settings_t d = { 0, 1, 1, 0, 0, 0, 1 };
+        webui_settings_t d = { 0, 1, 1, 0, 0, 0, 1, 0 };
         CHECK(webui_settings_save(p, &d) == 0);
         CHECK(get_file(p, text, sizeof text) != (size_t)-1);
         CHECK(strcmp(text, "{\"lan\":false,\"tile\":true,\"enabled\":true,\"start_cheats\":false}") == 0);
@@ -151,7 +151,7 @@ static void save_then_load_round_trips(void) {
         d.start_cheats = 1;
         CHECK(webui_settings_save(p, &d) == 0);
         {
-            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7 };
+            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7 };
             CHECK(webui_settings_load(p, &back) == 0);
             CHECK(back.lan == 0 && back.tile == 1 && back.enabled == 1 && back.start_cheats == 1);
         }
@@ -165,7 +165,7 @@ static void save_then_load_round_trips(void) {
         CHECK(get_file(p, text, sizeof text) != (size_t)-1);
         CHECK(strcmp(text, "{\"lan\":false,\"tile\":true,\"enabled\":true,\"start_cheats\":false,\"smb_read_ahead\":false}") == 0);
         {
-            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7 };
+            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7 };
             CHECK(webui_settings_load(p, &back) == 0);
             CHECK(back.smb_read_ahead == 0 && back.lan == 0 && back.tile == 1 && back.enabled == 1);
         }
@@ -177,7 +177,7 @@ static void save_then_load_round_trips(void) {
         CHECK(back_default_read_ahead_on(p));
         put_file(p, "{\"lan\":false,\"smb_read_ahead\":1}");
         {
-            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7 };
+            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7 };
             CHECK(webui_settings_load(p, &back) == 1);
             CHECK(back.smb_read_ahead == 1);
         }
@@ -185,11 +185,56 @@ static void save_then_load_round_trips(void) {
     }
     /* A save that cannot happen leaves no file and says so. */
     {
-        webui_settings_t d = { 1, 0, 1, 0, 0, 0, 0 };
+        webui_settings_t d = { 1, 0, 1, 0, 0, 0, 0, 0 };
         snprintf(sub, sizeof sub, "%s/no-such-dir/webui.json", g_dir);
         CHECK(webui_settings_save(sub, &d) == -1);
     }
     unlink(p);
+}
+
+/* This saves a next-start preference only; no console or display operation runs here. */
+static void remote_play_status_preference(void) {
+    char p[512], text[512];
+    webui_settings_t s, back;
+    snprintf(p, sizeof p, "%s/rp-status.json", g_dir);
+    webui_settings_defaults(&s);
+    CHECK(s.hide_rp_connection_status == 0);
+    CHECK(webui_settings_load(p, &back) == 1 && back.hide_rp_connection_status == 0);
+    put_file(p, "{\"lan\":true}");
+    CHECK(webui_settings_load(p, &back) == 0 && back.hide_rp_connection_status == 0);
+    put_file(p, "{\"hide_rp_connection_status\":true}");
+    CHECK(webui_settings_load(p, &back) == 0 && back.hide_rp_connection_status == 1);
+    put_file(p, "{\"hide_rp_connection_status\":1}");
+    CHECK(webui_settings_load(p, &back) == 1 && back.hide_rp_connection_status == 0);
+
+    s.hide_rp_connection_status = 1;
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(webui_settings_load(p, &back) == 0 && back.hide_rp_connection_status == 1);
+    /* Unrelated setting changes retain the startup preference. */
+    back.lan = 1;
+    back.tile = 0;
+    back.start_cheats = 1;
+    back.tz_set = 1;
+    back.tz_min = -180;
+    back.smb_read_ahead = 0;
+    CHECK(webui_settings_save(p, &back) == 0);
+    CHECK(webui_settings_load(p, &s) == 0);
+    CHECK(s.hide_rp_connection_status == 1 && s.lan == 1 && s.tile == 0 && s.start_cheats == 1);
+    CHECK(s.tz_set == 1 && s.tz_min == -180 && s.smb_read_ahead == 0);
+    s.hide_rp_connection_status = 0;
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(get_file(p, text, sizeof text) != (size_t)-1);
+    CHECK(strstr(text, "hide_rp_connection_status") == NULL);
+    CHECK(webui_settings_load(p, &back) == 0 && back.hide_rp_connection_status == 0);
+    CHECK(back.lan == 1 && back.tz_min == -180 && back.smb_read_ahead == 0);
+    unlink(p);
+
+    CHECK(webui_settings_rp_status_supported(0x04030000u));
+    CHECK(!webui_settings_rp_status_supported(0));
+    CHECK(!webui_settings_rp_status_supported(0x04000000u));
+    CHECK(!webui_settings_rp_status_supported(0x04500000u));
+    CHECK(!webui_settings_rp_status_supported(0x05000000u));
+    CHECK(!webui_settings_rp_status_supported(0x13600000u));
 }
 
 /* What the helper does at start, for every combination of the saved settings. */
@@ -206,7 +251,7 @@ static void startup_plan_follows_enabled_and_tile(void) {
     int lan;
     for (lan = 0; lan < 2; lan++)
         for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-            webui_settings_t s = { lan, cases[i].tile, cases[i].enabled, 0, 0, 0, 0 };
+            webui_settings_t s = { lan, cases[i].tile, cases[i].enabled, 0, 0, 0, 0, 0 };
             webui_startup_t p = webui_startup_plan(&s);
             CHECK(p.serve == cases[i].serve);
             CHECK(p.tile_add == cases[i].add);
@@ -835,7 +880,7 @@ static void minion_forget_removes_leftovers(void) {
  * Automatic, never a garbled file that would reset the LAN and tile settings. */
 static void time_zone_setting(void) {
     char p[512], text[256];
-    webui_settings_t d = { 1, 0, 1, 0, 1, -180, 1 }, back = { 7, 7, 7, 7, 7, 7, 7 };
+    webui_settings_t d = { 1, 0, 1, 0, 1, -180, 1, 0 }, back = { 7, 7, 7, 7, 7, 7, 7, 7 };
     snprintf(p, sizeof p, "%s/tz.json", g_dir);
     CHECK(webui_settings_save(p, &d) == 0);
     CHECK(get_file(p, text, sizeof text) != (size_t)-1);
@@ -867,7 +912,7 @@ static void time_zone_setting(void) {
         };
         size_t i;
         for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-            webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7 };
+            webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7 };
             put_file(p, bad[i]);
             CHECK(webui_settings_load(p, &s) == 0);
             CHECK(s.lan == 1 && s.tile == 1 && s.tz_set == 0 && s.tz_min == 0);
@@ -892,6 +937,7 @@ int main(void) {
     missing_file_gives_defaults();
     garbled_file_gives_defaults();
     save_then_load_round_trips();
+    remote_play_status_preference();
     time_zone_setting();
     startup_plan_follows_enabled_and_tile();
     param_json_exact();

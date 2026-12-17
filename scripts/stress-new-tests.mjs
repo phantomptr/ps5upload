@@ -755,7 +755,18 @@ export function report(tally, problems, notes) {
     }
   }
   for (const n of notes) say(`note: ${n}`);
-  for (const [name, file] of savedLogs) say(`first failure of ${name}: ${file}`);
+  for (const [name, file] of savedLogs) {
+    say(`first failure of ${name}: ${file}`);
+    // In the log too: on CI the file is gone with the machine.
+    if (process.env.CI) {
+      try {
+        const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+        say(lines.slice(-60).map((l) => `    ${l.slice(0, 400)}`).join("\n"));
+      } catch {
+        // Only a help for reading; the verdict stands without it.
+      }
+    }
+  }
   for (const p of problems) say(`\nPROBLEM: ${p}`);
   if (bad.length || problems.length) {
     say(`\nstress-new-tests: FAILED (${bad.length} test(s) did not pass every run${problems.length ? `, ${problems.length} problem(s)` : ""})`);

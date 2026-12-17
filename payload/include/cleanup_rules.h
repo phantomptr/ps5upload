@@ -104,4 +104,20 @@ int scr_kraken_mountable(const char *path, int is_dir);
  * removed game left behind (#1165). */
 int scr_app_file_is_game(const char *name);
 
+/* Where a registered title's files are, from /user/app/<id>/mount.lnk and mount_img.lnk (NULL or ""
+ * when absent): the disk image when the second names one, else the folder. 0 when neither says:
+ * mount.lnk alone may name a mount folder (/mnt/shadowmnt, /mnt/ps5upload), which comes and goes
+ * with the image and tells nothing about the files. */
+int scr_source_of_links(const char *lnk, const char *img, char *out, size_t cap);
+
+/* The drive `path` is on: "/data", "/mnt/ext0" (ext1) or "/mnt/usb0".."/mnt/usb7". 0 when it is
+ * none of those, or the path is the drive itself. */
+int scr_source_root(const char *path, char out[16]);
+
+/* A disk image a mount payload takes, by its name (.ffpkg .exfat .ffpfs .ffpfsc). */
+int scr_is_game_image(const char *name);
+
+/* The title id a file or folder name starts with ("PPSA01234-app", "PPSA01234.exfat"): 1, or 0. */
+int scr_tid_of_name(const char *name, char out[10]);
+
 #endif

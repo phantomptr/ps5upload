@@ -92,6 +92,7 @@ import { fitName, PlayMenu, VolumeSlider } from "./PlayMenu";
 import { rpBrowserAdvice } from "./browserAdvice";
 import { InsecurePageHint } from "./InsecurePageHint";
 import { SoftwareDecodeNote } from "./SoftwareDecodeNote";
+import { SoundNote } from "./SoundNote";
 import { linuxSoftwareVideo, linuxSoftwareVideoAfterCrash } from "../../lib/videoDecoderGuard";
 import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
@@ -611,6 +612,8 @@ export function StreamPanel({
   const rpPlaces = useRpUserPlaces(profile?.host, rpUsers, paired && !running);
   const rpChosenIndex = rpUsers.findIndex((u) => u.wake_regist_key === rpUser);
   const rpChosenGone = rpChosenIndex >= 0 && rpPlaces.get(rpUser ?? "")?.state === "gone";
+  const rpChosenPlace = rpPlaces.get(rpUser ?? "");
+  const rpChosenSignedOut = rpChosenPlace?.state === "here" && !!rpChosenPlace.signedOut;
   // "Create a Play Room" was left before its stream came up (the form is gone, nothing is
   // starting): its choices are not for a room opened later.
   useEffect(() => {
@@ -1516,28 +1519,20 @@ export function StreamPanel({
             </button>
           )}
           {playing && stats?.soundUnavailable && !stats.soundBlocked && !settingsOpen && !pip && (
-            <div
-              className={`absolute right-3 z-20 max-w-[70%] rounded-2xl bg-black/70 px-3 py-1 text-xs text-white/90 ${showBar && !compact ? "top-16" : "top-3"}`}
-              data-testid="rp-sound-unavailable"
-            >
-              🔇 {tr("rp_sound_unavailable", undefined, "This device can't play the stream's sound. Update your system or browser, then start again.")}
-            </div>
+            <SoundNote reason="unavailable" low={showBar && !compact} testId="rp-sound-unavailable">
+              {tr("rp_sound_unavailable", undefined, "This device can't play the stream's sound. Update your system or browser, then start again.")}
+            </SoundNote>
           )}
           {/* Picture for a while and not one sound frame: the PS5 sends none, or in a format we
               don't play. Said so, instead of silence with no explanation. */}
           {playing && stats?.soundMissing && !stats.soundUnavailable && !stats.soundBlocked && !settingsOpen && !pip && (
-            <div
-              className={`absolute right-3 z-20 max-w-[70%] rounded-2xl bg-black/70 px-3 py-1 text-xs text-white/90 ${showBar && !compact ? "top-16" : "top-3"}`}
-              data-testid="rp-sound-missing"
-              data-reason={stats.soundMissing}
-            >
-              🔇{" "}
+            <SoundNote key={stats.soundMissing} reason={stats.soundMissing} low={showBar && !compact} testId="rp-sound-missing">
               {stats.soundMissing === "format"
                 ? tr("rp_sound_format", undefined, "The PS5 sends its sound in a format PS5Upload can't play yet. A bug report from now tells us which.")
                 : stats.soundMissing === "device"
                   ? tr("rp_sound_device", undefined, "The PS5's sound reaches this device, but none of it plays. Check this device's sound output and volume, then stop and start the stream. Still silent? Send a bug report.")
                   : tr("rp_sound_none", undefined, "The PS5 isn't sending any sound to this stream. Stop and start the stream again; if it stays silent, check where the PS5 plays its sound (Settings › Sound › Audio Output) and send a bug report.")}
-            </div>
+            </SoundNote>
           )}
           {/* The Linux app decodes the picture on the processor where it can stutter (#996). */}
           {playing && stats?.softwareDecode && !settingsOpen && !pip && (
@@ -2057,6 +2052,18 @@ export function StreamPanel({
               {tr("play_setup_title", undefined, "Set up Play")}
             </Button>
           }
+        />
+      )}
+
+      {/* The chosen user is on the PS5 but not signed in: Start would stream whoever is (#1254). */}
+      {!running && paired && !rpChosenGone && rpChosenSignedOut && rpChosenIndex >= 0 && (
+        <Callout
+          tone="warn"
+          title={tr(
+            "rp_user_signed_out",
+            { name: rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr) },
+            `${rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr)} isn't signed in on this PS5, so Start would stream the user who is. Sign ${rpUserLabel(rpUsers[rpChosenIndex], rpChosenIndex, tr)} in on the PS5 first, then press Start.`,
+          )}
         />
       )}
 

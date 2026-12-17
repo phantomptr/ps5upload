@@ -275,6 +275,37 @@ describe("settings", () => {
     expect(on.find((e) => e.props.action === "smb-read-ahead")?.props.on).toBe(true);
   });
 
+  it("remote_play_status_switch_requires_a_supported_helper_and_describes_startup_behavior", () => {
+    const onToggleRpConnectionStatus = vi.fn();
+    const old = elements(SettingsView(base({ onToggleRpConnectionStatus })));
+    expect(old.some((e) => e.props.action === "hide-rp-connection-status")).toBe(false);
+
+    const settings: WebSettings = { lan: false, tile: true, hide_rp_connection_status: false, version: "13.1.31" };
+    const noHandler = elements(SettingsView(base({ settings })));
+    expect(noHandler.some((e) => e.props.action === "hide-rp-connection-status")).toBe(false);
+    const els = elements(SettingsView(base({ settings, onToggleRpConnectionStatus })));
+    const sw = els.find((e) => e.props.action === "hide-rp-connection-status");
+    expect(sw?.props.on).toBe(false);
+    expect(sw?.props.label).toBe(t("cw_settings_hide_rp_connection_status"));
+    expect(sw?.props.note).toBe(t("cw_settings_hide_rp_connection_status_note"));
+    expect(t("cw_settings_hide_rp_connection_status_note")).toContain("next helper start");
+    expect(t("cw_settings_hide_rp_connection_status_note")).toContain("before P2 connects");
+    expect(t("cw_settings_hide_rp_connection_status_note")).toContain("restart the console");
+    // FW 9.20 and later: the PS5's own setting, changed at once (#1252).
+    const nat = elements(SettingsView(base({ settings: { ...settings, rp_status_mode: "native" }, onToggleRpConnectionStatus }))).find(
+      (e) => e.props?.action === "hide-rp-connection-status",
+    );
+    expect(nat?.props.label).toBe(t("cw_settings_hide_rp_connection_status_native"));
+    expect(nat?.props.note).toBe(t("cw_settings_hide_rp_connection_status_native_note"));
+    (sw?.props.onClick as () => void)();
+    expect(onToggleRpConnectionStatus).toHaveBeenCalledOnce();
+
+    const on = elements(SettingsView(base({ settings: { ...settings, hide_rp_connection_status: true }, busy: true, onToggleRpConnectionStatus })));
+    const saved = on.find((e) => e.props.action === "hide-rp-connection-status");
+    expect(saved?.props.on).toBe(true);
+    expect(saved?.props.disabled).toBe(true);
+  });
+
   // #978: backup times 3 hours ahead on a console in Recife. Settings › Time zone sets it by hand.
   it("time_zone_choice_shows_with_a_helper_that_has_it_and_steps_through_real_offsets", () => {
     // An older helper sends no tz_min: no section.

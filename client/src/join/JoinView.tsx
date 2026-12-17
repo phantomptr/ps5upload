@@ -140,9 +140,9 @@ export function pickerBanner(tr: Tr, s: Pick<JoinStatus, "picker" | "pickGuard" 
   const host = s.pickGuard?.host ?? s.host ?? fallback ?? tr("join_the_host", undefined, "the host");
   return s.pickGuard?.blocked
     ? tr(
-        "join_picker_blocked",
+        "join_picker_blocked_v2",
         { host },
-        `That's ${host}'s profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.`,
+        `✕ was held back: you may be on ${host}'s profile, and picking it ends the game for everyone. Press left a few times to reach Add User, then press ✕.`,
       )
     : tr("join_picker_never_host", { host }, `Never pick ${host}'s profile: it ends the game for everyone. Choose Add User › Play quickly.`);
 }

@@ -68,6 +68,40 @@ service on them. Use Settings → Debug Settings → Game → Package Installer 
 New to PS5 homebrew? Read this section first. Everything here is covered in
 more depth further down.
 
+**Q: Does PS5Upload jailbreak my PS5? Where do I start?**
+No. PS5Upload starts **after** the jailbreak. Getting your PS5 jailbroken is done with other
+projects' tools, outside PS5Upload, and we can't help with that part. You're ready for PS5Upload
+when your PS5 runs a payload loader (it listens on port **9021**; the jailbreak's own guide says
+how to start it). From there, the steps below take you to your first game.
+
+**Q: My first steps in PS5Upload, after the jailbreak.**
+1. **Install PS5Upload** on a computer (Windows, Mac or Linux) or an Android phone, from the
+   [Releases page](https://github.com/phantomptr/ps5upload/releases). A wired connection for the
+   PS5 helps, but Wi-Fi works.
+2. **Start the loader on the PS5** (the way your jailbreak does it). Do this after every PS5
+   restart: payloads are gone after a restart.
+3. **Add your PS5:** on a computer, **Connection › Add a PS5 › Scan**; on a phone, the same from
+   **More › Connection**. No PS5 found? Type its address under **Or type its address** (on the
+   PS5: **Settings › Network › View Connection Status**). Phone and PS5 must be on the same
+   network.
+4. **Send the helper:** the PS5's card says **Finish setting up**; press **Check**, then **Send
+   helper**. The card says **Ready for uploads** when it's done, and the `helper` dot at the bottom
+   turns green. For a first setup, **Open setup wizard** on the card sends the other payloads you
+   pick too, in the right order.
+5. **Your first upload:** open **Upload & Install**, drop or choose a game folder or package, pick
+   the drive and press **Start**. PS5Upload checks the free space before it sends anything.
+6. **Play it:** the game shows on the PS5's home screen; in PS5Upload, **Games** lists it with its
+   actions.
+
+**Q: The first steps don't work. What now?**
+- **Nothing found, or "Port 9021 is not open":** the loader isn't running. Start it on the PS5
+  again, then **Check**. On Android 17, allow **nearby devices** for PS5Upload (see Android).
+- **Send helper fails or the dot stays red:** wait a few seconds after starting the loader, then
+  press **Send helper** once. Sending it again and again while one is starting doesn't help.
+- **The game won't start:** see "My uploaded game won't launch" further down.
+- Still stuck? Open **Bug Report › Create report** and attach the zip to a new issue, or ask in
+  the Discord's #ps5upload-chat.
+
 **Q: What are the pieces, in plain words?**
 - **Jailbreak and ELF loader.** The jailbreak leaves an *ELF loader* on port **9021**; every
   payload is sent to it. ps5upload does not jailbreak your console.
@@ -1005,11 +1039,15 @@ are kept in: its own folder, wherever it is installed, or `/data/psswanstation` 
 them under **PS1 emulator (PSSwanStation)**, with the same **Back up now** and **Restore**.
 
 **Q: How does save sync between two PS5s work?**
-It keeps a user's saves the same on two PS5s (13.0.0). In **Saves › Save sync**, press **Keep in
-step with another PS5**, pick the user on this PS5, the other PS5 and the user there, then turn on
-**Keep this game's save in step** for a game. After you close the game on one PS5, its save is
-copied to the other, as long as the game isn't running there and that save hasn't changed since
-the last sync.
+It keeps a user's saves the same on two PS5s (13.0.0). In **Saves › Backup and sync settings ›
+Save sync**, press **Keep in step with another PS5** and pick the user on this PS5, the other PS5
+and the user there. Each pair keeps one user's saves in step and says whose (to sync another user's
+too, use **Add another**). Every save of that user then shows where it stands on its own row in the
+list: click that label to open what you can do, such as send it, pick the side to keep, or turn on
+**Keep this game's save in step**. After you close the game on one PS5, its save is copied to the
+other, as long as the game isn't running there and that save hasn't changed since the last sync.
+Saves that are only on the other PS5 are listed under **Only on …**, and the **Save sync** filter
+shows only the saves in one state, such as those that need you.
 
 - **Both changed?** Both are backed up and you pick which to keep (**Conflict: choose**); nothing is
   overwritten without asking. The save that gets replaced is always backed up first.
@@ -3225,8 +3263,12 @@ first.
   that has it. A plain backup won't do: a PS5 save's encryption key is sealed for the console that
   made it, so an encrypted backup only opens on that PS5. A backup notes the PS5 it was made on (when
   Remote Play is on), and restoring one made on another PS5 is refused before anything changes.
-- **To another game region:** no. It does not convert title IDs or regions, and renaming a GTA V (or
-  other game's) title folder does not convert it.
+- **To another version of a PS4 game** (another region, or the digital edition of a disc): yes, with
+  **Copy to… › Another version of this game** on the save. Start the other version once as the same
+  user and save, in every slot the save uses: its save is backed up, then replaced by a copy of this
+  one, which the console loads under the other title ID.
+- **To another version of a PS5 game:** no. It does not convert PS5 title IDs or regions, and
+  renaming a GTA V (or other game's) title folder does not convert a save.
 
 Download a backup of the target save before trying a restore. The target must
 already list a save for that title: launch the game once to create it. From 10.6.0 a restore

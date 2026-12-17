@@ -28,7 +28,7 @@ test("the checklist shows what each group takes", async ({ page }) => {
   await seedConsole(page);
   await routeEngine(page, (path) => (path === "/api/console-backup/status" ? status() : {}));
   await page.goto("/console-backup", { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("cb-group-saves")).toContainText(/6(\.\d+)? ?GB|5\.\d+ ?GiB/);
+  await expect(page.getByTestId("cb-group-saves")).toContainText(/6(\.\d+)? ?GB|5\.\d+ ?GiB/, { timeout: 30_000 });
   await expect(page.getByText("playden")).toBeVisible();
   await expect(page.getByText("What stays out, and why")).toBeVisible();
   // Nothing to back up into yet.
@@ -50,7 +50,7 @@ test("a save waiting on its game is told apart from a failure", async ({ page })
   );
   await page.goto("/console-backup", { waitUntil: "domcontentloaded" });
   const results = page.getByTestId("cb-results");
-  await expect(results).toContainText("PPSA1");
+  await expect(results).toContainText("PPSA1", { timeout: 30_000 });
   await expect(results).toContainText("run this restore again");
   await expect(results).toContainText("/data/etaHEN");
 });

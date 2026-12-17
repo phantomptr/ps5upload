@@ -3130,11 +3130,11 @@ void test_quick_play()
     CHECK(!std::strcmp(pick::warn_line(Warn::never_host, "", b, sizeof b),
                        "Never pick the host's profile: it ends the game for everyone. Choose Add User › Play quickly."));
     CHECK(!std::strcmp(pick::warn_line(Warn::blocked, "Yun", b, sizeof b),
-                       "That's Yun's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or "
-                       "another user, then press ✕."));
+                       "✕ was held back: you may be on Yun's profile, and picking it ends the game for everyone. "
+                       "Press left a few times to reach Add User, then press ✕."));
     CHECK(!std::strcmp(pick::warn_line(Warn::blocked, nullptr, b, sizeof b),
-                       "That's the host's profile: picking it ends the game for everyone. Move to Add User › Play "
-                       "quickly, or another user, then press ✕."));
+                       "✕ was held back: you may be on the host's profile, and picking it ends the game for everyone. "
+                       "Press left a few times to reach Add User, then press ✕."));
     CHECK(pick::warn_line(Warn::none, "Yun", b, sizeof b) == nullptr);
     // the middle stays clear while it may be up: no Controls sheet, no big card (its line instead)
     CHECK(!pick::middle_free(true, true) && pick::middle_free(true, false) && pick::middle_free(false, true));

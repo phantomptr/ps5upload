@@ -2376,7 +2376,7 @@ int App::draw_playing_layer(Canvas &l, const GuestView &v, std::uint64_t now, in
                                  : pick::guest_line(pk, v.queue_pos, v.free_guest, pick_buf, sizeof pick_buf);
     // The PS5's picker may be up (13.1.13): never the host's profile, said before anything else.
     const pick::Warn warn = pick::picker_warn(!v.role.viewer(), v.picker, v.guard_blocked);
-    char warn_buf[320];
+    char warn_buf[768]; // Japanese: 554 bytes as drawn (tools/i18n.py), and a 47-byte name
     const char *warn_words = pick::warn_line(warn, v.guard_host[0] ? v.guard_host : v.host_user, warn_buf, sizeof warn_buf);
     if (v.phase == GuestView::reconnecting)
         banner = tr(S::st_reconnecting), tone = col::accent_dim;

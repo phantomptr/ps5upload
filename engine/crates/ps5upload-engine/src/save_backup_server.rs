@@ -271,6 +271,45 @@ struct Persisted {
     console_done: Done,
     #[serde(default)]
     hosts: BTreeMap<String, HostRun>,
+    /// `TITLE|user` → when its save was last verified on the server (`local::stamp`, UTC): Save
+    /// Data's "Backed up …" line, which read the backup folder alone and so said "Not backed up yet"
+    /// of saves that only go to the server.
+    #[serde(default)]
+    latest: BTreeMap<String, String>,
+    /// `latest` holds what was on the server before it was kept too ([`read_latest`]): a save that
+    /// has not changed since is never backed up again, so it would stay "Not backed up yet".
+    #[serde(default)]
+    latest_read: bool,
+}
+
+/// Keeps the newest stamp of each game and user (stamps sort in time order).
+fn note_latest(latest: &mut BTreeMap<String, String>, title_id: &str, user_id: u32, stamp: String) {
+    let e = latest
+        .entry(format!("{}|{user_id}", title_id.to_ascii_uppercase()))
+        .or_default();
+    if stamp > *e {
+        *e = stamp;
+    }
+}
+
+/// The newest backup of each game and user on the server, as the backup folder's list gives it
+/// (`save_backup::latest_backups_in`): none while no server is set.
+pub fn latest_on_server() -> Vec<(String, u32, String)> {
+    let g = lock();
+    if g.settings.target.trim().is_empty() {
+        return Vec::new();
+    }
+    latest_list(&g.state.latest)
+}
+
+fn latest_list(latest: &BTreeMap<String, String>) -> Vec<(String, u32, String)> {
+    latest
+        .iter()
+        .filter_map(|(k, stamp)| {
+            let (title, user) = k.split_once('|')?;
+            Some((title.to_string(), user.parse().ok()?, stamp.clone()))
+        })
+        .collect()
 }
 
 // ── when to back up (pure, tested) ──────────────────────────────────────
@@ -1051,16 +1090,71 @@ impl Records for Kept {
     }
 }
 
+/// The newest backup of each game and user in `folder` on the server. Err when it can't be read.
+async fn latest_in(
+    fs: &dyn RemoteFs,
+    folder: &str,
+) -> Result<BTreeMap<(String, u32), String>, String> {
+    entries_in(fs, folder).await?;
+    Ok(with_listings(fs, folder, |list| {
+        let mut best = BTreeMap::new();
+        local::latest_from(list, &mut best);
+        best
+    })
+    .await)
+}
+
+/// Reads once, with the first pass, what a server already held ([`Persisted::latest_read`]). A
+/// server that does not answer is read with the next pass.
+fn read_latest(target: &str) {
+    if lock().state.latest_read {
+        return;
+    }
+    let read = rt().block_on(async {
+        let (fs, folder) = open_target(target).await?;
+        latest_in(fs.as_ref(), &folder).await
+    });
+    match read {
+        Ok(found) => {
+            let mut g = lock();
+            if g.settings.target != target {
+                return;
+            }
+            crate::log_info!(
+                "save backup to server: {} saves had a backup there already",
+                found.len()
+            );
+            for ((title, user), stamp) in found {
+                note_latest(&mut g.state.latest, &title, user, stamp);
+            }
+            g.state.latest_read = true;
+            persist(&g);
+        }
+        Err(e) => crate::log_warn!("save backup to server: the backups there were not read: {e}"),
+    }
+}
+
 /// A pass with the live consoles and server into `run` (see `save_backup_pass::share_pass`);
 /// with the decrypted copies made beside the backups.
 fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, DecryptedStatus) {
     let target = s.target.clone();
+    read_latest(&target);
     let decrypted = std::cell::RefCell::new(DecryptedStatus::default());
     let open = || rt().block_on(open_target(&target));
     let forget = || drop_session(&target);
     // The server may be changed part-way through a long pass.
     let keep_going = || settings().target == target;
     let after_share = |host: &str, entry: &SaveEntry| {
+        {
+            let mut g = lock();
+            note_latest(
+                &mut g.state.latest,
+                &entry.title_id,
+                entry.user_id as u32,
+                local::stamp(local::now_ms()),
+            );
+            persist(&g);
+        }
         // A decrypted copy beside it, when asked for: never a reason the backup failed.
         if local::wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
             let r = export_decrypted(host, entry, Some(s.keep));
@@ -1651,6 +1745,8 @@ pub async fn put_settings(Json(p): Json<Patch>) -> Response {
         if next.target != before {
             g.state.done.clear();
             g.state.hosts.clear();
+            g.state.latest.clear();
+            g.state.latest_read = false;
             g.pending_tried.clear();
             persist(&g);
         }
@@ -1731,6 +1827,31 @@ pub async fn post_restore(Json(b): Json<local::RestoreBody>) -> Response {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_newest_share_backup_of_each_save_is_kept() {
+        let mut l = BTreeMap::new();
+        note_latest(&mut l, "ppsa01234", 0x1ea2f4d9, "2026-12-14_101500".into());
+        note_latest(&mut l, "PPSA01234", 0x1ea2f4d9, "2026-12-14_091500".into()); // older: kept out
+        note_latest(&mut l, "PPSA01234", 0x1ea2f4dd, "2026-12-13_080000".into());
+        assert_eq!(
+            latest_list(&l),
+            vec![
+                (
+                    "PPSA01234".to_string(),
+                    0x1ea2f4d9,
+                    "2026-12-14_101500".to_string()
+                ),
+                (
+                    "PPSA01234".to_string(),
+                    0x1ea2f4dd,
+                    "2026-12-13_080000".to_string()
+                ),
+            ]
+        );
+        note_latest(&mut l, "PPSA01234", 0x1ea2f4d9, "2026-12-15_000000".into());
+        assert_eq!(latest_list(&l)[0].2, "2026-12-15_000000");
+    }
     use super::*;
     use crate::remote::MemFs;
     use ps5upload_core::save_archive::zip_folder;
@@ -2270,6 +2391,20 @@ mod tests {
         .await
         .unwrap();
         let at = format!("/b/{rel}/{name}");
+        // What Save Data's "Backed up" line starts from: the newest of both layouts, per user.
+        assert_eq!(
+            latest_in(&fs, "/b").await.unwrap(),
+            BTreeMap::from([
+                (
+                    ("PPSA01234".to_string(), 1),
+                    "2026-09-01_000000".to_string()
+                ),
+                (
+                    ("PPSA01234".to_string(), 0x9abc_def0),
+                    "2026-11-17_101500".to_string()
+                ),
+            ])
+        );
         assert!(fs.bytes(&at).is_some());
         assert!(fs.bytes(&format!("{at}.sha256")).is_some());
         // Keep 2 across both layouts: the oldest by-game one went; nothing else did.

@@ -657,7 +657,7 @@ test("while the PS5's picker may be up: one banner at the top, never the host's 
   await expect(page.getByTestId("join-guide")).toHaveCount(0);
   send({ picker: true, pick_guard: { on_host: true, blocked: true, host: "Ann" } });
   await expect(banner).toHaveText(
-    "That's Ann's profile: picking it ends the game for everyone. Move to Add User › Play quickly, or another user, then press ✕.",
+    "✕ was held back: you may be on Ann's profile, and picking it ends the game for everyone. Press left a few times to reach Add User, then press ✕.",
   );
   send({ picker: false, pick: "playing" });
   await expect(banner).toHaveCount(0);

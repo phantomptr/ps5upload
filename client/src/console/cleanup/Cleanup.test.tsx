@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { CleanupItem, CleanupScan } from "../../api/cleanup";
+import { initialSelection } from "../../lib/cleanupModel";
 import { ApiError } from "../api";
 import { SECTIONS } from "../sections";
 import { t } from "../strings";
@@ -69,6 +70,24 @@ describe("console Clean up", () => {
     expect(SECTIONS.find((x) => x.id === "system")?.acceptsParams).toBe(true);
     expect(systemViewOf({ view: "cleanup" })).toBe("cleanup");
     expect(t("cw_cleanup_title")).toBe("Clean Up");
+  });
+
+  it("offers a title whose files are gone (never ticked), and only lists copies of an installed game", () => {
+    const gone = item({ id: 4, cat: "F", action: "unregister", state: "source_gone", title_id: "PPSA22327", path: "/user/app/PPSA22327", source: "/mnt/ext1/PPSA22327.exfat" });
+    const copy = item({ id: 5, cat: "G", action: "none", state: "duplicate_installed", path: "/mnt/usb0/homebrew/PPSA01234-app", version: "01.000", installed_version: "01.050" });
+    const html = view({ scan: scan([gone, copy]), selected: initialSelection([gone, copy]) });
+    expect(html).toMatch(/role="checkbox" aria-checked="false"[^>]*data-cleanup-id="4"/);
+    expect(html).toContain("/mnt/ext1/PPSA22327.exfat");
+    expect(html).not.toMatch(/role="checkbox"[^>]*data-cleanup-id="5"/);
+    expect(html).toContain(t("cw_cleanup_state_duplicate_installed"));
+    expect(html).toContain(t("cw_cleanup_installed_version", { version: "01.050" }));
+  });
+
+  it("a title with nothing left behind it says so and is never ticked (#1165)", () => {
+    const left = item({ id: 6, cat: "F", action: "unregister", state: "no_source", title_id: "PPSA22327", path: "/user/app/PPSA22327" });
+    const html = view({ scan: scan([left]), selected: initialSelection([left]) });
+    expect(html).toMatch(/role="checkbox" aria-checked="false"[^>]*data-cleanup-id="6"/);
+    expect(html).toContain("connect it first");
   });
 
   it("lists the groups, ticks the selected item and totals it in the bar", () => {

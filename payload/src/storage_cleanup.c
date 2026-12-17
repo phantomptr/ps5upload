@@ -40,12 +40,15 @@
 #include "ava1_op.h"
 #include "cheats_list.h" /* cheats_utf8_char_len */
 #include "cleanup_rules.h"
+#include "config.h"
 #include "content_db.h"
 #include "fs_jobs.h"
+#include "install_guard.h"
 #include "proc_identity.h"
 #include "proc_list.h"
 #include "register.h"
 #include "shell_builtin.h"
+#include "unregister_outcome.h"
 
 #define SC_PATH 512
 #define SC_TITLES_MAX 1024
@@ -66,7 +69,7 @@
 
 typedef struct {
     char cat;            /* 'A'..'G' */
-    char action;         /* 's' Sony update removal, 'd' delete, 0 none */
+    char action;         /* 's' Sony update removal, 'd' delete, 'u' unregister the title, 0 none */
     uint8_t is_dir;
     uint8_t def;         /* ticked by default */
     uint8_t game_backup; /* A: the game runs from a backup (a mount stub in user/app) */
@@ -82,6 +85,7 @@ typedef struct {
     uint64_t bytes, alloc;
     uint32_t files;
     int64_t mtime;
+    char source[SC_PATH]; /* F "source_gone": where the title's files were */
     /* apply */
     uint8_t res; /* 0 not yet, 1 done, 2 skipped, 3 failed */
     char reason[24];
@@ -379,14 +383,12 @@ static int installed(const char *tid) {
 /* An app folder bigger than this holds something, whatever its files are called. */
 #define SC_EMPTY_APP_MAX (64ull << 20)
 
-/* 1 when title `tid` has an app folder and nothing of the game is left (#1165): after Rebuild
- * Database and a formatted M.2 drive the folder stays on the console, so the title reads as
- * installed and keeps its place in the app's Games. Asked of app.db itself, so the apply can ask
- * again. Anything unsure answers 0: app.db unreadable or still naming it, an install queued or
- * running, a restore of it waiting, a folder that can't be read, or any file of a game. */
-static int app_folder_empty(const char *tid) {
+/* 1 when title `tid` has an app folder and nothing of the game is in any of them. Anything unsure
+ * answers 0: an install queued or running, a restore of it waiting, a folder that can't be read, or
+ * any file of a game. */
+static int app_folder_bare(const char *tid) {
     char p[SC_PATH];
-    if (app_root_of(tid) < 0 || content_db_has_title(tid) != 0 || bgft_busy()) return 0;
+    if (app_root_of(tid) < 0 || bgft_busy()) return 0;
     for (size_t i = 0; i < N_USER_ROOTS; i++) {
         char vol[32];
         snprintf(vol, sizeof vol, "%s", k_user_roots[i]);
@@ -406,6 +408,14 @@ static int app_folder_empty(const char *tid) {
         if (game) return 0;
     }
     return 1;
+}
+
+/* 1 when title `tid` has an app folder and nothing of the game is left (#1165): after Rebuild
+ * Database and a formatted M.2 drive the folder stays on the console, so the title reads as
+ * installed and keeps its place in the app's Games. Asked of app.db itself, so the apply can ask
+ * again: unreadable or still naming it answers 0. */
+static int app_folder_empty(const char *tid) {
+    return app_root_of(tid) >= 0 && content_db_has_title(tid) == 0 && app_folder_bare(tid);
 }
 
 /* Installed versions from appinfo.db (CONTENT_VERSION, else the higher of VERSION and APP_VER:
@@ -856,46 +866,181 @@ static void scan_leftovers(void) {
     }
 }
 
-/* ---- G: the same game twice in homebrew/ ---- */
+/* ---- F: registered titles whose files are gone (#1165) ---- */
+
+static int read_small(const char *path, char *out, size_t cap) {
+    out[0] = '\0';
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, out, cap - 1);
+    close(fd);
+    if (n < 0) n = 0;
+    out[n] = '\0';
+    return (int)n;
+}
+
+/* 1 when title `tid` was registered from a folder or a disk image that is not there any more, with
+ * where it was in `src` and its app folder in `app`. Asked again by the apply. Only a plain "no such
+ * file" on a drive that is connected now counts: an unplugged drive, a read error, a title mounted
+ * this moment, one the console installed itself, or links that do not name the files all answer 0.
+ * Another drive in the same USB port still looks like this, so it is never ticked. */
+static int source_gone(const char *tid, char *src, size_t src_cap, char *app, size_t app_cap) {
+    char p[SC_PATH], lnk[SC_PATH], img[SC_PATH], root[16];
+    struct stat st, mnt;
+    install_guard_hit_t hit;
+    if (!scr_is_title_id(tid) || scr_is_system_title(tid) || strcmp(tid, WEBUI_TILE_TITLE_ID) == 0) return 0;
+    int ar = app_root_of(tid);
+    if (ar < 0) return 0;
+    snprintf(app, app_cap, "%s/app/%s", k_user_roots[ar], tid);
+    snprintf(p, sizeof p, "%s/mount.lnk", app);
+    (void)read_small(p, lnk, sizeof lnk);
+    snprintf(p, sizeof p, "%s/mount_img.lnk", app);
+    (void)read_small(p, img, sizeof img);
+    lnk[strcspn(lnk, "\r\n")] = '\0';
+    img[strcspn(img, "\r\n")] = '\0';
+    if (!scr_source_of_links(lnk, img, src, src_cap) || !scr_source_root(src, root)) return 0;
+    if (strcmp(root, "/data") != 0 && (lstat("/mnt", &mnt) != 0 || lstat(root, &st) != 0 || !S_ISDIR(st.st_mode) ||
+                                       st.st_dev == mnt.st_dev))
+        return 0; /* not connected */
+    if (lstat(src, &st) == 0 || errno != ENOENT) return 0;
+    snprintf(p, sizeof p, "/system_ex/app/%s", tid);
+    if (is_mount_point(p)) return 0;
+    return !register_title_installed_by_console(tid, &hit);
+}
+
+/* A tile that only opens a link or another app (its param.json has a deeplinkUri) has no files of
+ * its own to miss. An unreadable one counts as such. */
+static int opens_a_link(const char *tid) {
+    enum { CAP = 64 * 1024 };
+    char p[SC_PATH], *buf = malloc(CAP);
+    int link = 1, n = -1;
+    if (!buf) return 1;
+    snprintf(p, sizeof p, "/user/appmeta/%s/param.json", tid);
+    if ((n = read_small(p, buf, CAP)) <= 0) {
+        int ar = app_root_of(tid);
+        if (ar >= 0) {
+            snprintf(p, sizeof p, "%s/app/%s/sce_sys/param.json", k_user_roots[ar], tid);
+            n = read_small(p, buf, CAP);
+        }
+    }
+    if (n > 0 && n < CAP - 1) link = strstr(buf, "deeplinkUri") != NULL;
+    free(buf);
+    return link;
+}
+
+/* 1 when title `tid` is on the home screen and nothing on the console says where its game is: a
+ * mount payload takes its link away once the files are gone (seen with ShadowMount+, seconds after
+ * they were deleted, on a PS5 Pro, 13.60), so source_gone no longer finds it. It may do the same for
+ * an unplugged drive, so this is never ticked and its text says so. Asked again by the apply. */
+static int nothing_behind(const char *tid, char *app, size_t app_cap) {
+    char p[SC_PATH];
+    install_guard_hit_t hit;
+    if (!scr_is_title_id(tid) || scr_is_system_title(tid) || strcmp(tid, WEBUI_TILE_TITLE_ID) == 0) return 0;
+    int ar = app_root_of(tid);
+    if (ar < 0 || content_db_has_title(tid) != 1 || !app_folder_bare(tid)) return 0;
+    snprintf(p, sizeof p, "/system_ex/app/%s", tid);
+    if (is_mount_point(p) || opens_a_link(tid)) return 0;
+    snprintf(app, app_cap, "%s/app/%s", k_user_roots[ar], tid);
+    return !register_title_installed_by_console(tid, &hit);
+}
+
+static void scan_gone_sources(void) {
+    char src[SC_PATH], app[96];
+    if (!G.appdb_ok) return;
+    for (int i = 0; i < g_ntitles && !G.scan_cancel; i++) {
+        int gone = source_gone(g_titles[i].tid, src, sizeof src, app, sizeof app);
+        if (!gone && !nothing_behind(g_titles[i].tid, app, sizeof app)) continue;
+        sc_item_t *it = item_new('F', app, g_titles[i].tid);
+        if (!it) continue;
+        item_size(it);
+        it->action = 'u';
+        it->def = 0;
+        snprintf(it->source, sizeof it->source, "%s", gone ? src : "");
+        snprintf(it->state, sizeof it->state, gone ? "source_gone" : "no_source");
+    }
+}
+
+/* ---- G: the same game twice on the console's drives (#1249) ---- */
 
 typedef struct {
     char tid[10];
+    char version[16];
     char path[SC_PATH];
 } sc_hb_t;
 
+/* The game a folder holds: its param.json or param.sfo, else the id its name starts with when an
+ * eboot.bin is in it. 0 when it is no game folder. */
+static int game_folder_id(const char *path, const char *name, char *buf, size_t cap, sc_hb_t *h) {
+    char p[SC_PATH], tid[16];
+    int n;
+    h->version[0] = '\0';
+    if ((size_t)snprintf(p, sizeof p, "%s/sce_sys/param.json", path) >= sizeof p) return 0;
+    if ((n = read_small(p, buf, cap)) > 0 && scr_json_str(buf, (size_t)n, "titleId", tid, sizeof tid) &&
+        scr_is_title_id(tid)) {
+        snprintf(h->tid, sizeof h->tid, "%.9s", tid);
+        (void)scr_json_str(buf, (size_t)n, "contentVersion", h->version, sizeof h->version);
+        return 1;
+    }
+    snprintf(p, sizeof p, "%s/sce_sys/param.sfo", path);
+    if ((n = read_small(p, buf, cap)) > 0 &&
+        scr_sfo_str((const uint8_t *)buf, (size_t)n, "TITLE_ID", tid, sizeof tid) && scr_is_title_id(tid)) {
+        snprintf(h->tid, sizeof h->tid, "%.9s", tid);
+        (void)scr_sfo_str((const uint8_t *)buf, (size_t)n, "VERSION", h->version, sizeof h->version);
+        return 1;
+    }
+    snprintf(p, sizeof p, "%s/eboot.bin", path);
+    return exists_path(p) && scr_tid_of_name(name, h->tid);
+}
+
 static void scan_duplicates(char roots[][16], int nroots) {
-    enum { MAXHB = 256 };
+    enum { MAXHB = 512, PARAM_MAX = 64 * 1024 };
+    /* where the mount payloads look for games; "" is the drive's own top folder */
+    static const char *const dirs[] = { "", "/homebrew", "/games", "/etaHEN/games" };
     sc_hb_t *hb = calloc(MAXHB, sizeof *hb);
+    char *buf = malloc(PARAM_MAX);
     int n = 0;
-    if (!hb) return;
+    if (!hb || !buf) goto out;
     for (int i = 0; i < nroots && !G.scan_cancel; i++) {
-        char dir[48];
-        snprintf(dir, sizeof dir, "%s/homebrew", roots[i]);
-        DIR *d = opendir(dir);
-        if (!d) continue;
-        struct dirent *e;
-        while ((e = readdir(d)) != NULL && n < MAXHB) {
-            char tid[10];
-            if (strlen(e->d_name) < 9) continue;
-            memcpy(tid, e->d_name, 9);
-            tid[9] = '\0';
-            if (!scr_is_title_id(tid)) continue;
-            if ((size_t)snprintf(hb[n].path, sizeof hb[n].path, "%s/%s", dir, e->d_name) >= sizeof hb[n].path) continue;
-            memcpy(hb[n].tid, tid, 10);
-            n++;
+        for (size_t k = 0; k < sizeof dirs / sizeof dirs[0] && !G.scan_cancel; k++) {
+            char dir[48];
+            snprintf(dir, sizeof dir, "%s%s", roots[i], dirs[k]);
+            DIR *d = opendir(dir);
+            if (!d) continue;
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL && n < MAXHB && !G.scan_cancel) {
+                struct stat st;
+                sc_hb_t *h = &hb[n];
+                if (e->d_name[0] == '.') continue;
+                if ((size_t)snprintf(h->path, sizeof h->path, "%s/%s", dir, e->d_name) >= sizeof h->path) continue;
+                if (lstat(h->path, &st) != 0) continue;
+                if (S_ISDIR(st.st_mode)) {
+                    if (!game_folder_id(h->path, e->d_name, buf, PARAM_MAX, h)) continue;
+                } else if (!S_ISREG(st.st_mode) || !scr_is_game_image(e->d_name) ||
+                           !scr_tid_of_name(e->d_name, h->tid)) {
+                    continue;
+                } else {
+                    h->version[0] = '\0';
+                }
+                n++;
+            }
+            closedir(d);
         }
-        closedir(d);
     }
     for (int i = 0; i < n && !G.scan_cancel; i++) {
+        install_guard_hit_t hit;
         int dup = 0;
-        for (int k = 0; k < n; k++)
-            if (k != i && strcmp(hb[k].tid, hb[i].tid) == 0) dup = 1;
-        if (!dup) continue;
+        for (int k = 0; k < n && !dup; k++) dup = k != i && strcmp(hb[k].tid, hb[i].tid) == 0;
+        int inst = register_title_installed_by_console(hb[i].tid, &hit);
+        if (!dup && !inst) continue;
         sc_item_t *it = item_new('G', hb[i].path, hb[i].tid);
         if (!it) continue;
         item_size(it);
-        snprintf(it->state, sizeof it->state, "duplicate");
+        snprintf(it->version, sizeof it->version, "%s", hb[i].version);
+        if (inst) installed_version(hb[i].tid, it->inst_version, sizeof it->inst_version);
+        snprintf(it->state, sizeof it->state, inst ? "duplicate_installed" : "duplicate");
     }
+out:
+    free(buf);
     free(hb);
 }
 
@@ -924,6 +1069,7 @@ static void *scan_main(void *arg) {
     if (!G.scan_cancel) scan_downloads();
     set_phase("leftovers");
     if (!G.scan_cancel) scan_leftovers();
+    if (!G.scan_cancel) scan_gone_sources();
     set_phase("duplicates");
     if (!G.scan_cancel) scan_duplicates(roots, nroots);
     {
@@ -1065,12 +1211,16 @@ static void json_item(jb_t *j, const sc_item_t *it, int idx) {
     if (it->game_drive[0]) jb_f(j, ",\"game_drive\":\"%s\"", it->game_drive);
     if (it->game_backup) jb_s(j, ",\"game_backup\":true");
     if (it->kept) jb_s(j, ",\"kept\":\"kraken\"");
+    if (it->source[0]) {
+        jb_s(j, ",\"source\":");
+        jb_str(j, it->source);
+    }
     jb_f(j,
          ",\"bytes\":%llu,\"alloc_bytes\":%llu,\"files\":%u,\"is_dir\":%s,\"mtime\":%lld,\"default\":%s,"
          "\"action\":\"%s\"}",
          (unsigned long long)it->bytes, (unsigned long long)it->alloc, it->files, it->is_dir ? "true" : "false",
          (long long)it->mtime, it->def ? "true" : "false",
-         it->action == 's' ? "sony" : it->action == 'd' ? "delete" : "none");
+         it->action == 's' ? "sony" : it->action == 'd' ? "delete" : it->action == 'u' ? "unregister" : "none");
 }
 
 int sc_scan_status(const char *body, size_t n, char *out, size_t cap) {
@@ -1176,6 +1326,45 @@ static int wait_gone(const char *path, uint32_t ms) {
     return !exists_path(path);
 }
 
+/* Takes a title whose files are gone off the console (#1165): checked again now, then the same
+ * unregister as Remove in Games. registration_only: it refuses a game the console installed. */
+static void apply_unregister(sc_item_t *it, int idx) {
+    char src[SC_PATH], app[96];
+    const char *err = NULL;
+    unregister_outcome_t out;
+    memset(&out, 0, sizeof out);
+    if (content_db_has_title(it->title_id) == 0) {
+        finish_item(it, 1, "already_gone", 0);
+        return;
+    }
+    int gone = source_gone(it->title_id, src, sizeof src, app, sizeof app);
+    if (gone && it->source[0] && strcmp(src, it->source) != 0) gone = 0;
+    else if (!gone) {
+        /* Its link may have been taken away since the scan. */
+        src[0] = '\0';
+        gone = nothing_behind(it->title_id, app, sizeof app);
+    }
+    if (!gone) {
+        finish_item(it, 2, "changed", 0); /* the files are back, or their drive is not connected */
+        return;
+    }
+    if (src[0] && upload_touches(src)) {
+        finish_item(it, 2, "in_use", 0);
+        return;
+    }
+    if (proc_find_pid_by_title_id(it->title_id) > 0) {
+        finish_item(it, 2, "game_running", 0);
+        return;
+    }
+    set_apply_phase(idx + 1, "removing");
+    fprintf(stderr, "[cleanup] unregistering %s: its files are gone (%s)\n", it->title_id, src[0] ? src : "no link to them");
+    int rc = unregister_title_ex(it->title_id, 1, &err, &out);
+    if (rc == 0 && unregister_verdict(&out) == UNREGISTER_DONE) finish_item(it, 1, "", 0);
+    else if (rc == 0 && out.sony_rc != 0) finish_item(it, 3, "sony_refused", out.sony_rc);
+    else finish_item(it, 3, rc == 0 ? "still_present" : "delete_failed", 0);
+    if (err) fprintf(stderr, "[cleanup] unregister %s: %s\n", it->title_id, err);
+}
+
 static void apply_one(sc_item_t *it, int idx) {
     const char *why = NULL;
     /* checked again now: Kraken Mount may have arrived since the scan */
@@ -1185,6 +1374,10 @@ static void apply_one(sc_item_t *it, int idx) {
     }
     if (!it->action) {
         finish_item(it, 2, "not_removable", 0);
+        return;
+    }
+    if (it->action == 'u') {
+        apply_unregister(it, idx);
         return;
     }
     if (!scr_path_allowed(it->cat, it->path, it->title_id)) {

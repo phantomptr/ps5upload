@@ -1986,12 +1986,25 @@ pub fn latest_backups_in(dirs: &[String]) -> Vec<(String, u32, String)> {
 }
 
 fn latest_into(dir: &str, best: &mut BTreeMap<(String, u32), String>) {
-    if dir.trim().is_empty() {
-        return;
+    if !dir.trim().is_empty() {
+        latest_from(&local_list(dir), best);
     }
-    // Both layouts: by game and by user (#886).
-    let list = local_list(dir);
-    for (rel, title_id) in layout::all_title_dirs(&list) {
+}
+
+/// `YYYY-MM-DD_HHMMSS`, as [`stamp`] writes it.
+fn is_stamp(s: &str) -> bool {
+    s.len() == 17
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            10 => b == b'_',
+            _ => b.is_ascii_digit(),
+        })
+}
+
+/// The newest backup of each game and user in the place `list` looks into, in both layouts: by
+/// game and by user (#886).
+pub(crate) fn latest_from(list: &layout::List, best: &mut BTreeMap<(String, u32), String>) {
+    for (rel, title_id) in layout::all_title_dirs(list) {
         for (name, is_dir, _) in list(&rel).unwrap_or_default() {
             let Some((user, stamp)) = (!is_dir)
                 .then(|| parse_backup_name(&title_id, &name))
@@ -2000,6 +2013,11 @@ fn latest_into(dir: &str, best: &mut BTreeMap<(String, u32), String>) {
                 continue;
             };
             let stamp: String = stamp.chars().take(17).collect();
+            // A copy made by hand keeps the start of the name, not a time: it sorts after every
+            // real one, and the line then had nothing to show.
+            if !is_stamp(&stamp) {
+                continue;
+            }
             let e = best.entry((title_id.clone(), user)).or_default();
             if stamp > *e {
                 *e = stamp;
@@ -2008,12 +2026,35 @@ fn latest_into(dir: &str, best: &mut BTreeMap<(String, u32), String>) {
     }
 }
 
+/// Both lists, the newest stamp of each game and user.
+pub fn merge_latest(
+    a: Vec<(String, u32, String)>,
+    b: Vec<(String, u32, String)>,
+) -> Vec<(String, u32, String)> {
+    let mut best: BTreeMap<(String, u32), String> = BTreeMap::new();
+    for (t, u, s) in a.into_iter().chain(b) {
+        let e = best.entry((t, u)).or_default();
+        if s > *e {
+            *e = s;
+        }
+    }
+    best.into_iter().map(|((t, u), s)| (t, u, s)).collect()
+}
+
 /// `GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp}], busy: [{title_id,
 /// user_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save
 /// Data's "Backed up …" line), and what each open Back up now still does (`now_busy`).
 pub async fn get_latest() -> Response {
     let dirs = settings().read_dirs();
-    match tokio::task::spawn_blocking(move || latest_backups_in(&dirs)).await {
+    // The backup folder's and the server's, the newer of the two for a save on both (the server's
+    // is what Save Data showed as "Not backed up yet" before).
+    let list = tokio::task::spawn_blocking(move || {
+        merge_latest(
+            latest_backups_in(&dirs),
+            crate::save_backup_server::latest_on_server(),
+        )
+    });
+    match list.await {
         Ok(list) => Json(json!({
             "latest": list
                 .into_iter()

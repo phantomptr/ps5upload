@@ -142,6 +142,7 @@ mod play_discovery;
 mod pldmgr_api;
 mod profile_image;
 mod ps2_saves;
+mod ps5_page_relay;
 mod public_limit;
 mod queue_api;
 mod remote;
@@ -14794,6 +14795,8 @@ fn build_app_and_mcp(
         )
         // Another user's save of the same game on the same console (#612).
         .route("/api/save-backup/copy", post(save_copy::post_copy))
+        // The same user's save of another version of the game (another region or edition).
+        .route("/api/save-backup/convert", post(save_copy::post_convert))
         .route("/api/save-backup/now", post(save_backup::post_back_up_now))
         .route("/api/save-backup/latest", get(save_backup::get_latest))
         .route(
@@ -14926,6 +14929,12 @@ fn build_app_and_mcp(
             post(collection_tidy_api::post_macos_spotlight),
         )
         .route("/api/local/list-dir", get(local_list_dir_handler))
+        .route(
+            "/api/video/mp4",
+            get(video_mp4::status).post(video_mp4::start),
+        )
+        .route("/api/video/mp4/job", get(video_mp4::job))
+        .route("/api/video/mp4/stop", post(video_mp4::stop))
         .route("/api/local/game-icon", get(local_game_icon_handler))
         .route("/api/local/storage-roots", get(local_storage_roots_handler))
         .route("/api/ps5/fs/delete", post(ps5_fs_delete))
@@ -15483,6 +15492,7 @@ fn build_app_and_mcp(
             "/api/ps5/minion/tile",
             post(console_files_api::minion_tile_handler),
         )
+        .route("/api/ps5/minion/relay", post(ps5_page_relay::post_open))
         .route("/api/ps5/pkg/name", post(pkg_name_api::console_handler))
         .route(
             "/api/ps5/folder-rebind",
@@ -18572,6 +18582,7 @@ mod stop_tests {
 #[cfg(test)]
 #[path = "../../../test-support/test_tmp.rs"]
 mod test_tmp;
+mod video_mp4;
 
 /// A per-process scratch folder that product code picks under `cfg!(test)` (a test data
 /// directory): under `cargo test` it is removed when the test process exits; otherwise unchanged.

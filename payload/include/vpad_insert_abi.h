@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * FW 4.03: libScePad RX +0x9c01 loads 0x8010482c; +0x9c06/+0x9c0a
- * store handle at request +0 and state pointer at +8. See payload/FW403_INPUT.md.
+ * store handle at request +0 and state pointer at +8. See payload/FW403.md#play-room-input.
  */
 #ifndef PS5_VPAD_INSERT_ABI_H
 #define PS5_VPAD_INSERT_ABI_H

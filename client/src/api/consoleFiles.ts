@@ -294,3 +294,11 @@ export async function openGameHub(host: string, titleId: string): Promise<boolea
     throw e;
   }
 }
+
+/** The PS5's page at this phone's own address (the engine passes it on): Android lets the app load
+ *  plain http from nowhere else (#1226). Its address, ending in "/". */
+export async function minionRelay(host: string, port?: number): Promise<string> {
+  const b = await post("/api/ps5/minion/relay", { addr: consoleAddr(host), ...(port ? { port } : {}) });
+  if (typeof b.url !== "string" || !b.url.startsWith("http://127.0.0.1:")) throw new Error("no address for the PS5's page");
+  return b.url;
+}

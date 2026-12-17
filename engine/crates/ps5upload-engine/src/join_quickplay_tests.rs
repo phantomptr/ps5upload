@@ -804,3 +804,26 @@ fn the_stick_is_one_step_per_push() {
     c.stick_to_dpad(&mut s);
     assert_eq!(s.buttons, vpad::button::LEFT);
 }
+
+/// What the held-back banner tells a friend to do ("press left a few times to reach Add User") always
+/// works, however unsure the place was (#1177: another user on the PS5 who is not signed in).
+#[test]
+fn a_few_presses_left_reach_add_user_for_sure() {
+    let (left, right, cross) = (vpad::button::LEFT, vpad::button::RIGHT, vpad::button::CROSS);
+    let t = Instant::now();
+    let mut c = Cursor::default();
+    let press = |c: &mut Cursor, b: u32| {
+        let line = c.saw(b, 0, 2, t);
+        c.saw(0, 0, 2, t);
+        line
+    };
+    press(&mut c, right);
+    press(&mut c, right);
+    assert_eq!((c.lo, c.hi), (0, 2));
+    assert!(press(&mut c, cross).unwrap().contains("held back"));
+    for _ in 0..3 {
+        press(&mut c, left);
+    }
+    assert_eq!((c.lo, c.hi), (-1, -1));
+    assert!(press(&mut c, cross).unwrap().contains("Add User"));
+}

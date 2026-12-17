@@ -20,6 +20,7 @@ import {
   rememberMinion,
   setMinionOffForNew,
 } from "../../state/minionMemory";
+import { ps5PagesOffered, usePs5Pages } from "../../state/ps5Pages";
 import { useRosterStore } from "../../state/roster";
 import { consoleOnTailnet, useTailnet } from "../../state/useTailnet";
 
@@ -36,6 +37,8 @@ export function MinionConsoleSettings({ host }: { host: string }) {
 export function MinionDefaults() {
   const tr = useTr();
   const [offForNew, setOffForNew] = useState(minionOffForNew);
+  const ps5Pages = usePs5Pages((s) => s.on);
+  const setPs5Pages = usePs5Pages((s) => s.set);
   return (
     <div className="space-y-2 text-sm">
       <Toggle
@@ -55,6 +58,18 @@ export function MinionDefaults() {
           "When a console connects to this app for the first time, Minion is turned off on it once. Consoles you already have stay as they are, and turning Minion back on for one console keeps it on.",
         )}
       />
+      {ps5PagesOffered() && (
+        <Toggle
+          checked={ps5Pages}
+          onChange={setPs5Pages}
+          label={tr("ps5page_setting", undefined, "Games and Files as on the PS5")}
+          hint={tr(
+            "ps5page_setting_hint",
+            undefined,
+            "The Games and Files tabs open the PS5's own page, the same as on the TV. Scans and installs run on the PS5, so they go on when you close the app. At home only; away, the app's own screens open.",
+          )}
+        />
+      )}
       <p className="text-xs text-[var(--color-muted)]">
         {tr(
           "minion_boot_helper_note",
