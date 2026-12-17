@@ -416,6 +416,13 @@ const SETTINGS: &[Setting] = &[
         description: "The sidebar's hidden screens.",
     },
     Setting {
+        name: "games_hidden",
+        key: "ps5upload.games.hidden.v1",
+        kind: Kind::Doc,
+        default: Default_::Null,
+        description: "Title IDs hidden from the Games grid.",
+    },
+    Setting {
         name: "sidebar_closed_sections",
         key: "ps5upload.desktop-sidebar.closed-sections.v1",
         kind: Kind::Doc,

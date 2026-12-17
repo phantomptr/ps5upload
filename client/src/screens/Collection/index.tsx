@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { RestoreAllBanner } from "./RestoreAllBanner";
 import {
   CheckSquare,
+  Eye,
+  EyeOff,
   FolderPlus,
   FolderSearch,
   PackageOpen,
@@ -99,6 +101,7 @@ import {
 } from "../../state/library";
 import { useRunningTitleIds } from "../../state/runningApps";
 import { useInstallingTitles } from "../../state/consoleSync";
+import { useHiddenGamesStore } from "../../state/hiddenGames";
 
 /** How often an open grid looks whether the engine finished a scan of its own. */
 const COLLECTION_FOLLOW_MS = 30_000;
@@ -124,6 +127,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
       view: st.view,
       consoleByHost: st.consoleByHost,
       consoleFilter: st.consoleFilter,
+      showHidden: st.showHidden,
       set: st.set,
       scanning: !!st.scan?.running,
       scanError: st.scan?.error ?? null,
@@ -248,7 +252,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     return [[...out.values()], paths];
   }, [helperUp, driveSlot, copies, installedTitles]);
   const drivesOnlyIds = useMemo(() => new Set(drivesOnly.map((g) => g.game_id)), [drivesOnly]);
-  const games = useMemo(
+  const allGames = useMemo(
     () => {
       // A copy read before apps were told apart says nothing: the installed title does.
       const apps = new Set((installedTitles ?? []).filter((t) => t.app).map((t) => t.titleId.toUpperCase()));
@@ -257,6 +261,33 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
         .concat(consoleOnly, drivesOnly);
     },
     [copies, consoleOnly, drivesOnly, installedTitles],
+  );
+  // Titles the user hid (apps, mostly) are left out of the grid and its counts; the Hidden chip
+  // shows only them.
+  const hiddenList = useHiddenGamesStore((st) => st.hidden);
+  const setHidden = useHiddenGamesStore((st) => st.setHidden);
+  const hiddenSet = useMemo(() => new Set(hiddenList), [hiddenList]);
+  const isHidden = useCallback(
+    (id: string) => hiddenSet.has(id.toUpperCase()),
+    [hiddenSet],
+  );
+  const hiddenCount = useMemo(
+    () => allGames.filter((g) => isHidden(g.game_id)).length,
+    [allGames, isHidden],
+  );
+  // Nothing hidden any more: the chip goes and the grid is back on All.
+  const { showHidden, set: setCollection } = s;
+  useEffect(() => {
+    if (hiddenCount === 0 && showHidden) setCollection({ showHidden: false });
+  }, [hiddenCount, showHidden, setCollection]);
+  const games = useMemo(
+    () => allGames.filter((g) => isHidden(g.game_id) === s.showHidden),
+    [allGames, s.showHidden, isHidden],
+  );
+  // The other chips always count the titles not hidden.
+  const visibleCopies = useMemo(
+    () => copies.filter((g) => !isHidden(g.game_id)),
+    [copies, isHidden],
   );
   const consoleStates = useMemo(() => {
     if (!copyStates && consoleOnly.length === 0 && drivesOnly.length === 0) return undefined;
@@ -365,8 +396,8 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     ],
   );
   const counts = useMemo(
-    () => filterCounts(copies, { cheatIds }),
-    [copies, cheatIds],
+    () => filterCounts(visibleCopies, { cheatIds }),
+    [visibleCopies, cheatIds],
   );
   const cCounts = useMemo(
     () => consoleCounts(games, consoleStates, consoleFw, { driveIds, playSeconds }),
@@ -396,14 +427,24 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
   useEffect(() => {
     setSelected((prev) => {
       if (prev.size === 0) return prev;
-      const have = new Set(games.map((g) => g.game_id));
+      const have = new Set(allGames.map((g) => g.game_id));
       const next = new Set([...prev].filter((id) => have.has(id)));
       return next.size === prev.size ? prev : next;
     });
-  }, [games]);
+  }, [allGames]);
   const endSelect = () => {
     setSelecting(false);
     setSelected(new Set());
+  };
+  // Unhide when every pick is already hidden (the Hidden chip is on).
+  const selectedAllHidden =
+    selectedGames.length > 0 && selectedGames.every((g) => isHidden(g.game_id));
+  const hideSelected = () => {
+    setHidden(
+      selectedGames.map((g) => g.game_id),
+      !selectedAllHidden,
+    );
+    endSelect();
   };
   const convertSelected = () =>
     openInConvert(
@@ -968,8 +1009,8 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                 <button
                   key={f}
                   type="button"
-                  aria-pressed={s.filter === f}
-                  onClick={() => s.set({ filter: f })}
+                  aria-pressed={!s.showHidden && s.filter === f}
+                  onClick={() => s.set({ filter: f, showHidden: false })}
                   className="chip min-h-9 gap-1.5 px-4 text-xs font-medium"
                 >
                   {filterLabel[f]}
@@ -978,6 +1019,27 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                   </span>
                 </button>
               ),
+            )}
+            {/* Only while something is hidden. */}
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={s.showHidden}
+                onClick={() => s.set({ showHidden: !s.showHidden, filter: "all" })}
+                title={tr(
+                  "games.hidden_chip_hint",
+                  undefined,
+                  "Titles you hid from Games. Each one's ⋯ menu shows it in Games again.",
+                )}
+                className="chip min-h-9 gap-1.5 px-4 text-xs font-medium"
+                data-testid="collection-hidden-chip"
+              >
+                <EyeOff size={12} aria-hidden />
+                {tr("games.hidden_tag", undefined, "Hidden")}
+                <span className="tabular-nums text-[var(--color-muted)]">
+                  {hiddenCount}
+                </span>
+              </button>
             )}
           </div>
 
@@ -1186,7 +1248,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
             <EmptyState
               icon={Search}
               title={
-                games.length === 0
+                allGames.length === 0
                   ? scanning
                     ? tr("collection.none_yet", undefined, "Nothing found yet")
                     : tr(
@@ -1295,6 +1357,17 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
             onClick={checkSelected}
           >
             {tr("collection.check_many_go", undefined, "Check copies")}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={selectedAllHidden ? <Eye size={13} /> : <EyeOff size={13} />}
+            disabled={selectedGames.length === 0}
+            onClick={hideSelected}
+          >
+            {selectedAllHidden
+              ? tr("collection.unhide_many", undefined, "Unhide")
+              : tr("collection.hide_many", undefined, "Hide")}
           </Button>
         </div>
       )}
