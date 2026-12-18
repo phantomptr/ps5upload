@@ -11,13 +11,17 @@ import { useConsoleVolumes } from "../../state/volumes";
 /** Below this share of a drive free, or this much, Home suggests Clean up. */
 const LOW_SHARE = 0.1;
 const LOW_BYTES = 20 * 1024 ** 3;
+/** Drives smaller than this are judged by the share free only. */
+const SMALL_DRIVE = 200 * 1024 ** 3;
 
 /** The fullest real drive that is low on room, or null when none is. */
 export function lowDrive(volumes: readonly Volume[]): Volume | null {
   let worst: Volume | null = null;
   for (const v of volumes) {
     if (v.is_placeholder || !v.writable || v.total_bytes <= 0) continue;
-    const low = v.free_bytes < LOW_BYTES || v.free_bytes / v.total_bytes < LOW_SHARE;
+    // A small drive (a 32 GB stick) always has under 20 GiB free: there only the share counts.
+    const small = v.total_bytes < SMALL_DRIVE;
+    const low = (!small && v.free_bytes < LOW_BYTES) || v.free_bytes / v.total_bytes < LOW_SHARE;
     if (low && (!worst || v.free_bytes / v.total_bytes < worst.free_bytes / worst.total_bytes)) worst = v;
   }
   return worst;

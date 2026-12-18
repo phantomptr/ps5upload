@@ -337,7 +337,7 @@ export type PipKind = "popup" | "document" | "video";
 
 // rpInput and pauseRpInput live in ./rpInput (kept small: the friend's and the phone's pages
 // read rpInput, and importing this store would carry all of Remote Play into them).
-export { pauseRpInput, rpInput } from "./rpInput";
+export { isShortcutKey, pauseRpInput, releaseForCommand, rpInput } from "./rpInput";
 import { rpInput } from "./rpInput";
 
 /** Controllers as every window showing the stream sees them. A hidden page's list can be a

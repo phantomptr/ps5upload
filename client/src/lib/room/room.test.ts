@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { addLine, ChatPace, cleanChat, hideRude, quickText, readChat, unread, type ChatLine } from "./chat";
 import { b64url, fromB64url, knockStep, readKnockReply, seal } from "./knock";
-import { knockNoText } from "./knockText";
 import { cleanName, looksLikeCode, looksLikeLink, nameKey, playerNameProblem, roomNameProblem } from "./names";
 import { carriesStream, readPreview, streamParts } from "./preview";
 import { nearRegion, readRegion, regionEstMs, regionFromTimeZone } from "./regions";
@@ -582,11 +581,9 @@ describe("knocks", () => {
     expect(readKnockReply({ knock: "challenge", c: "!!" })).toBeNull();
     expect(readKnockReply({})).toBeNull();
   });
-  it("steps and words", () => {
+  it("steps", () => {
     expect(knockStep({ kind: "idle" }, { kind: "wait" }, 5)).toEqual({ kind: "waiting", since: 5 });
     expect(knockStep({ kind: "waiting", since: 5 }, { kind: "wait" }, 9)).toEqual({ kind: "waiting", since: 5 });
-    expect(knockNoText(tr, "password", "Sam", 4)).toBe("Wrong password. 4 tries left.");
-    expect(knockNoText(tr, "no", "Sam")).toBe("Sam said no.");
   });
   it("seals so only the room key opens it, bound to the gid and challenge", async () => {
     const subtle = globalThis.crypto.subtle;

@@ -411,10 +411,24 @@ pub(crate) fn current(console: &str) -> Value {
     let Some(c) = b.consoles.get(&key(console)) else {
         return Value::Null;
     };
-    let Some(s) = &c.silence else {
-        return Value::Null;
-    };
     let held = c.hold_until.is_some_and(|u| u > Instant::now());
+    let Some(s) = &c.silence else {
+        // A hold reloaded after an app restart (#1266) has no record with it: the sends are still
+        // held, which the app must know (or it offers a send the engine then refuses).
+        if !held {
+            return Value::Null;
+        }
+        let left = c
+            .hold_until
+            .and_then(|u| u.checked_duration_since(Instant::now()))
+            .unwrap_or_default();
+        let at = (now_ms() + left.as_millis() as u64).saturating_sub(HOLD.as_millis() as u64);
+        return json!({
+            "silence": { "at_unix_ms": at, "sent_by": "automatic", "seconds_after_send": 0 },
+            "answered_since": false,
+            "held": true,
+        });
+    };
     json!({
         "silence": s,
         "answered_since": c.answered_since,
@@ -707,6 +721,25 @@ mod tests {
         );
         assert!(auto_send_refusal(host).is_some());
         tests_forget(host);
+    }
+
+    /// A hold reloaded after a restart has no silence record: the app is still told it holds.
+    #[test]
+    fn a_reloaded_hold_is_still_reported_as_held() {
+        let host = "silence-reloaded.invalid";
+        tests_forget(host);
+        book().consoles.insert(
+            key(host),
+            Console {
+                hold_until: Some(Instant::now() + Duration::from_secs(60)),
+                ..Console::default()
+            },
+        );
+        let v = current(host);
+        assert_eq!(v["held"], true);
+        assert!(v["silence"]["at_unix_ms"].as_u64().is_some());
+        tests_forget(host);
+        assert!(current(host).is_null());
     }
 
     /// Rest mode after a send is the console resting, not going silent.

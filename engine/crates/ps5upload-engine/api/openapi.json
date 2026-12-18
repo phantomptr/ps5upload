@@ -49881,6 +49881,10 @@
             },
             "description": "Success."
           },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
           "403": {
             "$ref": "#/components/responses/Error",
             "description": "Refused by the engine's address, Origin or Host guards."
@@ -49911,7 +49915,7 @@
             ],
             "in": "body",
             "name": "addr",
-            "required": false
+            "required": true
           },
           "response_schema": "literal"
         }
@@ -65845,7 +65849,7 @@
             ],
             "in": "body",
             "name": "addr",
-            "required": false
+            "required": true
           },
           "long_running": {
             "cancel": "/api/jobs/{id}/cancel",

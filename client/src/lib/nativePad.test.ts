@@ -161,3 +161,31 @@ describe("backgroundPadsAvailable", () => {
     expect(backgroundPadsAvailable()).toBe(false);
   });
 });
+
+describe("a controller the Android app corrects (#1269)", () => {
+  const fixedForward = (slot: number, cross: number) =>
+    window.__ps5uNativePad?.({
+      slot,
+      id: "Sony Interactive Entertainment DualSense Wireless Controller",
+      connected: true,
+      fixed: true,
+      ...standard(cross),
+    });
+
+  it("takes the place of the WebView's wrong reading of the same pad", () => {
+    // The WebView reads ✕ as pressed (its ✕ is really □ on that kernel); the app's reading has none.
+    const own = browserPad("Sony Interactive Entertainment DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)", 1);
+    fixedForward(0, 0);
+    const list = gamepadsOf(nav([own]));
+    expect(list).toHaveLength(1);
+    expect(list[0]?.id).toMatch(/ - fixed layout \(app\)$/);
+    expect(padFromGamepads(list).buttons & PadButton.CROSS).toBe(0);
+  });
+
+  it("leaves the WebView's pad alone while the app has not corrected anything", () => {
+    const own = browserPad("DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)", 1);
+    forward(0, 0);
+    const list = gamepadsOf(nav([own]));
+    expect(list).toEqual([own]);
+  });
+});

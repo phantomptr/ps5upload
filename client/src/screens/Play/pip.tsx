@@ -23,7 +23,7 @@ import { Pin, PinOff, Ratio, Square, Undo2, Volume2, VolumeX } from "lucide-reac
 
 import { Spinner } from "../../components";
 import { useTr } from "../../state/lang";
-import { rpInput, soundToggle, useRemotePlayStore, type PipKind } from "../../state/remotePlay";
+import { isShortcutKey, releaseForCommand, rpInput, soundToggle, useRemotePlayStore, type PipKind } from "../../state/remotePlay";
 import { isMobile } from "../../lib/platform";
 import { isTauriEnv, safeUnlisten } from "../../lib/tauriEnv";
 import { log } from "../../state/logs";
@@ -414,6 +414,8 @@ function MiniPlayer({ win, kind, onBack }: { win: Window; kind: PipKind; onBack:
   }, [win, target, tr]);
 
   const onKey = (e: React.KeyboardEvent, down: boolean) => {
+    if (down && releaseForCommand(e.code)) stream?.sendPad();
+    if (down && isShortcutKey(e)) return;
     if (!useRemotePlayStore.getState().keymap[e.code]) return;
     e.preventDefault();
     if (down) rpInput.held.add(e.code);

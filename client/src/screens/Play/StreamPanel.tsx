@@ -62,6 +62,8 @@ import { pttKeyInUse } from "../../lib/room/voice";
 import { HostRoomOverlay } from "./PlayRoom/HostRoomOverlay";
 import {
   fetchRunningSession,
+  isShortcutKey,
+  releaseForCommand,
   rpInput,
   soundToggle,
   useRemotePlayStore,
@@ -1208,6 +1210,9 @@ export function StreamPanel({
       if (kbm.onKey(e, down)) return;
       // Released in Keyboard & mouse or Mixed: the keys are this computer's.
       if (kbm.keysToApp && down) return;
+      if (down && releaseForCommand(e.code)) stream?.sendPad();
+      // Cmd+C, Ctrl+S...: this computer's shortcuts, not R1 or the left stick.
+      if (down && isShortcutKey(e)) return;
       if (!running || !useRemotePlayStore.getState().keymap[e.code]) return;
       e.preventDefault();
       if (down) rpInput.held.add(e.code);

@@ -100,6 +100,14 @@ export function UnfinishedUploads({ host }: { host?: string }) {
       txIdHex: job.txId,
       recover: true,
     });
+    // Another tab of this browser runs the queue: nothing was added, so the row stays.
+    if (!id) {
+      setRowError({
+        txId: job.txId,
+        text: tr("queue_other_tab", undefined, "The queue is running in another tab of this browser. Use that tab to change it."),
+      });
+      return;
+    }
     startAdded(scope, [id]);
     setList((l) => (l ? { ...l, jobs: l.jobs.filter((j) => j.txId !== job.txId) } : l));
   };

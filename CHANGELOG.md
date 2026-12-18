@@ -6,6 +6,22 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A DualSense on some Android phones now gets all its buttons and both sticks (#1269).** On phones whose system reads the DualSense the old way (seen on an Android 13 phone), ○ and R1 never reached PS5Upload, other buttons came out in the wrong place, and the right stick and L2/R2 were swapped, so **Set up the buttons** could not fix it. PS5Upload now reads such a controller itself, button by button. Thanks to @harniksahota1-droid for the report and the button list. Checked with tests; not tested on such a phone yet.
+
+- **Fewer surprises after switching consoles.** The unfinished uploads list, an open save on **Saves**, and the users offered for **Restore to another user** on a game page no longer show the console you just left.
+- **A second browser tab says when it can't queue.** With the queue running in another tab, **Resume from** and **Stream & install** now say so and keep your pick, instead of clearing it with nothing queued.
+- **Back up all to USB counts a busy save as not backed up**, instead of reporting it as done.
+- **Remote Play: your computer's shortcuts stay shortcuts.** Cmd+C, Ctrl+S and the like no longer press controller buttons, and pressing Cmd lets go of held keys (macOS sends no key-up then, so a key could stay held in the game).
+- **Controller mapping Reset really resets** in the desktop apps: the mapping saved under the controller's other name no longer comes back.
+- **Android: a button held when you leave the app is let go**, instead of staying held when you come back.
+- **Dump to the computer keeps a DLC it could not move** beside the game, instead of deleting it while listing it as dumped.
+- **A busy console installer no longer deletes the package copied for it**, so the retry has something to install. Not tested on a PS5 yet.
+- **After a restart the app still knows sending the helper is on hold**, instead of offering a send the engine then refuses.
+- **Home no longer calls a nearly empty USB stick low on space** (a small drive always has under 20 GiB free), and the **Hidden** games view no longer closes itself during a console switch or rescan.
+- Removed an old unused Search screen and two unused texts.
+
+## 13.1.43
+
 - **The phone's keyboard no longer pops up at every touch on the touchpad (#1200).** After you put the phone's keyboard away with Back or a swipe, tapping the on-screen keys or the touchpad brought it straight back. Now it stays away until you tap the keyboard button, and a tap on an on-screen key never opens it. Thanks to @amoa1020 for the report and the videos. Checked in a browser; not tested on a real phone yet.
 
 ## 13.1.42

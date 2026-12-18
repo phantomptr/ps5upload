@@ -264,6 +264,17 @@ describe("a mapping saved before the app read controllers itself (#668)", () => 
     vi.unstubAllGlobals();
   });
 
+  it("a reset under the app's name stays reset (the browser's copy goes too)", async () => {
+    installWindowStub();
+    const mod = await import("./padProfiles");
+    mod.saveProfile("Sony DualSense", paddles);
+    mod.profileFor(pad({ id: "Sony DualSense (app)" }));
+    mod.saveProfile("Sony DualSense (app)", null);
+    expect(mod.loadProfiles()).toEqual({});
+    expect(mod.profileFor(pad({ id: "Sony DualSense (app)" }))).not.toEqual(paddles);
+    vi.unstubAllGlobals();
+  });
+
   it("does not guess between two saved controllers", async () => {
     installWindowStub();
     const mod = await import("./padProfiles");

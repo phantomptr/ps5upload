@@ -107,6 +107,25 @@ test("a PlayStation controller's touchpad goes to the page as the touchpad (#109
   }
 });
 
+test("a DualSense on a kernel's generic driver is read by its own button numbers (#1269)", () => {
+  const [root, activity, done] = project();
+  try {
+    patch(root);
+    const kt = readFileSync(activity, "utf8");
+    assert.ok(kt.includes("val buttons = FloatArray(18)"), "room for the touchpad click");
+    assert.ok(kt.includes("if (event.scanCode == 0x132 || event.scanCode == 0x135) sonyPad.genericKeys = true"));
+    assert.ok(kt.includes("if (sonyPad.genericKeys) i = genericDualSenseIndex(event.scanCode)"));
+    for (const [scan, idx] of [["0x130", 2], ["0x131", 0], ["0x132", 1], ["0x135", 5], ["0x13c", 16], ["0x13d", 17]]) {
+      assert.ok(kt.includes(`    ${scan} -> ${idx}\n`), `${scan} -> ${idx}`);
+    }
+    assert.ok(kt.includes("pad.axes[2] = lt * 2f - 1f"), "right stick from the trigger axes");
+    assert.ok(kt.includes("pad.buttons[6] = (z + 1f) / 2f"), "L2 from Z");
+    assert.ok(kt.includes(",fixed:${pad.fixed}})"), "the page is told to use this reading");
+  } finally {
+    done();
+  }
+});
+
 test("a real mouse goes to the page while it is the PS5's touchpad (#1200)", () => {
   const [root, activity, done] = project();
   try {
