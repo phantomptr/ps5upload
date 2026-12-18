@@ -418,7 +418,10 @@ pub(crate) fn current(console: &str) -> Value {
         if !held {
             return Value::Null;
         }
-        let left = c.hold_until.and_then(|u| u.checked_duration_since(Instant::now())).unwrap_or_default();
+        let left = c
+            .hold_until
+            .and_then(|u| u.checked_duration_since(Instant::now()))
+            .unwrap_or_default();
         let at = (now_ms() + left.as_millis() as u64).saturating_sub(HOLD.as_millis() as u64);
         return json!({
             "silence": { "at_unix_ms": at, "sent_by": "automatic", "seconds_after_send": 0 },
