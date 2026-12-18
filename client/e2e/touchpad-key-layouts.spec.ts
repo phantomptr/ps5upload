@@ -135,3 +135,24 @@ test("a key is made, moved and resized, presses a combination, and goes to a fri
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(made).toBeVisible({ timeout: 30_000 });
 });
+
+test("sideways, the full keyboard's rows stay apart on a short phone", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("keyboard-mouse-settings").tap();
+  await page.getByLabel("Keys on the touchpad").selectOption({ label: "Full keyboard" });
+  await page.getByTestId("keyboard-mouse-settings").tap();
+  await page.setViewportSize({ width: 740, height: 360 });
+  // The 44 px touch floor once made each row taller than its place, so rows ran into each other.
+  await expect
+    .poll(() =>
+      page.getByTestId("key-layer").getByRole("button").evaluateAll((els) => {
+        const r = els.map((e) => e.getBoundingClientRect());
+        let hits = 0;
+        for (let i = 0; i < r.length; i++)
+          for (let j = i + 1; j < r.length; j++)
+            if (Math.min(r[i].right, r[j].right) - Math.max(r[i].left, r[j].left) > 1 && Math.min(r[i].bottom, r[j].bottom) - Math.max(r[i].top, r[j].top) > 1) hits++;
+        return r.length > 40 ? hits : -1;
+      }),
+    )
+    .toBe(0);
+});
