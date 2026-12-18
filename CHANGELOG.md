@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.41
 
 - **The OpenCode card works with OpenCode 2.** With OpenCode 2, the card in **MCP & API** said "Not added" even when PS5Upload was set up in OpenCode, and **Add to OpenCode** saved the setting only for one folder. Now the card reads OpenCode 2's settings, and Add saves for your whole user account, as it always did on OpenCode 1. Thanks to Minjushka for the exact diagnosis. Tested on OpenCode 1.19; OpenCode 2 is tested only against the settings format from the report.
 - **The scheduled save backup sees saves that a game rewrites in place (#1271).** Some games (GTA VI is one) rewrite their save files without changing their sizes or the folder's date, so a scheduled backup found nothing new and copied nothing; only **Back up now** worked. Now a save's date is its newest file's, so the next scheduled run copies it. After you update the helper, each save is backed up once more on its next run. Thanks to @appleforever11 for tracking it down. Not tested on a PS5 yet.
