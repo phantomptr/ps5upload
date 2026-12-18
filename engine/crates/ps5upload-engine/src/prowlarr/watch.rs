@@ -307,6 +307,24 @@ fn folder_looks_playstation(path: &Path) -> bool {
     walk(path, 0)
 }
 
+/// Whether an import sits inside one of the current watch folders.
+fn item_in_watch_folders(item: &Item, folders: &[String]) -> bool {
+    if item.path.is_empty() {
+        return false;
+    }
+    let remote = crate::remote::path::is_remote(&item.path);
+    folders.iter().any(|folder| {
+        if remote {
+            crate::remote::path::is_remote(folder)
+                && item
+                    .path
+                    .starts_with(&format!("{}/", folder.trim_end_matches('/')))
+        } else {
+            !crate::remote::path::is_remote(folder) && Path::new(&item.path).starts_with(folder)
+        }
+    })
+}
+
 /// Whether an existing import is PS4/PS5 content worth showing.
 fn item_is_playstation(item: &Item) -> bool {
     match item.kind {
@@ -1101,7 +1119,9 @@ impl ProwlarrState {
                 }
             }
             prune_seen(&mut data.seen, &folders);
-            data.ledger.items.retain(item_is_playstation);
+            data.ledger
+                .items
+                .retain(|item| item_is_playstation(item) && item_in_watch_folders(item, &folders));
             data.status.last_scan_ms = now;
             data.status.last_error = if errors.is_empty() {
                 None
@@ -1126,11 +1146,12 @@ impl ProwlarrState {
                 grab.arrived_ms.is_none() && now.saturating_sub(grab.grabbed_ms) < DAY_MS
             })
             .collect();
+        let folders = super::watch_folders(&data.settings);
         let items: Vec<&Item> = data
             .ledger
             .items
             .iter()
-            .filter(|item| item_is_playstation(item))
+            .filter(|item| item_is_playstation(item) && item_in_watch_folders(item, &folders))
             .collect();
         json!({ "items": items, "grabs": grabs })
     }

@@ -119,7 +119,6 @@ export default function ProwlarrScreen() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProwlarrTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
-  const [dismissedWarningsKey, setDismissedWarningsKey] = useState<string | null>(null);
 
   // Search. The chosen categories, indexers and sort order are remembered in this browser.
   const [initialPrefs] = useState(() => loadSearchPrefs(safeGetItem(SEARCH_PREFS_KEY)));
@@ -706,6 +705,12 @@ export default function ProwlarrScreen() {
         </Callout>
       )}
 
+      {configured && testError && (
+        <Callout tone="error" title={tr("prowlarr_test_failed", undefined, "Could not reach Prowlarr")}>
+          <p>{testError}</p>
+        </Callout>
+      )}
+
       {configured && !hasSavedKey && (
         <Callout tone="warn" title={tr("prowlarr_no_key", undefined, "Prowlarr needs an API key")}>
           <p>
@@ -717,22 +722,6 @@ export default function ProwlarrScreen() {
           </p>
         </Callout>
       )}
-
-      {testResult &&
-        testResult.warnings.length > 0 &&
-        dismissedWarningsKey !== testResult.warnings.join("\n") && (
-          <Callout
-            tone="warn"
-            title={tr("prowlarr_warnings", undefined, "Check your Prowlarr setup")}
-            onDismiss={() => setDismissedWarningsKey(testResult.warnings.join("\n"))}
-          >
-            <ul className="list-disc space-y-1 ps-5 text-sm">
-              {testResult.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
-          </Callout>
-        )}
 
       {/* Search */}
       <Card
@@ -1461,11 +1450,6 @@ export default function ProwlarrScreen() {
               )}
               {savedNotice && !saveError && (
                 <Callout tone="success" title={tr("prowlarr_saved", undefined, "Settings saved")} />
-              )}
-              {testError && (
-                <Callout tone="error" title={tr("prowlarr_test_failed", undefined, "Could not reach Prowlarr")}>
-                  <p>{testError}</p>
-                </Callout>
               )}
               {connectionSummary && !testError && (
                 <Callout tone="success" title={tr("prowlarr_test_title", undefined, "Connection OK")}>

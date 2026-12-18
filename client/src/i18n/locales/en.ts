@@ -12316,7 +12316,6 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "prowlarr_url_hint": "The address you open Prowlarr at, with http:// or https://. The engine must be able to reach it.",
 "prowlarr_waiting_help": "Prowlarr sent these to your download client. A download shows under Imports below as soon as it finishes in the watch folder; progress is in your download client.",
 "prowlarr_waiting_title": "Waiting for download",
-"prowlarr_warnings": "Check your Prowlarr setup",
 "prowlarr_watch_folder": "Watch folders",
 "prowlarr_watch_folder_hint": "Pick where the download client saves grabs: on this computer or on a saved server (SMB, FTP, SFTP/WebDAV) without mounting it. Folders are saved as soon as you add or remove one; Test the connection to see which category Prowlarr uses.",
 "prowlarr_watch_folder_hint_cat": "Prowlarr saves grabs into category “{category}”. Pick that category's save folder: on this computer, in Docker the path inside the engine container, or a folder on a saved server. Add a folder for another category or a Usenet client's folder. Folders are saved as soon as you add or remove one.",

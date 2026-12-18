@@ -1023,6 +1023,32 @@ async fn an_archive_stays_one_ready_item_and_is_never_unpacked_by_the_engine() {
 }
 
 #[tokio::test]
+async fn removing_a_watch_folder_hides_its_imports() {
+    let dir = scratch("removed-folder-imports");
+    let watch_dir = dir.join("watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    std::fs::write(watch_dir.join("game.pkg"), b"pkgdata").unwrap();
+    let state = ProwlarrState::for_test(&dir);
+    state
+        .update(Patch {
+            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    state.tick_at(1_000, 10).await;
+    state.tick_at(1_010, 10).await;
+    assert_eq!(state.imports_view()["items"].as_array().unwrap().len(), 1);
+
+    state
+        .update(Patch {
+            watch_folder: Some(String::new()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn an_empty_watch_folder_setting_only_marks_the_scan_time() {
     let dir = scratch("tick-empty");
     let state = ProwlarrState::for_test(&dir);
