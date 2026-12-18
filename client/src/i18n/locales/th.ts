@@ -10716,6 +10716,7 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "room_size_n": "ผู้เล่น {n} คน",
 "room_game_auto": "เกม: ดึงมาจากเกมที่ PS5 ของคุณกำลังเล่น",
 "room_password": "รหัสผ่าน",
+"room_password_ask_host": "โฮสต์ตั้งรหัสผ่านสำหรับห้องนี้ไว้ ขอรหัสจากโฮสต์",
 "room_password_optional": "ไม่บังคับ",
 "room_password_hint": "ต้องมีอย่างน้อย 4 ตัวอักษร คนที่คุณเชิญไม่ต้องใช้รหัสผ่าน",
 "room_password_short": "ใช้อย่างน้อย 4 ตัวอักษร",

@@ -10722,6 +10722,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "room_size_n": "{n} Spieler",
 "room_game_auto": "Spiel: wird von dem übernommen, was deine PS5 gerade spielt.",
 "room_password": "Passwort",
+"room_password_ask_host": "Der Host hat für diesen Raum ein Passwort festgelegt. Frag ihn danach.",
 "room_password_optional": "optional",
 "room_password_hint": "Mindestens 4 Zeichen. Leute, die du einlädst, brauchen es nie.",
 "room_password_short": "Nutze mindestens 4 Zeichen.",

@@ -11001,6 +11001,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "room_size_n": "{n} játékos",
 "room_game_auto": "Játék: abból, ami épp fut a PS5-ödön.",
 "room_password": "Jelszó",
+"room_password_ask_host": "A házigazda jelszót állított be ehhez a szobához. Kérd el tőle.",
 "room_password_optional": "nem kötelező",
 "room_password_hint": "Legalább 4 karakter kell. Akiket meghívsz, azoknak soha nem kell.",
 "room_password_short": "Legalább 4 karaktert használj.",

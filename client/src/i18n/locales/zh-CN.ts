@@ -10680,6 +10680,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "room_size_n": "{n} 人",
 "room_game_auto": "游戏：根据你的 PS5 正在玩的游戏自动识别。",
 "room_password": "密码",
+"room_password_ask_host": "房主为这个房间设置了密码，请向房主索取。",
 "room_password_optional": "可选",
 "room_password_hint": "至少 4 个字符。你邀请的人不需要密码。",
 "room_password_short": "请使用至少 4 个字符。",

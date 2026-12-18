@@ -10711,6 +10711,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "room_size_n": "{n} người chơi",
 "room_game_auto": "Trò chơi: lấy theo game PS5 của bạn đang chạy.",
 "room_password": "Mật khẩu",
+"room_password_ask_host": "Chủ phòng đã đặt mật khẩu cho phòng này. Hãy hỏi họ.",
 "room_password_optional": "không bắt buộc",
 "room_password_hint": "Cần từ 4 ký tự trở lên. Người bạn mời không bao giờ cần mật khẩu.",
 "room_password_short": "Dùng từ 4 ký tự trở lên.",

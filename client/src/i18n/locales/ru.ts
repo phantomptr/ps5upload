@@ -10663,6 +10663,7 @@ backup_restore_partial: "Восстановлено файлов: {count}; не 
 "room_size_n": "Игроков: {n}",
 "room_game_auto": "Игра: определяется по тому, во что сейчас играет ваша PS5.",
 "room_password": "Пароль",
+"room_password_ask_host": "Хост установил пароль для этой комнаты. Спросите его у хоста.",
 "room_password_optional": "необязательно",
 "room_password_hint": "Не меньше 4 символов. Приглашённым он не нужен.",
 "room_password_short": "Используйте не меньше 4 символов.",

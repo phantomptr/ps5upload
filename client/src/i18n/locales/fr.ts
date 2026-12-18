@@ -10725,6 +10725,7 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "room_size_n": "{n} joueurs",
 "room_game_auto": "Jeu : repris de ce à quoi joue votre PS5.",
 "room_password": "Mot de passe",
+"room_password_ask_host": "L'hôte a mis un mot de passe sur ce salon. Demande-le-lui.",
 "room_password_optional": "facultatif",
 "room_password_hint": "4 caractères minimum. Les personnes que vous invitez n'en ont jamais besoin.",
 "room_password_short": "Utilisez au moins 4 caractères.",

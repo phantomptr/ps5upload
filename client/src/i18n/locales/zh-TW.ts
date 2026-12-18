@@ -10674,6 +10674,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "room_size_n": "{n} 人",
 "room_game_auto": "遊戲：根據你的 PS5 正在玩的遊戲自動識別。",
 "room_password": "密碼",
+"room_password_ask_host": "房主為這個房間設定了密碼，請向房主索取。",
 "room_password_optional": "選填",
 "room_password_hint": "至少 4 個字元。你邀請的人不需要密碼。",
 "room_password_short": "請使用至少 4 個字元。",

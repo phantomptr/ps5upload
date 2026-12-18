@@ -10709,6 +10709,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "room_size_n": "{n} لاعبين",
 "room_game_auto": "اللعبة: تُؤخذ مما يشغّله PS5 الخاص بك.",
 "room_password": "كلمة المرور",
+"room_password_ask_host": "وضع المضيف كلمة مرور لهذه الغرفة. اطلبها منه.",
 "room_password_optional": "اختياري",
 "room_password_hint": "4 أحرف أو أكثر. من تدعوهم لا يحتاجونها أبدًا.",
 "room_password_short": "استخدم 4 أحرف أو أكثر.",

@@ -10716,6 +10716,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "room_size_n": "{n} oyuncu",
 "room_game_auto": "Oyun: PS5'inde o an oynanan oyundan alınır.",
 "room_password": "Şifre",
+"room_password_ask_host": "Ev sahibi bu oda için bir şifre belirledi. Ondan isteyin.",
 "room_password_optional": "isteğe bağlı",
 "room_password_hint": "En az 4 karakter olmalı. Davet ettiğin kişilerin buna hiç ihtiyacı olmaz.",
 "room_password_short": "En az 4 karakter kullan.",

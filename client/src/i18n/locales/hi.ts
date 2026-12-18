@@ -10723,6 +10723,7 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "room_size_n": "{n} खिलाड़ी",
 "room_game_auto": "गेम: आपके PS5 पर जो चल रहा है, उसी से लिया जाता है।",
 "room_password": "पासवर्ड",
+"room_password_ask_host": "होस्ट ने इस रूम के लिए पासवर्ड रखा है। उनसे पूछ लें।",
 "room_password_optional": "वैकल्पिक",
 "room_password_hint": "कम से कम 4 अक्षर चाहिए। जिन्हें आप आमंत्रित करते हैं, उन्हें इसकी कभी ज़रूरत नहीं होती।",
 "room_password_short": "कम से कम 4 अक्षर इस्तेमाल करें।",

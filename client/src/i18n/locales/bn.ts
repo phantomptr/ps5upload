@@ -10709,6 +10709,7 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "room_size_n": "{n} জন প্লেয়ার",
 "room_game_auto": "গেম: আপনার PS5-এ যা চলছে সেখান থেকে নেওয়া।",
 "room_password": "পাসওয়ার্ড",
+"room_password_ask_host": "হোস্ট এই রুমের জন্য একটি পাসওয়ার্ড দিয়েছেন। তাঁর কাছে চেয়ে নিন।",
 "room_password_optional": "ঐচ্ছিক",
 "room_password_hint": "কমপক্ষে 4টি অক্ষর লাগবে। আপনি যাদের আমন্ত্রণ জানান তাদের কখনো এটি লাগে না।",
 "room_password_short": "কমপক্ষে 4টি অক্ষর ব্যবহার করুন।",

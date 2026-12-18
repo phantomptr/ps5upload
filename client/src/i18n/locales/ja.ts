@@ -10728,6 +10728,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "room_size_n": "{n}人",
 "room_game_auto": "ゲーム：PS5 でプレイ中のゲームが自動で入ります。",
 "room_password": "パスワード",
+"room_password_ask_host": "このルームにはホストがパスワードを設定しています。ホストに聞いてください。",
 "room_password_optional": "任意",
 "room_password_hint": "4文字以上が必要です。招待した人には不要です。",
 "room_password_short": "4文字以上にしてください。",

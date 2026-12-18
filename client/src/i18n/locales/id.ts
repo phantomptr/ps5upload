@@ -10718,6 +10718,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "room_size_n": "{n} pemain",
 "room_game_auto": "Game: diambil dari yang sedang dimainkan PS5 Anda.",
 "room_password": "Kata sandi",
+"room_password_ask_host": "Host memasang kata sandi untuk room ini. Minta kepadanya.",
 "room_password_optional": "opsional",
 "room_password_hint": "Minimal 4 karakter. Orang yang Anda undang tidak pernah memerlukannya.",
 "room_password_short": "Gunakan minimal 4 karakter.",

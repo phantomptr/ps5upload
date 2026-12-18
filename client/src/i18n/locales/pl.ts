@@ -10946,6 +10946,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "room_size_n": "Graczy: {n}",
 "room_game_auto": "Gra: ustalana na podstawie tego, co działa na twojej PS5.",
 "room_password": "Hasło",
+"room_password_ask_host": "Gospodarz ustawił hasło do tego pokoju. Poproś go o nie.",
 "room_password_optional": "opcjonalne",
 "room_password_hint": "Co najmniej 4 znaki. Zaproszone przez ciebie osoby nigdy go nie potrzebują.",
 "room_password_short": "Użyj co najmniej 4 znaków.",

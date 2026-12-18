@@ -10987,6 +10987,7 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "room_size_n": "{n} بازیکن",
 "room_game_auto": "بازی: از چیزی که PS5 شما اجرا می‌کند برداشته می‌شود.",
 "room_password": "رمز",
+"room_password_ask_host": "میزبان برای این اتاق رمز گذاشته است. آن را از او بخواهید.",
 "room_password_optional": "اختیاری",
 "room_password_hint": "حداقل ۴ نویسه. کسانی که دعوت می‌کنید هرگز به آن نیاز ندارند.",
 "room_password_short": "حداقل ۴ نویسه استفاده کنید.",
