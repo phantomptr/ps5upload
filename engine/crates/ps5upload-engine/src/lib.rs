@@ -6015,10 +6015,13 @@ struct KrakenRemoveReq {
 /// read just before, no longer lists `title_id` at `path`. Kraken Mount answers once the source
 /// is deleted: the call waits up to 10 minutes, then judges by its library.
 async fn ps5_kraken_remove(
-    State(state): State<AppState>,
+    State(_state): State<AppState>,
     Json(req): Json<KrakenRemoveReq>,
 ) -> impl IntoResponse {
-    let addr = console_addr_or_default(req.addr, &state.default_ps5_addr);
+    // Deletes the game's source: only on the console the request names.
+    let Some(addr) = required_console_addr(req.addr.clone()) else {
+        return missing_console_addr();
+    };
     let done = tokio::task::spawn_blocking(move || {
         let (api, now) = ps5upload_core::kraken::KrakenApi::probe(&addr).ok_or_else(|| {
             anyhow::anyhow!(
@@ -12959,7 +12962,16 @@ async fn transfer_download_handler(
     Json(req): Json<TransferDownloadReq>,
 ) -> impl IntoResponse {
     let req_unsafe = req.unsafe_read;
-    let mgmt_addr = console_addr_or_default(req.addr, &state.default_ps5_addr);
+    // A move deletes the source on the console: it must name the console (a plain copy may
+    // still use the default one).
+    let mgmt_addr = if req.remove_source {
+        match required_console_addr(req.addr.clone()) {
+            Some(a) => a,
+            None => return missing_console_addr(),
+        }
+    } else {
+        console_addr_or_default(req.addr.clone(), &state.default_ps5_addr)
+    };
     crate::log_info!(
         "transfer_download: addr={mgmt_addr} src_path={} dest_dir={} kind={}",
         req.src_path,

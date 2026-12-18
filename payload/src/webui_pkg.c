@@ -977,8 +977,9 @@ static void name_outcome(ava1_op_ctx_t *c, const char *renamed, const char *kept
     size_t at;
     const char *v = renamed ? renamed : kept;
     at = (size_t)snprintf(body, sizeof body, "{\"%s\":\"", renamed ? "renamed" : "name_kept");
-    at += webui_json_escape(body + at, sizeof body - at - 3, v, strlen(v));
-    if (at + 3 > sizeof body) at = sizeof body - 3;
+    (void)webui_json_escape(body + at, sizeof body - at - 3, v, strlen(v));
+    /* What was written (the escape answers the full length, more than fits for a long name). */
+    at = strlen(body);
     memcpy(body + at, "\"}", 3);
     (void)ava1_op_set_result(c, body, at + 2);
     if (kept) fprintf(stderr, "[pkg] the name could not be changed (%s); it installs with its own\n", kept);
@@ -1233,7 +1234,13 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     /* From here Sony owns the install: a Stop no longer stops it (cutting the source mid-read
      * would leave a broken title); only a cancel on the console does (#1017, taken_set). */
     if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64)) {
-        if (!pkg_needs_staging(norm) || !strcmp(g_why, "pkg_install_daemon_busy")) goto out;
+        if (!strcmp(g_why, "pkg_install_daemon_busy")) {
+            /* Busy started nothing: the copy stays for the retry, as for the other busy refusals. */
+            status = AVA1_ERR_BUSY;
+            keep_copy = 1;
+            goto out;
+        }
+        if (!pkg_needs_staging(norm)) goto out;
         fprintf(stderr, "[pkg] %s cannot be installed from its drive (%s); copying it to internal storage first\n",
                 norm, g_why);
         job[0] = '\0';

@@ -324,8 +324,16 @@ mod to_computer {
             // In place: the game, then its DLC beside it.
             std::fs::rename(&game, &out)
                 .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", out.display()))?;
+            // A DLC that cannot be moved beside the game stays where it was downloaded (the work
+            // folder is then kept), never deleted while the result lists it.
             for name in &dlc {
-                let _ = std::fs::rename(work.join("m").join(name), local.join(name));
+                std::fs::rename(work.join("m").join(name), local.join(name)).map_err(|e| {
+                    anyhow::anyhow!(
+                        "dump_io_failed: {}: {e} ({KEPT_IN} {})",
+                        local.join(name).display(),
+                        work.join("m").display()
+                    )
+                })?;
             }
             let (files, bytes) = count_tree(&out);
             let done = ps5upload_core::fs_ops::AppDumpResult {
@@ -342,7 +350,9 @@ mod to_computer {
             write_info(&out, id, &done);
             Ok(done)
         })();
-        remove_tree(&work);
+        if !matches!(&outcome, Err(e) if e.to_string().contains(KEPT_IN)) {
+            remove_tree(&work);
+        }
         let _ = ps5upload_core::fs_ops::fs_delete(addr, STAGE);
         outcome
     }
@@ -530,6 +540,9 @@ mod to_computer {
             );
         }
     }
+
+    /// Says in an error that what was downloaded is kept (and where), so the work folder stays.
+    const KEPT_IN: &str = "the downloaded copy is kept in";
 
     fn remove_tree(p: &Path) {
         if std::fs::symlink_metadata(p).is_ok() {

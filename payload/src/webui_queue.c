@@ -300,7 +300,7 @@ static void fall_back(cq_item_t *it, char *reply, const char *why) {
 }
 
 static void begin(cq_item_t *it, char *reply) {
-    char job[CQ_JOB_MAX], err[CQ_ERR_MAX];
+    char job[CQ_JOB_MAX], err[CQ_ERR_MAX] = "";
     if (it->kind == CQ_EXTRACT) {
         char stage[CQ_PATH_MAX];
         /* one on the console unpacks where it is; one on a share is copied beside the folder first */
