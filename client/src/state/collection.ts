@@ -44,6 +44,8 @@ interface CollectionState {
   /** Per console (bare host). */
   consoleByHost: Record<string, ConsoleStates>;
   consoleFilter: ConsoleFilter;
+  /** The Hidden chip: only the titles in state/hiddenGames show. For this session. */
+  showHidden: boolean;
   set: (p: Partial<CollectionState>) => void;
 }
 
@@ -61,6 +63,7 @@ export const useCollectionStore = create<CollectionState>((set) => ({
   view: "grid",
   consoleByHost: {},
   consoleFilter: "any",
+  showHidden: false,
   set: (p) => set(p),
 }));
 

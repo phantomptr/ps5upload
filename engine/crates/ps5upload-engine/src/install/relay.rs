@@ -118,12 +118,21 @@ pub fn choose(i: &RouteInputs) -> RouteChoice {
     }
 }
 
+/// Sony codes a full install drive gives (the app's `SPACE_SUSPECT_CODES`, lib/installSpace.ts):
+/// the installer's NOSPACE, 0x80B21104 (the drive Settings › Storage › Installation location names
+/// is short) and 0x80B22410. Another link would be refused the same way.
+pub const SPACE_CODES: [u32; 3] = [0x80A3_0002, 0x80B2_1104, 0x80B2_2410];
+
 /// The PS5 refused the relay's link: the Sony code when the same install should be handed the
 /// engine's own link instead (today's path). Only a refusal Sony gave: a lost reply says nothing,
 /// and the console may already be fetching; a busy or unready installer would refuse either link.
+/// Not a full drive: that is no fault of the link, and retrying hid it behind a second refusal (a
+/// 133 GB package with 5 GB free on the M.2 the PS5 installs to: the user saw no space message).
 pub fn retry_direct(reply: &Result<ic::InstallReply, String>) -> Option<u32> {
     match reply {
-        Ok(ic::InstallReply::Sony { code, .. }) if *code != 0 => Some(*code),
+        Ok(ic::InstallReply::Sony { code, .. }) if *code != 0 && !SPACE_CODES.contains(code) => {
+            Some(*code)
+        }
         _ => None,
     }
 }
@@ -748,6 +757,10 @@ mod tests {
         assert_eq!(retry_direct(&sony(0x80B2_116F)), Some(0x80B2_116F));
         assert_eq!(retry_direct(&sony(0x8043_1064)), Some(0x8043_1064));
         assert_eq!(retry_direct(&sony(0)), None);
+        // A full install drive is not the link's fault: it is reported, not retried.
+        for code in SPACE_CODES {
+            assert_eq!(retry_direct(&sony(code)), None, "{code:08X}");
+        }
         assert_eq!(retry_direct(&Err("rpc lost".into())), None);
         assert_eq!(
             retry_direct(&Ok(ic::InstallReply::Busy { job: "j".into() })),

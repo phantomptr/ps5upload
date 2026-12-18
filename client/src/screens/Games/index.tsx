@@ -8,6 +8,7 @@ import { playFor, useTrackedPlay } from "../../lib/trackedPlay";
 import { useLibraryScan } from "../../lib/useLibraryScan";
 import { useCollectionStore } from "../../state/collection";
 import { useConnectionStore } from "../../state/connection";
+import { useHiddenGamesStore } from "../../state/hiddenGames";
 import { useInstalledTitles } from "../../state/installedTitles";
 import { useTr } from "../../state/lang";
 import { refreshLibrary } from "../../state/library";
@@ -92,10 +93,13 @@ function ConsoleNotes() {
     [tracked, byHost, lastSeenByHost, host],
   );
   const running = useRunningTitleIds(up ? host : null);
-  const recent = useMemo(
-    () => recentlyPlayed(titles ?? [], playOf, running),
-    [titles, playOf, running],
-  );
+  // What the user hid from Games (an app, mostly) stays out of this strip too.
+  const hidden = useHiddenGamesStore((s) => s.hidden);
+  const recent = useMemo(() => {
+    const out = new Set(hidden);
+    const shown = (titles ?? []).filter((t) => !out.has(t.titleId.toUpperCase()));
+    return recentlyPlayed(shown, playOf, running);
+  }, [titles, hidden, playOf, running]);
 
   if (!up || !host) return null;
   return (

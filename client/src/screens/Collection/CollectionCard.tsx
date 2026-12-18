@@ -6,6 +6,8 @@ import {
   Copy as CopyIcon,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   PackageOpen,
   Share2,
   Shield,
@@ -17,6 +19,7 @@ import {
 import type { CollectionGame, GameConsoleState } from "../../api/collection";
 import { addOnCount, formatCollectionBytes } from "../../lib/collectionView";
 import { useTr } from "../../state/lang";
+import { useHiddenGamesStore } from "../../state/hiddenGames";
 import { COVER_THUMB_PX, CollectionCover } from "./CollectionCover";
 import {
   CoverCaption,
@@ -71,6 +74,8 @@ export function GameQuickActions({
 } & GameConsoleContext) {
   const tr = useTr();
   const navigate = useNavigate();
+  const hidden = useHiddenGamesStore((st) => st.hidden.includes(game.game_id.toUpperCase()));
+  const toggleHidden = useHiddenGamesStore((st) => st.toggle);
   const convertible = bestConvertible(game.locations);
   const shrink = shrinkCandidate(game);
   const installed = !!consoleState?.installed;
@@ -209,6 +214,14 @@ export function GameQuickActions({
       },
     });
   }
+  // Last: leaves a title (an app, say) out of the grid, or brings it back.
+  items.push({
+    icon: hidden ? <Eye size={12} /> : <EyeOff size={12} />,
+    label: hidden
+      ? tr("games.unhide", undefined, "Show in Games")
+      : tr("games.hide", undefined, "Hide from Games"),
+    onSelect: () => toggleHidden(game.game_id),
+  });
   return (
     <OverflowMenu
       items={items}

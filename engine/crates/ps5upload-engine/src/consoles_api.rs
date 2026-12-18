@@ -176,6 +176,28 @@ fn lock_keys() -> std::sync::MutexGuard<'static, KeyStore> {
 /// One write to the list at a time: its check, its keys and its document go together.
 static ROSTER: Mutex<()> = Mutex::new(());
 
+/// The address of the one console on the saved list, when there is exactly one (#1272). A read
+/// that names no console goes there rather than to the built-in default, which is a direct-cable
+/// address on one setup and usually no console at all. None: no console saved, or several (which
+/// one is meant cannot be told).
+pub(crate) fn sole_saved_host() -> Option<String> {
+    sole_host_of(shared_state::read(DOC).value.as_ref())
+}
+
+fn sole_host_of(value: Option<&Value>) -> Option<String> {
+    let mut hosts: Vec<String> = profiles_of(value)
+        .iter()
+        .map(|p| str_of(p, "host").trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    match hosts.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    }
+}
+
 fn profiles_of(value: Option<&Value>) -> Vec<Value> {
     value
         .and_then(|v| v.get("profiles"))
@@ -2017,5 +2039,27 @@ mod tests {
         assert_eq!(resolve("[::1]"), "[::1]");
         assert_eq!(resolve(""), "");
         assert_eq!(resolve("no such console"), "no such console");
+    }
+}
+
+#[cfg(test)]
+mod sole_host_tests {
+    use super::sole_host_of;
+    use serde_json::json;
+
+    #[test]
+    fn one_saved_console_is_the_default_and_two_or_none_are_not() {
+        assert_eq!(sole_host_of(None), None);
+        assert_eq!(sole_host_of(Some(&json!({"profiles": []}))), None);
+        let one = json!({"profiles": [{"id": "a", "host": "192.168.1.5"}]});
+        assert_eq!(sole_host_of(Some(&one)).as_deref(), Some("192.168.1.5"));
+        let same_twice =
+            json!({"profiles": [{"host": "192.168.1.5"}, {"host": " 192.168.1.5 "}, {"host": ""}]});
+        assert_eq!(
+            sole_host_of(Some(&same_twice)).as_deref(),
+            Some("192.168.1.5")
+        );
+        let two = json!({"profiles": [{"host": "192.168.1.5"}, {"host": "192.168.1.6"}]});
+        assert_eq!(sole_host_of(Some(&two)), None);
     }
 }

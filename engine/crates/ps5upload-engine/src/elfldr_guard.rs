@@ -292,10 +292,32 @@ pub fn loader_lock(host: &str) -> Arc<Mutex<()>> {
         .clone()
 }
 
-/// The elfldr each console is running that this engine put there, by host.
-fn installed() -> &'static Mutex<HashMap<String, i32>> {
-    static M: OnceLock<Mutex<HashMap<String, i32>>> = OnceLock::new();
+/// The elfldr each console is running that this engine put there, by host: its pid and when the
+/// console booted, when that could be asked. A pid from an earlier boot is not ours (#1265: the
+/// table outlived a reboot, named the last boot's loader, and a stock loader that got the same
+/// pid would have been taken for the patched one).
+type Installed = HashMap<String, (i32, Option<i64>)>;
+
+fn installed() -> &'static Mutex<Installed> {
+    static M: OnceLock<Mutex<Installed>> = OnceLock::new();
     M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The pid this engine installed on `host` this boot, from the in-memory table: kept when the
+/// boot it was recorded in and the console's boot now are the same, or when either is unknown
+/// (as before the boot was asked).
+fn installed_this_boot(entry: Option<(i32, Option<i64>)>, booted_at: Option<i64>) -> Option<i32> {
+    let (pid, then) = entry?;
+    match (then, booted_at) {
+        (Some(then), Some(now)) => remembered_pid(
+            Some(Remembered {
+                pid,
+                booted_at: then,
+            }),
+            Some(now),
+        ),
+        _ => Some(pid),
+    }
 }
 
 /// An elfldr this engine installed, as it is remembered across engine restarts: its pid and
@@ -366,11 +388,12 @@ fn console_booted_at(mgmt: &str) -> Option<i64> {
 
 /// Records `pid` as the elfldr this engine put on `host`.
 fn record_installed(host: &str, mgmt: &str, pid: i32) {
+    let booted_at = console_booted_at(mgmt);
     installed()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(host.to_string(), pid);
-    if let Some(booted_at) = console_booted_at(mgmt) {
+        .insert(host.to_string(), (pid, booted_at));
+    if let Some(booted_at) = booted_at {
         save_remembered(host, Remembered { pid, booted_at });
     }
 }
@@ -472,18 +495,26 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
             pid: before.first().copied(),
         });
     }
-    let mine = installed()
+    let booted_at = console_booted_at(&mgmt);
+    let entry = installed()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(host)
-        .copied()
-        .or_else(|| remembered_pid(load_remembered(host), console_booted_at(&mgmt)));
+        .copied();
+    let mine = installed_this_boot(entry, booted_at)
+        .or_else(|| remembered_pid(load_remembered(host), booted_at));
     let health = probe(
         host,
         LOADER_PORT,
         Duration::from_secs(3),
         Duration::from_secs(5),
     );
+    // #1265: with no window open on entry (after a reboot nothing may have seen the loader come
+    // up), this probe can be the sighting that opens it. Then the console has just started and
+    // may still be loading its own list: the check and the swap wait like any other call.
+    if let Some(later) = send_settling(host) {
+        return Ok(later);
+    }
     let mut decision = decide(&before, mine, health);
     crate::log_info!(
         "elfldr on {host}: running {before:?}; put there by this app this boot: {}; answers: {health:?} -> {}",
@@ -615,6 +646,28 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pid_recorded_on_an_earlier_boot_is_not_ours() {
+        use super::installed_this_boot;
+        // #1265: the console rebooted after the swap; the stock loader may get any pid.
+        assert_eq!(
+            installed_this_boot(Some((107, Some(1_000))), Some(1_000 + 400)),
+            None
+        );
+        assert_eq!(
+            installed_this_boot(Some((107, Some(1_000))), Some(1_030)),
+            Some(107)
+        );
+        assert_eq!(
+            installed_this_boot(Some((107, None)), Some(5_000)),
+            Some(107)
+        );
+        assert_eq!(
+            installed_this_boot(Some((107, Some(1_000))), None),
+            Some(107)
+        );
+        assert_eq!(installed_this_boot(None, Some(1_000)), None);
+    }
 
     #[test]
     fn the_swap_waits_while_the_console_goes_to_rest_or_settles() {

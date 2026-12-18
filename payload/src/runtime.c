@@ -6673,6 +6673,10 @@ static int append_saves_for_root(const char *root, int user_id, int kind_is_ps4,
          * One level of descent covers sce_sys without unbounded recursion;
          * still "approximate disk usage", just no longer missing sce_sys. */
         long long total = 0;
+        /* The save's time is its newest entry's, not the folder's (#1271): a game that rewrites
+         * its sdimg files in place (same names, same sizes) leaves the folder's time where it
+         * was, and a scheduled backup that compares size and time never saw the new save. */
+        time_t newest = st.st_mtime;
         DIR *cd = opendir(path);
         if (cd) {
             struct dirent *fe;
@@ -6682,6 +6686,7 @@ static int append_saves_for_root(const char *root, int user_id, int kind_is_ps4,
                 snprintf(child, sizeof(child), "%s/%s", path, fe->d_name);
                 struct stat fst;
                 if (stat(child, &fst) != 0) continue;
+                if (fst.st_mtime > newest) newest = fst.st_mtime;
                 if (S_ISREG(fst.st_mode)) {
                     total += fst.st_size;
                 } else if (S_ISDIR(fst.st_mode)) {
@@ -6696,8 +6701,10 @@ static int append_saves_for_root(const char *root, int user_id, int kind_is_ps4,
                             snprintf(gchild, sizeof(gchild), "%s/%s",
                                      child, ge->d_name);
                             struct stat gst;
-                            if (stat(gchild, &gst) == 0 && S_ISREG(gst.st_mode))
+                            if (stat(gchild, &gst) == 0 && S_ISREG(gst.st_mode)) {
                                 total += gst.st_size;
+                                if (gst.st_mtime > newest) newest = gst.st_mtime;
+                            }
                         }
                         closedir(gd);
                     }
@@ -6718,7 +6725,7 @@ static int append_saves_for_root(const char *root, int user_id, int kind_is_ps4,
                        "{\"title_id\":\"%s\",\"user_id\":%d,\"path\":\"%s\","
                        "\"size\":%lld,\"mtime\":%lld,\"kind\":\"%s\"}",
                        esc_title, user_id, esc_path, total,
-                       (long long)st.st_mtime,
+                       (long long)newest,
                        kind_is_ps4 ? "ps4" : "ps5");
         count++;
     }

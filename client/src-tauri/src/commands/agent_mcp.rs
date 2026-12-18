@@ -184,15 +184,67 @@ fn parse_saved(agent: Agent, succeeded: bool, stdout: &str) -> Result<Option<Sav
             }
             let doc: serde_json::Value =
                 serde_json::from_str(stdout).map_err(|_| "unreadable_answer".to_string())?;
-            let entry = &doc["mcp"][SERVER_NAME];
-            if entry.is_null() {
-                return Ok(None);
-            }
-            Ok(Some(Saved {
+            Ok(opencode_entry(&doc).map(|entry| Saved {
                 url: entry["url"].as_str().map(str::to_string),
             }))
         }
     }
+}
+
+/// This server's entry in OpenCode's `debug config` answer. OpenCode 1.x answers with its merged
+/// config, servers under `mcp.<name>`. OpenCode 2 answers with each file it read,
+/// `[{"type": "document", "path": ..., "info": {...}}]`, servers under `mcp.servers.<name>`; a
+/// later file overrides an earlier one, so the last one with the entry counts.
+fn opencode_entry(doc: &serde_json::Value) -> Option<&serde_json::Value> {
+    fn in_config(config: &serde_json::Value) -> Option<&serde_json::Value> {
+        let mcp = &config["mcp"];
+        [&mcp["servers"][SERVER_NAME], &mcp[SERVER_NAME]]
+            .into_iter()
+            .find(|e| e.is_object())
+    }
+    match doc {
+        serde_json::Value::Array(docs) => docs.iter().rev().find_map(|d| {
+            let info = &d["info"];
+            in_config(if info.is_object() { info } else { d })
+        }),
+        _ => in_config(doc),
+    }
+}
+
+/// OpenCode 2's `mcp add` writes to the project in the folder it runs in unless told `--global`;
+/// 1.x has no such option and writes the user's config. `version` is `opencode --version`'s answer.
+fn opencode_add_needs_global(version: &str) -> bool {
+    version
+        .split_whitespace()
+        .map(|word| word.trim_start_matches(['v', 'V']))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+        .and_then(|word| {
+            let major: String = word.chars().take_while(char::is_ascii_digit).collect();
+            major.parse::<u32>().ok()
+        })
+        .is_some_and(|major| major >= 2)
+}
+
+/// The arguments that save `url`, for the agent installed here.
+fn add_args_here(agent: Agent, url: &str, path: &OsString) -> Vec<String> {
+    let mut args = agent.add_args(url);
+    if agent == Agent::OpenCode {
+        let version = find_program(agent.program(), path).and_then(|program| {
+            run(
+                &program,
+                &strings(&["--version"]),
+                Some(path),
+                &working_dir(),
+                READ_DEADLINE,
+            )
+            .ok()
+            .filter(|out| out.succeeded)
+        });
+        if version.is_some_and(|out| opencode_add_needs_global(&out.stdout)) {
+            args.push("--global".to_string());
+        }
+    }
+    args
 }
 
 #[derive(Debug, Serialize)]
@@ -556,7 +608,7 @@ fn add_keeping(
             change(agent, &args, path)?;
         }
     }
-    change(agent, &agent.add_args(url), path).inspect_err(|_| {
+    change(agent, &add_args_here(agent, url, path), path).inspect_err(|_| {
         if let Some(args) = &put_back {
             let _ = change(agent, args, path);
         }
@@ -704,6 +756,43 @@ mod tests {
         );
         assert_eq!(parse_saved(Agent::OpenCode, true, "{}").unwrap(), None);
         assert!(parse_saved(Agent::OpenCode, false, "").is_err());
+    }
+
+    #[test]
+    fn opencode_2s_documents_give_our_entry() {
+        // OpenCode 2.5: one document per file read, servers under mcp.servers.
+        let out = r#"[{"type":"document","path":"/home/u/.config/opencode/opencode.json","info":{"mcp":{"servers":{"other":{"type":"remote","url":"https://x","headers":{"Authorization":"secret"}},"ps5upload":{"type":"remote","url":"http://10.0.0.2:19113/mcp"}}}}},{"type":"document","path":"/home/u/opencode.json","info":{"mcp":{"servers":{"ps5upload":{"type":"remote","url":"http://127.0.0.1:19113/mcp"}}}}}]"#;
+        assert_eq!(
+            parse_saved(Agent::OpenCode, true, out).unwrap(),
+            Some(Saved {
+                url: Some(URL.to_string())
+            }),
+            "the later file wins"
+        );
+        let other_only = r#"[{"type":"document","path":"a","info":{"mcp":{"servers":{"other":{"url":"https://x"}}}}},{"type":"document","path":"b","info":{}}]"#;
+        assert_eq!(
+            parse_saved(Agent::OpenCode, true, other_only).unwrap(),
+            None
+        );
+        assert_eq!(parse_saved(Agent::OpenCode, true, "[]").unwrap(), None);
+        // A flat entry inside a document still counts.
+        let flat = r#"[{"type":"document","path":"a","info":{"mcp":{"ps5upload":{"url":"http://127.0.0.1:19113/mcp"}}}}]"#;
+        assert_eq!(
+            parse_saved(Agent::OpenCode, true, flat).unwrap(),
+            Some(Saved {
+                url: Some(URL.to_string())
+            })
+        );
+    }
+
+    #[test]
+    fn only_opencode_2_is_told_to_save_for_the_user() {
+        for v in ["2.5.1", "2.0.0\n", "v2.1.0", "10.0.0", "opencode 2.5.1"] {
+            assert!(opencode_add_needs_global(v), "{v:?}");
+        }
+        for v in ["1.19.6", "0.9.0", "", "unknown"] {
+            assert!(!opencode_add_needs_global(v), "{v:?}");
+        }
     }
 
     #[test]
