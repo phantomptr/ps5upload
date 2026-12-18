@@ -34,6 +34,9 @@ interface NativeState {
   slot?: number;
   /** False: the controller is gone. */
   connected?: boolean;
+  /** The app corrects a reading the browser gets wrong for this controller (#1269: a DualSense
+   *  on an Android kernel's generic driver), so it takes the place of the browser's. */
+  fixed?: boolean;
 }
 
 /** The forwarded controllers by slot. */
@@ -70,6 +73,7 @@ export function installNativePad(): void {
       id: String(s?.id ?? "Controller"),
       buttons: Array.isArray(s?.buttons) ? s.buttons.map(Number) : [],
       axes: Array.isArray(s?.axes) ? s.axes.map(Number) : [],
+      fixed: s?.fixed === true,
     });
     if (first) window.dispatchEvent(new Event("gamepadconnected"));
   };
@@ -130,14 +134,16 @@ export function gamepadsOf(nav: Navigator | undefined, opts: PadReadOpts = {}): 
   const own = nav?.getGamepads?.() ?? [];
   if (pads.size === 0) return [...own];
   if (!own.some((g) => !!g?.connected)) return native().map((n) => nativeGamepad(n));
-  if (!preferNative) return [...own];
+  // Elsewhere (Android) the browser's pads stay, except one the app corrects: its twin's place.
+  const use = (n: Required<Omit<NativeState, "connected">>) => preferNative || n.fixed;
+  if (!native().some(use)) return [...own];
   const twin = twins(own);
   const taken = new Set([...twin.values()].map((n) => n.slot));
   const out: Array<Gamepad | null> = own.map((g) => {
     const t = g ? twin.get(g) : undefined;
-    return t && g ? nativeGamepad(t, g) : g;
+    return t && g && use(t) ? nativeGamepad(t, g) : g;
   });
-  for (const n of native()) if (!taken.has(n.slot)) out.push(nativeGamepad(n));
+  for (const n of native()) if (!taken.has(n.slot) && use(n)) out.push(nativeGamepad(n));
   return out;
 }
 

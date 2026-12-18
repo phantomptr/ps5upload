@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A DualSense on some Android phones now gets all its buttons and both sticks (#1269).** On phones whose system reads the DualSense the old way (seen on an Android 13 phone), ○ and R1 never reached PS5Upload, other buttons came out in the wrong place, and the right stick and L2/R2 were swapped, so **Set up the buttons** could not fix it. PS5Upload now reads such a controller itself, button by button. Thanks to @harniksahota1-droid for the report and the button list. Checked with tests; not tested on such a phone yet.
+
+## 13.1.43
+
 - **The phone's keyboard no longer pops up at every touch on the touchpad (#1200).** After you put the phone's keyboard away with Back or a swipe, tapping the on-screen keys or the touchpad brought it straight back. Now it stays away until you tap the keyboard button, and a tap on an on-screen key never opens it. Thanks to @amoa1020 for the report and the videos. Checked in a browser; not tested on a real phone yet.
 
 ## 13.1.42
