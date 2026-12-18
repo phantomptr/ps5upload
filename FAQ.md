@@ -5496,7 +5496,7 @@ into. Sending, unpacking and install progress is shown on the Upload & Install s
 **Q: Why is a PS5 release under Console/PS3?**
 Prowlarr's category tree has no separate PS5 category. Console/PS3 (1080) is where many
 trackers file PS5 releases too, and PS3/PS4/PS5 releases sit under Console/PS4 (1180). The
-**PlayStation (PS3 / PS4 / PS5)** choice sends those two ids. It does not send the Console root
+**PlayStation** choice sends those two ids. It does not send the Console root
 (1000): trackers such as TorrentLeech map that whole tree to Xbox, PSP, Wii and DS releases,
 which would flood the results. **All categories** searches everything (films, music, books…).
 Custom category ids can be added for trackers that use their own.
@@ -5519,10 +5519,10 @@ must be a folder the phone can read. With Prowlarr and a download client on a NA
 the engine in Docker on that machine and open the web UI from the phone's browser.
 
 **Q: How do I free disk space without stopping seeding?**
-Nothing is deleted automatically. The X button only removes an import from the list and leaves
-files where they are. The trash button (Delete files) removes the import and deletes its file
-or folder inside the watch folder; a torrent whose files are deleted stops seeding. Deleting a
-torrent's files while it still seeds makes the client report a missing file.
+Nothing is deleted automatically. The trash button on an import (**Delete files**) asks first, then
+removes the import from the list and deletes its file or folder inside the watch folder. It cannot
+be undone, and a torrent that is still seeding will stop seeding; deleting its files while it
+still seeds makes the client report a missing file.
 
 **Q: Does a Usenet (NZB) setup work?**
 Yes. Set the watch folder to the Usenet client's completed-downloads folder for its category.

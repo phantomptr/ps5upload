@@ -156,6 +156,7 @@ impl Client {
                     enable: item.get("enable").and_then(Value::as_bool).unwrap_or(false),
                     implementation: string_at(item, "implementation"),
                     protocol: string_at(item, "protocol"),
+                    priority: item.get("priority").and_then(Value::as_i64).unwrap_or(1) as i32,
                     category,
                 })
             })
@@ -351,6 +352,8 @@ pub(crate) struct DownloadClient {
     pub(crate) enable: bool,
     pub(crate) implementation: String,
     pub(crate) protocol: String,
+    /// Prowlarr's priority: lower numbers are tried first for indexers with no pinned client.
+    pub(crate) priority: i32,
     pub(crate) category: Option<String>,
 }
 
@@ -501,7 +504,14 @@ pub(crate) fn probe(client: &Client) -> Result<Value, ApiError> {
                 )),
             }
         } else {
-            picked.extend(enabled_clients.iter().copied());
+            // Prowlarr's default only considers the enabled clients with the lowest priority.
+            let best = enabled_clients.iter().map(|c| c.priority).min();
+            picked.extend(
+                enabled_clients
+                    .iter()
+                    .copied()
+                    .filter(|c| Some(c.priority) == best),
+            );
         }
         for client in picked {
             let category = client.category.as_deref().unwrap_or("").trim().to_string();

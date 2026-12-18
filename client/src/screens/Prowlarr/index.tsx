@@ -122,6 +122,7 @@ export default function ProwlarrScreen() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProwlarrTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const [dismissedWarningsKey, setDismissedWarningsKey] = useState<string | null>(null);
 
   // Search. The chosen categories, indexers and sort order are remembered in this browser.
   const [initialPrefs] = useState(() => loadSearchPrefs(safeGetItem(SEARCH_PREFS_KEY)));
@@ -575,34 +576,23 @@ export default function ProwlarrScreen() {
   }, [announce]);
 
   const forgetImport = useCallback(
-    async (item: ProwlarrImportItem, deleteFiles: boolean) => {
-      const ok = deleteFiles
-        ? await confirm({
-            title: tr("prowlarr_delete_files_title", undefined, "Delete the import and its files?"),
-            message: tr(
-              "prowlarr_delete_files_message",
-              undefined,
-              "This removes the import from the list and deletes the files below from the watch folder. It cannot be undone, and a torrent that is still seeding will stop seeding.",
-            ),
-            details: [item.path],
-            destructive: true,
-            confirmLabel: tr("prowlarr_delete_files_ok", undefined, "Delete files"),
-          })
-        : await confirm({
-            title: tr("prowlarr_forget_confirm_title", undefined, "Remove from the list?"),
-            message: tr(
-              "prowlarr_forget_confirm_message",
-              undefined,
-              "This only removes the import from the list. The files stay where they are in the watch folder.",
-            ),
-            details: [item.path],
-            confirmLabel: tr("prowlarr_forget_confirm_ok", undefined, "Remove from list"),
-          });
+    async (item: ProwlarrImportItem) => {
+      const ok = await confirm({
+        title: tr("prowlarr_delete_files_title", undefined, "Delete the import and its files?"),
+        message: tr(
+          "prowlarr_delete_files_message",
+          undefined,
+          "This removes the import from the list and deletes the files below from the watch folder. It cannot be undone, and a torrent that is still seeding will stop seeding.",
+        ),
+        details: [item.path],
+        destructive: true,
+        confirmLabel: tr("prowlarr_delete_files_ok", undefined, "Delete files"),
+      });
       if (!ok) return;
       setRemoving(item.id);
       setImportError(null);
       try {
-        await prowlarrApi.removeImport(item.id, deleteFiles);
+        await prowlarrApi.removeImport(item.id, true);
         await refreshImports(true);
       } catch (e) {
         setImportError(humanizeCaught(e));
@@ -761,15 +751,21 @@ export default function ProwlarrScreen() {
         </Callout>
       )}
 
-      {testResult && testResult.warnings.length > 0 && (
-        <Callout tone="warn" title={tr("prowlarr_warnings", undefined, "Check your Prowlarr setup")}>
-          <ul className="list-disc space-y-1 ps-5 text-sm">
-            {testResult.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        </Callout>
-      )}
+      {testResult &&
+        testResult.warnings.length > 0 &&
+        dismissedWarningsKey !== testResult.warnings.join("\n") && (
+          <Callout
+            tone="warn"
+            title={tr("prowlarr_warnings", undefined, "Check your Prowlarr setup")}
+            onDismiss={() => setDismissedWarningsKey(testResult.warnings.join("\n"))}
+          >
+            <ul className="list-disc space-y-1 ps-5 text-sm">
+              {testResult.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </Callout>
+        )}
 
       {/* Search */}
       <Card
@@ -834,7 +830,7 @@ export default function ProwlarrScreen() {
                     : "border-[var(--color-border-strong)] text-[var(--color-muted)] hover:text-[var(--color-text)]"
                 }`}
               >
-                {tr("prowlarr_cat_playstation", undefined, "PlayStation (PS3 / PS4 / PS5)")}
+                {tr("prowlarr_cat_playstation", undefined, "PlayStation")}
               </button>
               <button
                 type="button"
@@ -1069,14 +1065,6 @@ export default function ProwlarrScreen() {
         }
       >
         <div className="space-y-4">
-          <p className="text-sm text-[var(--color-muted)]">
-            {tr(
-              "prowlarr_imports_help",
-              undefined,
-              "Grabbed releases show under Waiting for download first. When a download finishes in the watch folder, only PS5/PS4 content is listed here: .pkg/.fpkg packages, game folders and images, and archives that contain them; other files in the watch folder are ignored. Press Upload & Install to open the Upload & Install screen ready to send an item, or Workshop to convert it. Nothing is installed, unpacked or deleted by itself.",
-            )}
-          </p>
-
           {isPhone && (
             <Callout tone="info" title={tr("prowlarr_phone_title", undefined, "On a phone or tablet")}>
               <p>
@@ -1286,19 +1274,6 @@ export default function ProwlarrScreen() {
                             variant="ghost"
                             size="sm"
                             disabled={busy}
-                            leftIcon={<X size={14} />}
-                            title={tr(
-                              "prowlarr_forget_title",
-                              undefined,
-                              "Remove from the list (the files stay)",
-                            )}
-                            aria-label={tr("prowlarr_forget_title", undefined, "Remove from the list (the files stay)")}
-                            onClick={() => void forgetImport(item, false)}
-                          />
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busy}
                             leftIcon={<Trash2 size={14} />}
                             title={tr(
                               "prowlarr_delete_files",
@@ -1310,7 +1285,7 @@ export default function ProwlarrScreen() {
                               undefined,
                               "Remove from the list and delete the files",
                             )}
-                            onClick={() => void forgetImport(item, true)}
+                            onClick={() => void forgetImport(item)}
                           />
                     </div>
                   </li>
