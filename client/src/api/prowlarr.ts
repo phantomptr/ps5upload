@@ -213,10 +213,4 @@ export const prowlarrApi = {
     }),
   imports: () => call<ProwlarrImports>("/imports"),
   scan: () => call<ProwlarrImports>("/imports/scan", { ...LONG, method: "POST" }),
-  /** Forget an import, optionally deleting its file or folder inside the watch folder too. */
-  removeImport: (id: string, deleteFiles: boolean) =>
-    call<{ ok: boolean; id: string }>(
-      `/imports/${encodeURIComponent(id)}/remove`,
-      { ...LONG, method: "POST", body: JSON.stringify({ delete_files: deleteFiles }) },
-    ),
 };

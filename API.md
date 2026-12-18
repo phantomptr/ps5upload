@@ -297,9 +297,6 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/grab -H 'content-type: appli
   '{"indexer_id":2,"guid":"<guid from the search>","title":"<title>","indexer":"<indexer>","size":123,"protocol":"torrent"}'
 # What the watch folders have produced, and which grabs are still waiting.
 curl -s http://127.0.0.1:19113/api/prowlarr/imports
-# Forget an import (and optionally delete its files inside the watch folder).
-curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/imp-0123456789ab/remove \
-  -H 'content-type: application/json' -d '{"delete_files":false}'
 # Scan now.
 curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
 ```
@@ -329,19 +326,15 @@ curl -s -X POST http://127.0.0.1:19113/api/prowlarr/imports/scan
   recorded after a grab counts it as arrived. The watcher looks at the watch folders every 5
   seconds: a top-level entry is finished when nothing in it ends in `.!qB` and its size and
   newest modification stay the same for 10 seconds. A folder with `.pkg` files gives one item
-  per `.pkg` (base, update and DLC separately); a `.zip`, `.7z`, `.rar` (single file,
-  `.partNN.rar` set, or `.rar` + `.rNN` set), tar or `.zst` is one `archive` item, even when
-  its parts sit loose in the watch folder; anything else is `other` (or `folder` for a
-  directory). A `.pkg` item carries `package` when the header and PARAM.SFO could be read:
+  per `.pkg`/`.fpkg` (base, update and DLC separately); a `.zip`, `.7z`, `.rar` (single file,
+  `.partNN.rar` set, or `.rar` + `.rNN` set), tar or `.zst` is one `archive` item when it holds
+  a package, game folder metadata or image. A `.pkg` item carries `package` when the header and PARAM.SFO could be read:
   `{title, title_id, app_ver, kind, platform, content_id}` (`kind` is `base`, `patch` or `dlc`;
   `platform` is `ps5` or `ps4`). Items are listed newest first and wait as `ready`: nothing is
   installed, uploaded, unpacked or deleted by itself. The app hands packages, archives, files
-  and folders to Upload & Install or Workshop; this API has no run/install/upload route.
-- **Remove.** `POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` forgets an import. With
-  `delete_files: true` its file or folder inside a watch folder is deleted too (nothing outside
-  the watch folders is ever deleted; a `remote://` item is deleted through its server connection). `status` is `ready` or `failed` (`extracting`/`extracted`
-  and older engines' `ignored`, `queued` and `done` are read and normalized to `ready` when the
-  ledger loads).
+  and folders to Upload & Install or Workshop; this API has no run/install/upload/remove route.
+  Loose files, plain folders and archives without PlayStation content are ignored, and items are
+  only PS5/PS4 content (packages, game folders/images and game archives).
 
 ## Events
 

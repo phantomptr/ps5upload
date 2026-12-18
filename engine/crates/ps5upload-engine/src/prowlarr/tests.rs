@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::client::{self, Client, SearchQuery};
-use super::watch::{self, Candidate, ImportStatus, Kind, Ledger, RunError, Seen};
+use super::watch::{self, Candidate, ImportStatus, Kind, Ledger, Seen};
 use super::*;
 
 fn scratch(tag: &str) -> PathBuf {
@@ -1106,48 +1106,4 @@ async fn several_watch_folders_are_scanned_into_one_list() {
     assert_eq!(state.view()["status"]["folder_exists"], false);
     state.tick_at(1_020, 10).await;
     assert_eq!(state.imports_view()["items"].as_array().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn an_import_can_be_forgotten_or_deleted_with_its_files() {
-    let dir = scratch("remove");
-    let watch_dir = dir.join("watch");
-    std::fs::create_dir_all(&watch_dir).unwrap();
-    let note = watch_dir.join("game.pkg");
-    std::fs::write(&note, b"hello").unwrap();
-    let state = ProwlarrState::for_test(&dir);
-    state
-        .update(Patch {
-            watch_folder: Some(watch_dir.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .unwrap();
-    state.tick_at(1_000, 10).await;
-    state.tick_at(1_010, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let items = items.as_array().unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["status"], "ready");
-    let id = items[0]["id"].as_str().unwrap().to_string();
-
-    // Forget: off the list, the file stays.
-    let removed = state.remove_import(&id, false).await.unwrap();
-    assert_eq!(removed["ok"], true);
-    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
-    assert!(note.is_file(), "the file stays when only forgetting");
-
-    // A fresh scan records it again; deleting removes the file too.
-    state.tick_at(1_020, 10).await;
-    let items = state.imports_view()["items"].clone();
-    let id = items.as_array().unwrap()[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    state.remove_import(&id, true).await.unwrap();
-    assert!(!note.exists(), "delete_files removes the file");
-    assert!(state.imports_view()["items"].as_array().unwrap().is_empty());
-
-    // Unknown ids are not found.
-    let err = state.remove_import("imp-nope", false).await.unwrap_err();
-    assert!(matches!(err, RunError::NotFound(_)));
 }

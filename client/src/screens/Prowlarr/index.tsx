@@ -19,7 +19,6 @@ import {
   Send as SendIcon,
   Server,
   SlidersHorizontal,
-  Trash2,
   X,
 } from "lucide-react";
 
@@ -57,7 +56,6 @@ import { isTauriEnv } from "../../lib/tauriEnv";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
-import { useConfirm } from "../../components/ConfirmDialog";
 import {
   PLAYSTATION_CATEGORIES,
   categoryName,
@@ -92,7 +90,6 @@ export default function ProwlarrScreen() {
   const tr = useTr();
   const navigate = useNavigate();
   const consoleHost = useConnectionStore((s) => s.host);
-  const { confirm, dialog: confirmDialog } = useConfirm();
 
   const [view, setView] = useState<ProwlarrView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -143,7 +140,6 @@ export default function ProwlarrScreen() {
   const [imports, setImports] = useState<ProwlarrImportItem[]>(EMPTY_IMPORTS);
   const [grabs, setGrabs] = useState<ProwlarrGrab[]>([]);
   const [scanning, setScanning] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const prevStatuses = useRef<Map<string, ProwlarrImportStatus>>(new Map());
   const firstLoad = useRef(true);
@@ -575,34 +571,6 @@ export default function ProwlarrScreen() {
     }
   }, [announce]);
 
-  const forgetImport = useCallback(
-    async (item: ProwlarrImportItem) => {
-      const ok = await confirm({
-        title: tr("prowlarr_delete_files_title", undefined, "Delete the import and its files?"),
-        message: tr(
-          "prowlarr_delete_files_message",
-          undefined,
-          "This removes the import from the list and deletes the files below from the watch folder. It cannot be undone, and a torrent that is still seeding will stop seeding.",
-        ),
-        details: [item.path],
-        destructive: true,
-        confirmLabel: tr("prowlarr_delete_files_ok", undefined, "Delete files"),
-      });
-      if (!ok) return;
-      setRemoving(item.id);
-      setImportError(null);
-      try {
-        await prowlarrApi.removeImport(item.id, true);
-        await refreshImports(true);
-      } catch (e) {
-        setImportError(humanizeCaught(e));
-      } finally {
-        setRemoving(null);
-      }
-    },
-    [confirm, refreshImports, tr],
-  );
-
   const openFolder = useCallback(
     async (item: ProwlarrImportItem) => {
       const target = item.kind === "folder" ? item.path : parentDir(item.path);
@@ -711,7 +679,6 @@ export default function ProwlarrScreen() {
 
   return (
     <div className="app-page flex flex-col gap-3">
-      {confirmDialog}
       <PageHeader
         icon={Search}
         title={tr("prowlarr_title", undefined, "Prowlarr")}
@@ -1161,7 +1128,6 @@ export default function ProwlarrScreen() {
                   consoleFree !== null &&
                   item.size > 0 &&
                   item.size > consoleFree;
-                const busy = removing === item.id;
                 const showWorkshop =
                   item.status === "ready" ||
                   item.status === "ignored" ||
@@ -1232,7 +1198,6 @@ export default function ProwlarrScreen() {
                       <Button
                         variant="primary"
                         size="sm"
-                        disabled={busy}
                         leftIcon={<SendIcon size={14} />}
                         title={tr(
                           "prowlarr_upload_install_title",
@@ -1247,8 +1212,7 @@ export default function ProwlarrScreen() {
                         <Button
                           variant="secondary"
                           size="sm"
-                          disabled={busy}
-                          leftIcon={<Hammer size={14} />}
+                            leftIcon={<Hammer size={14} />}
                           title={tr(
                             "prowlarr_workshop_title",
                             undefined,
@@ -1259,34 +1223,16 @@ export default function ProwlarrScreen() {
                           {tr("prowlarr_workshop", undefined, "Workshop")}
                         </Button>
                       )}
-                      {isDesktop && (
+                      {isDesktop && !item.path.startsWith("remote://") && (
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={busy}
                           leftIcon={<FolderOpen size={14} />}
                           title={tr("prowlarr_open_folder", undefined, "Open the folder")}
                           aria-label={tr("prowlarr_open_folder", undefined, "Open the folder")}
                           onClick={() => void openFolder(item)}
                         />
                       )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={busy}
-                            leftIcon={<Trash2 size={14} />}
-                            title={tr(
-                              "prowlarr_delete_files",
-                              undefined,
-                              "Remove from the list and delete the files",
-                            )}
-                            aria-label={tr(
-                              "prowlarr_delete_files",
-                              undefined,
-                              "Remove from the list and delete the files",
-                            )}
-                            onClick={() => void forgetImport(item)}
-                          />
                     </div>
                   </li>
                 );
@@ -1617,7 +1563,7 @@ export default function ProwlarrScreen() {
                 {tr(
                   "prowlarr_guide_step5",
                   undefined,
-                  "Finished downloads show under Imports, filtered to PS5/PS4 content: packages, game folders/images and game archives (archives holding a package or game folder); loose non-game files and folders are ignored. Every item gets two buttons: Upload & Install opens the Upload & Install screen with it ready to send to the PS5 (its own unpacking, destinations and options do the rest); Workshop opens it in Workshop to convert it. Nothing is installed or unpacked by itself, and nothing is deleted unless you press Delete files.",
+                  "Finished downloads show under Imports, filtered to PS5/PS4 content: packages, game folders/images and game archives (archives holding a package or game folder); loose non-game files and folders are ignored. Every item gets two buttons: Upload & Install opens the Upload & Install screen with it ready to send to the PS5 (its own unpacking, destinations and options do the rest); Workshop opens it in Workshop to convert it. Nothing is installed, unpacked or deleted by itself.",
                 )}
               </li>
             </ol>
@@ -1658,7 +1604,7 @@ export default function ProwlarrScreen() {
                   {tr(
                     "prowlarr_limit_files",
                     undefined,
-                    "Imports never install, unpack or upload by themselves: packages, archives, files and folders all go through Upload & Install (where you pick the destination and options and archives are handled its way) or Workshop. Nothing is deleted unless you press Delete files (which stops a torrent's seeding).",
+                    "Imports never install, unpack, upload or delete anything by themselves: packages, archives, files and folders all go through Upload & Install (where you pick the destination and options and archives are handled its way) or Workshop. Delete downloads in qBittorrent or your file manager when you no longer need them.",
                   )}
                 </li>
                 <li>

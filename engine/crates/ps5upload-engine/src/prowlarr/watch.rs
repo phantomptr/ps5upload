@@ -219,14 +219,6 @@ pub(crate) struct Candidate {
     pub(crate) group: String,
 }
 
-/// Why `POST /api/prowlarr/imports/{id}/run` refused.
-#[derive(Debug)]
-pub(crate) enum RunError {
-    NotFound(String),
-    Bad(String),
-    Queue(String),
-}
-
 /// A PlayStation package: `.pkg` or a fake package `.fpkg` (any case).
 pub(crate) fn is_pkg(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -1119,95 +1111,6 @@ impl ProwlarrState {
             state.save_best_effort(&data);
         })
         .await;
-    }
-
-    /// Removes one import from the ledger (`POST /api/prowlarr/imports/{id}/remove`). With
-    /// `delete_files`, its file or folder inside a watch folder is deleted too. Only paths inside
-    /// the watch folders are ever deleted. Answers `{ok, id}`.
-    pub(crate) async fn remove_import(
-        &self,
-        id: &str,
-        delete_files: bool,
-    ) -> Result<Value, RunError> {
-        let (item, folders) = {
-            let data = self.lock();
-            let item = data
-                .ledger
-                .items
-                .iter()
-                .find(|item| item.id == id)
-                .cloned()
-                .ok_or_else(|| RunError::NotFound(format!("no import {id}")))?;
-            let folders = super::watch_folders(&data.settings);
-            (item, folders)
-        };
-        if delete_files {
-            if folders.is_empty() {
-                return Err(RunError::Bad(
-                    "Set the watch folder first: files are only deleted inside it.".to_string(),
-                ));
-            }
-            let remote_target = crate::remote::path::is_remote(&item.path);
-            let inside_watch = if item.path.is_empty() {
-                false
-            } else if remote_target {
-                folders.iter().any(|folder| {
-                    let base = folder.trim_end_matches('/');
-                    item.path.starts_with(&format!("{base}/"))
-                })
-            } else {
-                folders
-                    .iter()
-                    .any(|folder| Path::new(&item.path).starts_with(folder))
-            };
-            if !inside_watch {
-                return Err(RunError::Bad(
-                    "Refusing to delete a path outside the watch folders.".to_string(),
-                ));
-            }
-            let is_folder = item.kind == Kind::Folder;
-            let remote_path = item.path.clone();
-            let target = PathBuf::from(&item.path);
-            let deleted = tokio::task::spawn_blocking(move || -> Result<(), String> {
-                if remote_target {
-                    let (server, path) = crate::collection::remove::Server::of(&remote_path)?;
-                    if is_folder {
-                        let inside = server.inside(&path).map_err(|(_, why)| why)?;
-                        let removal = server.remove_folder(&path, inside);
-                        if let Some((_, why)) = removal.stopped {
-                            return Err(format!("could not delete {remote_path}: {why}"));
-                        }
-                        if !removal.left.is_empty() {
-                            return Err(format!(
-                                "could not delete everything in {remote_path}: {} item(s) left",
-                                removal.left.len()
-                            ));
-                        }
-                    } else {
-                        let removal = server.remove_files(&[path]);
-                        if let Some((_, why)) = removal.stopped {
-                            return Err(format!("could not delete {remote_path}: {why}"));
-                        }
-                    }
-                    return Ok(());
-                }
-                if target.exists() {
-                    ps5upload_core::archive_extract::remove_path_retrying(&target)
-                        .map_err(|e| format!("could not delete {}: {e}", target.display()))?;
-                }
-                Ok(())
-            })
-            .await;
-            match deleted {
-                Ok(Ok(())) => {}
-                Ok(Err(problem)) => return Err(RunError::Queue(problem)),
-                Err(problem) => return Err(RunError::Queue(problem.to_string())),
-            }
-        }
-        let mut data = self.lock();
-        data.ledger.items.retain(|entry| entry.id != id);
-        self.save_best_effort(&data);
-        Ok(json!({ "ok": true, "id": id }))
     }
 
     /// `{items: [...], grabs: [...]}` for `GET /api/prowlarr/imports`: the imports newest first,

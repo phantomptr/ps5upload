@@ -15059,6 +15059,27 @@
         ],
         "type": "object"
       },
+      "RemoveBody": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "RenameBody": {
         "properties": {
           "id": {
@@ -20893,27 +20914,6 @@
         ],
         "type": "object"
       },
-      "engine.console_shares_api.RemoveBody": {
-        "properties": {
-          "addr": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "x-aliases": [
-              "console",
-              "host"
-            ]
-          },
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      },
       "engine.console_sync_api.CheckBody": {
         "properties": {
           "addr": {
@@ -21534,15 +21534,6 @@
               "string",
               "null"
             ]
-          }
-        },
-        "type": "object"
-      },
-      "engine.prowlarr.api.RemoveBody": {
-        "properties": {
-          "delete_files": {
-            "description": "Delete the item's file or folder too (inside the watch folder); off: only forget it.",
-            "type": "boolean"
           }
         },
         "type": "object"
@@ -40285,69 +40276,6 @@
         }
       }
     },
-    "/api/prowlarr/imports/{id}/remove": {
-      "post": {
-        "description": "`POST /api/prowlarr/imports/{id}/remove` `{delete_files?}` — forget an import. With\n`delete_files: true` its file or folder is deleted as well (only inside the watch folders).",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/engine.prowlarr.api.RemoveBody"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "description": "Bad request"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "description": "Refused by the engine's address, Origin or Host guards."
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "description": "Not found"
-          },
-          "502": {
-            "$ref": "#/components/responses/Error",
-            "description": "The console or remote end failed"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error",
-            "description": "Any other failure, in the same shape."
-          }
-        },
-        "summary": "Forget an import",
-        "tags": [
-          "prowlarr"
-        ],
-        "x-ps5upload": {
-          "access": "loopback",
-          "response_schema": "json-unknown"
-        }
-      }
-    },
     "/api/prowlarr/search": {
       "get": {
         "description": "`GET /api/prowlarr/search?query=&categories=&indexers=&limit=&offset=` — search every\nProwlarr indexer. `categories` and `indexers` are comma-separated ids; `limit` is 1–300\n(default 100). Releases are normalized (no proxy links with the API key), those under the\n`min_seeders` setting are left out, and the rest are sorted by seeders, then newest first;\n`offset` and `limit` page through that order. Answers `{releases, total}`.",
@@ -44545,7 +44473,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/engine.console_shares_api.RemoveBody"
+                "$ref": "#/components/schemas/RemoveBody"
               }
             }
           },

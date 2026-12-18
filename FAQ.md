@@ -5521,10 +5521,10 @@ must be a folder the phone can read. With Prowlarr and a download client on a NA
 the engine in Docker on that machine and open the web UI from the phone's browser.
 
 **Q: How do I free disk space without stopping seeding?**
-Nothing is deleted automatically. The trash button on an import (**Delete files**) asks first, then
-removes the import from the list and deletes its file or folder inside the watch folder. It cannot
-be undone, and a torrent that is still seeding will stop seeding; deleting its files while it
-still seeds makes the client report a missing file.
+The Prowlarr screen does not delete anything. Imports only hand files to Upload & Install or
+Workshop. To free space or stop seeding, remove the torrent (or its files) in qBittorrent or your
+download client, or delete the file/folder in your file manager. The engine never signs in to
+qBittorrent, so a delete button here could not remove the torrent from it.
 
 **Q: Does a Usenet (NZB) setup work?**
 Yes. Set the watch folder to the Usenet client's completed-downloads folder for its category.
