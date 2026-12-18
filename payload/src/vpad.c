@@ -342,6 +342,14 @@ void vpad_test_no_watchdog(int on) {
     g_no_watchdog = on;
 }
 
+int vpad_test_watchdog_running(void) {
+    int r;
+    pthread_mutex_lock(&g_lock);
+    r = g_wd_running;
+    pthread_mutex_unlock(&g_lock);
+    return r;
+}
+
 int vpad_tick(long long now_ms) {
     int r;
     pthread_mutex_lock(&g_lock);

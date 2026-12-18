@@ -233,6 +233,8 @@ void vpad_stop(void);
 
 /* Tests: no watchdog thread (vpad_tick is called by hand). */
 void vpad_test_no_watchdog(int on);
+/* Tests: 1 while the watchdog thread is still running. */
+int vpad_test_watchdog_running(void);
 /* CLOCK_MONOTONIC in ms. */
 long long vpad_now_ms(void);
 

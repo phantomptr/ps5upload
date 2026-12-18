@@ -543,7 +543,11 @@ static void test_watchdog_thread(void) {
     for (int i = 0; i < 40 && !block_is_neutral(f_pads[h].block); i++) usleep(50 * 1000);
     CHECK(block_is_neutral(f_pads[h].block));
     CHECK(vclose("{\"slot\":2,\"token\":\"" TOK_A "\"}", vpad_now_ms()) > 0 && HAS("\"ok\":true"));
-    usleep(150 * 1000); /* the thread ends with no pad open */
+    /* The thread ends with no pad open. Wait for it (a slow runner can take more than one step):
+     * a thread still alive here reads the real clock and removes the next test's pads, which
+     * use a fake clock at 0. */
+    for (int i = 0; i < 100 && vpad_test_watchdog_running(); i++) usleep(20 * 1000);
+    CHECK(!vpad_test_watchdog_running());
     vpad_test_no_watchdog(1);
 }
 
