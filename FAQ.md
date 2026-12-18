@@ -2774,6 +2774,8 @@ the best copy in Workshop (a folder before an image, archive or base package). *
 smaller…** opens a big PS5 folder or plain image in Workshop set to a compressed image (.ffpfsc).
 **Cheats…** opens Cheats with the game selected. **Backport…** appears when the game is
 installed but asks for newer firmware than the PS5 has. **Check** reads its copies back.
+**Hide from Games** leaves a title out of the grid and its counts (an app, say); the **Hidden**
+chip then lists what you hid, and **Show in Games** brings one back. Nothing changes on the PS5.
 
 **Q: What does "Check the copy" check?**
 That the copy is whole and readable before you send it. A PS5 debug package is checked against
@@ -2787,7 +2789,7 @@ result appears under the copy on the game's page. Checks run one at a time on th
 Press **Select**, pick games, then **Send to PS5…** and tick the consoles. Each PS5 gets only what
 it lacks: the game's package, or its folder, image or archive, plus newer updates and DLC for the
 games it has. Games it already has, up to date, are left alone. The same bar queues the picked
-games in Workshop or checks their copies.
+games in Workshop, checks their copies or hides them.
 
 **Q: What are "Needs FW", "Cheats" and "Could be smaller"?**
 "Needs FW 10.00" means the game asks for newer firmware than the connected PS5 has; it may not

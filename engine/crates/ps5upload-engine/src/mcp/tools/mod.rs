@@ -629,7 +629,11 @@ fn hint_for(
     let said = said.to_ascii_lowercase();
     let says = |needles: &[&str]| needles.iter().any(|needle| said.contains(*needle));
     let reason_is = |code: &str| reason == Some(code);
-    if reason_is("console_rest_mode") || says(&["console_rest_mode", "rest mode"]) {
+    // The unreachable message itself says "...or in rest mode...": that is one of its guesses,
+    // not a finding, and read as one it sent an agent to tell the user the console slept (#1272).
+    let unreachable = reason_is("ava1_unreachable") || says(&["ava1_unreachable"]);
+    if !unreachable && (reason_is("console_rest_mode") || says(&["console_rest_mode", "rest mode"]))
+    {
         return Some(
             "The console is in rest mode. Wake it only if the user wants that (power_wake).",
         );
@@ -660,8 +664,10 @@ fn hint_for(
         ])
     {
         return Some(
-            "The console did not answer. Check the address (consoles_list), that the console is \
-             on and on the network, and that the PS5Upload helper is running (consoles_status).",
+            "The console did not answer. Check the address: a call without `console` goes to the \
+             default that consoles_list names, which may be no console at all. Then check that \
+             the console is on and on the network, and that the PS5Upload helper is running \
+             (consoles_status).",
         );
     }
     let allow = reply
@@ -1058,6 +1064,21 @@ mod tests {
         assert!(text.contains("rest mode"), "{text}");
         assert_eq!(result["structuredContent"]["reason"], "console_rest_mode");
         assert_eq!(result["structuredContent"]["body"]["power"], "rest");
+    }
+
+    #[test]
+    fn an_unreachable_console_is_not_called_asleep() {
+        // #1272: the engine's unreachable message lists rest mode among its guesses.
+        let text = message(&engine_failure(
+            "GET /api/ps5/status",
+            &reply(
+                502,
+                r#"{"error":"payload rejected STATUS: ava1_unreachable: The PS5 isn't answering: it's off, on another network, or in rest mode with its network features off.","power":"unreachable","reason":"ava1_unreachable"}"#,
+            ),
+        ));
+        assert!(text.contains("did not answer"), "{text}");
+        assert!(text.contains("consoles_list"), "{text}");
+        assert!(!text.contains("Wake it only"), "{text}");
     }
 
     #[test]

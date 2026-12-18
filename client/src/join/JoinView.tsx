@@ -383,6 +383,10 @@ function AgainWith({
           maxLength={64}
           autoComplete="one-time-code"
           name="room-word"
+          data-1p-ignore=""
+          data-lpignore="true"
+          data-bwignore=""
+          data-form-type="other"
           onChange={(e) => setPw(e.target.value)}
           aria-label={tr("room_password", undefined, "Password")}
           placeholder={tr("room_password", undefined, "Password")}

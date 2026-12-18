@@ -306,8 +306,14 @@ pub(crate) async fn known(state: &McpState, caller: &Caller) -> Value {
         note_source(&mut consoles, address, "saved_titles");
     }
 
-    let default = crate::console_snapshot::host_key(state.default_console());
     let configured = std::env::var_os("PS5_ADDR").is_some();
+    // What a call that names no console really asks (#1272): PS5_ADDR, else the one saved
+    // console, else the built-in default.
+    let sole = (!configured)
+        .then(crate::consoles_api::sole_saved_host)
+        .flatten();
+    let default =
+        crate::console_snapshot::host_key(&crate::default_console_for(state.default_console()));
     // The built-in default is the address of a direct cable on one setup: on its own it says
     // nothing about this user's consoles, so it is listed only when there is nothing else.
     if configured || consoles.is_empty() {
@@ -345,14 +351,20 @@ pub(crate) async fn known(state: &McpState, caller: &Caller) -> Value {
     json!({
         "consoles": list,
         "default_console": default,
-        "default_source": if configured { "PS5_ADDR" } else { "built_in" },
+        "default_source": if configured {
+            "PS5_ADDR"
+        } else if sole.is_some() {
+            "only_saved_console"
+        } else {
+            "built_in"
+        },
         "sources_explained": {
             "saved_list": "the app's saved console list",
             "paired": "paired through this engine, though not on the saved list",
             "answered_status": "answered a status call since this engine started",
             "mesh": "this engine opened a session with it since it started",
             "saved_titles": "its installed titles were read at some point",
-            "default": "the engine's default console; the address is not known to be in use",
+            "default": "the engine's built-in default; no console is known to be at that address",
         },
     })
 }

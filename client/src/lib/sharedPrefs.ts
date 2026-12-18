@@ -76,6 +76,7 @@ export const SHARED_KEYS: readonly string[] = [
   "ps5upload.notif_prune_days.v1",
   "ps5upload.screenshots.png_mode",
   "ps5upload.saved_searches.v1",
+  "ps5upload.games.hidden.v1",
   // Facts about each console.
   "ps5upload.helperStopped",
   "ps5upload.minionOff",
