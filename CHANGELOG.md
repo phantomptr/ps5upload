@@ -17,6 +17,7 @@ What's new in ps5upload, written for humans.
 - **Dump to the computer keeps a DLC it could not move** beside the game, instead of deleting it while listing it as dumped.
 - **A busy console installer no longer deletes the package copied for it**, so the retry has something to install. Not tested on a PS5 yet.
 - **After a restart the app still knows sending the helper is on hold**, instead of offering a send the engine then refuses.
+- **Home no longer calls a nearly empty USB stick low on space** (a small drive always has under 20 GiB free), and the **Hidden** games view no longer closes itself during a console switch or rescan.
 - Removed an old unused Search screen and two unused texts.
 
 ## 13.1.43

@@ -277,9 +277,11 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
   );
   // Nothing hidden any more: the chip goes and the grid is back on All.
   const { showHidden, set: setCollection } = s;
+  // From the saved hidden list, not what is listed now: a console switch or a rescan lists no game
+  // for a moment, and closed the Hidden view for good.
   useEffect(() => {
-    if (hiddenCount === 0 && showHidden) setCollection({ showHidden: false });
-  }, [hiddenCount, showHidden, setCollection]);
+    if (hiddenSet.size === 0 && showHidden) setCollection({ showHidden: false });
+  }, [hiddenSet, showHidden, setCollection]);
   const games = useMemo(
     () => allGames.filter((g) => isHidden(g.game_id) === s.showHidden),
     [allGames, s.showHidden, isHidden],
