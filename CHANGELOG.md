@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.44
 
 - **A DualSense on some Android phones now gets all its buttons and both sticks (#1269).** On phones whose system reads the DualSense the old way (seen on an Android 13 phone), ○ and R1 never reached PS5Upload, other buttons came out in the wrong place, and the right stick and L2/R2 were swapped, so **Set up the buttons** could not fix it. PS5Upload now reads such a controller itself, button by button. Thanks to @harniksahota1-droid for the report and the button list. Checked with tests; not tested on such a phone yet.
 
