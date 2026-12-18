@@ -230,9 +230,15 @@ fn add_args_here(agent: Agent, url: &str, path: &OsString) -> Vec<String> {
     let mut args = agent.add_args(url);
     if agent == Agent::OpenCode {
         let version = find_program(agent.program(), path).and_then(|program| {
-            run(&program, &strings(&["--version"]), Some(path), &working_dir(), READ_DEADLINE)
-                .ok()
-                .filter(|out| out.succeeded)
+            run(
+                &program,
+                &strings(&["--version"]),
+                Some(path),
+                &working_dir(),
+                READ_DEADLINE,
+            )
+            .ok()
+            .filter(|out| out.succeeded)
         });
         if version.is_some_and(|out| opencode_add_needs_global(&out.stdout)) {
             args.push("--global".to_string());
@@ -764,7 +770,10 @@ mod tests {
             "the later file wins"
         );
         let other_only = r#"[{"type":"document","path":"a","info":{"mcp":{"servers":{"other":{"url":"https://x"}}}}},{"type":"document","path":"b","info":{}}]"#;
-        assert_eq!(parse_saved(Agent::OpenCode, true, other_only).unwrap(), None);
+        assert_eq!(
+            parse_saved(Agent::OpenCode, true, other_only).unwrap(),
+            None
+        );
         assert_eq!(parse_saved(Agent::OpenCode, true, "[]").unwrap(), None);
         // A flat entry inside a document still counts.
         let flat = r#"[{"type":"document","path":"a","info":{"mcp":{"ps5upload":{"url":"http://127.0.0.1:19113/mcp"}}}}]"#;
