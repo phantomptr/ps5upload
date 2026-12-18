@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.43
 
 - **The phone's keyboard no longer pops up at every touch on the touchpad (#1200).** After you put the phone's keyboard away with Back or a swipe, tapping the on-screen keys or the touchpad brought it straight back. Now it stays away until you tap the keyboard button, and a tap on an on-screen key never opens it. Thanks to @amoa1020 for the report and the videos. Checked in a browser; not tested on a real phone yet.
 
