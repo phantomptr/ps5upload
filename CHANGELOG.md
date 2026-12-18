@@ -7,6 +7,9 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Your keys on the touchpad no longer overlap when the phone is sideways (#1200).** Held sideways, the full keyboard's rows (and the game keys on small phones) ran into each other, because every key was kept at least as tall as a normal button. Now each key keeps the size its layout gives it. Thanks to @amoa1020 for the report. Checked on phone-sized screens in a browser; not tested on a real phone yet.
+
+## 13.1.41
+
 - **The OpenCode card works with OpenCode 2.** With OpenCode 2, the card in **MCP & API** said "Not added" even when PS5Upload was set up in OpenCode, and **Add to OpenCode** saved the setting only for one folder. Now the card reads OpenCode 2's settings, and Add saves for your whole user account, as it always did on OpenCode 1. Thanks to Minjushka for the exact diagnosis. Tested on OpenCode 1.19; OpenCode 2 is tested only against the settings format from the report.
 - **The scheduled save backup sees saves that a game rewrites in place (#1271).** Some games (GTA VI is one) rewrite their save files without changing their sizes or the folder's date, so a scheduled backup found nothing new and copied nothing; only **Back up now** worked. Now a save's date is its newest file's, so the next scheduled run copies it. After you update the helper, each save is backed up once more on its next run. Thanks to @appleforever11 for tracking it down. Not tested on a PS5 yet.
 - **A request that names no console goes to your console (#1272).** With one console saved, MCP and API calls that left out the address went to a built-in address where there is usually no console, and the answer read as if your PS5 were in rest mode. Now they go to your saved console. With several saved, the answer no longer suggests rest mode. Thanks to @appleforever11.
