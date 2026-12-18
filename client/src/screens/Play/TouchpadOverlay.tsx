@@ -212,6 +212,8 @@ const PASTE_LEN = 8;
 
 /** What the hidden input holds when nothing is typed: a Backspace has something to delete. */
 const SENTINEL = "  ";
+/** A phone keyboard covers at least this much of the screen's height (CSS px). */
+const PHONE_KEYBOARD_MIN_PX = 120;
 /** Past this, the hidden input starts again from SENTINEL (between words). */
 const RESET_AT = 40;
 
@@ -358,7 +360,8 @@ export function PhoneKeyboardButton({
   useEffect(() => {
     if (!remembered || !ready) return;
     const tap = (e: MouseEvent) => {
-      if (e.target instanceof Element && e.target.closest("button, input, a, [role=dialog]")) return;
+      // Not for the on-screen keys either (#1200): they press their own keys.
+      if (e.target instanceof Element && e.target.closest("button, input, a, [role=dialog], [role=button]")) return;
       document.removeEventListener("click", tap, true);
       if (!document.activeElement?.hasAttribute("data-rp-typing")) openKeyboard();
     };
@@ -375,6 +378,30 @@ export function PhoneKeyboardButton({
     document.addEventListener("pointerdown", down, true);
     return () => document.removeEventListener("pointerdown", down, true);
   }, []);
+  // The phone put its keyboard away with its own control (Back, a swipe down): the field lets go
+  // too. A field that keeps the focus has the phone bring its keyboard back at the next touch
+  // anywhere, an on-screen key included (#1200). The keyboard shows as the visible area getting
+  // shorter and goes as it grows back.
+  useEffect(() => {
+    const vv = typeof window === "undefined" ? undefined : window.visualViewport;
+    if (!open || !vv) return;
+    const base = { w: vv.width, h: vv.height };
+    let up = false;
+    const resized = () => {
+      if (Math.abs(vv.width - base.w) > 1) {
+        // Turned or split: measured again from here.
+        base.w = vv.width;
+        base.h = vv.height;
+        up = false;
+        return;
+      }
+      const covered = base.h - vv.height;
+      if (covered > PHONE_KEYBOARD_MIN_PX) up = true;
+      else if (up && covered < PHONE_KEYBOARD_MIN_PX / 2) input.current?.blur();
+    };
+    vv.addEventListener("resize", resized);
+    return () => vv.removeEventListener("resize", resized);
+  }, [open]);
 
   return (
     <>

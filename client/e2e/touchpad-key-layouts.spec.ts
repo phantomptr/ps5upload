@@ -156,3 +156,41 @@ test("sideways, the full keyboard's rows stay apart on a short phone", async ({ 
     )
     .toBe(0);
 });
+
+test("the phone's keyboard, once put away, stays away while the on-screen keys are tapped", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("keyboard-mouse-settings").tap();
+  await page.getByLabel("Keys on the touchpad").selectOption({ label: "Full keyboard" });
+  await page.getByTestId("keyboard-mouse-settings").tap();
+  const field = page.getByTestId("rp-tp-keyboard-input");
+  const focused = () => field.evaluate((el) => el === document.activeElement);
+  const key = (name: string) => page.getByTestId("key-layer").getByRole("button", { name, exact: true }).first();
+  // The phone's keyboard shows as a shorter visible area and goes as it grows back.
+  const visible = (cut: number) =>
+    page.evaluate((c) => {
+      const vv = window.visualViewport!;
+      const full = window.innerHeight;
+      Object.defineProperty(vv, "height", { configurable: true, get: () => full - c });
+      vv.dispatchEvent(new Event("resize"));
+    }, cut);
+
+  // Opened with the button, then put away by the phone (Back): the field lets go too, so the
+  // next touch does not bring the phone's keyboard back.
+  await page.getByTestId("rp-tp-keyboard").tap();
+  await expect.poll(focused).toBe(true);
+  await page.waitForTimeout(800);
+  await visible(300);
+  await visible(0);
+  await expect.poll(focused).toBe(false);
+  for (const k of ["Q", "W", "E"]) await key(k).tap();
+  expect(await focused()).toBe(false);
+
+  // Open last time (closed by a press, so it is remembered): a tap on an on-screen key does not
+  // open the phone's keyboard; only a tap on the bare touchpad does.
+  await page.getByTestId("rp-tp-keyboard").tap();
+  await expect.poll(focused).toBe(true);
+  await field.evaluate((el) => (el as HTMLInputElement).blur());
+  await expect.poll(focused).toBe(false);
+  for (const k of ["A", "S"]) await key(k).tap();
+  expect(await focused()).toBe(false);
+});
