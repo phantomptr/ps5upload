@@ -146,11 +146,47 @@ static void run(const char *drive, const char *name, const char *path, int write
     pthread_mutex_destroy(&j.mu);
 }
 
+
+/* How fast the cores this process is given run: `n` threads at once, each timing a chain of dependent
+ * adds for 200 ms. A PS5 at the home screen keeps half its cores at a low clock, and a thread that
+ * lands on one does everything several times slower. Million steps a second, one figure a thread. */
+static void *cpu_main(void *arg) {
+    uint64_t *out = arg, t0 = now_us(), t, n = 0, x = 1;
+    do {
+        uint32_t i;
+        for (i = 0; i < 2000000u; i++) x += (x >> 3) ^ i;
+        n += 2000000u;
+        t = now_us() - t0;
+    } while (t < 200000u);
+    *out = (n * 1000000ull / t) / 1000000ull + (x & 0); /* x: so the chain is not dropped */
+    return NULL;
+}
+
+static void cpu_probe(const char *label, unsigned n) {
+    pthread_t th[MAX_THREADS];
+    uint64_t r[MAX_THREADS] = { 0 };
+    int started[MAX_THREADS] = { 0 };
+    char line[256];
+    unsigned i, at = 0;
+    if (n > MAX_THREADS) n = MAX_THREADS;
+    for (i = 1; i < n; i++) started[i] = pthread_create(&th[i], NULL, cpu_main, &r[i]) == 0;
+    cpu_main(&r[0]);
+    for (i = 1; i < n; i++)
+        if (started[i]) pthread_join(th[i], NULL);
+    line[0] = '\0';
+    for (i = 0; i < n; i++) at += (unsigned)snprintf(line + at, sizeof line - at, " %llu", (unsigned long long)r[i]);
+    say("%s cpu x%u (million steps/s a thread):%s", label, n, line);
+}
+
 static void drive(const char *label, const char *dir, const char *src_name, const uint8_t *src) {
     char in[512], out[512];
     snprintf(in, sizeof in, "%s/%s", dir, src_name);
     snprintf(out, sizeof out, "%s/bench-w.tmp", dir);
+    mkdir(dir, 0777);
     say("--- %s (%s)", label, dir);
+    cpu_probe(label, 1);
+    cpu_probe(label, 8);
+#ifdef FIO_FULL
     /* reads of the caller's file */
     run(label, "read direct 1M x1", in, 0, 1, 1, 1, 0, 0, src);
     run(label, "read direct 1M x4", in, 0, 1, 1, 4, 0, 0, src);
@@ -172,6 +208,16 @@ static void drive(const char *label, const char *dir, const char *src_name, cons
     run(label, "write direct 8M x4 new", out, 1, 1, 8, 4, 0, 1, src);
     run(label, "write direct 8M x1 over", out, 1, 1, 8, 1, 0, 0, src);
     run(label, "write cached 4M x1 sync64 over", out, 1, 0, 4, 1, 64, 0, src);
+#else
+    /* the short list (about a minute a drive): what the long one showed to matter */
+    (void)in;
+    run(label, "write cached 4M x1 sync64 new", out, 1, 0, 4, 1, 64, 1, src);
+    run(label, "write direct 8M x1 new", out, 1, 1, 8, 1, 0, 1, src);
+    run(label, "write direct 8M x1 over", out, 1, 1, 8, 1, 0, 0, src);
+    run(label, "read direct 8M x4 (own file)", out, 0, 1, 8, 4, 0, 0, src);
+    run(label, "read cached 4M x1 (own file)", out, 0, 0, 4, 1, 0, 0, src);
+    cpu_probe(label, 8);
+#endif
     unlink(out);
 }
 
@@ -182,7 +228,7 @@ int main(void) {
     size_t i, n = 16 * MIB;
     g_log = fopen(LOG_PATH, "w");
     if (!g_log) return 1;
-    say("ps5u-fiobench 1: reads %llu MiB of the source, writes %llu MiB", (unsigned long long)(READ_BYTES / MIB),
+    say("ps5u-fiobench 2: reads %llu MiB of the source, writes %llu MiB", (unsigned long long)(READ_BYTES / MIB),
         (unsigned long long)(WRITE_BYTES / MIB));
     if (posix_memalign(&mem, ALIGN, n) != 0) {
         say("no memory");

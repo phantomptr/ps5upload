@@ -11,7 +11,9 @@ include ../../sdk-crt.mk
 # into the helper; sent on its own to the console's loader.
 ELF := ps5u-fiobench.elf
 
-CFLAGS := -Wall -Wextra -Werror -g -O2
+# make EXTRA=-DFIO_FULL builds the long list.
+EXTRA ?=
+CFLAGS := -Wall -Wextra -Werror -g -O2 $(EXTRA)
 LIBS := -lpthread
 
 all: $(ELF)

@@ -6,12 +6,17 @@ calls only. It is never embedded in or linked into the helper.
 
 ## Use
 
-1. Put a file of at least 8 GiB at `/mnt/ext1/ps5upload/tests/fio/base.bin` and at
-   `/data/ps5upload/tests/fio/c2.bin` (an upload, then a console copy).
+1. Make `/mnt/ext1/ps5upload/tests/fio` and `/data/ps5upload/tests/fio` on the console.
 2. `make` (needs `PS5_PAYLOAD_SDK`) and send `ps5u-fiobench.elf` to the console's loader through an
    engine (`POST /api/payload/send?host=<ip>`, after `/api/payload/send-check` with `helper:false`).
-3. Read `/data/ps5upload/tests/fio/bench.log`; it ends with `DONE` after about seven minutes.
+3. Read `/data/ps5upload/tests/fio/bench.log`; it ends with `DONE` after about two minutes.
 4. Delete the two test folders.
+
+That is the short list: how fast this process's threads run (a chain of dependent adds, one thread
+and eight at once), three writes, and two reads of the file it wrote. `make EXTRA=-DFIO_FULL`
+builds the long list (about seven minutes); its reads need a file of at least 8 GiB at
+`/mnt/ext1/ps5upload/tests/fio/base.bin` and at `/data/ps5upload/tests/fio/c2.bin` (an upload, then
+a console copy).
 
 It writes only `bench-w.tmp` in those two folders and removes it.
 
@@ -43,3 +48,24 @@ What it says:
 The same day, AVA1 1.0.18 console copies of a 12 GiB file ran at 520 MiB/s onto the M.2 and
 235 MiB/s onto the internal drive, and an upload's read-back read the M.2 at 1.1 GiB/s a thread
 (2 GiB/s with four at the commit).
+
+## Measured: the same console with an app open, 2026-12-17
+
+The short list, twice at the home screen and twice with PS5Upload Play open in the foreground
+(closing it brought the first figures back). MiB/s; the threads' figure is the sum of eight threads'
+steps a second, home screen = 100.
+
+| | home screen | an app open |
+|---|---|---|
+| eight threads of this process | 100 | about 130 |
+| M.2 write, cached 4 MiB, fsync every 64 MiB, new file | 670 to 676 | 742 to 750 |
+| M.2 write, direct 8 MiB, new file | 689 | 820 to 838 |
+| M.2 write, direct 8 MiB, over an existing file | 867 to 911 | 1073 |
+| M.2 read, direct 8 MiB x4 | 1636 to 1671 | 2119 to 2168 |
+| internal write, cached / direct new / direct over | 230 / 248 / 269 | 221 / 242 / 272 |
+| internal read, direct 8 MiB x4 | 1639 to 1774 | 2202 to 2267 |
+
+With an app in the foreground the console gives a payload's threads about 30% more processor time
+and the M.2 writes 10 to 20% faster (direct writes more than cached ones: 830 against 745, where at
+the home screen the two are level). The internal drive's writes do not change. Not tried: a package
+install running, which is said to speed the M.2 up further.
