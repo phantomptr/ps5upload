@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.42
 
 - **Your keys on the touchpad no longer overlap when the phone is sideways (#1200).** Held sideways, the full keyboard's rows (and the game keys on small phones) ran into each other, because every key was kept at least as tall as a normal button. Now each key keeps the size its layout gives it. Thanks to @amoa1020 for the report. Checked on phone-sized screens in a browser; not tested on a real phone yet.
 
