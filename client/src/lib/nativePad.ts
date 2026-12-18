@@ -137,15 +137,15 @@ export function gamepadsOf(nav: Navigator | undefined, opts: PadReadOpts = {}): 
   if (pads.size === 0) return [...own];
   if (!own.some((g) => !!g?.connected)) return native().map((n) => nativeGamepad(n));
   // Elsewhere (Android) the browser's pads stay, except one the app corrects: its twin's place.
-  const use = (n: Required<Omit<NativeState, "connected">>) => preferNative || n.fixed;
-  if (!native().some(use)) return [...own];
+  const replaces = (n: Required<Omit<NativeState, "connected">>) => preferNative || n.fixed;
+  if (!native().some(replaces)) return [...own];
   const twin = twins(own);
   const taken = new Set([...twin.values()].map((n) => n.slot));
   const out: Array<Gamepad | null> = own.map((g) => {
     const t = g ? twin.get(g) : undefined;
-    return t && g && use(t) ? nativeGamepad(t, g) : g;
+    return t && g && replaces(t) ? nativeGamepad(t, g) : g;
   });
-  for (const n of native()) if (!taken.has(n.slot) && use(n)) out.push(nativeGamepad(n));
+  for (const n of native()) if (!taken.has(n.slot) && replaces(n)) out.push(nativeGamepad(n));
   return out;
 }
 
