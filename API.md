@@ -697,6 +697,17 @@ answers 404 `no_player` and 409 `host`. `GET /api/join` adds, under `room`, `cha
 `host_voice`, and on each guest `muted: {voice, chat}` and `voice: {sid, mic, speaking, paused,
 stepped, kbps, in_kbps, out_kbps, frames_in, frames_out, dropped, accepted}`.
 
+## Profile login passcode hints
+
+`GET /api/profile/info?addr=<console>` may include `has_login_passcode: true` on an entry in
+`slots`. The engine adds this hint for five minutes after the PS5 prompts a known paired account
+during Remote Play or Wake & sign in. It matches the console and a unique account ID, even when
+profiles have the same name. The hint lives in memory and contains no passcode.
+
+An omitted field means **unknown**. A PS5 with an open session can skip the prompt. Clients
+should still verify a fresh login and let the user supply a code if asked. Reading profiles
+does not start a login. The direct console protocol is unchanged.
+
 ## What the API can't do
 
 The API covers what the engine does. Some things in the app aren't the engine's, so no route reaches

@@ -1550,6 +1550,10 @@ impl Live {
 
     /// The console asks for the passcode: ask the page (and any page that attaches meanwhile).
     fn ask_passcode(&self, retry: bool) {
+        if let Some(key) = self.regist_hex.get() {
+            let account = crate::consoles_api::account_by_regist(&self.host, key);
+            crate::profile_passcode::observed(&self.host, account.as_deref());
+        }
         crate::log_at!(
             Info,
             "rp",

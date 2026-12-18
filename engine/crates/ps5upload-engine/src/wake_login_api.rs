@@ -93,12 +93,15 @@ pub(crate) type SignInJob =
 
 /// Run a Wake & sign in; with `ask`, a passcode request is handed to the caller (see the
 /// module doc) instead of ending the sign-in.
-pub(crate) async fn start(job: SignInJob, ask: bool) -> Response {
+pub(crate) async fn start(job: SignInJob, ask: bool, on_challenge: impl FnOnce()) -> Response {
     if !ask {
         let r = tokio::task::spawn_blocking(move || job(None))
             .await
             .map_err(anyhow::Error::from)
             .and_then(|r| r);
+        if matches!(r, Ok(SignIn::PasscodeNeeded)) {
+            on_challenge();
+        }
         return finished(r);
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
@@ -124,7 +127,11 @@ pub(crate) async fn start(job: SignInJob, ask: bool) -> Response {
         forget(&thread_id);
         let _ = etx.send(Event::Done(r));
     });
-    next(&h, &id).await
+    let response = next(&h, &id).await;
+    if h.asking.load(Ordering::SeqCst) {
+        on_challenge();
+    }
+    response
 }
 
 /// Wait for the sign-in's next step and answer with it.
@@ -297,7 +304,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_passcode_round_trip_signs_in_and_a_wrong_one_asks_again() {
-        let (st, v) = body(start(console("1234", 5), true).await).await;
+        let mut seen = false;
+        let (st, v) = body(start(console("1234", 5), true, || seen = true).await).await;
+        assert!(seen);
         assert_eq!(st, StatusCode::OK);
         assert_eq!(v["state"], "passcode");
         assert_eq!(v["retry"], false);
@@ -325,7 +334,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_ends_the_sign_in() {
-        let (_, v) = body(start(console("1234", 5), true).await).await;
+        let (_, v) = body(start(console("1234", 5), true, || {}).await).await;
         let id = v["id"].as_str().unwrap().to_string();
         let (st, v) = send(&id, serde_json::json!({ "cancel": true })).await;
         assert_eq!(st, StatusCode::BAD_GATEWAY);
@@ -334,7 +343,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unanswered_prompt_expires() {
-        let (_, v) = body(start(console("1234", 5), true).await).await;
+        let (_, v) = body(start(console("1234", 5), true, || {}).await).await;
         let id = v["id"].as_str().unwrap().to_string();
         tokio::time::sleep(Duration::from_millis(900)).await;
         let (st, v) = send(&id, serde_json::json!({ "passcode": "1234" })).await;
@@ -344,7 +353,7 @@ mod tests {
 
     #[tokio::test]
     async fn five_wrong_passcodes_say_so() {
-        let (_, mut v) = body(start(console("1234", 5), true).await).await;
+        let (_, mut v) = body(start(console("1234", 5), true, || {}).await).await;
         let id = v["id"].as_str().unwrap().to_string();
         for _ in 0..5 {
             assert_eq!(v["state"], "passcode");
@@ -354,8 +363,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signing_in_without_a_challenge_does_not_imply_a_passcode() {
+        let job: SignInJob = Box::new(|_| Ok(SignIn::SignedIn));
+        let (st, _) = body(start(job, false, || panic!("unexpected prompt")).await).await;
+        assert_eq!(st, StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn an_automatic_wake_does_not_ask() {
-        let (st, v) = body(start(console("1234", 5), false).await).await;
+        let mut seen = false;
+        let (st, v) = body(start(console("1234", 5), false, || seen = true).await).await;
+        assert!(seen);
         assert_eq!(st, StatusCode::OK);
         assert_eq!(v["signed_in"], false);
         assert_eq!(v["passcode_needed"], true);

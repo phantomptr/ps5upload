@@ -470,6 +470,9 @@ pub struct ProfileSlot {
     /// real PSN link. `activated` says it works; this says how it got there.
     #[serde(default)]
     pub offline_activated: bool,
+    /// A login challenge was observed for this account. Missing means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_login_passcode: Option<bool>,
 }
 
 /// A local console user (from `/user/home` enumeration).

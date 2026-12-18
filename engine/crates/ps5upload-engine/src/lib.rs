@@ -141,6 +141,7 @@ mod play_app_install;
 mod play_discovery;
 mod pldmgr_api;
 mod profile_image;
+mod profile_passcode;
 mod ps2_saves;
 mod ps5_page_relay;
 mod public_limit;
@@ -5676,7 +5677,11 @@ async fn ps5_power_wake_login(Json(mut req): Json<PowerWakeLoginReq>) -> impl In
             prompt,
         )
     });
-    wake_login_api::start(job, req.ask_passcode).await
+    wake_login_api::start(job, req.ask_passcode, || {
+        let account = consoles_api::account_by_regist(&req.host, &req.regist_key);
+        profile_passcode::observed(&req.host, account.as_deref());
+    })
+    .await
 }
 
 async fn ps5_power_wake(Json(req): Json<PowerWakeReq>) -> impl IntoResponse {
@@ -10138,10 +10143,14 @@ async fn profile_info_handler(
     Query(q): Query<AddrQuery>,
 ) -> impl IntoResponse {
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
-    let r = tokio::task::spawn_blocking(move || ps5upload_core::profile::profile_info(&addr))
-        .await
-        .map_err(anyhow::Error::from)
-        .and_then(|r| r);
+    let r = tokio::task::spawn_blocking(move || {
+        let mut info = ps5upload_core::profile::profile_info(&addr)?;
+        profile_passcode::annotate(&addr, &mut info);
+        Ok::<_, anyhow::Error>(info)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r);
     match r {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
