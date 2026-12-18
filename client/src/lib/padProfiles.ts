@@ -54,13 +54,28 @@ export function loadProfiles(): Record<string, PadProfile> {
 export function saveProfile(id: string, prof: PadProfile | null): Record<string, PadProfile> {
   const all = loadProfiles();
   if (prof) all[id] = prof;
-  else delete all[id];
+  else {
+    // A reset forgets the controller under both its names (the browser's and the app's), or the
+    // other one's mapping is copied back on the next frame (migratedProfile).
+    for (const k of Object.keys(all)) if (k === id || sameController(k, id)) delete all[k];
+  }
   safeSetItem(KEY, JSON.stringify(all));
   cache = all;
   return all;
 }
 
 let cache: Record<string, PadProfile> | null = null;
+
+/** Two saved names for one controller as migratedProfile pairs them: the app's `<name> (app)` and
+ *  a browser name that contains `<name>`. */
+function sameController(a: string, b: string): boolean {
+  const pair = (app: string, other: string) => {
+    if (!app.endsWith(" (app)")) return false;
+    const name = app.slice(0, -" (app)".length).trim().toLowerCase();
+    return !!name && other.trim().toLowerCase().includes(name);
+  };
+  return pair(a, b) || pair(b, a);
+}
 
 /** The profile `g` plays with: its saved one, else the browser's standard layout, the known
  *  controllers' table (padMappings.ts) or the guess. */

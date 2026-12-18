@@ -82,7 +82,9 @@ export function installNativePad(): void {
 /** A forwarded controller as a Gamepad (slot 0 at index 3, as the Android app's always was). */
 function nativeGamepad(s: Required<Omit<NativeState, "connected">>, rumbleFrom?: Gamepad): Gamepad {
   return {
-    id: `${s.id} (app)`,
+    // A corrected reading gets a name of its own, so a mapping made for the wrong reading (under
+    // the browser's name) is not copied onto it (lib/padProfiles migratedProfile).
+    id: s.fixed ? `${s.id} - fixed layout (app)` : `${s.id} (app)`,
     index: 3 + s.slot,
     connected: true,
     mapping: "standard",

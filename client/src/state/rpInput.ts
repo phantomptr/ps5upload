@@ -33,3 +33,23 @@ export const rpInput = {
   /** The phone's latest motion reading, while motion controls are on. */
   motion: null as MotionReading | null,
 };
+
+/** A key the stream should not take as a controller key: one pressed with Ctrl, Cmd or Alt held
+ *  (a shortcut of this computer, as the Play Together guest page rules too). The modifier key
+ *  itself still counts, so a keymap may use it. */
+export function isShortcutKey(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "metaKey" | "altKey">): boolean {
+  return (
+    (e.ctrlKey && !e.code.startsWith("Control")) ||
+    (e.metaKey && !e.code.startsWith("Meta")) ||
+    (e.altKey && !e.code.startsWith("Alt"))
+  );
+}
+
+/** Command (macOS): the browser sends no key-up for a key let go while it is down, so a held
+ *  key would stay held in the game. True when everything held was let go for that. */
+export function releaseForCommand(code: string): boolean {
+  if (code !== "MetaLeft" && code !== "MetaRight") return false;
+  const had = rpInput.held.size > 0;
+  rpInput.held.clear();
+  return had;
+}

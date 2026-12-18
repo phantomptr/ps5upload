@@ -3443,16 +3443,8 @@ function MountModal({
     volume !== imageVolume &&
     volume !== "/mnt/ps5upload";
 
-  const formatFree = (bytes: number) => {
-    const gib = bytes / 1024 ** 3;
-    const size =
-      gib >= 1024
-        ? `${(gib / 1024).toFixed(1)} TB`
-        : gib >= 10
-          ? `${gib.toFixed(0)} GB`
-          : `${gib.toFixed(1)} GB`;
-    return tr("library_mount_free_space", { size }, "{size} free");
-  };
+  // The same units as every other size in the app.
+  const formatFree = (bytes: number) => tr("library_mount_free_space", { size: formatBytes(bytes) }, "{size} free");
 
   return createPortal(
     <Modal

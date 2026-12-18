@@ -1253,7 +1253,9 @@ members = '''
   private fun sendPad(pad: Pad) {
     val w = padWebView ?: return
     val name = org.json.JSONObject.quote(pad.name)
-    val b = pad.buttons.joinToString(",")
+    // 18 only for a PlayStation pad: 18 buttons tell the page the pad has a touchpad click
+    // (lib/room/padChords.ts picks it as the room-shortcut key then).
+    val b = (if (pad.sony) pad.buttons else pad.buttons.copyOf(17)).joinToString(",")
     val a = pad.axes.joinToString(",")
     // fixed: this reading corrects what the WebView's own Gamepad API gets wrong for the pad, so
     // the page uses it in place of the WebView's (lib/nativePad.ts).
@@ -1482,7 +1484,16 @@ members = '''
   // Android lets the pointer go when the window loses focus: take it again on the way back.
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
-    if (!hasFocus) padTouchReset()
+    if (!hasFocus) {
+      padTouchReset()
+      // A button or stick held now lets go in another window, where its key-up goes: release
+      // it here, or it stays held when the app comes back.
+      for (pad in pads.values) {
+        pad.buttons.fill(0f)
+        pad.axes.fill(0f)
+        sendPad(pad)
+      }
+    }
     padCaptureUpdate()
   }
 

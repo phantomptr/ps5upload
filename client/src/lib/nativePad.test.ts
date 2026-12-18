@@ -178,7 +178,7 @@ describe("a controller the Android app corrects (#1269)", () => {
     fixedForward(0, 0);
     const list = gamepadsOf(nav([own]));
     expect(list).toHaveLength(1);
-    expect(list[0]?.id).toMatch(/\(app\)$/);
+    expect(list[0]?.id).toMatch(/ - fixed layout \(app\)$/);
     expect(padFromGamepads(list).buttons & PadButton.CROSS).toBe(0);
   });
 

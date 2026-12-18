@@ -2022,7 +2022,7 @@ export default function InstallPackageScreen({
         )}
         <QueuePanel host={hostReady ? host : undefined} />
         {/* Uploads that stopped part-way and left the queue: by the queue they came from. */}
-        <UnfinishedUploads host={hostReady ? host : undefined} />
+        <UnfinishedUploads key={hostReady && host ? hostOf(host) : ""} host={hostReady ? host : undefined} />
         {helperUp && (
           <FoldSection
             id="send-on-ps5"

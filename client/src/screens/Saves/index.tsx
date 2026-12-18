@@ -242,10 +242,9 @@ export default function SavesScreen() {
     }
   };
   useEffect(() => {
-    if (!host?.trim() || payloadStatus !== "up") {
-      setOpenSave(null);
-      return;
-    }
+    // Another console's open save must not show here (its buttons would act on this one).
+    setOpenSave(null);
+    if (!host?.trim() || payloadStatus !== "up") return;
     let live = true;
     savesOpen(consoleAddr(host.trim()), "")
       .then((r) => live && setOpenSave(r.mounted ? r : null))
@@ -868,8 +867,9 @@ export default function SavesScreen() {
     entry: SaveEntry,
     opts?: { skipPreflight?: boolean },
   ) {
-    if (!host?.trim()) return;
-    if (isBusy(entry.path)) return;
+    if (!host?.trim()) return false;
+    // Busy (being restored, say): not copied, which the bulk count must say.
+    if (isBusy(entry.path)) return false;
     const backupHost = host.trim();
     const addr = consoleAddr(backupHost);
     const base = getSavePath();
@@ -1284,8 +1284,8 @@ export default function SavesScreen() {
       let failed = 0;
       for (const entry of saves) {
         try {
-          await backupOneToUsb(entry, { skipPreflight: true });
-          ok++;
+          if ((await backupOneToUsb(entry, { skipPreflight: true })) === false) failed++;
+          else ok++;
         } catch {
           failed++;
         }

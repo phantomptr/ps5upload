@@ -1069,6 +1069,8 @@ function SavesTab({ titleId, host }: { titleId: string; host: string | null }) {
   // The console's users, for Restore to another user (#612). Names are a nicety.
   const [users, setUsers] = useState<ProfileUser[]>([]);
   useEffect(() => {
+    // Another console's users must not be offered here.
+    setUsers([]);
     if (!connected || !host) return;
     let live = true;
     profileInfo(mgmtAddr(host))

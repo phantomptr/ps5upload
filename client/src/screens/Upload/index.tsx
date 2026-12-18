@@ -975,6 +975,8 @@ export default function UploadScreen({
   // the rows (packages as stream installs too), and they wait for Start queue.
   const streamBatch = async (now: number, start = true) => {
     if (!canStreamBatch || !host) return;
+    // Another tab runs the queue: nothing would be queued, so the list stays as it is.
+    if (!useUploadQueueStore.getState().isLeader) return notQueued();
     const pkgs = batchPkgs;
     const rest = batchRest;
     const restItems = rest
@@ -1217,7 +1219,7 @@ export default function UploadScreen({
       {!embedded && <QueuePanel host={host?.trim() ? host : undefined} />}
       {/* Embedded (Upload & Install), the queue and this list are shown once, by Install Package's
           part of the page (screens/InstallPackage, beside its QueuePanel). */}
-      {!embedded && <UnfinishedUploads host={host?.trim() ? host : undefined} />}
+      {!embedded && <UnfinishedUploads key={host?.trim() ? hostOf(host) : ""} host={host?.trim() ? host : undefined} />}
     </div>
   );
 }
@@ -1466,6 +1468,14 @@ function Step2Options(props: {
   const streamPkg =
     source?.kind === "pkg" && consoleHost
       ? (start: boolean) => {
+          // Another tab runs the queue: nothing would be queued, so the pick stays.
+          if (!useUploadQueueStore.getState().isLeader) {
+            pushNotification(
+              "warning",
+              tr("queue_other_tab", undefined, "The queue is running in another tab of this browser. Use that tab to change it."),
+            );
+            return;
+          }
           void Promise.all(
             streamPackages(
               pkgLibraryStore(consoleHost).getState().installStream,
