@@ -37,6 +37,10 @@ struct Boot {
     saw_closed: bool,
     /// When it was seen open again after that.
     opened_at: Option<Instant>,
+    /// The console went away (off, rest, another network) and no start has been seen since:
+    /// the helper's first answer after that opens the window too (#1265: a boot in which no
+    /// check happened to find the loader open never opened it).
+    gone: bool,
 }
 
 fn boots() -> MutexGuard<'static, HashMap<String, Boot>> {
@@ -56,6 +60,7 @@ pub fn note_loader(host: &str, open: bool) {
         b.opened_at = None;
     } else if b.saw_closed && b.opened_at.is_none() {
         b.opened_at = Some(Instant::now());
+        b.gone = false;
         crate::core_log!(
             "loader port: {} came up; left alone for {} s while the console may still load its own payloads",
             crate::events::console_host(host),
@@ -68,6 +73,26 @@ pub fn note_loader(host: &str, open: bool) {
 /// start.
 pub fn note_console_gone(host: &str) {
     note_loader(host, false);
+    boots().entry(key(host)).or_default().gone = true;
+}
+
+/// The helper on `host` answered after the console was gone: it is starting (the helper is in
+/// its boot list, or was just sent), so its loader is left alone for [`BOOT_QUIET`] from now,
+/// even when no check saw the loader come up. Once per absence.
+fn helper_back(host: &str) {
+    let mut map = boots();
+    let Some(b) = map.get_mut(&key(host)) else {
+        return;
+    };
+    if b.gone && b.opened_at.is_none() {
+        b.gone = false;
+        b.opened_at = Some(Instant::now());
+        crate::core_log!(
+            "loader port: {} is back (its helper answered); left alone for {} s while the console may still load its own payloads",
+            crate::events::console_host(host),
+            BOOT_QUIET.as_secs()
+        );
+    }
 }
 
 /// Whether `host`'s loader came up less than [`BOOT_QUIET`] ago.
@@ -331,6 +356,7 @@ const ANSWER_FLOOR: Duration = Duration::from_secs(2);
 /// before [`SETTLE`] runs out (a port check said "a helper is being sent" for 20 s more). Nothing
 /// changes while a send runs, or right after one ended.
 pub fn helper_answered(host: &str) {
+    helper_back(host);
     let mut map = states();
     let k = key(host);
     let Some(s) = map.get_mut(&k) else {
@@ -385,6 +411,27 @@ mod tests {
         note_console_gone(host);
         note_loader(host, true);
         assert!(quiet(host).is_some_and(|q| q.booting));
+    }
+
+    #[test]
+    fn a_console_that_comes_back_is_left_alone_from_its_helpers_first_answer() {
+        // #1265 boot 3: no check found the loader open, so the window never opened.
+        let host = "gate-back.invalid";
+        note_loader(host, true);
+        helper_answered(host);
+        assert_eq!(quiet(host), None, "up all along: nothing to wait for");
+        note_console_gone(host);
+        note_loader(host, false); // checks while it boots: closed
+        helper_answered(host);
+        assert!(quiet(host).is_some_and(|q| q.booting), "back: held");
+        // Once per absence: a later answer does not restart it.
+        tests_age_boot(host, BOOT_QUIET + Duration::from_secs(1));
+        helper_answered(host);
+        assert_eq!(quiet(host), None);
+        // A closed loader probe alone is not an absence (a console without a loader).
+        note_loader(host, false);
+        helper_answered(host);
+        assert_eq!(quiet(host), None);
     }
 
     #[test]
