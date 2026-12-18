@@ -537,9 +537,14 @@ static void test_watchdog_thread(void) {
     CHECK(vopen("{\"slot\":2,\"token\":\"" TOK_A "\",\"user\":1}", vpad_now_ms()) > 0);
     h = handle_from_answer();
     snprintf(body, sizeof body, "{\"slot\":2,\"token\":\"" TOK_A "\",\"seq\":1,\"buttons\":%u}", VPAD_BTN_CROSS);
-    CHECK(vstate(body, vpad_now_ms()) > 0 && HAS("\"applied\":true"));
+    long long t0 = vpad_now_ms();
+    CHECK(vstate(body, t0) > 0 && HAS("\"applied\":true"));
     usleep(200 * 1000);
-    CHECK(rd32(f_pads[h].block + 0x0C) == VPAD_BTN_CROSS); /* still held */
+    {
+        uint32_t held = rd32(f_pads[h].block + 0x0C);
+        /* Still held, unless a loaded runner slept past the rest time (then resting is right). */
+        if (vpad_now_ms() - t0 <= VPAD_NEUTRAL_MS) CHECK(held == VPAD_BTN_CROSS);
+    }
     for (int i = 0; i < 40 && !block_is_neutral(f_pads[h].block); i++) usleep(50 * 1000);
     CHECK(block_is_neutral(f_pads[h].block));
     CHECK(vclose("{\"slot\":2,\"token\":\"" TOK_A "\"}", vpad_now_ms()) > 0 && HAS("\"ok\":true"));
