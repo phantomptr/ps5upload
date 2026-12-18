@@ -27,6 +27,9 @@ const box = (k: LayoutKey): React.CSSProperties => ({
   top: `calc(${k.y}% + 2px)`,
   width: `calc(${k.w}% - 4px)`,
   height: `calc(${k.h}% - 4px)`,
+  // The layout gives the size: the 44 px touch floor (index.css) made sideways rows taller than
+  // their place, so they ran into each other (#1200).
+  minHeight: 0,
 });
 
 const KEY_LOOK = "absolute flex items-center justify-center overflow-hidden rounded-lg border border-white/25 px-0.5 text-center text-xs font-medium leading-tight text-white";
