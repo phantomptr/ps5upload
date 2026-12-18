@@ -697,11 +697,28 @@ fn missing_console_addr() -> axum::response::Response {
 }
 
 fn console_addr_or_default(addr: Option<String>, default_addr: &str) -> String {
-    let addr = console_addr(&consoles_api::resolve(
-        addr.as_deref().unwrap_or(default_addr),
-    ));
+    let fallback;
+    let chosen = match addr.as_deref() {
+        Some(a) => a,
+        None => {
+            fallback = default_console_for(default_addr);
+            &fallback
+        }
+    };
+    let addr = console_addr(&consoles_api::resolve(chosen));
     note_request_console(&addr);
     addr
+}
+
+/// The console a request that names none goes to: `PS5_ADDR` when it is set (the engine's
+/// configured default, as given), else the one console on the saved list, else the built-in
+/// default (#1272: with one console saved and answering, a call without an address went to the
+/// built-in 192.168.137.2 and failed as if the console were asleep).
+pub(crate) fn default_console_for(default_addr: &str) -> String {
+    if std::env::var_os("PS5_ADDR").is_some() {
+        return default_addr.to_string();
+    }
+    consoles_api::sole_saved_host().unwrap_or_else(|| default_addr.to_string())
 }
 
 tokio::task_local! {

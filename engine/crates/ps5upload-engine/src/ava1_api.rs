@@ -206,7 +206,9 @@ pub async fn pairing_handler(
     State(state): State<crate::AppState>,
     Query(q): Query<PairingQuery>,
 ) -> Response {
-    let addr = q.addr.unwrap_or_else(|| state.default_ps5_addr.clone());
+    let addr = q
+        .addr
+        .unwrap_or_else(|| crate::default_console_for(&state.default_ps5_addr));
     let known = ps5upload_ava1::pool().peek_pairing(&addr).await;
     let (code, body) = match known {
         Some(p) => pairing_body(Ok(p)),
