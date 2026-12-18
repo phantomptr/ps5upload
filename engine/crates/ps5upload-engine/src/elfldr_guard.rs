@@ -296,8 +296,10 @@ pub fn loader_lock(host: &str) -> Arc<Mutex<()>> {
 /// console booted, when that could be asked. A pid from an earlier boot is not ours (#1265: the
 /// table outlived a reboot, named the last boot's loader, and a stock loader that got the same
 /// pid would have been taken for the patched one).
-fn installed() -> &'static Mutex<HashMap<String, (i32, Option<i64>)>> {
-    static M: OnceLock<Mutex<HashMap<String, (i32, Option<i64>)>>> = OnceLock::new();
+type Installed = HashMap<String, (i32, Option<i64>)>;
+
+fn installed() -> &'static Mutex<Installed> {
+    static M: OnceLock<Mutex<Installed>> = OnceLock::new();
     M.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
