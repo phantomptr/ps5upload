@@ -12,6 +12,7 @@ What's new in ps5upload, written for humans.
 - **The start-up hold covers more boots (#1265).** The wait while a PS5 loads its own payloads now also starts when the helper answers again after the PS5 restarted, even if the app never saw the payload loader come up, and the loader update waits for it too. After a restart, the app no longer takes the previous start's payload loader for the one it installed. Thanks to @appleforever11 for testing three restarts and finding these. Not tested on a PS5 that runs a start-up list yet.
 - **Joining a room with a password says where the password comes from.** The join page showed a bare Password box that looked like an account sign-in, and password managers offered to fill it. Now it says the host set a password for the room and to ask them for it, and password managers leave the box alone.
 - **Hide titles from the Games grid (#1270).** Apps that show up like games (a media player, an emulator, a homebrew launcher) can now be left out: **Hide from Games** in a title's ⋯ menu, or **Hide** in **Select** mode for several. Once something is hidden, a **Hidden** chip lists it, and **Show in Games** in its ⋯ menu (or **Unhide** in **Select** mode) brings it back. Nothing changes on the PS5. Thanks to @r4yan2 for building this.
+- **Library updates.**
 
 ## 13.1.40
 
