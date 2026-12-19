@@ -307,34 +307,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            platform: macos
-            arch: arm64
-            rust_target: aarch64-apple-darwin
-          # Cross-compiled on the Apple-silicon runner: the same x86_64-apple-darwin target,
-          # toolchain and flags as on the Intel runner, so the same x64 app and engine (rustc
-          # and Apple clang emit for the --target, not the host). The Intel runner compiled
-          # ~1.6x slower (engine 688 s vs 438 s, v7.1.20) and its queue started it ~3 min late.
-          - os: macos-15
-            platform: macos
-            arch: x64
-            rust_target: x86_64-apple-darwin
-          - os: ubuntu-24.04
-            platform: linux
-            arch: x64
-            rust_target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            platform: linux
-            arch: arm64
-            rust_target: aarch64-unknown-linux-gnu
           - os: windows-2022
             platform: windows
             arch: x64
             rust_target: x86_64-pc-windows-msvc
-          - os: windows-11-arm
-            platform: windows
-            arch: arm64
-            rust_target: aarch64-pc-windows-msvc
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -851,395 +827,6 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # ─────────────────────────────────────────────────────────────────────
-  # Android APK. The engine is linked in-process (no sidecar), the real
-  # payload (from build-payload) is embedded, and we build one release APK
-  # per ABI (arm64, and 32-bit armv7 for older phones) then sign them (see
-  # android-sign.sh). The release native library is built without its symbol
-  # table (CARGO_PROFILE_RELEASE_STRIP), which took ~24 MB off arm64; Gradle
-  # can't strip it (no ndkVersion in the generated project) and debug builds
-  # from `make run-android` keep their symbols.
-  # Signing uses the ANDROID_KEYSTORE_* repo secrets (stable signature →
-  # seamless updates). Without them the sign step fails and the release
-  # ships no APK: one signed with a throwaway key could not update the
-  # app people already have.
-  # ─────────────────────────────────────────────────────────────────────
-  build-android:
-    name: build-android
-    # Read by retry-failed: continue-on-error makes a failed job look like a success to it.
-    outputs:
-      failed: ${{ steps.failed.outputs.failed }}
-    # Starts with build-payload and waits for its ELFs (see build-client).
-    runs-on: ubuntu-24.04
-    # Above the payload wait (45, wait-for-artifact.mjs) plus the timed steps below (5 + 25)
-    # and ~10 of setup, so neither a long runner queue nor a hang cancels the job.
-    timeout-minutes: 90
-    # The Android port is newer than the desktop builds, and the desktop
-    # bundles are the shipped product. If the Android pipeline flakes (NDK
-    # rotation, Gradle, signing), the release must still go out — create-
-    # release's asset step already guards the APK copy with `if [ -f … ]`,
-    # so a missing APK just means "no Android asset this release".
-    #
-    # We keep continue-on-error so a flaky Android build doesn't block the
-    # release, but we emit a prominent warning annotation (last step) so the
-    # failure is never silent.
-    #
-    # continue-on-error covers a FAILED job, not a job that hits its
-    # timeout-minutes: that one is reported as cancelled, and create-release
-    # `needs` this job, so a hung Gradle would have cancelled the whole
-    # release. The long steps therefore carry their own timeouts, which turn
-    # a hang into a step failure that continue-on-error does cover.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          submodules: true
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: 22
-          # Always the newest 22.x (security releases; the runner image can lag).
-          check-latest: true
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-
-      - name: Sync version from VERSION
-        run: node scripts/update-version.js
-
-      - name: Setup JDK 17
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      # Gradle's dependency cache. The release APK build has the same
-      # exposure that failed CI on v5.4.5: Maven Central answered 403
-      # for kotlin-stdlib and Gradle could not configure the project.
-      # That run happened to succeed here; caching removes the luck.
-      # Restore only: a tag run can read main's caches (CI's android job saves this one once per
-      # Tauri CLI version, the same key as here), but what a tag run saves is visible to
-      # that tag alone. Saving here put a ~650 MB cache nobody could use into the shared 10 GiB on
-      # every release and pushed CI's cargo caches out (the same reason this job has no cargo cache).
-      - name: Gradle cache key
-        id: gradle-key
-        run: node .github/scripts/cargo-cache.mjs tauri-cli client/package-lock.json >> "$GITHUB_OUTPUT"
-
-      - name: Restore Gradle dependencies
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-android-gradle-rel-${{ steps.gradle-key.outputs.key }}
-          restore-keys: ${{ runner.os }}-android-gradle-rel-
-
-      - name: Setup Rust + Android targets
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.1 # rust-toolchain.toml
-          targets: aarch64-linux-android,armv7-linux-androideabi
-
-      - name: Install client deps
-        working-directory: client
-        run: npm ci --no-audit --no-fund
-
-      - name: Wait for the payload ELF
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release/wait-for-artifact.mjs ps5upload-payload build-payload
-
-      # The artifact was not there yet 0.4 s after the wait said so (v13.1.23): asked twice.
-      - name: Restore real payload ELF
-        id: payload-elf-1
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ps5upload-payload
-          path: payload
-
-      - name: Wait before asking for the payload ELF again
-        if: steps.payload-elf-1.outcome == 'failure'
-        shell: bash
-        run: sleep 30
-
-      - name: Restore real payload ELF (second try)
-        if: steps.payload-elf-1.outcome == 'failure'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ps5upload-payload
-          path: payload
-
-      - name: Verify payload resource in place
-        shell: bash
-        run: |
-          test -s payload/ps5upload.elf.gz
-          test -s payload/installer/ps5upload-installer.elf.gz
-          ls -la payload/ps5upload.elf.gz payload/installer/ps5upload-installer.elf.gz
-          # PS5Upload Play rides along once the app is in the tree (the engine embeds it).
-          if [ -f apps/play/Makefile ]; then ls -la payload/play/PS5Upload-Play-FAKE99261-*.zip; fi
-
-      - name: Resolve NDK
-        shell: bash
-        run: |
-          PREFERRED_MAJOR="27"
-          ndk=""
-          for candidate in \
-            "$ANDROID_HOME/ndk/${PREFERRED_MAJOR}."* \
-            "$ANDROID_HOME/ndk/"*; do
-            if [ -d "$candidate" ]; then
-              ndk="$candidate"
-              break
-            fi
-          done
-          if [ -z "$ndk" ]; then
-            echo "::error::no NDK found under $ANDROID_HOME/ndk"
-            exit 1
-          fi
-          case "$(basename "$ndk")" in
-            "${PREFERRED_MAJOR}"*) ;;
-            *) echo "::warning::preferred NDK r${PREFERRED_MAJOR} not found, using $(basename "$ndk")" ;;
-          esac
-          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
-          echo "Using NDK: $ndk"
-
-      - name: Scaffold Android project (gen/ is gitignored)
-        working-directory: client
-        timeout-minutes: 5
-        run: npx tauri android init
-
-      # Post-init manifest patches: (1) loopback-only cleartext so the
-      # renderer can reach the in-process engine in release builds
-      # (otherwise the engine shows "red"), and (2) backup rules so user
-      # settings survive a reinstall.
-      - name: Patch manifest (loopback cleartext + backup rules)
-        run: bash scripts/release/android-postinit-patch.sh
-
-      # ~19 min warm on v13.1.5; v13.1.6 ran past 25 after library updates
-      # emptied the build cache. A hang fails the step (and only the step, see
-      # the job's continue-on-error note) well inside the job's 90.
-      - name: Build release APKs (arm64, armv7)
-        working-directory: client
-        timeout-minutes: 45
-        env:
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-        shell: bash
-        # 13.0.11's APK build died in Gradle's lint task while saving its configuration cache
-        # ("error writing value of type DefaultConfigurableFileCollection"): a Gradle-side
-        # flake, not our code. The cache is turned off for this one-shot build, and a failed
-        # build is tried again, since the compile is already done by then.
-        run: |
-          mkdir -p "$HOME/.gradle"
-          echo "org.gradle.configuration-cache=false" >> "$HOME/.gradle/gradle.properties"
-          # Written here and not kept in scripts/: a rebuild of an older tag checks that tag out.
-          cat > "$GITHUB_WORKSPACE/.maven-mirror.init.gradle" <<'EOF'
-          def mirror = "https://maven-central.storage-download.googleapis.com/maven2/"
-          def useMirror = { repos ->
-              repos.withType(MavenArtifactRepository).configureEach { r ->
-                  if (r.url.toString().startsWith("https://repo.maven.apache.org/maven2")) r.url = uri(mirror)
-              }
-          }
-          // Plugins: the Gradle plugin site forwards most files to Maven Central (a 303), so the
-          // copy is asked first and the plugin site only for what the copy does not hold. This
-          // covers buildSrc too: it has no settings file, so it asked the plugin site alone,
-          // and that is where v13.1.25's build got its 429.
-          beforeSettings { s ->
-              s.pluginManagement.repositories {
-                  maven { url = uri(mirror); name = "MavenCentralCopy" }
-                  gradlePluginPortal()
-              }
-              useMirror(s.pluginManagement.repositories)
-              useMirror(s.buildscript.repositories)
-          }
-          settingsEvaluated { s -> useMirror(s.dependencyResolutionManagement.repositories) }
-          allprojects { p ->
-              useMirror(p.buildscript.repositories)
-              useMirror(p.repositories)
-          }
-          EOF
-          # Maven Central turns GitHub's machines away at times (429 on v13.1.19, .20 and .24,
-          # 403 before), and the Gradle cache does not always hold what a release build asks for.
-          # So everything that would come from Maven Central is taken from Google's copy of it;
-          # the last try asks Maven Central itself, in case that copy is the one in trouble.
-          mkdir -p "$HOME/.gradle/init.d"
-          cp "$GITHUB_WORKSPACE/.maven-mirror.init.gradle" "$HOME/.gradle/init.d/maven-mirror.init.gradle"
-          for try in 1 2 3; do
-            if [ "$try" = 3 ]; then rm -f "$HOME/.gradle/init.d/maven-mirror.init.gradle"; fi
-            if npx tauri android build --apk --split-per-abi --target aarch64 --target armv7; then exit 0; fi
-            [ "$try" = 3 ] && break
-            echo "::warning::Android build failed (try $try of 3), trying again"
-            sleep $((try * 20))
-          done
-          exit 1
-
-      - name: Sign APK
-        shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: bash scripts/release/android-sign.sh
-
-      - name: Check the APKs
-        # armv7 is optional (android-sign.sh): only what was signed.
-        run: |
-          apks=()
-          for apk in PS5Upload-android.apk PS5Upload-android-armv7.apk; do
-            if [ -f "$apk" ]; then apks+=("$apk"); fi
-          done
-          python3 scripts/release/verify-android-apk.py "${apks[@]}"
-
-      - name: Upload signed APK
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: ps5upload-android
-          path: |
-            PS5Upload-android.apk
-            PS5Upload-android-armv7.apk
-          if-no-files-found: error
-
-      # Last on purpose: `if: failure()` looks at the steps BEFORE it, so as
-      # the second step it could never fire.
-      - name: Warn if Android build fails
-        id: failed
-        if: failure()
-        run: |
-          echo "failed=true" >> "$GITHUB_OUTPUT"
-          echo "::warning::Android APK build failed — release will ship without an Android artifact. Check the build-android job logs."
-
-  # ─────────────────────────────────────────────────────────────────────
-  # iPhone .ipa, unsigned, for sideloading (AltStore, Sideloadly, a signing
-  # service): the tool signs it with the user's own Apple ID, so no Apple
-  # developer account is needed here. The engine runs in-process, as on
-  # Android. Optional like the APK: a failure warns and the release ships.
-  # ─────────────────────────────────────────────────────────────────────
-  build-ios:
-    name: build-ios
-    # Read by retry-failed: continue-on-error makes a failed job look like a success to it.
-    outputs:
-      failed: ${{ steps.failed.outputs.failed }}
-    # Starts with build-payload and waits for its ELFs (see build-client).
-    runs-on: xcode-27
-    # Above the payload wait (45, wait-for-artifact.mjs) plus the timed steps below (10 + 40)
-    # and ~10 of setup.
-    timeout-minutes: 110
-    # Same reasoning as build-android: continue-on-error covers a failed job,
-    # and the long steps carry their own timeouts so a hang fails a step
-    # instead of cancelling the release.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          submodules: true
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: 22
-          check-latest: true
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-
-      - name: Sync version from VERSION
-        run: node scripts/update-version.js
-
-      - name: Setup Rust + iOS target
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.1 # rust-toolchain.toml
-          targets: aarch64-apple-ios
-
-      - name: Apple toolchain
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
-          command -v xcodegen || brew install xcodegen
-          command -v pod || brew install cocoapods
-
-      - name: Install client deps
-        working-directory: client
-        run: npm ci --no-audit --no-fund
-
-      - name: Wait for the payload ELF
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release/wait-for-artifact.mjs ps5upload-payload build-payload
-
-      # The artifact was not there yet 0.4 s after the wait said so (v13.1.23): asked twice.
-      - name: Restore real payload ELF
-        id: payload-elf-2
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ps5upload-payload
-          path: payload
-
-      - name: Wait before asking for the payload ELF again
-        if: steps.payload-elf-2.outcome == 'failure'
-        shell: bash
-        run: sleep 30
-
-      - name: Restore real payload ELF (second try)
-        if: steps.payload-elf-2.outcome == 'failure'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ps5upload-payload
-          path: payload
-
-      - name: Verify payload resource in place
-        run: |
-          test -s payload/ps5upload.elf.gz
-          test -s payload/installer/ps5upload-installer.elf.gz
-          if [ -f apps/play/Makefile ]; then ls -la payload/play/PS5Upload-Play-FAKE99261-*.zip; fi
-
-      - name: Scaffold iOS project (gen/ is gitignored)
-        working-directory: client
-        timeout-minutes: 10
-        run: npx tauri ios init --ci
-
-      - name: PS5Upload icons into the Xcode project
-        run: bash scripts/release/ios-postinit-patch.sh
-
-      # One retry when the runner's simulator service crashes under ibtool/actool (storyboard and
-      # asset catalog compiles need it even for a device build): "Command CompileStoryboard failed"
-      # with a CoreSimulator backtrace failed v12.6.6's first try. The service is restarted first;
-      # any other failure is not retried.
-      - name: Build unsigned IPA (arm64)
-        working-directory: client
-        timeout-minutes: 40
-        run: |
-          set -o pipefail
-          if npx tauri ios build --ci --target aarch64 --no-sign 2>&1 | tee "$RUNNER_TEMP/ios-build.log"; then
-            exit 0
-          fi
-          if ! grep -qE 'CoreSimulator|Command Compile(Storyboard|AssetCatalog[A-Za-z]*) failed' "$RUNNER_TEMP/ios-build.log"; then
-            exit 1
-          fi
-          echo "::warning::the simulator service crashed during the iOS build; restarting it and trying once more"
-          killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
-          xcrun simctl list devices >/dev/null 2>&1 || true
-          npx tauri ios build --ci --target aarch64 --no-sign
-
-      - name: Check the IPA
-        run: TAG_VERSION="$(tr -d '[:space:]' < VERSION)" python3 scripts/release/verify-ios-ipa.py PS5Upload-ios-unsigned.ipa
-
-      - name: Upload IPA
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: ps5upload-ios
-          path: PS5Upload-ios-unsigned.ipa
-          if-no-files-found: error
-
-      # Last on purpose: `if: failure()` looks at the steps before it.
-      - name: Warn if iOS build fails
-        id: failed
-        if: failure()
-        run: |
-          echo "failed=true" >> "$GITHUB_OUTPUT"
-          echo "::warning::iOS IPA build failed — release will ship without an iPhone artifact. Check the build-ios job logs."
 
   # The release files' virus scan, beside the builds instead of after them: ClamAV and today's
   # signatures go in while the builds run, and each build's artifact is scanned as soon as it is
@@ -1325,8 +912,6 @@ jobs:
     needs:
       - build-payload
       - build-client
-      - build-android
-      - build-ios
       - virus-scan
     runs-on: ubuntu-24.04
     permissions:
@@ -1384,10 +969,6 @@ jobs:
         run: |
           mkdir -p release
           shopt -s nullglob
-          for f in artifacts/ps5upload-macos-*/*.dmg; do
-            arch="$(basename "$(dirname "$f")" | sed 's/^ps5upload-macos-//')"
-            cp -v "$f" "release/PS5Upload-${TAG_VERSION}-mac-${arch}.dmg"
-          done
           for f in artifacts/ps5upload-windows-*/PS5Upload.zip; do
             arch="$(basename "$(dirname "$f")" | sed 's/^ps5upload-windows-//')"
             cp -v "$f" "release/PS5Upload-${TAG_VERSION}-win-${arch}.zip"
@@ -1396,22 +977,6 @@ jobs:
           for f in artifacts/ps5upload-windows-*/PS5Upload-setup.exe; do
             arch="$(basename "$(dirname "$f")" | sed 's/^ps5upload-windows-//')"
             cp -v "$f" "release/PS5Upload-${TAG_VERSION}-win-${arch}-setup.exe"
-          done
-          for f in artifacts/ps5upload-linux-*/PS5Upload.zip; do
-            arch="$(basename "$(dirname "$f")" | sed 's/^ps5upload-linux-//')"
-            cp -v "$f" "release/PS5Upload-${TAG_VERSION}-linux-${arch}.zip"
-          done
-          for f in artifacts/ps5upload-linux-*/PS5Upload.AppImage; do
-            arch="$(basename "$(dirname "$f")" | sed 's/^ps5upload-linux-//')"
-            cp -v "$f" "release/PS5Upload-${TAG_VERSION}-linux-${arch}.AppImage"
-          done
-          for f in artifacts/ps5upload-linux-*/PS5Upload.deb; do
-            arch="$(basename "$(dirname "$f")" | sed 's/^ps5upload-linux-//')"
-            cp -v "$f" "release/PS5Upload-${TAG_VERSION}-linux-${arch}.deb"
-          done
-          for f in artifacts/ps5upload-linux-*/PS5Upload.rpm; do
-            arch="$(basename "$(dirname "$f")" | sed 's/^ps5upload-linux-//')"
-            cp -v "$f" "release/PS5Upload-${TAG_VERSION}-linux-${arch}.rpm"
           done
           # The licence every download is under, for the files that cannot carry it themselves
           # (the standalone engine and the helper are bare programs).
@@ -1448,18 +1013,6 @@ jobs:
             [ -f "$f" ] || continue
             cp -v "$f" "release/PS5Upload-Play-PS5-FAKE99261-${TAG_VERSION}.pkg"
           done
-          if [ -f artifacts/ps5upload-android/PS5Upload-android.apk ]; then
-            cp -v artifacts/ps5upload-android/PS5Upload-android.apk \
-              "release/PS5Upload-${TAG_VERSION}-android.apk"
-          fi
-          if [ -f artifacts/ps5upload-android/PS5Upload-android-armv7.apk ]; then
-            cp -v artifacts/ps5upload-android/PS5Upload-android-armv7.apk \
-              "release/PS5Upload-${TAG_VERSION}-android-armv7.apk"
-          fi
-          if [ -f artifacts/ps5upload-ios/PS5Upload-ios-unsigned.ipa ]; then
-            cp -v artifacts/ps5upload-ios/PS5Upload-ios-unsigned.ipa \
-              "release/PS5Upload-${TAG_VERSION}-ios-unsigned.ipa"
-          fi
           echo "---release/ contents---"
           ls -la release
           count="$(find release -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
@@ -1468,39 +1021,16 @@ jobs:
       # The copies above are globs, so a build job that produced nothing
       # (or an artifact renamed on one side) used to ship as a release with a
       # hole in it and nothing red. Every platform asset is required; only the
-      # APK and the IPA are optional (build-android and build-ios are continue-on-error by design).
       - name: Every expected asset is present
         env:
           TAG_VERSION: ${{ steps.tag.outputs.version }}
         run: |
           missing=0
           for name in \
-            "PS5Upload-${TAG_VERSION}-mac-arm64.dmg" \
-            "PS5Upload-${TAG_VERSION}-mac-x64.dmg" \
             "PS5Upload-${TAG_VERSION}-win-x64.zip" \
-            "PS5Upload-${TAG_VERSION}-win-arm64.zip" \
             "PS5Upload-${TAG_VERSION}-win-x64-setup.exe" \
-            "PS5Upload-${TAG_VERSION}-win-arm64-setup.exe" \
-            "PS5Upload-${TAG_VERSION}-linux-x64.zip" \
-            "PS5Upload-${TAG_VERSION}-linux-arm64.zip" \
-            "PS5Upload-${TAG_VERSION}-linux-x64.AppImage" \
-            "PS5Upload-${TAG_VERSION}-linux-arm64.AppImage" \
-            "PS5Upload-${TAG_VERSION}-linux-x64.deb" \
-            "PS5Upload-${TAG_VERSION}-linux-arm64.deb" \
-            "PS5Upload-${TAG_VERSION}-linux-x64.rpm" \
-            "PS5Upload-${TAG_VERSION}-linux-arm64.rpm" \
-            "ps5upload-engine-${TAG_VERSION}-macos-arm64" \
-            "ps5upload-engine-${TAG_VERSION}-macos-x64" \
-            "ps5upload-engine-${TAG_VERSION}-linux-x64" \
-            "ps5upload-engine-${TAG_VERSION}-linux-arm64" \
             "ps5upload-engine-${TAG_VERSION}-windows-x64.exe" \
-            "ps5upload-engine-${TAG_VERSION}-windows-arm64.exe" \
-            "ps5upload-unrar-${TAG_VERSION}-macos-arm64" \
-            "ps5upload-unrar-${TAG_VERSION}-macos-x64" \
-            "ps5upload-unrar-${TAG_VERSION}-linux-x64" \
-            "ps5upload-unrar-${TAG_VERSION}-linux-arm64" \
             "ps5upload-unrar-${TAG_VERSION}-windows-x64.exe" \
-            "ps5upload-unrar-${TAG_VERSION}-windows-arm64.exe" \
             "ps5upload-${TAG_VERSION}.elf"; do
             if [ ! -s "release/$name" ]; then
               echo "::error::release asset missing or empty: $name"
@@ -1528,12 +1058,6 @@ jobs:
           if [ "$missing" -gt 0 ]; then
             echo "::error::$missing expected release asset(s) missing — not creating the release"
             exit 1
-          fi
-          if [ ! -s "release/PS5Upload-${TAG_VERSION}-android.apk" ]; then
-            echo "::warning::no Android APK in this release (build-android failed; it is not a gate)"
-          fi
-          if [ ! -s "release/PS5Upload-${TAG_VERSION}-ios-unsigned.ipa" ]; then
-            echo "::warning::no iPhone IPA in this release (build-ios failed; it is not a gate)"
           fi
           echo "all expected release assets present"
 
@@ -1646,34 +1170,9 @@ jobs:
           echo "---latest.json---"
           cat release/latest.json
 
-      # The iOS source for AltStore / SideStore / Feather (#512): read from the .ipa, so it can
-      # only describe what it links. `releases/latest/download/altstore.json` then always names
-      # the newest promoted release. The last promoted release's file goes in too: it keeps the
-      # older versions listed, and it stands in when this build has no .ipa (build-ios is not a
-      # gate), because a promoted release without this file is a 404 for every source user.
-      - name: Generate altstore.json iOS source
-        env:
-          TAG_VERSION: ${{ steps.tag.outputs.version }}
-          TAG_NAME: ${{ steps.tag.outputs.tag }}
-        run: |
-          previous="$RUNNER_TEMP/previous-altstore.json"
-          curl -fsSL --retry 3 --max-time 60 -o "$previous" \
-            https://github.com/phantomptr/ps5upload/releases/latest/download/altstore.json \
-            || echo "::warning::could not fetch the previous altstore.json"
-          python3 -I scripts/gen-altstore-source.py \
-            --ipa "release/PS5Upload-${TAG_VERSION}-ios-unsigned.ipa" \
-            --tag "$TAG_NAME" \
-            --repo phantomptr/ps5upload \
-            --notes release/RELEASE_NOTES.md \
-            --previous "$previous" \
-            --out release/altstore.json
-          if [ ! -s release/altstore.json ]; then
-            echo "::warning::no altstore.json in this release: do not promote it, source users would lose updates"
-          fi
-
       # The release page opens with which file to download: people took the engine-only
       # Windows exe for the app ("the app doesn't run"). Only the page gets this; the in-app
-      # update notes (latest.json) and altstore.json were made from the CHANGELOG text above, and
+      # update notes (latest.json) were made from the CHANGELOG text above, and
       # the website drops the block between the markers (site/app.js lists downloads itself).
       - name: Move release notes out of assets dir
         env:
@@ -1687,11 +1186,7 @@ jobs:
 
           | For | Download |
           |---|---|
-          | Windows | `PS5Upload-@V@-win-x64-setup.exe` (ARM PCs: `PS5Upload-@V@-win-arm64-setup.exe`; to run without installing: `PS5Upload-@V@-win-x64.zip`) |
-          | Mac | `PS5Upload-@V@-mac-arm64.dmg` (Apple Silicon) or `PS5Upload-@V@-mac-x64.dmg` (Intel) |
-          | Linux | `PS5Upload-@V@-linux-x64.AppImage`, `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, Bazzite); ARM: the `linux-arm64` files |
-          | Android | `PS5Upload-@V@-android.apk` (older 32-bit phones: `PS5Upload-@V@-android-armv7.apk`) |
-          | iPhone | `PS5Upload-@V@-ios-unsigned.ipa`, installed with AltStore or Sideloadly (see the README) |
+          | Windows | `PS5Upload-@V@-win-x64-setup.exe` (to run without installing: `PS5Upload-@V@-win-x64.zip`) |
           | PS5Upload Play PS5 (on a PS5) | `PS5Upload-Play-PS5-FAKE99261-@V@.pkg`, for consoles set up to install packages (most people install it from ProsperoStore or from PS5Upload) |
           | PS5Upload Play PS4 (on a PS4) | `PS5Upload-Play-PS4-FAKE99262-@V@.pkg`, for a PS4 set up to install packages: joins Play Rooms, can't host. Don't install it on a PS5 |
           | Engine only (servers, Docker, advanced) | `ps5upload-engine-@V@-<system>`: not the app, it has no window |
@@ -1713,7 +1208,7 @@ jobs:
           subject-path: release/*
 
       # prerelease=false makes this release GitHub's "latest", which the stable updater
-      # (releases/latest/download/latest.json), the iPhone source and the site all follow.
+      # (releases/latest/download/latest.json) and the site all follow.
       # release-tag.yml only ever asks that for a version newer than every tag, but a hand
       # dispatch for an older tag would move all of them back: that one is published as a full
       # release and latest stays where it is. A lookup that fails is not a "no".
@@ -1812,13 +1307,8 @@ jobs:
     name: retry-failed
     needs:
       - create-release
-      - build-android
-      - build-ios
-    # Also when only a phone build failed: the release is out by then, and the second attempt adds
-    # the file it lacks (create-release runs again after the job it depends on).
     if: >-
-      ${{ !cancelled() && github.run_attempt < 3 && (needs.create-release.result != 'success'
-      || needs.build-android.outputs.failed == 'true' || needs.build-ios.outputs.failed == 'true') }}
+      ${{ !cancelled() && github.run_attempt < 3 && needs.create-release.result != 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
