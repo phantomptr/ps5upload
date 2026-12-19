@@ -11324,6 +11324,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "profile.np.confirm_build": "Proje sayfasından np-fake-signin {version} gönderir (PS5 derlemesi, SHA-256 {sha}…).",
 "profile.np.stale": "Proje sayfasına şu an ulaşılamadı, bu yüzden bu bilgisayarda zaten olan kopya gönderiliyor.",
 "profile.np.use_file": "Bunun yerine dosya kullan…",
+"profile.np.fetch_web": "np-fake-signin proje sayfasından alınamadı ({error}). Kendi indirdiğiniz bir dosya yalnızca PS5Upload masaüstü uygulamasından gönderilebilir: {page} adresinden {file} ({min} veya daha yeni) indirin, sonra masaüstü uygulamasının Hesaplar sayfasında \"Bunun yerine dosya kullan…\" düğmesine basın.",
 "profile.np.build_here": "np-fake-signin {version} (PS5 derlemesi) gönderir; projede daha yenisi varsa onu gönderir.",
 "profile.np.build_none": "Giriş yap, np-fake-signin'in en yeni PS5 derlemesini proje sayfasından alır.",
 "play_setup_check_title": "Yeniden başlatmadan sonra: oturum açma kontrol ediliyor",

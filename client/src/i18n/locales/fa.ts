@@ -11595,6 +11595,7 @@ backup_restore_partial: "{count} فایل بازگردانی شد؛ {missed} م�
 "profile.np.confirm_build": "np-fake-signin {version} (نسخه PS5، SHA-256 {sha}…) را از صفحه پروژه می‌فرستد.",
 "profile.np.stale": "صفحه پروژه همین حالا در دسترس نبود، پس نسخه‌ای که از قبل روی این رایانه است فرستاده می‌شود.",
 "profile.np.use_file": "استفاده از فایل به‌جای آن…",
+"profile.np.fetch_web": "دریافت np-fake-signin از صفحهٔ پروژه‌اش ممکن نشد ({error}). فایلی که خودتان دانلود می‌کنید فقط از برنامهٔ دسکتاپ PS5Upload فرستاده می‌شود: {file} ({min} یا جدیدتر) را از {page} دانلود کنید، سپس در صفحهٔ حساب‌ها در برنامهٔ دسکتاپ «استفاده از فایل به‌جای آن…» را بزنید.",
 "profile.np.build_here": "np-fake-signin {version} (نسخه PS5) را می‌فرستد، یا نسخه جدیدتر اگر پروژه داشته باشد.",
 "profile.np.build_none": "«ورود» جدیدترین نسخه PS5 از np-fake-signin را از صفحه پروژه می‌گیرد.",
 "play_setup_check_title": "پس از راه‌اندازی دوباره: بررسی ورود",

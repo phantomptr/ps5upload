@@ -11324,6 +11324,7 @@ backup_restore_partial: "กู้คืน {count} ไฟล์แล้ว ก
 "profile.np.confirm_build": "ส่ง np-fake-signin {version} (บิลด์ PS5, SHA-256 {sha}…) จากหน้าโปรเจกต์",
 "profile.np.stale": "เข้าหน้าโปรเจกต์ไม่ได้ในตอนนี้ จึงส่งสำเนาที่มีอยู่แล้วในคอมพิวเตอร์นี้",
 "profile.np.use_file": "ใช้ไฟล์แทน…",
+"profile.np.fetch_web": "ดึง np-fake-signin จากหน้าโปรเจกต์ไม่ได้ ({error}) ไฟล์ที่คุณดาวน์โหลดเองส่งได้จากแอป PS5Upload บนคอมพิวเตอร์เท่านั้น: ดาวน์โหลด {file} ({min} ขึ้นไป) จาก {page} แล้วกด \"ใช้ไฟล์แทน…\" ในหน้าบัญชีของแอปบนคอมพิวเตอร์",
 "profile.np.build_here": "ส่ง np-fake-signin {version} (บิลด์ PS5) หรือเวอร์ชันที่ใหม่กว่าถ้าโปรเจกต์มี",
 "profile.np.build_none": "ลงชื่อเข้าใช้จะดึงบิลด์ PS5 ล่าสุดของ np-fake-signin จากหน้าโปรเจกต์",
 "play_setup_check_title": "หลังรีสตาร์ต: กำลังตรวจการลงชื่อเข้าใช้",

@@ -102,6 +102,28 @@ fn send_settling(host: &str) -> Option<Outcome> {
 
 /// Ask the loader on `ip:port` the harmless request and classify what comes back.
 pub fn probe(ip: &str, port: u16, connect_timeout: Duration, reply_timeout: Duration) -> Health {
+    check(ip, port, connect_timeout, reply_timeout, true)
+}
+
+/// [`probe`] while this engine replaces the console's elfldr itself: the loader going away and
+/// coming back is ours, not the console starting, so it is not told to the loader gate (#1265:
+/// it logged "came up" and held the loader for 150 s more).
+fn probe_own_restart(
+    ip: &str,
+    port: u16,
+    connect_timeout: Duration,
+    reply_timeout: Duration,
+) -> Health {
+    check(ip, port, connect_timeout, reply_timeout, false)
+}
+
+fn check(
+    ip: &str,
+    port: u16,
+    connect_timeout: Duration,
+    reply_timeout: Duration,
+    record: bool,
+) -> Health {
     // A console given with the helper's port (`<ip>:<port>`, as the other routes take it)
     // is still that console: joined as it was, it named no host and read as "absent".
     let ip = crate::install::console_id(ip);
@@ -113,10 +135,14 @@ pub fn probe(ip: &str, port: u16, connect_timeout: Duration, reply_timeout: Dura
         .into_iter()
         .find_map(|sa| TcpStream::connect_timeout(&sa, connect_timeout).ok())
     else {
-        ps5upload_core::loader_gate::note_probe(&ip, port, false);
+        if record {
+            ps5upload_core::loader_gate::note_probe(&ip, port, false);
+        }
         return Health::Absent;
     };
-    ps5upload_core::loader_gate::note_probe(&ip, port, true);
+    if record {
+        ps5upload_core::loader_gate::note_probe(&ip, port, true);
+    }
     let _ = c.set_write_timeout(Some(connect_timeout));
     let _ = c.set_read_timeout(Some(reply_timeout));
     if c.write_all(PROBE).is_err() {
@@ -590,7 +616,7 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
             while Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(500));
                 let now = elfldr_pids(&mgmt).unwrap_or_default().0;
-                let answering = probe(
+                let answering = probe_own_restart(
                     host,
                     LOADER_PORT,
                     Duration::from_secs(2),
@@ -619,7 +645,7 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
             while Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(500));
                 let now = elfldr_pids(&mgmt).unwrap_or_default().0;
-                let answering = probe(
+                let answering = probe_own_restart(
                     host,
                     LOADER_PORT,
                     Duration::from_secs(2),

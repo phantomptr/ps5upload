@@ -197,7 +197,7 @@ export function NpSignInSection({
         pick: async () => (await choose())?.path ?? null,
       });
     } catch (e) {
-      setError(from === "project" ? npFetchErrorText(tr, e) : humanizeCaught(e));
+      setError(from === "project" ? npFetchErrorText(tr, e, desktop) : humanizeCaught(e));
       return;
     } finally {
       setBusy(null);

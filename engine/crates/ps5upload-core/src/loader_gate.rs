@@ -41,6 +41,14 @@ struct Boot {
     /// the helper's first answer after that opens the window too (#1265: a boot in which no
     /// check happened to find the loader open never opened it).
     gone: bool,
+    /// A window was already opened for a loader that was not up yet on a console that answers
+    /// ([`note_loader_not_up_yet`]); not again until the loader or the helper is seen.
+    blind_used: bool,
+}
+
+/// Whether a window opened at `at` is still running.
+fn running(at: Option<Instant>) -> bool {
+    at.is_some_and(|at| at.elapsed() < BOOT_QUIET)
 }
 
 fn boots() -> MutexGuard<'static, HashMap<String, Boot>> {
@@ -59,6 +67,7 @@ pub fn note_loader(host: &str, open: bool) {
         b.saw_closed = true;
         b.opened_at = None;
     } else if b.saw_closed && b.opened_at.is_none() {
+        b.blind_used = false;
         b.opened_at = Some(Instant::now());
         b.gone = false;
         crate::core_log!(
@@ -69,11 +78,36 @@ pub fn note_loader(host: &str, open: bool) {
     }
 }
 
-/// The console stopped answering at all (off, rest mode, another network): its next loader is a
-/// start.
+/// The console stopped answering at all (off, rest mode, another network), or its helper's port
+/// gave no answer: when it answers again it may be starting ([`helper_back`]).
+///
+/// Nothing else changes (#1265, 13.1.43): this used to also count as a closed loader, so on a
+/// console whose helper had not come up yet every failed status check wiped the running window
+/// and the next check re-opened it; the window never ended and the helper was never sent. A
+/// loader that really went away is seen closed by the next loader check.
 pub fn note_console_gone(host: &str) {
-    note_loader(host, false);
     boots().entry(key(host)).or_default().gone = true;
+}
+
+/// A loader check found nothing on the loader port of a console that does answer (its helper's
+/// port refused): it may be starting and about to load its own boot list, and the check that
+/// would see the loader come up is itself a connection that can land on the list's next
+/// payload (#1265: the helper's turn came seconds after the loader). The loader is left alone
+/// for [`BOOT_QUIET`] from now, without that connection; once, until the loader or the helper
+/// is seen. A console with no loader at all only waits this once.
+pub fn note_loader_not_up_yet(host: &str) {
+    let mut map = boots();
+    let b = map.entry(key(host)).or_default();
+    if b.blind_used || running(b.opened_at) {
+        return;
+    }
+    b.blind_used = true;
+    b.opened_at = Some(Instant::now());
+    crate::core_log!(
+        "loader port: {} answers but its loader is not up yet; left alone for {} s in case the console is starting its own payloads",
+        crate::events::console_host(host),
+        BOOT_QUIET.as_secs()
+    );
 }
 
 /// The helper on `host` answered after the console was gone: it is starting (the helper is in
@@ -84,8 +118,12 @@ fn helper_back(host: &str) {
     let Some(b) = map.get_mut(&key(host)) else {
         return;
     };
-    if b.gone && b.opened_at.is_none() {
-        b.gone = false;
+    if !b.gone {
+        return;
+    }
+    b.gone = false;
+    b.blind_used = false;
+    if !running(b.opened_at) {
         b.opened_at = Some(Instant::now());
         crate::core_log!(
             "loader port: {} is back (its helper answered); left alone for {} s while the console may still load its own payloads",
@@ -97,10 +135,13 @@ fn helper_back(host: &str) {
 
 /// Whether `host`'s loader came up less than [`BOOT_QUIET`] ago.
 fn booting(host: &str) -> bool {
-    boots()
-        .get(&key(host))
-        .and_then(|b| b.opened_at)
-        .is_some_and(|at| at.elapsed() < BOOT_QUIET)
+    running(boots().get(&key(host)).and_then(|b| b.opened_at))
+}
+
+/// Test seam: forgets what was seen of `host`'s loader.
+#[doc(hidden)]
+pub fn tests_forget_boot(host: &str) {
+    boots().remove(&key(host));
 }
 
 /// Test seam: makes `host`'s loader look as if it came up `by` earlier.
@@ -407,10 +448,61 @@ mod tests {
             None,
             "past the window the loader is asked again"
         );
-        // Gone again (off, rest): the next open is a new start.
+        // Gone again (off, rest): its loader is seen closed, and the next open is a new start.
         note_console_gone(host);
+        note_loader(host, false);
         note_loader(host, true);
         assert!(quiet(host).is_some_and(|q| q.booting));
+    }
+
+    #[test]
+    fn failed_status_checks_do_not_keep_the_window_open_while_the_helper_is_missing() {
+        // #1265, 13.1.43: the helper's turn in the boot list was lost, and every failed status
+        // check wiped the window so the next check re-opened it: the helper was never sent.
+        let host = "gate-loop.invalid";
+        note_loader(host, false);
+        note_loader(host, true);
+        assert!(quiet(host).is_some_and(|q| q.booting));
+        note_console_gone(host);
+        assert!(
+            quiet(host).is_some_and(|q| q.booting),
+            "the window keeps running"
+        );
+        tests_age_boot(host, BOOT_QUIET + Duration::from_secs(1));
+        assert_eq!(quiet(host), None, "and ends");
+        // Still no helper: more failed checks, the loader still open. Not a new start.
+        note_console_gone(host);
+        note_loader(host, true);
+        note_console_gone(host);
+        note_loader(host, true);
+        assert_eq!(quiet(host), None, "the app may send the helper now");
+    }
+
+    #[test]
+    fn a_console_that_answers_without_a_loader_is_left_alone_once_without_a_connection() {
+        // #1265: the check that saw the loader come up landed on the helper's turn.
+        let host = "gate-blind.invalid";
+        note_loader(host, false);
+        note_loader_not_up_yet(host);
+        let q = quiet(host).expect("held before the loader is seen");
+        assert!(q.booting);
+        tests_age_boot(host, BOOT_QUIET + Duration::from_secs(1));
+        assert_eq!(quiet(host), None);
+        // The loader came up meanwhile (the boot list ran): not a second window.
+        note_loader(host, true);
+        assert_eq!(quiet(host), None);
+
+        // A console with no loader at all waits once, then is asked as before.
+        let bare = "gate-bare.invalid";
+        note_loader(bare, false);
+        note_loader_not_up_yet(bare);
+        tests_age_boot(bare, BOOT_QUIET + Duration::from_secs(1));
+        note_loader(bare, false);
+        note_loader_not_up_yet(bare);
+        assert_eq!(quiet(bare), None, "once");
+        // Someone starts its loader by hand later: that is a start, as before.
+        note_loader(bare, true);
+        assert!(quiet(bare).is_some_and(|q| q.booting));
     }
 
     #[test]

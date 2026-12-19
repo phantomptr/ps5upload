@@ -109,11 +109,18 @@ fn loader_seen(console: &str, addr: &str, loader_port: u16) -> LoaderSeen {
     let host = crate::pool::host_of(addr);
     note_probe(&host, loader_port, up);
     note_probe(console, loader_port, up);
-    if up {
-        LoaderSeen::Up
-    } else {
-        LoaderSeen::Down
+    if !up {
+        return LoaderSeen::Down;
     }
+    // #1265: this very check may have seen the loader come up; the answer says "starting",
+    // not "press Send helper", from the same moment.
+    if quiet(console)
+        .or_else(|| quiet(addr))
+        .is_some_and(|q| q.booting)
+    {
+        return LoaderSeen::Booting;
+    }
+    LoaderSeen::Up
 }
 
 /// Whether a payload loader answers on the console's port 9021 (one connect, a second at
@@ -333,10 +340,18 @@ pub fn require_in_traced(
                 // an awake console with no loader up.
                 match pool.ddp_code(console) {
                     Some(CODE_STANDBY) => (console_rest_mode(), Some(Power::Rest)),
-                    Some(CODE_AWAKE) => (
-                        helper_not_ava1_because(HELPER_DOWN_LOADER_DOWN_MESSAGE),
-                        Some(Power::Awake),
-                    ),
+                    Some(CODE_AWAKE) => {
+                        // #1265: awake, but no loader yet: it may be starting, and the check
+                        // that would see its loader come up could land on its boot list. Left
+                        // alone for a while without that check (once).
+                        let host = crate::pool::host_of(&pool.addr_for(console));
+                        ps5upload_core::loader_gate::note_loader_not_up_yet(&host);
+                        ps5upload_core::loader_gate::note_loader_not_up_yet(console);
+                        (
+                            helper_not_ava1_because(HELPER_DOWN_LOADER_DOWN_MESSAGE),
+                            Some(Power::Awake),
+                        )
+                    }
                     _ => (
                         helper_not_ava1_because(HELPER_DOWN_LOADER_DOWN_MESSAGE),
                         None,
@@ -628,6 +643,10 @@ mod tests {
             return;
         }
         for (tag, code, power) in [("200", Some(200), Some(Power::Awake)), ("none", None, None)] {
+            // An awake console with no loader is then left alone for a while (#1265): each
+            // case starts from a console the engine has not seen.
+            ps5upload_core::loader_gate::tests_forget_boot("c");
+            ps5upload_core::loader_gate::tests_forget_boot("127.0.0.1");
             let (p, _, d) = refusing(tag, code);
             let f = require_in(&p, "c", gen::CAP_DATA_PLANE).unwrap_err();
             assert_eq!(f.reason, "helper_not_ava1", "{tag}");

@@ -11271,6 +11271,7 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "profile.np.confirm_build": "Envía np-fake-signin {version} (versión para PS5, SHA-256 {sha}…), de la página del proyecto.",
 "profile.np.stale": "No se pudo acceder a la página del proyecto ahora mismo, así que se envía la copia que ya hay en este ordenador.",
 "profile.np.use_file": "Usar un archivo en su lugar…",
+"profile.np.fetch_web": "No se pudo obtener np-fake-signin de su página del proyecto ({error}). Un archivo que descargues tú solo se puede enviar desde la app de escritorio de PS5Upload: descarga {file} ({min} o posterior) de {page} y pulsa «Usar un archivo en su lugar…» en la página Cuentas de la app de escritorio.",
 "profile.np.build_here": "Envía np-fake-signin {version} (versión para PS5), o una más nueva si el proyecto la tiene.",
 "profile.np.build_none": "Iniciar sesión obtiene la versión más reciente de np-fake-signin para PS5 de la página del proyecto.",
 "play_setup_check_title": "Tras el reinicio: comprobando el inicio de sesión",

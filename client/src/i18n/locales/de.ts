@@ -11330,6 +11330,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "profile.np.confirm_build": "Sendet np-fake-signin {version} (PS5-Build, SHA-256 {sha}…) von der Projektseite.",
 "profile.np.stale": "Die Projektseite war gerade nicht erreichbar, daher wird die Kopie gesendet, die schon auf diesem Computer liegt.",
 "profile.np.use_file": "Stattdessen eine Datei nutzen…",
+"profile.np.fetch_web": "np-fake-signin konnte nicht von seiner Projektseite geladen werden ({error}). Eine selbst heruntergeladene Datei lässt sich nur aus der PS5Upload-Desktop-App senden: Lade {file} ({min} oder neuer) von {page} herunter und drücke dann auf der Konten-Seite der Desktop-App „Stattdessen eine Datei nutzen…“.",
 "profile.np.build_here": "Sendet np-fake-signin {version} (PS5-Build) oder ein neueres, falls das Projekt eines hat.",
 "profile.np.build_none": "Anmelden holt den neuesten PS5-Build von np-fake-signin von der Projektseite.",
 "play_setup_check_title": "Nach dem Neustart: Anmeldung wird geprüft",

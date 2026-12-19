@@ -11554,6 +11554,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "profile.np.confirm_build": "Wysyła np-fake-signin {version} (wersja na PS5, SHA-256 {sha}…), ze strony projektu.",
 "profile.np.stale": "Strona projektu jest teraz nieosiągalna, więc wysyłana jest kopia, która już jest na tym komputerze.",
 "profile.np.use_file": "Użyj pliku…",
+"profile.np.fetch_web": "Nie udało się pobrać np-fake-signin z jego strony projektu ({error}). Plik pobrany samodzielnie można wysłać tylko z aplikacji PS5Upload na komputer: pobierz {file} ({min} lub nowszy) ze strony {page}, a potem na stronie Konta w aplikacji na komputer naciśnij „Użyj pliku…”.",
 "profile.np.build_here": "Wysyła np-fake-signin {version} (wersja na PS5) albo nowszą, jeśli projekt ją ma.",
 "profile.np.build_none": "Zaloguj pobiera najnowszą wersję np-fake-signin na PS5 ze strony projektu.",
 "play_setup_check_title": "Po restarcie: sprawdzanie logowania",

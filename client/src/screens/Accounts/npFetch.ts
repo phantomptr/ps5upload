@@ -162,7 +162,24 @@ export async function signInCopy(
 }
 
 /** Why the project's build could not be had, in the user's words. */
-export function npFetchErrorText(tr: Translator, e: unknown): string {
+export function npFetchErrorText(tr: Translator, e: unknown, desktop = true): string {
+  // #1290: the web UI (Docker) has no "Use a file instead…", so its text must not send people
+  // to it.
+  if (!desktop) {
+    return tr(
+      "profile.np.fetch_web",
+      {
+        error:
+          e instanceof NpFetchError && e.why === "old"
+            ? `${e.detail} < ${NP_MIN_VERSION}`
+            : detailOf(e),
+        page: NP_FAKE_SIGNIN_PAGE,
+        file: NP_FAKE_SIGNIN_FILE,
+        min: NP_MIN_VERSION,
+      },
+      "Couldn't get np-fake-signin from its project page ({error}). A file you download yourself can only be sent from the PS5Upload desktop app: download {file} ({min} or later) from {page}, then press Use a file instead… on the desktop app's Accounts page.",
+    );
+  }
   if (e instanceof NpFetchError && e.why === "old") {
     return tr(
       "profile.np.fetch_old",
