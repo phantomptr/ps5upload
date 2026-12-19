@@ -50,7 +50,7 @@ import { splitLangLists } from "./postcss/langLists.mjs";
 import { appcacheManifest, serviceWorkerSource } from "./src/console/offline/offlineCopy.ts";
 
 const RAW_BUDGET = 976 * 1024; // 784 until 13.0.0 (free-space extract, save sync, console queue), 816 until Play Rooms, 848 until the Games grid, 872 until 13.1.0, 968 until 13.1.45 (the thank-you list grew past it: 968.1 KiB)
-const GZIP_BUDGET = 276 * 1024; // ruling R19 (was 150 KiB), 220 until the converter's sentences, 224 until 13.0.0, 232 until Play Rooms, 240 until the Games grid, 248 until 13.1.0
+const GZIP_BUDGET = 277 * 1024; // 277 until TorBox on the console (Games). ruling R19 (was 150 KiB), 220 until the converter's sentences, 224 until 13.0.0, 232 until Play Rooms, 240 until the Games grid, 248 until 13.1.0
 const TOKENS_ID = "virtual:pc-tokens.css";
 
 /** The `{…}` body that starts at `open` (the index of a "{"), braces balanced. */

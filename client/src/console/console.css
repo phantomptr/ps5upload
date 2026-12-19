@@ -1083,6 +1083,46 @@ button {
   opacity: 0.55;
 }
 
+/* ---- TorBox ---- */
+.cw-torbox-signin {
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.8rem;
+}
+.cw-torbox-code {
+  font-size: 2.4rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  margin: 0.3rem 0;
+}
+.cw-torbox-item {
+  padding: 0.7rem 1rem;
+  margin-bottom: 0.6rem;
+}
+.cw-torbox-name {
+  font-weight: 600;
+  margin-bottom: 0.4rem;
+  overflow-wrap: anywhere;
+}
+.cw-torbox-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+.cw-torbox-file-name {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
+.cw-torbox .cw-quick .cw-button[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+.cw-torbox .cw-button[aria-disabled="true"] {
+  opacity: 0.55;
+}
+
 /* ---- Settings ---- */
 .cw-setting {
   margin-bottom: 0.8rem;

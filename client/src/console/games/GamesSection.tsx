@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { Gamepad2, LibraryBig } from "lucide-react";
+import { Download, Gamepad2, LibraryBig } from "lucide-react";
 
 import { Library } from "../library/Library";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
 import { CardSizeButton, useCardSize } from "../ui/cardSize";
+import { TorBox } from "../torbox/TorBox";
 import { Games } from "./Games";
 
-export type GamesView = "installed" | "library";
+export type GamesView = "installed" | "library" | "torbox";
 
 /** The view a Games opening asks for: Installed when opened with view=installed (a game's
  *  "Start, hide or uninstall"), else the Library grid (#1073: installed games and the games on
@@ -54,9 +55,20 @@ export function GamesSection({ ctx }: { ctx: SectionContext }) {
         <Gamepad2 aria-hidden />
         <span>{t("cw_games_view_installed")}</span>
       </button>
+      <button
+        type="button"
+        className="cw-focusable cw-button"
+        aria-pressed={view === "torbox"}
+        data-action="games-view-torbox"
+        onClick={() => setView("torbox")}
+      >
+        <Download aria-hidden />
+        <span>{t("cw_torbox_title")}</span>
+      </button>
       <CardSizeButton size={cards} onSize={setCards} />
     </div>
   );
+  if (view === "torbox") return <TorBox switcher={switcher} />;
   return view === "library" ? (
     <Library
       scan={scan}
