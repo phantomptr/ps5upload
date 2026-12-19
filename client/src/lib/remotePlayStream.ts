@@ -618,6 +618,9 @@ export function playRumble(
   return played;
 }
 
+/** A rumble level is played again this often while it holds (each play lasts a second). */
+export const RUMBLE_HOLD_MS = 800;
+
 /** A pad's vibration actuator, if the browser gives it one. */
 function vibrationActuator(g: Gamepad | null): GamepadHapticActuator | null | undefined {
   return (g as (Gamepad & { vibrationActuator?: GamepadHapticActuator | null }) | null)?.vibrationActuator;
@@ -2857,6 +2860,16 @@ export class RemotePlayStream {
    *  the session's record as played only where it really went to a pad. */
   private rumbleOut(strong: number, weak: number, counted: boolean): void {
     this.rumbling = strong > 0 || weak > 0;
+    // A level holds until the console changes it, as on a controller on the PS5 itself; the
+    // browser plays one for a second (playRumble), so a steady one is played again before that.
+    if (this.rumbleHold) clearTimeout(this.rumbleHold);
+    this.rumbleHold = null;
+    if (this.rumbling) {
+      this.rumbleHold = setTimeout(() => {
+        this.rumbleHold = null;
+        if (this.rumbling && this.pictureOn) this.rumbleOut(strong, weak, false);
+      }, RUMBLE_HOLD_MS);
+    }
     const pads = this.o.gamepads?.() ?? navigator.getGamepads?.() ?? [];
     if (counted && this.feedback.rumble_pads === undefined) {
       const seen = rumblePads(pads);
@@ -2881,6 +2894,9 @@ export class RemotePlayStream {
       log.info("remote-play", `rumble: ${where}${this.o.dualSense ? " (DualSense mode)" : ""}`);
     });
   }
+
+  /** Playing the current rumble level again before the browser's second runs out. */
+  private rumbleHold: ReturnType<typeof setTimeout> | null = null;
 
   /** Stop the motors (the stream paused, the window was left, the page went away). */
   private stopRumble(): void {

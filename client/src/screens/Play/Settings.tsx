@@ -677,6 +677,24 @@ export function SettingsBody({ tab, running }: { tab: SettingsTab; running: bool
             { value: "off", label: tr("rp_touch_off", undefined, "Never") },
           ]}
         />
+        {typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches && (
+          <Select
+            label={tr("rp_screen_touchpad", undefined, "Screen as the touchpad")}
+            value={prefs.screenTouchpad}
+            onChange={(e) => setPrefs({ screenTouchpad: e.target.value as RpPrefs["screenTouchpad"] })}
+            options={[
+              { value: "off", label: tr("rp_screen_touchpad_off", undefined, "Off") },
+              { value: "whole", label: tr("rp_screen_touchpad_whole", undefined, "Whole screen") },
+              { value: "halves", label: tr("rp_screen_touchpad_halves", undefined, "Each half") },
+            ]}
+            hint={tr(
+              "rp_screen_touchpad_hint",
+              undefined,
+              "For a controller attached to the phone: in full screen, with the on-screen controller hidden, touching the screen is the controller's touchpad and a tap presses it. Each half: either side of the screen is the whole touchpad.",
+            )}
+            data-testid="rp-screen-touchpad-mode"
+          />
+        )}
         {prefs.touchControls !== "off" && (
           <label className="flex flex-col gap-1 text-xs font-medium">
             {tr("rp_tp_speed", undefined, "Touchpad speed")}

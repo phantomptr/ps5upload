@@ -15,7 +15,7 @@
 
 import type { MotionReading } from "./motion";
 
-import { isMobile } from "./platform";
+import { isMobile, isWindows } from "./platform";
 import { touchAt } from "./remotePlayStream";
 import { isTauriEnv } from "./tauriEnv";
 
@@ -77,6 +77,22 @@ export const DS4_PIDS = [0x05c4, 0x09cc, 0x0ba0] as const;
 export const DS4_ADAPTER_PID = 0x0ba0;
 /** The controllers whose touchpad is read. */
 export const TOUCHPAD_PIDS: readonly number[] = [...DUALSENSE_PIDS, ...DS4_PIDS];
+
+/** The feature report whose read switches a pad on Bluetooth from its short report (no fingers)
+ *  to the full one: 0x02 on a DualShock 4, 0x05 on a DualSense (as the desktop app's reader,
+ *  src-tauri pad_touchpad.rs). None on Windows, where the system's own reading of the pad would
+ *  lose its buttons. */
+export function fullReportFeature(productId: number, windows: boolean): number | null {
+  if (windows) return null;
+  if ((DS4_PIDS as readonly number[]).includes(productId)) return 0x02;
+  if ((DUALSENSE_PIDS as readonly number[]).includes(productId)) return 0x05;
+  return null;
+}
+
+/** Bluetooth's short report: id 1 and shorter than USB's 64 bytes (id included). */
+export function isShortReport(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x01 && bytes.length < 64;
+}
 
 export interface Finger {
   id: number;
@@ -292,6 +308,7 @@ interface HidDeviceLike extends EventTarget {
   vendorId: number;
   productId: number;
   open(): Promise<void>;
+  receiveFeatureReport?(reportId: number): Promise<DataView>;
 }
 interface HidLike {
   getDevices(): Promise<HidDeviceLike[]>;
@@ -329,11 +346,18 @@ async function watch(d: HidDeviceLike): Promise<boolean> {
   // Two calls at once (a pick while the granted ones open): the first one has it.
   if (watched.has(d)) return true;
   const follower = new Follower();
+  let askedFull = false;
   const onReport = (ev: Event) => {
     const e = ev as HidInputReportEventLike;
     const bytes = new Uint8Array(e.data.byteLength + 1);
     bytes[0] = e.reportId;
     bytes.set(new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength), 1);
+    // On Bluetooth in the short report: ask once for the full one, which has the fingers.
+    if (!askedFull && isShortReport(bytes)) {
+      askedFull = true;
+      const id = fullReportFeature(d.productId, isWindows());
+      if (id !== null) d.receiveFeatureReport?.(id).catch(() => {});
+    }
     const r = parseTouchReport(d.productId, bytes);
     if (!r) return;
     const n = follower.next(r);

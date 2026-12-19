@@ -103,12 +103,16 @@ use ps5upload_core::rp_stream::{
 };
 use tokio::sync::mpsc;
 
-/// Video frames queued for a page. At 60 fps this is ~100 ms: enough to ride
-/// out a hiccup, never seconds of backlog.
-const VIDEO_QUEUE: usize = 6;
-/// For a page in low-latency mode: ~33 ms at 60 fps. A busy network costs it
-/// more skips to the next keyframe.
-const VIDEO_QUEUE_LOW_LATENCY: usize = 2;
+/// Video frames queued for a page: ~170 ms at 60 fps. Only a page that is held up fills it (the
+/// queue is empty while it keeps up, so it adds no delay then), and a full queue costs every
+/// frame up to the next keyframe: a freeze of a second or more (seen: a Mac page held up 50-200 ms
+/// about ten times an hour, 700-900 frames skipped). The page works through a short backlog
+/// itself and shows the newest (remotePlayStream.ts BacklogGate), so riding out the hiccup is
+/// far shorter than the skip.
+const VIDEO_QUEUE: usize = 10;
+/// For a page in low-latency mode: ~130 ms at 60 fps. It was 2 (33 ms): every hiccup longer than
+/// that became a freeze to the next keyframe.
+const VIDEO_QUEUE_LOW_LATENCY: usize = 8;
 /// Audio frames (100/s), status, rumble and light bar.
 const CTL_QUEUE: usize = 512;
 const DEFAULT_KEEP_ALIVE: Duration = Duration::from_secs(60);

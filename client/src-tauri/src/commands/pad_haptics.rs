@@ -23,10 +23,16 @@ use std::sync::Mutex;
 pub const IN_RATE: u32 = 3000;
 pub const OUT_RATE: u32 = 48000;
 const RATIO: usize = (OUT_RATE / IN_RATE) as usize;
-/// Played frames kept ready after a gap before playing starts again (20 ms: the console's
-/// frames come in bursts), and the most kept (anything older is dropped, so haptics never lag).
-const PREFILL: usize = OUT_RATE as usize / 50;
-const MAX_QUEUED: usize = OUT_RATE as usize / 12;
+/// Played frames kept ready after a gap before playing starts again: 40 ms. The frames come in
+/// bursts (they pass through the page, which is held up now and then), and 20 ms ran dry over and
+/// over: the actuators stopped and started, a buzzy, broken feel instead of the game's. 40 ms is
+/// about what the game's sound waits too, so the two stay together.
+const PREFILL: usize = OUT_RATE as usize / 25;
+/// The most kept: past this (150 ms) a burst is cut back to `PREFILL * 2`, the oldest dropped, so
+/// haptics never trail the game for long. Cut back only to the cap (as before), one burst left
+/// them that far behind until the stream next ran dry.
+const MAX_QUEUED: usize = OUT_RATE as usize * 3 / 20;
+const AFTER_CUT: usize = PREFILL * 2;
 
 /// Names the controller's audio device goes by: "DualSense Wireless Controller" on macOS and
 /// Windows, "Wireless Controller" (ALSA's card) on Linux.
@@ -81,8 +87,10 @@ impl Queue {
 
     pub fn push(&mut self, pcm: &[u8]) {
         self.up.push(pcm, &mut self.frames);
-        let over = self.frames.len().saturating_sub(MAX_QUEUED);
-        self.frames.drain(..over);
+        if self.frames.len() > MAX_QUEUED {
+            let over = self.frames.len() - AFTER_CUT;
+            self.frames.drain(..over);
+        }
     }
 
     /// Fill `out` (interleaved, `channels` per frame) with the haptics on channels 3 and 4.
@@ -368,14 +376,16 @@ mod tests {
     fn haptics_go_to_channels_3_and_4_after_a_prefill() {
         let mut q = Queue::new();
         q.push(&frame(&[(32767, -32768); 30]));
-        // 480 frames queued, under the 960-frame prefill: silence.
+        // 480 frames queued, under the 1920-frame prefill: silence.
         let mut out = vec![1.0f32; 4 * 8];
         q.fill(&mut out, 4, |v| v);
         assert!(out.iter().all(|&s| s == 0.0));
-        q.push(&frame(&[(32767, -32768); 30]));
-        let mut out = vec![1.0f32; 4 * 960];
+        for _ in 0..3 {
+            q.push(&frame(&[(32767, -32768); 30]));
+        }
+        let mut out = vec![1.0f32; 4 * 1920];
         q.fill(&mut out, 4, |v| v);
-        let last = &out[4 * 959..];
+        let last = &out[4 * 1919..];
         assert_eq!(last[0], 0.0);
         assert_eq!(last[1], 0.0);
         assert!((last[2] - 32767.0 / 32768.0).abs() < 1e-6);
@@ -389,10 +399,15 @@ mod tests {
     #[test]
     fn the_queue_never_lags_more_than_its_cap() {
         let mut q = Queue::new();
-        for _ in 0..50 {
+        // 15 frames of 10 ms fill it to the cap; the 16th goes over and it is cut back.
+        for _ in 0..16 {
             q.push(&[0u8; 120]);
         }
-        assert_eq!(q.frames.len(), MAX_QUEUED);
+        assert_eq!(q.frames.len(), AFTER_CUT);
+        for _ in 0..50 {
+            q.push(&[0u8; 120]);
+            assert!(q.frames.len() <= MAX_QUEUED);
+        }
     }
 
     #[test]
