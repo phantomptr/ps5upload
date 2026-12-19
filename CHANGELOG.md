@@ -4,8 +4,9 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.46
 
+- **TorBox in the desktop app.** Sign in to TorBox with the code it shows, browse your torrents, web downloads and usenet items, and send a finished package to the PS5, which downloads it itself. Other files are listed but not sent yet. The key stays on this computer. Tested against a stand-in for TorBox's API, not yet with a real account or a console.
 - **Swipes on a DualShock 4's or DualSense's touchpad reach the game over Bluetooth.** On a Mac, a DualShock 4 on Bluetooth sent only presses of its touchpad, never where the finger was, so a game's swipe (like swipe up for the guiding wind) did nothing. PS5Upload now asks the controller for its full report, which has the fingers, on the Mac, on Linux and in Chrome or Edge. Tested on a Mac with a DualShock 4 on Bluetooth: swipes work and every button and stick still does. On Windows a controller on Bluetooth still gives only the press; use a cable there for swipes. Not tested with a DualSense on Bluetooth yet.
 - **Shift + drag on the picture swipes while the mouse is captured.** With the picture holding the mouse, the drag stayed one point on the touchpad; it now moves the finger.
 - **Smoother vibration.** A DualSense on a cable plays the game's haptics on its own actuators, as on the PS5 itself, but the app kept only 20 ms ready, and the haptics come in bursts, so the actuators kept stopping and starting: a buzzy, broken feel. It now keeps 40 ms ready (about what the game's sound waits) and never falls far behind. For other controllers, a steady rumble now lasts as long as the game asks instead of stopping after a second. Not felt on a controller yet.
