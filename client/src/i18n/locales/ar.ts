@@ -11317,6 +11317,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "profile.np.confirm_build": "يرسل np-fake-signin {version} (إصدار PS5، SHA-256 {sha}…) من صفحة المشروع.",
 "profile.np.stale": "تعذّر الوصول إلى صفحة المشروع الآن، لذا تُرسَل النسخة الموجودة على هذا الحاسوب.",
 "profile.np.use_file": "استخدام ملف بدلًا من ذلك…",
+"profile.np.fetch_web": "تعذّر جلب np-fake-signin من صفحة مشروعه ({error}). لا يمكن إرسال ملف تنزّله بنفسك إلا من تطبيق PS5Upload لسطح المكتب: نزّل {file} ({min} أو أحدث) من {page}، ثم اضغط «استخدام ملف بدلًا من ذلك…» في صفحة الحسابات في تطبيق سطح المكتب.",
 "profile.np.build_here": "يرسل np-fake-signin {version} (إصدار PS5)، أو إصدارًا أحدث إن كان لدى المشروع.",
 "profile.np.build_none": "يجلب «تسجيل الدخول» أحدث إصدار لـ PS5 من np-fake-signin من صفحة المشروع.",
 "play_setup_check_title": "بعد إعادة التشغيل: جارٍ التحقق من تسجيل الدخول",

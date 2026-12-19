@@ -11326,6 +11326,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "profile.np.confirm_build": "Mengirim np-fake-signin {version} (build PS5, SHA-256 {sha}…), dari halaman proyeknya.",
 "profile.np.stale": "Halaman proyeknya tidak bisa dihubungi barusan, jadi salinan yang sudah ada di komputer ini yang dikirim.",
 "profile.np.use_file": "Pakai file saja…",
+"profile.np.fetch_web": "Tidak bisa mengambil np-fake-signin dari halaman proyeknya ({error}). File yang Anda unduh sendiri hanya bisa dikirim dari aplikasi desktop PS5Upload: unduh {file} ({min} atau lebih baru) dari {page}, lalu tekan \"Pakai file saja…\" di halaman Akun aplikasi desktop.",
 "profile.np.build_here": "Mengirim np-fake-signin {version} (build PS5), atau yang lebih baru jika proyeknya punya.",
 "profile.np.build_none": "Masuk mengambil build PS5 terbaru np-fake-signin dari halaman proyeknya.",
 "play_setup_check_title": "Setelah dimulai ulang: memeriksa proses masuk",

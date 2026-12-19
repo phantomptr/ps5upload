@@ -11332,6 +11332,7 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "profile.np.confirm_build": "Envia o np-fake-signin {version} (versão para PS5, SHA-256 {sha}…), da página do projeto.",
 "profile.np.stale": "Não foi possível acessar a página do projeto agora, então é enviada a cópia que já está neste computador.",
 "profile.np.use_file": "Usar um arquivo…",
+"profile.np.fetch_web": "Não foi possível obter o np-fake-signin da página do projeto ({error}). Um arquivo que você baixa por conta própria só pode ser enviado pelo app para computador do PS5Upload: baixe {file} ({min} ou mais recente) em {page} e toque em \"Usar um arquivo…\" na página Contas do app para computador.",
 "profile.np.build_here": "Envia o np-fake-signin {version} (versão para PS5), ou uma mais nova se o projeto tiver.",
 "profile.np.build_none": "Conectar baixa a versão mais recente do np-fake-signin para PS5 da página do projeto.",
 "play_setup_check_title": "Depois do reinício: conferindo o login",

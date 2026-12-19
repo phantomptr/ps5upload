@@ -11319,6 +11319,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "profile.np.confirm_build": "Gửi np-fake-signin {version} (bản PS5, SHA-256 {sha}…), từ trang dự án.",
 "profile.np.stale": "Không vào được trang dự án lúc này, nên bản sao đã có trên máy tính này sẽ được gửi.",
 "profile.np.use_file": "Dùng tệp khác…",
+"profile.np.fetch_web": "Không lấy được np-fake-signin từ trang dự án ({error}). Tệp bạn tự tải về chỉ gửi được từ ứng dụng PS5Upload trên máy tính: tải {file} ({min} trở lên) từ {page}, rồi nhấn \"Dùng tệp khác…\" ở trang Tài khoản của ứng dụng trên máy tính.",
 "profile.np.build_here": "Gửi np-fake-signin {version} (bản PS5), hoặc bản mới hơn nếu dự án có.",
 "profile.np.build_none": "Đăng nhập sẽ tải bản PS5 mới nhất của np-fake-signin từ trang dự án.",
 "play_setup_check_title": "Sau khi khởi động lại: đang kiểm tra đăng nhập",

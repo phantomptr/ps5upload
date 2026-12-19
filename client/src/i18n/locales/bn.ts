@@ -11317,6 +11317,7 @@ backup_restore_partial: "{count}টি ফাইল পুনরুদ্ধা�
 "profile.np.confirm_build": "প্রজেক্ট পেজ থেকে np-fake-signin {version} (PS5 বিল্ড, SHA-256 {sha}…) পাঠায়।",
 "profile.np.stale": "এই মুহূর্তে প্রজেক্ট পেজে পৌঁছানো গেল না, তাই এই কম্পিউটারে আগে থেকে থাকা কপিটি পাঠানো হচ্ছে।",
 "profile.np.use_file": "এর বদলে ফাইল ব্যবহার করুন…",
+"profile.np.fetch_web": "np-fake-signin এর প্রজেক্ট পেজ থেকে আনা যায়নি ({error})। নিজে ডাউনলোড করা ফাইল শুধু PS5Upload ডেস্কটপ অ্যাপ থেকেই পাঠানো যায়: {page} থেকে {file} ({min} বা নতুন) ডাউনলোড করুন, তারপর ডেস্কটপ অ্যাপের Accounts পেজে \"এর বদলে ফাইল ব্যবহার করুন…\" চাপুন।",
 "profile.np.build_here": "np-fake-signin {version} (PS5 বিল্ড) পাঠায়, অথবা প্রজেক্টে নতুন থাকলে সেটি।",
 "profile.np.build_none": "সাইন ইন প্রজেক্ট পেজ থেকে np-fake-signin-এর সর্বশেষ PS5 বিল্ড আনে।",
 "play_setup_check_title": "রিস্টার্টের পরে: সাইন ইন যাচাই হচ্ছে",

@@ -230,3 +230,13 @@ describe("version and file checks", () => {
     expect(isPs5Build("np-fake-signin.elf")).toBe(false);
   });
 });
+
+describe("the web UI's fetch errors (#1290)", () => {
+  it("never point at the desktop-only file button as if it were here", () => {
+    const text = npFetchErrorText(tr, new Error("HTTP 403"), false);
+    expect(text).toContain("desktop app");
+    expect(text).toContain("HTTP 403");
+    expect(text).not.toMatch(/then press Use a file instead… and pick/);
+  });
+});
+

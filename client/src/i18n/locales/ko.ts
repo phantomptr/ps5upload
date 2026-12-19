@@ -11334,6 +11334,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "profile.np.confirm_build": "프로젝트 페이지에서 받은 np-fake-signin {version}(PS5 빌드, SHA-256 {sha}…)을 보냅니다.",
 "profile.np.stale": "지금은 프로젝트 페이지에 연결할 수 없어, 이 컴퓨터에 이미 있는 사본을 보냅니다.",
 "profile.np.use_file": "대신 파일 사용…",
+"profile.np.fetch_web": "프로젝트 페이지에서 np-fake-signin을 가져오지 못했습니다({error}). 직접 받은 파일은 PS5Upload 데스크톱 앱에서만 보낼 수 있습니다. {page}에서 {file}({min} 이상)을 받은 뒤 데스크톱 앱의 계정 페이지에서 \"대신 파일 사용…\"을 누르세요.",
 "profile.np.build_here": "np-fake-signin {version}(PS5 빌드)을 보냅니다. 프로젝트에 더 새 버전이 있으면 그것을 보냅니다.",
 "profile.np.build_none": "로그인을 누르면 프로젝트 페이지에서 np-fake-signin의 최신 PS5 빌드를 받습니다.",
 "play_setup_check_title": "다시 시작한 뒤: 로그인 확인 중",
