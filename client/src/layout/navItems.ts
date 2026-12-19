@@ -14,6 +14,7 @@
  */
 import type { LucideIcon } from "lucide-react";
 import {
+  Cloud,
   Heart,
   Plug,
   Cable,
@@ -95,6 +96,13 @@ export const NAV_ITEMS: NavItem[] = [
     key: "send_title_v2",
     fallback: "Upload & Install",
     icon: SendIcon,
+  },
+  // Your TorBox downloads, sent to the PS5 from here (the key stays on this computer).
+  {
+    to: "/torbox",
+    key: "torbox_title",
+    fallback: "TorBox",
+    icon: Cloud,
   },
   // Everything done to a game on this computer: convert it (package, image, folder), look
   // inside an image or package and edit it, or open an image as a drive. Offered everywhere:

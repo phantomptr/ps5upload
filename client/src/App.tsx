@@ -46,6 +46,7 @@ const SettingsScreen = lazyWithReload(() => import("./screens/Settings"));
 
 const MoreScreen = lazyWithReload(() => import("./screens/More"));
 const SendScreen = lazyWithReload(() => import("./screens/Send"));
+const TorBoxScreen = lazyWithReload(() => import("./screens/TorBox"));
 const WorkshopScreen = lazyWithReload(() => import("./screens/FpkgConvert"));
 const GamesScreen = lazyWithReload(() => import("./screens/Games"));
 const VolumesScreen = lazyWithReload(() => import("./screens/Volumes"));
@@ -311,6 +312,14 @@ function AppRoutes({ location }: { location: Location }) {
           element={
             <Suspense fallback={<ScreenLoader />}>
               <SendScreen />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/torbox"
+          element={
+            <Suspense fallback={<ScreenLoader />}>
+              <TorBoxScreen />
             </Suspense>
           }
         />
