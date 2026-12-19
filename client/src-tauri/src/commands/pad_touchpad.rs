@@ -15,9 +15,11 @@
 //! reconnected (seen with a DualSense Edge), so it goes with the touchpad and the page adds it to
 //! what it reads itself.
 //!
-//! Shared access: the device is opened non-exclusively on macOS (`macos-shared-device`) and
-//! never switched into another report mode, so the system's own controller support
-//! (GameController, WebView2, the Gamepad API) keeps reading it as before. The only writes are
+//! Shared access: the device is opened non-exclusively on macOS (`macos-shared-device`), so the
+//! system's own controller support (GameController, the Gamepad API) keeps reading it. A pad on
+//! Bluetooth that sends only its short report (no fingers) is asked once for its full report
+//! ([`full_report_feature`]): the system keeps reading it there (tested with a DualShock 4 on a
+//! Mac), but not on Windows, where it stays in the short report. The only writes are
 //! the adaptive triggers of a DualSense-mode session (pad_dualsense.rs), and over Bluetooth only
 //! while the pad already sends its full report. That also means a DualSense on Bluetooth gives
 //! touches and motion only when it already sends its full report (0x31): macOS does put it in
@@ -173,6 +175,24 @@ pub fn parse_touch_report(product: u16, buf: &[u8]) -> Option<TouchReport> {
         parse_ds4_report(buf, product == DS4_ADAPTER_PID)
     } else {
         parse_dualsense_report(buf)
+    }
+}
+
+/// The feature report whose read switches a pad on Bluetooth from its short report to the full
+/// one (with the fingers on the touchpad and the motion sensors), as SDL and Linux's own driver
+/// do: 0x02 (a DualShock 4's calibration), 0x05 (a DualSense's). It stays switched until it
+/// disconnects. Not on Windows: there the system's own reading of the pad (WebView2's Gamepad API
+/// goes through the HID descriptor, which knows only the short report) would lose its buttons.
+pub fn full_report_feature(product: u16) -> Option<u8> {
+    if cfg!(windows) {
+        return None;
+    }
+    if DS4_PIDS.contains(&product) {
+        Some(0x02)
+    } else if DUALSENSE_PIDS.contains(&product) {
+        Some(0x05)
+    } else {
+        None
     }
 }
 
@@ -701,6 +721,7 @@ pub(crate) mod reader {
         let mut end = ReadEnd::Stopped;
         let mut write_failed = false;
         let mut short_reports = 0u32;
+        let mut asked_full = false;
         let mut limited = false;
         while !stop.load(Ordering::Relaxed) {
             // The console's trigger effects, rumble and light bar, between two reads
@@ -759,10 +780,29 @@ pub(crate) mod reader {
             };
             if is_short_report(product, &buf[..n]) {
                 short_reports = short_reports.saturating_add(1);
+                // Ask for the full report once (#1267 swipe report: a DualShock 4 on a Mac's
+                // Bluetooth sent only the short one, so no swipe ever reached the game). Tested on
+                // a Mac with a DualShock 4: swipes work and the buttons and sticks still do.
+                if short_reports == 1 && !asked_full {
+                    asked_full = true;
+                    if let Some(id) = full_report_feature(product) {
+                        let mut f = [0u8; 64];
+                        f[0] = id;
+                        let got = dev.get_feature_report(&mut f);
+                        pad_dualsense::note(&format!(
+                            "[pad-touchpad] the {} sends Bluetooth's short report: asked for the full one ({})",
+                            pad_model(product),
+                            match got {
+                                Ok(_) => "ok".to_string(),
+                                Err(e) => e.to_string(),
+                            }
+                        ));
+                    }
+                }
                 if short_reports == SHORT_REPORTS {
                     limited = true;
                     pad_dualsense::note(&format!(
-                        "[pad-touchpad] the {} sends Bluetooth's short report: no finger \
+                        "[pad-touchpad] the {} still sends Bluetooth's short report: no finger \
                          positions, so no swipes until it is on a cable",
                         pad_model(product)
                     ));
@@ -896,6 +936,20 @@ pub fn pad_touchpad_set(app: tauri::AppHandle, on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pad_on_bluetooth_is_asked_for_its_full_report_except_on_windows() {
+        let ds4 = DS4_PIDS[0];
+        let ds = DUALSENSE_PIDS[0];
+        if cfg!(windows) {
+            assert_eq!(full_report_feature(ds4), None);
+            assert_eq!(full_report_feature(ds), None);
+        } else {
+            assert_eq!(full_report_feature(ds4), Some(0x02));
+            assert_eq!(full_report_feature(ds), Some(0x05));
+        }
+        assert_eq!(full_report_feature(0x1234), None);
+    }
 
     #[test]
     fn a_short_bluetooth_report_is_told_from_a_full_one() {

@@ -6,6 +6,13 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Swipes on a DualShock 4's or DualSense's touchpad reach the game over Bluetooth.** On a Mac, a DualShock 4 on Bluetooth sent only presses of its touchpad, never where the finger was, so a game's swipe (like swipe up for the guiding wind) did nothing. PS5Upload now asks the controller for its full report, which has the fingers, on the Mac, on Linux and in Chrome or Edge. Tested on a Mac with a DualShock 4 on Bluetooth: swipes work and every button and stick still does. On Windows a controller on Bluetooth still gives only the press; use a cable there for swipes. Not tested with a DualSense on Bluetooth yet.
+- **Shift + drag on the picture swipes while the mouse is captured.** With the picture holding the mouse, the drag stayed one point on the touchpad; it now moves the finger.
+- **Fewer freezes in Remote Play.** When the app's window was held up for a moment (about ten times an hour on a Mac), the picture froze until the next full frame came, often over a second. It now waits through the moment and catches up, with no extra delay while it keeps up. Not measured over a long session yet.
+- **The phone's screen can be the controller's touchpad (#1267).** For a controller attached to the phone: **Settings › Screen as the touchpad** makes the whole screen, or each half of it, the touchpad in full screen while the on-screen controller is hidden; a tap presses it. Thanks to @bluegaterune for the idea. Not tested on a phone yet.
+
+## 13.1.44
+
 - **A DualSense on some Android phones now gets all its buttons and both sticks (#1269).** On phones whose system reads the DualSense the old way (seen on an Android 13 phone), ○ and R1 never reached PS5Upload, other buttons came out in the wrong place, and the right stick and L2/R2 were swapped, so **Set up the buttons** could not fix it. PS5Upload now reads such a controller itself, button by button. Thanks to @harniksahota1-droid for the report and the button list. Checked with tests; not tested on such a phone yet.
 
 - **Fewer surprises after switching consoles.** The unfinished uploads list, an open save on **Saves**, and the users offered for **Restore to another user** on a game page no longer show the console you just left.

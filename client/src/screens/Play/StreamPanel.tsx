@@ -70,6 +70,7 @@ import {
   type RpPrefs,
   type SessionQuality,
 } from "../../state/remotePlay";
+import { ScreenTouchpad } from "./ScreenTouchpad";
 import { SAFE_MIDDLE, TouchControls, useTouchFirst, type TouchLayout } from "./TouchControls";
 import {
   canDocFullscreen,
@@ -1007,7 +1008,7 @@ export function StreamPanel({
       if (t?.closest?.('[data-testid="rp-menu-handle"],[data-testid="rp-menu-backdrop"],[role="dialog"]')) return;
       // A finger on the picture (not on the on-screen controller's buttons, which are the
       // game's) brings back the controls hidden in full screen: the Controller/Touchpad switch.
-      if (full && e.pointerType !== "mouse" && !t?.closest?.('[data-testid="rp-touch"]')) showChrome();
+      if (full && e.pointerType !== "mouse" && !t?.closest?.('[data-testid="rp-touch"],[data-testid="rp-screen-touchpad"]')) showChrome();
       if (full && coarse && !docFullscreen() && canDocFullscreen()) void setWindowFullscreen(true);
     },
     [full, coarse, menuOpen, showChrome],
@@ -1224,6 +1225,7 @@ export function StreamPanel({
 
   // Shift + drag on the picture is a finger on the touchpad (for games that use it, like
   // maps and menus); the position on the picture is the position on the pad.
+  const shiftFinger = useRef<{ x: number; y: number } | null>(null);
   const onPointer = useCallback(
     (e: React.PointerEvent, kind: "down" | "move" | "up") => {
       if (kind === "down") lastPointer.current = e.pointerType;
@@ -1237,7 +1239,17 @@ export function StreamPanel({
         if (kind === "down" && !e.shiftKey) return;
         if (kind === "move" && !rpInput.touch) return;
         const r = e.currentTarget.getBoundingClientRect();
-        rpInput.touch = touchAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+        // With the mouse captured the pointer stays put and only its movement comes: the finger
+        // moves by that, or a Shift + drag there was one point and never a swipe.
+        const at = shiftFinger.current;
+        if (kind === "move" && isCaptured(stage.current) && at) {
+          at.x = Math.max(0, Math.min(1, at.x + e.movementX / r.width));
+          at.y = Math.max(0, Math.min(1, at.y + e.movementY / r.height));
+        } else {
+          shiftFinger.current = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+        }
+        const f = shiftFinger.current!;
+        rpInput.touch = touchAt(f.x, f.y);
       }
       stream?.sendPad();
     },
@@ -1320,6 +1332,9 @@ export function StreamPanel({
             paddingRight: PICTURE_SIDE,
           }
         : undefined;
+  // A controller snapped to the phone, no on-screen controller: the screen is its touchpad (#1267).
+  const screenTouchpadHere =
+    prefs.screenTouchpad !== "off" && running && pictureHere && !pip && compact && full && coarse && !touchHere;
   // Sideways in full screen the controller has the menu button (bottom middle), not the handle.
   const touchMenu = compact && full && touchHere && touchLayout === "overlay";
   // The touch screen as the PS5 mouse's touchpad, where the console has a native mouse.
@@ -1831,6 +1846,9 @@ export function StreamPanel({
               deckTop={`calc(${PICTURE_TOP} + 56.25vw)`}
               onMenu={touchMenu ? () => setMenuOpen(true) : undefined}
             />
+          )}
+          {screenTouchpadHere && prefs.screenTouchpad !== "off" && (
+            <ScreenTouchpad stream={stream} mode={prefs.screenTouchpad} />
           )}
           {touchHere && playing && (!full || prefs.touchModeSwitchFull) && (
             <TouchModeToggle

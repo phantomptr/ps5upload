@@ -69,6 +69,9 @@ export interface RpPrefs {
   rumble: boolean;
   /** The controller drawn over the picture: on touch screens (auto), always, or never. */
   touchControls: "auto" | "on" | "off";
+  /** Full screen on a phone or tablet with the on-screen controller hidden: the whole screen
+   *  (or each half of it) is the controller's touchpad (#1267). */
+  screenTouchpad: "off" | "whole" | "halves";
   /** How solid the on-screen controller is drawn, 0.25 (faint) to 1. */
   touchOpacity: number;
   /** The on-screen controller's size. */
@@ -155,6 +158,7 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   capturePointer: true,
   rumble: true,
   touchControls: "auto",
+  screenTouchpad: "off",
   touchOpacity: 1,
   touchSize: "m",
   motion: false,
@@ -237,6 +241,7 @@ export function loadRpPrefs(): RpPrefs {
       fps: one(p.fps, [60, 30], DEFAULT_RP_PREFS.fps),
       fit: one(p.fit, FIT_ORDER, DEFAULT_RP_PREFS.fit),
       touchSize: one(p.touchSize, ["s", "m", "l"], DEFAULT_RP_PREFS.touchSize),
+      screenTouchpad: one(p.screenTouchpad, ["off", "whole", "halves"], DEFAULT_RP_PREFS.screenTouchpad),
       decoding: one(p.decoding, ["auto", "software", "mse"], DEFAULT_RP_PREFS.decoding),
       codec,
       bitrateKbps,

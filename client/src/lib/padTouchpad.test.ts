@@ -336,3 +336,18 @@ describe("the touchpad state", () => {
     }
   });
 });
+
+describe("a controller on Bluetooth in its short report", () => {
+  it("is asked for its full report, except on Windows", async () => {
+    const { fullReportFeature, isShortReport } = await import("./padTouchpad");
+    expect(fullReportFeature(0x05c4, false)).toBe(0x02);
+    expect(fullReportFeature(0x09cc, false)).toBe(0x02);
+    expect(fullReportFeature(0x0ce6, false)).toBe(0x05);
+    expect(fullReportFeature(0x0df2, false)).toBe(0x05);
+    expect(fullReportFeature(0x05c4, true)).toBeNull();
+    expect(fullReportFeature(0x1234, false)).toBeNull();
+    expect(isShortReport(new Uint8Array(10).fill(0).map((_, i) => (i === 0 ? 1 : 0)))).toBe(true);
+    expect(isShortReport(Uint8Array.from({ length: 64 }, (_, i) => (i === 0 ? 1 : 0)))).toBe(false);
+    expect(isShortReport(Uint8Array.from({ length: 78 }, (_, i) => (i === 0 ? 0x11 : 0)))).toBe(false);
+  });
+});
