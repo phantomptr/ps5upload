@@ -63,6 +63,7 @@
 #include "webui_server.h"
 #include "webui_settings.h"
 #include "webui_smb.h"
+#include "webui_torbox.h"
 #include "webui_strings.h"
 #include "webui_tile.h"
 #include "ava1_thread.h"
@@ -4404,6 +4405,12 @@ static const struct {
     { "/api/queue/pause", webui_queue_pause },
     { "/api/smb/cancel", webui_smb_cancel },
     { "/api/smb/jobs", webui_smb_jobs },
+    { "/api/torbox/status", webui_torbox_status },
+    { "/api/torbox/signin/start", webui_torbox_signin_start },
+    { "/api/torbox/signin/poll", webui_torbox_signin_poll },
+    { "/api/torbox/signout", webui_torbox_signout },
+    { "/api/torbox/library", webui_torbox_library },
+    { "/api/torbox/download", webui_torbox_download },
     { "/api/library/scan", webui_library_scan },
     { "/api/apps/register", r_apps_register },
     { "/api/play-app", r_play_app },

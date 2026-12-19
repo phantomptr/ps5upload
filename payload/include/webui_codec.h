@@ -32,6 +32,10 @@ int webui_json_null(const char *json, size_t n, const char *key);
  * balanced outside strings). 1 found, 0 absent, -1 present but not a complete array. */
 int webui_json_array(const char *json, size_t n, const char *key, const char **val, size_t *len);
 
+/* The same for an object value: *val at its '{', *len through its '}'. The readers above read a
+ * span like this one as a whole object, which is how a nested answer (TorBox's "data") is read. */
+int webui_json_object(const char *json, size_t n, const char *key, const char **val, size_t *len);
+
 /* The next string of the array span `arr` (from webui_json_array): *pos starts at 0 and is moved
  * past each element. 1 a string (unescaped as webui_json_str does), 0 the array ended, -1 an element
  * that is not a usable string or the array is malformed (stop there). */

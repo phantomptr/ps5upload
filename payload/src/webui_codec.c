@@ -261,15 +261,24 @@ int webui_json_null(const char *json, size_t n, const char *key) {
     return p && e - p >= 4 && memcmp(p, "null", 4) == 0 && (e - p == 4 || is_delim(p[4]));
 }
 
-int webui_json_array(const char *json, size_t n, const char *key, const char **val, size_t *len) {
+/* The top-level `key`'s value as a span when it opens with `open` ('[' or '{'). */
+static int json_span(const char *json, size_t n, const char *key, char open, const char **val, size_t *len) {
     const char *e = json + n, *p = top_value(json, n, key), *end;
     if (!p) return 0;
-    if (*p != '[') return -1;
+    if (*p != open) return -1;
     end = skip_val(p, e);
     if (!end) return -1;
     *val = p;
     *len = (size_t)(end - p);
     return 1;
+}
+
+int webui_json_array(const char *json, size_t n, const char *key, const char **val, size_t *len) {
+    return json_span(json, n, key, '[', val, len);
+}
+
+int webui_json_object(const char *json, size_t n, const char *key, const char **val, size_t *len) {
+    return json_span(json, n, key, '{', val, len);
 }
 
 /* A signed integer value (focus ids are -1 when unknown): 1, 0 absent, -1 not an integer. */
