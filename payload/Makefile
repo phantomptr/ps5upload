@@ -275,6 +275,7 @@ SRCS :=src/rp_banner_sdk.c src/rp_banner_sdk_policy.c src/main.c src/life_port.c
         src/pkg_info.c src/pkg_name.c src/webui_pkg.c src/install_cancel.c src/install_cancel_ps5.c $(WEBUI_INSTALLER_C) \
         src/leases.c src/lease_guard.c src/lease_runtime.c src/console_events.c src/library_manifest.c \
         src/webui_smb.c src/smb_shares.c src/smb_client.c smb/smbd_json.c smb/smbd_path.c $(SMBD_ELF_C) \
+        src/webui_torbox.c src/torbox_api.c src/torbox_key.c src/torbox_download.c \
         src/tailnet_node.c src/console_download.c src/dl_inflight.c src/dl_resume.c src/dl_dns.c src/http_download.c src/http1.c src/dl_net.c src/usbnet.c src/usbnet_util.c src/stream_relay.c installer/http_range.c $(USBNET_ELF_C) src/app_api.c src/app_api_server.c src/play_app.c src/play_host.c src/rate_gate.c \
         src/save_sfo.c src/save_owner.c src/save_readonly.c src/trophy_fix.c src/title_restore.c \
         src/helper_uninstall.c src/home_restart.c src/reg_scan.c \
