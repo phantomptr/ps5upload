@@ -4,7 +4,7 @@
 
 /** How far the pointer travels with the button held before a press becomes a drag. Below it a
  *  shaky click still switches console. */
-export const DRAG_START_PX = 6;
+export const DRAG_START_PX = 10;
 
 /** Whether a press that moved from `startX` to `x` is a drag yet. */
 export function isDrag(startX: number, x: number): boolean {

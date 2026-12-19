@@ -126,11 +126,16 @@ function ConsoleTab({
         e.preventDefault();
         onMenu(e.currentTarget, selectRef.current ?? e.currentTarget);
       }}
+      // The whole pill switches, its rim too (a click there used to do nothing), except its menu
+      // button. The button inside is for the keyboard: its click comes here.
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("[data-console-menu]")) return;
+        onClick();
+      }}
     >
       <button
         ref={selectRef}
         type="button"
-        onClick={onClick}
         title={`${name} — ${host}`}
         aria-current={active ? "page" : undefined}
         data-console-id={id}
@@ -422,14 +427,29 @@ export default function ConsoleTabs() {
     const p = press.current;
     if (!p || p.pointer !== e.pointerId) return;
     press.current = null;
-    if (!p.dragging) return;
+    if (!p.dragging) {
+      // Let go just past the pill's rim (still under the drag distance): the browser makes no
+      // click on the pill then, but it was one.
+      const off = !(e.target as HTMLElement).closest?.(`[data-console-tab="${p.id}"]`);
+      if (drop && off) {
+        setMenu(null);
+        setActive(p.id);
+      }
+      return;
+    }
     swallowClick.current = true;
     // Cleared after the click this release makes (if it makes one).
     setTimeout(() => {
       swallowClick.current = false;
     }, 0);
     const from = profiles.findIndex((x) => x.id === p.id);
-    if (drop && from >= 0 && p.to >= 0) reorder(from, p.to);
+    if (drop && from >= 0 && p.to >= 0 && p.to !== from) reorder(from, p.to);
+    // Moved a little and let go in its own place: a click that wobbled, so it switches (it was
+    // swallowed as a drag, and took a few clicks).
+    else if (drop && (p.to === from || p.to < 0)) {
+      setMenu(null);
+      setActive(p.id);
+    }
     setDrag(null);
   };
 
