@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.45
 
 - **Swipes on a DualShock 4's or DualSense's touchpad reach the game over Bluetooth.** On a Mac, a DualShock 4 on Bluetooth sent only presses of its touchpad, never where the finger was, so a game's swipe (like swipe up for the guiding wind) did nothing. PS5Upload now asks the controller for its full report, which has the fingers, on the Mac, on Linux and in Chrome or Edge. Tested on a Mac with a DualShock 4 on Bluetooth: swipes work and every button and stick still does. On Windows a controller on Bluetooth still gives only the press; use a cable there for swipes. Not tested with a DualSense on Bluetooth yet.
 - **Shift + drag on the picture swipes while the mouse is captured.** With the picture holding the mouse, the drag stayed one point on the touchpad; it now moves the finger.
