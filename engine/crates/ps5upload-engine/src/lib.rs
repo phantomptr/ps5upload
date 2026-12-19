@@ -191,6 +191,7 @@ mod title_meta_api;
 mod title_restore_api;
 mod tls_provider;
 mod together_guard;
+mod torbox_api;
 mod trophy_fix_routes;
 mod unfinished_api;
 mod uninstall_source;
@@ -15467,6 +15468,7 @@ fn build_app_and_mcp(
         )
         .merge(browser_payload::router(browser_payload_installs))
         .merge(payloads_api::router())
+        .merge(torbox_api::router())
         .merge(console_tools_api::router())
         .merge(console_automation_api::router())
         .route("/api/remote/test", post(remote::api::test_form_handler))

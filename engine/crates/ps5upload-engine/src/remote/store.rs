@@ -402,7 +402,7 @@ pub(crate) fn load_or_create_key(path: &Path) -> anyhow::Result<[u8; 32]> {
 
 /// Writes `path` whole or not at all: a crash leaves the old file (or none), never a part of one.
 /// Readable by this user only.
-fn replace_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let describe = |p: &Path, e: std::io::Error| {
         anyhow::anyhow!(crate::state_io::describe("saved connections", p, &e))
     };
