@@ -1505,7 +1505,7 @@ export function JoinView({
         {!inApp && tesla.card}
         {checking && !viewer && <PadCheck onClose={closeCheck} />}
 
-        {showTouch && <TouchControls stream={session} layout="overlay" onMenu={() => (chrome.shown ? chrome.hide() : poke())} />}
+        {showTouch && <TouchControls stream={session} layout="overlay" room onMenu={() => (chrome.shown ? chrome.hide() : poke())} />}
 
         {/* (Not under "Remember this computer?", which lies at the same place.) */}
         {!showTouch && !reconnecting && !viewer && !(ownPs5 && roomExtras) && (

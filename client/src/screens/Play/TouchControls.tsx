@@ -1,21 +1,47 @@
 import { useEffect, useRef, useState } from "react";
 import { Menu } from "lucide-react";
 
-import { IDLE_PAD, PadButton, touchAt, type PadState, type RemotePlayStream } from "../../lib/remotePlayStream";
+import {
+  IDLE_PAD,
+  PadButton,
+  touchAt,
+  type PadState,
+  type RemotePlayStream,
+} from "../../lib/remotePlayStream";
 import { gamepadsOf } from "../../lib/nativePad";
 import { useTr } from "../../state/lang";
 import type { RpPrefs } from "../../state/remotePlay";
 import { rpInput } from "../../state/rpInput";
-import { TOUCHPAD_HOLD_MS, TOUCHPAD_TAP_MS, type TapFinger, tapEnded, tapMove, tapPressed, tapStart } from "./touchpadTap";
-import { controllerScale, deckIsShort, stickDoubleTap, thumbOffset, touchOpacity } from "./touchLook";
+import {
+  TOUCHPAD_HOLD_MS,
+  TOUCHPAD_TAP_MS,
+  type TapFinger,
+  tapEnded,
+  tapMove,
+  tapPressed,
+  tapStart,
+} from "./touchpadTap";
+import {
+  controllerScale,
+  deckIsShort,
+  stickDoubleTap,
+  thumbOffset,
+  touchOpacity,
+} from "./touchLook";
 
 /** True when the on-screen controller should show: set on, or (auto) a touch screen with no
  *  controller connected. A controller connecting hides it, as PS Remote Play does. */
 export function useTouchFirst(mode: RpPrefs["touchControls"]): boolean {
-  const coarse = () => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+  const coarse = () =>
+    typeof window !== "undefined" &&
+    !!window.matchMedia?.("(pointer: coarse)").matches;
   const padConnected = () =>
-    typeof navigator !== "undefined" && gamepadsOf(navigator).some((g) => !!g?.connected);
-  const [state, setState] = useState(() => ({ coarse: coarse(), pad: padConnected() }));
+    typeof navigator !== "undefined" &&
+    gamepadsOf(navigator).some((g) => !!g?.connected);
+  const [state, setState] = useState(() => ({
+    coarse: coarse(),
+    pad: padConnected(),
+  }));
   useEffect(() => {
     const update = () => setState({ coarse: coarse(), pad: padConnected() });
     window.addEventListener("gamepadconnected", update);
@@ -39,7 +65,15 @@ type Part =
   | { kind: "button"; bit: number }
   | { kind: "trigger"; which: "l2" | "r2" }
   /** `click`: a double tap, holding the stick pressed in (L3/R3) while the finger stays. */
-  | { kind: "stick"; which: "l" | "r"; cx: number; cy: number; radius: number; click?: boolean; at: number }
+  | {
+      kind: "stick";
+      which: "l" | "r";
+      cx: number;
+      cy: number;
+      radius: number;
+      click?: boolean;
+      at: number;
+    }
   /** `tap`: whether the finger presses the touchpad (held still) or swipes (touchpadTap). */
   | { kind: "touchpad"; rect: DOMRect; tap: TapFinger };
 
@@ -72,6 +106,7 @@ export function TouchControls({
   size = "m",
   deckTop = "0px",
   onMenu,
+  room = false,
 }: {
   /** What the presses go to: the stream, or a phone's link to another device's stream. */
   stream: Pick<RemotePlayStream, "sendPad"> | null;
@@ -81,6 +116,10 @@ export function TouchControls({
   deckTop?: string;
   /** Given: a small menu button bottom middle (full screen, where the page has no bar). */
   onMenu?: () => void;
+  /** A Play Together guest's page: no Controller/Touchpad switch over the touchpad, and the
+   *  room's chat strip and card in the middle, so the touchpad starts at the top and stays
+   *  shallower. */
+  room?: boolean;
 }) {
   const tr = useTr();
   const fingers = useRef(new Map<number, Part>());
@@ -90,7 +129,10 @@ export function TouchControls({
   // Which sticks and the touchpad have a finger on them (drawn brighter).
   const [held, setHeld] = useState({ l: false, r: false, touchpad: false });
   // Each stick's last touch (down and up, event time) for a double tap: L3/R3.
-  const lastStick = useRef({ l: { down: null as number | null, up: null as number | null }, r: { down: null as number | null, up: null as number | null } });
+  const lastStick = useRef({
+    l: { down: null as number | null, up: null as number | null },
+    r: { down: null as number | null, up: null as number | null },
+  });
   // The space the controller has, to fit it (a tablet gets bigger keys than a phone).
   const root = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState({ width: 0, height: 0 });
@@ -99,7 +141,11 @@ export function TouchControls({
     if (!el) return;
     const measure = () => {
       const r = el.getBoundingClientRect();
-      setSpace((s) => (s.width === r.width && s.height === r.height ? s : { width: r.width, height: r.height }));
+      setSpace((s) =>
+        s.width === r.width && s.height === r.height
+          ? s
+          : { width: r.width, height: r.height },
+      );
     };
     measure();
     if (typeof ResizeObserver === "undefined") {
@@ -131,14 +177,16 @@ export function TouchControls({
     const on = { l: false, r: false, touchpad: false };
     for (const part of fingers.current.values()) {
       if (part.kind === "stick") on[part.which] = true;
-      if (part.kind === "stick" && part.click) p.buttons |= part.which === "l" ? PadButton.L3 : PadButton.R3;
+      if (part.kind === "stick" && part.click)
+        p.buttons |= part.which === "l" ? PadButton.L3 : PadButton.R3;
       if (part.kind === "touchpad") on.touchpad = true;
       if (part.kind === "button") p.buttons |= part.bit;
       if (part.kind === "trigger") p[part.which] = 255;
       // Pushing the touchpad down is a button of its own on the DualSense (L1+R1+touchpad and
       // other combos read it). Touching is not pushing: a finger that slides is a swipe only, a
       // finger kept still presses, a quick tap presses briefly as it lifts (touchpadTap).
-      if (part.kind === "touchpad" && tapPressed(part.tap)) p.buttons |= PadButton.TOUCHPAD;
+      if (part.kind === "touchpad" && tapPressed(part.tap))
+        p.buttons |= PadButton.TOUCHPAD;
     }
     if (tapPulse.current) p.buttons |= PadButton.TOUCHPAD;
     p.lx = pad.current.lx;
@@ -149,14 +197,24 @@ export function TouchControls({
     rpInput.touchPad = p;
     stream?.sendPad();
     setView(p);
-    setHeld((h) => (h.l === on.l && h.r === on.r && h.touchpad === on.touchpad ? h : on));
+    setHeld((h) =>
+      h.l === on.l && h.r === on.r && h.touchpad === on.touchpad ? h : on,
+    );
   };
 
-  const moveStick = (part: Extract<Part, { kind: "stick" }>, x: number, y: number) => {
+  const moveStick = (
+    part: Extract<Part, { kind: "stick" }>,
+    x: number,
+    y: number,
+  ) => {
     const dx = Math.max(-1, Math.min(1, (x - part.cx) / part.radius));
     const dy = Math.max(-1, Math.min(1, (y - part.cy) / part.radius));
-    pad.current[part.which === "l" ? "lx" : "rx"] = Math.round(dx * STICK_RANGE);
-    pad.current[part.which === "l" ? "ly" : "ry"] = Math.round(dy * STICK_RANGE);
+    pad.current[part.which === "l" ? "lx" : "rx"] = Math.round(
+      dx * STICK_RANGE,
+    );
+    pad.current[part.which === "l" ? "ly" : "ry"] = Math.round(
+      dy * STICK_RANGE,
+    );
   };
 
   const down = (e: React.PointerEvent, make: (el: HTMLElement) => Part) => {
@@ -180,14 +238,22 @@ export function TouchControls({
     fingers.current.set(e.pointerId, part);
     if (part.kind === "stick") moveStick(part, e.clientX, e.clientY);
     if (part.kind === "touchpad") {
-      pad.current.touch = touchAt((e.clientX - part.rect.left) / part.rect.width, (e.clientY - part.rect.top) / part.rect.height);
+      pad.current.touch = touchAt(
+        (e.clientX - part.rect.left) / part.rect.width,
+        (e.clientY - part.rect.top) / part.rect.height,
+      );
       endTapPulse();
       if (tapTimer.current) clearTimeout(tapTimer.current);
       // A finger kept still holds the press (no move events come while it rests).
       tapTimer.current = setTimeout(() => {
         tapTimer.current = null;
         if (fingers.current.get(e.pointerId) !== part) return;
-        part.tap = tapMove(part.tap, part.tap.x0, part.tap.y0, part.tap.at + TOUCHPAD_HOLD_MS);
+        part.tap = tapMove(
+          part.tap,
+          part.tap.x0,
+          part.tap.y0,
+          part.tap.at + TOUCHPAD_HOLD_MS,
+        );
         apply();
       }, TOUCHPAD_HOLD_MS);
     }
@@ -200,7 +266,10 @@ export function TouchControls({
     e.stopPropagation();
     if (part.kind === "stick") moveStick(part, e.clientX, e.clientY);
     else if (part.kind === "touchpad") {
-      pad.current.touch = touchAt((e.clientX - part.rect.left) / part.rect.width, (e.clientY - part.rect.top) / part.rect.height);
+      pad.current.touch = touchAt(
+        (e.clientX - part.rect.left) / part.rect.width,
+        (e.clientY - part.rect.top) / part.rect.height,
+      );
       part.tap = tapMove(part.tap, e.clientX, e.clientY, e.timeStamp);
     } else return;
     apply();
@@ -212,7 +281,9 @@ export function TouchControls({
     fingers.current.delete(e.pointerId);
     if (part.kind === "stick") {
       // A double tap's own release does not start another one.
-      lastStick.current[part.which] = part.click ? { down: null, up: null } : { down: part.at, up: e.timeStamp };
+      lastStick.current[part.which] = part.click
+        ? { down: null, up: null }
+        : { down: part.at, up: e.timeStamp };
       pad.current[part.which === "l" ? "lx" : "rx"] = 0;
       pad.current[part.which === "l" ? "ly" : "ry"] = 0;
     }
@@ -238,7 +309,13 @@ export function TouchControls({
   // Taps on the controller are the controller's: never a click or a double click on the picture
   // (a double tap there must not leave full screen).
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-  const handlers = { onPointerMove: move, onPointerUp: up, onPointerCancel: up, onClick: stop, onDoubleClick: stop };
+  const handlers = {
+    onPointerMove: move,
+    onPointerUp: up,
+    onPointerCancel: up,
+    onClick: stop,
+    onDoubleClick: stop,
+  };
 
   const pressed = (bit: number) => (view.buttons & bit) !== 0;
 
@@ -249,7 +326,9 @@ export function TouchControls({
       on ? "border-white bg-white/50" : "border-white/70 bg-white/10"
     }`;
   const glyph = "text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.6)]";
-  const svgShadow: React.CSSProperties = { filter: "drop-shadow(0 0 1.5px rgba(0,0,0,0.5))" };
+  const svgShadow: React.CSSProperties = {
+    filter: "drop-shadow(0 0 1.5px rgba(0,0,0,0.5))",
+  };
   const stroke = (on: boolean) => ({
     stroke: on ? "#fff" : "rgba(255,255,255,0.75)",
     fill: on ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.1)",
@@ -258,10 +337,19 @@ export function TouchControls({
   // the controller is drawn (--k); the drawing inside may be smaller.
   // (Inline, as the page's own 44 px minimum for buttons on touch screens counts before the
   // scale and would beat a class.)
-  const hit = "pointer-events-auto flex touch-none select-none items-center justify-center bg-transparent p-0";
-  const hitSize: React.CSSProperties = { minHeight: "calc(44px / var(--k))", minWidth: "calc(44px / var(--k))" };
+  const hit =
+    "pointer-events-auto flex touch-none select-none items-center justify-center bg-transparent p-0";
+  const hitSize: React.CSSProperties = {
+    minHeight: "calc(44px / var(--k))",
+    minWidth: "calc(44px / var(--k))",
+  };
 
-  const btn = (label: string, bit: number, cls: string, art: React.ReactNode) => (
+  const btn = (
+    label: string,
+    bit: number,
+    cls: string,
+    art: React.ReactNode,
+  ) => (
     <button
       type="button"
       aria-label={label}
@@ -280,14 +368,22 @@ export function TouchControls({
     <span
       className={`flex h-[40px] w-[92px] items-center justify-center text-[14px] font-semibold tracking-wide ${glyph} ${line(on)}`}
       style={{
-        borderRadius: top ? (side === "l" ? "18px 10px 10px 10px" : "10px 18px 10px 10px") : "10px",
+        borderRadius: top
+          ? side === "l"
+            ? "18px 10px 10px 10px"
+            : "10px 18px 10px 10px"
+          : "10px",
       }}
     >
       {label}
     </span>
   );
-  const shoulder = (label: string, bit: number, side: "l" | "r", top: boolean) =>
-    btn(label, bit, SHOULDER_HIT, tab(label, pressed(bit), side, top));
+  const shoulder = (
+    label: string,
+    bit: number,
+    side: "l" | "r",
+    top: boolean,
+  ) => btn(label, bit, SHOULDER_HIT, tab(label, pressed(bit), side, top));
   const trig = (label: string, which: "l2" | "r2", side: "l" | "r") => (
     <button
       type="button"
@@ -306,10 +402,27 @@ export function TouchControls({
       label,
       bit,
       "h-[52px] w-[52px]",
-      <svg viewBox="0 0 52 52" width="52" height="52" aria-hidden style={svgShadow}>
-        <g transform={`rotate(${turn} 26 26)`} strokeWidth="1.5" strokeLinejoin="round" {...stroke(pressed(bit))}>
+      <svg
+        viewBox="0 0 52 52"
+        width="52"
+        height="52"
+        aria-hidden
+        style={svgShadow}
+      >
+        <g
+          transform={`rotate(${turn} 26 26)`}
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+          {...stroke(pressed(bit))}
+        >
           <path d="M10 9 Q10 3 16 3 L36 3 Q42 3 42 9 L42 30 Q42 34.5 38.5 38 L29.5 47 Q26 50.5 22.5 47 L13.5 38 Q10 34.5 10 30 Z" />
-          <path d="M20.5 23 L26 17 L31.5 23" fill="none" stroke="#fff" strokeLinecap="round" strokeWidth="1.8" />
+          <path
+            d="M20.5 23 L26 17 L31.5 23"
+            fill="none"
+            stroke="#fff"
+            strokeLinecap="round"
+            strokeWidth="1.8"
+          />
         </g>
       </svg>,
     );
@@ -319,9 +432,27 @@ export function TouchControls({
       label,
       bit,
       "h-[52px] w-[52px]",
-      <svg viewBox="0 0 52 52" width="52" height="52" aria-hidden style={svgShadow}>
-        <circle cx="26" cy="26" r="22.5" strokeWidth="1.5" {...stroke(pressed(bit))} />
-        <g fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+      <svg
+        viewBox="0 0 52 52"
+        width="52"
+        height="52"
+        aria-hidden
+        style={svgShadow}
+      >
+        <circle
+          cx="26"
+          cy="26"
+          r="22.5"
+          strokeWidth="1.5"
+          {...stroke(pressed(bit))}
+        />
+        <g
+          fill="none"
+          stroke="#fff"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        >
           {shape}
         </g>
       </svg>,
@@ -349,7 +480,11 @@ export function TouchControls({
       </span>,
     );
   const stick = (which: "l" | "r") => {
-    const { dx, dy } = thumbOffset(which === "l" ? view.lx : view.rx, which === "l" ? view.ly : view.ry, 34);
+    const { dx, dy } = thumbOffset(
+      which === "l" ? view.lx : view.rx,
+      which === "l" ? view.ly : view.ry,
+      34,
+    );
     const on = held[which];
     return (
       <div
@@ -358,26 +493,43 @@ export function TouchControls({
             ? tr("rp_touch_left_stick", undefined, "Left stick")
             : tr("rp_touch_right_stick", undefined, "Right stick")
         }
-        title={tr("rp_touch_stick_click", { button: which === "l" ? "L3" : "R3" }, "Double-tap and hold to press {button}")}
+        title={tr(
+          "rp_touch_stick_click",
+          { button: which === "l" ? "L3" : "R3" },
+          "Double-tap and hold to press {button}",
+        )}
         onPointerDown={(e) =>
           down(e, (el) => {
             const r = el.getBoundingClientRect();
-            return { kind: "stick", which, cx: r.left + r.width / 2, cy: r.top + r.height / 2, radius: r.width / 2, at: e.timeStamp };
+            return {
+              kind: "stick",
+              which,
+              cx: r.left + r.width / 2,
+              cy: r.top + r.height / 2,
+              radius: r.width / 2,
+              at: e.timeStamp,
+            };
           })
         }
         {...handlers}
         className={`pointer-events-auto relative h-[124px] w-[124px] touch-none rounded-full border-[1.5px] shadow-[0_0_3px_rgba(0,0,0,0.3)] transition-colors duration-75 ${
-          on ? "border-white/80 bg-white/[0.12]" : "border-white/45 bg-white/[0.05]"
+          on
+            ? "border-white/80 bg-white/[0.12]"
+            : "border-white/45 bg-white/[0.05]"
         }`}
       >
         <div
           className={`absolute left-1/2 top-1/2 h-[54px] w-[54px] rounded-full ${line(on)}`}
-          style={{ transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))` }}
+          style={{
+            transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`,
+          }}
         />
         {/* Where L3/R3 are: a double tap on the stick, held (said faintly, brighter while pressed). */}
         <span
           className={`pointer-events-none absolute bottom-[6px] left-1/2 -translate-x-1/2 text-[9px] font-semibold ${
-            pressed(which === "l" ? PadButton.L3 : PadButton.R3) ? "text-white" : "text-white/45"
+            pressed(which === "l" ? PadButton.L3 : PadButton.R3)
+              ? "text-white"
+              : "text-white/45"
           }`}
         >
           {which === "l" ? "L3" : "R3"}
@@ -395,13 +547,24 @@ export function TouchControls({
   const R = "max(12px, env(safe-area-inset-right))";
   const B = "max(12px, env(safe-area-inset-bottom))";
   // The top row: under the bar (overlay-bar); at the top edge clear of the notch otherwise.
-  const T = deck ? "8px" : layout === "overlay-bar" ? "3.5rem" : "max(10px, env(safe-area-inset-top))";
+  const T = deck
+    ? "8px"
+    : layout === "overlay-bar"
+      ? "3.5rem"
+      : "max(10px, env(safe-area-inset-top))";
   // `base` plus `n` px at scale 1, and never less than `least` px: the hit areas keep 44 px on
   // a controller drawn small, so the gaps between rows do too.
   const plus = (base: string, n: number, least = 0) =>
-    !n ? base : least ? `calc(${base} + max(${u(n)}, ${least}px))` : `calc(${base} + ${u(n)})`;
+    !n
+      ? base
+      : least
+        ? `calc(${base} + max(${u(n)}, ${least}px))`
+        : `calc(${base} + ${u(n)})`;
   /** A group drawn `k` times its size, grown from `origin` (the corner or edge it sits by). */
-  const at = (origin: string, pos: React.CSSProperties): React.CSSProperties => ({
+  const at = (
+    origin: string,
+    pos: React.CSSProperties,
+  ): React.CSSProperties => ({
     position: "absolute",
     ...pos,
     transform: "scale(var(--k))",
@@ -415,7 +578,10 @@ export function TouchControls({
   const midY = deck ? undefined : "58%";
   const clusterPos = (side: "left" | "right"): React.CSSProperties =>
     deck
-      ? { top: plus(T, short ? 96 : 112, short ? 72 : 90), [side]: side === "left" ? L : R }
+      ? {
+          top: plus(T, short ? 96 : 112, short ? 72 : 90),
+          [side]: side === "left" ? L : R,
+        }
       : { top: midY, translate: "0 -50%", [side]: side === "left" ? L : R };
   const stickPos = (side: "left" | "right"): React.CSSProperties => ({
     bottom: short ? B : plus(B, deck ? 56 : 0, 44),
@@ -437,17 +603,32 @@ export function TouchControls({
       data-scale={k}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="absolute inset-0" style={{ opacity: touchOpacity(opacity) }}>
+      <div
+        className="absolute inset-0"
+        style={{ opacity: touchOpacity(opacity) }}
+      >
         {/* Shoulders, stacked in the top corners (L2 / R2 outermost); sideways, turned toward the
             thumbs. */}
         <div style={at("top left", { top: T, left: L })}>
-          <div className="ms-[8px] flex flex-col" style={{ rotate: deck ? undefined : "6deg", transformOrigin: "top left" }}>
+          <div
+            className="ms-[8px] flex flex-col"
+            style={{
+              rotate: deck ? undefined : "6deg",
+              transformOrigin: "top left",
+            }}
+          >
             {trig("L2", "l2", "l")}
             {shoulder("L1", PadButton.L1, "l", false)}
           </div>
         </div>
         <div style={at("top right", { top: T, right: R })}>
-          <div className="me-[8px] flex flex-col items-end" style={{ rotate: deck ? undefined : "-6deg", transformOrigin: "top right" }}>
+          <div
+            className="me-[8px] flex flex-col items-end"
+            style={{
+              rotate: deck ? undefined : "-6deg",
+              transformOrigin: "top right",
+            }}
+          >
             {trig("R2", "r2", "r")}
             {shoulder("R1", PadButton.R1, "r", false)}
           </div>
@@ -459,11 +640,17 @@ export function TouchControls({
           aria-label={tr("rp_touch_touchpad", undefined, "Touchpad")}
           data-touchpad-strip=""
           onPointerDown={(e) =>
-            down(e, (el) => ({ kind: "touchpad", rect: el.getBoundingClientRect(), tap: tapStart(e.clientX, e.clientY, e.timeStamp) }))
+            down(e, (el) => ({
+              kind: "touchpad",
+              rect: el.getBoundingClientRect(),
+              tap: tapStart(e.clientX, e.clientY, e.timeStamp),
+            }))
           }
           {...handlers}
           className={`pointer-events-auto absolute touch-none rounded-2xl border-[1.5px] shadow-[0_0_3px_rgba(0,0,0,0.3)] transition-colors duration-75 ${
-            held.touchpad ? "border-white/80 bg-white/25" : "border-white/40 bg-white/[0.05]"
+            held.touchpad
+              ? "border-white/80 bg-white/25"
+              : "border-white/40 bg-white/[0.05]"
           }`}
           style={
             deck
@@ -474,17 +661,30 @@ export function TouchControls({
                   right: plus(R, 116),
                   height: `max(44px, calc(${plus(T, short ? 96 : 112, short ? 72 : 90)} - ${T} - 46px))`,
                 }
-              : {
-                  top: plus(T, TOUCHPAD_TOP, TOUCHPAD_TOP),
-                  left: "50%",
-                  translate: "-50% 0",
-                  width: `min(calc(${u(300)}), 38vw)`,
-                  height: `max(44px, min(calc(${u(150)}), calc(100% - ${plus(T, TOUCHPAD_TOP, TOUCHPAD_TOP)} - ${B} - ${u(150)})))`,
-                }
+              : room
+                ? {
+                    top: T,
+                    left: "50%",
+                    translate: "-50% 0",
+                    width: `min(calc(${u(300)}), 38vw)`,
+                    height: `max(44px, min(calc(${u(150)}), calc(30% - ${T})))`,
+                  }
+                : {
+                    top: plus(T, TOUCHPAD_TOP, TOUCHPAD_TOP),
+                    left: "50%",
+                    translate: "-50% 0",
+                    width: `min(calc(${u(300)}), 38vw)`,
+                    // Ends above 34% of the height: the middle stays free for a Play Together room's
+                    // card and chat strip, which sit there over the controller.
+                    height: `max(44px, min(calc(${u(150)}), calc(34% - ${plus(T, TOUCHPAD_TOP, TOUCHPAD_TOP)}), calc(100% - ${plus(T, TOUCHPAD_TOP, TOUCHPAD_TOP)} - ${B} - ${u(150)})))`,
+                  }
           }
         />
         {/* D-pad: four keys round an empty middle. */}
-        <div className="grid grid-cols-3 grid-rows-3" style={at(deck ? "top left" : "left center", clusterPos("left"))}>
+        <div
+          className="grid grid-cols-3 grid-rows-3"
+          style={at(deck ? "top left" : "left center", clusterPos("left"))}
+        >
           <span />
           {arrow("↑", PadButton.UP, 0)}
           <span />
@@ -496,11 +696,18 @@ export function TouchControls({
           <span />
         </div>
         {/* Face buttons: four circles in a diamond. */}
-        <div className="grid grid-cols-3 grid-rows-3" style={at(deck ? "top right" : "right center", clusterPos("right"))}>
+        <div
+          className="grid grid-cols-3 grid-rows-3"
+          style={at(deck ? "top right" : "right center", clusterPos("right"))}
+        >
           <span />
           {face("△", PadButton.TRIANGLE, <path d="M26 16.5 L35 32 L17 32 Z" />)}
           <span />
-          {face("□", PadButton.SQUARE, <rect x="18" y="18" width="16" height="16" rx="1" />)}
+          {face(
+            "□",
+            PadButton.SQUARE,
+            <rect x="18" y="18" width="16" height="16" rx="1" />,
+          )}
           <span />
           {face("○", PadButton.CIRCLE, <circle cx="26" cy="26" r="8.5" />)}
           <span />
@@ -511,16 +718,22 @@ export function TouchControls({
         <div style={at("bottom left", stickPos("left"))}>{stick("l")}</div>
         <div style={at("bottom right", stickPos("right"))}>{stick("r")}</div>
         {/* Create and Options: small pills in the bottom corners. */}
-        <div style={at("bottom left", { bottom: B, left: L })}>{pill("Create", PadButton.SHARE)}</div>
-        <div style={at("bottom right", { bottom: B, right: R })}>{pill("Options", PadButton.OPTIONS)}</div>
+        <div style={at("bottom left", { bottom: B, left: L })}>
+          {pill("Create", PadButton.SHARE)}
+        </div>
+        <div style={at("bottom right", { bottom: B, right: R })}>
+          {pill("Options", PadButton.OPTIONS)}
+        </div>
         {/* PS: bottom middle, above the menu button when there is one. */}
-        <div style={at("bottom center", {
+        <div
+          style={at("bottom center", {
             // With the sticks on the bottom row, PS sits above them, between the D-pad and the face
             // buttons, where a narrow phone still has room.
             bottom: short ? plus(B, 124, 88) : plus(B, menu ? 48 : 0, 48),
             left: SAFE_MIDDLE,
             translate: "-50% 0",
-          })}>
+          })}
+        >
           <div className="relative">
             {round("PS", PadButton.PS)}
             {/* Held: what keeping it down does on the PS5 (a tap is the control center). */}
@@ -529,7 +742,11 @@ export function TouchControls({
                 className="pointer-events-none absolute bottom-full left-1/2 mb-1 w-max -translate-x-1/2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] text-white"
                 data-testid="rp-touch-ps-held"
               >
-                {tr("rp_ps_held", undefined, "Keep holding for the home screen")}
+                {tr(
+                  "rp_ps_held",
+                  undefined,
+                  "Keep holding for the home screen",
+                )}
               </span>
             )}
           </div>
@@ -539,7 +756,11 @@ export function TouchControls({
       {menu && (
         <div
           style={{
-            ...at("bottom center", { bottom: B, left: SAFE_MIDDLE, translate: "-50% 0" }),
+            ...at("bottom center", {
+              bottom: B,
+              left: SAFE_MIDDLE,
+              translate: "-50% 0",
+            }),
             opacity: Math.max(0.7, touchOpacity(opacity)),
           }}
         >
@@ -557,7 +778,9 @@ export function TouchControls({
             style={hitSize}
             data-testid="rp-menu-handle"
           >
-            <span className={`flex h-[26px] w-[44px] items-center justify-center rounded-full ${glyph} ${line(false)}`}>
+            <span
+              className={`flex h-[26px] w-[44px] items-center justify-center rounded-full ${glyph} ${line(false)}`}
+            >
               <Menu size={15} strokeWidth={2} aria-hidden />
             </span>
           </button>

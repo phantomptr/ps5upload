@@ -212,10 +212,15 @@ export function RoomOverlay({
     <>
       <div
         ref={strip}
-        className={`pointer-events-none absolute z-20 flex flex-wrap items-center gap-1.5 ${
-          pad?.at === "under" ? "inset-x-[30%] justify-center" : "end-2 top-2 max-w-[min(60%,26rem)] justify-end"
+        // Under the touchpad it is drawn over the page's card (which opens in the middle when the
+        // picture is touched or a mouse moves over it), so chat and the mic can always be reached.
+        className={`pointer-events-none absolute flex flex-wrap items-center gap-1.5 ${
+          pad?.at === "under" ? "z-30 inset-x-[30%] justify-center" : "z-20 end-2 top-2 max-w-[min(60%,26rem)] justify-end"
         }`}
         style={pad?.at === "under" ? { top: pad.top } : undefined}
+        // A press on the strip is the strip's, not a tap on the game: that tap shows the page's
+        // card, which could open under the finger and take the release (the chat never opened).
+        onPointerDown={(e) => e.stopPropagation()}
         data-testid="room-strip"
         data-pad={pad?.at}
       >
