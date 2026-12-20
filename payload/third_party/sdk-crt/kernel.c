@@ -566,6 +566,8 @@ __kernel_init(payload_args_t* args) {
 
   case 0x14000000:
   case 0x14100000:
+  case 0x14200000:
+  case 0x14220000:
     KERNEL_ADDRESS_TEXT_BASE        = KERNEL_ADDRESS_DATA_BASE - 0x0CE0000;
     KERNEL_ADDRESS_ALLPROC          = KERNEL_ADDRESS_DATA_BASE + 0x28D9EA0;
     KERNEL_ADDRESS_SECURITY_FLAGS   = KERNEL_ADDRESS_DATA_BASE + 0x0DA4064;
@@ -772,6 +774,54 @@ kernel_set_qaflags(const unsigned char qaflags[16]) {
     return kernel_copyin(qaflags, KERNEL_ADDRESS_QA_FLAGS, 16);
   } else {
     return kernel_iommu_copyin(qaflags, KERNEL_ADDRESS_QA_FLAGS, 16);
+  }
+}
+
+
+int
+kernel_get_secflags(unsigned int* secflags) {
+  return kernel_copyout(KERNEL_ADDRESS_SECURITY_FLAGS, secflags, 4);
+}
+
+
+int
+kernel_set_secflags(unsigned int secflags) {
+  if(kernel_get_fw_version() < 0x7000000) {
+    return kernel_copyin(&secflags, KERNEL_ADDRESS_SECURITY_FLAGS, 4);
+  } else {
+    return kernel_iommu_copyin(&secflags, KERNEL_ADDRESS_SECURITY_FLAGS, 4);
+  }
+}
+
+
+int
+kernel_get_targetid(unsigned char* targetid) {
+  return kernel_copyout(KERNEL_ADDRESS_TARGETID, targetid, 1);
+}
+
+
+int
+kernel_set_targetid(unsigned char targetid) {
+  if(kernel_get_fw_version() < 0x7000000) {
+    return kernel_copyin(&targetid, KERNEL_ADDRESS_TARGETID, 1);
+  } else {
+    return kernel_iommu_copyin(&targetid, KERNEL_ADDRESS_TARGETID, 1);
+  }
+}
+
+
+int
+kernel_get_utokflags(unsigned char* utokflags) {
+  return kernel_copyout(KERNEL_ADDRESS_UTOKEN_FLAGS, utokflags, 1);
+}
+
+
+int
+kernel_set_utokflags(unsigned char utokflags) {
+  if(kernel_get_fw_version() < 0x7000000) {
+    return kernel_copyin(&utokflags, KERNEL_ADDRESS_UTOKEN_FLAGS, 1);
+  } else {
+    return kernel_iommu_copyin(&utokflags, KERNEL_ADDRESS_UTOKEN_FLAGS, 1);
   }
 }
 

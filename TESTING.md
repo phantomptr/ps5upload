@@ -74,7 +74,7 @@ compiles it with the AVA1 C library on the host and checks it against the Rust s
 gate below). The AVA1 library itself is tested in its own repository (`third_party/ava1`:
 `make -C third_party/ava1 test`).
 
-The SDK version is pinned in `scripts/ps5-sdk.env` (currently **v0.45**)
+The SDK version is pinned in `scripts/ps5-sdk.env` (currently **v0.50**)
 and verified by checksum. Local installers and CI read the same file.
 
 To move to a newer SDK release, run `make update-sdk` (or
