@@ -5,12 +5,14 @@ import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 import InstallPackageScreen from "../InstallPackage";
 import { FpkgNote } from "../InstallPackage/FpkgNote";
+import { PS5StartedTasks } from "../../components/PS5StartedTasks";
 import UploadScreen from "../Upload";
 
 /**
  * Upload & Install (route /send): every way something gets onto the console, on one page, top
  * to bottom.
  *
+ * Above it all: what was started on the PS5 itself (PS5Upload Minion), with its progress (#1299).
  * 0. The fake-package (FPKG) note, first: PS5 fake games play up to 13.60, and above 11.60 only
  *    with a kstuff build that supports fake packages there, which matters before anything is sent.
  * 1. From this computer or a saved server: the drop zone is the one way in. Pick or drop
@@ -40,6 +42,7 @@ export default function SendScreen() {
         )}
         right={<ConsoleChip addr={host} />}
       />
+      {host ? <PS5StartedTasks host={host} className="mb-4" /> : null}
       <FpkgNote />
       <UploadScreen embedded />
       <InstallPackageScreen embedded />

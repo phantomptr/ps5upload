@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Installs started on the PS5 itself now show in the app and the web UI (#1299).** An install, copy or other job started in PS5Upload Minion (for example a package from a network share) is listed under **Started on the PS5** on Home and on Upload & Install, with its progress, speed and time left. Before, it showed only on the TV.
 - **The helper writes a timed "still running" line to its power log every 5 minutes (#1298).** When the PS5 stops answering in the middle of an upload, the next Bug Report zip shows when the helper last ran and what it was holding.
 
 ## 13.1.49

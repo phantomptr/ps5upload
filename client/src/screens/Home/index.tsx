@@ -31,6 +31,7 @@ import { Badge, Card, ConsoleChip, Sparkline, Spinner } from "../../components";
 import { SendHelperButton } from "../../components/SendHelperButton";
 import { HelperUpdateNotice } from "../../layout/HelperUpdatePrompt";
 import { useHelperUpdatePromptStore } from "../../state/helperUpdatePrompt";
+import { PS5StartedTasks } from "../../components/PS5StartedTasks";
 import { useTr } from "../../state/lang";
 import { ThanksButton } from "../../components/SupportButton";
 import { ServersCard } from "./ServersCard";
@@ -294,6 +295,9 @@ export default function HomeScreen() {
                     "Latest operations across every console.",
                   )}
                 </p>
+                {/* What the PS5 itself is running (installs started in Minion, #1299): not in this
+                    app's own history, so listed here on top of it. */}
+                {host ? <PS5StartedTasks host={host} className="mb-4" /> : null}
                 <RecentActivityList filter={recentFilter} />
               </Card>
             </section>
