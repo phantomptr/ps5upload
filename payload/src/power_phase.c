@@ -204,6 +204,18 @@ void power_phase_note_standby(void) {
     pthread_mutex_unlock(&g_mu);
 }
 
+/* Every PP_ALIVE_S of monotonic time. Not under g_mu: snapshot() never blocks, pp_log has its own write. */
+#define PP_ALIVE_S 300
+static int64_t g_alive_last_s;
+
+static void alive_line(int64_t now) {
+    if (g_alive_last_s != 0 && now - g_alive_last_s < PP_ALIVE_S) return;
+    g_alive_last_s = now;
+    char snap[256];
+    snapshot(snap, sizeof snap);
+    pp_log(1, "still running: mono=%llds | %s", (long long)now, snap);
+}
+
 int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
     int err = 0;
     const char *step = "";
@@ -278,6 +290,11 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
                  (long long)pp_rest_s(real_elapsed_s, mono_elapsed_s), clk == PP_CLK_REST ? "true" : "false", wakes);
         cev_emit("power.woke", data);
     }
+
+    /* #1298: a regular "still running" line, with the time, in power.log too (fsync'd, survives a
+     * restart of the PS5). A helper that stops mid-upload then shows when it last ran, and which
+     * locks it held. Only while the console is up: rest and wake have their own lines. */
+    if (phase == PP_NORMAL) alive_line(now);
 
     log_size_guard(phase != PP_NORMAL);
     return phase;
