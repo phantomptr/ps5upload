@@ -6,6 +6,11 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **No more white flash when the Android app opens (#1292).** The app's window now starts in the colour of the theme you last used, and the page puts your saved theme on before it first draws, so a light theme no longer flashes dark either. Not tested on a phone yet.
+- **Better logs for controllers whose buttons arrive wrong on Android (#1269).** When a PlayStation controller's buttons come in mixed up, a Bug Report now shows what the phone sends for each button, so we can fix the rest.
+
+## 13.1.46
+
 - **A PS5 that loads its own payloads at start-up gets its helper again (#1265).** With PS5Upload open while the PS5 started, the app's check of the payload loader could land just as the PS5 loaded the helper, and the helper never started; the app then kept waiting and never sent it. Now the app leaves the loader alone while the PS5 starts, without checking it first, and once the wait is over it sends the helper if it still isn't running (when the app is set to send it on its own). Not tested with a start-up list on our consoles yet.
 - **The web UI no longer points to a button it doesn't have (#1290).** When np-fake-signin can't be downloaded, the web UI (Docker) told you to press **Use a file instead…**, which only the desktop app has; it now says to use the desktop app for a file you downloaded yourself.
 

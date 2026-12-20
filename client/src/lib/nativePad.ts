@@ -15,6 +15,7 @@
 // So on the Linux app the kernel's reading is the controller whenever the app has one, and the
 // browser's pad only lends its rumble.
 
+import { log } from "../state/logs";
 import { isLinuxDesktop, isWindows } from "./platform";
 import { isTauriEnv } from "./tauriEnv";
 
@@ -53,12 +54,16 @@ export function preferNativePads(on = true): void {
 declare global {
   interface Window {
     __ps5uNativePad?: (s: NativeState) => void;
+    __ps5uNativePadDiag?: (line: string) => void;
   }
 }
 
 /** Install the receiver (once, at start-up). */
 export function installNativePad(): void {
   if (typeof window === "undefined" || window.__ps5uNativePad) return;
+  // What the Android app reads from a PlayStation pad (each button's scan code and key code once,
+  // the axes it has, the layout it picked), for a Bug Report about wrong buttons (#1269).
+  window.__ps5uNativePadDiag = (line) => log.info("pad-native", String(line).slice(0, 400));
   window.__ps5uNativePad = (s) => {
     const slot = Math.max(0, Math.floor(Number(s?.slot ?? 0)) || 0);
     // What the browser fires for a controller it sees (the on-screen controller hides on it)
