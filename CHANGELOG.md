@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.49
 
 - **Swiping on the on-screen touchpad works.** Touching the touchpad used to press it at once, so games read every swipe as a tap. Now a finger that slides is only a swipe, a quick tap presses the touchpad as you lift, and a finger held still for half a second holds it pressed (for button combos). The same goes for **Screen as the touchpad**. Not tested on a phone with a game yet.
 - **A bigger touchpad and bigger shoulder buttons on the on-screen controller.** Sideways the touchpad is about twice as deep as before, shaped like a DualSense's, and starts under the Controller/Touchpad switch instead of being covered by it; upright it no longer sits under the switch either. L1, L2, R1 and R2 are bigger, with larger areas to hit.
