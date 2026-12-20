@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **The helper is built with the newer PS5 Payload SDK (v0.50), which knows FW 14.20 and 14.22.** Nothing changes on the firmware it already ran on. Not tested on 14.00 to 14.22 yet.
+
+## 13.1.47
+
 - **No more white flash when the Android app opens (#1292).** The app's window now starts in the colour of the theme you last used, and the page puts your saved theme on before it first draws, so a light theme no longer flashes dark either. Not tested on a phone yet.
 - **Better logs for controllers whose buttons arrive wrong on Android (#1269).** When a PlayStation controller's buttons come in mixed up, a Bug Report now shows what the phone sends for each button, so we can fix the rest.
 

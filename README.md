@@ -20,7 +20,7 @@
   <a href="https://github.com/phantomptr/ps5upload/releases"><img alt="release" src="https://img.shields.io/github/v/release/phantomptr/ps5upload?display_name=tag&sort=semver&color=blue" /></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3-green" /></a>
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS_·_Linux_·_Windows_·_Android_·_iPhone_·_Web-lightgrey" />
-  <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-1.00_–_14.10_supported_•_5.10,_9.60_&_13.60_tested-brightgreen" />
+  <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-1.00_–_14.22_supported_•_5.10,_9.60_&_13.60_tested-brightgreen" />
   <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2?logo=discord&logoColor=white" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/phantomptr/ps5upload"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/phantomptr/ps5upload/badge" /></a>
 </p>
@@ -406,11 +406,11 @@ make run-client    # launch the Tauri dev app
   (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`,
   `libayatana-appindicator3-dev`, `libxdo-dev`, `libasound2-dev`, `libssl-dev`,
   `build-essential`), Node.js 22 LTS via NodeSource (only if missing),
-  Rust via rustup, and checksum-verified PS5 Payload SDK v0.45 →
+  Rust via rustup, and checksum-verified PS5 Payload SDK v0.50 →
   `~/ps5-payload-sdk`.
 - **`make install-macos`** — macOS: Xcode CLT, Homebrew, `node`, current
   `llvm` (LLVM 23 at this release), Rust via rustup, and checksum-verified
-  PS5 Payload SDK v0.45.
+  PS5 Payload SDK v0.50.
 - **`.\scripts\install-windows.ps1`** — Windows 11: Node.js LTS, Rust, VS 2022 Build
   Tools (C++ workload), WebView2 Runtime, 7-Zip, LLVM, and PS5 Payload SDK
   via `winget`. Run it from an elevated PowerShell. The `make` targets also need GNU Make
@@ -480,7 +480,7 @@ See [`TESTING.md`](TESTING.md) for the full workflow, and [`CONTRIBUTING.md`](CO
 
 ## Tech stack
 
-- **Payload**: C (FreeBSD 11), prospero-clang, PS5 Payload SDK v0.45
+- **Payload**: C (FreeBSD 11), prospero-clang, PS5 Payload SDK v0.50
 - **Engine**: Rust, tokio + axum
 - **Client**: Tauri 2, React, TypeScript, Zustand, Tailwind CSS v4, Vite
 - **Protocol**: AVA1 (Noise XX handshake, ChaCha20-Poly1305, BLAKE3 verification)
@@ -494,8 +494,8 @@ See [`TESTING.md`](TESTING.md) for the full workflow, and [`CONTRIBUTING.md`](CO
 - **Web UI:** the self-hosted Docker image, in any browser on your LAN (see below). Play,
   controllers and the microphone in a browser need an `https://` page: open
   `https://<its IP>:19114/` (the engine's own certificate; the browser warns once, see the FAQ).
-- **PS5 firmware:** 1.00 through 14.10 on every model; one payload binary for all. Tested on
-  5.10, 9.60 and 13.60 (14.00 and 14.10 are new in SDK v0.45 and not tested yet). In practice the limit is your jailbreak's ELF loader on port 9021.
+- **PS5 firmware:** 1.00 through 14.22 on every model; one payload binary for all. Tested on
+  5.10, 9.60 and 13.60 (14.00 to 14.22 are not tested yet). In practice the limit is your jailbreak's ELF loader on port 9021.
 
 Fake package install needs live kernel patches (kstuff / fpkg-enable) on the console; where
 they are missing the app says so instead of reporting a false success.
