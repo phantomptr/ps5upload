@@ -54,7 +54,8 @@ test.describe("phone sideways", () => {
     // Left part of the screen is the left of the pad, and the finger went right.
     expect(touched[0]).toBeLessThan(400);
     expect(touched[touched.length - 1]).toBeGreaterThan(1400);
-    // The first touch pressed the touchpad (bit 1 << 13 in PadButton.TOUCHPAD); the slide let it go.
+    // A swipe never presses the touchpad (PadButton.TOUCHPAD), not even as the finger lands.
+    expect(pads.filter((p) => p.buttons)).toEqual([]);
     const last = pads[pads.length - 1];
     expect(last.touch ?? null).toBeNull();
     expect(last.buttons).toBe(0);

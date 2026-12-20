@@ -123,7 +123,7 @@ for (const screen of [...SCREENS, ...SCREENS.map(sideways)]) {
         }
       }
       // The keys that make up the two clusters and the row at the bottom.
-      const keys = all.filter((p) => /^(L1|L2|R1|R2|↑|↓|←|→|△|□|○|✕|Create|Options|PS)$/.test(p.name));
+      const keys = all.filter((p) => /^(L1|L2|R1|R2|↑|↓|←|→|△|□|○|✕|Create|Options|PS|Touchpad)$/.test(p.name));
       for (const b of keys) {
         for (const o of keys) {
           if (b.name < o.name && overlap(shrunk(b), shrunk(o))) clashes.push(`${b.name} on ${o.name}`);
