@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTr } from "../state/lang";
 import { useTaskStore, isTerminal, type Task } from "../state/tasks";
 import { CONSOLE_TASK_KIND } from "../state/consoleTasks";
@@ -29,8 +29,14 @@ export function ps5StartedTasks(tasks: readonly Task[], host: string, now: numbe
 export function PS5StartedTasks({ host, className }: { host: string; className?: string }) {
   const tr = useTr();
   const tasks = useTaskStore((s) => s.tasks);
-  // Re-filtered whenever a row changes (progress ticks rewrite the list).
-  const shown = useMemo(() => ps5StartedTasks(tasks, host, Date.now()), [tasks, host]);
+  // The clock moves on its own so finished rows drop off after PS5_TASK_KEEP_MS; a row change
+  // (progress ticks rewrite the list) filters again too.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const shown = useMemo(() => ps5StartedTasks(tasks, host, now), [tasks, host, now]);
   if (shown.length === 0) return null;
   return (
     <section data-testid="ps5-started-tasks" className={className}>
