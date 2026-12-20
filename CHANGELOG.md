@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.48
 
 - **The helper is built with the newer PS5 Payload SDK (v0.50), which knows FW 14.20 and 14.22.** Nothing changes on the firmware it already ran on. Not tested on 14.00 to 14.22 yet.
 
