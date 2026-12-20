@@ -225,7 +225,7 @@ else
   # the template and is patched again.
   python3 - "$mainactivity" <<'PY'
 import sys
-REV = "// ps5upload-patch-rev: 6\n"
+REV = "// ps5upload-patch-rev: 7\n"
 TEMPLATE = """package com.phantomptr.ps5upload
 
 import android.os.Bundle
@@ -271,6 +271,49 @@ if idx == -1:
 src = src[:idx] + method + src[idx:]
 open(path, "w", encoding="utf-8").write(src)
 print("patched MainActivity.kt with onWebViewCreate textZoom=100")
+PY
+fi
+
+# --- (3b) the window's colour before the page paints (#1292) ----------
+# Until the page draws, Android shows the window's own background and then the WebView's (white),
+# which flashed on every start. Both take the colour of the theme the page last used: the page
+# hands it over on every theme change (PS5UploadTheme.setBackground, client/src/state/theme.ts)
+# and the app keeps it for the next start. Idempotent via the interface name.
+if [ -n "$mainactivity" ]; then
+  python3 - "$mainactivity" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+if "PS5UploadTheme" in src:
+    print("MainActivity.kt already has PS5UploadTheme — skipping")
+    sys.exit(0)
+anchor = "    super.onWebViewCreate(webView)\n"
+create_anchor = "    super.onCreate(savedInstanceState)\n"
+if anchor not in src or create_anchor not in src:
+    sys.exit("::error::onCreate/onWebViewCreate not found in MainActivity.kt (step 3 must run first)")
+src = src.replace(create_anchor, create_anchor + "    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(windowColor()))\n", 1)
+src = src.replace(anchor, anchor + '''    webView.setBackgroundColor(windowColor())
+    webView.addJavascriptInterface(object {
+      @android.webkit.JavascriptInterface
+      fun setBackground(color: String) {
+        val c = try { android.graphics.Color.parseColor(color) } catch (e: IllegalArgumentException) { return }
+        getSharedPreferences("ps5upload_ui", android.content.Context.MODE_PRIVATE).edit().putInt("window_color", c).apply()
+        runOnUiThread {
+          window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(c))
+          webView.setBackgroundColor(c)
+        }
+      }
+    }, "PS5UploadTheme")
+''', 1)
+members = '''
+  // The colour the page's theme last used (#1292), the app's dark default before the first run.
+  private fun windowColor(): Int =
+    getSharedPreferences("ps5upload_ui", android.content.Context.MODE_PRIVATE).getInt("window_color", 0xFF1E1E20.toInt())
+'''
+idx = src.rstrip().rfind("}")
+src = src[:idx] + members + src[idx:]
+open(path, "w", encoding="utf-8").write(src)
+print("patched MainActivity.kt with PS5UploadTheme")
 PY
 fi
 
@@ -1124,7 +1167,7 @@ members = '''
   private var padsActive = false
   private val pads = HashMap<Int, Pad>()
 
-  private class Pad(val slot: Int, device: android.view.InputDevice?) {
+  private class Pad(val slot: Int, val device: android.view.InputDevice?) {
     val name: String = device?.name ?: "Controller"
     // 0-16 the W3C standard layout, 17 the touchpad click (as Chrome gives a PlayStation pad).
     val buttons = FloatArray(18)
@@ -1142,6 +1185,9 @@ members = '''
     var genericKeys = false
     var swappedAxes = false
     var swapSeen = 0
+    // Scan codes already written to the log (#1269 diagnostics), and whether the axes were.
+    val seenScans = HashSet<Int>()
+    var described = false
     val fixed get() = genericKeys || swappedAxes
     // Only an axis the device has may write its button: a pad that reports the D-pad or L2/R2 as
     // keys has no such axis, and reading the missing axis as 0 released them on every stick move.
@@ -1250,6 +1296,24 @@ members = '''
     else -> -1
   }
 
+  // One line into the page's log (Bug Report), for a pad read the wrong way (#1269).
+  private fun padDiag(line: String) {
+    padWebView?.evaluateJavascript(
+      "window.__ps5uNativePadDiag&&window.__ps5uNativePadDiag(${org.json.JSONObject.quote(line)})", null)
+  }
+
+  // A PlayStation pad's axes once: which Android axes it has and their ranges.
+  private fun padDescribe(pad: Pad) {
+    if (pad.described || !pad.sony) return
+    pad.described = true
+    val d = pad.device
+    val axes = d?.motionRanges?.joinToString(" ") {
+      "${android.view.MotionEvent.axisToString(it.axis)}[${it.min},${it.max}]"
+    } ?: "none"
+    padDiag("pad ${d?.name} vendor=0x${Integer.toHexString(d?.vendorId ?: 0)}" +
+      " product=0x${Integer.toHexString(d?.productId ?: 0)} sources=0x${Integer.toHexString(d?.sources ?: 0)} axes: $axes")
+  }
+
   private fun sendPad(pad: Pad) {
     val w = padWebView ?: return
     val name = org.json.JSONObject.quote(pad.name)
@@ -1287,6 +1351,12 @@ members = '''
         // BTN_C (○) and BTN_Z (R1) come only from the generic driver: hid-playstation never sends them.
         if (event.scanCode == 0x132 || event.scanCode == 0x135) sonyPad.genericKeys = true
         if (sonyPad.genericKeys) i = genericDualSenseIndex(event.scanCode)
+        padDescribe(sonyPad)
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && sonyPad.seenScans.add(event.scanCode)) {
+          padDiag("key scan=0x${Integer.toHexString(event.scanCode)} code=${event.keyCode}" +
+            " source=0x${Integer.toHexString(event.source)} -> button $i" +
+            " generic=${sonyPad.genericKeys} swapped=${sonyPad.swappedAxes} active=$padsActive")
+        }
       }
     }
     // A D-pad key from a keyboard or a TV remote is not a controller: only pads count.
@@ -1312,6 +1382,7 @@ members = '''
       val rz = event.getAxisValue(android.view.MotionEvent.AXIS_RZ)
       val lt = event.getAxisValue(android.view.MotionEvent.AXIS_LTRIGGER)
       val rt = event.getAxisValue(android.view.MotionEvent.AXIS_RTRIGGER)
+      padDescribe(pad)
       if (pad.sony && !pad.swappedAxes) {
         // At rest a swapped pad reads both "triggers" half pulled (the right stick, centred) and
         // the "right stick" pushed fully up-left (L2/R2, released). A few readings in a row, or
@@ -1322,6 +1393,7 @@ members = '''
           // Swapped axes come from the same mismatch as the shuffled buttons.
           pad.swappedAxes = true
           pad.genericKeys = true
+          padDiag("axes swapped: z=$z rz=$rz lt=$lt rt=$rt")
         }
       }
       pad.axes[0] = event.getAxisValue(android.view.MotionEvent.AXIS_X)

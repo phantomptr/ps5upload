@@ -75,3 +75,38 @@ describe("parsePair (the remembered light and dark)", () => {
     expect(parsePair("peach")).toEqual({ light: "peach", dark: "dark" });
   });
 });
+
+describe("the Android app's window colour (#1292)", () => {
+  it("is handed the colour of each theme the user picks", async () => {
+    const seen: string[] = [];
+    (globalThis as { PS5UploadTheme?: unknown }).PS5UploadTheme = { setBackground: (c: string) => seen.push(c) };
+    // The page's <html>, enough for applyTheme.
+    (globalThis as { document?: unknown }).document = { documentElement: { dataset: {} }, querySelector: () => null };
+    try {
+      const { useThemeStore } = await import("./theme");
+      useThemeStore.getState().setTheme("light");
+      useThemeStore.getState().setTheme("oled");
+      expect(seen.slice(-2)).toEqual([THEME_WINDOW_COLOR.light, THEME_WINDOW_COLOR.oled]);
+    } finally {
+      delete (globalThis as { PS5UploadTheme?: unknown }).PS5UploadTheme;
+      delete (globalThis as { document?: unknown }).document;
+    }
+  });
+
+  it("does not break the theme when the bridge throws", async () => {
+    (globalThis as { PS5UploadTheme?: unknown }).PS5UploadTheme = {
+      setBackground: () => {
+        throw new Error("gone");
+      },
+    };
+    (globalThis as { document?: unknown }).document = { documentElement: { dataset: {} }, querySelector: () => null };
+    try {
+      const { useThemeStore } = await import("./theme");
+      expect(() => useThemeStore.getState().setTheme("peach")).not.toThrow();
+      expect(useThemeStore.getState().theme).toBe("peach");
+    } finally {
+      delete (globalThis as { PS5UploadTheme?: unknown }).PS5UploadTheme;
+      delete (globalThis as { document?: unknown }).document;
+    }
+  });
+});

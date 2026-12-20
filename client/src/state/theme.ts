@@ -107,6 +107,14 @@ function applyTheme(theme: Theme) {
   if (typeof document.querySelector === "function") {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_WINDOW_COLOR[theme]);
   }
+  // The Android app paints its window this colour on the next start, before the page draws (#1292).
+  try {
+    (globalThis as { PS5UploadTheme?: { setBackground(c: string): void } }).PS5UploadTheme?.setBackground(
+      THEME_WINDOW_COLOR[theme],
+    );
+  } catch {
+    // A bridge that throws is treated like one that is absent.
+  }
 }
 
 interface ThemeState {
