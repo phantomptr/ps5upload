@@ -86,13 +86,24 @@ test.describe("phone sideways", () => {
     for (const [el, id] of [[touchpad, 13], [r1, 12], [l1, 11]] as const) await finger(el, "pointerup", id);
     await expect.poll(() => pads.at(-1)?.buttons).toBe(0);
 
-    // A swipe: the finger moves on the touchpad, which is not pushed down.
+    // A swipe: the finger moves on the touchpad, which is never pushed down, not even as it lands
+    // (a press at touch-down made games read every swipe as a tap).
     const before = pads.length;
     await finger(touchpad, "pointerdown", 14);
     await finger(touchpad, "pointermove", 14, 40);
     await expect.poll(() => pads.at(-1)?.touch).not.toBeNull();
-    expect(pads.at(-1)!.buttons & TOUCHPAD).toBe(0);
-    expect(pads.length).toBeGreaterThan(before);
     await finger(touchpad, "pointerup", 14);
+    await expect.poll(() => pads.at(-1)?.touch ?? null).toBeNull();
+    const swipe = pads.slice(before);
+    expect(swipe.length).toBeGreaterThan(0);
+    expect(swipe.filter((p) => p.buttons & TOUCHPAD)).toEqual([]);
+
+    // A quick tap that doesn't move: a short press as it lifts, then nothing.
+    const tapAt = pads.length;
+    await finger(touchpad, "pointerdown", 15);
+    expect(pads.slice(tapAt).filter((p) => p.buttons & TOUCHPAD)).toEqual([]);
+    await finger(touchpad, "pointerup", 15);
+    await expect.poll(() => pads.slice(tapAt).some((p) => p.buttons & TOUCHPAD)).toBe(true);
+    await expect.poll(() => pads.at(-1)?.buttons).toBe(0);
   });
 });

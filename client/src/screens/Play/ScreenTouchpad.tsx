@@ -8,9 +8,8 @@ import { useEffect, useRef, useState } from "react";
 import { IDLE_PAD, PadButton, touchAt, type PadState, type RemotePlayStream } from "../../lib/remotePlayStream";
 import type { RpPrefs } from "../../state/remotePlay";
 import { rpInput } from "../../state/rpInput";
+import { TOUCHPAD_HOLD_MS, TOUCHPAD_TAP_MS, type TapFinger, tapEnded, tapMove, tapPressed, tapStart } from "./touchpadTap";
 
-/** How far (CSS px) a finger moves before it is a swipe, not a press (as the on-screen strip). */
-const SLIDE = 12;
 
 /** The touchpad point (fractions 0-1) for a finger at (x, y) on a screen `w` by `h`. */
 export function screenTouchPoint(
@@ -35,11 +34,18 @@ export function ScreenTouchpad({
   mode: Exclude<RpPrefs["screenTouchpad"], "off">;
 }) {
   // The finger that is on the touchpad (the pad has one point): the first one down.
-  const finger = useRef<{ id: number; x0: number; y0: number; pressed: boolean } | null>(null);
+  const finger = useRef<{ id: number; tap: TapFinger; touch: [number, number] } | null>(null);
   const [on, setOn] = useState(false);
+  // The hold timer (a finger kept still presses) and a tap's short press after the finger lifts.
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearTimer = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
 
   useEffect(
     () => () => {
+      clearTimer();
       rpInput.touchPad = { ...IDLE_PAD };
     },
     [],
@@ -67,22 +73,42 @@ export function ScreenTouchpad({
     } catch {
       // The finger still sends its own pointerup and pointercancel.
     }
-    finger.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, pressed: true };
+    clearTimer();
+    const touch = pointAt(e);
+    const f = { id: e.pointerId, tap: tapStart(e.clientX, e.clientY, e.timeStamp), touch };
+    finger.current = f;
     navigator.vibrate?.(8);
-    send(pointAt(e), true);
+    // Touching is not pressing: only a finger that stays still presses (see touchpadTap).
+    timer.current = setTimeout(() => {
+      if (finger.current !== f) return;
+      f.tap = tapMove(f.tap, f.tap.x0, f.tap.y0, f.tap.at + TOUCHPAD_HOLD_MS);
+      send(f.touch, tapPressed(f.tap));
+    }, TOUCHPAD_HOLD_MS);
+    send(touch, false);
   };
   const move = (e: React.PointerEvent) => {
     const f = finger.current;
     if (!f || f.id !== e.pointerId) return;
     e.stopPropagation();
-    if (f.pressed && Math.hypot(e.clientX - f.x0, e.clientY - f.y0) > SLIDE) f.pressed = false;
-    send(pointAt(e), f.pressed);
+    f.tap = tapMove(f.tap, e.clientX, e.clientY, e.timeStamp);
+    f.touch = pointAt(e);
+    send(f.touch, tapPressed(f.tap));
   };
   const up = (e: React.PointerEvent) => {
     const f = finger.current;
     if (!f || f.id !== e.pointerId) return;
     e.stopPropagation();
     finger.current = null;
+    clearTimer();
+    if (tapEnded(f.tap)) {
+      // A tap: press briefly where the finger was, then lift.
+      send(f.touch, true);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        if (!finger.current) send(null, false);
+      }, TOUCHPAD_TAP_MS);
+      return;
+    }
     send(null, false);
   };
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();

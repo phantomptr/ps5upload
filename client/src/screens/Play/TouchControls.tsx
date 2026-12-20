@@ -6,6 +6,7 @@ import { gamepadsOf } from "../../lib/nativePad";
 import { useTr } from "../../state/lang";
 import type { RpPrefs } from "../../state/remotePlay";
 import { rpInput } from "../../state/rpInput";
+import { TOUCHPAD_HOLD_MS, TOUCHPAD_TAP_MS, type TapFinger, tapEnded, tapMove, tapPressed, tapStart } from "./touchpadTap";
 import { controllerScale, deckIsShort, stickDoubleTap, thumbOffset, touchOpacity } from "./touchLook";
 
 /** True when the on-screen controller should show: set on, or (auto) a touch screen with no
@@ -39,12 +40,10 @@ type Part =
   | { kind: "trigger"; which: "l2" | "r2" }
   /** `click`: a double tap, holding the stick pressed in (L3/R3) while the finger stays. */
   | { kind: "stick"; which: "l" | "r"; cx: number; cy: number; radius: number; click?: boolean; at: number }
-  /** `pressed`: the finger is a press of the touchpad (its button), until it slides away. */
-  | { kind: "touchpad"; rect: DOMRect; x0: number; y0: number; pressed: boolean };
+  /** `tap`: whether the finger presses the touchpad (held still) or swipes (touchpadTap). */
+  | { kind: "touchpad"; rect: DOMRect; tap: TapFinger };
 
 const STICK_RANGE = 32767;
-/** How far (CSS px) a finger on the touchpad moves before it is a swipe, not a press. */
-const TOUCHPAD_SLIDE = 12;
 
 /**
  * Where the controller is drawn:
@@ -61,6 +60,11 @@ export type TouchLayout = "overlay" | "overlay-bar" | "deck";
 /** A controller drawn over the picture: two sticks, D-pad, face buttons, shoulders, Options,
  *  Create, PS and a touchpad strip. Several fingers at once; each press buzzes the phone.
  *  Drawn as thin light outlines with a faint fill, so the game shows through; a press fills. */
+/** The shoulders' and triggers' hit area (see `tab`). */
+const SHOULDER_HIT = "h-[50px] w-[100px]";
+/** Sideways, the touchpad's top: under the Controller/Touchpad switch (44 px tall), px. */
+const TOUCHPAD_TOP = 50;
+
 export function TouchControls({
   stream,
   layout = "overlay",
@@ -107,8 +111,16 @@ export function TouchControls({
     return () => ro.disconnect();
   }, []);
 
+  // The touchpad's hold timer and a tap's short press after the finger lifts.
+  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tapPulse = useRef(false);
+  const endTapPulse = () => {
+    tapPulse.current = false;
+  };
+
   useEffect(
     () => () => {
+      if (tapTimer.current) clearTimeout(tapTimer.current);
       rpInput.touchPad = { ...IDLE_PAD };
     },
     [],
@@ -124,9 +136,11 @@ export function TouchControls({
       if (part.kind === "button") p.buttons |= part.bit;
       if (part.kind === "trigger") p[part.which] = 255;
       // Pushing the touchpad down is a button of its own on the DualSense (L1+R1+touchpad and
-      // other combos read it); a finger that slides is a swipe only.
-      if (part.kind === "touchpad" && part.pressed) p.buttons |= PadButton.TOUCHPAD;
+      // other combos read it). Touching is not pushing: a finger that slides is a swipe only, a
+      // finger kept still presses, a quick tap presses briefly as it lifts (touchpadTap).
+      if (part.kind === "touchpad" && tapPressed(part.tap)) p.buttons |= PadButton.TOUCHPAD;
     }
+    if (tapPulse.current) p.buttons |= PadButton.TOUCHPAD;
     p.lx = pad.current.lx;
     p.ly = pad.current.ly;
     p.rx = pad.current.rx;
@@ -165,7 +179,18 @@ export function TouchControls({
     }
     fingers.current.set(e.pointerId, part);
     if (part.kind === "stick") moveStick(part, e.clientX, e.clientY);
-    if (part.kind === "touchpad") pad.current.touch = touchAt((e.clientX - part.rect.left) / part.rect.width, (e.clientY - part.rect.top) / part.rect.height);
+    if (part.kind === "touchpad") {
+      pad.current.touch = touchAt((e.clientX - part.rect.left) / part.rect.width, (e.clientY - part.rect.top) / part.rect.height);
+      endTapPulse();
+      if (tapTimer.current) clearTimeout(tapTimer.current);
+      // A finger kept still holds the press (no move events come while it rests).
+      tapTimer.current = setTimeout(() => {
+        tapTimer.current = null;
+        if (fingers.current.get(e.pointerId) !== part) return;
+        part.tap = tapMove(part.tap, part.tap.x0, part.tap.y0, part.tap.at + TOUCHPAD_HOLD_MS);
+        apply();
+      }, TOUCHPAD_HOLD_MS);
+    }
     navigator.vibrate?.(8);
     apply();
   };
@@ -176,7 +201,7 @@ export function TouchControls({
     if (part.kind === "stick") moveStick(part, e.clientX, e.clientY);
     else if (part.kind === "touchpad") {
       pad.current.touch = touchAt((e.clientX - part.rect.left) / part.rect.width, (e.clientY - part.rect.top) / part.rect.height);
-      if (part.pressed && Math.hypot(e.clientX - part.x0, e.clientY - part.y0) > TOUCHPAD_SLIDE) part.pressed = false;
+      part.tap = tapMove(part.tap, e.clientX, e.clientY, e.timeStamp);
     } else return;
     apply();
   };
@@ -191,7 +216,23 @@ export function TouchControls({
       pad.current[part.which === "l" ? "lx" : "rx"] = 0;
       pad.current[part.which === "l" ? "ly" : "ry"] = 0;
     }
-    if (part.kind === "touchpad") pad.current.touch = null;
+    if (part.kind === "touchpad") {
+      if (tapTimer.current) clearTimeout(tapTimer.current);
+      tapTimer.current = null;
+      if (tapEnded(part.tap)) {
+        // A tap: press briefly where the finger was, then lift the finger.
+        tapPulse.current = true;
+        apply();
+        tapTimer.current = setTimeout(() => {
+          tapTimer.current = null;
+          tapPulse.current = false;
+          pad.current.touch = null;
+          apply();
+        }, TOUCHPAD_TAP_MS);
+        return;
+      }
+      pad.current.touch = null;
+    }
     apply();
   };
   // Taps on the controller are the controller's: never a click or a double click on the picture
@@ -232,26 +273,28 @@ export function TouchControls({
       {art}
     </button>
   );
-  /** A shoulder: a rounded tab, its outer corner rounder. */
+  /** A shoulder: a rounded tab, its outer corner rounder. Drawn 92 × 40 in a 100 × 50 hit area:
+   *  the shoulders are reached at a stretch from the corners, so they get more room than the
+   *  44 px minimum, and L1/L2 (R1/R2) stack with no dead gap between them. */
   const tab = (label: string, on: boolean, side: "l" | "r", top: boolean) => (
     <span
-      className={`flex h-[32px] w-[76px] items-center justify-center text-[13px] font-semibold tracking-wide ${glyph} ${line(on)}`}
+      className={`flex h-[40px] w-[92px] items-center justify-center text-[14px] font-semibold tracking-wide ${glyph} ${line(on)}`}
       style={{
-        borderRadius: top ? (side === "l" ? "16px 9px 9px 9px" : "9px 16px 9px 9px") : "9px",
+        borderRadius: top ? (side === "l" ? "18px 10px 10px 10px" : "10px 18px 10px 10px") : "10px",
       }}
     >
       {label}
     </span>
   );
   const shoulder = (label: string, bit: number, side: "l" | "r", top: boolean) =>
-    btn(label, bit, "h-[44px] w-[84px]", tab(label, pressed(bit), side, top));
+    btn(label, bit, SHOULDER_HIT, tab(label, pressed(bit), side, top));
   const trig = (label: string, which: "l2" | "r2", side: "l" | "r") => (
     <button
       type="button"
       aria-label={label}
       onPointerDown={(e) => down(e, () => ({ kind: "trigger", which }))}
       {...handlers}
-      className={`${hit} h-[44px] w-[84px]`}
+      className={`${hit} ${SHOULDER_HIT}`}
       style={hitSize}
     >
       {tab(label, view[which] > 0, side, true)}
@@ -409,12 +452,14 @@ export function TouchControls({
             {shoulder("R1", PadButton.R1, "r", false)}
           </div>
         </div>
-        {/* The touchpad: a faint wide panel, top middle (between the shoulders when upright). */}
+        {/* The touchpad: a faint panel about as deep as half its width, like a DualSense's, top
+            middle, between the shoulders. It starts under the Controller/Touchpad switch (which
+            would cover it); sideways it stops above the sticks and PS, upright above the D-pad. */}
         <div
           aria-label={tr("rp_touch_touchpad", undefined, "Touchpad")}
           data-touchpad-strip=""
           onPointerDown={(e) =>
-            down(e, (el) => ({ kind: "touchpad", rect: el.getBoundingClientRect(), x0: e.clientX, y0: e.clientY, pressed: true }))
+            down(e, (el) => ({ kind: "touchpad", rect: el.getBoundingClientRect(), tap: tapStart(e.clientX, e.clientY, e.timeStamp) }))
           }
           {...handlers}
           className={`pointer-events-auto absolute touch-none rounded-2xl border-[1.5px] shadow-[0_0_3px_rgba(0,0,0,0.3)] transition-colors duration-75 ${
@@ -422,13 +467,19 @@ export function TouchControls({
           }`}
           style={
             deck
-              ? { top: plus(T, 6), left: plus(L, 104), right: plus(R, 104), height: `max(44px, calc(${u(64)}))` }
+              ? {
+                  // Under the switch (36 px, at the top of the black) down to the D-pad's row.
+                  top: `calc(${T} + 40px)`,
+                  left: plus(L, 116),
+                  right: plus(R, 116),
+                  height: `max(44px, calc(${plus(T, short ? 96 : 112, short ? 72 : 90)} - ${T} - 46px))`,
+                }
               : {
-                  top: T,
+                  top: plus(T, TOUCHPAD_TOP, TOUCHPAD_TOP),
                   left: "50%",
                   translate: "-50% 0",
-                  width: `min(calc(${u(250)}), 34vw)`,
-                  height: `max(44px, calc(${u(56)}))`,
+                  width: `min(calc(${u(300)}), 38vw)`,
+                  height: `max(44px, min(calc(${u(150)}), calc(100% - ${plus(T, TOUCHPAD_TOP, TOUCHPAD_TOP)} - ${B} - ${u(150)})))`,
                 }
           }
         />
