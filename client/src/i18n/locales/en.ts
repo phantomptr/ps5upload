@@ -2775,6 +2775,7 @@ upload_pkg_name_all_v2: "Use this name in every language (other names in the pac
 upload_pkg_name_hint: "Changes the name in the package file itself, before you install it. A game that is already installed keeps its name until you install it again.",
 upload_pkg_name_saved: "Name changed.",
 upload_phone_upload_first: "Copies it to the PS5 first, then installs it.",
+upload_split_pkg_stream_only: "This package is in several parts. Stream & install sends them to the PS5 as one package; copying it to the PS5 first isn't possible.",
 upload_pkg_name_left: "Bytes left for the name: {count}",
 upload_pkg_name_too_long: "This name is too long for this package. Bytes that fit: {limit}. Bytes over: {count}. Make it shorter: letters with accents and non-Latin letters take more room.",
 upload_pkg_name_retail: "This is an official package, so its name can't be changed: the name is covered by its publisher's signature.",
@@ -4110,7 +4111,6 @@ upload_partset_mismatch_fix: "To use the other parts you need their first volume
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "Pick \"{name}\" instead",
 upload_split_pick_entry_body: "This is one volume of a split set, not the whole archive. Choose the file above and the remaining volumes are read automatically — you don't need to upload them separately.",
-upload_split_pkg_unsupported: "This is one part of a split package, and split packages can't be installed. Join the parts into one .pkg first.",
 upload_pkg_header_unreadable: "Couldn't read the .pkg header: {error}",
 remote_copy_task: "Copy {name} from {server}",
 remote_copy_task_unknown_server: "Copy {name} from the server",

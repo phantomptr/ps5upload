@@ -2769,6 +2769,7 @@ upload_pkg_name_all_v2: "所有語言都使用此名稱（套件內其他名稱�
 upload_pkg_name_hint: "在安裝之前，直接修改套件檔案裡的名稱。已安裝的遊戲會保留原名稱，直到你重新安裝。",
 upload_pkg_name_saved: "名稱已變更。",
 upload_phone_upload_first: "先複製到 PS5，再安裝。",
+upload_split_pkg_stream_only: "此安裝包分為多個部分。「串流安裝」會將它們作為一個安裝包傳送到 PS5；無法先複製到 PS5。",
 upload_pkg_name_left: "名稱剩餘位元組數：{count}",
 upload_pkg_name_too_long: "這個名稱對此套件來說太長。可容納位元組數：{limit}。超出位元組數：{count}。請縮短：帶重音的字母和非拉丁字母佔用更多空間。",
 upload_pkg_name_retail: "這是官方套件，因此無法變更名稱：名稱受發行商的簽章保護。",
@@ -3091,7 +3092,6 @@ upload_partset_mismatch_fix: "要使用其餘分卷，需要它們的第一個�
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "請改選「{name}」",
 upload_split_pick_entry_body: "這只是分卷壓縮檔中的一個分卷，並非完整壓縮檔。選擇上面那個檔案後，其餘分卷會自動讀取，不需要逐一上傳。",
-upload_split_pkg_unsupported: "這是分割套件的一部分，分割套件無法安裝。請先將各部分合併為一個 .pkg。",
 upload_pkg_header_unreadable: "無法讀取 .pkg 檔頭：{error}",
 remote_copy_task: "從 {server} 複製 {name}",
 remote_copy_task_unknown_server: "從伺服器複製 {name}",

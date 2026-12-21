@@ -2832,6 +2832,7 @@ upload_pkg_name_all_v2: "모든 언어에 이 이름 사용 (패키지의 다른
 upload_pkg_name_hint: "설치하기 전에 패키지 파일 안의 이름을 바꿉니다. 이미 설치된 게임은 다시 설치할 때까지 원래 이름을 유지합니다.",
 upload_pkg_name_saved: "이름을 변경했습니다.",
 upload_phone_upload_first: "먼저 PS5에 복사한 다음 설치합니다.",
+upload_split_pkg_stream_only: "이 패키지는 여러 부분으로 나뉘어 있습니다. 스트림 및 설치는 이를 하나의 패키지로 PS5에 보냅니다. 먼저 PS5에 복사할 수는 없습니다.",
 upload_pkg_name_left: "이름에 남은 바이트: {count}",
 upload_pkg_name_too_long: "이 이름은 이 패키지에 넣기에는 너무 깁니다. 들어가는 바이트: {limit}. 넘는 바이트: {count}. 더 짧게 줄이세요. 악센트가 있는 글자와 라틴 문자가 아닌 글자는 자리를 더 차지합니다.",
 upload_pkg_name_retail: "공식 패키지이므로 이름을 바꿀 수 없습니다. 이름이 배급사의 서명으로 보호되어 있습니다.",
@@ -3154,7 +3155,6 @@ upload_partset_mismatch_fix: "나머지 파트를 사용하려면 첫 번째 볼
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "대신 \"{name}\"을(를) 선택하세요",
 upload_split_pick_entry_body: "이 파일은 분할 세트의 한 볼륨일 뿐 전체 압축 파일이 아닙니다. 위 파일을 선택하면 나머지 볼륨은 자동으로 읽히므로 따로 업로드할 필요가 없습니다.",
-upload_split_pkg_unsupported: "분할 패키지의 일부이며 분할 패키지는 설치할 수 없습니다. 먼저 파트를 하나의 .pkg로 합치세요.",
 upload_pkg_header_unreadable: ".pkg 헤더를 읽지 못했습니다: {error}",
 remote_copy_task: "{server}에서 {name} 복사",
 remote_copy_task_unknown_server: "서버에서 {name} 복사",

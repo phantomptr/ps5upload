@@ -2855,6 +2855,7 @@ upload_pkg_name_all_v2: "Diesen Namen in allen Sprachen verwenden (andere Namen 
 upload_pkg_name_hint: "Ändert den Namen in der Paketdatei selbst, bevor du sie installierst. Ein bereits installiertes Spiel behält seinen Namen, bis du es erneut installierst.",
 upload_pkg_name_saved: "Name geändert.",
 upload_phone_upload_first: "Kopiert es zuerst auf die PS5 und installiert es dann.",
+upload_split_pkg_stream_only: "Dieses Paket besteht aus mehreren Teilen. „Streamen & installieren“ sendet sie als ein Paket an die PS5; vorher auf die PS5 kopieren geht nicht.",
 upload_pkg_name_left: "Verbleibende Bytes für den Namen: {count}",
 upload_pkg_name_too_long: "Dieser Name ist zu lang für dieses Paket. Bytes, die passen: {limit}. Bytes zu viel: {count}. Kürze ihn: Buchstaben mit Akzenten und nicht lateinische Buchstaben brauchen mehr Platz.",
 upload_pkg_name_retail: "Dies ist ein offizielles Paket, daher lässt sich sein Name nicht ändern: Der Name ist durch die Signatur des Herausgebers geschützt.",
@@ -3167,7 +3168,6 @@ upload_partset_mismatch_fix: "Für die anderen Teile brauchst du deren ersten Ba
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "Wähle stattdessen „{name}“",
 upload_split_pick_entry_body: "Das ist ein Band eines geteilten Satzes, nicht das ganze Archiv. Wähle die oben genannte Datei — die übrigen Bände werden automatisch gelesen, du musst sie nicht einzeln hochladen.",
-upload_split_pkg_unsupported: "Das ist ein Teil eines geteilten Pakets, und geteilte Pakete können nicht installiert werden. Füge die Teile zuerst zu einer .pkg zusammen.",
 upload_pkg_header_unreadable: "Der .pkg-Header konnte nicht gelesen werden: {error}",
 remote_copy_task: "{name} von {server} kopieren",
 remote_copy_task_unknown_server: "{name} vom Server kopieren",

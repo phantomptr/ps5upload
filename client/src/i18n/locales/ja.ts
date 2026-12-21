@@ -2834,6 +2834,7 @@ upload_pkg_name_all_v2: "すべての言語でこの名前を使う（パッケ�
 upload_pkg_name_hint: "インストールする前に、パッケージファイル内の名前を書き換えます。インストール済みのゲームは、もう一度インストールするまで元の名前のままです。",
 upload_pkg_name_saved: "名前を変更しました。",
 upload_phone_upload_first: "先に PS5 へコピーしてからインストールします。",
+upload_split_pkg_stream_only: "このパッケージは複数のパーツに分かれています。「ストリーム＆インストール」はそれらを1つのパッケージとしてPS5に送ります。先にPS5へコピーすることはできません。",
 upload_pkg_name_left: "名前に使える残りバイト数: {count}",
 upload_pkg_name_too_long: "この名前はこのパッケージには長すぎます。入るバイト数: {limit}。超過バイト数: {count}。短くしてください。アクセント付きの文字やラテン文字以外の文字は、より多くの容量を使います。",
 upload_pkg_name_retail: "これは公式パッケージのため、名前は変更できません。名前は発行元の署名で保護されています。",
@@ -3156,7 +3157,6 @@ upload_partset_mismatch_fix: "他のパートを使うには最初の巻「{name
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "代わりに「{name}」を選択してください",
 upload_split_pick_entry_body: "これは分割されたセットの 1 ボリュームであり、アーカイブ全体ではありません。上のファイルを選べば残りのボリュームは自動的に読み込まれるので、個別にアップロードする必要はありません。",
-upload_split_pkg_unsupported: "これは分割パッケージの一部で、分割パッケージはインストールできません。先にパートを 1 つの .pkg に結合してください。",
 upload_pkg_header_unreadable: ".pkg ヘッダーを読み取れませんでした: {error}",
 remote_copy_task: "{server} から {name} をコピー",
 remote_copy_task_unknown_server: "サーバーから {name} をコピー",

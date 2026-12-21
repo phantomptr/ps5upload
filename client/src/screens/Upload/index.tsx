@@ -34,6 +34,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import {
   useUploadStore,
+  isSplitPkg,
   payloadCanMountImage,
   archiveExtension,
   archiveFormat,
@@ -559,6 +560,8 @@ export default function UploadScreen({
   ): string | null => {
     if (!source || !host?.trim()) return null;
     if (source.kind === "archive" && !archiveExtractMode) return null;
+    // A split package is not copied to the PS5 first: that copy would be one of its parts.
+    if (isSplitPkg(source)) return null;
     const item = buildUploadQueueItem(
       source,
       rarPassword,
@@ -950,7 +953,26 @@ export default function UploadScreen({
     included.every((r) => r.status !== "inspecting");
   const addBatch = (startNow: boolean, now: number) => {
     if (!batchReady) return;
+    // Split packages go as Stream & install even here (#1295): a copy put on the PS5 first would
+    // be one of their parts.
+    const split = toAdd.filter((r) => isSplitPkg(r.source));
+    if (split.length && host) {
+      void Promise.all(
+        streamPackages(
+          pkgLibraryStore(host).getState().installStream,
+          host,
+          split.map((r) => ({
+            path: r.path,
+            category: r.source?.pkgInfo?.category ?? undefined,
+            contentId: r.source?.pkgInfo?.contentId || undefined,
+            size: r.source?.pkgInfo?.totalBytes || null,
+          })),
+          startNow,
+        ),
+      );
+    }
     const items = toAdd
+      .filter((r) => !isSplitPkg(r.source))
       .map((r, i) => batchItemFor(r, i === 0, `${r.id}${Math.random().toString(36).slice(2, 6)}`, now))
       .filter((it): it is NonNullable<typeof it> => !!it);
     const ids = addAllToQueue(queueAdd, items);
@@ -1633,12 +1655,20 @@ function Step2Options(props: {
   // Upload adds to the queue and starts it, so a running queue does not block it: the item
   // goes after what is running. Only a one-shot transfer from before 8.10 still in flight
   // (`inFlight`) holds it, since the two share the console's transfer port.
+  // A split package installs with Stream & install only (#1295).
+  const splitPkg = isSplitPkg(source);
+  const splitPkgHint = tr(
+    "upload_split_pkg_stream_only",
+    undefined,
+    "This package is in several parts. Stream & install sends them to the PS5 as one package; copying it to the PS5 first isn't possible.",
+  );
   const uploadDisabled =
     detecting ||
     inFlight ||
     preflightBusy ||
     (!!detectError && !asIs) ||
-    archiveUndecided;
+    archiveUndecided ||
+    splitPkg;
   const addToQueueDisabled =
     detecting || preflightBusy || (!!detectError && !asIs) || archiveUndecided;
   const uploadLabel = preflightBusy
@@ -2160,11 +2190,13 @@ function Step2Options(props: {
                       label: uploadLabel,
                       onSelect: onUpload,
                       disabled: uploadDisabled,
-                      description: tr(
-                        "upload_phone_upload_first",
-                        undefined,
-                        "Copies it to the PS5 first, then installs it.",
-                      ),
+                      description: splitPkg
+                        ? splitPkgHint
+                        : tr(
+                            "upload_phone_upload_first",
+                            undefined,
+                            "Copies it to the PS5 first, then installs it.",
+                          ),
                       testId: "upload-now-menu",
                     },
                   ]
@@ -2281,7 +2313,9 @@ function Step2Options(props: {
             onClick={onUpload}
             disabled={uploadDisabled}
             title={
-              detecting
+              splitPkg
+                ? splitPkgHint
+                : detecting
                 ? tr(
                     "upload_disabled_scanning",
                     undefined,

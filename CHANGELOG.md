@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Split packages install (#1295).** A package kept as several files (`Game_0.pkg`, `Game_1.pkg`… or `Game.pkg`, `Game.pkg.0`…) installs with **Stream & install** as one package: pick its first file and the PS5 gets all the parts in order. No need to join them first. Copying it to the PS5 first isn't offered for such a package. On an iPhone, pick all the parts together. Tested on a PS5 Pro (FW 13.60).
+
+## 13.1.50
+
 - **Installs started on the PS5 itself now show in the app and the web UI (#1299).** An install, copy or other job started in PS5Upload Minion (for example a package from a network share) is listed under **Started on the PS5** on Home and on Upload & Install, with its progress, speed and time left. Before, it showed only on the TV.
 - **The helper writes a timed "still running" line to its power log every 5 minutes (#1298).** When the PS5 stops answering in the middle of an upload, the next Bug Report zip shows when the helper last ran and what it was holding.
 

@@ -2076,6 +2076,7 @@ upload_pkg_name_all_v2: "Użyj tej nazwy we wszystkich językach (inne nazwy w p
 upload_pkg_name_hint: "Zmienia nazwę w samym pliku pakietu, zanim go zainstalujesz. Już zainstalowana gra zachowuje nazwę, dopóki nie zainstalujesz jej ponownie.",
 upload_pkg_name_saved: "Nazwa zmieniona.",
 upload_phone_upload_first: "Najpierw kopiuje go na PS5, potem instaluje.",
+upload_split_pkg_stream_only: "Ten pakiet składa się z kilku części. „Strumieniuj i zainstaluj” wysyła je do PS5 jako jeden pakiet; najpierw skopiować go na PS5 się nie da.",
 upload_pkg_name_left: "Pozostałe bajty na nazwę: {count}",
 upload_pkg_name_too_long: "Ta nazwa jest za długa dla tego pakietu. Bajty, które się mieszczą: {limit}. Bajty ponad limit: {count}. Skróć ją: litery ze znakami diakrytycznymi i litery niełacińskie zajmują więcej miejsca.",
 upload_pkg_name_retail: "To oficjalny pakiet, więc jego nazwy nie można zmienić: nazwę obejmuje podpis wydawcy.",
@@ -3374,7 +3375,6 @@ upload_partset_mismatch_fix: "Aby użyć pozostałych części, potrzebny jest i
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "Wybierz zamiast tego „{name}”",
 upload_split_pick_entry_body: "To jeden wolumin podzielonego zestawu, a nie całe archiwum. Wybierz plik wskazany powyżej — pozostałe woluminy zostaną odczytane automatycznie, nie trzeba ich wysyłać osobno.",
-upload_split_pkg_unsupported: "To część podzielonego pakietu, a takich pakietów nie można instalować. Najpierw połącz części w jeden plik .pkg.",
 upload_pkg_header_unreadable: "Nie udało się odczytać nagłówka .pkg: {error}",
 remote_copy_task: "Kopiuj {name} z {server}",
 remote_copy_task_unknown_server: "Kopiuj {name} z serwera",

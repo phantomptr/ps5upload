@@ -2815,6 +2815,7 @@ upload_pkg_name_all_v2: "استخدم هذا الاسم في كل اللغات (
 upload_pkg_name_hint: "يغيّر الاسم داخل ملف الحزمة نفسه قبل تثبيتها. اللعبة المثبتة مسبقاً تحتفظ باسمها حتى تثبّتها من جديد.",
 upload_pkg_name_saved: "تم تغيير الاسم.",
 upload_phone_upload_first: "ينسخها إلى PS5 أولًا، ثم يثبّتها.",
+upload_split_pkg_stream_only: "هذه الحزمة مقسّمة إلى عدة أجزاء. يرسلها «بث وتثبيت» إلى PS5 كحزمة واحدة؛ ولا يمكن نسخها إلى PS5 أولًا.",
 upload_pkg_name_left: "البايتات المتبقية للاسم: {count}",
 upload_pkg_name_too_long: "هذا الاسم طويل جدًا لهذه الحزمة. البايتات التي تتسع: {limit}. البايتات الزائدة: {count}. اجعله أقصر: الحروف غير اللاتينية والحروف ذات العلامات تأخذ مساحة أكبر.",
 upload_pkg_name_retail: "هذه حزمة رسمية، لذلك لا يمكن تغيير اسمها: الاسم مشمول بتوقيع ناشرها.",
@@ -3127,7 +3128,6 @@ upload_partset_mismatch_fix: "لاستخدام الأجزاء الأخرى تح�
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "اختر \"{name}\" بدلاً من ذلك",
 upload_split_pick_entry_body: "هذا مجلد واحد من مجموعة مقسّمة وليس الأرشيف كاملاً. اختر الملف أعلاه وستُقرأ بقية المجلدات تلقائيًا، فلا حاجة إلى رفعها كل على حدة.",
-upload_split_pkg_unsupported: "هذا جزء من حزمة مقسمة، ولا يمكن تثبيت الحزم المقسمة. ادمج الأجزاء في ملف ‎.pkg واحد أولًا.",
 upload_pkg_header_unreadable: "تعذرت قراءة ترويسة ‎.pkg: {error}",
 remote_copy_task: "نسخ {name} من {server}",
 remote_copy_task_unknown_server: "نسخ {name} من الخادم",

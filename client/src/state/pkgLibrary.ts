@@ -3985,12 +3985,8 @@ const makePkgLibraryStore = () =>
               message: tx("upload_pkg_header_unreadable", { error: pkgError(e) }, "Couldn't read the .pkg header: {error}"),
             });
           }
-          if ((meta.parts?.length ?? 1) > 1) {
-            return finishStreamTask({
-              ok: false,
-              message: trStatic("upload_split_pkg_unsupported", "This is one part of a split package, and split packages can't be installed. Join the parts into one .pkg first."),
-            });
-          }
+          // A split package (#1295) streams as one: the engine serves all its parts and
+          // total_size counts them all.
           head = meta.head ?? {};
           totalBytes = meta.total_size ?? 0;
         }

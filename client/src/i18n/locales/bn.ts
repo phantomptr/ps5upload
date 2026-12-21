@@ -2815,6 +2815,7 @@ upload_pkg_name_all_v2: "সব ভাষায় এই নাম ব্যব
 upload_pkg_name_hint: "ইনস্টল করার আগে প্যাকেজ ফাইলের ভেতরেই নাম বদলে দেয়। আগে থেকে ইনস্টল করা গেম আবার ইনস্টল না করা পর্যন্ত পুরোনো নামেই থাকে।",
 upload_pkg_name_saved: "নাম বদলানো হয়েছে।",
 upload_phone_upload_first: "আগে এটি PS5-এ কপি করে, তারপর ইনস্টল করে।",
+upload_split_pkg_stream_only: "এই প্যাকেজটি কয়েকটি অংশে ভাগ করা। স্ট্রিম ও ইনস্টল অংশগুলো PS5-এ একটি প্যাকেজ হিসেবে পাঠায়; আগে PS5-এ কপি করা সম্ভব নয়।",
 upload_pkg_name_left: "নামের জন্য বাকি বাইট: {count}",
 upload_pkg_name_too_long: "এই নামটি এই প্যাকেজের জন্য খুব লম্বা। যত বাইট ধরে: {limit}। অতিরিক্ত বাইট: {count}। নামটি ছোট করুন: চিহ্নযুক্ত অক্ষর ও অ-ল্যাটিন অক্ষর বেশি জায়গা নেয়।",
 upload_pkg_name_retail: "এটি একটি অফিসিয়াল প্যাকেজ, তাই এর নাম বদলানো যায় না: নামটি প্রকাশকের স্বাক্ষরের আওতায় আছে।",
@@ -3127,7 +3128,6 @@ upload_partset_mismatch_fix: "বাকি অংশগুলো ব্যবহ
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "এর বদলে \"{name}\" বেছে নিন",
 upload_split_pick_entry_body: "এটি একটি বিভক্ত সেটের একটি ভলিউম, পুরো আর্কাইভ নয়। উপরের ফাইলটি বেছে নিন — বাকি ভলিউমগুলো আপনাআপনি পড়া হবে, আলাদা করে আপলোড করার দরকার নেই।",
-upload_split_pkg_unsupported: "এটি বিভক্ত প্যাকেজের একটি অংশ, আর বিভক্ত প্যাকেজ ইনস্টল করা যায় না। আগে অংশগুলো একটি .pkg-এ জুড়ুন।",
 upload_pkg_header_unreadable: ".pkg হেডার পড়া যায়নি: {error}",
 remote_copy_task: "{server} থেকে {name} কপি",
 remote_copy_task_unknown_server: "সার্ভার থেকে {name} কপি",
