@@ -1117,14 +1117,11 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
     // `<base>_01.pkg`, … (the Collection's rule takes either spelling of a number).
     if let Some((base, width)) = named_part_zero(stem) {
         let mut idx: u32 = 1;
-        loop {
-            let Some(candidate) = [width, 1, 2, 3]
-                .iter()
-                .map(|&w| dir.join(format!("{base}_{idx:0w$}.pkg")))
-                .find(|p| p.is_file())
-            else {
-                break;
-            };
+        while let Some(candidate) = [width, 1, 2, 3]
+            .iter()
+            .map(|&w| dir.join(format!("{base}_{idx:0w$}.pkg")))
+            .find(|p| p.is_file())
+        {
             if file_has_package_head(&candidate) {
                 break;
             }
