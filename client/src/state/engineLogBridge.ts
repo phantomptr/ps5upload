@@ -48,6 +48,8 @@ export function toLogInputs(entries: EngineLogEntry[]): LogInput[] {
     // adds — we're already rendering the level as a badge in the Log UI,
     // so duplicating it in the message text is noise.
     message: entry.msg.replace(/^\[engine:[a-z]+\]\s*/, ""),
+    // When it happened, not when this window (hidden for an hour, say) fetched it.
+    at: entry.ts_ms,
   }));
 }
 
@@ -62,7 +64,13 @@ async function tick() {
     return;
   }
   try {
-    const res = await engineLogsTail(nextSince);
+    let res = await engineLogsTail(nextSince);
+    // The engine restarted: its lines count from 1 again, and the old cursor would hide them all
+    // until it caught up (what a crash or an update left nothing of in the Log tab).
+    if (typeof res.latest_seq === "number" && res.latest_seq < nextSince) {
+      nextSince = 0;
+      res = await engineLogsTail(0);
+    }
     // One store update per tick, however many lines arrived.
     useLogsStore.getState().appendMany(toLogInputs(res.entries));
     if (res.entries.length > 0) {

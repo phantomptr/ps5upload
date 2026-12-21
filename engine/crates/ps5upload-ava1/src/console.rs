@@ -389,11 +389,17 @@ fn no_tcp_answer(e: &Ava1Error) -> bool {
 /// "not answering" on silence, and the plain `ava1_unreachable` (with `detail`) when DDP says
 /// it is awake (something else is wrong on the way).
 fn silent(pool: &Pool, console: &str, detail: &str) -> (UploadFailure, Option<Power>) {
+    let power = pool.ddp_code(console);
     // #1265: a console that stops answering and comes back is starting; its loader's first
-    // minutes are left to its own boot list.
-    ps5upload_core::loader_gate::note_console_gone(console);
-    ps5upload_core::loader_gate::note_console_gone(&crate::pool::host_of(&pool.addr_for(console)));
-    match pool.ddp_code(console) {
+    // minutes are left to its own boot list. Not one that says it is awake: a busy helper or a
+    // moment of bad Wi-Fi is no start, and the wait it caused refused helper sends for minutes.
+    if power != Some(CODE_AWAKE) {
+        ps5upload_core::loader_gate::note_console_gone(console);
+        ps5upload_core::loader_gate::note_console_gone(&crate::pool::host_of(
+            &pool.addr_for(console),
+        ));
+    }
+    match power {
         Some(CODE_STANDBY) => (console_rest_mode(), Some(Power::Rest)),
         Some(CODE_AWAKE) => (
             UploadFailure {

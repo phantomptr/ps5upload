@@ -53,6 +53,13 @@ describe("planBulkInstall", () => {
     ]);
   });
 
+  it("knows a set numbered with leading zeros", () => {
+    const entries = [file("Set_00.pkg", 10), file("Set_01.pkg", 20)];
+    const plan = planBulkInstall(entries.map((e) => e.name), entries);
+    expect(plan.pkgs).toEqual([{ name: "Set_00.pkg", size: 30 }]);
+    expect(plan.skipped).toEqual([{ name: "Set_01.pkg", reason: "split_part" }]);
+  });
+
   it("uses the caller's idea of a package (the Minion page installs .pkg only)", () => {
     const entries = [file("a.pkg"), file("b.fpkg")];
     const plan = planBulkInstall(["a.pkg", "b.fpkg"], entries, (n) => /\.pkg$/i.test(n));

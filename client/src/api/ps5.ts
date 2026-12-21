@@ -5639,6 +5639,8 @@ export interface EngineLogEntry {
 export interface EngineLogsTail {
   entries: EngineLogEntry[];
   next_seq: number;
+  /** The newest line's number (engines from 13.1.53): below the cursor, the engine restarted. */
+  latest_seq?: number;
 }
 
 /** Pull new engine log lines since the last-seen seq. Response includes

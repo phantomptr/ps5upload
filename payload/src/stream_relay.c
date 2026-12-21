@@ -847,8 +847,11 @@ static slot_t *acquire(relay_t *r, int64_t c, int fd, uint64_t tag, int64_t last
             counted = 1;
         }
         if (s && s->state == SL_FAILED) {
-            if (!s->waiters && !s->pins) s->state = SL_FREE;
-            break;
+            /* It failed before this request came (read-ahead while the lanes were down): asked for
+             * again now, once; a failure while this request waits ends it below. */
+            if (s->waiters || s->pins) break;
+            s->state = SL_FREE;
+            s = NULL;
         }
         if (!s) s = claim_locked(r, c, 1);
         if (s) {

@@ -47,6 +47,13 @@ export interface LogInput {
   source: string;
   message: string;
   detail?: unknown;
+  /** When it happened (ms), when that is not now (a line fetched from the engine). */
+  at?: number;
+}
+
+/** A line's own time, unless it is missing or ahead of this device's clock (another machine's). */
+function timeOf(at: number | undefined, now: number): number {
+  return typeof at === "number" && Number.isFinite(at) && at > 0 && at <= now ? at : now;
 }
 
 interface LogsState {
@@ -103,7 +110,7 @@ export const useLogsStore = create<LogsState>((set, get) => ({
       const detail = stringifyDetail(i.detail);
       return {
         id: nextId++,
-        timestamp: now,
+        timestamp: timeOf(i.at, now),
         level: i.level,
         source: i.source,
         message: scrubSecrets(i.message),

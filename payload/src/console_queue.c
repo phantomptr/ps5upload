@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #include "webui_codec.h"
 
@@ -181,6 +182,7 @@ int cq_cancel(uint32_t id, char job[CQ_JOB_MAX]) {
     if (!it) rc = 0;
     else if (it->state == CQ_PENDING) {
         it->state = CQ_CANCELLED;
+        it->ended = (int64_t)time(NULL);
         it->wait[0] = '\0';
         rc = 1;
         g_dirty = 1;
@@ -398,7 +400,7 @@ int cq_wait(uint32_t id, const char *why, uint64_t at_ms) {
         if (it->cancel) {
             cancelled = 1;
             it->state = CQ_CANCELLED;
-            it->ended = it->started;
+            it->ended = (int64_t)time(NULL);
         } else {
             it->state = CQ_PENDING;
             it->order = --g_order_lo; /* still first in line */

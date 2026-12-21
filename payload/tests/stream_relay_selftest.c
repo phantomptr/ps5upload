@@ -1423,6 +1423,11 @@ static void test_range_ahead_off(void) {
     status_of(&st, out, sizeof out);
     CHECK(strstr(out, "\"range_ahead\":{\"on\":false") && jnum(out, "errors", "failed") >= 1,
           "range-ahead turned itself off: %s", out);
+    /* Read-ahead chunks that failed with nobody waiting are fetched again when they are asked for. */
+    CHECK(wait_status(&st, "errors", "failed", 17, 17), "the read-ahead failed too");
+    l.refuse_reads = 0;
+    code = get_range(st.http_port, st.url_path, SRELAY_CHUNK, 2ull * SRELAY_CHUNK - 1, &bad, &got);
+    CHECK(code == 206 && bad == 0 && got == SRELAY_CHUNK, "a chunk that failed earlier is fetched again: %d", code);
     stop_relay(&st, out, sizeof out);
     pthread_join(lt, NULL);
 }

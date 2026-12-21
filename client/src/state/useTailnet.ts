@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { appTailnetOp, appTailnetStatus, type AppTailnetStatus } from "../api/tailnet";
 import { consoleAddr } from "../lib/addr";
+import { humanizeCaught } from "../lib/humanizeError";
 
 /** How often a screen that shows Tailscale re-reads it (the local engine; a cheap read). */
 export const TAILNET_READ_MS = 10_000;
@@ -44,9 +45,12 @@ export function useTailnet(active = true): {
   status: AppTailnetStatus | null;
   setPaused: (paused: boolean) => Promise<void>;
   busy: boolean;
+  /** Why the last pause or resume failed; null once one works. */
+  error: string | null;
 } {
   const [status, setStatus] = useState<AppTailnetStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const read = useCallback(async () => {
     try {
       setStatus(await appTailnetStatus());
@@ -65,11 +69,14 @@ export function useTailnet(active = true): {
   }, [active, read]);
   const setPaused = useCallback(async (paused: boolean) => {
     setBusy(true);
+    setError(null);
     try {
       setStatus(await appTailnetOp(paused ? "disable" : "enable"));
+    } catch (e) {
+      setError(humanizeCaught(e));
     } finally {
       setBusy(false);
     }
   }, []);
-  return { status, setPaused, busy };
+  return { status, setPaused, busy, error };
 }

@@ -325,6 +325,28 @@ export async function syncOnce(api: PrefsApi, signal?: AbortSignal): Promise<str
 }
 
 /**
+ * Settings › Reset in a browser: the shared settings go back to their defaults on the engine too.
+ * Clearing only this browser changed nothing for them: the reload read them all back. Every browser
+ * that uses this engine takes the reset at its next look, as it takes any other change.
+ */
+export async function resetSharedPrefs(api: PrefsApi = enginePrefsApi): Promise<void> {
+  let doc = await api.get();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const remote = doc.value?.keys ?? {};
+    const seen = { ...loadMeta().at };
+    for (const [k, e] of Object.entries(remote)) seen[k] = Math.max(seen[k] ?? 0, e.at);
+    const at = nextStamp(seen, Date.now());
+    const gone: Entries = {};
+    for (const k of Object.keys(remote)) if (SHARED_KEY_SET.has(k)) gone[k] = { v: null, at };
+    if (Object.keys(gone).length === 0) return;
+    const r = await api.put(doc.rev, { ...remote, ...gone });
+    if ("rev" in r) return;
+    doc = r.conflict;
+  }
+  throw new Error("another browser kept saving settings; try again");
+}
+
+/**
  * Before the app starts (browser build only): take the engine's settings into localStorage, so
  * every store reads them as its own on its first load. Bounded: a slow or older engine leaves this
  * browser's settings as they are.

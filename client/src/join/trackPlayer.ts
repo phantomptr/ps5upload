@@ -178,11 +178,14 @@ export class TrackPlayer {
       st.poll();
       const coming = st.bytes > bytes;
       bytes = st.bytes;
+      // Out of sight (another tab, another app) a browser puts no picture on screen: that is not
+      // a frozen one, and starting it again every few seconds cut the sound each time.
+      const hidden = typeof document !== "undefined" && document.hidden;
       // A new picture shown (or, without the browser's per-picture call, the clock moving).
       const moved = seen !== this.lastShown || (this.lastShown === 0 && v.currentTime !== time);
       seen = this.lastShown;
       time = v.currentTime;
-      this.stillFor = moved || !coming ? 0 : this.stillFor + 1;
+      this.stillFor = moved || !coming || hidden ? 0 : this.stillFor + 1;
       // Not before the first picture had time to come, and at most every few seconds.
       if (this.stillFor >= STILL_S && this.sinceRestart >= STILL_S) this.restart();
     }, 1000);

@@ -60,6 +60,7 @@ fn yes() -> bool {
 /// A title id as the console names folders: four letters, five digits.
 fn valid_title_id(id: &str) -> bool {
     id.len() == 9
+        && id.is_ascii()
         && id[..4].bytes().all(|b| b.is_ascii_uppercase())
         && id[4..].bytes().all(|b| b.is_ascii_digit())
 }
@@ -179,9 +180,10 @@ pub async fn dump(Json(mut req): Json<DumpReq>) -> Response {
 mod to_computer {
     //! The dump to a folder on the computer (#1263): see the module notes.
 
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
     use axum::http::StatusCode;
@@ -194,6 +196,18 @@ mod to_computer {
 
     /// Where the light dump is made on the console. Removed before and after every dump.
     pub(super) const STAGE: &str = "/data/ps5upload/dump-stage";
+
+    /// The lock of `addr`'s [`STAGE`]: a second dump (another device, a retry) deleted the folder
+    /// under the one still copying it.
+    fn stage_lock(addr: &str) -> Arc<Mutex<()>> {
+        static M: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+        M.get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(crate::install::console_id(addr))
+            .or_default()
+            .clone()
+    }
 
     /// The helper's own op id for the light dump: the client's id is the engine's operation.
     fn helper_op(op_id: u64) -> u64 {
@@ -230,6 +244,13 @@ mod to_computer {
         let started = Instant::now();
         let r = tokio::task::spawn_blocking(move || {
             let _busy = busy;
+            // One at a time per console: they share the stage folder there, which each removes.
+            let stage = stage_lock(&addr);
+            let _stage = match stage.try_lock() {
+                Ok(g) => g,
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => anyhow::bail!("dump_busy"),
+            };
             run(&addr, &req, &local)
         })
         .await

@@ -37,8 +37,9 @@ function isLaterPart(name: string, names: Set<string>): boolean {
   const suffix = SUFFIX_PART.exec(name);
   if (suffix) return names.has(suffix[1].toLowerCase());
   const named = NAMED_PART.exec(name);
-  if (named && Number(named[2]) > 0) return names.has(`${named[1]}_0.pkg`.toLowerCase());
-  return false;
+  if (!named || Number(named[2]) === 0) return false;
+  // `_0`, or `_00`, `_000` beside `_01`, `_001`: the Collection and the installer take both.
+  return ["0", "00", "000"].some((zero) => names.has(`${named[1]}_${zero}.pkg`.toLowerCase()));
 }
 
 /** The selected items of a folder listing, split into the packages to install and the rest, each

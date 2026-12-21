@@ -1101,7 +1101,7 @@ impl Seek for SplitReader {
 /// Detect a split-pkg set rooted at `head_path`. Two layouts (#1295):
 /// * `<base>.pkg` followed by `<base>.pkg.0`, `<base>.pkg.1`, … ;
 /// * `<base>_0.pkg` followed by `<base>_1.pkg`, `<base>_2.pkg`, … (how a package downloaded in
-///   pieces is named). A later `_N.pkg` that has a package header of its own is a separate package
+///   pieces is named), with or without leading zeros (`_00`, `_01`). A later `_N.pkg` that has a package header of its own is a separate package
 ///   that only looks like a part, and ends the set (the Collection's `split_sets` rule).
 ///
 /// Parts are taken in numeric order until the first missing number. Returns the lead file as a
@@ -1113,12 +1113,19 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
     let mut parts = vec![head_path.to_path_buf()];
     let mut part_sizes = vec![std::fs::metadata(head_path)?.len()];
 
-    // `<base>_0.pkg`: its later parts are `<base>_1.pkg`, `<base>_2.pkg`, …
-    if let Some(base) = named_part_zero(stem) {
+    // `<base>_0.pkg`: its later parts are `<base>_1.pkg`, `<base>_2.pkg`, …; `<base>_00.pkg`:
+    // `<base>_01.pkg`, … (the Collection's rule takes either spelling of a number).
+    if let Some((base, width)) = named_part_zero(stem) {
         let mut idx: u32 = 1;
         loop {
-            let candidate = dir.join(format!("{base}_{idx}.pkg"));
-            if !candidate.is_file() || file_has_package_head(&candidate) {
+            let Some(candidate) = [width, 1, 2, 3]
+                .iter()
+                .map(|&w| dir.join(format!("{base}_{idx:0w$}.pkg")))
+                .find(|p| p.is_file())
+            else {
+                break;
+            };
+            if file_has_package_head(&candidate) {
                 break;
             }
             let size = std::fs::metadata(&candidate)?.len();
@@ -1176,14 +1183,14 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
     })
 }
 
-/// `<base>_0.pkg` (any case of `.pkg`): its `<base>`.
-fn named_part_zero(name: &str) -> Option<&str> {
+/// `<base>_0.pkg` (any case of `.pkg`): its `<base>` and how many digits the number has.
+fn named_part_zero(name: &str) -> Option<(&str, usize)> {
     let cut = name.len().checked_sub(4)?;
     if !name.is_char_boundary(cut) || !name[cut..].eq_ignore_ascii_case(".pkg") {
         return None;
     }
     let (base, num) = name[..cut].rsplit_once('_')?;
-    (!num.is_empty() && num.bytes().all(|b| b == b'0')).then_some(base)
+    (!num.is_empty() && num.bytes().all(|b| b == b'0')).then_some((base, num.len()))
 }
 
 /// Whether `path` starts with a package header (PS4/PS5 or PS3): a file of its own, not a part.
@@ -2745,6 +2752,16 @@ mod tests {
         assert_eq!(m.parts.len(), 3);
         assert_eq!(m.total_size, pkg.len() as u64);
         assert!(m.parts[2].ends_with("Game_2.pkg"));
+
+        // Numbers with leading zeros, as the Collection groups them.
+        let padded = tempdir().join("split-padded");
+        std::fs::create_dir_all(&padded).unwrap();
+        std::fs::write(padded.join("Game_00.pkg"), a).unwrap();
+        std::fs::write(padded.join("Game_01.pkg"), b).unwrap();
+        std::fs::write(padded.join("Game_02.pkg"), c).unwrap();
+        let m = parse_split_pkg(&padded.join("Game_00.pkg")).unwrap();
+        assert_eq!(m.parts.len(), 3);
+        assert_eq!(m.total_size, pkg.len() as u64);
 
         // A later `_N.pkg` that is a package of its own (`Bloodborne_1.pkg`) ends the set.
         let own = tempdir().join("split-own");

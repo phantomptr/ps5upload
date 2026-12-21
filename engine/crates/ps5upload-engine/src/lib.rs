@@ -710,12 +710,20 @@ fn console_addr_or_default(addr: Option<String>, default_addr: &str) -> String {
     addr
 }
 
+/// `PS5_ADDR`, when it names a console: set but empty (`PS5_ADDR=` in a compose file) is not set.
+fn configured_console() -> Option<String> {
+    std::env::var("PS5_ADDR")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
 /// The console a request that names none goes to: `PS5_ADDR` when it is set (the engine's
 /// configured default, as given), else the one console on the saved list, else the built-in
 /// default (#1272: with one console saved and answering, a call without an address went to the
 /// built-in 192.168.137.2 and failed as if the console were asleep).
 pub(crate) fn default_console_for(default_addr: &str) -> String {
-    if std::env::var_os("PS5_ADDR").is_some() {
+    if configured_console().is_some() {
         return default_addr.to_string();
     }
     consoles_api::sole_saved_host().unwrap_or_else(|| default_addr.to_string())
@@ -13460,6 +13468,7 @@ async fn engine_logs_tail(Query(q): Query<EngineLogsQuery>) -> impl IntoResponse
         Json(serde_json::json!({
             "entries": entries,
             "next_seq": next_seq,
+            "latest_seq": engine_log::latest_seq(),
         })),
     )
 }
@@ -16002,7 +16011,7 @@ pub async fn run_cli() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(19113);
-    let ps5_addr = std::env::var("PS5_ADDR").unwrap_or_else(|_| "192.168.137.2".to_string());
+    let ps5_addr = configured_console().unwrap_or_else(|| "192.168.137.2".to_string());
     // Extra IPs allowed past the loopback guard (e.g. remote desktop
     // clients reaching a self-hosted engine). Comma-separated; unparseable
     // entries are dropped, unset → empty.
