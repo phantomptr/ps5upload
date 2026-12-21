@@ -127,20 +127,25 @@ export function RepoBrowser({ addr, onDownloaded, onClose }: RepoBrowserProps) {
   // The installed games, so the common case is "click your game"
   // rather than "know its title id or guess its spelling".
   useEffect(() => {
+    let live = true;
     void (async () => {
       if (!addr) return;
       setLoadingGames(true);
       try {
         const r = await appsInstalled(addr);
-        setGames(r.titles.filter((t) => !t.system));
+        if (live) setGames(r.titles.filter((t) => !t.system));
       } catch {
         // Non-fatal: search by hand still works, so a failed listing
         // degrades instead of blocking the dialog.
-        setGames([]);
+        if (live) setGames([]);
       } finally {
-        setLoadingGames(false);
+        if (live) setLoadingGames(false);
       }
     })();
+    // A late answer from the console before this one is not this one's games.
+    return () => {
+      live = false;
+    };
   }, [addr]);
 
   /* Search for one installed game by its title id.

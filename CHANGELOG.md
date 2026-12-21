@@ -6,6 +6,19 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Play in a background tab or app no longer restarts its picture every few seconds.** The check added in 13.1.52 for a frozen picture took a hidden page for one, which could cut the sound.
+- **Logs in a Bug Report are easier to trust.** Engine lines now carry the time they happened, not the time the window came back to the front; they show up again right after the engine restarts; and looking for a folder that isn't there is no longer logged as a failure.
+- **Split packages numbered with zeros install too.** `Game_00.pkg`, `Game_01.pkg`… are now one package, as they already were in the Collection.
+- **Uploads and copies ask about the right place.** In Files with two panes, "Replace what is already there?" now checks the whole folder, not only the first page. In Upload, switching PS5s while the check runs no longer lets "Overwrite" act on the other PS5.
+- **Send or stream packages from a second browser tab:** a list with only split packages used to disappear without being queued. It now stays, with the note that the queue runs in the other tab.
+- **Settings › Reset in the web UI really resets.** Settings shared by the browsers of one engine used to come back after the page reloaded.
+- **Stream & install through the USB adapter** asks again for a piece that failed while the connection was down, instead of ending the install.
+- **PS5Upload Minion:** several devices can use it through the USB adapter at once without being turned away; **Stop** pressed between the copy and the install now stops the item; and a cancelled item shows when it ended.
+- **Sending the helper:** a moment of bad Wi-Fi no longer counts as the PS5 starting up, which held sends back for a few minutes.
+- **Smaller fixes:** leaving a room while you hold the talk buttons closes the mic; turning Tailscale on or off says why when it fails; two game dumps to a computer at once no longer spoil each other; on FW 4.03, a Remote Play banner setting that could not be applied turns itself off instead of trying again at every start.
+
+These changes were tested on a computer. The ones in the helper have not been tested on a PS5 yet.
+
 - **Play lowers the picture quality a little instead of getting choppy.** When a player's connection can't keep up, the PS5 is now told about it and sends a lighter picture by itself, with no restart. Once the connection keeps up again, the quality climbs back over a few minutes. Before, the PS5 kept sending full quality and the player's picture jumped ahead, skipping frames. Tested on a PS5 Pro (FW 13.60) with a slow test player: the PS5 went from 9.7 to about 7 Mbit/s within seconds and came back up after the player left.
 - **A Play picture that freezes on an iPhone starts again by itself.** In Chrome on an iPhone, the first try could show a frozen game picture until the page was opened again. The page now restarts a picture that stops moving while the game's data keeps arriving. Not tested on an iPhone yet.
 
