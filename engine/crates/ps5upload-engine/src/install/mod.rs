@@ -4456,13 +4456,28 @@ mod tests {
     /// (`split_root`); a lone package and a later part are served as they are.
     #[test]
     fn a_split_package_here_is_served_as_one() {
-        let dir = std::env::temp_dir().join(format!("ps5upload-split-serve-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ps5upload-split-serve-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let lead = dir.join("Game_0.pkg");
-        std::fs::write(&lead, super::certainly_a_game_tests::ps4_pkg_with_id(0x1A, "UP0000-CUSA00001_00-GAME000000000001")).expect("lead");
+        std::fs::write(
+            &lead,
+            super::certainly_a_game_tests::ps4_pkg_with_id(
+                0x1A,
+                "UP0000-CUSA00001_00-GAME000000000001",
+            ),
+        )
+        .expect("lead");
         std::fs::write(dir.join("Game_1.pkg"), vec![0xA5u8; 4096]).expect("part");
         let lone = dir.join("Other.pkg");
-        std::fs::write(&lone, super::certainly_a_game_tests::ps4_pkg_with_id(0x1A, "UP0000-CUSA00002_00-GAME000000000002")).expect("lone");
+        std::fs::write(
+            &lone,
+            super::certainly_a_game_tests::ps4_pkg_with_id(
+                0x1A,
+                "UP0000-CUSA00002_00-GAME000000000002",
+            ),
+        )
+        .expect("lone");
         let req = bare_req(Source::HostFile(lead.to_string_lossy().into_owned()));
 
         let split = serve_session_request(&req, &lead.to_string_lossy());

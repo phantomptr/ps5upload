@@ -1073,7 +1073,9 @@ impl Read for SplitReader {
             return Ok(0);
         };
         let within = pos - *start;
-        let want = buf.len().min((*len - within).min(usize::MAX as u64) as usize);
+        let want = buf
+            .len()
+            .min((*len - within).min(usize::MAX as u64) as usize);
         f.seek(SeekFrom::Start(within))?;
         let n = f.read(&mut buf[..want])?;
         self.pos += n as u64;
@@ -2760,7 +2762,12 @@ mod tests {
         let m = parse_split_pkg(&cut.join("Game_0.pkg")).unwrap();
         assert_eq!(m.parts.len(), 2);
         assert_eq!(m.head.category, "gp");
-        let whole = parse_pkg_from(&mut std::io::Cursor::new(&pkg), pkg.len() as u64, Path::new("x")).unwrap();
+        let whole = parse_pkg_from(
+            &mut std::io::Cursor::new(&pkg),
+            pkg.len() as u64,
+            Path::new("x"),
+        )
+        .unwrap();
         assert_eq!(m.head.fingerprint, whole.fingerprint);
 
         // The other layout still works: `Game.pkg`, `Game.pkg.0`.
