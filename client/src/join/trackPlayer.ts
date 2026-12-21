@@ -87,6 +87,9 @@ export class TrackStats {
 
 /** Seconds with no new picture on screen before the player starts it again from its stream. */
 export const STILL_S = 3;
+/** Restarts in a row that brought no new picture before it is left alone: more would only keep
+ *  cutting the sound. A picture that moves again counts anew. */
+export const RESTARTS_MAX = 5;
 
 export class TrackPlayer {
   readonly video = document.createElement("video");
@@ -103,6 +106,7 @@ export class TrackPlayer {
   private lastShown = 0;
   private stillFor = 0;
   private sinceRestart = 0;
+  private restartsInRow = 0;
 
   constructor(readonly inner: WatchPlayer | MsePlayer) {
     const v = this.video;
@@ -164,7 +168,7 @@ export class TrackPlayer {
   private watchPicture(on: boolean): void {
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
-    this.stillFor = this.sinceRestart = 0;
+    this.stillFor = this.sinceRestart = this.restartsInRow = 0;
     if (!on || typeof setInterval === "undefined") return;
     let seen = this.lastShown;
     let time = -1;
@@ -185,9 +189,10 @@ export class TrackPlayer {
       const moved = seen !== this.lastShown || (this.lastShown === 0 && v.currentTime !== time);
       seen = this.lastShown;
       time = v.currentTime;
+      if (moved) this.restartsInRow = 0;
       this.stillFor = moved || !coming || hidden ? 0 : this.stillFor + 1;
       // Not before the first picture had time to come, and at most every few seconds.
-      if (this.stillFor >= STILL_S && this.sinceRestart >= STILL_S) this.restart();
+      if (this.stillFor >= STILL_S && this.sinceRestart >= STILL_S && this.restartsInRow < RESTARTS_MAX) this.restart();
     }, 1000);
   }
 
@@ -195,6 +200,7 @@ export class TrackPlayer {
     const m = this.media;
     if (!m) return;
     this.stillFor = this.sinceRestart = 0;
+    this.restartsInRow++;
     if (this.trackStats) this.trackStats.restarts++;
     this.video.srcObject = null;
     this.video.srcObject = m.stream;
