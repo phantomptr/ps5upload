@@ -18820,6 +18820,14 @@
             ]
           },
           "pad": {},
+          "read_kbps": {
+            "description": "Reads the pictures no faster than this (kbit/s): a player whose link can't carry the\nstream, so the host's side falls behind it (13.1.52: the PS5 is asked for a lighter\npicture then). None: as fast as they come.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "role": {
             "type": [
               "string",

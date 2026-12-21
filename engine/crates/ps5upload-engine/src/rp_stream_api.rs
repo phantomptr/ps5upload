@@ -343,6 +343,10 @@ struct Live {
     /// The page cannot use a frame until the next keyframe.
     need_key: AtomicBool,
     want_key: AtomicBool,
+    /// When a Play Together player's link last fell behind the stream ([`link_behind`]), and
+    /// whether the console is being asked for a lighter picture for it now (for the log).
+    link_behind_at: Mutex<Option<Instant>>,
+    easing: AtomicBool,
     /// No picture, sound or controller for the attached page: it only keeps the session's
     /// controls (see the module's top).
     page_off: AtomicBool,
@@ -1143,6 +1147,47 @@ pub(crate) fn request_keyframe(host: &str, spectator: u64) {
     }
 }
 
+/// After a player's link last fell behind, the console is asked for a lighter picture this long.
+pub(crate) const LINK_EASE_FOR: Duration = Duration::from_secs(6);
+
+/// A Play Together player's link falls behind the stream on `host` (join.rs: it skipped pictures
+/// to a keyframe): the console is told of loss for [`LINK_EASE_FOR`] from now, so it lowers the
+/// picture's bitrate by itself (no restart) instead of the player's picture jumping.
+pub(crate) fn link_behind(host: &str) {
+    let key = crate::vinput_api::host_key(host);
+    if let Some(l) = live()
+        .filter(|l| crate::vinput_api::host_key(&l.host) == key && !l.stop.load(Ordering::Relaxed))
+    {
+        if let Ok(mut g) = l.link_behind_at.lock() {
+            *g = Some(Instant::now());
+        }
+    }
+}
+
+/// Whether the console is asked for a lighter picture at `now`, said in the log when it changes.
+fn link_easing(l: &Live, now: Instant) -> bool {
+    let on = l
+        .link_behind_at
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|t| now.saturating_duration_since(t) < LINK_EASE_FOR);
+    if l.easing.swap(on, Ordering::Relaxed) != on {
+        crate::log_at!(
+            Info,
+            "rp",
+            "rp_stream: {}: {}",
+            l.host,
+            if on {
+                "a player's link falls behind: the PS5 is asked for a lighter picture"
+            } else {
+                "the players' links keep up again: the PS5 may raise the picture back"
+            }
+        );
+    }
+    on
+}
+
 /// A watcher's picture needs a keyframe.
 pub(crate) fn request_spectator_keyframe(id: u64) {
     if let Some(l) = live().filter(|l| !l.stop.load(Ordering::Relaxed)) {
@@ -1508,6 +1553,8 @@ impl Live {
             playing: AtomicBool::new(false),
             need_key: AtomicBool::new(false),
             want_key: AtomicBool::new(false),
+            link_behind_at: Mutex::new(None),
+            easing: AtomicBool::new(false),
             page_off: AtomicBool::new(false),
             guest_key_asked: Mutex::new(None),
             viewer_key_asked: Mutex::new(None),
@@ -2097,9 +2144,13 @@ impl Sink {
             Message::Binary(msg)
         };
         if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(m) {
-            // The page is behind: skip to the next keyframe rather than queue.
+            // The page is behind: skip to the next keyframe rather than queue, and the PS5 is
+            // asked for a lighter picture for a while (as for a Play Together player).
             live.dropped.fetch_add(1, Ordering::Relaxed);
             live.behind.store(true, Ordering::Relaxed);
+            if let Ok(mut g) = live.link_behind_at.lock() {
+                *g = Some(Instant::now());
+            }
             live.need_key.store(true, Ordering::Relaxed);
             live.want_key.store(true, Ordering::Relaxed);
         }
@@ -2286,6 +2337,9 @@ impl StreamSink for Sink {
         // The live feed (OBS): a reader joining, catching up or after a loss, and every 2 s.
         let feed = self.live.feed.wants_keyframe(Instant::now());
         page || replay || feed
+    }
+    fn link_struggles(&mut self) -> bool {
+        link_easing(&self.live, Instant::now())
     }
     fn mic(&mut self) -> Option<MicInput> {
         self.live.mic.lock().ok()?.pop_front()
@@ -2735,6 +2789,7 @@ fn begin(start: &StartReq, creds: ps5upload_core::rp_session::SessionCreds) -> A
                 "units_seen": rep.units_seen,
                 "loss_seen": rep.loss_seen,
                 "loss_reported": rep.loss_reported,
+                "loss_eased": rep.loss_eased,
                 "video_mb": rep.video.bytes as f64 / 1e6,
                 "bad_mac": rep.av_bad_mac,
                 "data_resent": rep.data_resent,
@@ -3470,6 +3525,22 @@ mod slot_held_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 13.1.52: a player's link falling behind asks the console for a lighter picture for
+    /// [`LINK_EASE_FOR`], then lets it raise the picture back.
+    #[test]
+    fn a_players_link_behind_eases_the_picture_for_a_while() {
+        let l = Live::new("192.0.2.9".into(), false, DEFAULT_KEEP_ALIVE);
+        let t0 = Instant::now();
+        assert!(!link_easing(&l, t0));
+        *l.link_behind_at.lock().unwrap() = Some(t0);
+        assert!(link_easing(&l, t0 + Duration::from_secs(1)));
+        assert!(link_easing(
+            &l,
+            t0 + LINK_EASE_FOR - Duration::from_millis(1)
+        ));
+        assert!(!link_easing(&l, t0 + LINK_EASE_FOR));
+    }
 
     /// Only the "another page took the stream" message ends a page: keyboard text or a reason
     /// that reads `moved` does not.
@@ -5309,6 +5380,8 @@ mod tests {
         }
         assert_eq!(kinds(&mut vr).len(), VIDEO_QUEUE);
         assert!(sink.wants_keyframe());
+        // …and the PS5 is asked for a lighter picture (13.1.52).
+        assert!(sink.link_struggles());
         sink.video(DELTA, false);
         assert!(kinds(&mut vr).is_empty(), "deltas wait for the keyframe");
         sink.video(KEY, false);

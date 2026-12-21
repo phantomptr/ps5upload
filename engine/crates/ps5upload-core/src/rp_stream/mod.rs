@@ -773,6 +773,12 @@ pub trait StreamSink {
     fn wants_keyframe(&mut self) -> bool {
         false
     }
+    /// True while the link past this engine (a Play Together player's) falls behind the stream:
+    /// the congestion report then tells the console of the most loss it is ever told of, so it
+    /// sends a lighter picture by itself, with no restart, and raises it again once this is over.
+    fn link_struggles(&mut self) -> bool {
+        false
+    }
     /// The page's microphone, oldest first (see mic.rs); None when nothing
     /// is waiting.
     fn mic(&mut self) -> Option<MicInput> {
@@ -898,6 +904,9 @@ pub struct StreamReport {
     pub units_seen: u64,
     pub loss_seen: u64,
     pub loss_reported: u64,
+    /// Congestion reports (every 200 ms) that told the console of loss because a player's link
+    /// past this engine fell behind ([`StreamSink::link_struggles`]).
+    pub loss_eased: u64,
     pub bytes_received: u64,
     pub disconnect_reason: Option<String>,
     /// After our stop: how long the console took to acknowledge our DISCONNECT, or None when
@@ -1307,6 +1316,14 @@ pub fn run_stream(
             if total > 0 && lost * 100 > total * 5 {
                 lost = total * 5 / 100;
                 received = total - lost;
+            }
+            // A player's link that can't keep up: the console hears of the loss there too (as
+            // much as it is told of here at most), so it lowers the picture's bitrate rather than
+            // the engine dropping pictures to a keyframe (choppy).
+            if total > 0 && sink.link_struggles() && lost * 100 < total * 5 {
+                lost = total * 5 / 100;
+                received = total - lost;
+                report.loss_eased += 1;
             }
             report.loss_reported += lost;
             report.loss_seen += vl + al;

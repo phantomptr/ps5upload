@@ -23,7 +23,27 @@ export class TrackStats {
   constructor(private readonly receiver: RTCRtpReceiver) {}
 
   get frames(): number {
+    // The page's report asks this first and sends nothing while it is 0: with no read yet it
+    // would stay 0 for good (every guest on the track: "the page never reported its picture").
+    if (!this.last) this.read();
     return Number(this.last?.frames ?? 0);
+  }
+
+  /** Times the player started the picture again because it stood still (TrackPlayer). */
+  restarts = 0;
+  /** The track's bytes in so far, by [`poll`] (the report's own read keeps its averages). */
+  bytes = 0;
+
+  /** A read of the bytes in only, for the player's watch. */
+  poll(): void {
+    void this.receiver
+      .getStats()
+      .then((r) => {
+        r.forEach((s: Inbound & { type?: string; kind?: string }) => {
+          if (s.type === "inbound-rtp" && s.kind === "video") this.bytes = s.bytesReceived ?? 0;
+        });
+      })
+      .catch(() => {});
   }
 
   /** The browser's numbers into the report's names. */
@@ -46,6 +66,12 @@ export class TrackStats {
 
   /** The last report, and a new read for the next one. */
   snapshot(): Record<string, number | string> | null {
+    this.read();
+    const last = this.last;
+    return last && this.restarts ? { ...last, restarts: this.restarts } : last;
+  }
+
+  private read(): void {
     void this.receiver
       .getStats()
       .then((r) => {
@@ -56,9 +82,11 @@ export class TrackStats {
         });
       })
       .catch(() => {});
-    return this.last;
   }
 }
+
+/** Seconds with no new picture on screen before the player starts it again from its stream. */
+export const STILL_S = 3;
 
 export class TrackPlayer {
   readonly video = document.createElement("video");
@@ -70,6 +98,11 @@ export class TrackPlayer {
   /** The guest started the sound (a tap: browsers play sound only after one) and muted it. */
   private soundOn = false;
   private muted = false;
+  /** The picture standing still: checked every second while the track plays. */
+  private watch: ReturnType<typeof setInterval> | null = null;
+  private lastShown = 0;
+  private stillFor = 0;
+  private sinceRestart = 0;
 
   constructor(readonly inner: WatchPlayer | MsePlayer) {
     const v = this.video;
@@ -78,6 +111,20 @@ export class TrackPlayer {
     v.dataset.testid = "track-video";
     this.wrap.className = "h-full w-full";
     this.wrap.append(v, inner.element);
+    // A live picture has no pause: a browser that paused it (an iPhone's, when the page moves the
+    // picture or changes what's around it) gets it going again at once.
+    v.addEventListener("pause", () => {
+      if (this.media) this.play();
+    });
+    // Each picture put on screen, where the browser says so (Safari 15.4+, Chrome).
+    const rvfc = (v as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number }).requestVideoFrameCallback;
+    if (typeof rvfc === "function") {
+      const shown = () => {
+        this.lastShown++;
+        rvfc.call(v, shown);
+      };
+      rvfc.call(v, shown);
+    }
     this.setTrack(null);
   }
 
@@ -107,6 +154,48 @@ export class TrackPlayer {
     this.inner.element.style.display = m ? "none" : "";
     if (this.video.srcObject !== (m?.stream ?? null)) this.video.srcObject = m?.stream ?? null;
     if (m) this.play();
+    this.watchPicture(!!m);
+  }
+
+  /** While the track plays: every second, a paused picture is played again, and one that put no
+   *  new picture on screen for [`STILL_S`] seconds while the stream's bytes kept coming is started
+   *  again from its stream (an iPhone's browser left the first try's picture frozen until the
+   *  page was opened again). Nothing coming in is the link's, not the page's: left alone. */
+  private watchPicture(on: boolean): void {
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
+    this.stillFor = this.sinceRestart = 0;
+    if (!on || typeof setInterval === "undefined") return;
+    let seen = this.lastShown;
+    let time = -1;
+    let bytes = 0;
+    this.watch = setInterval(() => {
+      const v = this.video;
+      const st = this.trackStats;
+      if (!this.media || !st) return;
+      if (v.paused) this.play();
+      this.sinceRestart++;
+      st.poll();
+      const coming = st.bytes > bytes;
+      bytes = st.bytes;
+      // A new picture shown (or, without the browser's per-picture call, the clock moving).
+      const moved = seen !== this.lastShown || (this.lastShown === 0 && v.currentTime !== time);
+      seen = this.lastShown;
+      time = v.currentTime;
+      this.stillFor = moved || !coming ? 0 : this.stillFor + 1;
+      // Not before the first picture had time to come, and at most every few seconds.
+      if (this.stillFor >= STILL_S && this.sinceRestart >= STILL_S) this.restart();
+    }, 1000);
+  }
+
+  private restart(): void {
+    const m = this.media;
+    if (!m) return;
+    this.stillFor = this.sinceRestart = 0;
+    if (this.trackStats) this.trackStats.restarts++;
+    this.video.srcObject = null;
+    this.video.srcObject = m.stream;
+    this.play();
   }
 
   private play(): void {
@@ -163,6 +252,7 @@ export class TrackPlayer {
   }
 
   stop(): void {
+    this.watchPicture(false);
     this.inner.stop();
     this.video.srcObject = null;
   }
