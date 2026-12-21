@@ -8081,6 +8081,12 @@ async fn play<S: GuestSocket>(
                     p.guests.iter().find(|g| g.id == id).map(|g| ((!g.viewer()).then_some(g.player), g.route_tier(now).1))
                 }).flatten() {
                     comms.tick(tier, n);
+                    // A player's link that falls behind: the PS5 sends a lighter picture for a
+                    // while (rp_stream_api::link_behind) rather than this picture jumping. Not a
+                    // viewer's: one watcher's weak link does not lower the game for the players.
+                    if behind_for > 0 && n.is_some() {
+                        crate::rp_stream_api::link_behind(&console);
+                    }
                 }
                 match status.flatten() {
                     Some(v) => if socket.send(say(v)).await.is_err() { break },

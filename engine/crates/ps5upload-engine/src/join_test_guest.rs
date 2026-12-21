@@ -4,7 +4,8 @@
 //! pad alone, with no friend at another screen.
 //!
 //! * `POST /api/join/test-guest {link | engine + (invite | code), role?: "player" | "viewer",
-//!   name?, seat_ask?, pad?: [{buttons, hold_ms}], stay_s?}` starts one and answers its report.
+//!   name?, seat_ask?, pad?: [{buttons, hold_ms}], stay_s?, read_kbps?}` starts one and answers
+//!   its report (`read_kbps`: it reads the pictures no faster, a player on a slow link).
 //!   `link` is the invite link as together_invite gives it: the home network's
 //!   (`http://<host>:<port>/join#i=<key>`) goes straight to that engine's guest socket
 //!   (`/api/join/ws`, join.rs); the internet one (`…/join/#room=…&k=…&fp=…&hub=…`) goes through
@@ -850,6 +851,7 @@ struct Plan {
     pad: Vec<Press>,
     stay: Duration,
     bridge_url: String,
+    read_kbps: Option<u32>,
 }
 
 async fn run(g: Arc<Running>, plan: Plan, mut cmds: mpsc::Receiver<Cmd>) {
@@ -960,6 +962,11 @@ async fn run_inner(g: &Running, plan: Plan, cmds: &mut mpsc::Receiver<Cmd>) -> R
                 Some(Ok(WsMsg::Binary(b))) => {
                     let now = Instant::now();
                     g.set(|s| s.binary(&b, now));
+                    // A slow link: the next read waits as long as this one would take on it.
+                    if let Some(k) = plan.read_kbps.filter(|&k| k > 0) {
+                        let ms = (b.len() as u64 * 8).div_ceil(k as u64);
+                        tokio::time::sleep(Duration::from_millis(ms.min(2000))).await;
+                    }
                 }
                 Some(Ok(WsMsg::Close(_))) | None => return Err("closed_by_host".into()),
                 Some(Ok(_)) => {}
@@ -1070,6 +1077,11 @@ pub struct TestGuestStart {
     pad: Option<serde_json::Value>,
     #[serde(default)]
     stay_s: Option<u64>,
+    /// Reads the pictures no faster than this (kbit/s): a player whose link can't carry the
+    /// stream, so the host's side falls behind it (13.1.52: the PS5 is asked for a lighter
+    /// picture then). None: as fast as they come.
+    #[serde(default)]
+    read_kbps: Option<u32>,
 }
 
 /// `POST /api/join/test-guest`.
@@ -1175,6 +1187,7 @@ pub async fn start(
         pad,
         stay,
         bridge_url: bridge_url(&headers),
+        read_kbps: b.read_kbps,
     };
     crate::log_at!(Info, "join", "test guest {} starting", g.id);
     tokio::spawn(run(g.clone(), plan, rx));
