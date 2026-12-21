@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.51
 
 - **Split packages install (#1295).** A package kept as several files (`Game_0.pkg`, `Game_1.pkg`… or `Game.pkg`, `Game.pkg.0`…) installs with **Stream & install** as one package: pick its first file and the PS5 gets all the parts in order. No need to join them first. Copying it to the PS5 first isn't offered for such a package. On an iPhone, pick all the parts together. Tested on a PS5 Pro (FW 13.60).
 
