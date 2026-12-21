@@ -2144,9 +2144,13 @@ impl Sink {
             Message::Binary(msg)
         };
         if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(m) {
-            // The page is behind: skip to the next keyframe rather than queue.
+            // The page is behind: skip to the next keyframe rather than queue, and the PS5 is
+            // asked for a lighter picture for a while (as for a Play Together player).
             live.dropped.fetch_add(1, Ordering::Relaxed);
             live.behind.store(true, Ordering::Relaxed);
+            if let Ok(mut g) = live.link_behind_at.lock() {
+                *g = Some(Instant::now());
+            }
             live.need_key.store(true, Ordering::Relaxed);
             live.want_key.store(true, Ordering::Relaxed);
         }
@@ -5376,6 +5380,8 @@ mod tests {
         }
         assert_eq!(kinds(&mut vr).len(), VIDEO_QUEUE);
         assert!(sink.wants_keyframe());
+        // …and the PS5 is asked for a lighter picture (13.1.52).
+        assert!(sink.link_struggles());
         sink.video(DELTA, false);
         assert!(kinds(&mut vr).is_empty(), "deltas wait for the keyframe");
         sink.video(KEY, false);
