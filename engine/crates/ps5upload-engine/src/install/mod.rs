@@ -3746,6 +3746,18 @@ async fn create_serve_session_for(
 /// A package file on this computer's header, for what the caller did not say about it.
 fn read_host_header(path: &str) -> Option<ps5upload_pkg::ReaderMetadata> {
     use std::io::{Read, Seek, SeekFrom};
+    // A split package's header is read across all its parts (#1295).
+    if let Some(set) = host_split_set(path) {
+        let (reader, _) = ps5upload_pkg::SplitReader::open(&set.parts).ok()?;
+        let reader = std::cell::RefCell::new(reader);
+        return ps5upload_pkg::metadata_from_reader(|off, len| {
+            let mut r = reader.borrow_mut();
+            r.seek(SeekFrom::Start(off)).ok()?;
+            let mut buf = Vec::new();
+            (&mut *r).take(len).read_to_end(&mut buf).ok()?;
+            Some(buf)
+        });
+    }
     let file = std::cell::RefCell::new(std::fs::File::open(path).ok()?);
     ps5upload_pkg::metadata_from_reader(|off, len| {
         let mut f = file.borrow_mut();

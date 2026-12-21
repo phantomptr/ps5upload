@@ -1028,6 +1028,74 @@ where
     Some(hasher.finalize().to_hex().to_string())
 }
 
+/// The files of a split package read as the one package they make (#1295): reads and seeks go
+/// to whichever part holds that offset. A PS5 package's header can point far into the package
+/// (its embedded container may sit after the first part), so a set is parsed through this.
+pub struct SplitReader {
+    parts: Vec<(File, u64, u64)>,
+    total: u64,
+    pos: u64,
+}
+
+impl SplitReader {
+    /// Opens `parts` in order. The reader and the set's total size.
+    pub fn open(parts: &[PathBuf]) -> std::io::Result<(Self, u64)> {
+        let mut out = Vec::with_capacity(parts.len());
+        let mut at = 0u64;
+        for p in parts {
+            let f = File::open(p)?;
+            let len = f.metadata()?.len();
+            out.push((f, at, len));
+            at = at.saturating_add(len);
+        }
+        Ok((
+            Self {
+                parts: out,
+                total: at,
+                pos: 0,
+            },
+            at,
+        ))
+    }
+}
+
+impl Read for SplitReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() || self.pos >= self.total {
+            return Ok(0);
+        }
+        let pos = self.pos;
+        let Some((f, start, len)) = self
+            .parts
+            .iter_mut()
+            .find(|(_, start, len)| pos >= *start && pos < *start + *len)
+        else {
+            return Ok(0);
+        };
+        let within = pos - *start;
+        let want = buf.len().min((*len - within).min(usize::MAX as u64) as usize);
+        f.seek(SeekFrom::Start(within))?;
+        let n = f.read(&mut buf[..want])?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for SplitReader {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let next = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(d) => self.total.checked_add_signed(d),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+        };
+        let next = next.ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before the start")
+        })?;
+        self.pos = next;
+        Ok(next)
+    }
+}
+
 /// Detect a split-pkg set rooted at `head_path`. Two layouts (#1295):
 /// * `<base>.pkg` followed by `<base>.pkg.0`, `<base>.pkg.1`, … ;
 /// * `<base>_0.pkg` followed by `<base>_1.pkg`, `<base>_2.pkg`, … (how a package downloaded in
@@ -1037,12 +1105,11 @@ where
 /// Parts are taken in numeric order until the first missing number. Returns the lead file as a
 /// single-part metadata if no split siblings are found.
 pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
-    let head = parse_pkg(head_path)?;
     let stem = head_path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let dir = head_path.parent().unwrap_or(Path::new("."));
 
     let mut parts = vec![head_path.to_path_buf()];
-    let mut part_sizes = vec![head.size];
+    let mut part_sizes = vec![std::fs::metadata(head_path)?.len()];
 
     // `<base>_0.pkg`: its later parts are `<base>_1.pkg`, `<base>_2.pkg`, …
     if let Some(base) = named_part_zero(stem) {
@@ -1091,6 +1158,13 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
     // reachable (would need exabytes on disk), but a parser entry point
     // shouldn't panic on its inputs.
     let total_size: u64 = part_sizes.iter().copied().fold(0u64, u64::saturating_add);
+    // The header is read from the whole set: it may point past the first part.
+    let head = if parts.len() > 1 {
+        let (mut reader, size) = SplitReader::open(&parts)?;
+        parse_pkg_from(&mut reader, size, head_path)?
+    } else {
+        parse_pkg(head_path)?
+    };
 
     Ok(SplitPkgMetadata {
         parts,
@@ -2677,6 +2751,17 @@ mod tests {
         std::fs::write(own.join("Game_1.pkg"), &pkg).unwrap();
         let m = parse_split_pkg(&own.join("Game_0.pkg")).unwrap();
         assert_eq!(m.parts.len(), 1);
+
+        // The cut can fall inside the header itself: it is read across the parts.
+        let cut = tempdir().join("split-cut");
+        std::fs::create_dir_all(&cut).unwrap();
+        std::fs::write(cut.join("Game_0.pkg"), &pkg[..0x50]).unwrap();
+        std::fs::write(cut.join("Game_1.pkg"), &pkg[0x50..]).unwrap();
+        let m = parse_split_pkg(&cut.join("Game_0.pkg")).unwrap();
+        assert_eq!(m.parts.len(), 2);
+        assert_eq!(m.head.category, "gp");
+        let whole = parse_pkg_from(&mut std::io::Cursor::new(&pkg), pkg.len() as u64, Path::new("x")).unwrap();
+        assert_eq!(m.head.fingerprint, whole.fingerprint);
 
         // The other layout still works: `Game.pkg`, `Game.pkg.0`.
         let suffix = tempdir().join("split-suffix");
