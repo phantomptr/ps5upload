@@ -22,6 +22,13 @@ class FakeEl {
   contains(c: FakeEl) {
     return this.children.includes(c);
   }
+  currentTime = 0;
+  readyState = 0;
+  videoWidth = 0;
+  listeners: Record<string, (() => void)[]> = {};
+  addEventListener(e: string, f: () => void) {
+    (this.listeners[e] ??= []).push(f);
+  }
   play() {
     this.plays++;
     this.paused = false;
@@ -92,6 +99,83 @@ describe("the track's numbers (the page's report to the host)", () => {
     await Promise.resolve();
     expect(s.frames).toBe(60);
     expect(s.snapshot()).toMatchObject({ frames: 60, decoder: "track" });
+  });
+});
+
+describe("the page's report from the track (13.1.52)", () => {
+  it("asks the browser on its own: a report never waits on a read nobody made", async () => {
+    const receiver = {
+      getStats: async () => new Map([["v", { type: "inbound-rtp", kind: "video", framesDecoded: 90 }]]),
+    } as unknown as RTCRtpReceiver;
+    const s = new TrackStats(receiver);
+    // The report asks frames first: that read alone brings the numbers.
+    expect(s.frames).toBe(0);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.frames).toBe(90);
+  });
+});
+
+describe("a picture that stands still (an iPhone's first try, 13.1.52)", () => {
+  const live = (bytes: { n: number }) => ({
+    stream: { id: "s" } as unknown as MediaStream,
+    receiver: {
+      getStats: async () => new Map([["v", { type: "inbound-rtp", kind: "video", bytesReceived: bytes.n, framesDecoded: 1 }]]),
+    } as unknown as RTCRtpReceiver,
+  });
+  const flush = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  };
+
+  it("is started again when bytes keep coming and nothing new shows", async () => {
+    vi.useFakeTimers();
+    const bytes = { n: 0 };
+    const t = new TrackPlayer(inner().p as unknown as WatchPlayer | MsePlayer);
+    const v = t.video as unknown as FakeEl;
+    const sets: unknown[] = [];
+    let src: unknown = null;
+    Object.defineProperty(v, "srcObject", { get: () => src, set: (x) => (sets.push(x), (src = x)) });
+    t.setTrack(live(bytes));
+    for (let i = 0; i < 5; i++) {
+      bytes.n += 50_000;
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+    }
+    // Set once by the track, then emptied and set again by the restart.
+    expect(sets.filter((x) => x === null).length).toBeGreaterThanOrEqual(1);
+    t.stats.snapshot();
+    await flush();
+    expect(t.stats.snapshot()).toMatchObject({ restarts: 1 });
+    t.stop();
+    vi.useRealTimers();
+  });
+
+  it("is left alone when nothing comes in (a quiet link is not the page's)", async () => {
+    vi.useFakeTimers();
+    const t = new TrackPlayer(inner().p as unknown as WatchPlayer | MsePlayer);
+    const v = t.video as unknown as FakeEl;
+    const sets: unknown[] = [];
+    let src: unknown = null;
+    Object.defineProperty(v, "srcObject", { get: () => src, set: (x) => (sets.push(x), (src = x)) });
+    t.setTrack(live({ n: 1000 }));
+    for (let i = 0; i < 8; i++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+    }
+    expect(sets).toEqual([expect.objectContaining({ id: "s" })]);
+    t.stop();
+    vi.useRealTimers();
+  });
+
+  it("plays again when the browser pauses it", () => {
+    const t = new TrackPlayer(inner().p as unknown as WatchPlayer | MsePlayer);
+    const v = t.video as unknown as FakeEl;
+    t.setTrack(live({ n: 0 }));
+    const before = v.plays;
+    v.paused = true;
+    for (const f of v.listeners.pause ?? []) f();
+    expect(v.plays).toBe(before + 1);
+    t.stop();
   });
 });
 
