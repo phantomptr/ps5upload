@@ -26,7 +26,6 @@ import { invoke } from "../lib/invokeLogged";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
 import { loadPkgChoice, savePkgChoice, type PkgChoice } from "../lib/pkgUploadChoice";
 import { isRemotePath } from "../lib/remotePath";
-import { trStatic } from "../lib/trStatic";
 import { archiveFormat, isImagePath, useUploadStore, type PickedSource } from "./upload";
 import { platformFromTitleId, titleIdFromContentId } from "./pkgLibrary";
 
@@ -95,14 +94,6 @@ export async function inspectSource(
       parts?: unknown[];
       total_size?: number;
     };
-    if ((meta.parts?.length ?? 1) > 1) {
-      throw new Error(
-        trStatic(
-          "upload_split_pkg_unsupported",
-          "This is one part of a split package, and split packages can't be installed. Join the parts into one .pkg first.",
-        ),
-      );
-    }
     const cid = meta.head?.content_id ?? "";
     return {
       ...base,
@@ -113,6 +104,7 @@ export async function inspectSource(
         category: meta.head?.category ?? null,
         totalBytes: meta.total_size ?? 0,
         platform: meta.head?.platform || platformFromTitleId(titleIdFromContentId(cid)),
+        parts: meta.parts?.length ?? 1,
       },
     };
   }

@@ -63,6 +63,15 @@ export interface PkgSourceInfo {
   totalBytes: number;
   /** "ps4" | "ps5" from the header (or the title id), "" when neither says. */
   platform?: string;
+  /** How many files the package is kept as: more than 1 for a split package (`Game_0.pkg`,
+   *  `Game_1.pkg`…). Such a package only installs with Stream & install, which serves all its
+   *  parts to the PS5 as one package (#1295); copying it to the PS5 first would copy one part. */
+  parts?: number;
+}
+
+/** A split package: it installs with Stream & install only (PkgSourceInfo.parts). */
+export function isSplitPkg(source: Pick<PickedSource, "kind" | "pkgInfo"> | null | undefined): boolean {
+  return source?.kind === "pkg" && (source.pkgInfo?.parts ?? 1) > 1;
 }
 
 export interface PickedSource {
@@ -376,16 +385,6 @@ export const useUploadStore = create<UploadState>((set, get) => ({
           parts?: unknown[];
           total_size?: number;
         };
-        if ((meta.parts?.length ?? 1) > 1) {
-          const detectError = trStatic(
-            "upload_split_pkg_unsupported",
-            "This is one part of a split package, and split packages can't be installed. Join the parts into one .pkg first.",
-          );
-          if (landInStashedDraft(pickedFor, path, { detectError })) return;
-          if (get().source?.path !== path) return;
-          set({ detecting: false, detectError });
-          return;
-        }
         const source: PickedSource = {
           kind: "pkg",
           path,
@@ -402,6 +401,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
               platformFromTitleId(
                 titleIdFromContentId(meta.head?.content_id ?? ""),
               ),
+            parts: meta.parts?.length ?? 1,
           },
         };
         if (landInStashedDraft(pickedFor, path, { source, detectError: null })) return;

@@ -2822,6 +2822,7 @@ upload_pkg_name_all_v2: "Bu adı her dilde kullan (paketteki başka adlar: {coun
 upload_pkg_name_hint: "Adı, yüklemeden önce paket dosyasının içinde değiştirir. Zaten yüklü bir oyun, yeniden yükleyene kadar adını korur.",
 upload_pkg_name_saved: "Ad değiştirildi.",
 upload_phone_upload_first: "Önce PS5'e kopyalar, sonra kurar.",
+upload_split_pkg_stream_only: "Bu paket birkaç parçadan oluşuyor. Akışla kur bunları PS5'e tek paket olarak gönderir; önce PS5'e kopyalamak mümkün değil.",
 upload_pkg_name_left: "Ad için kalan bayt: {count}",
 upload_pkg_name_too_long: "Bu ad bu paket için çok uzun. Sığan bayt: {limit}. Fazla bayt: {count}. Kısaltın: aksanlı harfler ve Latin olmayan harfler daha çok yer kaplar.",
 upload_pkg_name_retail: "Bu resmî bir paket, bu yüzden adı değiştirilemez: ad, yayıncısının imzası kapsamındadır.",
@@ -3144,7 +3145,6 @@ upload_partset_mismatch_fix: "Diğer parçaları kullanmak için ilk birimleri o
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "Bunun yerine \"{name}\" dosyasını seçin",
 upload_split_pick_entry_body: "Bu, bölünmüş bir kümenin tek bir birimi; arşivin tamamı değil. Yukarıdaki dosyayı seçin, kalan birimler otomatik olarak okunur — ayrı ayrı yüklemeniz gerekmez.",
-upload_split_pkg_unsupported: "Bu, bölünmüş bir paketin parçası ve bölünmüş paketler yüklenemez. Önce parçaları tek bir .pkg olarak birleştir.",
 upload_pkg_header_unreadable: ".pkg başlığı okunamadı: {error}",
 remote_copy_task: "{name}, {server} üzerinden kopyalanıyor",
 remote_copy_task_unknown_server: "{name}, sunucudan kopyalanıyor",

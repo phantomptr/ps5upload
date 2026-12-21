@@ -2831,6 +2831,7 @@ upload_pkg_name_all_v2: "Utiliser ce nom dans toutes les langues (autres noms da
 upload_pkg_name_hint: "Change le nom dans le fichier du paquet lui-même, avant l'installation. Un jeu déjà installé garde son nom jusqu'à ce que vous l'installiez de nouveau.",
 upload_pkg_name_saved: "Nom changé.",
 upload_phone_upload_first: "Le copie d'abord sur la PS5, puis l'installe.",
+upload_split_pkg_stream_only: "Ce paquet est en plusieurs parties. « Diffuser et installer » les envoie à la PS5 comme un seul paquet ; il n'est pas possible de le copier d'abord sur la PS5.",
 upload_pkg_name_left: "Octets restants pour le nom : {count}",
 upload_pkg_name_too_long: "Ce nom est trop long pour ce paquet. Octets disponibles : {limit}. Octets en trop : {count}. Raccourcissez-le : les lettres accentuées et non latines prennent plus de place.",
 upload_pkg_name_retail: "C'est un paquet officiel, son nom ne peut donc pas être changé : le nom est couvert par la signature de son éditeur.",
@@ -3153,7 +3154,6 @@ upload_partset_mismatch_fix: "Pour utiliser les autres parties, il vous faut leu
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "Choisissez plutôt « {name} »",
 upload_split_pick_entry_body: "Ceci est un volume d'un ensemble fractionné, pas l'archive complète. Choisissez le fichier ci-dessus et les autres volumes seront lus automatiquement : inutile de les envoyer séparément.",
-upload_split_pkg_unsupported: "C’est une partie d’un paquet fractionné, et les paquets fractionnés ne peuvent pas être installés. Réunis d’abord les parties en un seul .pkg.",
 upload_pkg_header_unreadable: "Impossible de lire l’en-tête du .pkg : {error}",
 remote_copy_task: "Copier {name} depuis {server}",
 remote_copy_task_unknown_server: "Copier {name} depuis le serveur",

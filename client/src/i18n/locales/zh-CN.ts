@@ -2775,6 +2775,7 @@ upload_pkg_name_all_v2: "所有语言都使用此名称（安装包内其他名�
 upload_pkg_name_hint: "在安装之前，直接修改安装包文件里的名称。已安装的游戏会保留原名称，直到你重新安装。",
 upload_pkg_name_saved: "名称已更改。",
 upload_phone_upload_first: "先复制到 PS5，再安装。",
+upload_split_pkg_stream_only: "此安装包分为多个部分。“流式安装”会将它们作为一个安装包发送到 PS5；无法先复制到 PS5。",
 upload_pkg_name_left: "名称剩余字节数：{count}",
 upload_pkg_name_too_long: "这个名称对此安装包来说太长。可容纳字节数：{limit}。超出字节数：{count}。请缩短：带重音的字母和非拉丁字母占用更多空间。",
 upload_pkg_name_retail: "这是官方安装包，因此无法更改名称：名称受发行商的签名保护。",
@@ -3097,7 +3098,6 @@ upload_partset_mismatch_fix: "要使用其余分卷，需要它们的第一个�
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "请改选“{name}”",
 upload_split_pick_entry_body: "这只是分卷压缩包中的一个分卷，并非完整压缩包。选择上面那个文件后，其余分卷会被自动读取，无需逐个上传。",
-upload_split_pkg_unsupported: "这是分卷软件包的一部分，分卷软件包无法安装。请先将各部分合并为一个 .pkg。",
 upload_pkg_header_unreadable: "无法读取 .pkg 文件头：{error}",
 remote_copy_task: "从 {server} 复制 {name}",
 remote_copy_task_unknown_server: "从服务器复制 {name}",

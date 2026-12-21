@@ -2830,6 +2830,7 @@ upload_pkg_name_all_v2: "Usar este nome em todos os idiomas (outros nomes no pac
 upload_pkg_name_hint: "Altera o nome no próprio arquivo do pacote, antes de instalar. Um jogo já instalado mantém o nome até você instalá-lo de novo.",
 upload_pkg_name_saved: "Nome alterado.",
 upload_phone_upload_first: "Primeiro copia para o PS5 e depois instala.",
+upload_split_pkg_stream_only: "Este pacote está em várias partes. \"Transmitir e instalar\" envia as partes ao PS5 como um só pacote; não é possível copiá-lo para o PS5 antes.",
 upload_pkg_name_left: "Bytes restantes para o nome: {count}",
 upload_pkg_name_too_long: "Este nome é longo demais para este pacote. Bytes que cabem: {limit}. Bytes a mais: {count}. Encurte-o: letras com acento e letras não latinas ocupam mais espaço.",
 upload_pkg_name_retail: "Este é um pacote oficial, então o nome não pode ser alterado: o nome é coberto pela assinatura da publicadora.",
@@ -3152,7 +3153,6 @@ upload_partset_mismatch_fix: "Para usar as outras partes você precisa do primei
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "Escolha \"{name}\" em vez disso",
 upload_split_pick_entry_body: "Este é um volume de um conjunto dividido, não o arquivo completo. Escolha o arquivo acima e os volumes restantes são lidos automaticamente — não é preciso enviá-los separadamente.",
-upload_split_pkg_unsupported: "Esta é uma parte de um pacote dividido, e pacotes divididos não podem ser instalados. Junte as partes em um .pkg primeiro.",
 upload_pkg_header_unreadable: "Não foi possível ler o cabeçalho do .pkg: {error}",
 remote_copy_task: "Copiar {name} de {server}",
 remote_copy_task_unknown_server: "Copiar {name} do servidor",

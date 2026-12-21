@@ -2824,6 +2824,7 @@ upload_pkg_name_all_v2: "Pakai nama ini di semua bahasa (nama lain dalam paket: 
 upload_pkg_name_hint: "Mengubah nama di dalam file paket itu sendiri, sebelum Anda memasangnya. Game yang sudah terpasang tetap memakai namanya sampai Anda memasangnya lagi.",
 upload_pkg_name_saved: "Nama diubah.",
 upload_phone_upload_first: "Menyalinnya ke PS5 dulu, lalu memasangnya.",
+upload_split_pkg_stream_only: "Paket ini terdiri dari beberapa bagian. Stream & instal mengirimnya ke PS5 sebagai satu paket; menyalinnya ke PS5 lebih dulu tidak bisa.",
 upload_pkg_name_left: "Sisa byte untuk nama: {count}",
 upload_pkg_name_too_long: "Nama ini terlalu panjang untuk paket ini. Byte yang muat: {limit}. Byte berlebih: {count}. Pendekkan: huruf beraksen dan huruf non-Latin memakan lebih banyak ruang.",
 upload_pkg_name_retail: "Ini paket resmi, jadi namanya tidak bisa diubah: nama itu tercakup dalam tanda tangan penerbitnya.",
@@ -3146,7 +3147,6 @@ upload_partset_mismatch_fix: "Untuk memakai bagian lainnya Anda perlu volume per
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "Pilih \"{name}\" saja",
 upload_split_pick_entry_body: "Ini satu volume dari set terpisah, bukan arsip utuh. Pilih berkas di atas dan volume sisanya dibaca otomatis — Anda tidak perlu mengunggahnya satu per satu.",
-upload_split_pkg_unsupported: "Ini adalah bagian dari paket terpisah, dan paket terpisah tidak dapat diinstal. Gabungkan bagian-bagiannya menjadi satu .pkg dulu.",
 upload_pkg_header_unreadable: "Header .pkg tidak dapat dibaca: {error}",
 remote_copy_task: "Salin {name} dari {server}",
 remote_copy_task_unknown_server: "Salin {name} dari server",

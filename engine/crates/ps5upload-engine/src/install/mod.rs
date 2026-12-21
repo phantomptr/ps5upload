@@ -3648,6 +3648,15 @@ fn serve_session_request(req: &InstallRequest, path: &str) -> serde_json::Value 
             "content_id": req.content_id,
             "insecure_tls": req.options.insecure_tls,
         })
+    } else if host_split_set(path).is_some() {
+        // The first part of a split package on this computer (#1295): the console is served all
+        // its parts as one package.
+        serde_json::json!({
+            "ps5_addr": req.ps5_addr,
+            "serve_only": true,
+            "split_root": path,
+            "content_id": req.content_id,
+        })
     } else {
         serde_json::json!({
             "ps5_addr": req.ps5_addr,
@@ -3656,6 +3665,22 @@ fn serve_session_request(req: &InstallRequest, path: &str) -> serde_json::Value 
             "content_id": req.content_id,
         })
     }
+}
+
+/// `path` on this computer is the first file of a split package (`Game_0.pkg` with `Game_1.pkg`…,
+/// or `Game.pkg` with `Game.pkg.0`…): its parts. `None` for a package on its own, anything that is
+/// not a file here (`remote://`, `ps5://`), or a file that is not a package.
+pub(crate) fn host_split_set(path: &str) -> Option<ps5upload_pkg::SplitPkgMetadata> {
+    if path.contains("://") {
+        return None;
+    }
+    let p = std::path::Path::new(path);
+    if !p.is_file() {
+        return None;
+    }
+    ps5upload_pkg::parse_split_pkg(p)
+        .ok()
+        .filter(|m| m.parts.len() > 1)
 }
 
 /// Why this engine could not set up a stream session: what to tell the user, in plain text rather
@@ -3814,7 +3839,7 @@ pub(crate) mod certainly_a_game_tests {
     }
 
     /// A bare PS4 container (`\x7FCNT` at 0).
-    fn ps4_pkg_with_id(content_type: u32, content_id: &str) -> Vec<u8> {
+    pub(crate) fn ps4_pkg_with_id(content_type: u32, content_id: &str) -> Vec<u8> {
         let mut pkg = vec![0u8; 0x1000];
         pkg[0..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC.to_be_bytes());
         let cid = content_id.as_bytes();
@@ -4090,7 +4115,9 @@ async fn log_install_space(
         job,
         tokio::task::spawn_blocking(move || {
             let size = match &source {
-                Source::HostFile(p) => std::fs::metadata(p).ok().map(|m| m.len()),
+                Source::HostFile(p) => host_split_set(p)
+                    .map(|m| m.total_size)
+                    .or_else(|| std::fs::metadata(p).ok().map(|m| m.len())),
                 Source::ConsolePath(p) => {
                     ps5upload_core::fs_ops::fs_stat(&m, p).ok().map(|s| s.size)
                 }
@@ -4411,6 +4438,33 @@ mod tests {
         assert_eq!(path["path"], "ps5://10.0.0.5/data/a.pkg");
         assert!(path.get("insecure_tls").is_none());
         assert!(path.get("remote_url").is_none());
+    }
+
+    /// #1295: the first file of a split package on this computer is served as the whole set
+    /// (`split_root`); a lone package and a later part are served as they are.
+    #[test]
+    fn a_split_package_here_is_served_as_one() {
+        let dir = std::env::temp_dir().join(format!("ps5upload-split-serve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let lead = dir.join("Game_0.pkg");
+        std::fs::write(&lead, super::certainly_a_game_tests::ps4_pkg_with_id(0x1A, "UP0000-CUSA00001_00-GAME000000000001")).expect("lead");
+        std::fs::write(dir.join("Game_1.pkg"), vec![0xA5u8; 4096]).expect("part");
+        let lone = dir.join("Other.pkg");
+        std::fs::write(&lone, super::certainly_a_game_tests::ps4_pkg_with_id(0x1A, "UP0000-CUSA00002_00-GAME000000000002")).expect("lone");
+        let req = bare_req(Source::HostFile(lead.to_string_lossy().into_owned()));
+
+        let split = serve_session_request(&req, &lead.to_string_lossy());
+        assert_eq!(split["split_root"], lead.to_string_lossy().as_ref());
+        assert!(split.get("path").is_none());
+        let set = host_split_set(&lead.to_string_lossy()).expect("a set");
+        assert_eq!(set.parts.len(), 2);
+        assert_eq!(set.total_size, 0x1000 + 4096);
+
+        let one = serve_session_request(&req, &lone.to_string_lossy());
+        assert_eq!(one["path"], lone.to_string_lossy().as_ref());
+        assert!(host_split_set(&lone.to_string_lossy()).is_none());
+        assert!(host_split_set("remote://nas/Games/Game_0.pkg").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

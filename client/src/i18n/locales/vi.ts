@@ -2817,6 +2817,7 @@ upload_pkg_name_all_v2: "Dùng tên này cho mọi ngôn ngữ (tên khác trong
 upload_pkg_name_hint: "Đổi tên ngay trong tệp gói, trước khi bạn cài đặt. Game đã cài vẫn giữ tên cũ cho đến khi bạn cài lại.",
 upload_pkg_name_saved: "Đã đổi tên.",
 upload_phone_upload_first: "Sao chép vào PS5 trước rồi mới cài đặt.",
+upload_split_pkg_stream_only: "Gói này được chia thành nhiều phần. Truyền và cài đặt gửi chúng tới PS5 như một gói; không thể sao chép lên PS5 trước.",
 upload_pkg_name_left: "Số byte còn lại cho tên: {count}",
 upload_pkg_name_too_long: "Tên này quá dài đối với gói này. Số byte chứa được: {limit}. Số byte vượt quá: {count}. Hãy rút ngắn: chữ có dấu và chữ không thuộc bảng Latin chiếm nhiều chỗ hơn.",
 upload_pkg_name_retail: "Đây là gói chính thức nên không thể đổi tên: tên nằm trong phần được chữ ký của nhà phát hành bảo vệ.",
@@ -3139,7 +3140,6 @@ upload_partset_mismatch_fix: "Để dùng các phần còn lại, bạn cần t�
 // --- added v5.4.19: natively-split archive volumes ---
 upload_split_pick_entry_title: "Hãy chọn \"{name}\"",
 upload_split_pick_entry_body: "Đây là một tập trong bộ chia nhỏ, không phải toàn bộ kho lưu trữ. Hãy chọn tệp ở trên, các tập còn lại sẽ được đọc tự động — bạn không cần tải lên từng tập.",
-upload_split_pkg_unsupported: "Đây là một phần của gói đã chia, và gói đã chia không thể cài đặt. Hãy gộp các phần thành một .pkg trước.",
 upload_pkg_header_unreadable: "Không đọc được phần đầu .pkg: {error}",
 remote_copy_task: "Sao chép {name} từ {server}",
 remote_copy_task_unknown_server: "Sao chép {name} từ máy chủ",

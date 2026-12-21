@@ -51,10 +51,11 @@ describe("a .pkg picked on Upload", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("refuses a split package's part for install, and copies it", async () => {
+  it("takes a split package for install as one package (#1295), and copies a part", async () => {
     parts = 3;
     await useUploadStore.getState().pickFile("/d/Game_0.pkg");
-    expect(useUploadStore.getState().detectError).toMatch(/split package/);
+    expect(useUploadStore.getState().detectError).toBeNull();
+    expect(useUploadStore.getState().source).toMatchObject({ kind: "pkg", pkgInfo: { parts: 3, totalBytes: 10 } });
     await useUploadStore.getState().setPkgChoice("copy");
     const s = useUploadStore.getState();
     expect(s.source).toMatchObject({ kind: "file", path: "/d/Game_0.pkg" });
@@ -90,11 +91,11 @@ describe("a .pkg in the review list", () => {
     useUploadBatch.getState().clear();
   });
 
-  it("inspectSource routes by the choice, and lets a split part through only when copying", async () => {
+  it("inspectSource routes by the choice; a split package installs as one (#1295)", async () => {
     expect((await inspectSource("/d/Game.pkg", false, null)).kind).toBe("pkg");
     expect((await inspectSource("/d/Game.pkg", false, null, "copy")).kind).toBe("file");
     parts = 2;
-    await expect(inspectSource("/d/Game_0.pkg", false, null, "install")).rejects.toThrow(/split package/);
+    expect(await inspectSource("/d/Game_0.pkg", false, null, "install")).toMatchObject({ kind: "pkg", pkgInfo: { parts: 2 } });
     expect((await inspectSource("/d/Game_0.pkg", false, null, "copy")).kind).toBe("file");
   });
 
@@ -111,12 +112,14 @@ describe("a .pkg in the review list", () => {
     expect(b.pkgChoice).toBeNull();
   });
 
-  it("a row's choice is remembered, re-reads the row, and brings back a refused split part", async () => {
+  it("a row's choice is remembered and re-reads the row", async () => {
     parts = 2;
     useUploadBatch.getState().add([{ path: "/d/Game_0.pkg", isDir: false }]);
     await flush();
     let row = useUploadBatch.getState().rows[0];
-    expect(row).toMatchObject({ pkgChoice: "install", status: "error", include: false });
+    // A split package is a package to install like any other (#1295).
+    expect(row).toMatchObject({ pkgChoice: "install", status: "ready", include: true });
+    expect(row.source?.pkgInfo?.parts).toBe(2);
     useUploadBatch.getState().setPkgChoice(row.id, "copy");
     await flush();
     row = useUploadBatch.getState().rows[0];

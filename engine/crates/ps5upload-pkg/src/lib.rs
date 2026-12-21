@@ -1028,10 +1028,14 @@ where
     Some(hasher.finalize().to_hex().to_string())
 }
 
-/// Detect a split-pkg set rooted at `head_path`. Walks the parent
-/// directory for siblings named `<base>.pkg.0`, `<base>.pkg.1`, etc.
-/// in numeric order. Returns the lead file as a single-part metadata
-/// if no split siblings are found.
+/// Detect a split-pkg set rooted at `head_path`. Two layouts (#1295):
+/// * `<base>.pkg` followed by `<base>.pkg.0`, `<base>.pkg.1`, … ;
+/// * `<base>_0.pkg` followed by `<base>_1.pkg`, `<base>_2.pkg`, … (how a package downloaded in
+///   pieces is named). A later `_N.pkg` that has a package header of its own is a separate package
+///   that only looks like a part, and ends the set (the Collection's `split_sets` rule).
+///
+/// Parts are taken in numeric order until the first missing number. Returns the lead file as a
+/// single-part metadata if no split siblings are found.
 pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
     let head = parse_pkg(head_path)?;
     let stem = head_path.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -1040,10 +1044,32 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
     let mut parts = vec![head_path.to_path_buf()];
     let mut part_sizes = vec![head.size];
 
+    // `<base>_0.pkg`: its later parts are `<base>_1.pkg`, `<base>_2.pkg`, …
+    if let Some(base) = named_part_zero(stem) {
+        let mut idx: u32 = 1;
+        loop {
+            let candidate = dir.join(format!("{base}_{idx}.pkg"));
+            if !candidate.is_file() || file_has_package_head(&candidate) {
+                break;
+            }
+            let size = std::fs::metadata(&candidate)?.len();
+            parts.push(candidate);
+            part_sizes.push(size);
+            idx += 1;
+            if idx > 1024 {
+                break;
+            }
+        }
+    }
+
     // Look for <stem>.0, <stem>.1, ... in the same directory.
     let prefix = format!("{stem}.");
     let mut idx: u32 = 0;
     loop {
+        if parts.len() > 1 && idx == 0 {
+            // Already a `_N.pkg` set: the two layouts never mix.
+            break;
+        }
         let candidate = dir.join(format!("{prefix}{idx}"));
         if !candidate.is_file() {
             break;
@@ -1072,6 +1098,29 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
         total_size,
         head,
     })
+}
+
+/// `<base>_0.pkg` (any case of `.pkg`): its `<base>`.
+fn named_part_zero(name: &str) -> Option<&str> {
+    let cut = name.len().checked_sub(4)?;
+    if !name.is_char_boundary(cut) || !name[cut..].eq_ignore_ascii_case(".pkg") {
+        return None;
+    }
+    let (base, num) = name[..cut].rsplit_once('_')?;
+    (!num.is_empty() && num.bytes().all(|b| b == b'0')).then_some(base)
+}
+
+/// Whether `path` starts with a package header (PS4/PS5 or PS3): a file of its own, not a part.
+fn file_has_package_head(path: &Path) -> bool {
+    let mut head = [0u8; 4];
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    if f.read_exact(&mut head).is_err() {
+        return false;
+    }
+    let magic = u32::from_be_bytes(head);
+    magic == PKG_MAGIC || magic == PKG_MAGIC_FIH || head == ps3::PS3_MAGIC
 }
 
 fn walk_entries(
@@ -2598,6 +2647,45 @@ mod tests {
         retail[0x05] = 0x80;
         retail[0x18..0x20].copy_from_slice(&u64::MAX.to_le_bytes());
         assert_eq!(declared(&retail), Some(whole));
+    }
+
+    #[test]
+    fn split_sets_named_by_part_are_read_as_one_package() {
+        // #1295: `Game_0.pkg`, `Game_1.pkg`, `Game_2.pkg` (a package downloaded in pieces).
+        let dir = tempdir().join("split-named");
+        std::fs::create_dir_all(&dir).unwrap();
+        // The header and its entries all sit in part 0, as in a real set (parts are gigabytes).
+        let mut pkg = build_pkg("gp");
+        let header_len = pkg.len();
+        pkg.extend(std::iter::repeat_n(0xA5u8, 3000));
+        let (a, rest) = pkg.split_at(header_len + 100);
+        let (b, c) = rest.split_at(1000);
+        std::fs::write(dir.join("Game_0.pkg"), a).unwrap();
+        std::fs::write(dir.join("Game_1.pkg"), b).unwrap();
+        std::fs::write(dir.join("Game_2.pkg"), c).unwrap();
+        // `_4` after a gap is not part of it.
+        std::fs::write(dir.join("Game_4.pkg"), b"tail").unwrap();
+        let m = parse_split_pkg(&dir.join("Game_0.pkg")).unwrap();
+        assert_eq!(m.parts.len(), 3);
+        assert_eq!(m.total_size, pkg.len() as u64);
+        assert!(m.parts[2].ends_with("Game_2.pkg"));
+
+        // A later `_N.pkg` that is a package of its own (`Bloodborne_1.pkg`) ends the set.
+        let own = tempdir().join("split-own");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("Game_0.pkg"), &pkg).unwrap();
+        std::fs::write(own.join("Game_1.pkg"), &pkg).unwrap();
+        let m = parse_split_pkg(&own.join("Game_0.pkg")).unwrap();
+        assert_eq!(m.parts.len(), 1);
+
+        // The other layout still works: `Game.pkg`, `Game.pkg.0`.
+        let suffix = tempdir().join("split-suffix");
+        std::fs::create_dir_all(&suffix).unwrap();
+        std::fs::write(suffix.join("Game.pkg"), a).unwrap();
+        std::fs::write(suffix.join("Game.pkg.0"), rest).unwrap();
+        let m = parse_split_pkg(&suffix.join("Game.pkg")).unwrap();
+        assert_eq!(m.parts.len(), 2);
+        assert_eq!(m.total_size, pkg.len() as u64);
     }
 
     #[test]
