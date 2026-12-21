@@ -206,7 +206,7 @@ export function statusRailClass(status: TaskStatus): string {
 }
 
 /** One task row. */
-function TaskRow({ task }: { task: Task }) {
+export function TaskRow({ task }: { task: Task }) {
   const tr = useTr();
   const removeTask = useTaskStore((s) => s.removeTask);
   const finishTask = useTaskStore((s) => s.finishTask);
