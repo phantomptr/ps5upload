@@ -208,9 +208,13 @@ struct Script {
     asked: mpsc::Sender<(String, Ask)>,
     /// Ends when something arrives here: whether it is switched off.
     end: mpsc::Receiver<bool>,
+    pace: (Duration, u16),
 }
 
 impl Around for Script {
+    fn pace(&self) -> (Duration, u16) {
+        self.pace
+    }
     fn look(&mut self) -> Vec<Seen> {
         if self.looks.len() > 1 {
             self.looks.remove(0)
@@ -261,6 +265,7 @@ fn it_says_hello_tells_the_state_takes_an_ask_and_tidies_up_when_switched_off() 
             looks: vec![vec![ps5("on")]],
             asked,
             end: ended,
+            pace: (LOOK_EVERY, KEEP_ALIVE_SECS),
         };
         session(&set, "secret", &mut around)
     });
@@ -306,6 +311,7 @@ fn a_wrong_password_and_a_broker_that_is_not_there_say_so() {
         looks: vec![vec![]],
         asked,
         end,
+        pace: (LOOK_EVERY, KEEP_ALIVE_SECS),
     };
     let broker = std::thread::spawn(move || {
         let (mut s, _) = l.accept().unwrap();
@@ -317,4 +323,62 @@ fn a_wrong_password_and_a_broker_that_is_not_there_say_so() {
     broker.join().unwrap();
     let e = session(&set, "", &mut around).unwrap_err();
     assert!(e.contains("did not answer"), "{e}");
+}
+
+#[test]
+fn a_ps5_whose_heat_always_changes_keeps_the_connection_and_a_removed_one_goes() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut set = settings(false);
+    set.port = l.local_addr().unwrap().port();
+    let (asked, _asks) = mpsc::channel();
+    let (end, ended) = mpsc::channel();
+    // Another temperature at every look, for well over twice the keep-alive; then it is removed.
+    let mut looks: Vec<Vec<Seen>> = (0..7)
+        .map(|n| {
+            let mut p = ps5("on");
+            p.cpu = Some(50 + n);
+            vec![p]
+        })
+        .collect();
+    looks.push(vec![]);
+    let engine = std::thread::spawn(move || {
+        let mut around = Script {
+            looks,
+            asked,
+            end: ended,
+            pace: (Duration::from_millis(900), 2),
+        };
+        session(&set, "", &mut around)
+    });
+    let (mut s, _) = l.accept().unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let _ = s.read(&mut [0u8; 256]).unwrap();
+    s.write_all(&[0x20, 2, 0, 0]).unwrap();
+    let mut inbox = Inbox::default();
+    let (mut pings, mut heats, mut gone) = (0, 0, 0);
+    let until = Instant::now() + Duration::from_secs(30);
+    while gone < 4 && Instant::now() < until {
+        while let Some(g) = inbox.next().unwrap() {
+            match g {
+                Got::Message { topic, body, .. } => {
+                    heats += usize::from(topic == state_topic("d4f7d5"));
+                    // The buttons (not allowed here) are empty from the start.
+                    gone += usize::from(topic.contains("/sensor/") && body.is_empty());
+                }
+                // Only a ping is answered, as a real broker does.
+                _ => {
+                    pings += 1;
+                    s.write_all(&[0xD0, 0]).unwrap();
+                }
+            }
+        }
+        assert!(inbox.fill(&mut s).unwrap(), "it gave up on the broker");
+    }
+    assert!(
+        pings >= 3 && heats >= 7 && gone == 4,
+        "{pings} {heats} {gone}"
+    );
+    end.send(false).unwrap();
+    assert_eq!(engine.join().unwrap(), Ok(()));
 }

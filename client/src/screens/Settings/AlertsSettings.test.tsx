@@ -35,7 +35,11 @@ describe("Settings › Alerts on your phone", () => {
 
   it("sends quiet hours only when both times make sense", () => {
     const d = { ...draftOf(null), quiet: true, from: "22:30", to: "07:00" };
-    expect(inputOf(d, false, {}).quiet).toMatchObject({ from_min: 1350, to_min: 420 });
+    expect(inputOf(d, false, {}).quiet).toMatchObject({
+      from_min: 1350,
+      to_min: 420,
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
     expect(inputOf({ ...d, to: "22:30" }, false, {}).quiet).toBeNull();
     expect(inputOf({ ...d, from: "" }, false, {}).quiet).toBeNull();
     expect([minutesOf("24:00"), minutesOf("7:00"), hhmmOf(5)]).toEqual([null, null, "00:05"]);

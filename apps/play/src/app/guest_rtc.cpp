@@ -103,7 +103,8 @@ void read_knock_no(const json::Doc &d, int obj, char *why, std::size_t why_cap, 
         d.str(d.get(obj, "suggest"), suggest, suggest_cap);
 }
 
-void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const char *version) noexcept
+void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const char *version,
+                  const char *resume) noexcept
 {
     // A room found by its code knocks as its own kind of entry, `code` (the engine checks the
     // code, then the password and the host's say as for any knock; docs/ROOM_CODES.md).
@@ -119,12 +120,16 @@ void knock_object(json::Writer &w, const JoinExtras &x, const char *name, const 
     // always challenges, and the code goes only sealed, with the password (knock_answer).
     if (by_code)
         w.raw(",\"code\":true");
+    // Back after a drop: the seat's token, so the host is not asked again (an engine before 13.1.10
+    // does not know it and takes this as any knock).
+    if (resume && resume[0])
+        w.raw(",\"resume\":").str(resume);
     w.raw(",\"client\":\"ps5\",\"ver\":").str(version).raw("}");
 }
 
 void Guest::knock_json(json::Writer &w) noexcept
 {
-    knock_object(w, extras_, name_, version_);
+    knock_object(w, extras_, name_, version_, token_);
 }
 
 int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend send, void *arg, char *why,
@@ -167,8 +172,9 @@ int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend 
     {
         // Let in: seated (or watching) on the host's engine, which waits for this guest's hello
         // with the token (join.rs "knocked"). A hello without it is nobody's there.
+        // Always the newest: one kept from before a drop would be refused as expired.
         char tok[80] = {};
-        if (!token_[0] && d.str(d.get(obj, "token"), tok, sizeof tok) && tok[0])
+        if (d.str(d.get(obj, "token"), tok, sizeof tok) && tok[0])
             std::snprintf(token_, sizeof token_, "%s", tok);
         return 1;
     }
@@ -178,6 +184,9 @@ int Guest::knock_answer(const json::Doc &d, int obj, const char *gid, KnockSend 
         pthread_mutex_lock(&lock_);
         read_knock_no(d, obj, w, sizeof w, &view_.tries_left, view_.suggest, sizeof view_.suggest);
         pthread_mutex_unlock(&lock_);
+        // The seat is gone (the drop was too long): the next try knocks as anyone does.
+        if (!std::strcmp(w, "expired"))
+            token_[0] = 0;
         std::snprintf(why, why_cap, "knock_%s", w[0] ? w : "no");
         return -1;
     }
@@ -331,7 +340,7 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
         if (knock_again && now >= knock_again && knocking && hub->is_open())
         {
             knock_again = 0;
-            char k[600];
+            char k[760];
             json::Writer w(k, sizeof k);
             w.raw("{\"knock\":");
             knock_json(w);
@@ -380,7 +389,7 @@ bool Guest::route_open_rtc(net::WsClient &ws, const route::Candidate &c, int way
             n_own_early = 0;
         };
         const auto send_knock = [&]() {
-            char k[600];
+            char k[760];
             json::Writer w(k, sizeof k);
             w.raw("{\"knock\":");
             knock_json(w);

@@ -134,6 +134,8 @@ export interface Draft {
   console: string;
   time: string;
   days: number[];
+  /** One day only (YYYY-MM-DD), as an AI agent or the API may have set it. */
+  date?: string;
   wake: boolean;
   install: boolean;
   folder: string;
@@ -150,6 +152,7 @@ export function draftOf(a: Automation | null, console: string): Draft {
     console: a?.console ?? console,
     time: a?.when.time ?? "02:00",
     days: a?.when.days ?? [],
+    ...(a?.when.date ? { date: a.when.date } : {}),
     wake: a ? has("wake") : true,
     install: has("install_folder"),
     folder: folder?.do === "install_folder" ? folder.path : "",
@@ -169,7 +172,7 @@ export function inputOf(d: Draft, zone: string): AutomationInput {
   if (d.rest) steps.push({ do: "rest" });
   // All seven days is every day.
   const days = d.days.length === 7 ? [] : [...d.days].sort((a, b) => a - b);
-  return { name: d.name.trim(), console: d.console, when: { time: d.time, days, zone }, steps };
+  return { name: d.name.trim(), console: d.console, when: { time: d.time, days, zone, ...(d.date && days.length === 0 ? { date: d.date } : {}) }, steps };
 }
 
 export function AutomationsSettings() {
@@ -241,7 +244,9 @@ export function AutomationsSettings() {
               label={a.name || a.steps.map((s) => stepName(s.do, tr)).join(", ")}
               hint={[
                 a.when.time,
-                a.when.days.length === 0
+                a.when.date
+                  ? formatDate(new Date(`${a.when.date}T12:00`).getTime(), "date", lang)
+                  : a.when.days.length === 0
                   ? tr("auto_every_day", undefined, "every day")
                   : a.when.days.map((d) => names[d]).join(", "),
                 nameOf(a.console),
@@ -385,6 +390,16 @@ function AutomationForm({
           onChange={(e) => set({ time: e.target.value })}
         />
       </div>
+      {d.date && d.days.length === 0 ? (
+        <Input
+          type="date"
+          block={false}
+          label={tr("auto_date", undefined, "Only on this day")}
+          hint={tr("auto_date_hint", undefined, "Clear it to pick days of the week instead.")}
+          value={d.date}
+          onChange={(e) => set({ date: e.target.value || undefined })}
+        />
+      ) : (
       <fieldset>
         <legend className="mb-1 text-xs font-medium">
           {tr("auto_days", undefined, "Days (none ticked: every day)")}
@@ -402,6 +417,7 @@ function AutomationForm({
           ))}
         </div>
       </fieldset>
+      )}
       <fieldset className="space-y-1">
         <legend className="mb-1 text-xs font-medium">{tr("auto_steps", undefined, "What to do, in this order")}</legend>
         {check("wake", d.wake, (wake) => set({ wake }))}

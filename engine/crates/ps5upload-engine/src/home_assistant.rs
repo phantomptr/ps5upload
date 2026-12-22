@@ -524,6 +524,10 @@ trait Around {
     /// The settings changed: say goodbye. Some(true) when it is switched off, and what Home
     /// Assistant was told is to be taken away.
     fn over(&mut self) -> Option<bool>;
+    /// How often the PS5s are looked at, and how long the broker may hear nothing from us.
+    fn pace(&self) -> (Duration, u16) {
+        (LOOK_EVERY, KEEP_ALIVE_SECS)
+    }
 }
 
 fn refusal(code: u8) -> String {
@@ -561,6 +565,7 @@ fn session(set: &Settings, password: &str, around: &mut dyn Around) -> Result<()
     s.set_read_timeout(Some(Duration::from_secs(1)))
         .map_err(io)?;
     let status = status_topic(&set.client);
+    let (look_every, keep_alive) = around.pace();
     send(
         &mut s,
         &mqtt::connect(&mqtt::Hello {
@@ -568,7 +573,7 @@ fn session(set: &Settings, password: &str, around: &mut dyn Around) -> Result<()
             user: &set.user,
             password,
             will: (&status, "offline"),
-            keep_alive: KEEP_ALIVE_SECS,
+            keep_alive,
         }),
     )?;
     let mut inbox = mqtt::Inbox::default();
@@ -595,8 +600,10 @@ fn session(set: &Settings, password: &str, around: &mut dyn Around) -> Result<()
     let mut told: BTreeMap<String, Seen> = BTreeMap::new();
     let mut said: HashMap<String, (String, Instant)> = HashMap::new();
     let mut looked: Option<Instant> = None;
-    let (mut wrote, mut heard) = (Instant::now(), Instant::now());
-    let alive = Duration::from_secs(u64::from(KEEP_ALIVE_SECS));
+    // Looks in a row a PS5 was not among those saved in the app.
+    let mut missing: HashMap<String, u32> = HashMap::new();
+    let (mut pinged, mut heard) = (Instant::now(), Instant::now());
+    let alive = Duration::from_secs(u64::from(keep_alive));
     around.connected(&[]);
     loop {
         if let Some(gone) = around.over() {
@@ -611,8 +618,10 @@ fn session(set: &Settings, password: &str, around: &mut dyn Around) -> Result<()
             send(&mut s, &mqtt::BYE)?;
             return Ok(());
         }
-        if looked.is_none_or(|t| t.elapsed() >= LOOK_EVERY) {
-            for seen in around.look() {
+        if looked.is_none_or(|t| t.elapsed() >= look_every) {
+            let looks = around.look();
+            missing.retain(|id, _| !looks.iter().any(|s| s.id == *id));
+            for seen in looks.iter().cloned() {
                 let known = told
                     .get(&seen.id)
                     .is_some_and(|k| k.name == seen.name && k.firmware == seen.firmware);
@@ -628,16 +637,38 @@ fn session(set: &Settings, password: &str, around: &mut dyn Around) -> Result<()
                 if stale {
                     send(&mut s, &mqtt::publish_kept(&state_topic(&seen.id), &body))?;
                     said.insert(seen.id.clone(), (body, Instant::now()));
-                    wrote = Instant::now();
                 }
                 told.insert(seen.id.clone(), seen);
+            }
+            // Taken off the list in the app (twice in a row: one empty read is not that): gone
+            // from Home Assistant too, instead of "on" for ever.
+            let left: Vec<String> = told
+                .keys()
+                .filter(|id| !looks.iter().any(|s| s.id == **id))
+                .cloned()
+                .collect();
+            for id in left {
+                let n = missing.entry(id.clone()).or_default();
+                *n += 1;
+                if *n < 2 {
+                    continue;
+                }
+                missing.remove(&id);
+                said.remove(&id);
+                if let Some(seen) = told.remove(&id) {
+                    for (topic, _) in discovery(&seen, set) {
+                        send(&mut s, &mqtt::publish_kept(&topic, ""))?;
+                    }
+                }
             }
             looked = Some(Instant::now());
             around.connected(&told.values().cloned().collect::<Vec<_>>());
         }
-        if wrote.elapsed() >= alive / 2 {
+        // On its own clock, not only when there is nothing else to say: a broker never answers
+        // what it is told, only this, and its answer is how we know that it is there.
+        if pinged.elapsed() >= alive / 2 {
             send(&mut s, &mqtt::PING)?;
-            wrote = Instant::now();
+            pinged = Instant::now();
         }
         if heard.elapsed() > alive * 2 {
             return Err("The broker stopped answering".into());
@@ -651,7 +682,7 @@ fn session(set: &Settings, password: &str, around: &mut dyn Around) -> Result<()
                 if let Some((id, ask)) = ask_of(&topic, &body, kept).filter(|_| set.control) {
                     around.asked(&id, ask);
                     // How it went shows on the next look, which need not wait its turn.
-                    looked = looked.and_then(|t| t.checked_sub(LOOK_EVERY / 2));
+                    looked = looked.and_then(|t| t.checked_sub(look_every / 2));
                 }
             }
         }

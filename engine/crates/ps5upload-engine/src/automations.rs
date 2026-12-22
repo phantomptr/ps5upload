@@ -209,6 +209,16 @@ enum Due {
     Missed(i64),
 }
 
+/// What is done about it.
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    No,
+    Start(i64),
+    /// It runs already: nothing more is owed for this time.
+    Covered(i64),
+    Missed(i64),
+}
+
 fn due(a: &Automation, now: i64) -> Due {
     if !a.enabled {
         return Due::No;
@@ -345,7 +355,12 @@ impl Store {
                 a.name = n.trim().chars().take(80).collect();
             }
             if let Some(c) = &inp.console {
-                a.console = ps5upload_core::events::console_host(c);
+                let c = ps5upload_core::events::console_host(c);
+                if c != a.console {
+                    // What is installed is on the PS5 it was for.
+                    a.installed.clear();
+                }
+                a.console = c;
             }
             if a.console.is_empty() {
                 return Err(("console", "Pick a PS5.".into()));
@@ -404,11 +419,37 @@ impl Store {
         Some(stop)
     }
 
+    fn runs_now(&self, id: &str) -> bool {
+        self.running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(id)
+    }
+
+    /// What the clock asks for now. `waiting` holds the due times that found another automation
+    /// busy with the same PS5: those get their turn when it ends, however late.
+    fn turn(&self, a: &Automation, now: i64, waiting: &HashMap<String, i64>) -> Turn {
+        match due(a, now) {
+            Due::No => Turn::No,
+            // Still at it when its next time comes: that is this run, not another, nor a miss.
+            Due::Now(t) | Due::Missed(t) if self.runs_now(&a.id) => Turn::Covered(t),
+            Due::Now(t) => Turn::Start(t),
+            Due::Missed(t) if waiting.get(&a.id) == Some(&t) => Turn::Start(t),
+            Due::Missed(t) => Turn::Missed(t),
+        }
+    }
+
+    /// A run ended.
     fn record(&self, id: &str, run: Run, installed: BTreeSet<String>) {
         self.running
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(id);
+        self.note(id, run, installed);
+    }
+
+    /// Puts `run` in the list of what happened.
+    fn note(&self, id: &str, run: Run, installed: BTreeSet<String>) {
         let r = self.edit(|list| {
             if let Some(a) = list.iter_mut().find(|a| a.id == id) {
                 a.installed.extend(installed);
@@ -550,22 +591,37 @@ impl Job<'_> {
                     return Ok(("nothing_new", String::new()));
                 }
                 let mut ids = HashMap::new();
+                let mut refused = None;
                 for (file, key) in files {
-                    let id = self
-                        .w
-                        .queue_install(self.console, &file)
-                        .map_err(|e| ("install", e))?;
-                    ids.insert(id, key);
+                    match self.w.queue_install(self.console, &file) {
+                        Ok(id) => {
+                            ids.insert(id, key);
+                        }
+                        Err(e) => {
+                            refused = Some(e);
+                            break;
+                        }
+                    }
                 }
-                let ends = self.follow(|id| ids.contains_key(id))?;
-                for row in &ends {
+                let ends = self.follow(|id| ids.contains_key(id));
+                // Stopped, or lost on the way: what is installed by now is remembered all the
+                // same, or the next run would install it again.
+                let known = match &ends {
+                    Ok(rows) => rows.clone(),
+                    Err(_) => self.w.queue(self.console).unwrap_or_default(),
+                };
+                for row in &known {
                     if row.status == "done" || row.needs_a_person() {
                         if let Some(key) = ids.get(&row.id) {
                             self.added.insert(key.clone());
                         }
                     }
                 }
-                say_ends(&ends)
+                let ends = ends?;
+                match refused {
+                    Some(e) => Err(("install", e)),
+                    None => say_ends(&ends),
+                }
             }
             Step::RunQueue => {
                 let before = self.w.queue(self.console).map_err(|e| ("lost", e))?;
@@ -932,34 +988,44 @@ fn tell(a: &Automation, outcome: Outcome, steps: &[StepResult]) {
 pub(crate) fn spawn() {
     let _ = std::thread::Builder::new()
         .name("automations".into())
-        .spawn(|| loop {
-            std::thread::sleep(TICK);
-            let now = now_unix();
-            let list = store().lock().clone();
-            for a in list {
-                match due(&a, now) {
-                    Due::No => {}
-                    Due::Now(t) => {
-                        // Not taken: another one is busy with that PS5. Its turn comes at a later
-                        // tick, or it is missed.
-                        let id = a.id.clone();
-                        if start(a) {
-                            store().handled(&id, t);
+        .spawn(|| {
+            let mut waiting: HashMap<String, i64> = HashMap::new();
+            loop {
+                std::thread::sleep(TICK);
+                let now = now_unix();
+                let list = store().lock().clone();
+                waiting.retain(|id, _| list.iter().any(|a| a.id == *id));
+                for a in list {
+                    match store().turn(&a, now, &waiting) {
+                        Turn::No => {}
+                        Turn::Covered(t) => store().handled(&a.id, t),
+                        Turn::Start(t) => {
+                            let id = a.id.clone();
+                            if start(a) {
+                                waiting.remove(&id);
+                                store().handled(&id, t);
+                            } else {
+                                // Another one is busy with that PS5: this one is next.
+                                waiting.insert(id, t);
+                            }
                         }
-                    }
-                    Due::Missed(t) => {
-                        store().handled(&a.id, t);
-                        store().record(
-                            &a.id,
-                            Run {
-                                started_unix: t,
-                                ended_unix: now,
-                                outcome: Outcome::Missed,
-                                steps: Vec::new(),
-                            },
-                            BTreeSet::new(),
-                        );
-                        crate::log_info!("automations: {} was due while the engine was off", a.id);
+                        Turn::Missed(t) => {
+                            store().handled(&a.id, t);
+                            store().note(
+                                &a.id,
+                                Run {
+                                    started_unix: t,
+                                    ended_unix: now,
+                                    outcome: Outcome::Missed,
+                                    steps: Vec::new(),
+                                },
+                                BTreeSet::new(),
+                            );
+                            crate::log_info!(
+                                "automations: {} was due while the engine was off",
+                                a.id
+                            );
+                        }
                     }
                 }
             }

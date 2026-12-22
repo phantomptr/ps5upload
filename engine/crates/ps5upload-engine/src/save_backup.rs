@@ -1706,6 +1706,10 @@ fn local_run(
         pass::execute(&mut ctx, &todo, &|| only.is_some() || settings().enabled)
     };
     let summary = run.finish(stopped);
+    if only.is_none() {
+        // An automation says itself how its backup went.
+        crate::save_backup_pass::tell_of("local", &summary);
+    }
     if summary.total == 0 && trigger == "auto" {
         // Nothing had changed: no run to show for it.
         journal.discard(Which::Local);

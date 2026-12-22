@@ -1601,6 +1601,9 @@ jobs:
       - name: Linux launcher self-test
         run: sh scripts/release/linux-launcher-selftest.sh
 
+      - name: AppImage pick self-test
+        run: bash scripts/release/pick-appimage-selftest.sh
+
       - name: Verify ELF
         run: |
           file payload/ps5upload.elf payload/installer/ps5upload-installer.elf

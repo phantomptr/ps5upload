@@ -106,6 +106,7 @@ if (isWin) {
   process.stdout.write("\n==> linux launcher, Sony API lock, per-console isolation — skipped on Windows\n");
 } else {
   runInline("linux launcher", "sh", ["scripts/release/linux-launcher-selftest.sh"]);
+  runInline("AppImage pick", "bash", ["scripts/release/pick-appimage-selftest.sh"]);
   runInline("Sony API lock", "sh", ["scripts/check-sony-api-lock.sh", "payload/src"]);
   runInline("per-console isolation", "sh", ["scripts/check-per-console-isolation.sh"]);
 }

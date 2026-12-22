@@ -6,6 +6,11 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Linux: the AppImage and the zip work again.** Both held the wrong file in 13.1.55, so PS5Upload did not start. If you updated to 13.1.55 and it no longer opens, download this version once by hand; later updates work as before. The .deb and .rpm were not affected.
+- **PS5s on firmware 14.xx (#1312).** The helper now knows 14.23, and dumping a game can read its files on 14.xx. PS5Upload also leaves the PS5's own payload loader in place there instead of replacing it with one that may not start payloads. Not tested on 14.xx by us yet. Thanks to ZigZagBoi1.
+- **Play Together over the internet:** it follows your computer to another Wi-Fi network without a restart; routers that only speak NAT-PMP or PCP are now asked to open a port too; and switching invites to "Wi-Fi only" takes an open room off the internet right away.
+- **Play Together on the PS5 app:** after a dropped connection you can get back into a game over the internet. Before, you were told that your seat had expired. Not tested between two homes yet.
+- **Push to talk on a phone:** a quick tap no longer leaves the microphone open.
 - **Automations.** Under **Settings › Automations**, PS5Upload can do things by itself at a set time: wake the PS5, install new packages from a folder, back up its saves, then put it in rest mode. It works with the window closed, as long as PS5Upload runs on that computer or NAS. A PS5 is never put in rest mode while a game is open or friends are playing, and an install that is still running is waited for. Backing up was tested on a PS5, and rest mode on a PS5 Pro (FW 13.60); waking and installing from an automation were not tested on a PS5 yet.
 - **Alerts on your phone.** Get a message when an install finishes, an upload fails, saves are backed up or a PS5 runs hot, also when you're away. Set it up under **Settings › Notifications**, with ntfy, Discord, Telegram or your own webhook, and choose quiet hours.
 - **Save backups show the moment they were made.** Each new backup now shows what the game says about the save (for example "Slot 1 [Auto] Find Clank"), a picture and how long you had played, so you can pick the right one by looking. The picture is a screenshot from around that time, or else the save's own icon; HDR screenshots can't be shown. Tested on a PS5 Pro (FW 13.60).

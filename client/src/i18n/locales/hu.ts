@@ -3267,6 +3267,8 @@ roster_share_unsaved: "A konzollista módosításai még nincsenek mentve a kisz
   auto_add: "Automatizálás hozzáadása",
   auto_time: "Időpont",
   auto_days: "Napok (ha egyik sincs bejelölve: minden nap)",
+  auto_date: "Csak ezen a napon",
+  auto_date_hint: "Töröld, ha inkább a hét napjait választanád.",
   auto_steps: "Teendők, ebben a sorrendben",
   auto_folder: "Mappa azon a számítógépen, amelyen a PS5Upload fut",
   auto_folder_hint: "Minden csomag egyszer települ. Ami már a PS5-ön van, ahhoz nem nyúl.",

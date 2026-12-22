@@ -178,7 +178,7 @@ bool Guest::route_open(net::WsClient &ws, int way, int *status) noexcept
             static_cast<unsigned>(c.port), bridge_why_, *status);
         return false;
     }
-    char m[512];
+    char m[960];
     json::Writer w(m, sizeof m);
     if (c.lobby)
     {

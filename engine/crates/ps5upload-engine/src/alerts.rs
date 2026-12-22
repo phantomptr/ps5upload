@@ -137,18 +137,27 @@ pub(crate) enum Kind {
 }
 
 /// The hours nothing but an urgent alert is sent, in minutes since midnight where the person is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Quiet {
     pub from_min: u16,
     pub to_min: u16,
     /// Minutes east of UTC, as the app that saved this saw it.
     #[serde(default)]
     pub utc_offset_min: i32,
+    /// Its IANA name, which is right after the clocks change too; the minutes stand in for one
+    /// that is not known here.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub zone: String,
 }
 
 impl Quiet {
     fn now(&self, unix: i64) -> bool {
-        let min = (unix / 60 + i64::from(self.utc_offset_min)).rem_euclid(24 * 60) as u16;
+        let east = jiff::tz::TimeZone::get(&self.zone)
+            .ok()
+            .filter(|_| !self.zone.is_empty())
+            .zip(jiff::Timestamp::from_second(unix).ok())
+            .map_or(self.utc_offset_min, |(z, t)| z.to_offset(t).seconds() / 60);
+        let min = (unix / 60 + i64::from(east)).rem_euclid(24 * 60) as u16;
         if self.from_min <= self.to_min {
             (self.from_min..self.to_min).contains(&min)
         } else {
@@ -421,8 +430,10 @@ impl Store {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
         }
-        if let Some(q) = inp.quiet {
-            t.quiet = q.filter(|q| q.from_min < 1440 && q.to_min < 1440 && q.from_min != q.to_min);
+        if let Some(q) = &inp.quiet {
+            t.quiet = q
+                .clone()
+                .filter(|q| q.from_min < 1440 && q.to_min < 1440 && q.from_min != q.to_min);
         }
         let mut next = list.clone();
         match at {
@@ -534,7 +545,7 @@ fn plain_reason(why: &str) -> String {
         .split_whitespace()
         .filter(|w| {
             let w = w.trim_matches(|c: char| "()[],.:;'\"".contains(c));
-            let path = w.starts_with('/') || w.contains(":\\") || w.starts_with("smb://");
+            let path = w.starts_with('/') || w.contains(":\\") || w.contains("://");
             let host = w.split(':').next().unwrap_or_default();
             !path && host.parse::<std::net::IpAddr>().is_err()
         })
@@ -686,7 +697,7 @@ fn due(targets: &[(Target, Secret)], n: &News, ps5: &str, unix: i64) -> Vec<(Str
     targets
         .iter()
         .filter(|(t, _)| t.enabled && t.events.contains(&n.what))
-        .filter(|(t, _)| n.what.urgent() || !t.quiet.is_some_and(|q| q.now(unix)))
+        .filter(|(t, _)| n.what.urgent() || !t.quiet.as_ref().is_some_and(|q| q.now(unix)))
         .map(|(t, s)| (t.id.clone(), request(t, s, &message(t, n, ps5), n.what)))
         .collect()
 }

@@ -1184,6 +1184,20 @@ void test_knock_ways()
         // the code never goes in the clear (the hub forwards this part): only that there is one
         CHECK(w2.ok() && std::strstr(k, "{\"via\":\"code\",") && std::strstr(k, "\"code\":true") &&
               !std::strstr(k, "K7P2Q9") && !std::strstr(k, "password"));
+        // back after a drop: with the seat's token, whole in the buffer the app gives it
+        JoinExtras full = x;
+        std::memset(full.device, 'd', sizeof full.device - 1);
+        char token[80] = {};
+        std::memset(token, 'a', 64);
+        char k3[760];
+        json::Writer w3(k3, sizeof k3);
+        w3.raw("{\"knock\":");
+        knock_object(w3, full, "\xF0\x9F\x98\x80\xF0\x9F\x98\x80\xF0\x9F\x98\x80\xF0\x9F\x98\x80\xF0\x9F\x98\x80\xF0\x9F\x98\x80", "13.1.100", token);
+        w3.raw("}");
+        CHECK(w3.ok() && std::strstr(k3, "\"resume\":\"aaaa"));
+        json::Writer w4(k3, sizeof k3);
+        knock_object(w4, x, "Sam", "13.1.10", "");
+        CHECK(w4.ok() && !std::strstr(k3, "resume"));
     }
     route::Candidate w[4];
     int n = knock_ways("192.168.1.20:19113", "100.101.102.103:19113", w, 4);

@@ -101,6 +101,37 @@ fn late_is_missed_and_never_a_surprise() {
     assert_eq!(due(&a, unix("2026-12-23T02:00:00Z")), Due::No);
 }
 
+#[test]
+fn a_run_past_its_next_time_is_neither_missed_nor_forgotten() {
+    let s = Store::open(None);
+    let a = automation(when("02:00", &[], "UTC"), "2026-12-21T12:00:00Z");
+    let mut b = a.clone();
+    b.id = "b".into();
+    s.lock().extend([a.clone(), b.clone()]);
+    let t = unix("2026-12-22T02:00:00Z");
+    let late = t + LATE_MAX + 60;
+    let none = HashMap::new();
+    assert_eq!(s.turn(&a, t + 5, &none), Turn::Start(t));
+    // Started by hand at 1:50 and still at it.
+    let stop = s.claim(&a).unwrap();
+    assert_eq!(s.turn(&a, t + 5, &none), Turn::Covered(t));
+    assert_eq!(s.turn(&a, late, &none), Turn::Covered(t));
+    // The other one waits for the same PS5, and is not "missed" for it.
+    assert!(s.claim(&b).is_none());
+    let waiting = HashMap::from([("b".to_string(), t)]);
+    assert_eq!(s.turn(&b, late, &waiting), Turn::Start(t));
+    assert_eq!(s.turn(&b, late, &none), Turn::Missed(t));
+    // Noting a miss leaves a run under way alone: it can still be stopped.
+    let missed = Run {
+        started_unix: t,
+        ended_unix: late,
+        outcome: Outcome::Missed,
+        steps: vec![],
+    };
+    s.note("a", missed, BTreeSet::new());
+    assert!(s.runs_now("a") && !stop.load(Ordering::SeqCst));
+}
+
 // ---- what is kept ----
 
 fn input(v: Value) -> Input {
@@ -145,6 +176,13 @@ fn only_what_can_run_is_kept() {
     assert!(s.lock().is_empty());
     let a = s.put(None, input(whole()), 100).unwrap();
     assert_eq!((a.console.as_str(), a.handled_unix), ("192.0.2.5", 100));
+    // What it installed counts for that PS5 only.
+    s.lock()[0].installed.insert("x.pkg|1|2".into());
+    let to = |c: &str| {
+        let i = input(json!({ "console": c }));
+        s.put(Some(&a.id), i, 100).unwrap().installed.len()
+    };
+    assert_eq!((to("192.0.2.5"), to("192.0.2.6")), (1, 0));
 }
 
 #[test]
@@ -304,6 +342,9 @@ impl World for Fake {
     }
     fn queue_install(&self, _: &str, file: &Path) -> Result<String, String> {
         let n = file.to_str().unwrap();
+        if n == "refused.pkg" {
+            return Err("the queue is full".into());
+        }
         self.say(format!("install {n}"));
         let f = self.files.iter().find(|f| f.0 == n).unwrap();
         self.ends
@@ -482,6 +523,28 @@ fn a_failed_install_is_tried_again_and_the_ps5_still_rests() {
         added,
         BTreeSet::from(["key-b.pkg".to_string(), "key-c.pkg".to_string()])
     );
+}
+
+#[test]
+fn what_was_installed_is_remembered_though_the_step_did_not_end_well() {
+    // The second one could not be queued: the first is installed all the same.
+    let f = Fake {
+        files: vec![("a.pkg", "done", ""), ("refused.pkg", "done", "")],
+        ..fake()
+    };
+    let (o, r, added) = go(&f, &AtomicBool::new(false), &[], &[folder()]);
+    assert_eq!((o, codes(&r)), (Outcome::Failed, vec!["install"]));
+    assert_eq!(added, BTreeSet::from(["key-a.pkg".to_string()]));
+    // Stopped while the second one installs.
+    let stop = Arc::new(AtomicBool::new(false));
+    let f = Fake {
+        files: vec![("a.pkg", "done", ""), ("b.pkg", "done", "")],
+        stop_after: Some((1, stop.clone())),
+        ..fake()
+    };
+    let (o, _, added) = go(&f, &stop, &[], &[folder(), Step::Rest]);
+    assert_eq!(o, Outcome::Stopped);
+    assert_eq!(added, BTreeSet::from(["key-a.pkg".to_string()]));
 }
 
 #[test]

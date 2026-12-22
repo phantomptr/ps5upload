@@ -77,8 +77,9 @@ impl Mapping {
     }
 }
 
-/// Maps `local` (an IPv4 address on this computer and the ICE socket's port) on the router, within
-/// [`BUDGET`].
+/// Maps `local` (an IPv4 address on this computer and the ICE socket's port) on the router: UPnP
+/// first, then NAT-PMP / PCP, each within [`BUDGET`]. (Together in one budget the second was never
+/// asked: a UPnP search that finds nothing takes all of it.)
 pub(crate) async fn map(local: SocketAddr, search: &Search) -> Option<Mapping> {
     let IpAddr::V4(ip) = local.ip() else {
         return None;
@@ -87,18 +88,10 @@ pub(crate) async fn map(local: SocketAddr, search: &Search) -> Option<Mapping> {
     if (ip.is_loopback() && !cfg!(test)) || ip.is_unspecified() {
         return None;
     }
-    let r = tokio::time::timeout(BUDGET, async {
-        if let Some(m) = upnp(local, search.ssdp).await {
-            return Some(m);
-        }
-        if search.pmp {
-            return pmp(local).await;
-        }
-        None
-    })
-    .await
-    .ok()
-    .flatten();
+    let mut r = within(upnp(local, search.ssdp)).await;
+    if r.is_none() && search.pmp {
+        r = within(pmp(local)).await;
+    }
     if let Some(m) = &r {
         crate::log_at!(
             Info,
@@ -121,6 +114,10 @@ pub(crate) async fn map(local: SocketAddr, search: &Search) -> Option<Mapping> {
         );
     }
     r
+}
+
+async fn within<T>(f: impl std::future::Future<Output = Option<T>>) -> Option<T> {
+    tokio::time::timeout(BUDGET, f).await.ok().flatten()
 }
 
 /// The UPnP search from `local`'s address to `ssdp`, within BUDGET. (SearchOptions is
@@ -830,6 +827,18 @@ pub(crate) mod tests {
         };
         assert!(map("192.0.2.10:5000".parse().unwrap(), &s).await.is_none());
         assert!(t0.elapsed() < BUDGET + Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn a_first_way_that_takes_all_its_time_leaves_the_second_its_own() {
+        let slow = within(async {
+            tokio::time::sleep(BUDGET * 2).await;
+            Some(1)
+        });
+        let t0 = std::time::Instant::now();
+        assert_eq!(slow.await, None);
+        assert!(t0.elapsed() >= BUDGET);
+        assert_eq!(within(async { Some(2) }).await, Some(2));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

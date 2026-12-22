@@ -647,7 +647,7 @@ jobs:
             arm64) tools_arch=aarch64 ;;
           esac
           # The build's own linuxdeploy, verified by the step above (a copy: the bundler patches its file).
-          cp "${XDG_CACHE_HOME:-$HOME/.cache}/tauri/linuxdeploy-07333c6-$tools_arch.AppImage" linuxdeploy
+          cp "${XDG_CACHE_HOME:-$HOME/.cache}/tauri/linuxdeploy-07333c6-$tools_arch/linuxdeploy-07333c6-$tools_arch.AppImage" linuxdeploy
           chmod +x linuxdeploy
           echo "=== linuxdeploy --version (direct) ==="
           ./linuxdeploy --version
@@ -702,7 +702,15 @@ jobs:
           # AppRun failed 11.2.2) and the runner's disk images ("hdiutil: Resource busy" failed
           # 11.1.0). A try costs little: the compile is already done. A real error fails three times.
           for try in 1 2 3; do
-            if "${build[@]}"; then exit 0; fi
+            if "${build[@]}" 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"; then
+              # Ours are pinned and in its cache already (the step above): one it fetched itself
+              # is unchecked, and means that its cache has moved.
+              if grep -E 'Downloading.*(linuxdeploy|AppRun)' "$RUNNER_TEMP/tauri-build.log"; then
+                echo "::error::tauri downloaded its own AppImage tools; update scripts/release/appimage-tools.sh"
+                exit 1
+              fi
+              exit 0
+            fi
             [ "$try" = 3 ] && break
             echo "::warning::tauri build failed (try $try of 3), trying again"
             if [ "$PLATFORM" = "macos" ]; then
@@ -774,11 +782,7 @@ jobs:
               cp -v "$dmg" "$dist_abs/"
               ;;
             linux)
-              app="$(find "$bundle" -type f -name "*.AppImage" | head -n1)"
-              if [ -z "$app" ]; then
-                echo "::error::no .AppImage produced by tauri"
-                exit 1
-              fi
+              app="$(scripts/release/pick-appimage.sh "$bundle")"
               staging="$(mktemp -d)"
               cp -v "$app" "$staging/PS5Upload.AppImage"
               chmod +x "$staging/PS5Upload.AppImage"
@@ -1512,6 +1516,14 @@ jobs:
             "ps5upload-${TAG_VERSION}.elf"; do
             if [ ! -s "release/$name" ]; then
               echo "::error::release asset missing or empty: $name"
+              missing=$((missing + 1))
+            fi
+          done
+          # The whole app, not a part of it or another file under its name (13.1.55's AppImage was
+          # a 20 MB build tool). Each has been over 85 MB since 13.0.
+          for f in release/PS5Upload-"${TAG_VERSION}"-linux-*; do
+            if [ "$(wc -c <"$f")" -lt 60000000 ]; then
+              echo "::error::release asset too small to be the app: $f"
               missing=$((missing + 1))
             fi
           done

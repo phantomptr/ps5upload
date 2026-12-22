@@ -26,6 +26,8 @@ export interface QuietHours {
   from_min: number;
   to_min: number;
   utc_offset_min: number;
+  /** IANA name, so the hours stay right after the clocks change. */
+  zone?: string;
 }
 
 export interface AlertTarget {

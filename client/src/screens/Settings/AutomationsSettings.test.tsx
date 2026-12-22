@@ -38,6 +38,18 @@ describe("Settings › Automations", () => {
     expect(inputOf({ ...d, days: [6, 5, 4, 3, 2, 1, 0] }, "UTC").when?.days).toEqual([]);
   });
 
+  it("keeps a one-day automation on its day, unless weekdays are picked", () => {
+    const a = {
+      id: "a", name: "", enabled: true, console: "10.0.0.3", runs: [], next_unix: null, running: false,
+      when: { time: "03:30", days: [], date: "2026-12-31", zone: "UTC" },
+      steps: [{ do: "rest" as const }],
+    };
+    const d = draftOf(a, "");
+    expect(inputOf(d, "UTC").when).toEqual(a.when);
+    expect(inputOf({ ...d, days: [1] }, "UTC").when).toEqual({ time: "03:30", days: [1], zone: "UTC" });
+    expect(inputOf({ ...d, date: undefined }, "UTC").when).toEqual({ time: "03:30", days: [], zone: "UTC" });
+  });
+
   it("names the days Sunday first, in the app's language", () => {
     expect(weekdays("en")).toEqual(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
     expect(weekdays("de")[1]).toMatch(/^Mo/);

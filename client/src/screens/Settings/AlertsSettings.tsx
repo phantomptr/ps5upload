@@ -20,6 +20,7 @@ import {
   type AlertKind,
   type AlertTarget,
 } from "../../api/alerts";
+import { thisZone } from "../../api/automations";
 import { Button, Input, Select, Toggle } from "../../components";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { useTr } from "../../state/lang";
@@ -152,7 +153,7 @@ export function inputOf(d: Draft, editing: boolean, texts: Record<string, string
     texts,
     quiet:
       d.quiet && from !== null && to !== null && from !== to
-        ? { from_min: from, to_min: to, utc_offset_min: -new Date().getTimezoneOffset() }
+        ? { from_min: from, to_min: to, utc_offset_min: -new Date().getTimezoneOffset(), zone: thisZone() }
         : null,
     ...(d.kind === "telegram"
       ? { token: secret(d.token), chat: secret(d.chat) }

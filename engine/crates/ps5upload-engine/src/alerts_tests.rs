@@ -193,6 +193,10 @@ fn the_message_uses_the_persons_words_and_leaks_no_address() {
     let why =
         plain_reason("could not write /data/games/x.pkg on 192.168.1.20:9120 (disk full)\nmore");
     assert_eq!(why, "could not write on (disk full)");
+    assert_eq!(
+        plain_reason("GET https://me:secret@nas.home/x.pkg?key=1 answered 403"),
+        "GET answered 403"
+    );
     let n = news(What::TransferFailed, "{why}", &why);
     assert_eq!(
         message(&t, &n, "Den"),
@@ -294,4 +298,24 @@ fn heat_is_said_once_until_it_cools_and_never_for_a_spike() {
         [5, 15],
         "at the third in a row, and again only after 75"
     );
+}
+
+#[test]
+fn quiet_hours_stay_the_persons_when_the_clocks_change() {
+    // Saved in winter (UTC-8), 22:00 to 8:00 in Los Angeles.
+    let q = |zone: &str| Quiet {
+        from_min: 22 * 60,
+        to_min: 8 * 60,
+        utc_offset_min: -480,
+        zone: zone.into(),
+    };
+    let at = |s: &str| s.parse::<jiff::Timestamp>().unwrap().as_second();
+    let la = q("America/Los_Angeles");
+    assert!(la.now(at("2026-12-22T15:59:00Z")) && !la.now(at("2026-12-22T16:00:00Z")));
+    // Summer: 8:00 there is 15:00 UTC.
+    assert!(la.now(at("2026-07-01T14:59:00Z")) && !la.now(at("2026-07-01T15:00:00Z")));
+    // Without a name (or an unknown one), the minutes as before.
+    for z in ["", "Mars/Base"] {
+        assert!(q(z).now(at("2026-07-01T15:30:00Z")), "{z}");
+    }
 }
