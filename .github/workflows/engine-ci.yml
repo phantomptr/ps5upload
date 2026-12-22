@@ -139,7 +139,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
       - name: Verify downstream files match VERSION
         run: node scripts/update-version.js --check
@@ -1089,7 +1089,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -1160,7 +1160,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -1216,7 +1216,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -1327,7 +1327,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
 
       - name: Check script syntax
@@ -1377,7 +1377,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -1452,7 +1452,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -1721,7 +1721,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json

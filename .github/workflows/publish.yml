@@ -45,6 +45,10 @@ on:
         description: "Publish as a pre-release (promote by hand after a console test). Off: the release is the latest at once."
         type: boolean
         default: true
+      trial:
+        description: "Build every platform from the branch it runs on, and publish nothing (tag: any text, e.g. trial)."
+        type: boolean
+        default: false
 
 # Only create-release writes (its own grant below): the build jobs run npm ci, Gradle, CocoaPods
 # and downloaded tooling, which have no use for a token that can change the repository.
@@ -75,12 +79,12 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          ref: ${{ github.event.inputs.trial == 'true' && github.sha || github.event.inputs.tag || github.ref_name }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -88,6 +92,7 @@ jobs:
       # otherwise would ship assets named for one version reporting another.
       # Checked here, in the first job, so nothing is built for a bad tag.
       - name: Tag must match VERSION
+        if: github.event.inputs.trial != 'true'
         env:
           INPUT_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
@@ -107,6 +112,7 @@ jobs:
       # those flags: a re-dispatch would pull a promoted release from the stable update channel
       # and swap its files under the people already on it.
       - name: Refuse to rebuild a promoted release
+        if: github.event.inputs.trial != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ github.event.inputs.tag || github.ref_name }}
@@ -341,13 +347,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          ref: ${{ github.event.inputs.trial == 'true' && github.sha || github.event.inputs.tag || github.ref_name }}
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -895,12 +901,12 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          ref: ${{ github.event.inputs.trial == 'true' && github.sha || github.event.inputs.tag || github.ref_name }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
-          # Always the newest 22.x (security releases; the runner image can lag).
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -1134,7 +1140,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          ref: ${{ github.event.inputs.trial == 'true' && github.sha || github.event.inputs.tag || github.ref_name }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -1260,7 +1266,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          ref: ${{ github.event.inputs.trial == 'true' && github.sha || github.event.inputs.tag || github.ref_name }}
           sparse-checkout: |
             /LICENSE
             scripts/ci-apt.sh
@@ -1322,6 +1328,8 @@ jobs:
 
   create-release:
     name: create-release
+    # A trial builds and scans, and stops here.
+    if: github.event.inputs.trial != 'true'
     needs:
       - build-payload
       - build-client
@@ -1343,7 +1351,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          ref: ${{ github.event.inputs.trial == 'true' && github.sha || github.event.inputs.tag || github.ref_name }}
 
       - name: Resolve tag
         id: tag
@@ -1817,7 +1825,7 @@ jobs:
     # Also when only a phone build failed: the release is out by then, and the second attempt adds
     # the file it lacks (create-release runs again after the job it depends on).
     if: >-
-      ${{ !cancelled() && github.run_attempt < 3 && (needs.create-release.result != 'success'
+      ${{ !cancelled() && github.event.inputs.trial != 'true' && github.run_attempt < 3 && (needs.create-release.result != 'success'
       || needs.build-android.outputs.failed == 'true' || needs.build-ios.outputs.failed == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
