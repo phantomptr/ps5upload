@@ -53,6 +53,7 @@ enum {
     PP_WHY_STANDBY = 1, /* power.control standby from this helper */
     PP_WHY_NET = 2,     /* the loopback probe failed with a "network is going away" errno */
     PP_WHY_TAILNET = 3, /* the tailnet core closed its sockets: one of them failed that way */
+    PP_WHY_OFF = 4,     /* power.control restart or power-off from this helper */
 };
 
 /* After a wake: a minute of running time before fan and kernel work (monotonic seconds). */
@@ -186,16 +187,18 @@ static inline int pp_errno_means_down(int e) {
     return e == PP_ERRNO_SONY_REST || e == ENETDOWN || e == ENETUNREACH || e == EHOSTDOWN || e == EADDRNOTAVAIL;
 }
 
-/* 1 when the phase changed. */
-static inline int pp_on_standby(pp_state *s, int64_t now_s) {
-    int changed = s->phase != PP_GOING_DOWN || s->why != PP_WHY_STANDBY;
+/* Our own power request: PP_WHY_STANDBY or PP_WHY_OFF. 1 when the phase changed. */
+static inline int pp_on_power_request(pp_state *s, int why, int64_t now_s) {
+    int changed = s->phase != PP_GOING_DOWN || s->why != why;
     if (s->phase != PP_GOING_DOWN) s->downs++;
     s->phase = PP_GOING_DOWN;
-    s->why = PP_WHY_STANDBY;
+    s->why = why;
     s->down_s = now_s;
     s->ok_streak = 0;
     return changed;
 }
+
+static inline int pp_on_standby(pp_state *s, int64_t now_s) { return pp_on_power_request(s, PP_WHY_STANDBY, now_s); }
 
 /* The tailnet core closed its sockets by itself (tailnet_node_take_down). 1 when the phase changed.
  * From WAKING too: a console the system woke in the background can rest again within seconds
@@ -229,7 +232,7 @@ static inline int pp_on_wake(pp_state *s, int64_t now_s) {
 static inline int pp_on_tick(pp_state *s, int64_t now_s) {
     if (s->ok_streak < PP_OK_PROBES) return 0;
     if (s->phase == PP_GOING_DOWN) {
-        int64_t hold = s->why == PP_WHY_STANDBY   ? PP_STANDBY_HOLD_S
+        int64_t hold = s->why == PP_WHY_STANDBY || s->why == PP_WHY_OFF ? PP_STANDBY_HOLD_S
                        : s->why == PP_WHY_TAILNET ? pp_tailnet_hold_s(s)
                                                   : PP_NET_HOLD_S;
         if (now_s - s->down_s < hold) return 0;
@@ -281,6 +284,7 @@ static inline const char *pp_why_name(int why) {
     return why == PP_WHY_STANDBY   ? "standby_request"
            : why == PP_WHY_NET     ? "socket_errors"
            : why == PP_WHY_TAILNET ? "tailnet_closed_itself"
+           : why == PP_WHY_OFF     ? "restart_or_power_off_request"
                                    : "none";
 }
 
@@ -288,6 +292,9 @@ static inline const char *pp_why_name(int why) {
 
 /* Our power.control standby is about to run. Safe from any thread. */
 void power_phase_note_standby(void);
+/* Our power.control restart or power-off is about to run (#1184): the same quiet until the console is
+ * gone, or for PP_STANDBY_HOLD_S when it ignored the request. Safe from any thread. */
+void power_phase_note_off(void);
 /* Called by the wake watchdog after each poll with the clocks' movement across it. Runs the probe,
  * updates the phase (a wake when pp_classify_clocks says REST or REST_UNSURE; on a wake it also
  * emits the console event power.woke {"rest_s","sure","wakes"}), pauses/resumes the tailnet node, rotates

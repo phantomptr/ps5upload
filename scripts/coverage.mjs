@@ -72,7 +72,7 @@ function llvmToolEnv() {
   if (existsOnPath("llvm-cov") && existsOnPath("llvm-profdata")) return {};
 
   const prefixes = os.platform() === "darwin"
-    ? ["/opt/homebrew/opt/llvm/bin", "/opt/homebrew/opt/llvm@22/bin", "/opt/homebrew/opt/llvm@18/bin", "/usr/local/opt/llvm/bin"]
+    ? ["/opt/homebrew/opt/llvm/bin", "/opt/homebrew/opt/llvm@23/bin", "/opt/homebrew/opt/llvm@18/bin", "/usr/local/opt/llvm/bin"]
     : ["/usr/lib/llvm-18/bin", "/usr/lib/llvm-17/bin", "/usr/lib/llvm-16/bin", "/usr/bin"];
   const llvmCov = firstExisting(prefixes.map((p) => path.join(p, "llvm-cov")));
   const llvmProfdata = firstExisting(prefixes.map((p) => path.join(p, "llvm-profdata")));

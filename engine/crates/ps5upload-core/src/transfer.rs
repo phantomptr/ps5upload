@@ -490,13 +490,13 @@ pub fn inspect_zip_with_progress(
             const MAX_PARAM_JSON: u64 = 4 * 1024 * 1024;
             let mut bytes = Vec::new();
             let zstd = archive
-                .by_name_raw(original_name.as_bytes())
+                .get_raw_by_raw_name(original_name.as_bytes())
                 .ok()
                 .filter(|raw| raw.compression() == zip::CompressionMethod::ZSTD)
                 .map(|raw| (raw.crc32(), raw.size()));
             let read = match zstd {
                 // zstd (method 93): the zip crate has no zstd feature here; tar_archive decodes the raw bytes.
-                Some((crc, size)) => match archive.by_name_raw(original_name.as_bytes()) {
+                Some((crc, size)) => match archive.get_raw_by_raw_name(original_name.as_bytes()) {
                     Ok(raw) => crate::tar_archive::ZipZstdEntry::new(raw, crc, size)
                         .take(MAX_PARAM_JSON)
                         .read_to_end(&mut bytes)

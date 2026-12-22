@@ -54,6 +54,8 @@ int main(void) {
     check(power_phase_poll(5, 5) == PP_NORMAL && !power_phase_quiet(), "a working machine: the probe is healthy");
     check(!g_paused, "tailnet left running");
 
+    power_phase_note_off();
+    check(power_phase_current() == PP_GOING_DOWN && power_phase_quiet(), "restart request: going down");
     power_phase_note_standby();
     check(power_phase_current() == PP_GOING_DOWN && power_phase_quiet(), "standby request: going down");
     check(g_paused, "standby request: tailnet paused at once");

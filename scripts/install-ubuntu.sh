@@ -7,7 +7,7 @@
 #   - apt deps for Tauri (libwebkit2gtk-4.1, libgtk-3, librsvg2, libayatana-appindicator3,
 #     libxdo, libssl, build-essential, file, curl, wget, unzip, pkg-config, python3)
 #   - Rust toolchain (rustup, stable, default profile)
-#   - Node.js 22 LTS via NodeSource (only if `node` is missing — keeps existing installs)
+#   - Node.js 26 LTS via NodeSource (only if `node` is missing — keeps existing installs)
 #   - Repository-pinned PS5 Payload SDK (currently v0.50) → $PS5_PAYLOAD_SDK
 #     (default $HOME/ps5-payload-sdk)
 #
@@ -24,7 +24,7 @@ set -euo pipefail
 # PS5_SDK_INSTALL_DIR if you want somewhere else.
 SDK_DIR="${PS5_SDK_INSTALL_DIR:-$HOME/ps5-payload-sdk}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NODE_MAJOR="22"
+NODE_MAJOR="26"
 
 APT_DEPS=(
   # Tauri 2 system libs (matches _check-tauri-system-deps in the root Makefile)
@@ -42,15 +42,15 @@ APT_DEPS=(
   unzip
   pkg-config
   python3
-  # LLVM 22 toolchain — required by the PS5 SDK's `prospero-clang` wrapper,
+  # LLVM 23 toolchain — required by the PS5 SDK's `prospero-clang` wrapper,
   # which dispatches into `${llvm-bindir}/clang` + `${llvm-bindir}/ld.lld`.
   # SDK v0.50 supports llvm 16–23; we pin to 22, the major CI builds
   # releases with. Ubuntu 24.04
-  # doesn't ship llvm-22 in its own repos, so we add apt.llvm.org below
+  # doesn't ship llvm-23 in its own repos, so we add apt.llvm.org below
   # before installing these.
-  clang-22
-  llvm-22-dev
-  lld-22
+  clang-23
+  llvm-23-dev
+  lld-23
 )
 
 # ─── helpers ───────────────────────────────────────────────────────────────────
@@ -76,13 +76,13 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # ─── 1. apt deps ───────────────────────────────────────────────────────────────
-# Add the LLVM apt repo (Ubuntu 24.04 doesn't ship llvm-22 natively).
-log "Adding LLVM apt repository for llvm-22"
-if ! apt-cache show clang-22 >/dev/null 2>&1; then
+# Add the LLVM apt repo (Ubuntu 24.04 doesn't ship llvm-23 natively).
+log "Adding LLVM apt repository for llvm-23"
+if ! apt-cache show clang-23 >/dev/null 2>&1; then
   require gpg || { $SUDO apt-get update && $SUDO apt-get install -y gnupg; }
-  $SUDO bash "$REPO_ROOT/scripts/install-llvm-apt.sh" 22
+  $SUDO bash "$REPO_ROOT/scripts/install-llvm-apt.sh" 23
 else
-  ok "llvm-22 already available in apt"
+  ok "llvm-23 already available in apt"
 fi
 
 log "Installing apt deps for Tauri (you may be prompted for your sudo password)"

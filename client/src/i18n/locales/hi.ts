@@ -2046,6 +2046,8 @@ err_payload_rejected: "PS5 ने अनुरोध अस्वीकार �
   console_tab_name: "नाम (वैकल्पिक)",
   console_tab_add: "कंसोल जोड़ें",
   copied: "कॉपी हो गया",
+  ai_help_copy: "AI ऐप के लिए कॉपी करें",
+  ai_help_hint: "यह त्रुटि और इसके आसपास का लॉग कॉपी करता है। पते, पासवर्ड और कुंजियाँ हटा दी जाती हैं। चिपकाने से पहले इसे देख लें।",
   copy_failed: "कॉपी विफल",
   kernel_notif_copied: "कर्नेल लॉग कॉपी हो गया",
   kernel_notif_copied_body: "कॉपी की गई पंक्तियाँ: {copied}। फ़िल्टर की गईं: {filtered}।",

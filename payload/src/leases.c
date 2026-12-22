@@ -743,7 +743,9 @@ int leases_only_own_job(const lease_req_t *keys, int n, const lease_owner_t *cal
     return leases_check(keys, n, &self, other, NULL, 0, NULL) != LEASE_CONFLICT;
 }
 
-int leases_check_quick(const lease_req_t *keys, int n) {
+int leases_check_quick(const lease_req_t *keys, int n) { return leases_check_quick_self(keys, n, NULL); }
+
+int leases_check_quick_self(const lease_req_t *keys, int n, const lease_owner_t *self) {
     gather_t g;
     int v;
     if (!valid_keys(keys, n)) return LEASE_OK;
@@ -752,7 +754,7 @@ int leases_check_quick(const lease_req_t *keys, int n) {
     g.nimpl = -1;
     pthread_mutex_lock(&g_mu);
     expire_locked(&g, mono_ms());
-    v = check_locked(keys, n, NULL, NULL, NULL, 0, NULL);
+    v = check_locked(keys, n, self, NULL, NULL, 0, NULL);
     pthread_mutex_unlock(&g_mu);
     flush_events();
     return v;

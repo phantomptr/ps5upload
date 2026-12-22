@@ -253,8 +253,8 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
-          # Always the newest 22.x (security releases; the runner image can lag).
+          node-version: 26
+          # Always the newest 26.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -269,11 +269,11 @@ jobs:
         timeout-minutes: 20
         run: |
           set -euo pipefail
-          # llvm-22 is not in Ubuntu 24.04's default repos.
-          sudo bash scripts/install-llvm-apt.sh 22
+          # llvm-23 is not in Ubuntu 24.04's default repos.
+          sudo bash scripts/install-llvm-apt.sh 23
           # Bounded and retried: a stalled apt mirror must not hold the job (scripts/ci-apt.sh).
           # ci-apt-latest.sh: a tag's image build runs main's copy of it (a pull request its own).
-          bash scripts/ci-apt-latest.sh clang-22 llvm-22-dev lld-22 unzip python3
+          bash scripts/ci-apt-latest.sh clang-23 llvm-23-dev lld-23 unzip python3
 
       - name: Install pinned PS5 Payload SDK
         run: sudo env PS5_SDK_INSTALL_DIR=/opt/ps5-payload-sdk bash scripts/install-ps5-sdk.sh
@@ -303,8 +303,8 @@ jobs:
         env:
           PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
           # SDK v0.42's prospero-llvm-config candidate search maxes at 21,
-          # so point it at the CI-installed LLVM 22 explicitly.
-          LLVM_CONFIG: /usr/bin/llvm-config-22
+          # so point it at the CI-installed LLVM 23 explicitly.
+          LLVM_CONFIG: /usr/bin/llvm-config-23
           # Never a helper without the converter: payload/Makefile fails the build when
           # payload/convert/ps5upload-convert.elf is missing.
           CONVERT_REQUIRED: 1

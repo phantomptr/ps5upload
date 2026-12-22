@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Adds apt.llvm.org's repository for one LLVM version (Ubuntu 24.04 does not ship llvm-22) on an
-# Ubuntu or Debian host, so `apt-get update` then `apt-get install clang-22 ...` work.
+# Adds apt.llvm.org's repository for one LLVM version (Ubuntu 24.04 does not ship llvm-23) on an
+# Ubuntu or Debian host, so `apt-get update` then `apt-get install clang-23 ...` work.
 #
 # Replaces `curl https://apt.llvm.org/llvm.sh | sudo bash`: that ran a mutable remote script as
 # root on the machines that build the shipped payload. Here the only thing fetched is the signing
 # key, refused unless it has the pinned fingerprint, and apt checks the packages against it.
 #
-# Usage: sudo scripts/install-llvm-apt.sh 22
+# Usage: sudo scripts/install-llvm-apt.sh 23
 
 set -euo pipefail
 

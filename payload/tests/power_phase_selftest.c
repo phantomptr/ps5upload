@@ -3,6 +3,7 @@
 #include "power_phase.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static int failures = 0;
 
@@ -127,6 +128,20 @@ static void blip(void) {
     check(s.phase == PP_NORMAL, "EMFILE from the probe is not a transition");
 }
 
+/* #1184: a restart or power-off we asked for is as quiet as a rest, and not forever if ignored. */
+static void restart_request(void) {
+    pp_state s;
+    int64_t now = 1000;
+    pp_init(&s);
+    check(pp_on_power_request(&s, PP_WHY_OFF, now) && s.phase == PP_GOING_DOWN, "restart request: going down");
+    check(pp_quiet(&s) && !pp_net_usable(&s), "restart request: no background work");
+    check(!strcmp(pp_why_name(s.why), "restart_or_power_off_request"), "restart request: named in the log");
+    for (; now < 1000 + PP_STANDBY_HOLD_S - 5; now += 5) pp_on_probe(&s, 1, 0, now);
+    check(pp_quiet(&s), "restart request: still quiet while the console goes down");
+    for (; now < 1000 + PP_STANDBY_HOLD_S + 10; now += 5) pp_on_probe(&s, 1, 0, now);
+    check(s.phase == PP_NORMAL, "a restart the console ignored: normal again");
+}
+
 /* power.control standby that the console ignored: not quiet forever. */
 static void ignored_standby(void) {
     pp_state s;
@@ -236,6 +251,7 @@ int main(void) {
     outside_standby();
     blip();
     ignored_standby();
+    restart_request();
     dark_wakes();
     tailnet_closed_itself();
     background_wake_then_rest();

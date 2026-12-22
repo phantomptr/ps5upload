@@ -220,5 +220,35 @@
     "redact": false,
     "in": "peer fe80::1 up",
     "out": "peer fe80::1 up"
+  },
+  {
+    "name": "a quoted value after =",
+    "redact": false,
+    "in": "x token=\"abc def\" y password='p w' z",
+    "out": "x token=\"<removed>\" y password='<removed>' z"
+  },
+  {
+    "name": "a quoted value inside stored JSON",
+    "redact": false,
+    "in": "{\"m\":\"token=\\\"abc\\\" end\"}",
+    "out": "{\"m\":\"token=\\\"<removed>\\\" end\"}"
+  },
+  {
+    "name": "a struct as Rust prints it",
+    "redact": false,
+    "in": "Cfg { host: \"a\", regist_key: \"abc\", n: 1 }",
+    "out": "Cfg { host: \"a\", regist_key: \"<removed>\", n: 1 }"
+  },
+  {
+    "name": "a closing quote after an empty value opens nothing",
+    "redact": false,
+    "in": "{\"q\":\"token=\",\"path\":\"/data/a\"}",
+    "out": "{\"q\":\"token=\",\"path\":\"/data/a\"}"
+  },
+  {
+    "name": "an ordinary quoted value stays",
+    "redact": false,
+    "in": "name=\"My Game\" title: \"Other\"",
+    "out": "name=\"My Game\" title: \"Other\""
   }
 ]

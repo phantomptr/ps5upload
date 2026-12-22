@@ -197,8 +197,8 @@ and `coverage/engine/lcov.info`. Rust coverage needs `cargo-llvm-cov`
 
 CI checks the core crate for every shipped target
 (`x86_64`/`aarch64` × linux-gnu, apple-darwin, pc-windows-msvc) and runs
-the desktop Rust suite natively on `ubuntu-24.04`, `macos-15` and
-`windows-2022` — that native matrix is what exercises the
+the desktop Rust suite natively on `ubuntu-24.04`, `macos-26` and
+`windows-2025` — that native matrix is what exercises the
 `#[cfg(target_os = ...)]` paths (keep-awake, update/download handling,
 launcher, sidecar extraction). A macOS dev box generally cannot build the
 Windows/Linux targets, so CI is the source of truth there.
@@ -206,7 +206,7 @@ Windows/Linux targets, so CI is the source of truth there.
 ## Android
 
 ```sh
-make android-deps      # verify SDK / JDK 17 / NDK / rustup target
+make android-deps      # verify SDK / JDK 25 / NDK / rustup target
 make android-build     # debug APK, no device needed
 make android-deploy    # build + install on connected devices
 make run-android       # run on the emulator (or a plugged-in phone) with live reload

@@ -255,6 +255,9 @@ int leases_only_own_job(const lease_req_t *keys, int n, const lease_owner_t *cal
  * may_write, which AVA1 calls with its own job-table locks held (the implicit hook reads that
  * table: a self-deadlock). LEASE_OK, LEASE_WARN or LEASE_CONFLICT. */
 int leases_check_quick(const lease_req_t *keys, int n);
+/* The same quick check for a running operation about its own folder: `self` (device and job) names the
+ * operation, whose own lease is not in its way. Anyone else's still is. */
+int leases_check_quick_self(const lease_req_t *keys, int n, const lease_owner_t *self);
 
 /* Whether a job the guard let start still holds its implicit lease (#1101): while the job table
  * shows it running; or, for `grace_ms` after it was noted, while the table has not shown it at all

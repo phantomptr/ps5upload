@@ -36,7 +36,7 @@ make run-client  # launch the Tauri dev app
 ```
 
 See the [README](README.md) and [TESTING.md](TESTING.md) for the full
-toolchain (PS5 Payload SDK, Rust, Node 22, Tauri prerequisites).
+toolchain (PS5 Payload SDK, Rust, Node 26, Tauri prerequisites).
 
 The PS5 Payload SDK release is pinned in `scripts/ps5-sdk.env`. `make update-sdk`
 moves the pin to the latest upstream release and installs it (`SDK_TAG=vX.Y` for a

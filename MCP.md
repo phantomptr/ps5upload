@@ -84,7 +84,8 @@ It also offers:
   document), `ps5upload://docs/api`, `ps5upload://docs/mcp`, `ps5upload://docs/automation`,
   `ps5upload://consoles`, `ps5upload://consoles/{addr}/status`, `ps5upload://jobs`,
   `ps5upload://events`.
-- **Prompts:** `install_game`, `diagnose_connection`, `free_up_space`, `play_session`.
+- **Prompts:** `install_game`, `explain_failed_install`, `diagnose_connection`, `free_up_space`, `tidy_library`,
+  `back_up_saves`, `play_session`.
 
 Your client's own list (`tools/list`) is always the current one, and each tool says what it needs.
 
@@ -326,6 +327,17 @@ Some settings belong to one console (Settings › This PS5): `wake_for_uploads`,
 `console_settings_set` changes them for one console (null goes back to the app's default). The app
 setting of the same name is that default: changing it with `settings_set` does not change a console
 that has its own value.
+
+### The engine asks you itself
+
+With a client that speaks the 2026-07-28 protocol and can show you a form (the `elicitation`
+capability), the engine asks you before these run, whatever the agent decided: `files_delete`,
+`files_write`, `cleanup_apply`, `health_fix`, `payloads_delete`, `saves_restore`, `games_stop`,
+`games_unregister`, `processes_kill`, `shell_run`, `power_control`, and `api_request` with anything
+but GET. You see the tool and its arguments. A yes is good for that one call, once, for five minutes.
+
+With an older client, or one that can't show a form, nothing changes: whether you are asked is up to
+the client. For an agent that runs with nobody there, start the engine with `PS5UPLOAD_MCP_ASK=0`.
 
 ### What never reaches a model
 

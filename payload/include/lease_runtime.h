@@ -20,6 +20,10 @@ const char *lease_runtime_caps_json(void);
 /* The AVA1 data layer's may_write: 0 when a change (a delete, a move, an install's exclusive
  * hold) covers `path`, so no new upload or copy starts writing there. */
 int lease_runtime_may_write(const char *path);
+/* The same for a delete that is starting: `path` is the folder, `asked` the path as its request named
+ * it. Its own lease does not count: the table may already hold it, and the delete then refused itself
+ * (#1101). Another operation's still refuses it. */
+int lease_runtime_may_delete(const char *path, const char *asked);
 
 /* An SMB daemon job the page started (webui_smb.c): its daemon id and what it touches, as lease
  * keys ("share:smb://host/share/x" or "path:/data/x"; "" for none). It holds implicit leases

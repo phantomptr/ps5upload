@@ -5532,6 +5532,9 @@ static void power_do_action(int action) {
     /* Before the lock: from here until the console has settled after the wake, the fan re-apply and
      * the wake watchdog's kernel work hold off and the tailnet node drops its sockets (power_phase.h). */
     if (action == SC_ACTION_STANDBY) power_phase_note_standby();
+    /* A restart too (#1184): a mount payload stops during it, and the folder-game pass, seeing none,
+     * went to attach games while the console was going down. */
+    else if (action == SC_ACTION_REBOOT || action == SC_ACTION_SHUTDOWN) power_phase_note_off();
     pthread_mutex_lock(&sony_api_lock);
     if (action == SC_ACTION_REBOOT) {
         sceSystemServiceRequestReboot();

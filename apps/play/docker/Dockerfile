@@ -1,6 +1,6 @@
 # PS5Upload Play - Linux build image (also used on macOS hosts through Docker).
 # SPDX-License-Identifier: GPL-3.0-or-later
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         clang-18 lld-18 llvm-18 make python3 python3-numpy python3-pil python3-fonttools \

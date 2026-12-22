@@ -780,7 +780,34 @@ static void test_drop_job(void) {
     CHECK(leases_drop_job("00aa") == 0 && leases_drop_job("") == 0 && leases_drop_job(NULL) == 0);
 }
 
+/* #1101 on 13.1.36: a table sync between a delete's start and its own check put the delete's lease
+ * there, and the delete refused itself. Its own lease is now not in its way; another job's is. */
+static void test_quick_self(void) {
+    lease_req_t w = req("path:/data/ps5upload/save_mount/memory.dat", LEASE_WRITE);
+    lease_owner_t self;
+    setup();
+    memset(&self, 0, sizeof self);
+    snprintf(self.device, sizeof self.device, "%s", DEV_B);
+    snprintf(self.job, sizeof self.job, "00aa");
+    memset(g_impl, 0, sizeof g_impl);
+    g_impl[0].req = req("path:/data/ps5upload/save_mount/memory.dat", LEASE_CHANGE);
+    snprintf(g_impl[0].owner.device, sizeof g_impl[0].owner.device, "%s", DEV_B);
+    snprintf(g_impl[0].owner.job, sizeof g_impl[0].owner.job, "00aa");
+    g_nimpl = 1;
+    leases_refresh();
+    CHECK(leases_check_quick(&w, 1) == LEASE_CONFLICT); /* the bug: the delete met itself */
+    CHECK(leases_check_quick_self(&w, 1, &self) != LEASE_CONFLICT);
+    g_impl[1].req = req("path:/data/ps5upload/save_mount", LEASE_CHANGE);
+    snprintf(g_impl[1].owner.device, sizeof g_impl[1].owner.device, "%s", DEV_B);
+    snprintf(g_impl[1].owner.job, sizeof g_impl[1].owner.job, "00bb");
+    g_nimpl = 2;
+    leases_refresh();
+    CHECK(leases_check_quick_self(&w, 1, &self) == LEASE_CONFLICT); /* someone else holds the folder */
+    g_nimpl = 0;
+}
+
 int main(void) {
+    test_quick_self();
     test_note_live();
     test_drop_job();
     test_canon();

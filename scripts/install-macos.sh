@@ -79,7 +79,7 @@ ok "brew packages installed"
 
 # Verify the current Homebrew LLVM is installed. The formula becomes
 # version-suffixed only after a newer major replaces it, so hardcoding
-# /opt/homebrew/opt/llvm@22 breaks while LLVM 22 is still current.
+# /opt/homebrew/opt/llvm@23 breaks while LLVM 23 is still current.
 LLVM_PREFIX="$(brew --prefix llvm 2>/dev/null || true)"
 if [ -n "$LLVM_PREFIX" ] && [ -x "$LLVM_PREFIX/bin/llvm-config" ]; then
   ok "LLVM at $LLVM_PREFIX ($("$LLVM_PREFIX/bin/llvm-config" --version))"

@@ -23,13 +23,7 @@ updates:
     cooldown:
       default-days: 3
     open-pull-requests-limit: 5
-    # The Tauri crates stay on 2.12 with the npm packages (see the npm entry below).
-    ignore:
-      - dependency-name: "tauri*"
-        versions: [">=2.13.0"]
-      # Plugin releases that need Tauri 2.13 (their own numbers run lower).
-      - dependency-name: "tauri-plugin-dialog"
-        versions: [">=2.9.0"]
+    # The Tauri crates and the @tauri-apps npm packages move together (same minor).
     groups:
       tauri-shell:
         patterns: ["*"]
@@ -66,15 +60,7 @@ updates:
     cooldown:
       default-days: 3
     open-pull-requests-limit: 5
-    # Tauri 2.13 moves its Linux build to new GTK bindings that tauri-plugin-drag (drag a file
-    # out of Files) does not support yet; the npm packages must match the Tauri crate (#1106).
-    # Lift this once tauri-plugin-drag has a release on the new bindings.
-    ignore:
-      - dependency-name: "@tauri-apps/*"
-        versions: [">=2.13.0"]
-      # Plugin releases that need Tauri 2.13 (their own numbers run lower).
-      - dependency-name: "@tauri-apps/plugin-dialog"
-        versions: [">=2.9.0"]
+    # The @tauri-apps packages and the Tauri crates move together (same minor).
     groups:
       frontend:
         patterns: ["*"]

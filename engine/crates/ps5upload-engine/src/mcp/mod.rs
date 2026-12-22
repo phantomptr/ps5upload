@@ -19,6 +19,7 @@
 //! answer to this computer alone (`AUTOMATION.md`) judge the real caller.
 
 pub(crate) mod access;
+mod ask;
 mod catalog_routes;
 mod dispatch;
 mod http;
@@ -65,6 +66,8 @@ struct Inner {
     default_console: String,
     /// Whether agents may change things (`access.rs`): read when each call runs.
     access: access::AgentAccess,
+    /// Questions put to the person before a tool that can lose something (`ask.rs`).
+    asks: ask::Asks,
     ring: resources::EventRing,
     ring_started: Once,
     ops: tools::files::Ops,
@@ -98,6 +101,7 @@ impl McpState {
             events_tx,
             default_console,
             access,
+            asks: ask::Asks::from_environment(),
             ring: resources::EventRing::default(),
             ring_started: Once::new(),
             ops: tools::files::Ops::default(),
@@ -113,6 +117,10 @@ impl McpState {
 
     pub(crate) fn access(&self) -> &access::AgentAccess {
         &self.0.access
+    }
+
+    pub(crate) fn asks(&self) -> &ask::Asks {
+        &self.0.asks
     }
 
     pub(crate) fn default_console(&self) -> &str {
@@ -275,6 +283,11 @@ pub(crate) struct Caller {
 }
 
 impl Caller {
+    /// The address a call came from, without its port.
+    pub(crate) fn address(&self) -> String {
+        self.peer.ip().to_string()
+    }
+
     /// This computer, as a local script addresses it. For a call no connection stands behind.
     pub(crate) fn local() -> Self {
         Self {

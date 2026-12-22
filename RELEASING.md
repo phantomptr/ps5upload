@@ -158,6 +158,10 @@ be moved, but an unpublished one is not lost:
 
 What runs where, in `publish`:
 
+**Trial build.** After a change to the toolchains or the workflow, build every platform from a branch
+without publishing: `gh workflow run publish.yml --ref <branch> -f tag=trial -f trial=true`. It builds and
+scans what a release would, and stops before `create-release`.
+
 | Job | Runner | Time (v12.6.3) | Notes |
 | --- | --- | --- | --- |
 | build-payload | ubuntu-24.04 | 4 min | The PS5 payload and the converter. Every other build starts at the same time and waits for its ELFs only where it needs them. |

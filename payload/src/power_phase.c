@@ -204,6 +204,15 @@ void power_phase_note_standby(void) {
     pthread_mutex_unlock(&g_mu);
 }
 
+void power_phase_note_off(void) {
+    pthread_mutex_lock(&g_mu);
+    pp_on_power_request(&g_pp, PP_WHY_OFF, mono_s());
+    atomic_store(&g_phase, g_pp.phase);
+    apply_tailnet_locked();
+    log_transition_locked("restart or power-off requested by this helper", 0, 0);
+    pthread_mutex_unlock(&g_mu);
+}
+
 /* Every PP_ALIVE_S of monotonic time. Not under g_mu: snapshot() never blocks, pp_log has its own write. */
 #define PP_ALIVE_S 300
 static int64_t g_alive_last_s;

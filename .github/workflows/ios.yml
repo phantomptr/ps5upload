@@ -31,7 +31,7 @@ jobs:
           submodules: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -43,8 +43,8 @@ jobs:
         timeout-minutes: 20
         run: |
           set -euo pipefail
-          sudo bash scripts/install-llvm-apt.sh 22
-          bash scripts/ci-apt.sh clang-22 llvm-22-dev lld-22 unzip python3
+          sudo bash scripts/install-llvm-apt.sh 23
+          bash scripts/ci-apt.sh clang-23 llvm-23-dev lld-23 unzip python3
       - name: Install pinned PS5 Payload SDK
         run: sudo env PS5_SDK_INSTALL_DIR=/opt/ps5-payload-sdk bash scripts/install-ps5-sdk.sh
       # The converter the helper carries, as publish.yml's build-payload builds it, so this test
@@ -66,7 +66,7 @@ jobs:
       - name: Build payload
         env:
           PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
-          LLVM_CONFIG: /usr/bin/llvm-config-22
+          LLVM_CONFIG: /usr/bin/llvm-config-23
           CONVERT_REQUIRED: 1
         run: |
           make payload
@@ -92,11 +92,11 @@ jobs:
           submodules: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
           targets: aarch64-apple-ios
