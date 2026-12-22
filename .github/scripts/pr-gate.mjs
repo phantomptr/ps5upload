@@ -18,6 +18,7 @@ export const JOB_LANES = {
   "rust-engine-tests": "engine",
   "rust-golive": "engine",
   "rust-engine-targets": "engine",
+  "internet-e2e": "engine",
   ava1: "engine",
   "rust-hub": "hub_only",
   "rust-ctest": "ctest",

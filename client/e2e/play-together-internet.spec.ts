@@ -231,9 +231,19 @@ test("a friend anywhere joins through the hub, is allowed, plays as Player 2 and
     const r = await fetch(`${engine}/e2e/stream`, { method: "POST", body: Uint8Array.from(msg) });
     expect(r.status).toBe(204);
   }
-  await expect
-    .poll(() => page.getByTestId("watch-canvas").evaluate((c) => (c as HTMLCanvasElement).width), { timeout: 15_000 })
-    .toBe(320);
+  // The pictures come as a video track (13.x); a browser without one draws them on the canvas. Either
+  // way what counts is what the friend sees: the last picture's red, in the middle of the page.
+  const middle = async () => {
+    const png = await page.screenshot({ clip: { x: 600, y: 400, width: 8, height: 8 } });
+    return page.evaluate(async (b64) => {
+      const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+      const g = new OffscreenCanvas(8, 8).getContext("2d")!;
+      g.drawImage(img, 0, 0);
+      const [r, gr, b] = g.getImageData(4, 4, 1, 1).data;
+      return r > 150 && gr < 90 && b < 110 ? "red" : `rgb ${r} ${gr} ${b}`;
+    }, png.toString("base64"));
+  };
+  await expect.poll(middle, { timeout: 15_000 }).toBe("red");
 
   // The page asked its own origin for nothing but itself: no /api, no icon, no strings.
   expect(siteRequests).toEqual(["GET /join/"]);
@@ -254,6 +264,8 @@ test("the invite service can't be reached: the page offers the host's own page o
   const lan = `${engine}/join`;
   const link = `${siteOrigin}/join/#room=${"r".repeat(22)}&k=${key}&fp=${fp}&hub=127.0.0.1:${dead}&lan=${encodeURIComponent(lan)}`;
   await page.goto(link, { waitUntil: "domcontentloaded" });
+  // The page asks how to play first; this friend plays in the browser.
+  await page.getByTestId("open-in-browser").first().click();
   // Before the friend types anything: a few seconds, then the way in on the Wi-Fi.
   const open = page.getByTestId("open-on-wifi-link");
   await expect(open).toBeVisible({ timeout: 10_000 });
