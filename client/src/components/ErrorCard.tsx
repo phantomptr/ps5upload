@@ -1,5 +1,8 @@
-import { RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, RefreshCw, Sparkles } from "lucide-react";
 
+import { aiHelpFor } from "../lib/aiHelp";
+import { writeClipboard } from "../lib/clipboard";
 import { humanizePs5Error } from "../lib/humanizeError";
 import { useTr } from "../state/lang";
 import { Button } from "./Button";
@@ -17,6 +20,38 @@ interface StatusCardProps {
   action?: React.ReactNode;
   /** When provided, renders a dismiss "×" so the user can clear the card. */
   onDismiss?: () => void;
+}
+
+/** Copies the error with the log around it, as a question to paste into an AI app (lib/aiHelp.ts). */
+function CopyForAi({ title, detail }: { title: string; detail?: string }) {
+  const tr = useTr();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      leftIcon={copied ? <Check size={12} /> : <Sparkles size={12} />}
+      title={tr(
+        "ai_help_hint",
+        undefined,
+        "Copies this error and the log around it. Addresses, passwords and keys are removed. Look it over before you paste it.",
+      )}
+      onClick={() => {
+        void aiHelpFor(title, detail)
+          .then(writeClipboard)
+          .then((ok) => {
+            if (!ok) return;
+            setCopied(true);
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => setCopied(false), 2000);
+          });
+      }}
+    >
+      {copied ? tr("copied", undefined, "Copied") : tr("ai_help_copy", undefined, "Copy for an AI app")}
+    </Button>
+  );
 }
 
 /** A screen-level operation failed (fetch, action, …).
@@ -49,12 +84,11 @@ export function ErrorCard({
       tone="error"
       title={humanizePs5Error(title)}
       action={
-        retry || action ? (
-          <div className="flex flex-wrap gap-2">
-            {retry}
-            {action}
-          </div>
-        ) : undefined
+        <div className="flex flex-wrap gap-2">
+          {retry}
+          {action}
+          <CopyForAi title={title} detail={typeof detail === "string" ? detail : undefined} />
+        </div>
       }
       onDismiss={onDismiss}
     >

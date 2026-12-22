@@ -442,6 +442,71 @@ async fn modern_unknown_tool_is_invalid_params() {
     assert_eq!(answer.body["error"]["message"], "Unknown tool: nope");
 }
 
+// ── Asking the person first ─────────────────────────────────────────────────────────────────────
+
+/// A `power_control` call from a client that can put a form to its user.
+async fn ask_power(server: &Server, action: &str, reply: Value) -> Answer {
+    let mut params = json!({
+        "name": "power_control",
+        "arguments": {"console": "192.168.1.2", "action": action},
+        "_meta": {
+            META_PROTOCOL_VERSION: MODERN_VERSION,
+            META_CLIENT_CAPABILITIES: {"elicitation": {"form": {}}},
+        },
+    });
+    if let Some(reply) = reply.as_object() {
+        for (key, value) in reply {
+            params[key.as_str()] = value.clone();
+        }
+    }
+    let headers = [
+        ("MCP-Protocol-Version", MODERN_VERSION),
+        ("Mcp-Method", "tools/call"),
+        ("Mcp-Name", "power_control"),
+    ];
+    server
+        .post(
+            &headers,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn the_engine_asks_before_a_risky_tool_and_a_no_stops_it() {
+    let server = server();
+    let asked = ask_power(&server, "reboot", json!({})).await;
+    assert_eq!(asked.status, StatusCode::OK);
+    let result = &asked.body["result"];
+    assert_eq!(result["resultType"], "input_required", "{result}");
+    assert!(result.get("content").is_none(), "nothing ran: {result}");
+    let no = json!({
+        "requestState": result["requestState"],
+        "inputResponses": {"confirm": {"action": "decline"}},
+    });
+    let refused = ask_power(&server, "reboot", no).await;
+    let result = &refused.body["result"];
+    assert_eq!(result["resultType"], "complete");
+    assert_eq!(result["isError"], true);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("said no"), "{text}");
+}
+
+#[tokio::test]
+async fn a_yes_for_one_action_does_not_allow_another() {
+    let server = server();
+    let asked = ask_power(&server, "standby", json!({})).await;
+    let yes = json!({
+        "requestState": asked.body["result"]["requestState"],
+        "inputResponses": {"confirm": {"action": "accept", "content": {"confirm": true}}},
+    });
+    let other = ask_power(&server, "shutdown", yes.clone()).await;
+    assert_eq!(other.body["result"]["resultType"], "input_required");
+    // That try spent the ticket, so the first action needs a new yes too.
+    let again = ask_power(&server, "standby", yes).await;
+    assert_eq!(again.body["result"]["resultType"], "input_required");
+}
+
 // ── Header validation ───────────────────────────────────────────────────────────────────────────
 
 fn tool_call_body() -> Value {
@@ -2546,7 +2611,10 @@ async fn prompts_are_listed_and_given() {
             "play_session",
             "install_game",
             "diagnose_connection",
-            "free_up_space"
+            "free_up_space",
+            "explain_failed_install",
+            "tidy_library",
+            "back_up_saves"
         ]
     );
 

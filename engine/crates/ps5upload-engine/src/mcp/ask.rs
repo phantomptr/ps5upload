@@ -1,0 +1,394 @@
+//! Asking the person before a tool that can lose something runs.
+//!
+//! The annotations only hint: whether anyone is asked was up to the AI app. A client that says it
+//! can put a question to its user (the 2026-07-28 revision's `elicitation` capability, form mode)
+//! now gets one from the engine itself: the first call answers `input_required`, and the tool runs
+//! when the same call comes back with a yes. A client without that capability works as before.
+//!
+//! An approval is a random ticket kept here, not signed data the client carries: it holds for one
+//! run of exactly the call that was shown (tool and arguments), from the same address, for five
+//! minutes.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use super::jsonrpc::META_CLIENT_CAPABILITIES;
+
+/// The question's key in `inputRequests` and `inputResponses`.
+const KEY: &str = "confirm";
+const TTL: Duration = Duration::from_secs(300);
+/// Questions open at once; the oldest goes first.
+const OPEN_MAX: usize = 64;
+/// The arguments as shown in the question.
+const SHOWN_MAX: usize = 600;
+/// `0` leaves the asking to the AI app, for an agent that runs with nobody there.
+const ENV: &str = "PS5UPLOAD_MCP_ASK";
+
+/// The tools worth a question: what they take away does not come back by itself. Not every tool
+/// marked destructive: a question per button press would make Remote Play unusable.
+const ASKS: [&str; 11] = [
+    "cleanup_apply",
+    "files_delete",
+    "files_write",
+    "games_stop",
+    "games_unregister",
+    "health_fix",
+    "payloads_delete",
+    "power_control",
+    "processes_kill",
+    "saves_restore",
+    "shell_run",
+];
+
+struct Ticket {
+    digest: [u8; 32],
+    at: Instant,
+}
+
+pub(crate) struct Asks {
+    on: bool,
+    open: Mutex<HashMap<String, Ticket>>,
+}
+
+/// What to do with a tool call.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Verdict {
+    /// Nothing to ask, or the person said yes.
+    Run,
+    /// The `input_required` result to answer with.
+    Ask(Value),
+    /// The person said no.
+    Declined,
+}
+
+impl Asks {
+    pub(crate) fn from_environment() -> Self {
+        Self::new(std::env::var(ENV).map_or(true, |v| v.trim() != "0"))
+    }
+
+    pub(crate) fn new(on: bool) -> Self {
+        Self {
+            on,
+            open: Mutex::default(),
+        }
+    }
+
+    /// `who` is the caller's address; `params` the whole `tools/call` parameters.
+    pub(crate) fn check(
+        &self,
+        tool: &str,
+        title: &str,
+        arguments: &Map<String, Value>,
+        who: &str,
+        params: &Value,
+    ) -> Verdict {
+        if !self.on || !worth_asking(tool, arguments) || !can_ask(params) {
+            return Verdict::Run;
+        }
+        let digest = digest_of(tool, arguments, who);
+        let answer = params.get("inputResponses").and_then(|r| r.get(KEY));
+        let state = params.get("requestState").and_then(Value::as_str);
+        if let (Some(answer), Some(state)) = (answer, state) {
+            if self.redeem(state, &digest) {
+                return match answer.get("action").and_then(Value::as_str) {
+                    Some("accept") if answer["content"][KEY] == json!(true) => Verdict::Run,
+                    _ => Verdict::Declined,
+                };
+            }
+            // Spent, too old, or for another call: ask again.
+        }
+        Verdict::Ask(self.question(title, arguments, digest))
+    }
+
+    /// Uses the ticket up, whatever the answer was.
+    fn redeem(&self, state: &str, digest: &[u8; 32]) -> bool {
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.remove(state)
+            .is_some_and(|t| t.digest == *digest && t.at.elapsed() < TTL)
+    }
+
+    fn question(&self, title: &str, arguments: &Map<String, Value>, digest: [u8; 32]) -> Value {
+        let state = random_id();
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.retain(|_, t| t.at.elapsed() < TTL);
+        if open.len() >= OPEN_MAX {
+            if let Some(oldest) = open
+                .iter()
+                .min_by_key(|(_, t)| t.at)
+                .map(|(k, _)| k.clone())
+            {
+                open.remove(&oldest);
+            }
+        }
+        open.insert(
+            state.clone(),
+            Ticket {
+                digest,
+                at: Instant::now(),
+            },
+        );
+        json!({
+            "resultType": "input_required",
+            "inputRequests": { KEY: {
+                "method": "elicitation/create",
+                "params": {
+                    "mode": "form",
+                    "message": format!(
+                        "An AI agent wants to do this on your PS5: {title}.\n{}\nAllow it once?",
+                        shown(arguments)
+                    ),
+                    "requestedSchema": {
+                        "type": "object",
+                        "properties": { KEY: { "type": "boolean", "title": "Allow it once" } },
+                        "required": [KEY],
+                    },
+                },
+            }},
+            "requestState": state,
+        })
+    }
+}
+
+/// `api_request` reaches every route, so anything but a read through it is asked about too.
+fn worth_asking(tool: &str, arguments: &Map<String, Value>) -> bool {
+    if tool == "api_request" {
+        let method = arguments.get("method").and_then(Value::as_str);
+        return method.is_some_and(|m| !m.trim().eq_ignore_ascii_case("GET"));
+    }
+    ASKS.contains(&tool)
+}
+
+/// Whether this request's client can show a form. An empty `elicitation` object means form mode.
+/// Never remembered from an earlier request: the revision forbids it.
+fn can_ask(params: &Value) -> bool {
+    params
+        .get("_meta")
+        .and_then(|m| m.get(META_CLIENT_CAPABILITIES))
+        .and_then(|c| c.get("elicitation"))
+        .and_then(Value::as_object)
+        .is_some_and(|e| e.is_empty() || e.contains_key("form"))
+}
+
+fn digest_of(tool: &str, arguments: &Map<String, Value>, who: &str) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(json!([who, tool, sorted(&Value::Object(arguments.clone()))]).to_string());
+    hash.finalize().into()
+}
+
+/// The same arguments in another order are the same call.
+fn sorted(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut pairs: Vec<_> = map.iter().collect();
+            pairs.sort_by_key(|(k, _)| k.as_str());
+            pairs
+                .into_iter()
+                .map(|(k, v)| json!([k, sorted(v)]))
+                .collect()
+        }
+        Value::Array(items) => items.iter().map(sorted).collect(),
+        other => other.clone(),
+    }
+}
+
+fn shown(arguments: &Map<String, Value>) -> String {
+    let mut text = String::new();
+    for (name, value) in arguments {
+        let value = match value {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        text.push_str(&format!("{name}: {}\n", value.replace(['\n', '\r'], " ")));
+    }
+    let text = text.trim_end();
+    match text.char_indices().nth(SHOWN_MAX) {
+        Some((cut, _)) => format!("{}… (cut: the call is longer)", &text[..cut]),
+        None => text.to_string(),
+    }
+}
+
+fn random_id() -> String {
+    let mut raw = [0u8; 24];
+    // Without randomness there is no safe ticket: the empty-entropy id would be guessable.
+    getrandom::fill(&mut raw).expect("the system's random source");
+    raw.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(path: &str) -> Map<String, Value> {
+        json!({"console": "192.168.1.2", "path": path})
+            .as_object()
+            .unwrap()
+            .clone()
+    }
+
+    fn params(extra: Value, elicitation: Value) -> Value {
+        let mut p = extra;
+        p["_meta"] = json!({ META_CLIENT_CAPABILITIES: elicitation });
+        p
+    }
+
+    fn able() -> Value {
+        json!({"elicitation": {"form": {}}})
+    }
+
+    fn ask(asks: &Asks, a: &Map<String, Value>) -> Value {
+        match asks.check(
+            "files_delete",
+            "Delete",
+            a,
+            "me",
+            &params(json!({}), able()),
+        ) {
+            Verdict::Ask(v) => v,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn reply(
+        asks: &Asks,
+        a: &Map<String, Value>,
+        who: &str,
+        state: &Value,
+        answer: Value,
+    ) -> Verdict {
+        let p = params(
+            json!({"requestState": state, "inputResponses": {"confirm": answer}}),
+            able(),
+        );
+        asks.check("files_delete", "Delete", a, who, &p)
+    }
+
+    fn yes() -> Value {
+        json!({"action": "accept", "content": {"confirm": true}})
+    }
+
+    #[test]
+    fn a_yes_runs_the_call_that_was_shown_once() {
+        let asks = Asks::new(true);
+        let a = args("/data/a");
+        let q = ask(&asks, &a);
+        assert_eq!(q["resultType"], "input_required");
+        let message = q["inputRequests"]["confirm"]["params"]["message"]
+            .as_str()
+            .unwrap();
+        assert!(
+            message.contains("/data/a") && message.contains("192.168.1.2"),
+            "{message}"
+        );
+        assert_eq!(
+            reply(&asks, &a, "me", &q["requestState"], yes()),
+            Verdict::Run
+        );
+        // Spent: the same answer again is a new question.
+        assert!(matches!(
+            reply(&asks, &a, "me", &q["requestState"], yes()),
+            Verdict::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn a_yes_is_not_for_another_path_or_caller() {
+        let asks = Asks::new(true);
+        let a = args("/data/a");
+        for (b, who) in [(args("/data/b"), "me"), (args("/data/a"), "someone else")] {
+            let q = ask(&asks, &a);
+            assert!(matches!(
+                reply(&asks, &b, who, &q["requestState"], yes()),
+                Verdict::Ask(_)
+            ));
+        }
+        assert!(matches!(
+            reply(&asks, &a, "me", &json!("made up"), yes()),
+            Verdict::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn anything_but_a_yes_is_a_no() {
+        let asks = Asks::new(true);
+        let a = args("/data/a");
+        for answer in [
+            json!({"action": "decline"}),
+            json!({"action": "cancel"}),
+            json!({"action": "accept", "content": {"confirm": false}}),
+            json!({"action": "accept"}),
+            json!({"action": "accept", "content": {"confirm": "true"}}),
+        ] {
+            let q = ask(&asks, &a);
+            assert_eq!(
+                reply(&asks, &a, "me", &q["requestState"], answer),
+                Verdict::Declined
+            );
+        }
+    }
+
+    #[test]
+    fn clients_that_cannot_ask_and_harmless_tools_run() {
+        let asks = Asks::new(true);
+        let a = args("/data/a");
+        for capability in [json!({}), json!({"elicitation": {"url": {}}})] {
+            let p = params(json!({}), capability);
+            assert_eq!(
+                asks.check("files_delete", "Delete", &a, "me", &p),
+                Verdict::Run
+            );
+        }
+        let p = params(json!({}), json!({"elicitation": {}}));
+        assert!(matches!(
+            asks.check("files_delete", "Delete", &a, "me", &p),
+            Verdict::Ask(_)
+        ));
+        assert_eq!(asks.check("files_list", "List", &a, "me", &p), Verdict::Run);
+        assert_eq!(
+            Asks::new(false).check("files_delete", "Delete", &a, "me", &p),
+            Verdict::Run
+        );
+        for (method, asked) in [
+            ("GET", false),
+            ("get", false),
+            ("DELETE", true),
+            ("POST", true),
+        ] {
+            let a = json!({"method": method, "path": "/api/x"})
+                .as_object()
+                .unwrap()
+                .clone();
+            let v = asks.check("api_request", "Call", &a, "me", &p);
+            assert_eq!(matches!(v, Verdict::Ask(_)), asked, "{method}");
+        }
+    }
+
+    #[test]
+    fn argument_order_does_not_matter_and_old_questions_go() {
+        let a = json!({"a": {"x": 1, "y": 2}, "b": 1})
+            .as_object()
+            .unwrap()
+            .clone();
+        let b = json!({"b": 1, "a": {"y": 2, "x": 1}})
+            .as_object()
+            .unwrap()
+            .clone();
+        assert_eq!(digest_of("t", &a, "me"), digest_of("t", &b, "me"));
+        let asks = Asks::new(true);
+        for i in 0..OPEN_MAX + 5 {
+            ask(&asks, &args(&format!("/data/{i}")));
+        }
+        assert_eq!(asks.open.lock().unwrap().len(), OPEN_MAX);
+    }
+
+    #[test]
+    fn every_tool_named_here_exists_and_is_destructive() {
+        for name in ASKS {
+            let tool = super::super::tools::find(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(tool.is_destructive(), "{name}");
+        }
+    }
+}

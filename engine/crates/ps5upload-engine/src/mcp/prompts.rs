@@ -64,6 +64,32 @@ pub(crate) fn list() -> Value {
                     },
                 ],
             },
+            {
+                "name": "explain_failed_install",
+                "title": "Why did my install fail?",
+                "description": "Find out why the last install on a console failed and say what would fix it. Changes nothing.",
+                "arguments": [
+                    { "name": "game", "description": "The game or package, if not the last one.", "required": false },
+                    { "name": "console", "description": CONSOLE_ARGUMENT, "required": false },
+                ],
+            },
+            {
+                "name": "tidy_library",
+                "title": "Tidy my library",
+                "description": "Look for games that do not start, missing files and doubles, and suggest what to do. Changes only what the user confirms.",
+                "arguments": [
+                    { "name": "console", "description": CONSOLE_ARGUMENT, "required": false },
+                ],
+            },
+            {
+                "name": "back_up_saves",
+                "title": "Back up my saves",
+                "description": "Back up the saves on a console and say what was kept. Never restores or deletes a save.",
+                "arguments": [
+                    { "name": "game", "description": "One game; left out, every game with a save.", "required": false },
+                    { "name": "console", "description": CONSOLE_ARGUMENT, "required": false },
+                ],
+            },
         ],
     })
 }
@@ -111,6 +137,15 @@ pub(crate) fn get(params: &Value) -> Result<Value, RpcError> {
         "free_up_space" => (
             "Free up console space",
             free_up_space(&console, argument("target_gb")),
+        ),
+        "explain_failed_install" => (
+            "Why did my install fail?",
+            explain_failed_install(&console, argument("game")),
+        ),
+        "tidy_library" => ("Tidy my library", tidy_library(&console)),
+        "back_up_saves" => (
+            "Back up my saves",
+            back_up_saves(&console, argument("game")),
         ),
         other => {
             return Err(RpcError::invalid_params(format!("Unknown prompt: {other}")));
@@ -195,6 +230,53 @@ fn free_up_space(console: &str, target_gb: Option<&str>) -> String {
          cleanup_apply: it cannot be undone. If it answers with an op_id, follow it with \
          files_op_status.\n\
          5. Call hw_storage again and tell me what was gained."
+    )
+}
+
+fn explain_failed_install(console: &str, game: Option<&str>) -> String {
+    let which = game.map_or("the last install that failed".to_string(), |g| {
+        format!("the install of {g}")
+    });
+    format!(
+        "Find out why {which} on {console} did not work, and tell me what to do about it. Only \
+         look: change nothing.\n\n\
+         1. Call install_history for the console and find it: read its `verdict`, `hint` and \
+         error.\n\
+         2. Call install_status. If an install is still running, it has not failed: say how far it \
+         is and stop.\n\
+         3. Check what usually stops one: consoles_readiness (is the console ready), \
+         files_volumes (is there room on the drive it went to), and logs_recent for what was \
+         logged around that time.\n\
+         4. Say in plain words what went wrong, how sure you are, and the one next step that \
+         would help most. If you cannot tell, say so: I can make a Bug Report in the app.\n\n\
+         Do not install it again unless I ask."
+    )
+}
+
+fn tidy_library(console: &str) -> String {
+    format!(
+        "Help me tidy the games on {console}.\n\n\
+         1. Call games_installed for the list, and health_scan for games with missing or damaged \
+         parts. For one that does not start, games_doctor says why.\n\
+         2. Call health_junk and cleanup_scan for leftovers that belong to no game.\n\
+         3. Show me one short list: what it is, what is wrong or left over, how big it is, and \
+         what you suggest. Leave out anything you cannot explain.\n\
+         4. Do only what I confirm by name, one thing at a time. Say first what is lost if it \
+         goes: a deleted game or save does not come back.\n\
+         5. Tell me at the end what changed."
+    )
+}
+
+fn back_up_saves(console: &str, game: Option<&str>) -> String {
+    let which = game.map_or("every game that has a save".to_string(), str::to_string);
+    format!(
+        "Back up my saves on {console}: {which}.\n\n\
+         1. Call saves_list to see what is there and whose it is.\n\
+         2. Call saves_backup_now for them. If it says no backup folder is set, ask me to choose \
+         one in the app under Saves, and stop.\n\
+         3. Call saves_backups_list and check that each one really has a new backup.\n\
+         4. Tell me what was backed up, when, and anything that was not, with the reason.\n\n\
+         Never call saves_restore: it replaces the save on the console."
     )
 }
 

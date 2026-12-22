@@ -124,15 +124,59 @@ const isWord = (c: number) => isDigit(c) || isAlpha(c) || c === code("_");
 const isNameChar = (c: number) => isWord(c) || c === code("-");
 const isSpace = (c: number) => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
 
+/** The next `=`, or `: ` with a quote after it. */
+function nextMark(s: string, from: number): number {
+  for (let i = from; i < s.length; i += 1) {
+    if (s[i] === "=" || (s[i] === ":" && s[i + 1] === " " && s[i + 2] === '"')) return i;
+  }
+  return -1;
+}
+
+/** The inside of a quoted value opening at `from` (`"a b"`, `'a'`, or `\\"a\\"` in stored JSON), or
+ *  null. A quote followed by JSON's own punctuation closes the text the name stood in
+ *  (`{"q":"token="}`): it opens nothing. */
+function quotedValue(s: string, from: number): [number, number] | null {
+  const escaped = s[from] === "\\";
+  const at = escaped ? from + 1 : from;
+  const q = s[at];
+  if (q !== '"' && q !== "'") return null;
+  const start = at + 1;
+  if (start >= s.length || ",}]:\\\"'".includes(s[start]) || isSpace(s.charCodeAt(start))) return null;
+  let i = start;
+  while (i < s.length && s[i] !== "\n") {
+    if (s[i] === "\\") {
+      if (escaped && s[i + 1] === q) break;
+      i += 2;
+      continue;
+    }
+    if (s[i] === q) break;
+    i += 1;
+  }
+  return [start, Math.min(i, s.length)];
+}
+
 /** `name=value` with a secret name (`token=…`, `?invite=…&api_key=…`): the value, up to
- *  whitespace, `&` or `"`, becomes `to`. */
+ *  whitespace, `&` or `"`, or the inside of its quotes, becomes `to`. Also a struct as Rust prints
+ *  it: `token: "…"`. */
 function replaceKvValues(s: string, to: string): string {
   let out = "";
   let cursor = 0;
-  let i = s.indexOf("=");
+  let i = nextMark(s, 0);
   while (i !== -1) {
     let start = i;
     while (start > cursor && isNameChar(s.charCodeAt(start - 1))) start -= 1;
+    const colon = s[i] === ":";
+    const quoted = quotedValue(s, colon ? i + 2 : i + 1);
+    if (quoted || colon) {
+      if (quoted && isSecretName(s.slice(start, i))) {
+        out += s.slice(cursor, quoted[0]) + to;
+        cursor = quoted[1];
+        i = nextMark(s, cursor);
+      } else {
+        i = nextMark(s, i + 1);
+      }
+      continue;
+    }
     const vstart = i + 1;
     let vend = vstart;
     while (vend < s.length) {
@@ -143,9 +187,9 @@ function replaceKvValues(s: string, to: string): string {
     if (vend > vstart && isSecretName(s.slice(start, i))) {
       out += s.slice(cursor, vstart) + to;
       cursor = vend;
-      i = s.indexOf("=", vend);
+      i = nextMark(s, vend);
     } else {
-      i = s.indexOf("=", i + 1);
+      i = nextMark(s, i + 1);
     }
   }
   return out + s.slice(cursor);

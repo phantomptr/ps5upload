@@ -133,6 +133,11 @@ pub(crate) fn find(name: &str) -> Option<&'static ToolDef> {
 }
 
 impl ToolDef {
+    #[cfg(test)]
+    pub(crate) fn is_destructive(&self) -> bool {
+        matches!(self.kind, Kind::Destructive { .. })
+    }
+
     /// Can change something: refused, and left out of the list, when agents may only look.
     fn changes_things(&self) -> bool {
         matches!(self.kind, Kind::Write { .. } | Kind::Destructive { .. })
@@ -158,23 +163,34 @@ pub(crate) fn list(read_only: bool) -> Value {
     json!({ "tools": tools })
 }
 
+/// Why a call will not run, before anyone is asked about it: read-only mode, or wrong arguments.
+pub(crate) fn refused(
+    tool: &ToolDef,
+    state: &McpState,
+    arguments: &Map<String, Value>,
+) -> Option<ToolOutput> {
+    // Read now, not when the client listed the tools: the owner can flip it at any time, and a
+    // client may call a tool from a list it fetched before.
+    if state.read_only() && tool.changes_things() {
+        return Some(ToolOutput::error(format!(
+            "{} is refused: {}",
+            tool.name,
+            super::access::refusal(state.access().locked())
+        )));
+    }
+    check_arguments(&tool.schema, arguments)
+        .err()
+        .map(ToolOutput::error)
+}
+
 /// Runs a tool: checks read-only mode and the arguments, then the tool itself.
 pub(crate) async fn call(
     tool: &ToolDef,
     ctx: ToolCtx,
     arguments: Map<String, Value>,
 ) -> ToolOutput {
-    // Read now, not when the client listed the tools: the owner can flip it at any time, and a
-    // client may call a tool from a list it fetched before.
-    if ctx.state.read_only() && tool.changes_things() {
-        return ToolOutput::error(format!(
-            "{} is refused: {}",
-            tool.name,
-            super::access::refusal(ctx.state.access().locked())
-        ));
-    }
-    if let Err(problem) = check_arguments(&tool.schema, &arguments) {
-        return ToolOutput::error(problem);
+    if let Some(answer) = refused(tool, &ctx.state, &arguments) {
+        return answer;
     }
     (tool.run)(ctx, Args(arguments))
         .await

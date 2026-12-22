@@ -71,21 +71,65 @@ fn key_at(b: &[u8], at: usize, keys: fn(&str) -> bool) -> Option<usize> {
     (end > at && keys(name)).then_some(end)
 }
 
+/// The inside of a quoted value opening at `from` (`"a b"`, `'a'`, or `\"a\"` in stored JSON). A
+/// quote followed by JSON's own punctuation closes the text the name stood in (`{"q":"token="}`):
+/// it opens nothing.
+fn quoted_value(b: &[u8], from: usize) -> Option<(usize, usize)> {
+    let escaped = b.get(from) == Some(&b'\\');
+    let at = if escaped { from + 1 } else { from };
+    let q = *b.get(at).filter(|c| matches!(c, b'"' | b'\''))?;
+    let start = at + 1;
+    let first = *b.get(start)?;
+    if first.is_ascii_whitespace() || b",}]:\\\"'".contains(&first) {
+        return None;
+    }
+    let mut i = start;
+    while i < b.len() && b[i] != b'\n' {
+        match b[i] {
+            b'\\' if escaped && b.get(i + 1) == Some(&q) => break,
+            b'\\' => i += 2,
+            c if c == q => break,
+            _ => i += 1,
+        }
+    }
+    // Two past a backslash can be inside a character: back to its start.
+    let mut end = i.min(b.len());
+    while end < b.len() && (b[end] & 0xC0) == 0x80 {
+        end += 1;
+    }
+    Some((start, end))
+}
+
 /// `name=value` with a `name` that `keys` accepts (`token=…`, `?invite=…&api_key=…`): the value,
-/// up to whitespace, `&` or `"`, becomes `with`.
+/// up to whitespace, `&` or `"`, or the inside of its quotes, becomes `with`. Also a struct as Rust
+/// prints it: `token: "…"`.
 pub(crate) fn replace_kv_values(s: &str, keys: fn(&str) -> bool, with: &str) -> String {
     let b = s.as_bytes();
     let mut out = String::with_capacity(s.len());
     let mut cursor = 0;
     let mut i = 0;
     while i < b.len() {
-        if b[i] != b'=' {
+        let colon = b[i] == b':' && b.get(i + 1) == Some(&b' ') && b.get(i + 2) == Some(&b'"');
+        if b[i] != b'=' && !colon {
             i += 1;
             continue;
         }
         let mut start = i;
         while start > cursor && in_name(b[start - 1]) {
             start -= 1;
+        }
+        let quoted = quoted_value(b, if colon { i + 2 } else { i + 1 });
+        if quoted.is_some() || colon {
+            match quoted.filter(|_| keys(&s[start..i])) {
+                Some((from, to)) => {
+                    out.push_str(&s[cursor..from]);
+                    out.push_str(with);
+                    cursor = to;
+                    i = to;
+                }
+                None => i += 1,
+            }
+            continue;
         }
         let vstart = i + 1;
         let mut vend = vstart;
