@@ -24,6 +24,14 @@ updates:
       default-days: 3
     open-pull-requests-limit: 5
     # The Tauri crates and the @tauri-apps npm packages move together (same minor).
+    # jni stays on the version Tauri's Android side uses: our code is handed its objects.
+    # reqwest 0.13 checks certificates through the system, which on Android needs a Java part set
+    # up first; the app's own updates go through it, so it moves only with an Android test.
+    ignore:
+      - dependency-name: "jni"
+        versions: [">=0.22.0"]
+      - dependency-name: "reqwest"
+        versions: [">=0.13.0"]
     groups:
       tauri-shell:
         patterns: ["*"]
@@ -61,6 +69,10 @@ updates:
       default-days: 3
     open-pull-requests-limit: 5
     # The @tauri-apps packages and the Tauri crates move together (same minor).
+    # TypeScript 7 waits for typescript-eslint, which takes TypeScript below 6.1 only.
+    ignore:
+      - dependency-name: "typescript"
+        versions: [">=7.0.0"]
     groups:
       frontend:
         patterns: ["*"]

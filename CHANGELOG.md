@@ -15,6 +15,10 @@ What's new in ps5upload, written for humans.
 - **Bug Reports:** a password or key written in quotes in the log is now removed too.
 - **Newer foundations.** The desktop and phone app moved to Tauri 2.13, and the helper reads the PS5's game list with SQLite 3.55. Library updates. The new helper was tested on a PS5 Pro (FW 13.60), with uploads from the previous version of the app.
 
+## 13.1.54
+
+Not published: its changes are in 13.1.55.
+
 ## 13.1.53
 
 - **Play in a background tab or app no longer restarts its picture every few seconds.** The check added in 13.1.52 for a frozen picture took a hidden page for one, which could cut the sound.
