@@ -51,6 +51,8 @@ pub(crate) trait Console {
     fn read_folder(&self, host: &str, path: &str, tmp: &Path) -> Result<(), String>;
     /// The PS5's own id, for a folder backup's note.
     fn console_id(&self, host: &str) -> Option<String>;
+    /// The backup `file` of `entry` is made: keep what it shows (its words, a picture).
+    fn moment(&self, _host: &str, _entry: &SaveEntry, _file: &str) {}
 }
 
 /// The console at a host, through the engine's own routes.
@@ -84,6 +86,9 @@ impl Console for Live {
     }
     fn console_id(&self, host: &str) -> Option<String> {
         local::console_identity(host)
+    }
+    fn moment(&self, host: &str, entry: &SaveEntry, file: &str) {
+        crate::save_moments::note(host, entry, file);
     }
 }
 
@@ -861,6 +866,9 @@ impl Ctx<'_, '_> {
         }
         if after.is_none() {
             self.as_it_is_now(host, entry, &verified);
+        }
+        if let Some(file) = zip.file_name().filter(|_| !verified.is_empty() && folder_at.is_none()) {
+            self.console.moment(host, entry, &file.to_string_lossy());
         }
         End::Done
     }

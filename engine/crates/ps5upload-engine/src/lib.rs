@@ -169,6 +169,7 @@ mod save_backup_server;
 mod save_copy;
 mod save_folders;
 mod save_layout;
+mod save_moments;
 mod save_sync;
 mod save_sync_auto;
 mod save_sync_console;
@@ -14830,6 +14831,10 @@ fn build_app_and_mcp(
             post(save_folders::post_restore),
         )
         .route("/api/save-backup/list", get(save_backup::get_list))
+        .route(
+            "/api/save-backup/picture",
+            get(save_moments::get_picture),
+        )
         // A copy of each backup on the PS5's own internal, M.2 or USB drive.
         .route(
             "/api/save-backup/console/drives",

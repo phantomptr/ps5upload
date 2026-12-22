@@ -11276,6 +11276,44 @@
         ],
         "type": "object"
       },
+      "Moment": {
+        "properties": {
+          "picture": {
+            "description": "The picture's name, for `GET /api/save-backup/picture?name=`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "play_secs": {
+            "description": "The game's play time by then, as the console counts it.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "saved_at": {
+            "description": "When the game wrote the save (unix seconds, the console's clock).",
+            "type": "integer"
+          },
+          "screenshot": {
+            "description": "The picture is a screenshot, not the save's icon.",
+            "type": "boolean"
+          },
+          "words": {
+            "description": "What the game says about the save.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "saved_at"
+        ],
+        "type": "object"
+      },
       "MountResult": {
         "description": "Return shape from FS_MOUNT_ACK.",
         "properties": {
@@ -19146,6 +19184,29 @@
           "token"
         ],
         "type": "object"
+      },
+      "Told": {
+        "allOf": [
+          {
+            "properties": {
+              "moment": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Moment"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/BackupFile"
+          }
+        ],
+        "description": "A backup with what is known about its moment."
       },
       "TraceReq": {
         "properties": {
@@ -61168,7 +61229,7 @@
                       "properties": {
                         "backups": {
                           "items": {
-                            "$ref": "#/components/schemas/BackupFile"
+                            "$ref": "#/components/schemas/Told"
                           },
                           "type": "array"
                         },
@@ -61958,7 +62019,7 @@
                   "properties": {
                     "backups": {
                       "items": {
-                        "$ref": "#/components/schemas/BackupFile"
+                        "$ref": "#/components/schemas/Told"
                       },
                       "type": "array"
                     }
@@ -62129,6 +62190,54 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/picture": {
+      "get": {
+        "description": "`GET /api/save-backup/picture?name=` — the picture of a backup's moment, as the lists name it.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "contentEncoding": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The picture of a backup's moment, as the lists name it",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "binary"
         }
       }
     },
@@ -62702,7 +62811,12 @@
                     },
                     {
                       "properties": {
-                        "backups": {}
+                        "backups": {
+                          "items": {
+                            "$ref": "#/components/schemas/Told"
+                          },
+                          "type": "array"
+                        }
                       },
                       "type": "object"
                     }

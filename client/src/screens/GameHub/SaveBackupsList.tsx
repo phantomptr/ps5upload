@@ -17,6 +17,7 @@ import { pushNotification } from "../../state/notifications";
 import { useAutoSaveBackupStore } from "../../state/autoSaveBackup";
 import { useServerBackupStore } from "../../state/serverSaveBackup";
 import { useTr } from "../../state/lang";
+import { MomentPicture, MomentWords } from "./SaveMoment";
 
 /** How many versions a save shows before "show all". */
 const SHOWN = 3;
@@ -169,6 +170,7 @@ export function SaveBackupsList({
     const ok = await confirm({
       title: tr("save_backup_restore_title", { when: stampLabel(b.stamp) }, "Restore the backup from {when}?"),
       message:
+        (b.moment?.words ? `“${b.moment.words}” ` : "") +
         tr(
           "save_backup_restore_body",
           undefined,
@@ -223,7 +225,10 @@ export function SaveBackupsList({
       <ul className="space-y-1">
         {shown.map((b) => (
           <li key={key(b)} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-            <span className="tabular-nums">
+            <span className="flex min-w-0 flex-1 basis-56 items-center gap-2">
+              <MomentPicture moment={b.moment} when={stampLabel(b.stamp)} />
+              <span className="min-w-0 tabular-nums">
+              <MomentWords moment={b.moment} />
               {stampLabel(b.stamp)} · {formatBytes(b.size)}
               {b.tag === "beforeps" && (
                 <span className="ms-2 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
@@ -274,6 +279,7 @@ export function SaveBackupsList({
                   {tr("save_backup_snap_label", undefined, "Taken while playing")}
                 </span>
               )}
+              </span>
             </span>
             <span className="flex shrink-0 flex-wrap justify-end gap-1">
               <Button

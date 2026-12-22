@@ -821,6 +821,9 @@ fn back_up_one_sparing(
         Ok(dest)
     })();
     let _ = cleanup_temp_dir(&tmp_s);
+    if let Some(file) = result.as_ref().ok().and_then(|p| p.file_name()) {
+        crate::save_moments::note(host, entry, &file.to_string_lossy());
+    }
     result
 }
 
@@ -3293,7 +3296,9 @@ pub async fn get_list(Query(q): Query<ListQuery>) -> Response {
     let dirs = settings().read_dirs();
     let title = q.title_id.trim().to_ascii_uppercase();
     match tokio::task::spawn_blocking(move || list_backups_in(&dirs, &title)).await {
-        Ok(list) => Json(json!({ "backups": list })).into_response(),
+        Ok(list) => {
+            Json(json!({ "backups": crate::save_moments::tell(list) })).into_response()
+        }
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
