@@ -90,13 +90,34 @@ fn in_urls(text: &str) -> String {
     out
 }
 
+/// Past the closing quote of a value that opens at `start` with a quote, or with `\"` inside stored
+/// JSON; an escaped quote in the value does not end it. `None` when it opens none: a quote followed
+/// by JSON's own punctuation closes the text the name stood in (`{"q":"token="}`).
+fn quoted_end(b: &[u8], start: usize) -> Option<usize> {
+    let escaped = b.get(start) == Some(&b'\\');
+    let at = if escaped { start + 1 } else { start };
+    let q = *b.get(at).filter(|c| matches!(c, b'"' | b'\''))?;
+    let first = *b.get(at + 1)?;
+    if first == q || matches!(first, b',' | b'}' | b']' | b':') {
+        return None;
+    }
+    let mut i = at + 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if escaped && b.get(i + 1) == Some(&q) => return Some(i + 2),
+            b'\\' => i += 2,
+            c if c == q => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 /// Where a `name=value` value ends, from its first byte. A quoted one goes to its closing quote.
 fn value_end(text: &str, start: usize) -> usize {
     let b = text.as_bytes();
-    if let Some(q @ (b'"' | b'\'')) = b.get(start).copied() {
-        if let Some(n) = text[start + 1..].find(q as char) {
-            return start + 1 + n + 1;
-        }
+    if let Some(end) = quoted_end(b, start) {
+        return end;
     }
     let mut i = start;
     while i < b.len() {
@@ -353,6 +374,23 @@ mod tests {
     fn a_json_value_with_a_quote_in_it_goes_whole() {
         let out = gone(&format!(r#"{{"password":"a\"{S}","ok":1}}"#));
         assert_eq!(out, r#"{"password":"••••","ok":1}"#);
+    }
+
+    #[test]
+    fn a_quoted_value_goes_whole_however_it_is_quoted() {
+        for (text, out) in [
+            (format!(r#"token="a {S}" end"#), "token=•••• end"),
+            (format!(r#"token="a\" {S}" end"#), "token=•••• end"),
+            (
+                format!(r#"{{"m":"token=\"a {S}\" end"}}"#),
+                r#"{"m":"token=•••• end"}"#,
+            ),
+        ] {
+            assert_eq!(gone(&text), out);
+        }
+        // A name with no value does not take the next field.
+        let plain = r#"{"q":"token=","path":"/data/a"}"#;
+        assert_eq!(without_secrets(plain), plain);
     }
 
     #[test]
