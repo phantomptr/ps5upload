@@ -109,6 +109,7 @@ import { formatDate } from "../../lib/formatDate";
 import { applyBundle, backupBeforeChange, buildBundle } from "../../lib/settingsBackup";
 import { SettingsBackups } from "./SettingsBackups";
 import { AlertsSettings } from "./AlertsSettings";
+import { AutomationsSettings } from "./AutomationsSettings";
 import { TraySettings } from "./TraySettings";
 import { PlayTogetherSettings } from "./PlayTogetherSettings";
 import { TailscaleSettings } from "./TailscaleSettings";
@@ -589,6 +590,7 @@ function AppSettingsTab() {
   const lang = useLangStore((s) => s.lang);
   const setLang = useLangStore((s) => s.setLang);
   const tr = useTr();
+  const hasReminders = useScheduleStore((st) => st.schedules.length > 0);
   const {
     alwaysOverwrite,
     showTransferFiles,
@@ -1044,16 +1046,23 @@ function AppSettingsTab() {
           {tr("settings_group_automation", undefined, "Automation")}
         </GroupHeading>
 
-        <Section
-          title={tr(
-            "settings_section_schedules",
-            undefined,
-            "In-app reminders",
-          )}
-          full
-        >
-          <SchedulesPanel />
+        <Section title={tr("auto_title", undefined, "Automations")} full testId="settings-automations">
+          <AutomationsSettings />
         </Section>
+
+        {/* The reminders from before automations: shown while there are any, so they can be removed. */}
+        {hasReminders && (
+          <Section
+            title={tr(
+              "settings_section_schedules",
+              undefined,
+              "In-app reminders",
+            )}
+            full
+          >
+            <SchedulesPanel />
+          </Section>
+        )}
 
         {/* Only while something is in beta: a switch that reveals nothing
             reads as broken. */}
