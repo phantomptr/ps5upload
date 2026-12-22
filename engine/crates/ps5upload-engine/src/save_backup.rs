@@ -1414,10 +1414,54 @@ pub(crate) fn run_again(ids: Option<BTreeSet<String>>) -> Result<(), String> {
     local_run(trigger, ids.as_ref(), None, why)
 }
 
+/// How a backup an automation asked for ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Planned {
+    /// This many saves are backed up; none had changed when it is 0.
+    Done(u32),
+    /// Something else runs on the PS5, or another backup does: nothing was looked at.
+    Later,
+    Failed(String),
+}
+
+/// Why a planned run left its console out: it was busy, not away.
+const BUSY: &str = "busy";
+
 /// Backs up the changed saves of `host` alone, for an automation. It needs only the folder: the
-/// automatic rounds may be off, and `host` need not be on their list. Blocking.
-pub(crate) fn run_planned(host: &str) -> Result<(), String> {
-    local_run("planned", None, Some(host), "an automation")
+/// automatic rounds may be off, and `host` need not be on their list. Blocking, to the end.
+pub(crate) fn run_planned(host: &str) -> Planned {
+    if settings().dir.trim().is_empty() {
+        return Planned::Failed("Choose a folder in Saves › Automatic backups first.".into());
+    }
+    if console_busy(host) {
+        return Planned::Later;
+    }
+    let last = || runs::global().last(Which::Local);
+    let before = last().map(|r| r.id);
+    if let Err(e) = local_run("planned", None, Some(host), "an automation") {
+        return Planned::Failed(e);
+    }
+    match last() {
+        Some(r) if Some(&r.id) != before.as_ref() => planned_end(&r, host),
+        // No run of ours: another one held the place.
+        _ => Planned::Later,
+    }
+}
+
+fn planned_end(r: &runs::Run, host: &str) -> Planned {
+    match r.unreached.get(host).map(String::as_str) {
+        Some(BUSY) => return Planned::Later,
+        Some(why) => return Planned::Failed(why.to_string()),
+        None => {}
+    }
+    let s = r.summary();
+    let missed = s.failed + s.left;
+    if missed == 0 {
+        return Planned::Done(s.verified);
+    }
+    // Never "not backed up:" and then nothing.
+    let why = s.first_error.or(s.reason).filter(|w| !w.is_empty());
+    Planned::Failed(why.unwrap_or_else(|| missed.to_string()))
 }
 
 /// The one log line a run writes before it starts (#1047): why it started, each console it looked
@@ -1526,6 +1570,9 @@ fn local_run(
             for host in &s.hosts {
                 if console_busy(host) {
                     looked.push((host.clone(), "on the list, busy (left for later)".into()));
+                    if only.is_some() {
+                        run.unreached(host, BUSY);
+                    }
                     continue;
                 }
                 // A console that does not answer (off, asleep, no helper) is simply not due now.
@@ -3485,6 +3532,27 @@ pub async fn post_export(Json(b): Json<ExportBody>) -> Response {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_planned_backup_is_done_only_when_the_ps5_was_looked_at() {
+        let run = |unreached: Option<&str>| runs::Run {
+            unreached: unreached
+                .map(|w| ("h".to_string(), w.to_string()))
+                .into_iter()
+                .collect(),
+            ..runs::Run::default()
+        };
+        assert_eq!(planned_end(&run(None), "h"), Planned::Done(0));
+        assert_eq!(planned_end(&run(Some(BUSY)), "h"), Planned::Later);
+        assert_eq!(
+            planned_end(&run(Some("The PS5 isn't answering")), "h"),
+            Planned::Failed("The PS5 isn't answering".into())
+        );
+        // Saves left with no reason given are still not done.
+        let mut left = run(None);
+        left.items = vec![runs::Item::default(), runs::Item::default()];
+        assert_eq!(planned_end(&left, "h"), Planned::Failed("2".into()));
+    }
 
     #[test]
     fn a_file_that_cannot_be_read_is_kept_aside_not_emptied() {

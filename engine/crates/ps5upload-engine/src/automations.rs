@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::save_backup::Planned;
 use axum::{
     extract::Path as UrlPath,
     http::StatusCode,
@@ -471,9 +472,7 @@ trait World {
     fn queue_install(&self, console: &str, file: &Path) -> Result<String, String>;
     fn resume_queue(&self, console: &str) -> Result<(), String>;
     fn queue(&self, console: &str) -> Result<Vec<Row>, String>;
-    fn start_backup(&self, console: &str) -> Result<(), String>;
-    /// The last backup run: `(its start, still running, failed, verified, why)`.
-    fn backup(&self) -> Result<(u64, bool, u32, u32, String), String>;
+    fn back_up(&self, console: &str) -> Planned;
     fn sleep(&self, d: Duration);
     fn now(&self) -> Instant;
 }
@@ -582,35 +581,17 @@ impl Job<'_> {
                 say_ends(&self.follow(|id| mine.contains(id))?)
             }
             Step::BackUpSaves => {
-                let before = self.w.backup().map(|b| b.0).unwrap_or(0);
-                self.w
-                    .start_backup(self.console)
-                    .map_err(|e| ("backup", e))?;
-                let start = self.w.now();
-                let (_, _, failed, verified, why) =
-                    self.until(WORK_WAIT, Duration::from_secs(5), || {
-                        let b = self.w.backup()?;
-                        // No new run after a while: nothing had changed, so none was made.
-                        let none = b.0 == before
-                            && self.w.now().duration_since(start) > Duration::from_secs(120);
-                        Ok((!b.1 && (b.0 != before || none)).then(|| {
-                            if b.0 == before {
-                                (b.0, false, 0, 0, String::new())
-                            } else {
-                                b
-                            }
-                        }))
-                    })?;
-                if failed > 0 {
-                    // Never "not backed up:" and then nothing.
-                    let why = if why.is_empty() {
-                        failed.to_string()
-                    } else {
-                        why
-                    };
-                    return Err(("backup", why));
-                }
-                Ok(("backed_up", verified.to_string()))
+                // Something still being installed is waited for, as Rest does: a backup that
+                // looked at nothing is never called done.
+                let end = self.until(BUSY_WAIT, Duration::from_secs(30), || {
+                    Ok(match self.w.back_up(self.console) {
+                        Planned::Later => None,
+                        Planned::Done(n) => Some(Ok(n)),
+                        Planned::Failed(why) => Some(Err(why)),
+                    })
+                })?;
+                end.map(|n| ("backed_up", n.to_string()))
+                    .map_err(|why| ("backup", why))
             }
             Step::Rest => {
                 // Nothing left to rest: it went by itself.
@@ -820,35 +801,8 @@ impl World for Live {
             .collect())
     }
 
-    fn start_backup(&self, console: &str) -> Result<(), String> {
-        if crate::save_backup::settings().dir.trim().is_empty() {
-            return Err("Choose a folder in Saves › Automatic backups first.".into());
-        }
-        let host = ps5upload_core::events::console_host(console);
-        std::thread::Builder::new()
-            .name("planned-backup".into())
-            .spawn(move || {
-                if let Err(e) = crate::save_backup::run_planned(&host) {
-                    crate::log_warn!("automations: save backup: {e}");
-                }
-            })
-            .map(drop)
-            .map_err(|e| e.to_string())
-    }
-
-    fn backup(&self) -> Result<(u64, bool, u32, u32, String), String> {
-        use crate::save_backup_run::{global, RunState, Which};
-        let Some(r) = global().last(Which::Local) else {
-            return Ok((0, false, 0, 0, String::new()));
-        };
-        let s = r.summary();
-        Ok((
-            s.started_at,
-            s.state == RunState::Running,
-            s.failed + s.left,
-            s.verified,
-            s.first_error.or(s.reason).unwrap_or_default(),
-        ))
+    fn back_up(&self, console: &str) -> Planned {
+        crate::save_backup::run_planned(&ps5upload_core::events::console_host(console))
     }
 
     fn sleep(&self, d: Duration) {

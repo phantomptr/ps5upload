@@ -254,7 +254,8 @@ struct Fake {
     files: Vec<(&'static str, &'static str, &'static str)>,
     rows: RefCell<Vec<Row>>,
     ends: RefCell<HashMap<String, (String, String)>>,
-    backup: RefCell<(u64, bool, u32, u32, String)>,
+    /// The PS5 is busy for this many tries.
+    backup_later: RefCell<u32>,
     backup_fails: bool,
     /// Stops the run after this many waits.
     stop_after: Option<(usize, Arc<AtomicBool>)>,
@@ -331,14 +332,17 @@ impl World for Fake {
     fn queue(&self, _: &str) -> Result<Vec<Row>, String> {
         Ok(self.rows.borrow().clone())
     }
-    fn start_backup(&self, _: &str) -> Result<(), String> {
+    fn back_up(&self, _: &str) -> Planned {
+        if *self.backup_later.borrow() > 0 {
+            *self.backup_later.borrow_mut() -= 1;
+            return Planned::Later;
+        }
         self.say("backup");
-        let mut b = self.backup.borrow_mut();
-        *b = (b.0 + 1, true, 0, 0, String::new());
-        Ok(())
-    }
-    fn backup(&self) -> Result<(u64, bool, u32, u32, String), String> {
-        Ok(self.backup.borrow().clone())
+        if self.backup_fails {
+            Planned::Failed("disk full".into())
+        } else {
+            Planned::Done(3)
+        }
     }
     fn sleep(&self, d: Duration) {
         *self.clock.borrow_mut() += d;
@@ -357,15 +361,6 @@ impl World for Fake {
             };
             r.status = status;
             r.code = code;
-        }
-        let mut b = self.backup.borrow_mut();
-        if b.1 {
-            b.1 = false;
-            (b.2, b.3, b.4) = if self.backup_fails {
-                (1, 2, "disk full".into())
-            } else {
-                (0, 3, String::new())
-            };
         }
         if let Some((n, stop)) = &self.stop_after {
             if *self.clock.borrow() >= Duration::from_secs(5) * (*n as u32) {
@@ -555,6 +550,25 @@ fn a_backup_that_misses_a_save_says_why() {
         (o, r[0].clone()),
         (Outcome::Failed, ("backup".into(), "disk full".into()))
     );
+}
+
+#[test]
+fn a_busy_ps5_is_backed_up_later_and_never_called_done() {
+    let f = |later| Fake {
+        awake: RefCell::new(true),
+        backup_later: RefCell::new(later),
+        ..fake()
+    };
+    let soon = f(4);
+    let (o, r, _) = go(&soon, &AtomicBool::new(false), &[], &[Step::BackUpSaves]);
+    assert_eq!(
+        (o, r[0].clone()),
+        (Outcome::Done, ("backed_up".into(), "3".into()))
+    );
+    let never = f(u32::MAX);
+    let (o, r, _) = go(&never, &AtomicBool::new(false), &[], &[Step::BackUpSaves]);
+    assert_eq!((o, codes(&r)), (Outcome::Failed, vec!["too_long"]));
+    assert!(never.log.borrow().is_empty());
 }
 
 #[test]
