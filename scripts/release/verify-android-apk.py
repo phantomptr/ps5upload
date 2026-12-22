@@ -29,6 +29,7 @@ PERMISSIONS = {
     "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
     "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.WAKE_LOCK",
+    "android.permission.POST_PROMOTED_NOTIFICATIONS",
     "android.permission.VIBRATE",
     "android.permission.RECORD_AUDIO",
     "android.permission.MODIFY_AUDIO_SETTINGS",
@@ -39,6 +40,7 @@ PERMISSIONS = {
 NAMES = {
     ".TransferService": "the foreground service for background transfers",
     ".UpdateInstallReceiver": "the in-app update's result receiver",
+    ".Ps5Widget": "the home screen widget",
     ".MainActivity": "the app's activity",
 }
 
@@ -135,6 +137,7 @@ def self_test() -> None:
     for needle, expected in (
         ("android.permission.VIBRATE", "missing permission android.permission.VIBRATE"),
         (".TransferService", "missing .TransferService"),
+        (".Ps5Widget", "missing .Ps5Widget"),
         ('="ps5upload"', "no ps5upload:// deep-link filter"),
         ("networkSecurityConfig", "no networkSecurityConfig"),
         ("supportsPictureInPicture", "no supportsPictureInPicture"),
