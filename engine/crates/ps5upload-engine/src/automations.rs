@@ -40,6 +40,8 @@ const LATE_MAX: i64 = 30 * 60;
 const WAKE_WAIT: Duration = Duration::from_secs(4 * 60);
 /// The longest a queue or a backup is waited for: a night.
 const WORK_WAIT: Duration = Duration::from_secs(10 * 3600);
+/// How long Rest waits for something still being copied or installed.
+const BUSY_WAIT: Duration = Duration::from_secs(3 * 3600);
 /// Runs kept per automation.
 const RUNS_KEPT: usize = 10;
 /// Packages one folder step takes.
@@ -469,7 +471,7 @@ trait World {
     fn queue_install(&self, console: &str, file: &Path) -> Result<String, String>;
     fn resume_queue(&self, console: &str) -> Result<(), String>;
     fn queue(&self, console: &str) -> Result<Vec<Row>, String>;
-    fn start_backup(&self) -> Result<(), String>;
+    fn start_backup(&self, console: &str) -> Result<(), String>;
     /// The last backup run: `(its start, still running, failed, verified, why)`.
     fn backup(&self) -> Result<(u64, bool, u32, u32, String), String>;
     fn sleep(&self, d: Duration);
@@ -581,7 +583,9 @@ impl Job<'_> {
             }
             Step::BackUpSaves => {
                 let before = self.w.backup().map(|b| b.0).unwrap_or(0);
-                self.w.start_backup().map_err(|e| ("backup", e))?;
+                self.w
+                    .start_backup(self.console)
+                    .map_err(|e| ("backup", e))?;
                 let start = self.w.now();
                 let (_, _, failed, verified, why) =
                     self.until(WORK_WAIT, Duration::from_secs(5), || {
@@ -598,6 +602,8 @@ impl Job<'_> {
                         }))
                     })?;
                 if failed > 0 {
+                    // Never "not backed up:" and then nothing.
+                    let why = if why.is_empty() { failed.to_string() } else { why };
                     return Err(("backup", why));
                 }
                 Ok(("backed_up", verified.to_string()))
@@ -608,10 +614,20 @@ impl Job<'_> {
                     return Ok(("resting_already", String::new()));
                 }
                 // Asked, and if it can't be told, left awake: never a guess.
-                match self.w.in_use(self.console) {
-                    Err(e) => return Ok(("left_awake", e)),
-                    Ok(Some((code, who))) => return Ok((code, who)),
+                // Work that ends by itself is waited for: a PS5 still installing at night would
+                // otherwise stay on until morning.
+                let use_ = self.until(BUSY_WAIT, Duration::from_secs(30), || {
+                    Ok(match self.w.in_use(self.console) {
+                        Err(e) => Some(Some(("left_awake", e))),
+                        Ok(Some(("busy", _))) => None,
+                        other => Some(other.unwrap_or_default()),
+                    })
+                });
+                match use_ {
                     Ok(None) => {}
+                    Ok(Some(left)) => return Ok(left),
+                    Err(("too_long", _)) => return Ok(("busy", String::new())),
+                    Err(e) => return Err(e),
                 }
                 self.w.rest(self.console).map_err(|e| ("no_rest", e))?;
                 Ok(("resting", String::new()))
@@ -800,12 +816,20 @@ impl World for Live {
             .collect())
     }
 
-    fn start_backup(&self) -> Result<(), String> {
-        let s = crate::save_backup::settings();
-        if !s.enabled || s.dir.trim().is_empty() {
-            return Err("Automatic backups are off: turn them on in Saves first.".into());
+    fn start_backup(&self, console: &str) -> Result<(), String> {
+        if crate::save_backup::settings().dir.trim().is_empty() {
+            return Err("Choose a folder in Saves › Automatic backups first.".into());
         }
-        crate::save_backup::post("/api/save-backup/run", json!({})).map(drop)
+        let host = ps5upload_core::events::console_host(console);
+        std::thread::Builder::new()
+            .name("planned-backup".into())
+            .spawn(move || {
+                if let Err(e) = crate::save_backup::run_planned(&host) {
+                    crate::log_warn!("automations: save backup: {e}");
+                }
+            })
+            .map(drop)
+            .map_err(|e| e.to_string())
     }
 
     fn backup(&self) -> Result<(u64, bool, u32, u32, String), String> {

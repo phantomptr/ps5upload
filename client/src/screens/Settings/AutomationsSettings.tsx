@@ -430,7 +430,7 @@ function AutomationForm({
         {check("back_up_saves", d.backup, (backup) => set({ backup }))}
         {d.backup && (
           <p className="ps-6 text-xs text-[var(--color-muted)]">
-            {tr("auto_backup_hint", undefined, "Uses the folder set in Saves › Automatic backups, for every PS5 listed there.")}
+            {tr("auto_backup_hint", undefined, "Backs up this PS5's changed saves into the folder set in Saves › Automatic backups. The automatic backups themselves can stay off.")}
           </p>
         )}
         {check("rest", d.rest, (rest) => set({ rest }))}

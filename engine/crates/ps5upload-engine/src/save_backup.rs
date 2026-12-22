@@ -1401,7 +1401,7 @@ impl Drop for PassRunning {
 /// One pass over every console in the settings. Does nothing when the feature is off, no folder
 /// is set, or a pass is already running. `why` says what started it, for the log (#1047).
 pub fn run_pass(why: &str) -> Result<(), String> {
-    local_run("auto", None, why)
+    local_run("auto", None, None, why)
 }
 
 /// Continue the last run (`ids` None: what it left) or Retry some of its saves (`ids`).
@@ -1411,7 +1411,13 @@ pub(crate) fn run_again(ids: Option<BTreeSet<String>>) -> Result<(), String> {
     } else {
         ("continue", "asked to continue the last run")
     };
-    local_run(trigger, ids.as_ref(), why)
+    local_run(trigger, ids.as_ref(), None, why)
+}
+
+/// Backs up the changed saves of `host` alone, for an automation. It needs only the folder: the
+/// automatic rounds may be off, and `host` need not be on their list. Blocking.
+pub(crate) fn run_planned(host: &str) -> Result<(), String> {
+    local_run("planned", None, Some(host), "an automation")
 }
 
 /// The one log line a run writes before it starts (#1047): why it started, each console it looked
@@ -1479,9 +1485,19 @@ impl crate::save_backup_pass::Records for LocalRecords {
 
 /// A pass of the automatic backups into a new run (`trigger`): every console's saves that changed
 /// (`auto`, `manual`), or the last run again (`continue`, `retry` with `ids`).
-fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>, why: &str) -> Result<(), String> {
+fn local_run(
+    trigger: &str,
+    ids: Option<&BTreeSet<String>>,
+    only: Option<&str>,
+    why: &str,
+) -> Result<(), String> {
     use crate::save_backup_pass::{self as pass, Ctx, Dest, DriveDest, LocalDest, Records, Retry};
-    let s = settings();
+    let mut s = settings();
+    // Planned by an automation: that PS5, whether or not the automatic rounds are on.
+    if let Some(host) = only {
+        s.enabled = true;
+        s.hosts = vec![host.to_string()];
+    }
     if !s.enabled || s.dir.trim().is_empty() {
         if trigger == "auto" || trigger == "manual" {
             return Ok(());
@@ -1639,8 +1655,8 @@ fn local_run(trigger: &str, ids: Option<&BTreeSet<String>>, why: &str) -> Result
             records: &records,
             on_verified: &mut on_verified,
         };
-        // The switch may be turned off part-way through a long pass.
-        pass::execute(&mut ctx, &todo, &|| settings().enabled)
+        // The switch may be turned off part-way through a long pass; a planned one never asked it.
+        pass::execute(&mut ctx, &todo, &|| only.is_some() || settings().enabled)
     };
     let summary = run.finish(stopped);
     if summary.total == 0 && trigger == "auto" {
@@ -3279,7 +3295,7 @@ fn pass_due_after_change(before: &Settings, next: &Settings, asked: &[String]) -
 /// `POST /api/save-backup/run` — a pass now (in the background).
 pub async fn post_run() -> Response {
     tokio::task::spawn_blocking(|| {
-        if let Err(e) = local_run("manual", None, "asked (Back up now)") {
+        if let Err(e) = local_run("manual", None, None, "asked (Back up now)") {
             crate::log_warn!("save backup: {e}");
         }
     });
@@ -3296,9 +3312,7 @@ pub async fn get_list(Query(q): Query<ListQuery>) -> Response {
     let dirs = settings().read_dirs();
     let title = q.title_id.trim().to_ascii_uppercase();
     match tokio::task::spawn_blocking(move || list_backups_in(&dirs, &title)).await {
-        Ok(list) => {
-            Json(json!({ "backups": crate::save_moments::tell(list) })).into_response()
-        }
+        Ok(list) => Json(json!({ "backups": crate::save_moments::tell(list) })).into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }

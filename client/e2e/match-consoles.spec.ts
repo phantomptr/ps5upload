@@ -86,7 +86,7 @@ test("lists what the other PS5 lacks and copies the saves picked", async ({ page
   await expect(pane.getByTestId("match-saves").locator("li")).toHaveCount(2);
   await page.screenshot({ path: "../output/playwright/match-consoles.png", fullPage: true });
   await pane.getByTestId("match-copy-saves").click();
-  await expect(pane.getByTestId("match-saves-done")).toContainText("2 saves copied to Bedroom");
+  await expect(pane.getByTestId("match-saves-done")).toContainText("Saves copied to Bedroom: 2");
   expect(copies).toEqual(
     ["PPSA00002", "PPSA00003"].map((id) => ({
       from: A,

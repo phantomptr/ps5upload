@@ -229,7 +229,7 @@ function Games({ from, result, targetName }: { from: string; result: Compared; t
               onClick={() => setSending(chosen)}
               data-testid="match-send-games"
             >
-              {tr("match_send_games", { n: chosen.length }, "Copy {n} games…")}
+              {tr("match_send_games", { n: chosen.length }, "Copy games ({n})…")}
             </Button>
             <span className="text-xs text-[var(--color-muted)]">
               {tr(
@@ -411,7 +411,7 @@ function Saves({ from, result, targetName }: { from: string; result: Compared; t
             ))}
           </ul>
           <Button className="mt-3" onClick={() => void copyAll()} data-testid="match-copy-saves">
-            {tr("match_copy_saves", { n: missing.length }, "Copy {n} saves")}
+            {tr("match_copy_saves", { n: missing.length }, "Copy saves ({n})")}
           </Button>
         </>
       )}
@@ -422,7 +422,7 @@ function Saves({ from, result, targetName }: { from: string; result: Compared; t
             label={tr("match_saves", undefined, "Saves")}
           />
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span>{tr("match_copying", { done: run.done, total: run.total }, "{done} of {total} saves copied")}</span>
+            <span>{tr("match_copying", { done: run.done, total: run.total }, "Saves copied: {done} of {total}")}</span>
             <Button size="sm" variant="secondary" onClick={() => (stop.current = true)}>
               {tr("match_stop", undefined, "Stop after this one")}
             </Button>
@@ -431,7 +431,7 @@ function Saves({ from, result, targetName }: { from: string; result: Compared; t
       )}
       {run?.over && run.done > run.failed.length && (
         <p className="mt-3 text-sm" data-testid="match-saves-done">
-          {tr("match_saves_done", { n: run.done - run.failed.length, name: targetName }, "{n} saves copied to {name}.")}
+          {tr("match_saves_done", { n: run.done - run.failed.length, name: targetName }, "Saves copied to {name}: {n}")}
         </p>
       )}
       {!!run?.failed.length && (

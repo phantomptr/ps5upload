@@ -246,7 +246,10 @@ struct Fake {
     wakes_after: Option<u32>,
     awake: RefCell<bool>,
     looks: RefCell<u32>,
+    asked_use: RefCell<u32>,
     in_use: Option<(&'static str, String)>,
+    /// In use only for this many looks.
+    in_use_for: Option<u32>,
     /// `(name, how its install ends, its code)`
     files: Vec<(&'static str, &'static str, &'static str)>,
     rows: RefCell<Vec<Row>>,
@@ -280,7 +283,11 @@ impl World for Fake {
         Ok(())
     }
     fn in_use(&self, _: &str) -> Result<Option<(&'static str, String)>, String> {
-        Ok(self.in_use.clone())
+        *self.asked_use.borrow_mut() += 1;
+        let over = self
+            .in_use_for
+            .is_some_and(|n| *self.asked_use.borrow() > n);
+        Ok(self.in_use.clone().filter(|_| !over))
     }
     fn rest(&self, _: &str) -> Result<(), String> {
         self.say("rest");
@@ -324,7 +331,7 @@ impl World for Fake {
     fn queue(&self, _: &str) -> Result<Vec<Row>, String> {
         Ok(self.rows.borrow().clone())
     }
-    fn start_backup(&self) -> Result<(), String> {
+    fn start_backup(&self, _: &str) -> Result<(), String> {
         self.say("backup");
         let mut b = self.backup.borrow_mut();
         *b = (b.0 + 1, true, 0, 0, String::new());
@@ -494,6 +501,25 @@ fn it_never_puts_a_ps5_in_use_to_rest() {
         assert_eq!((o, codes(&r)), (Outcome::Done, vec![code]));
         assert!(f.log.borrow().is_empty(), "{code}");
     }
+}
+
+#[test]
+fn rest_waits_for_an_install_to_end_but_not_for_a_game() {
+    let f = |code, looks| Fake {
+        awake: RefCell::new(true),
+        in_use: Some((code, String::new())),
+        in_use_for: Some(looks),
+        ..fake()
+    };
+    let installing = f("busy", 5);
+    let (_, r, _) = go(&installing, &AtomicBool::new(false), &[], &[Step::Rest]);
+    assert_eq!(codes(&r), ["resting"]);
+    assert_eq!(*installing.log.borrow(), ["rest"]);
+    // Someone plays: they are not waited out.
+    let playing = f("game_open", 5);
+    let (_, r, _) = go(&playing, &AtomicBool::new(false), &[], &[Step::Rest]);
+    assert_eq!(codes(&r), ["game_open"]);
+    assert_eq!(*playing.asked_use.borrow(), 1);
 }
 
 #[test]
