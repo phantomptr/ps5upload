@@ -111,11 +111,12 @@ impl Hub {
         serde_json::json!({ "seq": self.seq, "active": active, "finished": finished })
     }
 
-    fn finish(&mut self, mut f: Finished) {
+    /// The entry as kept, named; None when this job's ending is known already.
+    fn finish(&mut self, mut f: Finished) -> Option<Finished> {
         // A job can be written terminal twice (a late ticker, a retry of the final write);
         // a poller must see its ending once.
         if self.ring.iter().any(|e| e.id == f.id) {
-            return;
+            return None;
         }
         let (kind, label) = self.kind_label(&f.id, &f.kind);
         self.tags.remove(&f.id);
@@ -129,8 +130,25 @@ impl Hub {
         if self.ring.len() >= RING_CAP {
             self.ring.pop_front();
         }
-        self.ring.push_back(f);
+        self.ring.push_back(f.clone());
+        Some(f)
     }
+}
+
+/// Tells the person's phone, when they asked for it (alerts.rs). Not of what they stopped
+/// themselves, nor of a piece of work that has no name to say (an upload's own small parts).
+fn alert(f: Option<Finished>, console: &str) {
+    use crate::alerts::{tell, What};
+    let Some(f) = f.filter(|f| !f.cancelled && !f.label.trim().is_empty()) else {
+        return;
+    };
+    let what = match (f.kind.as_str(), f.ok) {
+        ("install", true) => What::InstallDone,
+        ("install", false) => What::InstallFailed,
+        (_, true) => What::TransferDone,
+        (_, false) => What::TransferFailed,
+    };
+    tell(what, console, &f.label, f.error.as_deref().unwrap_or(""));
 }
 
 fn hub() -> &'static Mutex<Hub> {
@@ -163,13 +181,16 @@ pub fn set_label(id: &str, kind: Option<&str>, label: &str) {
 /// A transfer (or any `JobState` job) reached `done` / `failed`; `state` is its snapshot.
 pub(crate) fn transfer_ended(id: &str, state: &serde_json::Value) {
     if let Some(f) = transfer_finished(id, state) {
-        lock().finish(f);
+        let console = state["error_console"].as_str().unwrap_or("").to_string();
+        let f = lock().finish(f);
+        alert(f, &console);
     }
 }
 
 /// An install job ended (the unified install's finish path).
 pub(crate) fn install_ended(st: &crate::install::status::InstallStatus) {
-    lock().finish(install_finished(st));
+    let f = lock().finish(install_finished(st));
+    alert(f, &st.ps5_addr);
 }
 
 /// A Share transfer ended (share/mod.rs): sending to a friend (`kind` "share") or receiving

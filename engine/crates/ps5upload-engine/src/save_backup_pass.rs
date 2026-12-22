@@ -1462,6 +1462,33 @@ pub(crate) fn plan_share_host(
     Ok(out)
 }
 
+/// What the person's phone is told of a finished run (alerts.rs): a count when all went well, the
+/// first reason when a save has no good copy. A run with nothing to do says nothing.
+fn tell_of(s: &crate::save_backup_run::Summary) {
+    use crate::alerts::{tell, What};
+    use crate::save_backup_run::RunState;
+    if s.total == 0 || s.state == RunState::Cancelled {
+        return;
+    }
+    if s.failed > 0 || s.left > 0 {
+        let why = s.first_error.clone().or_else(|| s.reason.clone());
+        let missed = s.failed + s.left;
+        tell(
+            What::BackupFailed,
+            "",
+            "",
+            &format!("{missed}/{}: {}", s.total, why.unwrap_or_default()),
+        );
+    } else {
+        tell(
+            What::BackupDone,
+            "",
+            "",
+            &format!("{}/{}", s.verified, s.total),
+        );
+    }
+}
+
 /// A network-share pass into `run`: plans the saves (`work`), backs each up to the share and the
 /// PS5 drive, and ends the run.
 pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut {
@@ -1563,6 +1590,7 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
         }
     }
     let summary = run.finish(stopped);
+    tell_of(&summary);
     ShareOut {
         summary,
         answered,
