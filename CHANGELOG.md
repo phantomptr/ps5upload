@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.55
 
 - **Copying a save to another PS5 no longer fails on the first try (#1101).** The copy could stop with "fs_delete_path_not_allowed" and then work the second time: if the PS5 refreshed its list of running work just as a file was being deleted, the delete found itself on that list and refused itself. Needs the updated helper on the PS5 you copy to. On a PS5 Pro (FW 13.60), 729 quick writes and deletes in a row were all accepted; a whole save copy has not been tried yet.
 - **Trying an upload again sends the files that are missing.** If you deleted some of its files on the PS5 and then tried the same upload again, it said it was done and left them missing. Needs the updated helper; an older app gets the fix too. Tested on a PS5 Pro (FW 13.60).
