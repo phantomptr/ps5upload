@@ -415,7 +415,9 @@ impl Store {
         if let Some(texts) = &inp.texts {
             t.texts = texts
                 .iter()
-                .filter(|(k, v)| What::ALL.iter().any(|w| w.code() == *k) && v.len() <= 300)
+                .filter(|(k, v)| {
+                    (*k == "test" || What::ALL.iter().any(|w| w.code() == *k)) && v.len() <= 600
+                })
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
         }

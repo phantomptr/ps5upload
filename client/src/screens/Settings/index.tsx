@@ -108,6 +108,7 @@ import { useScheduleStore } from "../../state/schedules";
 import { formatDate } from "../../lib/formatDate";
 import { applyBundle, backupBeforeChange, buildBundle } from "../../lib/settingsBackup";
 import { SettingsBackups } from "./SettingsBackups";
+import { AlertsSettings } from "./AlertsSettings";
 import { TraySettings } from "./TraySettings";
 import { PlayTogetherSettings } from "./PlayTogetherSettings";
 import { TailscaleSettings } from "./TailscaleSettings";
@@ -941,9 +942,12 @@ function AppSettingsTab() {
           {tr("settings_section_notifications", undefined, "Notifications")}
         </GroupHeading>
 
-        {/* The band's only card: full width, not half a row with nothing beside it. */}
         <Section title={tr("notifications", undefined, "Notifications")} full>
           <NotificationSettingsPanel />
+        </Section>
+
+        <Section title={tr("alerts_title", undefined, "Alerts on your phone")} full testId="settings-alerts">
+          <AlertsSettings />
         </Section>
 
         {trayPossible() && (
