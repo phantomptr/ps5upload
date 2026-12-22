@@ -11,6 +11,8 @@ What's new in ps5upload, written for humans.
 - **"Copy for an AI app" on errors.** It copies the error and the log around it as a ready question, to paste into the AI app you use. Addresses, passwords and keys are removed; nothing is sent by PS5Upload itself.
 - **AI agents: the engine asks you before the riskiest actions.** Before deleting, restoring a save, stopping a game, running a command or changing the PS5's power, your AI app shows you what will happen and asks. A yes counts once, for that action only. This needs an AI app that supports the newest version of the standard (2026-07-28); others work as before.
 - **AI agents: three more ready-made tasks:** why an install failed, tidy my library, and back up my saves.
+- **Transfers:** a transfer that fails now tells the other side why, and a second upload into a folder that is still being written is refused instead of mixing with it.
+- **Bug Reports:** a password or key written in quotes in the log is now removed too.
 - **Newer foundations.** The desktop and phone app moved to Tauri 2.13, and the helper reads the PS5's game list with SQLite 3.55. Library updates.
 
 ## 13.1.53
