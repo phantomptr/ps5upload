@@ -428,7 +428,11 @@ fn save_config(c: &LocalConfig) -> Result<()> {
 
 fn edit_config(f: impl FnOnce(&mut LocalConfig)) -> Result<()> {
     let _g = config_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut c = load_config();
+    // Which folders sync on this device: one that can't be read is kept beside the new one, never
+    // written over with an empty list.
+    let mut c: LocalConfig = state_dir()
+        .and_then(|d| crate::state_io::read_json("mesh drive", &d.join("config.json")))
+        .unwrap_or_default();
     f(&mut c);
     save_config(&c)
 }
@@ -458,11 +462,31 @@ fn base_file_name(drive: &str, member: &str) -> Option<String> {
     (id(drive, b"") && id(member, b"@")).then(|| format!("{drive}-{member}.json"))
 }
 
-fn load_base(drive: &str, member: &str) -> Base {
-    base_path(drive, member)
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+/// Empty when this folder never synced. An error when the record is there and can't be read: taken
+/// for "never synced", every file deleted since would come back. A damaged one is set aside and
+/// said once; the pass after that one starts over.
+fn load_base(drive: &str, member: &str) -> Result<Base> {
+    let Some(p) = base_path(drive, member) else {
+        return Ok(Base::default());
+    };
+    let bytes = match std::fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Base::default()),
+        Err(e) => {
+            return Err(anyhow!(
+                "the sync record {} can't be read: {e}",
+                p.display()
+            ))
+        }
+    };
+    if let Ok(base) = serde_json::from_slice(&bytes) {
+        return Ok(base);
+    }
+    let _: Option<Base> = crate::state_io::read_json("mesh drive sync record", &p);
+    Err(anyhow!(
+        "the sync record {} was damaged and is set aside; the next sync compares every file again",
+        p.display()
+    ))
 }
 
 fn save_base(drive: &str, member: &str, base: &Base) -> Result<()> {
@@ -1287,6 +1311,39 @@ struct Changed {
     planned: bool,
 }
 
+/// This device's clock and the console's. Trash folders are named by day and emptied by day, by
+/// every device in the drive: one whose clock was a month behind put files in a folder the next
+/// device emptied at once, and one whose clock was ahead emptied everything. The later of the two
+/// names a day and the earlier one says what is old, so one wrong clock only keeps files longer.
+struct Clocks {
+    earlier: i64,
+    later: i64,
+}
+
+impl Clocks {
+    fn new(here: i64, console: Option<i64>) -> Self {
+        let other = console.unwrap_or(here);
+        Clocks {
+            earlier: here.min(other),
+            later: here.max(other),
+        }
+    }
+
+    fn trash_day(&self) -> String {
+        date_parts(self.later).0
+    }
+
+    fn trash_cutoff(&self) -> String {
+        date_parts(self.earlier - TRASH_DAYS * 86_400).0
+    }
+}
+
+fn console_clock(addr: &str) -> Option<i64> {
+    ps5upload_core::sys_time::ps5_time_get(addr)
+        .ok()?
+        .to_unix_seconds()
+}
+
 struct Pass<'a> {
     addr: &'a str,
     drive: &'a Drive,
@@ -1595,6 +1652,10 @@ trait Side {
     /// other side leaves its files' folders behind here otherwise). False when it holds anything.
     fn prune(&self, rel: &str, today: &str) -> bool;
     fn empty_trash(&self, cutoff: &str);
+    /// This side's own clock (Unix seconds), when it has one apart from this device's.
+    fn clock(&self) -> Option<i64> {
+        None
+    }
     /// What this side and the hub last agreed on, None when there is none yet: a base that cannot
     /// be read is an error (a pass against an empty one would hash everything and bring deleted
     /// files back).
@@ -1795,7 +1856,7 @@ impl Side for LocalSide {
         }
     }
     fn load_base(&self, drive: &str, member: &str) -> Result<Option<Base>> {
-        Ok(Some(load_base(drive, &self.base_key(member))))
+        load_base(drive, &self.base_key(member)).map(Some)
     }
     fn save_base(&self, drive: &str, member: &str, base: &Base) -> Result<()> {
         save_base(drive, &self.base_key(member), base)
@@ -2134,6 +2195,9 @@ impl Side for ConsoleSide {
     fn empty_trash(&self, cutoff: &str) {
         empty_console_trash(&self.addr, &self.root, cutoff);
     }
+    fn clock(&self) -> Option<i64> {
+        console_clock(&self.addr)
+    }
     /// The link's own record: one file per link (`link_base_name`), so two links that end on this
     /// console never start from what the other agreed on.
     fn load_base(&self, _drive: &str, member: &str) -> Result<Option<Base>> {
@@ -2464,7 +2528,9 @@ impl Pass<'_> {
                 shown.join(", ")
             );
         }
-        let (today, stamp) = date_parts(now);
+        let stamp = date_parts(now).1;
+        let clocks = Clocks::new(now, self.hub.clock());
+        let today = clocks.trash_day();
         let (mut up, mut down, mut del, mut conf) = (0, 0, 0, 0);
         let mut base_saved_at = 0;
         let mut hub_changed = false;
@@ -2813,7 +2879,7 @@ impl Pass<'_> {
             }
         });
         // Trash folders are named by day; the ones older than TRASH_DAYS go. Best effort.
-        let cutoff = date_parts(now - TRASH_DAYS * 86_400).0;
+        let cutoff = clocks.trash_cutoff();
         self.side.empty_trash(&cutoff);
         self.hub.empty_trash(&cutoff);
         Ok(Changed {
@@ -3110,9 +3176,15 @@ fn failover(lm: &LocalMember, running: &RunningPass) -> Result<()> {
             root: PathBuf::from(&lm.path),
             via: b.clone(),
         };
-        let seed = base_path(&lm.drive, &side.base_key(&lm.member))
-            .filter(|p| !p.exists())
-            .map(|_| load_base(&lm.drive, &lm.member));
+        let first = base_path(&lm.drive, &side.base_key(&lm.member)).is_some_and(|p| !p.exists());
+        let seed = match first.then(|| load_base(&lm.drive, &lm.member)).transpose() {
+            Ok(seed) => seed,
+            Err(e) => {
+                // Started without it, every file deleted since would come back.
+                crate::log_warn!("mesh drive {}: not synced through {b}: {e:#}", drive.name);
+                continue;
+            }
+        };
         let Some(r) = pass_on(
             b,
             drive,
@@ -3529,7 +3601,7 @@ fn report(
     if !hub_changed && !news && now.saturating_sub(seen.reported) < REPORT_EVERY_MS {
         return Ok(());
     }
-    let base = load_base(&drive.id, member_id);
+    let base = load_base(&drive.id, member_id)?;
     let stats = DriveStats {
         files: base.len() as u64,
         bytes: base.values().map(|e| e.h.size).sum(),
@@ -5124,7 +5196,7 @@ pub async fn resolve(Json(req): Json<ResolveReq>) -> Response {
             "Settling a conflict",
             claim,
         );
-        let today = date_parts(now_ms() as i64 / 1000).0;
+        let today = Clocks::new(now_ms() as i64 / 1000, console_clock(&addr)).trash_day();
         let r: Result<String> = (|| match req.action.as_str() {
             "keep_original" => {
                 trash_on(&addr, &d.hub, &req.copy, &today)?;
@@ -7032,6 +7104,49 @@ mod tests {
             approve: None,
             paused: None,
         }
+    }
+
+    /// Two devices in one drive, one with a wrong clock: nothing in the trash goes early.
+    #[test]
+    fn a_wrong_clock_never_empties_the_trash_early() {
+        let day = 86_400;
+        let real = 20_000 * day;
+        let today = date_parts(real).0;
+        // Ahead by a year: its own idea of "old" would be every folder there.
+        let ahead = Clocks::new(real + 365 * day, Some(real));
+        assert!(today.as_str() >= ahead.trash_cutoff().as_str());
+        // Behind by a year: what it deletes today is not in a folder the others empty at once.
+        let behind = Clocks::new(real - 365 * day, Some(real));
+        assert_eq!(behind.trash_day(), today);
+        // No clock from the console: this device's own, as before.
+        let alone = Clocks::new(real, None);
+        assert_eq!(alone.trash_day(), today);
+        assert_eq!(alone.trash_cutoff(), date_parts(real - TRASH_DAYS * day).0);
+    }
+
+    /// The record of what a folder last agreed on: missing is "never synced", damaged is not.
+    #[test]
+    fn a_damaged_sync_record_stops_the_pass_and_is_kept_aside() {
+        let _rig = AwayRig::new("badbase");
+        let (drive, member) = (new_id(), new_id());
+        assert!(load_base(&drive, &member).unwrap().is_empty());
+        let path = base_path(&drive, &member).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"{ cut sho").unwrap();
+        assert!(load_base(&drive, &member).is_err());
+        assert!(!path.exists());
+        let kept = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .find(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!("{drive}-{member}.json.bad-"))
+            })
+            .expect("set aside");
+        assert_eq!(std::fs::read(kept.path()).unwrap(), b"{ cut sho");
+        let _ = std::fs::remove_file(kept.path());
+        assert!(load_base(&drive, &member).unwrap().is_empty());
     }
 
     /// A console gone for good: its folder here can still leave. It stops syncing, its files stay,

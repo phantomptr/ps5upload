@@ -1,3 +1,4 @@
+import { squashRepeats } from "./squashLog";
 import { invoke } from "./invokeLogged";
 
 import { EMPTY_HOST_RUNTIME, useConnectionStore } from "../state/connection";
@@ -179,6 +180,8 @@ export interface Ps5SnapshotResult {
 const PROC_CAP = 400;
 /** Most bytes of one on-console log in a report (the engine's read-preview ceiling). */
 export const PAYLOAD_LOG_CAP = 256 * 1024;
+/** How far back a helper log is read (in PAYLOAD_LOG_CAP pieces) before repeats are taken out. */
+export const HELPER_LOG_READ_CAP = 1024 * 1024;
 /** Installed-title cap. A full console runs to a few hundred titles; the ids
  *  matter, the tail does not, and the bundle is posted to a chat channel. */
 const INSTALLED_APP_CAP = 500;
@@ -298,6 +301,11 @@ async function fetchPayloadLogs(host: string): Promise<{
   for (const [path, name] of fixed.filter(([p]) => exists(p)).slice(0, 16)) {
     try {
       const size = sizeOf(path);
+      if (name === "stderr.log" || name === "stderr_old.log") {
+        const text = await readHelperLog(maddr, path, size);
+        if (text.length > 0) out.push({ name, text });
+        continue;
+      }
       const tail = size > PAYLOAD_LOG_CAP;
       const r = tail
         ? await fsReadPreview(maddr, path, PAYLOAD_LOG_CAP, size - PAYLOAD_LOG_CAP)
@@ -314,6 +322,31 @@ async function fetchPayloadLogs(host: string): Promise<{
     }
   }
   return { files: out, errors };
+}
+
+/** The helper's own log: read further back than the others, repeats counted instead of shown
+ *  (squashLog.ts), then its newest PAYLOAD_LOG_CAP. */
+async function readHelperLog(maddr: string, path: string, size: number): Promise<string> {
+  if (size <= PAYLOAD_LOG_CAP) {
+    return squashRepeats(decodeB64Utf8((await fsReadPreview(maddr, path)).base64));
+  }
+  const from = Math.max(0, size - HELPER_LOG_READ_CAP);
+  let raw = "";
+  // The newest piece first: if the helper goes away meanwhile, its last words are already here.
+  for (let end = size; end > from; end -= PAYLOAD_LOG_CAP) {
+    const at = Math.max(from, end - PAYLOAD_LOG_CAP);
+    try {
+      raw = decodeB64Utf8((await fsReadPreview(maddr, path, end - at, at)).base64) + raw;
+    } catch (e) {
+      if (!raw) throw e;
+      break;
+    }
+  }
+  const text = squashRepeats(raw);
+  const kept = text.length > PAYLOAD_LOG_CAP ? text.slice(-PAYLOAD_LOG_CAP) : text;
+  return from === 0 && kept === text
+    ? text
+    : `[the log is ${size} bytes: showing the last ${kept.length} characters, repeated lines counted]\n${kept}`;
 }
 
 /**

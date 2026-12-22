@@ -120,17 +120,50 @@ describe("helper log collection", () => {
     const reads = consoleWith({
       "/data/ps5upload": [
         ["stderr.log", 100_000],
-        ["stderr.log.old", 600_000],
+        ["smbd.log", 600_000],
       ],
     });
     const { payload_logs } = await buildPs5Snapshot({ redact: true });
     const short = reads.calls.find((c) => c.path === "/data/ps5upload/stderr.log")!;
     expect(short.offset).toBeNull(); // from the start, default cap
-    const long = reads.calls.find((c) => c.path === "/data/ps5upload/stderr.log.old")!;
+    const long = reads.calls.find((c) => c.path === "/data/ps5upload/smbd.log")!;
     expect(long.maxBytes).toBe(256 * 1024);
     expect(long.offset).toBe(600_000 - 256 * 1024);
-    const text = payload_logs.find((f) => f.name === "stderr_old.log")!.text;
+    const text = payload_logs.find((f) => f.name === "smbd.log")!.text;
     expect(text.startsWith("[earlier 337856 bytes omitted")).toBe(true);
     expect(text.endsWith("log line")).toBe(true);
+  });
+
+  /* 83% of a real helper log was one line about folders that are not there: it is read further
+   * back, newest piece first, and its repeats are counted. */
+  const K = 256 * 1024;
+  const miss = "[ava1] rpc method 33 -> status 12, 27 byte cause: fs_list_dir_opendir_errno_2\n";
+
+  it("reads the helper's log further back and counts its repeats", async () => {
+    const reads = consoleWith({ "/data/ps5upload": [["stderr.log", 5 * K]] });
+    const inner = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      const r = await inner(cmd, args as never);
+      const at = (args as Args | undefined)?.offset;
+      return cmd === "fs_read_preview" ? { base64: btoa(`piece at ${(at ?? 0) / K}\n${miss.repeat(3)}`) } : r;
+    });
+    const { payload_logs } = await buildPs5Snapshot({ redact: true });
+    expect(reads.calls.map((c) => (c.offset ?? 0) / K)).toEqual([4, 3, 2, 1]);
+    const text = payload_logs.find((f) => f.name === "stderr.log")!.text;
+    expect(text.startsWith(`[the log is ${5 * K} bytes`)).toBe(true);
+    expect(text.match(/piece at \d/g)).toEqual(["piece at 1", "piece at 2", "piece at 3", "piece at 4"]);
+    expect(text.match(/the same 2 more times/g)).toHaveLength(4);
+  });
+
+  it("keeps the newest piece when the helper goes away while its log is read", async () => {
+    consoleWith({ "/data/ps5upload": [["stderr.log", 3 * K]] });
+    const inner = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      const at = (args as Args | undefined)?.offset;
+      if (cmd === "fs_read_preview" && at !== 2 * K) throw new Error("connection lost");
+      return cmd === "fs_read_preview" ? { base64: btoa("last words") } : inner(cmd, args as never);
+    });
+    const { payload_logs } = await buildPs5Snapshot({ redact: true });
+    expect(payload_logs.find((f) => f.name === "stderr.log")!.text).toContain("last words");
   });
 });

@@ -543,8 +543,7 @@ impl Secrets {
     fn load(path: Option<PathBuf>) -> Option<Secrets> {
         let file: SecretFile = path
             .as_ref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|p| crate::state_io::read_json("room password and keys", p))
             .unwrap_or_default();
         let key = RoomKey::from_b64(&file.room_key_p256).or_else(RoomKey::generate)?;
         let lobby_secret = if file.lobby_secret.len() == 43 {
@@ -721,8 +720,7 @@ fn with_blocked<R>(f: impl FnOnce(&mut Vec<Block>) -> R) -> R {
     let mut g = BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
     let v = g.get_or_insert_with(|| {
         data_path(BLOCKED_FILE)
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice::<BlockedFile>(&b).ok())
+            .and_then(|p| crate::state_io::read_json::<BlockedFile>("blocked players", &p))
             .map(|f| f.blocked)
             .unwrap_or_default()
     });

@@ -329,8 +329,7 @@ fn path() -> Option<std::path::PathBuf> {
 
 fn load() -> Stored {
     let mut s: Stored = path()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|p| crate::state_io::read_json("play from another device", &p))
         .unwrap_or_default();
     if s.secret.len() != 43 || !b64url_ok(&s.secret) {
         s.secret = crate::join_net::random_b64(32).unwrap_or_default();

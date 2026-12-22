@@ -98,9 +98,7 @@ impl DriveNameStore {
             return Self::in_memory();
         };
         let path = dir.join(FILE);
-        let names = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<DriveNamesFile>(&b).ok())
+        let names = crate::state_io::read_json::<DriveNamesFile>("drive names", &path)
             .map(|f| f.names)
             .unwrap_or_default();
         DriveNameStore {

@@ -105,6 +105,14 @@ pub fn split_lines(buf: &[u8], carry: &mut Vec<u8>) -> Vec<String> {
     out
 }
 
+/// The helper's line for a question it answered with "not there" (a folder looked for on a drive
+/// that has none). An ordinary answer, and four fifths of a real log: copying each one buried the
+/// lines that say why a helper stopped.
+fn not_there_line(line: &str) -> bool {
+    line.starts_with("[ava1] rpc method ")
+        && (line.ends_with("_errno_2") || line.ends_with("fs_read_stat_failed"))
+}
+
 pub fn line_event(console: &str, line: &str) -> Event {
     let (level, code) = if line.starts_with("[fatal]") {
         (Level::Error, "helper_fatal")
@@ -232,7 +240,9 @@ pub fn mirror_pass(
     let head_now = read_from(src, LOG, 0, HEAD as u64)?;
     let mut emit_all = |bytes: &[u8], carry: &mut Vec<u8>| {
         for line in split_lines(bytes, carry) {
-            emit(line_event(host, &line));
+            if !not_there_line(&line) {
+                emit(line_event(host, &line));
+            }
         }
     };
     let start = match plan(cur, size, &head_now) {
@@ -856,6 +866,18 @@ mod tests {
         let mut carry = Vec::new();
         let got = split_lines(&many, &mut carry);
         assert_eq!((got.len(), got[999].as_str()), (1000, "l999"));
+    }
+
+    #[test]
+    fn only_not_there_answers_are_left_out() {
+        let m = |c: &str| format!("[ava1] rpc method 33 -> status 12, 27 byte cause: {c}");
+        assert!(not_there_line(&m("fs_list_dir_opendir_errno_2")));
+        assert!(not_there_line(&m("fs_read_stat_failed")));
+        assert!(!not_there_line(&m("fs_list_dir_opendir_errno_13")));
+        assert!(!not_there_line(&m("fs_list_dir_opendir_errno_12")));
+        assert!(!not_there_line(
+            "[fatal] signal 11 while serving fs_read_stat_failed"
+        ));
     }
 
     #[test]

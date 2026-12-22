@@ -634,7 +634,14 @@ fn read_stored(path: &std::path::Path) -> Vec<Item> {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(e) => {
-            crate::log_warn!("queue: cannot read {}: {e}", path.display());
+            // Set aside too: the next change writes this file, with only the new items in it.
+            let aside = path.with_extension("json.unreadable");
+            let kept = std::fs::rename(path, &aside).is_ok();
+            crate::log_warn!(
+                "queue: cannot read {}: {e}{}",
+                path.display(),
+                if kept { "; moved aside" } else { "" }
+            );
             return Vec::new();
         }
     };

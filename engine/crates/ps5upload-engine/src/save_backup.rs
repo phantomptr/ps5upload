@@ -2634,6 +2634,22 @@ pub(crate) fn put_in_place(
     // its own entries there: only those go.
     let place = crate::ps2_saves::place_of(save_path);
     let folder = place.as_ref().map_or(save_path, |p| p.folder);
+    // Asked again: keeping the current save takes minutes for a large one, and a game opened
+    // meanwhile would write into the save being replaced. Nothing has changed so far.
+    let game = save_writer(save_path, title_id, user_id).map_or(title_id, |w| w.app);
+    let opened = match running_of(host, &crate::emulator_saves::titles_of(game)) {
+        Ok(None) => None,
+        Ok(Some(app)) => Some(format!(
+            "{app} was opened on the PS5 meanwhile. Nothing was changed. Close it, then try again."
+        )),
+        Err(e) => Some(format!("{e}. Nothing was changed.")),
+    };
+    if let Some(why) = opened {
+        if let Some(dir) = &scratch {
+            let _ = cleanup_temp_dir(&dir.to_string_lossy());
+        }
+        return Err(why);
+    }
     // Every name first, then the deletes: a page asked for after a delete would skip some.
     let replaced = (|| {
         let names = save_folder_entries(host, save_path, folder)?;

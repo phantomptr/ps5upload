@@ -34,6 +34,29 @@ fn owner_of(_path: &Path) -> Option<(u32, u32)> {
     None
 }
 
+/// The JSON state file at `path`; None when there is none yet, or when it can't be read. In that
+/// second case it is moved aside (`<name>.bad-<time>`) first: the caller starts empty, and its next
+/// save would otherwise write over what may be the only copy.
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(what: &str, path: &Path) -> Option<T> {
+    let why = match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(v) => return Some(v),
+            Err(e) => format!("is damaged: {e}"),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(e) => format!("is unreadable: {e}"),
+    };
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".bad-{}", crate::now_ms()));
+    let aside = path.with_file_name(name);
+    let kept = match std::fs::rename(path, &aside) {
+        Ok(()) => format!("kept as {}", aside.display()),
+        Err(e) => format!("it could not be set aside: {e}"),
+    };
+    crate::log_warn!("{what}: {} {why}; {kept}", path.display());
+    None
+}
+
 /// [`describe`] as an `io::Error` of the same kind, for functions that return `io::Result`.
 pub fn io_error(what: &str, path: &Path, err: io::Error) -> io::Error {
     io::Error::new(err.kind(), describe(what, path, &err))
@@ -168,6 +191,28 @@ pub fn startup_folder_problems() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_file_that_does_not_read_is_kept_beside_itself() {
+        let dir = std::env::temp_dir().join(format!("ps5upload-state-io-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("names.json");
+        assert_eq!(read_json::<Vec<u8>>("test", &path), None);
+        std::fs::write(&path, b"[1,2]").unwrap();
+        assert_eq!(read_json::<Vec<u8>>("test", &path), Some(vec![1, 2]));
+        std::fs::write(&path, b"[1,").unwrap();
+        assert_eq!(read_json::<Vec<u8>>("test", &path), None);
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            left.len() == 1 && left[0].starts_with("names.json.bad-"),
+            "{left:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_denied_folder_in_a_container_names_the_user_and_the_chown() {
