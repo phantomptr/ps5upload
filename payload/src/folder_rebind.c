@@ -133,6 +133,9 @@ static int rebind_pass(int first, int may_wait) {
     while ((de = readdir(d)) != NULL) {
         const char *id = de->d_name;
         if (strlen(id) != 9) continue; /* a title id; register_rebind_folder_title checks the rest */
+        /* Asked before each game, not only before the pass: the console may start going down in
+         * between (#1184). */
+        if (power_phase_quiet()) break;
         rebind_seen_t *s = seen_find(id);
         char src[512];
         const char *err = NULL;

@@ -79,6 +79,11 @@ void fsj_register_ops(void);
 typedef void (*fsj_delete_done_fn)(const char *path);
 void fsj_set_delete_done(fsj_delete_done_fn fn);
 
+/* Asked instead of the data plane's may_write when a delete starts: `path` normalised, `asked` as the
+ * request named it. NULL: may_write. */
+typedef int (*fsj_may_delete_fn)(const char *path, const char *asked);
+void fsj_set_may_delete(fsj_may_delete_fn fn);
+
 /* The request-body helpers the operations use (the legacy JSON bodies, read as C text):
  * the string at top-level key `key`, unescaped (1 found, 0 absent, too long or malformed: `out`
  * is then "", never a part of the value), and the

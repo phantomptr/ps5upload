@@ -751,6 +751,14 @@ static void fail_message(const fail_t *f, const char *token, const char *unit) {
                         unit);
 }
 
+static fsj_may_delete_fn g_may_delete;
+void fsj_set_may_delete(fsj_may_delete_fn fn) { __atomic_store_n(&g_may_delete, fn, __ATOMIC_RELEASE); }
+
+static int may_delete(const char *path, const char *asked) {
+    fsj_may_delete_fn fn = __atomic_load_n(&g_may_delete, __ATOMIC_ACQUIRE);
+    return fn ? fn(path, asked) && !path_tree_op_refused(path) : may_write(path);
+}
+
 /* DELETE {"path"}. The path is normalised first (trailing slashes, `//`, `/./` all spell the
  * same folder, and the guards below must see that folder, not its spelling). It refuses a root
  * or a top folder (`/data`, `/mnt/usb0`), anything outside the writable roots, and a mount point:
@@ -758,7 +766,7 @@ static void fail_message(const fail_t *f, const char *token, const char *unit) {
  * tree is counted first so progress has a total, then removed; the walk never enters a nested
  * mount and a partial failure names its first path and how many entries are left. */
 static int op_delete_run(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
-    char path[1024], parent[1024];
+    char path[1024], parent[1024], asked[1024];
     uint64_t bytes = 0, files = 0;
     struct stat st;
     fail_t f, cf;
@@ -784,7 +792,8 @@ static int op_delete_run(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_
         ava1_op_message(c, "fs_delete_missing_path");
         return AVA1_ERR_PROTOCOL;
     }
-    if (fsj_normalize_path(path) != 0 || fsj_path_is_root(path) || !may_write(path)) {
+    snprintf(asked, sizeof asked, "%s", path);
+    if (fsj_normalize_path(path) != 0 || fsj_path_is_root(path) || !may_delete(path, asked)) {
         ava1_op_message(c, "fs_delete_path_not_allowed");
         return AVA1_ERR_PATH;
     }

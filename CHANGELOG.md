@@ -6,6 +6,12 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Copying a save to another PS5 no longer fails on the first try (#1101).** The copy could stop with "fs_delete_path_not_allowed" and then work the second time: if the PS5 refreshed its list of running work just as a file was being deleted, the delete found itself on that list and refused itself. Needs the updated helper on the PS5 you copy to. Not tested on a PS5 yet.
+- **Restarting or turning off the PS5 from PS5Upload stops its background work first (#1184).** Mounting registered folder games again could still start while the console was going down. It now stops as soon as you ask for a restart or power-off, as it already did for rest mode. Not tested on a PS5 yet.
+- **Newer foundations.** The desktop and phone app moved to Tauri 2.13, and the helper reads the PS5's game list with SQLite 3.55. Library updates.
+
+## 13.1.53
+
 - **Play in a background tab or app no longer restarts its picture every few seconds.** The check added in 13.1.52 for a frozen picture took a hidden page for one, which could cut the sound.
 - **Logs in a Bug Report are easier to trust.** Engine lines now carry the time they happened, not the time the window came back to the front; they show up again right after the engine restarts; and looking for a folder that isn't there is no longer logged as a failure.
 - **Split packages numbered with zeros install too.** `Game_00.pkg`, `Game_01.pkg`… are now one package, as they already were in the Collection.

@@ -150,18 +150,25 @@ static void on_job_note(const uint8_t id[16], lease_op_t op, const char *src, co
     pthread_mutex_unlock(&g_note_mu);
 }
 
+/* Under g_note_mu: the oldest delete still held for `path`, as its request named it, or -1. */
+static int noted_delete(const char *path) {
+    int i, pick = -1;
+    for (i = 0; i < NOTED_MAX; i++) {
+        const noted_t *t = &g_noted[i];
+        if (!t->used || t->done || t->op != LEASE_OP_DELETE || strcmp(t->src, path) != 0) continue;
+        if (pick < 0 || t->at < g_noted[pick].at) pick = i;
+    }
+    return pick;
+}
+
 /* A delete ended (fs_jobs.c): its note holds nothing from now on, and its lease leaves the table at
  * once, not at the next refresh (#1101). The oldest delete still held for that path: two deletes of
  * one path end in the order they started. */
 static void on_delete_done(const char *path) {
-    int i, pick = -1;
+    int pick;
     char job[33];
     pthread_mutex_lock(&g_note_mu);
-    for (i = 0; i < NOTED_MAX; i++) {
-        noted_t *t = &g_noted[i];
-        if (!t->used || t->done || t->op != LEASE_OP_DELETE || strcmp(t->src, path) != 0) continue;
-        if (pick < 0 || t->at < g_noted[pick].at) pick = i;
-    }
+    pick = noted_delete(path);
     if (pick >= 0) {
         g_noted[pick].done = 1;
         to_hex(g_noted[pick].id, 16, job);
@@ -832,6 +839,24 @@ int lease_runtime_may_write(const char *path) {
      * check: AVA1 calls may_write with its job-table locks held, and the implicit hook reads that
      * table. */
     return leases_check_quick(&r, 1) != LEASE_CONFLICT;
+}
+
+int lease_runtime_may_delete(const char *path, const char *asked) {
+    lease_req_t r;
+    lease_owner_t self;
+    char key[LEASE_KEY_MAX];
+    int own;
+    if (!path || snprintf(key, sizeof key, "path:%s", path) >= (int)sizeof key) return 1;
+    if (lease_req_fill(&r, key, LEASE_WRITE, 0) != 0) return 1;
+    memset(&self, 0, sizeof self);
+    pthread_mutex_lock(&g_note_mu);
+    own = asked ? noted_delete(asked) : -1;
+    if (own >= 0) {
+        to_hex(g_noted[own].id, 16, self.job);
+        snprintf(self.device, sizeof self.device, "%s", g_noted[own].device);
+    }
+    pthread_mutex_unlock(&g_note_mu);
+    return leases_check_quick_self(&r, 1, own >= 0 ? &self : NULL) != LEASE_CONFLICT;
 }
 
 int lease_runtime_list_json(char *out, size_t cap) {

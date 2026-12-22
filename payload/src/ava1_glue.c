@@ -58,12 +58,12 @@ static int g_data_on;
 
 /* Data-plane jobs (upload root, download root, job.copy source and destination) walk trees, so they refuse the
  * trust store AND its ancestors (path_policy.h: path_tree_op_refused). */
-static int may_write(const char *p) {
+static int write_allowed(const char *p, int free_to_change) {
     /* ...and no new write where a delete, move or install holds it (leases.h): the upload or copy
      * would land in a folder that is going away. Checked when a job opens, never per chunk. */
     const char *why = !is_path_allowed(p)       ? "not a folder the helper writes to"
                       : path_tree_op_refused(p) ? "the helper's own protected folder"
-                      : !lease_runtime_may_write(p) ? "a delete, move or install is using it"
+                      : !free_to_change ? "a delete, move or install is using it"
                                                     : NULL;
     if (why) {
         /* #1101: the refusal used to leave no trace on the PS5; the log names the rule and the
@@ -74,6 +74,11 @@ static int may_write(const char *p) {
     }
     return why == NULL;
 }
+
+static int may_write(const char *p) { return write_allowed(p, lease_runtime_may_write(p)); }
+
+/* fs_jobs.c asks this when a delete starts: its own lease is not in its way (#1101). */
+static int may_delete(const char *p, const char *asked) { return write_allowed(p, lease_runtime_may_delete(p, asked)); }
 
 /* The same rule fs.read uses (runtime.c mgmt_fs_read_allowed): the writable allowlist, the avatar
  * and inserted-disc (#497) read-only carve-outs, or a system partition read when the peer asked for
@@ -309,6 +314,7 @@ int ava1_payload_start(void) {
         memset(&dc, 0, sizeof dc);
         snprintf(dc.jobs_dir, sizeof dc.jobs_dir, "%s", AVA1_JOBS);
         dc.may_write = may_write;
+        fsj_set_may_delete(may_delete);
         dc.may_read = may_read;
         dc.refuse_link = path_tree_op_refused;
         dc.same_device = same_device;
