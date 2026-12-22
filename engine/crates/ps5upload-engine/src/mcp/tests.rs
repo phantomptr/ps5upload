@@ -493,6 +493,27 @@ async fn the_engine_asks_before_a_risky_tool_and_a_no_stops_it() {
 }
 
 #[tokio::test]
+async fn a_form_nobody_answered_is_not_reported_as_a_no() {
+    let server = server();
+    for reply in [
+        json!({"action": "cancel"}),
+        json!({"action": "accept", "content": {}}),
+    ] {
+        let asked = ask_power(&server, "reboot", json!({})).await;
+        let back = json!({
+            "requestState": asked.body["result"]["requestState"],
+            "inputResponses": {"confirm": reply},
+        });
+        let answer = ask_power(&server, "reboot", back).await;
+        let result = &answer.body["result"];
+        assert_eq!(result["isError"], true, "it must not run: {result}");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Nothing was done"), "{text}");
+        assert!(!text.contains("said no"), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn a_yes_for_one_action_does_not_allow_another() {
     let server = server();
     let asked = ask_power(&server, "standby", json!({})).await;

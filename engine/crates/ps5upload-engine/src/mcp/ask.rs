@@ -65,6 +65,44 @@ pub(crate) enum Verdict {
     Ask(Value),
     /// The person said no.
     Declined,
+    /// An answer came back that is neither a yes nor a no, so nobody is known to have decided.
+    Unanswered(NoAnswer),
+}
+
+/// Why an answer decided nothing. The client reports it; whether the form was ever on a screen
+/// is not something the engine can see.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum NoAnswer {
+    /// `cancel`: closed without a choice, or the client gave up by itself.
+    Cancelled,
+    /// `accept` without the field that says what was allowed.
+    Incomplete,
+    /// No action the standard knows.
+    Unreadable,
+}
+
+impl NoAnswer {
+    pub(crate) fn for_log(self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::Incomplete => "accepted without the \"confirm\" field",
+            Self::Unreadable => "not an answer the standard knows",
+        }
+    }
+}
+
+/// Only a sent form with the box ticked is a yes; everything else keeps the tool from running.
+fn verdict_of(answer: &Value) -> Verdict {
+    match answer.get("action").and_then(Value::as_str) {
+        Some("accept") => match answer.get("content").and_then(|c| c.get(KEY)) {
+            Some(Value::Bool(true)) => Verdict::Run,
+            Some(Value::Bool(false)) => Verdict::Declined,
+            _ => Verdict::Unanswered(NoAnswer::Incomplete),
+        },
+        Some("decline") => Verdict::Declined,
+        Some("cancel") => Verdict::Unanswered(NoAnswer::Cancelled),
+        _ => Verdict::Unanswered(NoAnswer::Unreadable),
+    }
 }
 
 impl Asks {
@@ -96,10 +134,7 @@ impl Asks {
         let state = params.get("requestState").and_then(Value::as_str);
         if let (Some(answer), Some(state)) = (answer, state) {
             if self.redeem(state, &digest) {
-                return match answer.get("action").and_then(Value::as_str) {
-                    Some("accept") if answer["content"][KEY] == json!(true) => Verdict::Run,
-                    _ => Verdict::Declined,
-                };
+                return verdict_of(answer);
             }
             // Spent, too old, or for another call: ask again.
         }
@@ -354,22 +389,44 @@ mod tests {
         ));
     }
 
+    /// #1315: a form that was closed or never shown was reported as the user's no.
     #[test]
-    fn anything_but_a_yes_is_a_no() {
+    fn only_a_yes_runs_and_only_a_no_is_called_one() {
+        use NoAnswer::{Cancelled, Incomplete, Unreadable};
         let asks = Asks::new(true);
         let a = args("/data/a");
-        for answer in [
-            json!({"action": "decline"}),
-            json!({"action": "cancel"}),
-            json!({"action": "accept", "content": {"confirm": false}}),
-            json!({"action": "accept"}),
-            json!({"action": "accept", "content": {"confirm": "true"}}),
+        for (answer, wanted) in [
+            (json!({"action": "decline"}), Verdict::Declined),
+            (
+                json!({"action": "accept", "content": {"confirm": false}}),
+                Verdict::Declined,
+            ),
+            (json!({"action": "cancel"}), Verdict::Unanswered(Cancelled)),
+            (json!({"action": "accept"}), Verdict::Unanswered(Incomplete)),
+            (
+                json!({"action": "accept", "content": {}}),
+                Verdict::Unanswered(Incomplete),
+            ),
+            (
+                json!({"action": "accept", "content": {"confirm": "true"}}),
+                Verdict::Unanswered(Incomplete),
+            ),
+            (json!({}), Verdict::Unanswered(Unreadable)),
+            (json!("yes"), Verdict::Unanswered(Unreadable)),
+            (json!({"action": "maybe"}), Verdict::Unanswered(Unreadable)),
         ] {
             let q = ask(&asks, &a);
+            let state = &q["requestState"];
             assert_eq!(
-                reply(&asks, &a, "me", &q["requestState"], answer),
-                Verdict::Declined
+                reply(&asks, &a, "me", state, answer.clone()),
+                wanted,
+                "{answer}"
             );
+            // Whatever it was, it used the question up.
+            assert!(matches!(
+                reply(&asks, &a, "me", state, yes()),
+                Verdict::Ask(_)
+            ));
         }
     }
 
