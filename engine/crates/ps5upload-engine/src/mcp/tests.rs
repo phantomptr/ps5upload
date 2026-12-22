@@ -2371,15 +2371,16 @@ async fn a_sequence_stops_when_the_stream_is_gone_and_lets_go() {
 #[tokio::test]
 async fn waiting_for_stillness_and_for_a_change_that_never_comes() {
     let inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
-    // A load that moves for a few pictures, then holds still.
+    // A load that moves for a few pictures, then holds still. No two alike before that: on a slow
+    // machine the time between two pictures alone can be longer than `stable_ms`.
     let server = server_with(
-        scripted_stream(vec![10, 10, 90, 170, 250, 250], inputs.clone()),
+        scripted_stream(vec![10, 90, 170, 250, 250], inputs.clone()),
         false,
     );
     let result = server
         .tool(
             "rp_wait",
-            json!({"until": "stable", "stable_ms": 300, "timeout_ms": 5000}),
+            json!({"until": "stable", "stable_ms": 300, "timeout_ms": 30000}),
         )
         .await;
     assert!(result.get("isError").is_none(), "{result}");
