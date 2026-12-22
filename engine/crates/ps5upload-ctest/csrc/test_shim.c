@@ -3,6 +3,7 @@
 #endif
 /* Starts the AVA1 server (c/) on the host with a node.info handler, and drives the data layer
  * directly (tests only). An embedder extends it through test_shim.h's hooks. */
+#include <stdatomic.h>
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
@@ -1162,7 +1163,7 @@ static void t_hook(ava1_job_t *j, int point, uint32_t id) {
     if (point == AVA1_HOOK_COMMIT_VERIFIED) {
         __atomic_add_fetch(&g_commit_calls, 1, __ATOMIC_SEQ_CST);
         if (pthread_equal(pthread_self(), j->thread)) __atomic_add_fetch(&g_commit_on_job_thread, 1, __ATOMIC_SEQ_CST);
-        while (__atomic_load_n(&g_hold_commit, __ATOMIC_SEQ_CST) && !__atomic_load_n(&j->stopping, __ATOMIC_SEQ_CST))
+        while (__atomic_load_n(&g_hold_commit, __ATOMIC_SEQ_CST) && !atomic_load_explicit(&j->stopping, memory_order_seq_cst))
             ava1_platform_sleep_ms(2);
     }
     if (__atomic_load_n(&g_trace, __ATOMIC_SEQ_CST)) {
@@ -1792,7 +1793,7 @@ int ava1_test_recv_restart(int crash_at) {
 int ava1_test_recv_page(const uint8_t *page, size_t len) {
     ava1_manifest_page_t p;
     int rc = ava1_manifest_page_decode(page, len, &p);
-    return rc ? rc : ava1_recv_page(g_job, &p);
+    return rc ? rc : ava1_recv_page(g_job, &p, 0);
 }
 
 int ava1_test_recv_end(uint32_t files, uint64_t bytes, const uint8_t hash[32]) {
@@ -1802,15 +1803,15 @@ int ava1_test_recv_end(uint32_t files, uint64_t bytes, const uint8_t hash[32]) {
     e.files = files;
     e.bytes = bytes;
     memcpy(e.manifest_hash, hash, 32);
-    return ava1_recv_end(g_job, &e);
+    return ava1_recv_end(g_job, &e, 0);
 }
 
-int ava1_test_recv_resume(const uint8_t hash[32]) { return ava1_recv_resume(g_job, hash); }
+int ava1_test_recv_resume(const uint8_t hash[32]) { return ava1_recv_resume(g_job, hash, 0); }
 
 /* Holds job.run's reply until the operation it started has finished: the race where an op ends
  * while its "running" reply is being built (it must stay listed for the next job.status). */
 static void wait_op_finished(ava1_job_t *j) {
-    for (int i = 0; i < 2000 && !__atomic_load_n(&j->finished, __ATOMIC_ACQUIRE); i++) usleep(1000);
+    for (int i = 0; i < 2000 && !atomic_load_explicit(&j->finished, memory_order_acquire); i++) usleep(1000);
 }
 void ava1_test_op_hold_reply_until_finished(int on) { ava1_op_test_pre_encode = on ? wait_op_finished : NULL; }
 
@@ -2072,8 +2073,8 @@ static void conclude(uint8_t tag, uint64_t ago_ms) {
     memset(id, tag, 16);
     if (!(j = ava1_job_find(id))) return;
     j->kind = AVA1_JOB_UPLOAD;
-    __atomic_store_n(&j->finished, 1, __ATOMIC_RELEASE);
-    __atomic_store_n(&j->concluded_ms, (ava1_mono_ms() - ago_ms) | 1u, __ATOMIC_RELEASE);
+    atomic_store_explicit(&j->finished, 1, memory_order_release);
+    atomic_store_explicit(&j->concluded_ms, (ava1_mono_ms() - ago_ms) | 1u, memory_order_release);
     ava1_job_put(j);
 }
 
@@ -2109,7 +2110,7 @@ int ava1_test_ended_transfers(const char *jobs_dir) {
         conclude(0x42, 6000);
         memset(id, 0x42, 16);
         if ((j = ava1_job_find(id)) != NULL) {
-            __atomic_store_n(&j->unswept_n, 1, __ATOMIC_RELAXED);
+            atomic_store_explicit(&j->unswept_n, 1, memory_order_relaxed);
             ava1_job_put(j);
         }
         memset(id, 0x40, 16);
@@ -2145,7 +2146,7 @@ int ava1_test_ended_transfers(const char *jobs_dir) {
             ava1_job_reap(ava1_mono_ms() + 11000u);
             if (!rc && !listed(0x46)) rc = -16; /* nor reaped */
             if (!rc && (j = ava1_job_find(id)) != NULL) {
-                __atomic_store_n(&j->settled, 1, __ATOMIC_RELEASE);
+                atomic_store_explicit(&j->settled, 1, memory_order_release);
                 ava1_job_put(j);
                 if (!(j = mk(0x74, SID))) rc = -17;
                 else ava1_job_put(j);
@@ -2165,7 +2166,7 @@ int ava1_test_ended_transfers(const char *jobs_dir) {
         memset(id, 0x45, 16);
         if (!rc && (j = ava1_job_find(id)) != NULL) {
             j->kind = AVA1_JOB_COPY;
-            __atomic_store_n(&j->concluded_ms, ava1_mono_ms() | 1u, __ATOMIC_RELEASE);
+            atomic_store_explicit(&j->concluded_ms, ava1_mono_ms() | 1u, memory_order_release);
             ava1_job_put(j);
             ava1_job_reap(ava1_mono_ms() + 11000u);
             if (!listed(0x45)) rc = -12;
