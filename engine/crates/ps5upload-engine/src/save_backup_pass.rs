@@ -867,7 +867,10 @@ impl Ctx<'_, '_> {
         if after.is_none() {
             self.as_it_is_now(host, entry, &verified);
         }
-        if let Some(file) = zip.file_name().filter(|_| !verified.is_empty() && folder_at.is_none()) {
+        if let Some(file) = zip
+            .file_name()
+            .filter(|_| !verified.is_empty() && folder_at.is_none())
+        {
             self.console.moment(host, entry, &file.to_string_lossy());
         }
         End::Done

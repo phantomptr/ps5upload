@@ -1,6 +1,6 @@
 //! How long each game was played, over time. A PS5 keeps one running total per game and a session
 //! log of a few weeks, so nothing on it can say what was played in a year. This keeps the totals
-//! by day whenever they are read (Activity › Statistics, the games screen, a save backup), so
+//! by day whenever they are read (Activity & Logs › Stats, the games screen, a save backup), so
 //! "this year" is the total now less the total when the year began.
 //!
 //! Kept per PS5 (its own id, not its address) in `play-history.json` of the state folder: a day's

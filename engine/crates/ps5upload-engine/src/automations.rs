@@ -603,7 +603,11 @@ impl Job<'_> {
                     })?;
                 if failed > 0 {
                     // Never "not backed up:" and then nothing.
-                    let why = if why.is_empty() { failed.to_string() } else { why };
+                    let why = if why.is_empty() {
+                        failed.to_string()
+                    } else {
+                        why
+                    };
                     return Err(("backup", why));
                 }
                 Ok(("backed_up", verified.to_string()))

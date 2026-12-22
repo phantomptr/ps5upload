@@ -1,4 +1,4 @@
-// Activity › Statistics: the play time of the connected PS5 as a card to keep or share. The
+// Activity & Logs › Stats: the play time of the connected PS5 as a card to keep or share. The
 // picture holds what is on the card and nothing about the PS5 or its users.
 import { useEffect, useRef, useState } from "react";
 import { Image as ImageIcon, RefreshCw } from "lucide-react";

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { routeEngine, seedConsole } from "./fixtures/engine";
 
-// Activity › Statistics › Play time, on a mocked engine: everything ever, a year only partly known
+// Activity & Logs › Stats › Play time, on a mocked engine: everything ever, a year only partly known
 // says since when, and the card is saved as a picture of its own size.
 
 test("the play time card shows the most played games and saves as a picture", async ({ page }) => {

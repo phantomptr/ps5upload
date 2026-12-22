@@ -140,9 +140,9 @@ mod pkg_install;
 mod pkg_name_api;
 mod pkg_sidecar;
 mod play_app;
-mod play_history;
 mod play_app_install;
 mod play_discovery;
+mod play_history;
 mod pldmgr_api;
 mod profile_image;
 mod ps2_saves;
@@ -14843,10 +14843,7 @@ fn build_app_and_mcp(
             get(home_assistant::get_view).put(home_assistant::put_settings),
         )
         .route("/api/save-backup/list", get(save_backup::get_list))
-        .route(
-            "/api/save-backup/picture",
-            get(save_moments::get_picture),
-        )
+        .route("/api/save-backup/picture", get(save_moments::get_picture))
         // A copy of each backup on the PS5's own internal, M.2 or USB drive.
         .route(
             "/api/save-backup/console/drives",
