@@ -51,6 +51,7 @@ import { payloadCheck, portCheck } from "../api/ps5";
 import { keepAwakeTargets, powerFromCheck } from "../lib/consolePower";
 import { sessionNeedsAttention } from "../lib/consoleSession";
 import { installActivityWiring } from "../state/activityWiring";
+import { installAndroidWidget } from "../lib/androidWidget";
 import { installBgWork } from "../lib/bgWork";
 import { installTaskWiring } from "../state/taskWiring";
 import {
@@ -1820,6 +1821,7 @@ export default function AppShell() {
     // The host's background watcher: job names, page visibility, notification
     // texts, and its wake-ups for the queue (#457). Idempotent; no-op in a browser.
     installBgWork();
+    installAndroidWidget();
     // Subscribe-once: wires the same per-feature stores into the
     // unified Task store (v5 §10). Idempotent — safe to call repeatedly.
     installTaskWiring();

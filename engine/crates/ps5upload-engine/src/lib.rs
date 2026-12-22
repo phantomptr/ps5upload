@@ -139,6 +139,7 @@ mod pkg_install;
 mod pkg_name_api;
 mod pkg_sidecar;
 mod play_app;
+mod play_history;
 mod play_app_install;
 mod play_discovery;
 mod pldmgr_api;
@@ -11029,7 +11030,11 @@ async fn activity_db_query_handler(
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
     let query = q.query;
     let r = tokio::task::spawn_blocking(move || {
-        ps5upload_core::activity::activity_db_query(&addr, &query)
+        let r = ps5upload_core::activity::activity_db_query(&addr, &query);
+        if let (Ok(read), "play_time") = (&r, query.as_str()) {
+            play_history::note(&addr, read);
+        }
+        r
     })
     .await
     .map_err(anyhow::Error::from)
@@ -14830,6 +14835,7 @@ fn build_app_and_mcp(
             "/api/save-backup/folders/restore",
             post(save_folders::post_restore),
         )
+        .route("/api/play-history", get(play_history::get_history))
         .route("/api/save-backup/list", get(save_backup::get_list))
         .route(
             "/api/save-backup/picture",

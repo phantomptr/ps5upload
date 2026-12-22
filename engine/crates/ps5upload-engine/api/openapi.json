@@ -39052,6 +39052,101 @@
         }
       }
     },
+    "/api/play-history": {
+      "get": {
+        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The start of the time asked about (unix seconds).",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Its end, for a time that is over (last year); left out, now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "since": {},
+                    "titles": {
+                      "items": {
+                        "x-rust-type": "_"
+                      },
+                      "type": "array"
+                    },
+                    "whole": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The play time of every game on that PS5: all of it, and what was played since `from` as far as it is known",
+        "tags": [
+          "play-history"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/play/app": {
       "get": {
         "description": "`GET /api/play/app`: PS5Upload Play's socket.",
@@ -68708,6 +68803,9 @@
     },
     {
       "name": "play"
+    },
+    {
+      "name": "play-history"
     },
     {
       "description": "Friends joining a running session. The host's routes answer this computer and PS5UPLOAD_ALLOW_IP addresses.",

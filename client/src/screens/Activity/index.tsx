@@ -22,6 +22,7 @@ import { Tabs } from "../../components/Tabs";
 import { MissedSchedules } from "./MissedSchedules";
 import { RunningEngineJobs } from "../../components/RunningEngineJobs";
 import { RemoteSends } from "./RemoteSends";
+import { PlayTimeCard } from "./PlayTimeCard";
 import { StatsPanel } from "./StatsPanel";
 import { parseActivityTab, stopActionFor, type ActivityTab } from "./activityView";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -82,6 +83,7 @@ export default function ActivityScreen({ embedded = false }: { embedded?: boolea
       { replace: true },
     );
   const scopeHost = otherConsole || activeHost;
+  const statsHost = scopeHost?.trim() ? hostOf(scopeHost) : "";
   const entries = activityForHost(allEntries, scopeHost);
   const profiles = useRosterStore((s) => s.profiles);
   const clear = useActivityHistoryStore((s) => s.clear);
@@ -189,7 +191,12 @@ export default function ActivityScreen({ embedded = false }: { embedded?: boolea
         </div>
       )}
 
-      {view === "stats" && <StatsPanel entries={entries} />}
+      {view === "stats" && (
+        <div className="space-y-6">
+          {statsHost && <PlayTimeCard key={statsHost} host={statsHost} />}
+          <StatsPanel entries={entries} />
+        </div>
+      )}
 
       {/* The unified task projection and legacy operation history are separate
           views. Stacking both produced duplicate rows for the same upload and

@@ -577,6 +577,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/pkg/remote/probe"),
     ("POST", "/api/pkg/upload"),
     ("DELETE", "/api/pkg/upload/{id}"),
+    ("GET", "/api/play-history"),
     ("GET", "/api/play/app"),
     ("POST", "/api/play/app/install"),
     ("GET", "/api/play/app/installed"),

@@ -109,6 +109,9 @@ impl Live<'_> {
                 .map(|l| l.items)
                 .unwrap_or_default(),
             played: ps5upload_core::activity::activity_db_query(self.0, "play_time")
+                .inspect(|r| {
+                    crate::play_history::note(self.0, r);
+                })
                 .map(|r| {
                     r.rows
                         .into_iter()
