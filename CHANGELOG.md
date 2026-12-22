@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.56
 
 - **Linux: the AppImage and the zip work again.** Both held the wrong file in 13.1.55, so PS5Upload did not start. If you updated to 13.1.55 and it no longer opens, download this version once by hand; later updates work as before. The .deb and .rpm were not affected.
 - **PS5s on firmware 14.xx (#1312).** The helper now knows 14.23, and dumping a game can read its files on 14.xx. PS5Upload also leaves the PS5's own payload loader in place there instead of replacing it with one that may not start payloads. Not tested on 14.xx by us yet. Thanks to ZigZagBoi1.
