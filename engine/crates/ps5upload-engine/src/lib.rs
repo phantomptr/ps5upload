@@ -17,6 +17,7 @@
 
 mod activity;
 mod alerts;
+mod automations;
 // Thanks & Support for PS5Upload Play and Minion: GET /api/support (public, from the client's data).
 mod addon_uninstall_api;
 mod ampr_emu_api;
@@ -14372,6 +14373,8 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     mesh_drive::spawn();
     // A console that runs hot, for the person who asked to be told (alerts.rs).
     alerts::spawn_heat_watch();
+    // What the person asked to be done at a time of day, with no window open.
+    automations::spawn();
     pkg_install::spawn_stale_upload_sweep(sweep_installs);
     // What the other devices see of this engine, with no window open to say so.
     mesh_api::spawn_presence(state_jobs_for_presence);
@@ -14542,6 +14545,16 @@ fn build_app_and_mcp(
             post(alerts::post_change).delete(alerts::delete_one),
         )
         .route("/api/alerts/{id}/test", post(alerts::post_test))
+        .route(
+            "/api/automations",
+            get(automations::get_list).post(automations::post_add),
+        )
+        .route(
+            "/api/automations/{id}",
+            post(automations::post_change).delete(automations::delete_one),
+        )
+        .route("/api/automations/{id}/run", post(automations::post_run))
+        .route("/api/automations/{id}/stop", post(automations::post_stop))
         .route("/api/ps5/status", get(ps5_status))
         .route("/api/ps5/connect-timings", get(ps5_connect_timings))
         .route("/api/ps5/link-history", get(ps5_link_history))
