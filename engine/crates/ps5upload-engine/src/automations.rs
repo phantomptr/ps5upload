@@ -697,6 +697,19 @@ fn run_steps(job: &mut Job, steps: &[Step]) -> (Outcome, Vec<StepResult>) {
 
 struct Live;
 
+/// Wakes `console` and signs its user in, for whoever asks outside an automation.
+pub(crate) fn wake_now(console: &str) -> Result<(), String> {
+    Live.wake(console)
+}
+
+/// Puts `console` in rest mode, unless it is in use: the rule every automation follows.
+pub(crate) fn rest_now(console: &str) -> Result<(), String> {
+    match Live.in_use(console)? {
+        Some((why, what)) => Err(format!("left on, it is in use ({why} {what})")),
+        None => Live.rest(console),
+    }
+}
+
 fn v_str(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or_default().to_string()
 }

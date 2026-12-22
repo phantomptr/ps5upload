@@ -429,6 +429,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/games/installed"),
     ("GET", "/api/games/{id}"),
     ("POST", "/api/games/{id}/refresh"),
+    ("GET", "/api/home-assistant"),
+    ("PUT", "/api/home-assistant"),
     ("POST", "/api/host-net/allow-firewall"),
     ("POST", "/api/host-net/open-settings"),
     ("POST", "/api/image/browse"),

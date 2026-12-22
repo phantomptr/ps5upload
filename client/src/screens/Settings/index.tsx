@@ -110,6 +110,7 @@ import { applyBundle, backupBeforeChange, buildBundle } from "../../lib/settings
 import { SettingsBackups } from "./SettingsBackups";
 import { AlertsSettings } from "./AlertsSettings";
 import { AutomationsSettings } from "./AutomationsSettings";
+import { HOME_ASSISTANT, HomeAssistantSettings } from "./HomeAssistantSettings";
 import { TraySettings } from "./TraySettings";
 import { PlayTogetherSettings } from "./PlayTogetherSettings";
 import { TailscaleSettings } from "./TailscaleSettings";
@@ -1048,6 +1049,10 @@ function AppSettingsTab() {
 
         <Section title={tr("auto_title", undefined, "Automations")} full testId="settings-automations">
           <AutomationsSettings />
+        </Section>
+
+        <Section title={HOME_ASSISTANT} full testId="settings-home-assistant">
+          <HomeAssistantSettings />
         </Section>
 
         {/* The reminders from before automations: shown while there are any, so they can be removed. */}

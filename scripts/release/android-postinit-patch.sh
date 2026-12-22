@@ -583,7 +583,10 @@ class TransferService : Service() {
   companion object {
     private const val TAG = "PS5UploadTransfer"
     private const val PROGRESS_ID = 1
-    private const val CH_PROGRESS = "ps5upload_transfers"
+    // Of normal importance with no sound: Android leaves a silent (low) one off the lock screen.
+    // An app cannot raise a channel it made, so this one replaced the low "ps5upload_transfers".
+    private const val CH_PROGRESS = "ps5upload_progress"
+    private const val CH_PROGRESS_OLD = "ps5upload_transfers"
     private const val CH_RESULTS = "ps5upload_results"
     private const val LOCK_MS = 10 * 60 * 1000L
 
@@ -600,7 +603,7 @@ class TransferService : Service() {
       set(title, text, percent)
       tellWidget(ctx, title)
       wanted = true
-      channel(ctx, CH_PROGRESS, channelName, NotificationManager.IMPORTANCE_LOW)
+      progressChannel(ctx, channelName)
       startService(ctx)
     }
 
@@ -672,7 +675,6 @@ class TransferService : Service() {
         .setContentText(text)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
-        .setSilent(true)
         .setCategory(NotificationCompat.CATEGORY_PROGRESS)
         .setContentIntent(openApp(ctx))
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -707,6 +709,25 @@ class TransferService : Service() {
       return PendingIntent.getActivity(
         ctx, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
       )
+    }
+
+    private fun progressChannel(ctx: Context, name: String) {
+      if (Build.VERSION.SDK_INT < 26) return
+      val m = ctx.getSystemService(NotificationManager::class.java) ?: return
+      // Someone who switched the old one off keeps the progress off.
+      val old = m.getNotificationChannel(CH_PROGRESS_OLD)
+      val off = old?.importance == NotificationManager.IMPORTANCE_NONE
+      m.createNotificationChannel(
+        NotificationChannel(
+          CH_PROGRESS, name,
+          if (off) NotificationManager.IMPORTANCE_NONE else NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+          setSound(null, null)
+          enableVibration(false)
+          setShowBadge(false)
+        },
+      )
+      if (old != null) m.deleteNotificationChannel(CH_PROGRESS_OLD)
     }
 
     private fun channel(ctx: Context, id: String, name: String, importance: Int) {

@@ -12560,137 +12560,6 @@
         ],
         "type": "object"
       },
-      "Patch": {
-        "properties": {
-          "close_notice": {
-            "description": "\"After a game is closed\": a notice on the PS5 when the check that follows ends (#1187).",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "console_drive": {
-            "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none (#885).",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "console_keep": {
-            "description": "Versions of each save kept on that drive, 1 to 50; 0: as many as `keep`.",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "decrypted_copy": {
-            "description": "By user: a decrypted copy with each backup of a PS5 save.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "every_hours": {
-            "description": "Hours between interval passes, 1 to 168 (clears `every_minutes`).",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "every_minutes": {
-            "description": "Minutes between interval passes, 10 to 10080 (10 min, 30 min, 1 hour, 6 hours, a day…).",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "folders": {
-            "description": "Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "game_names": {
-            "description": "By user: name a game's new folder after the game too.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "hosts": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "keep": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "layout": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Layout"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "`by_game` or `by_user` (#886)."
-          },
-          "mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Mode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "target": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "users": {
-            "items": {
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "users_skip": {
-            "description": "Console users left out of the backup (with `users` empty: everyone but these).",
-            "items": {
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
       "PatchBody": {
         "properties": {
           "settings": {
@@ -20533,6 +20402,30 @@
         ],
         "type": "object"
       },
+      "Words": {
+        "description": "What the entities are called, in the app's language. Any left out are in English.",
+        "properties": {
+          "cpu": {
+            "type": "string"
+          },
+          "game": {
+            "type": "string"
+          },
+          "rest": {
+            "type": "string"
+          },
+          "soc": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "wake": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "WrappedGameHint": {
         "description": "A game found one level down inside an otherwise-empty wrapper folder.",
         "properties": {
@@ -21514,6 +21407,60 @@
         },
         "type": "object"
       },
+      "engine.home_assistant.Patch": {
+        "description": "What the settings screen sends; what is left out stays.",
+        "properties": {
+          "control": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "description": "Empty takes it away.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "words": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Words"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "engine.image_edit_in_place.CheckReq": {
         "description": "`POST /api/image/edit/check` — whether these edits can go into the image in place, without\nwriting anything (but settling a journal an interrupted edit left).",
         "properties": {
@@ -22274,6 +22221,137 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "engine.save_backup_server.Patch": {
+        "properties": {
+          "close_notice": {
+            "description": "\"After a game is closed\": a notice on the PS5 when the check that follows ends (#1187).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "console_drive": {
+            "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none (#885).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "console_keep": {
+            "description": "Versions of each save kept on that drive, 1 to 50; 0: as many as `keep`.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decrypted_copy": {
+            "description": "By user: a decrypted copy with each backup of a PS5 save.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "every_hours": {
+            "description": "Hours between interval passes, 1 to 168 (clears `every_minutes`).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "every_minutes": {
+            "description": "Minutes between interval passes, 10 to 10080 (10 min, 30 min, 1 hour, 6 hours, a day…).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folders": {
+            "description": "Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "game_names": {
+            "description": "By user: name a game's new folder after the game too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "keep": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Layout"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`by_game` or `by_user` (#886)."
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Mode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "users": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "users_skip": {
+            "description": "Console users left out of the backup (with `users` empty: everyone but these).",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -30071,6 +30149,84 @@
         }
       }
     },
+    "/api/home-assistant": {
+      "get": {
+        "description": "`GET /api/home-assistant` — the settings (never the password) and how the connection is.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The settings (never the password) and how the connection is",
+        "tags": [
+          "home-assistant"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "put": {
+        "description": "`PUT /api/home-assistant` — changes what is sent and leaves the rest.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.home_assistant.Patch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Changes what is sent and leaves the rest",
+        "tags": [
+          "home-assistant"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/host-net/allow-firewall": {
       "post": {
         "description": "POST /api/host-net/allow-firewall — adds an inbound rule for this engine on one network\nprofile through an elevated `netsh` (Windows asks for consent). Refused without `confirm`.",
@@ -35174,6 +35330,12 @@
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {}
+                      },
+                      "type": "object"
                     },
                     {
                       "properties": {
@@ -62835,7 +62997,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Patch"
+                "$ref": "#/components/schemas/engine.save_backup_server.Patch"
               }
             }
           },
@@ -68769,6 +68931,9 @@
     {
       "description": "Health checks, clean-up and network diagnosis.",
       "name": "health"
+    },
+    {
+      "name": "home-assistant"
     },
     {
       "description": "Package installs, and package links the console fetches.",

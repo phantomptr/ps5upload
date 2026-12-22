@@ -88,6 +88,7 @@ mod helper_mirror;
 mod helper_send;
 mod helper_silence;
 mod helper_stop;
+mod home_assistant;
 mod home_restart_api;
 mod host_guard;
 mod host_helper;
@@ -14381,6 +14382,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     alerts::spawn_heat_watch();
     // What the person asked to be done at a time of day, with no window open.
     automations::spawn();
+    home_assistant::spawn();
     pkg_install::spawn_stale_upload_sweep(sweep_installs);
     // What the other devices see of this engine, with no window open to say so.
     mesh_api::spawn_presence(state_jobs_for_presence);
@@ -14836,6 +14838,10 @@ fn build_app_and_mcp(
             post(save_folders::post_restore),
         )
         .route("/api/play-history", get(play_history::get_history))
+        .route(
+            "/api/home-assistant",
+            get(home_assistant::get_view).put(home_assistant::put_settings),
+        )
         .route("/api/save-backup/list", get(save_backup::get_list))
         .route(
             "/api/save-backup/picture",

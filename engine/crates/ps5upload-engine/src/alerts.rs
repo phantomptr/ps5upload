@@ -721,7 +721,7 @@ fn sender() -> Option<&'static mpsc::SyncSender<News>> {
 }
 
 /// The name the person gave `console` in the app, or nothing.
-fn console_name(console: &str) -> String {
+pub(crate) fn console_name(console: &str) -> String {
     let host = ps5upload_core::events::console_host(console);
     let Some(doc) = crate::shared_state::read("consoles").value else {
         return String::new();
@@ -826,7 +826,7 @@ impl Heat {
 }
 
 /// The consoles saved in the app.
-fn saved_consoles() -> Vec<String> {
+pub(crate) fn saved_consoles() -> Vec<String> {
     crate::shared_state::read("consoles")
         .value
         .and_then(|d| d["profiles"].as_array().cloned())
