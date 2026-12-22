@@ -405,7 +405,7 @@ make run-client    # launch the Tauri dev app
 - **`make install-ubuntu`** — Debian / Ubuntu / WSL2: `apt` deps for Tauri
   (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`,
   `libayatana-appindicator3-dev`, `libxdo-dev`, `libasound2-dev`, `libssl-dev`,
-  `build-essential`), Node.js 22 LTS via NodeSource (only if missing),
+  `build-essential`), Node.js 26 LTS via NodeSource (only if missing),
   Rust via rustup, and checksum-verified PS5 Payload SDK v0.50 →
   `~/ps5-payload-sdk`.
 - **`make install-macos`** — macOS: Xcode CLT, Homebrew, `node`, current

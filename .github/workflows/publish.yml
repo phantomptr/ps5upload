@@ -79,7 +79,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -346,7 +346,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -899,7 +899,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -1138,7 +1138,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           check-latest: true
           cache: npm
           cache-dependency-path: client/package-lock.json
@@ -1271,7 +1271,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           check-latest: true
 
       - name: Install ClamAV

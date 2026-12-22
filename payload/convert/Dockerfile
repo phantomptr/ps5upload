@@ -11,14 +11,14 @@
 # tag and SHA-256 as build arguments, so an SDK bump moves the helper and this program together.
 # Forge pins v0.43; nothing in the shim set depends on the SDK release (the syscall numbers in
 # shim/syscalls.S are the console's).
-FROM rust:1.100.0-slim-trixie@sha256:e9d95b74296f7126a83ae3d041aeaba1ff4c478f13abc5cc034fcf7c131c3d4a
+FROM rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates clang-19 lld-19 llvm-19 make curl unzip python3 \
     && rm -rf /var/lib/apt/lists/*
 ENV PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk LLVM_CONFIG=/usr/bin/llvm-config-19
 ENV PATH=/usr/lib/llvm-19/bin:$PATH
 # The image's own toolchain: build-std needs the rust-src patched below, whatever the host has.
-ENV RUSTUP_TOOLCHAIN=1.100.0 RUSTUP_AUTO_INSTALL=0
+ENV RUSTUP_TOOLCHAIN=1.100.1 RUSTUP_AUTO_INSTALL=0
 ARG SDK_TAG
 ARG SDK_SHA256
 RUN test -n "$SDK_TAG" && test -n "$SDK_SHA256" \

@@ -7,7 +7,7 @@
 #   - apt deps for Tauri (libwebkit2gtk-4.1, libgtk-3, librsvg2, libayatana-appindicator3,
 #     libxdo, libssl, build-essential, file, curl, wget, unzip, pkg-config, python3)
 #   - Rust toolchain (rustup, stable, default profile)
-#   - Node.js 22 LTS via NodeSource (only if `node` is missing — keeps existing installs)
+#   - Node.js 26 LTS via NodeSource (only if `node` is missing — keeps existing installs)
 #   - Repository-pinned PS5 Payload SDK (currently v0.50) → $PS5_PAYLOAD_SDK
 #     (default $HOME/ps5-payload-sdk)
 #
@@ -24,7 +24,7 @@ set -euo pipefail
 # PS5_SDK_INSTALL_DIR if you want somewhere else.
 SDK_DIR="${PS5_SDK_INSTALL_DIR:-$HOME/ps5-payload-sdk}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NODE_MAJOR="22"
+NODE_MAJOR="26"
 
 APT_DEPS=(
   # Tauri 2 system libs (matches _check-tauri-system-deps in the root Makefile)

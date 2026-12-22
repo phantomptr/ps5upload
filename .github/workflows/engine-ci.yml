@@ -138,7 +138,7 @@ jobs:
           submodules: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
       - name: Verify downstream files match VERSION
@@ -1088,7 +1088,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -1159,7 +1159,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -1215,7 +1215,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -1283,7 +1283,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           check-latest: true
       - name: Install cargo-audit and cargo-deny
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
@@ -1326,7 +1326,7 @@ jobs:
           submodules: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
 
@@ -1376,7 +1376,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -1451,7 +1451,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -1634,7 +1634,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           check-latest: true
 
       - name: Which tests changed
@@ -1720,7 +1720,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           # Always the newest 22.x (security releases; the runner image can lag).
           check-latest: true
           cache: npm
@@ -1920,7 +1920,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 26
           check-latest: true
 
       - name: Is the app in this tree?
