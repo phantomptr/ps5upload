@@ -444,9 +444,15 @@ static void one_address_cannot_fill_the_server(void) {
     double t0;
     for (i = 0; i < N; i++) idle[i] = dial();
     for (i = 0; i < N; i++) CHECK(idle[i] >= 0);
-    sleep_ms(300);
-    for (i = 0; i < N; i++)
-        if (idle[i] >= 0 && closed_by_server(idle[i], 50)) closed++;
+    /* Looked at together, without waiting on each: 28 waits of 50 ms took most of the idle deadline,
+     * so on a slow machine the server had dropped the idle ones and served the request below. */
+    t0 = now_s();
+    do {
+        sleep_ms(50);
+        closed = 0;
+        for (i = 0; i < N; i++)
+            if (idle[i] >= 0 && closed_by_server(idle[i], 0)) closed++;
+    } while (closed < N - 28 && now_s() - t0 < CONN_S / 2);
     CHECK(closed == N - 28);
 
     /* The same address, over its limit: turned away, at once, not queued. */
