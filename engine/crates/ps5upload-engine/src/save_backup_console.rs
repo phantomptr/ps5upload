@@ -702,7 +702,7 @@ pub async fn get_list(Query(q): Query<ListQuery>) -> Response {
         Ok(list) => Json(json!({
             "drive": drive,
             "kind": drive_kind(&drive),
-            "backups": list,
+            "backups": crate::save_moments::tell(list),
         }))
         .into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),

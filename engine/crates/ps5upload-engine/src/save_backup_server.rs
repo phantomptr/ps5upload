@@ -1797,7 +1797,7 @@ pub async fn get_list(Query(q): Query<ListQuery>) -> Response {
     }
     .await;
     match r {
-        Ok(list) => Json(json!({ "backups": list })).into_response(),
+        Ok(list) => Json(json!({ "backups": crate::save_moments::tell(list) })).into_response(),
         Err(e) => {
             drop_session(&s.target);
             json_error(StatusCode::BAD_GATEWAY, e)

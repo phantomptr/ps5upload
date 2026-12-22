@@ -7,7 +7,7 @@ import { RoomChatBox } from "../components/RoomChatBox";
 import { quickText, unread, hideRude } from "../lib/room/chat";
 import { RoomVoice, micAvailability } from "../lib/room/roomVoice";
 import { voiceForTier } from "../lib/room/voice";
-import { typingIn, useVoiceControls } from "../lib/room/voiceControls";
+import { typingIn, useVoiceControls, VoiceKeys } from "../lib/room/voiceControls";
 import { markRoomTipSeen, roomTipSeen } from "../lib/room/voicePrefs";
 import { useTr } from "../state/lang";
 import { readTier } from "./routeTier";
@@ -114,6 +114,13 @@ export function RoomOverlay({
     setBar(false);
     setOpen((o) => !o);
   }, []);
+  // The big button's hold: a tap let go before the mic is on leaves it silent.
+  const startRef = useRef(startMic);
+  useEffect(() => {
+    startRef.current = startMic;
+  });
+  const touchKeys = useMemo(() => new VoiceKeys(voice, startRef), [voice]);
+  useEffect(() => () => touchKeys.talkUp(), [touchKeys]);
   useVoiceControls({ on: shown && (chatOn || voiceOn), voice, bus: link.chords, mayTalk: micOn, start: startMic, onChat });
   // Enter opens the chat bar (a computer): before the game's own key handling, never while typing.
   useEffect(() => {
@@ -173,10 +180,6 @@ export function RoomOverlay({
     if (live) return voice.stop();
     await startMic();
   };
-  const holdDown = async () => {
-    if (!live) await startMic();
-    if (voice.getState() === "live") voice.hold(true);
-  };
   // A phone: one big mic button (tap: on/off; push to talk: press and hold), a red dot while it
   // sends. With the on-screen controller it is part of the strip, clear of the buttons (#1236).
   const bigMic = micOn && touch && !open && (
@@ -185,13 +188,13 @@ export function RoomOverlay({
       className={`pointer-events-auto ${pad ? "relative h-11 w-11 shrink-0" : "absolute end-3 top-1/3 z-30 h-14 w-14"} flex select-none items-center justify-center rounded-full text-white shadow-lg [-webkit-touch-callout:none] ${onAir ? "bg-red-600" : live ? "bg-black/70 ring-2 ring-white/60" : "bg-black/60"}`}
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (ptt) void holdDown();
+        if (ptt) void touchKeys.talkDown();
       }}
       onPointerUp={(e) => {
         e.stopPropagation();
-        if (ptt) voice.hold(false);
+        if (ptt) touchKeys.talkUp();
       }}
-      onPointerCancel={() => ptt && voice.hold(false)}
+      onPointerCancel={() => ptt && touchKeys.talkUp()}
       onClick={(e) => {
         e.stopPropagation();
         if (!ptt) void toggleMic();

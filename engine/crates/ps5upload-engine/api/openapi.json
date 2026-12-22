@@ -9569,6 +9569,16 @@
         ],
         "type": "object"
       },
+      "Kind": {
+        "description": "How a target is reached.",
+        "enum": [
+          "ntfy",
+          "discord",
+          "telegram",
+          "webhook"
+        ],
+        "type": "string"
+      },
       "KrakenAmpr": {
         "description": "Its AMPR runtime, as `GET /api/ampr` reports it (src/main.rs:500-513): `bundled`,\n`downloaded`, `hand` (the user's own, which it keeps), `missing` or `error`.",
         "properties": {
@@ -11266,6 +11276,44 @@
         ],
         "type": "object"
       },
+      "Moment": {
+        "properties": {
+          "picture": {
+            "description": "The picture's name, for `GET /api/save-backup/picture?name=`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "play_secs": {
+            "description": "The game's play time by then, as the console counts it.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "saved_at": {
+            "description": "When the game wrote the save (unix seconds, the console's clock).",
+            "type": "integer"
+          },
+          "screenshot": {
+            "description": "The picture is a screenshot, not the save's icon.",
+            "type": "boolean"
+          },
+          "words": {
+            "description": "What the game says about the save.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "saved_at"
+        ],
+        "type": "object"
+      },
       "MountResult": {
         "description": "Return shape from FS_MOUNT_ACK.",
         "properties": {
@@ -12510,137 +12558,6 @@
         "required": [
           "drive"
         ],
-        "type": "object"
-      },
-      "Patch": {
-        "properties": {
-          "close_notice": {
-            "description": "\"After a game is closed\": a notice on the PS5 when the check that follows ends (#1187).",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "console_drive": {
-            "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none (#885).",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "console_keep": {
-            "description": "Versions of each save kept on that drive, 1 to 50; 0: as many as `keep`.",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "decrypted_copy": {
-            "description": "By user: a decrypted copy with each backup of a PS5 save.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "every_hours": {
-            "description": "Hours between interval passes, 1 to 168 (clears `every_minutes`).",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "every_minutes": {
-            "description": "Minutes between interval passes, 10 to 10080 (10 min, 30 min, 1 hour, 6 hours, a day…).",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "folders": {
-            "description": "Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "game_names": {
-            "description": "By user: name a game's new folder after the game too.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "hosts": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "keep": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "layout": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Layout"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "`by_game` or `by_user` (#886)."
-          },
-          "mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Mode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "target": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "users": {
-            "items": {
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "users_skip": {
-            "description": "Console users left out of the backup (with `users` empty: everyone but these).",
-            "items": {
-              "minimum": 0,
-              "type": "integer"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
         "type": "object"
       },
       "PatchBody": {
@@ -18328,6 +18245,86 @@
         ],
         "type": "object"
       },
+      "Step": {
+        "description": "One thing it does, in the order given.",
+        "oneOf": [
+          {
+            "description": "Wakes the PS5 (and signs in, when Remote Play is paired) and waits for the helper.",
+            "properties": {
+              "do": {
+                "const": "wake"
+              }
+            },
+            "required": [
+              "do"
+            ],
+            "type": "object"
+          },
+          {
+            "allOf": [
+              {
+                "properties": {
+                  "do": {
+                    "const": "install_folder"
+                  }
+                },
+                "required": [
+                  "do"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "Installs the packages in this folder of the engine's computer that it has not yet\ninstalled there."
+          },
+          {
+            "description": "Runs what waits on the engine's queue for this PS5, paused items included.",
+            "properties": {
+              "do": {
+                "const": "run_queue"
+              }
+            },
+            "required": [
+              "do"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Backs up the saves that changed, the way Saves › Automatic backups is set up.",
+            "properties": {
+              "do": {
+                "const": "back_up_saves"
+              }
+            },
+            "required": [
+              "do"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Rest mode, when nothing on the PS5 stands against it.",
+            "properties": {
+              "do": {
+                "const": "rest"
+              }
+            },
+            "required": [
+              "do"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "StopReq": {
         "properties": {
           "confirm_friends": {
@@ -19056,6 +19053,29 @@
           "token"
         ],
         "type": "object"
+      },
+      "Told": {
+        "allOf": [
+          {
+            "properties": {
+              "moment": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Moment"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/BackupFile"
+          }
+        ],
+        "description": "A backup with what is known about its moment."
       },
       "TraceReq": {
         "properties": {
@@ -20304,6 +20324,55 @@
         ],
         "type": "string"
       },
+      "What": {
+        "description": "What a target can be told. The order is the one the settings show.",
+        "enum": [
+          "install_done",
+          "install_failed",
+          "transfer_done",
+          "transfer_failed",
+          "backup_done",
+          "backup_failed",
+          "too_hot",
+          "automation_done",
+          "automation_failed",
+          "friend_asks"
+        ],
+        "type": "string"
+      },
+      "When": {
+        "description": "When it runs, on the clock of `zone`.",
+        "properties": {
+          "date": {
+            "description": "`YYYY-MM-DD`: that day only, then it switches itself off.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "days": {
+            "description": "0 (Sunday) to 6; empty: every day.",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "time": {
+            "description": "`HH:MM`.",
+            "type": "string"
+          },
+          "zone": {
+            "description": "An IANA name (`America/Los_Angeles`): summer time is then right without anyone's help, and\na NAS whose own clock is on UTC runs at the person's 2:00.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "zone"
+        ],
+        "type": "object"
+      },
       "WhoBody": {
         "properties": {
           "addr": {
@@ -20331,6 +20400,30 @@
         "required": [
           "addr"
         ],
+        "type": "object"
+      },
+      "Words": {
+        "description": "What the entities are called, in the app's language. Any left out are in English.",
+        "properties": {
+          "cpu": {
+            "type": "string"
+          },
+          "game": {
+            "type": "string"
+          },
+          "rest": {
+            "type": "string"
+          },
+          "soc": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "wake": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "WrappedGameHint": {
@@ -20628,6 +20721,121 @@
           "unknown"
         ],
         "type": "string"
+      },
+      "engine.alerts.Input": {
+        "description": "What the settings send. Everything optional, so one switch can be changed on its own.",
+        "properties": {
+          "chat": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/What"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Kind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quiet": {
+            "description": "`null` turns quiet hours off; left out keeps them.",
+            "x-rust-type": "Option<Option<Quiet>>"
+          },
+          "texts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "engine.automations.Input": {
+        "description": "The fields the settings send, each optional when changing one.",
+        "properties": {
+          "console": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "addr",
+              "host"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "when": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/When"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
       },
       "engine.browser_payload.CheckBody": {
         "properties": {
@@ -21194,6 +21402,60 @@
             "type": [
               "string",
               "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "engine.home_assistant.Patch": {
+        "description": "What the settings screen sends; what is left out stays.",
+        "properties": {
+          "control": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "description": "Empty takes it away.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "words": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Words"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -21963,6 +22225,137 @@
         },
         "type": "object"
       },
+      "engine.save_backup_server.Patch": {
+        "properties": {
+          "close_notice": {
+            "description": "\"After a game is closed\": a notice on the PS5 when the check that follows ends (#1187).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "console_drive": {
+            "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none (#885).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "console_keep": {
+            "description": "Versions of each save kept on that drive, 1 to 50; 0: as many as `keep`.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "decrypted_copy": {
+            "description": "By user: a decrypted copy with each backup of a PS5 save.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "every_hours": {
+            "description": "Hours between interval passes, 1 to 168 (clears `every_minutes`).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "every_minutes": {
+            "description": "Minutes between interval passes, 10 to 10080 (10 min, 30 min, 1 hour, 6 hours, a day…).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "folders": {
+            "description": "Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "game_names": {
+            "description": "By user: name a game's new folder after the game too.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "keep": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Layout"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`by_game` or `by_user` (#886)."
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Mode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "users": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "users_skip": {
+            "description": "Console users left out of the backup (with `users` empty: everyone but these).",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "engine.save_folders.RestoreBody": {
         "properties": {
           "addr": {
@@ -22381,6 +22774,302 @@
         "summary": "Set the label shown for a job in the activity list",
         "tags": [
           "jobs"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/alerts": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "events": {},
+                    "targets": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "alerts"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.alerts.Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "alerts"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/alerts/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "alerts"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.alerts.Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "alerts"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/alerts/{id}/test": {
+      "post": {
+        "description": "Sends one message now, whatever is ticked and whatever the hour, and says how it went.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "error": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Sends one message now, whatever is ticked and whatever the hour, and says how it went",
+        "tags": [
+          "alerts"
         ],
         "x-ps5upload": {
           "access": "loopback",
@@ -22825,6 +23514,341 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/automations": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "automations"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.automations.Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "automations"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "host"
+            ],
+            "in": "body",
+            "name": "console",
+            "required": false
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/automations/{id}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "automations"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.automations.Input"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "automations"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "host"
+            ],
+            "in": "body",
+            "name": "console",
+            "required": false
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/automations/{id}/run": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "automations"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/automations/{id}/stop": {
+      "post": {
+        "description": "Stops it after what it is doing now: an install under way is finished, not cut off.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "stopping": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Stops it after what it is doing now: an install under way is finished, not cut off",
+        "tags": [
+          "automations"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
         }
       }
     },
@@ -29121,6 +30145,84 @@
             "name": "addr",
             "required": true
           },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/home-assistant": {
+      "get": {
+        "description": "`GET /api/home-assistant` — the settings (never the password) and how the connection is.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The settings (never the password) and how the connection is",
+        "tags": [
+          "home-assistant"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "put": {
+        "description": "`PUT /api/home-assistant` — changes what is sent and leaves the rest.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.home_assistant.Patch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Changes what is sent and leaves the rest",
+        "tags": [
+          "home-assistant"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
           "response_schema": "json-unknown"
         }
       }
@@ -38109,6 +39211,101 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "none"
+        }
+      }
+    },
+    "/api/play-history": {
+      "get": {
+        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The start of the time asked about (unix seconds).",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Its end, for a time that is over (last year); left out, now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "since": {},
+                    "titles": {
+                      "items": {
+                        "x-rust-type": "_"
+                      },
+                      "type": "array"
+                    },
+                    "whole": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The play time of every game on that PS5: all of it, and what was played since `from` as far as it is known",
+        "tags": [
+          "play-history"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
         }
       }
     },
@@ -60289,7 +61486,7 @@
                       "properties": {
                         "backups": {
                           "items": {
-                            "$ref": "#/components/schemas/BackupFile"
+                            "$ref": "#/components/schemas/Told"
                           },
                           "type": "array"
                         },
@@ -61079,7 +62276,7 @@
                   "properties": {
                     "backups": {
                       "items": {
-                        "$ref": "#/components/schemas/BackupFile"
+                        "$ref": "#/components/schemas/Told"
                       },
                       "type": "array"
                     }
@@ -61250,6 +62447,54 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/picture": {
+      "get": {
+        "description": "`GET /api/save-backup/picture?name=` — the picture of a backup's moment, as the lists name it.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "contentEncoding": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The picture of a backup's moment, as the lists name it",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "binary"
         }
       }
     },
@@ -61752,7 +62997,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Patch"
+                "$ref": "#/components/schemas/engine.save_backup_server.Patch"
               }
             }
           },
@@ -61823,7 +63068,12 @@
                     },
                     {
                       "properties": {
-                        "backups": {}
+                        "backups": {
+                          "items": {
+                            "$ref": "#/components/schemas/Told"
+                          },
+                          "type": "array"
+                        }
                       },
                       "type": "object"
                     }
@@ -67631,7 +68881,13 @@
   ],
   "tags": [
     {
+      "name": "alerts"
+    },
+    {
       "name": "archive"
+    },
+    {
+      "name": "automations"
     },
     {
       "description": "Cheats and cheat repositories.",
@@ -67677,6 +68933,9 @@
       "name": "health"
     },
     {
+      "name": "home-assistant"
+    },
+    {
       "description": "Package installs, and package links the console fetches.",
       "name": "install"
     },
@@ -67709,6 +68968,9 @@
     },
     {
       "name": "play"
+    },
+    {
+      "name": "play-history"
     },
     {
       "description": "Friends joining a running session. The host's routes answer this computer and PS5UPLOAD_ALLOW_IP addresses.",

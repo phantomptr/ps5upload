@@ -7105,6 +7105,8 @@ async fn ask<S: GuestSocket>(
             if meta.viewer { "watch" } else { "play" },
             via.word()
         );
+        // The host may be on the couch with no app in sight: their phone says so, if they want.
+        crate::alerts::tell(crate::alerts::What::FriendAsks, &console, &name, "");
         wait_for_host(socket, &key, &console, id, &name, ip, rx, now, meta.viewer).await
     } else {
         crate::log_at!(
@@ -9620,6 +9622,9 @@ async fn apply_settings(mut b: SettingsBody) -> Response {
         // The phone link's internet link too (phones already in keep playing).
         crate::pad_link::internet_off();
     }
+    // An open room's place on the hub goes by these: "Wi-Fi only" takes it off there now, not
+    // when the room is next opened.
+    crate::join_net::lobby::changed();
     let mut out = serde_json::json!({ "settings": settings_view(&s), "rev": rev });
     if let Some(addr) = b.addr.as_deref().filter(|a| !a.trim().is_empty()) {
         out["guest_profiles"] =

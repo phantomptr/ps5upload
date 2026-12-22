@@ -17,6 +17,7 @@
  * server that caps the reads out at once, and reads that fail mid-window (all out fail together,
  * as a dropped connection does); a refusal mid-window still fails at once; and a session stopped
  * with reads out waits for them before its memory goes (ASan). */
+#include <pthread.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -170,8 +171,39 @@ static int w_read_wait(xfs_t *fs) {
     return 0;
 }
 
+/* A share's handles end with its connection, and the server only forgets them. The files here are
+ * local ones, so what is open on `fs` is closed for it (the last one opened: it has one at a time). */
+static pthread_mutex_t g_open_mu = PTHREAD_MUTEX_INITIALIZER;
+static xfs_t *g_open_fs;
+static void *g_open_fh;
+
+static int w_open_read(xfs_t *fs, const char *path, void **fh) {
+    int rc = g_local->open_read(fs, path, fh);
+    if (rc == 0) {
+        pthread_mutex_lock(&g_open_mu);
+        g_open_fs = fs;
+        g_open_fh = *fh;
+        pthread_mutex_unlock(&g_open_mu);
+    }
+    return rc;
+}
+
+static int w_close(xfs_t *fs, void *fh) {
+    pthread_mutex_lock(&g_open_mu);
+    if (g_open_fh == fh) g_open_fh = NULL;
+    pthread_mutex_unlock(&g_open_mu);
+    return g_local->close(fs, fh);
+}
+
 static int flaky_reconnect(xfs_t *fs) {
-    (void)fs;
+    void *old = NULL;
+    pthread_mutex_lock(&g_open_mu);
+    if (g_open_fs == fs) {
+        old = g_open_fh;
+        g_open_fh = NULL;
+    }
+    pthread_mutex_unlock(&g_open_mu);
+    if (old) (void)g_local->close(fs, old);
     if (g_nq) { /* the fetcher reconnects only once every read it sent is in */
         fprintf(stderr, "FAIL: reconnect with %u read(s) out\n", g_nq);
         g_fail++;
@@ -184,6 +216,8 @@ static void share_init(xfs_t *fs) {
     localfs_init(fs);
     g_local = fs->ops;
     g_ops = *fs->ops;
+    g_ops.open_read = w_open_read;
+    g_ops.close = w_close;
     g_ops.pread = flaky_pread;
     g_ops.reconnect = flaky_reconnect;
     g_ops.close_read = NULL;

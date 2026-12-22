@@ -230,12 +230,26 @@ async fn call_tool(
         {
             Verdict::Run => {}
             Verdict::Ask(question) => return Ok(question),
+            Verdict::Unanswered(why) => {
+                crate::log_warn!(
+                    "mcp: {name} did not run: the AI app's answer to the question was {}",
+                    why.for_log()
+                );
+                return Ok(tools::ToolOutput::error(
+                    "Nothing was done: the question to the user came back without a yes or a no. \
+                     The AI app closed it, or could not show it. The user did not refuse. Tell \
+                     them this and don't try it another way; they can do it in PS5Upload \
+                     themselves, or ask you to try again.",
+                )
+                .to_result());
+            }
             Verdict::Declined => {
+                crate::log_info!("mcp: {name} did not run: the user said no");
                 return Ok(tools::ToolOutput::error(
                     "The user said no, so nothing was done. Do not try it another way: ask what \
                      they want instead.",
                 )
-                .to_result())
+                .to_result());
             }
         }
     }

@@ -494,6 +494,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
@@ -582,7 +583,10 @@ class TransferService : Service() {
   companion object {
     private const val TAG = "PS5UploadTransfer"
     private const val PROGRESS_ID = 1
-    private const val CH_PROGRESS = "ps5upload_transfers"
+    // Of normal importance with no sound: Android leaves a silent (low) one off the lock screen.
+    // An app cannot raise a channel it made, so this one replaced the low "ps5upload_transfers".
+    private const val CH_PROGRESS = "ps5upload_progress"
+    private const val CH_PROGRESS_OLD = "ps5upload_transfers"
     private const val CH_RESULTS = "ps5upload_results"
     private const val LOCK_MS = 10 * 60 * 1000L
 
@@ -597,8 +601,9 @@ class TransferService : Service() {
     @JvmStatic
     fun start(ctx: Context, title: String, text: String, percent: Int, channelName: String) {
       set(title, text, percent)
+      tellWidget(ctx, title)
       wanted = true
-      channel(ctx, CH_PROGRESS, channelName, NotificationManager.IMPORTANCE_LOW)
+      progressChannel(ctx, channelName)
       startService(ctx)
     }
 
@@ -622,6 +627,7 @@ class TransferService : Service() {
     @JvmStatic
     fun update(ctx: Context, title: String, text: String, percent: Int) {
       set(title, text, percent)
+      tellWidget(ctx, title)
       post(ctx, PROGRESS_ID, progressNotification(ctx))
       instance?.refreshLocks()
     }
@@ -644,6 +650,7 @@ class TransferService : Service() {
     @JvmStatic
     fun stop(ctx: Context) {
       wanted = false
+      tellWidget(ctx, null)
       try {
         ctx.stopService(Intent(ctx, TransferService::class.java))
       } catch (e: Exception) {
@@ -658,6 +665,9 @@ class TransferService : Service() {
       percent = p
     }
 
+    // The home screen widget (step 17) shows the same line.
+    private fun tellWidget(ctx: Context, t: String?) = Ps5Widget.transfer(ctx, t, percent)
+
     private fun progressNotification(ctx: Context): Notification {
       val b = NotificationCompat.Builder(ctx, CH_PROGRESS)
         .setSmallIcon(android.R.drawable.stat_sys_upload)
@@ -665,13 +675,30 @@ class TransferService : Service() {
         .setContentText(text)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
-        .setSilent(true)
         .setCategory(NotificationCompat.CATEGORY_PROGRESS)
         .setContentIntent(openApp(ctx))
         .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-      if (percent >= 0) b.setProgress(100, percent, false) else b.setProgress(0, 0, true)
+      bar(b)
+      // Android 16+: a Live Update, on the lock screen and as a chip in the status bar. The keys
+      // are what Notification.Builder.setRequestPromotedOngoing and setShortCriticalText write;
+      // an older Android ignores them.
+      b.addExtras(Bundle().apply {
+        putBoolean("android.requestPromotedOngoing", true)
+        if (percent >= 0) putString("android.shortCriticalText", "$percent%")
+      })
+      // For someone who hides private notifications on the lock screen: the progress, no names.
+      b.setPublicVersion(
+        bar(
+          NotificationCompat.Builder(ctx, CH_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("PS5Upload"),
+        ).build(),
+      )
       return b.build()
     }
+
+    private fun bar(b: NotificationCompat.Builder) =
+      if (percent >= 0) b.setProgress(100, percent, false) else b.setProgress(0, 0, true)
 
     // A tap brings the running app forward, as its launcher icon would.
     private fun openApp(ctx: Context): PendingIntent {
@@ -682,6 +709,25 @@ class TransferService : Service() {
       return PendingIntent.getActivity(
         ctx, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
       )
+    }
+
+    private fun progressChannel(ctx: Context, name: String) {
+      if (Build.VERSION.SDK_INT < 26) return
+      val m = ctx.getSystemService(NotificationManager::class.java) ?: return
+      // Someone who switched the old one off keeps the progress off.
+      val old = m.getNotificationChannel(CH_PROGRESS_OLD)
+      val off = old?.importance == NotificationManager.IMPORTANCE_NONE
+      m.createNotificationChannel(
+        NotificationChannel(
+          CH_PROGRESS, name,
+          if (off) NotificationManager.IMPORTANCE_NONE else NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+          setSound(null, null)
+          enableVibration(false)
+          setShowBadge(false)
+        },
+      )
+      if (old != null) m.deleteNotificationChannel(CH_PROGRESS_OLD)
     }
 
     private fun channel(ctx: Context, id: String, name: String, importance: Int) {
@@ -726,6 +772,8 @@ perms = [
     "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
     "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.WAKE_LOCK",
+    # Android 16+: the progress as a Live Update (granted at install; the person can turn it off).
+    "android.permission.POST_PROMOTED_NOTIFICATIONS",
 ]
 # Exact attribute match: FOREGROUND_SERVICE is a prefix of the typed ones.
 missing = [p for p in perms if f'android:name="{p}"' not in src]
@@ -2308,5 +2356,345 @@ src = src[:idx] + method + src[idx:]
 open(path, "w", encoding="utf-8").write(src)
 PY
 fi
+
+# --- (17) home screen widget: your PS5s at a glance ----------------------
+# Ps5Widget shows up to three of the saved consoles: on, resting or not answering, the game that
+# runs, and a running upload's progress. Android freezes the app (and its engine) in the
+# background, so the widget asks the consoles itself, with the one-packet status question any PS5
+# answers (UDP 9302, as crates/ps5upload-core/src/ddp.rs), every half hour, on a tap of its
+# refresh button and when the app hands over a new list. Names, addresses and words in the app's
+# language come from the page: window.PS5UploadWidget.set(json) (client/src/lib/androidWidget.ts).
+resdir="$root/client/src-tauri/gen/android/app/src/main/res"
+mkdir -p "$resdir/layout" "$resdir/xml" "$resdir/drawable"
+cat >"$resdir/drawable/ps5_widget_bg.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#F21C1C1F" />
+    <corners android:radius="22dp" />
+</shape>
+XML
+cat >"$resdir/drawable/ps5_widget_dot.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#FFFFFFFF" />
+    <size android:width="9dp" android:height="9dp" />
+</shape>
+XML
+cat >"$resdir/drawable/ps5_widget_refresh.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp" android:height="20dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFB8B8BE"
+        android:pathData="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z" />
+</vector>
+XML
+{
+  cat <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="14dp"
+    android:background="@drawable/ps5_widget_bg">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/ps5_widget_title" android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1" android:text="PS5Upload"
+            android:textColor="#FFB8B8BE" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
+        <ImageButton android:id="@+id/ps5_widget_refresh" android:layout_width="40dp"
+            android:layout_height="32dp" android:src="@drawable/ps5_widget_refresh"
+            android:background="@android:color/transparent" android:contentDescription="↻" />
+    </LinearLayout>
+XML
+  for i in 0 1 2; do
+    cat <<XML
+    <LinearLayout android:id="@+id/ps5_widget_row$i" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="horizontal"
+        android:gravity="center_vertical" android:paddingTop="4dp" android:visibility="gone">
+        <ImageView android:id="@+id/ps5_widget_dot$i" android:layout_width="9dp"
+            android:layout_height="9dp" android:src="@drawable/ps5_widget_dot"
+            android:importantForAccessibility="no" />
+        <TextView android:id="@+id/ps5_widget_name$i" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="8dp"
+            android:textColor="#FFFFFFFF" android:textSize="15sp" android:maxLines="1"
+            android:maxWidth="150dp" android:ellipsize="end" />
+        <TextView android:id="@+id/ps5_widget_state$i" android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="8dp" android:gravity="end"
+            android:textColor="#FFB8B8BE" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+XML
+  done
+  cat <<'XML'
+    <LinearLayout android:id="@+id/ps5_widget_job" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical"
+        android:paddingTop="8dp" android:visibility="gone">
+        <TextView android:id="@+id/ps5_widget_job_title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textColor="#FFFFFFFF"
+            android:textSize="13sp" android:maxLines="1" android:ellipsize="middle" />
+        <ProgressBar android:id="@+id/ps5_widget_job_bar" style="@android:style/Widget.Material.ProgressBar.Horizontal"
+            android:layout_width="match_parent" android:layout_height="6dp"
+            android:layout_marginTop="4dp" android:max="100" />
+    </LinearLayout>
+</LinearLayout>
+XML
+} >"$resdir/layout/ps5_widget.xml"
+cat >"$resdir/xml/ps5_widget_info.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="180dp" android:minHeight="80dp"
+    android:minResizeWidth="160dp" android:minResizeHeight="60dp"
+    android:targetCellWidth="3" android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/ps5_widget"
+    android:previewLayout="@layout/ps5_widget"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen" />
+XML
+echo "wrote the widget's layout"
+
+if [ -n "$mainactivity" ]; then
+  cat >"$(dirname "$mainactivity")/Ps5Widget.kt" <<'KT'
+package com.phantomptr.ps5upload
+
+// Written by scripts/release/android-postinit-patch.sh; edit it there.
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import android.view.View
+import android.widget.RemoteViews
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** The home screen widget: the saved PS5s, what each is doing, and a running upload. */
+class Ps5Widget : AppWidgetProvider() {
+  override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) = refresh(ctx)
+
+  override fun onReceive(ctx: Context, intent: Intent) {
+    if (intent.action == ACTION_REFRESH) refresh(ctx) else super.onReceive(ctx, intent)
+  }
+
+  private fun refresh(ctx: Context) {
+    draw(ctx)
+    // Asking takes a moment: the broadcast is kept open for it (Android allows about ten seconds).
+    val pending = goAsync()
+    ask(ctx.applicationContext) { pending.finish() }
+  }
+
+  companion object {
+    private const val TAG = "PS5UploadWidget"
+    private const val ACTION_REFRESH = "com.phantomptr.ps5upload.WIDGET_REFRESH"
+    private const val PREFS = "ps5_widget"
+    private const val DDP_PORT = 9302
+    private const val ROWS = 3
+    private const val GREEN = 0xFF34C759.toInt()
+    private const val AMBER = 0xFFFF9F0A.toInt()
+    private const val GREY = 0xFF6E6E73.toInt()
+
+    private val rows = intArrayOf(R.id.ps5_widget_row0, R.id.ps5_widget_row1, R.id.ps5_widget_row2)
+    private val dots = intArrayOf(R.id.ps5_widget_dot0, R.id.ps5_widget_dot1, R.id.ps5_widget_dot2)
+    private val names = intArrayOf(R.id.ps5_widget_name0, R.id.ps5_widget_name1, R.id.ps5_widget_name2)
+    private val states = intArrayOf(R.id.ps5_widget_state0, R.id.ps5_widget_state1, R.id.ps5_widget_state2)
+
+    // The running upload, as TransferService last said; gone with the process, like the upload.
+    @Volatile private var jobTitle: String? = null
+    @Volatile private var jobPercent = -1
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun widgets(ctx: Context): IntArray = try {
+      AppWidgetManager.getInstance(ctx)?.getAppWidgetIds(ComponentName(ctx, Ps5Widget::class.java)) ?: IntArray(0)
+    } catch (e: Exception) {
+      // A device without widgets (a TV) may refuse the question.
+      IntArray(0)
+    }
+
+    /** The page's list and words: `{"consoles":[{"name","host"}],"words":{"on","rest","off","none"}}`. */
+    fun set(ctx: Context, json: String) {
+      if (json.length > 8192) return
+      val ok = try { JSONObject(json).has("consoles") } catch (e: Exception) { false }
+      if (!ok || prefs(ctx).getString("config", null) == json) return
+      prefs(ctx).edit().putString("config", json).remove("answers").apply()
+      if (widgets(ctx).isEmpty()) return
+      draw(ctx)
+      ask(ctx.applicationContext) {}
+    }
+
+    /** What the transfer notification shows; a null title when nothing runs. */
+    fun transfer(ctx: Context, title: String?, percent: Int) {
+      if (title == jobTitle && percent == jobPercent) return
+      jobTitle = title
+      jobPercent = percent
+      draw(ctx)
+    }
+
+    private fun config(ctx: Context): JSONObject = try {
+      JSONObject(prefs(ctx).getString("config", null) ?: "{}")
+    } catch (e: Exception) {
+      JSONObject()
+    }
+
+    private fun draw(ctx: Context) {
+      val ids = widgets(ctx)
+      if (ids.isEmpty()) return
+      try {
+        val v = RemoteViews(ctx.packageName, R.layout.ps5_widget)
+        val c = config(ctx)
+        val list = c.optJSONArray("consoles") ?: JSONArray()
+        val words = c.optJSONObject("words") ?: JSONObject()
+        val answers = try { JSONObject(prefs(ctx).getString("answers", null) ?: "{}") } catch (e: Exception) { JSONObject() }
+        for (i in 0 until ROWS) {
+          val at = list.optJSONObject(i)
+          v.setViewVisibility(rows[i], if (at == null) View.GONE else View.VISIBLE)
+          if (at == null) continue
+          val a = answers.optJSONObject(at.optString("host"))
+          val code = a?.optInt("code") ?: -1
+          val app = a?.optString("app").orEmpty()
+          v.setTextViewText(names[i], at.optString("name"))
+          v.setTextViewText(states[i], when {
+            code == 200 && app.isNotEmpty() -> app
+            code == 200 -> words.optString("on", "On")
+            code == 620 -> words.optString("rest", "Rest mode")
+            code == 0 -> words.optString("off", "Not answering")
+            else -> "…"
+          })
+          v.setInt(dots[i], "setColorFilter", when (code) { 200 -> GREEN; 620 -> AMBER; else -> GREY })
+        }
+        val at = prefs(ctx).getLong("at", 0L)
+        v.setTextViewText(R.id.ps5_widget_title, when {
+          list.length() == 0 -> words.optString("none", "Open PS5Upload to add your PS5")
+          at > 0L -> "PS5Upload · " + android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(at))
+          else -> "PS5Upload"
+        })
+        val job = jobTitle
+        v.setViewVisibility(R.id.ps5_widget_job, if (job == null) View.GONE else View.VISIBLE)
+        if (job != null) {
+          v.setTextViewText(R.id.ps5_widget_job_title, job)
+          v.setProgressBar(R.id.ps5_widget_job_bar, 100, maxOf(jobPercent, 0), jobPercent < 0)
+        }
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
+          .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        v.setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(ctx, 1, open, flags))
+        val again = Intent(ctx, Ps5Widget::class.java).setAction(ACTION_REFRESH)
+        v.setOnClickPendingIntent(R.id.ps5_widget_refresh, PendingIntent.getBroadcast(ctx, 2, again, flags))
+        AppWidgetManager.getInstance(ctx).updateAppWidget(ids, v)
+      } catch (e: Exception) {
+        Log.w(TAG, "draw: $e")
+      }
+    }
+
+    /** Asks every shown console at once, keeps what they say, and draws it. */
+    private fun ask(ctx: Context, done: () -> Unit) {
+      Thread {
+        try {
+          val list = config(ctx).optJSONArray("consoles") ?: JSONArray()
+          val hosts = (0 until minOf(list.length(), ROWS)).mapNotNull {
+            list.optJSONObject(it)?.optString("host")?.takeIf { h -> h.isNotEmpty() }
+          }.distinct()
+          val answers = JSONObject()
+          val left = CountDownLatch(hosts.size)
+          for (h in hosts) Thread {
+            val a = status(h)
+            synchronized(answers) { answers.put(h, a) }
+            left.countDown()
+          }.start()
+          left.await(7, TimeUnit.SECONDS)
+          val said = synchronized(answers) { answers.toString() }
+          prefs(ctx).edit().putString("answers", said).putLong("at", System.currentTimeMillis()).apply()
+          draw(ctx)
+        } catch (e: Exception) {
+          Log.w(TAG, "ask: $e")
+        } finally {
+          done()
+        }
+      }.start()
+    }
+
+    /** `{"code":200|620|0,"app":name}`; 0: no answer. A lost packet is asked again. */
+    private fun status(host: String): JSONObject {
+      val out = JSONObject().put("code", 0)
+      val ask = "SRCH * HTTP/1.1\ndevice-discovery-protocol-version:00030010\n\u0000".toByteArray()
+      try {
+        DatagramSocket().use { s ->
+          s.soTimeout = 1500
+          val to = InetAddress.getByName(host)
+          val buf = ByteArray(2048)
+          repeat(3) {
+            try {
+              s.send(DatagramPacket(ask, ask.size, to, DDP_PORT))
+              val p = DatagramPacket(buf, buf.size)
+              s.receive(p)
+              if (p.address != to) return@repeat
+              val lines = String(p.data, 0, p.length, Charsets.UTF_8).split('\n')
+              val code = lines[0].trim().split(' ').getOrNull(1)?.toIntOrNull() ?: return@repeat
+              val app = lines.firstOrNull { l -> l.startsWith("running-app-name:") }
+                ?.substringAfter(':')?.trim('\u0000', ' ', '\r').orEmpty()
+              return out.put("code", code).put("app", app.take(80))
+            } catch (e: java.net.SocketTimeoutException) {
+              // Asked again.
+            }
+          }
+        }
+      } catch (e: Exception) {
+        Log.w(TAG, "status: $e")
+      }
+      return out
+    }
+  }
+}
+KT
+  echo "wrote Ps5Widget.kt"
+
+  python3 - "$mainactivity" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+if "PS5UploadWidget" in src:
+    print("MainActivity.kt already exposes PS5UploadWidget — skipping")
+    sys.exit(0)
+anchor = "    super.onWebViewCreate(webView)\n"
+if anchor not in src:
+    sys.exit("::error::onWebViewCreate not found in MainActivity.kt (step 3 must run first)")
+src = src.replace(anchor, anchor + '''    // The home screen widget (step 17): the saved consoles and its words, from the page.
+    webView.addJavascriptInterface(object {
+      @android.webkit.JavascriptInterface
+      fun set(json: String) = Ps5Widget.set(applicationContext, json)
+    }, "PS5UploadWidget")
+''', 1)
+open(path, "w", encoding="utf-8").write(src)
+print("patched MainActivity.kt for the home screen widget (PS5UploadWidget)")
+PY
+fi
+
+python3 - "$manifest" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+if ".Ps5Widget" in src:
+    print("Ps5Widget already declared — skipping")
+else:
+    receiver = ('        <receiver android:name=".Ps5Widget" android:exported="false" android:label="PS5Upload">\n'
+                '            <intent-filter>\n'
+                '                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />\n'
+                '            </intent-filter>\n'
+                '            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ps5_widget_info" />\n'
+                '        </receiver>\n')
+    new = src.replace("    </application>", receiver + "    </application>", 1)
+    if new == src:
+        sys.exit("::error::could not find </application> to declare Ps5Widget")
+    open(path, "w", encoding="utf-8").write(new)
+    print("declared Ps5Widget")
+PY
 
 echo "android post-init patches applied"

@@ -180,6 +180,8 @@ function triggerLabel(trigger: string, tr: Tr): string {
     case "interval":
     case "auto":
       return tr("saves_server_trigger_interval", undefined, "on schedule");
+    case "planned":
+      return tr("auto_title", undefined, "Automations");
     case "continue":
       return tr("backup_trigger_continue", undefined, "Continue");
     case "retry":

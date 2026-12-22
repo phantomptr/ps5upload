@@ -479,6 +479,14 @@ fn settling(phase: u8) -> bool {
     matches!(phase, 1 | 2)
 }
 
+/// Whether the patched build may run on this firmware. It starts programs the way that works up to
+/// 13.xx; from 14.00 on that start is another one, which the loader of a jailbreak for 14.xx
+/// knows and this build does not (#1312). A loader that works is never swapped for one that may
+/// not. Firmware that can't be told is treated as before.
+fn may_run_on(firmware: Option<ps5upload_fpkg::package_limit::Firmware>) -> bool {
+    firmware.is_none_or(|f| f < ps5upload_fpkg::package_limit::Firmware::new(14, 0))
+}
+
 /// Make sure `host` runs the patched elfldr. Needs the helper up (it reads the process list).
 pub fn ensure(host: &str) -> Result<Outcome, String> {
     let mgmt = crate::console_addr(host);
@@ -504,6 +512,20 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
             action: "skipped",
             health: None,
             reason: Some("console_settling"),
+            pid: None,
+        });
+    }
+    let firmware = ps5upload_core::hw::hw_info(&mgmt)
+        .ok()
+        .and_then(|h| crate::game_doctor::firmware_from(h.kernel_fw_version, &h.os));
+    if !may_run_on(firmware) {
+        crate::log_info!(
+            "elfldr on {host}: left as it is, the patched build is not for this firmware"
+        );
+        return Ok(Outcome {
+            action: "skipped",
+            health: None,
+            reason: Some("firmware"),
             pid: None,
         });
     }
@@ -674,6 +696,22 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_ps5_on_14_keeps_its_own_loader() {
+        use super::may_run_on;
+        use crate::game_doctor::firmware_from;
+        for (word, may) in [
+            (0x0510_0000, true),
+            (0x1360_0000, true),
+            (0x1400_0000, false),
+            (0x1423_0000, false),
+            (0x1500_0000, false),
+        ] {
+            assert_eq!(may_run_on(firmware_from(word, "")), may, "{word:#x}");
+        }
+        assert!(may_run_on(None));
+    }
+
     #[test]
     fn a_pid_recorded_on_an_earlier_boot_is_not_ours() {
         use super::installed_this_boot;

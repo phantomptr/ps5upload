@@ -6,6 +6,7 @@ import { GameIcon, Spinner } from "../../components";
 import { formatBytes } from "../../lib/format";
 import { useLangStore, useTr } from "../../state/lang";
 import { mergeBackups, stampLabel, type ListedBackup } from "../GameHub/SaveBackupsList";
+import { MomentPicture, MomentWords } from "../GameHub/SaveMoment";
 import { backupAgo, backupKey } from "./backupStatus";
 import { useSaveGameName, useSaveNames } from "./gameNames";
 import { matchesQuery } from "./saveList";
@@ -184,13 +185,17 @@ function Versions({ b }: { b: LatestBackup }) {
       ) : (
         <ul className="space-y-1">
           {list.map((v) => (
-            <li key={`${v.server ? "s" : "l"}:${v.file}`} className="tabular-nums">
-              {stampLabel(v.stamp, lang)} · {formatBytes(v.size)}
-              {v.server && (
-                <span className="ms-2 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
-                  {tr("save_backup_on_server", undefined, "On the server")}
-                </span>
-              )}
+            <li key={`${v.server ? "s" : "l"}:${v.file}`} className="flex items-center gap-2 tabular-nums">
+              <MomentPicture moment={v.moment} when={stampLabel(v.stamp, lang)} />
+              <span className="min-w-0">
+                <MomentWords moment={v.moment} />
+                {stampLabel(v.stamp, lang)} · {formatBytes(v.size)}
+                {v.server && (
+                  <span className="ms-2 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
+                    {tr("save_backup_on_server", undefined, "On the server")}
+                  </span>
+                )}
+              </span>
             </li>
           ))}
         </ul>

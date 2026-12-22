@@ -16,6 +16,8 @@
 //! The API is the route table in `build_app`, plus the sub-routers it merges.
 
 mod activity;
+mod alerts;
+mod automations;
 // Thanks & Support for PS5Upload Play and Minion: GET /api/support (public, from the client's data).
 mod addon_uninstall_api;
 mod ampr_emu_api;
@@ -86,6 +88,7 @@ mod helper_mirror;
 mod helper_send;
 mod helper_silence;
 mod helper_stop;
+mod home_assistant;
 mod home_restart_api;
 mod host_guard;
 mod host_helper;
@@ -139,6 +142,7 @@ mod pkg_sidecar;
 mod play_app;
 mod play_app_install;
 mod play_discovery;
+mod play_history;
 mod pldmgr_api;
 mod profile_image;
 mod ps2_saves;
@@ -167,6 +171,7 @@ mod save_backup_server;
 mod save_copy;
 mod save_folders;
 mod save_layout;
+mod save_moments;
 mod save_sync;
 mod save_sync_auto;
 mod save_sync_console;
@@ -11026,7 +11031,11 @@ async fn activity_db_query_handler(
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
     let query = q.query;
     let r = tokio::task::spawn_blocking(move || {
-        ps5upload_core::activity::activity_db_query(&addr, &query)
+        let r = ps5upload_core::activity::activity_db_query(&addr, &query);
+        if let (Ok(read), "play_time") = (&r, query.as_str()) {
+            play_history::note(&addr, read);
+        }
+        r
     })
     .await
     .map_err(anyhow::Error::from)
@@ -14369,6 +14378,11 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     save_sync::spawn();
     // Mesh Drive folders are kept in sync here too, app open or not.
     mesh_drive::spawn();
+    // A console that runs hot, for the person who asked to be told (alerts.rs).
+    alerts::spawn_heat_watch();
+    // What the person asked to be done at a time of day, with no window open.
+    automations::spawn();
+    home_assistant::spawn();
     pkg_install::spawn_stale_upload_sweep(sweep_installs);
     // What the other devices see of this engine, with no window open to say so.
     mesh_api::spawn_presence(state_jobs_for_presence);
@@ -14533,6 +14547,22 @@ fn build_app_and_mcp(
             ),
         )
         .route("/api/activity/label", post(activity::label_handler))
+        .route("/api/alerts", get(alerts::get_list).post(alerts::post_add))
+        .route(
+            "/api/alerts/{id}",
+            post(alerts::post_change).delete(alerts::delete_one),
+        )
+        .route("/api/alerts/{id}/test", post(alerts::post_test))
+        .route(
+            "/api/automations",
+            get(automations::get_list).post(automations::post_add),
+        )
+        .route(
+            "/api/automations/{id}",
+            post(automations::post_change).delete(automations::delete_one),
+        )
+        .route("/api/automations/{id}/run", post(automations::post_run))
+        .route("/api/automations/{id}/stop", post(automations::post_stop))
         .route("/api/ps5/status", get(ps5_status))
         .route("/api/ps5/connect-timings", get(ps5_connect_timings))
         .route("/api/ps5/link-history", get(ps5_link_history))
@@ -14807,7 +14837,13 @@ fn build_app_and_mcp(
             "/api/save-backup/folders/restore",
             post(save_folders::post_restore),
         )
+        .route("/api/play-history", get(play_history::get_history))
+        .route(
+            "/api/home-assistant",
+            get(home_assistant::get_view).put(home_assistant::put_settings),
+        )
         .route("/api/save-backup/list", get(save_backup::get_list))
+        .route("/api/save-backup/picture", get(save_moments::get_picture))
         // A copy of each backup on the PS5's own internal, M.2 or USB drive.
         .route(
             "/api/save-backup/console/drives",

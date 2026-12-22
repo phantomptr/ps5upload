@@ -96,6 +96,20 @@ export interface SaveBackupView {
   status: SaveBackupStatus;
 }
 
+/** What a backup shows of the game at that moment, as read off the PS5 when it was made. */
+export interface SaveMoment {
+  /** What the game says about the save ("Slot 1 [Auto] Find Clank · Follow the Phantom"). */
+  words?: string;
+  /** When the game wrote the save (unix seconds). */
+  saved_at: number;
+  /** The game's play time by then, as the PS5 counts it. */
+  play_secs?: number;
+  /** The picture's name, for `pictureUrl`. */
+  picture?: string;
+  /** The picture is a screenshot; otherwise it is the save's own icon. */
+  screenshot?: boolean;
+}
+
 export interface SaveBackupFile {
   file: string;
   title_id: string;
@@ -108,6 +122,8 @@ export interface SaveBackupFile {
   /** The PS5 it was made on (its id), when it is kept in that console's own folder. Left out for
    *  one made before backups were kept per PS5, or by a PS5 that did not say which it is. */
   made_on?: string;
+  /** Left out for a backup made before 13.1.56, or when the PS5 said nothing about it. */
+  moment?: SaveMoment;
 }
 
 /** Takes or restores a backup before it answers. */
@@ -395,6 +411,8 @@ export const saveBackupApi = {
   ) =>
     call<SaveBackupView>("", { method: "PUT", body: JSON.stringify(patch) }),
   runNow: () => call<SaveBackupView>("/run", { ...LONG, method: "POST" }),
+  pictureUrl: (name: string) =>
+    `${getEngineUrl()}/api/save-backup/picture?name=${encodeURIComponent(name)}`,
   list: async (titleId: string) =>
     (await call<{ backups: SaveBackupFile[] }>(`/list?title_id=${encodeURIComponent(titleId)}`)).backups,
   restore: (req: { addr: string; title_id: string; file: string; save_path: string; user_id: number }) =>

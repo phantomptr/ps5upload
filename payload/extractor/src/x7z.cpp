@@ -9,6 +9,7 @@
 
 #include "Common/Common.h"
 
+#include <cstdlib>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>

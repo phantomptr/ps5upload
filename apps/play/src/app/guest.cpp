@@ -475,12 +475,19 @@ void Guest::handle_room_text(const char *t, std::size_t n) noexcept
             const bool mine = in.sid >= 0 && in.sid == view_.room.you_sid;
             if (mine && in.x <= 1)
             {
-                for (int i = chat_.size() - 1; i >= 0; --i)
+                bool shown = false;
+                for (int i = chat_.size() - 1; i >= 0 && !shown; --i)
                     if (chat_.at(i).mine && chat_.at(i).id < 0)
                     {
                         chat_.at(i).id = in.id;
-                        break;
+                        shown = true;
                     }
+                // the same words again were counted on the line already there (Log::add)
+                for (int i = chat_.size() - 1; i >= 0 && !shown; --i)
+                    shown = chat_.at(i).mine && chat_.at(i).quick == in.quick && !std::strcmp(chat_.at(i).text, in.text);
+                // the history came after we sent it, and took the line we had shown with it
+                if (!shown)
+                    chat_.add_line(in, net::now_us(), true);
             }
             else
                 chat_.add_line(in, net::now_us(), mine);

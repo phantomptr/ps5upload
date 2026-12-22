@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ps5upload_core::save_archive::{cleanup_temp_dir, make_temp_dir, zip_folder_noted};
 use ps5upload_core::saves::SaveEntry;
@@ -51,6 +51,8 @@ pub(crate) trait Console {
     fn read_folder(&self, host: &str, path: &str, tmp: &Path) -> Result<(), String>;
     /// The PS5's own id, for a folder backup's note.
     fn console_id(&self, host: &str) -> Option<String>;
+    /// The backup `file` of `entry` is made: keep what it shows (its words, a picture).
+    fn moment(&self, _host: &str, _entry: &SaveEntry, _file: &str) {}
 }
 
 /// The console at a host, through the engine's own routes.
@@ -84,6 +86,9 @@ impl Console for Live {
     }
     fn console_id(&self, host: &str) -> Option<String> {
         local::console_identity(host)
+    }
+    fn moment(&self, host: &str, entry: &SaveEntry, file: &str) {
+        crate::save_moments::note(host, entry, file);
     }
 }
 
@@ -862,6 +867,12 @@ impl Ctx<'_, '_> {
         if after.is_none() {
             self.as_it_is_now(host, entry, &verified);
         }
+        if let Some(file) = zip
+            .file_name()
+            .filter(|_| !verified.is_empty() && folder_at.is_none())
+        {
+            self.console.moment(host, entry, &file.to_string_lossy());
+        }
         End::Done
     }
 
@@ -1462,6 +1473,66 @@ pub(crate) fn plan_share_host(
     Ok(out)
 }
 
+/// The same trouble is said again only after this long: a backup every ten minutes to a NAS that
+/// is off would otherwise say so all night.
+const SAY_AGAIN: Duration = Duration::from_secs(12 * 3600);
+
+/// Whether a run's ending is worth a message: always when it went well (which also settles what
+/// was wrong before), and trouble when it is new.
+fn is_news(
+    said: &mut BTreeMap<&'static str, (String, Instant)>,
+    place: &'static str,
+    trouble: Option<&str>,
+    now: Instant,
+) -> bool {
+    let Some(why) = trouble else {
+        said.remove(place);
+        return true;
+    };
+    let known = said
+        .get(place)
+        .is_some_and(|(w, at)| w == why && now.duration_since(*at) < SAY_AGAIN);
+    if !known {
+        said.insert(place, (why.to_string(), now));
+    }
+    !known
+}
+
+/// What the person's phone is told of a finished run (alerts.rs): a count when all went well, the
+/// first reason when a save has no good copy. A run with nothing to do says nothing.
+pub(crate) fn tell_of(place: &'static str, s: &crate::save_backup_run::Summary) {
+    use crate::alerts::{tell, What};
+    use crate::save_backup_run::RunState;
+    static SAID: std::sync::Mutex<BTreeMap<&'static str, (String, Instant)>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    if s.total == 0 || s.state == RunState::Cancelled {
+        return;
+    }
+    let bad = s.failed > 0 || s.left > 0;
+    let why = s.first_error.clone().or_else(|| s.reason.clone());
+    let trouble = bad.then(|| why.as_deref().unwrap_or_default());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_news(&mut said, place, trouble, Instant::now()) {
+        return;
+    }
+    if bad {
+        let missed = s.failed + s.left;
+        tell(
+            What::BackupFailed,
+            "",
+            "",
+            &format!("{missed}/{}: {}", s.total, why.unwrap_or_default()),
+        );
+    } else {
+        tell(
+            What::BackupDone,
+            "",
+            "",
+            &format!("{}/{}", s.verified, s.total),
+        );
+    }
+}
+
 /// A network-share pass into `run`: plans the saves (`work`), backs each up to the share and the
 /// PS5 drive, and ends the run.
 pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut {
@@ -1563,6 +1634,7 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
         }
     }
     let summary = run.finish(stopped);
+    tell_of("share", &summary);
     ShareOut {
         summary,
         answered,
@@ -1668,6 +1740,24 @@ pub async fn post_continue(axum::Json(b): axum::Json<RunsBody>) -> axum::respons
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_same_trouble_is_said_once_until_it_is_over() {
+        let (mut said, t) = (BTreeMap::new(), Instant::now());
+        let soon = t + Duration::from_secs(600);
+        assert!(is_news(&mut said, "share", Some("no answer"), t));
+        assert!(!is_news(&mut said, "share", Some("no answer"), soon));
+        assert!(is_news(&mut said, "local", Some("no answer"), soon));
+        assert!(is_news(&mut said, "share", Some("disk full"), soon));
+        assert!(is_news(
+            &mut said,
+            "share",
+            Some("disk full"),
+            soon + SAY_AGAIN
+        ));
+        assert!(is_news(&mut said, "share", None, soon));
+        assert!(is_news(&mut said, "share", Some("disk full"), soon));
+    }
+
     use super::*;
     use crate::remote::MemFs;
     use crate::save_backup_console::tests::{vol, with_m2, Fake};

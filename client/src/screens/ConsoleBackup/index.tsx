@@ -30,10 +30,11 @@ import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ResetGuide } from "./Guide";
+import { MatchPane } from "./MatchPane";
 import { restoreAfterConfirm, restoreConfirmOptions } from "./restoreConfirm";
 
 type Tr = ReturnType<typeof useTr>;
-type View = "backup" | "restore" | "guide";
+type View = "backup" | "restore" | "match" | "guide";
 
 function groupName(tr: Tr, id: BackupGroupId): string {
   switch (id) {
@@ -507,6 +508,7 @@ export default function ConsoleBackupScreen() {
   const tabs: { id: View; label: string }[] = [
     { id: "backup", label: tr("cb_tab_backup", undefined, "Back up") },
     { id: "restore", label: tr("cb_tab_restore", undefined, "Restore") },
+    { id: "match", label: tr("cb_tab_match", undefined, "Match another PS5") },
     { id: "guide", label: tr("cb_tab_guide", undefined, "If your PS5 won't start") },
   ];
   const needsConsole = view !== "guide" && !addr;
@@ -540,9 +542,10 @@ export default function ConsoleBackupScreen() {
         <WarningCard title={tr("cb_no_console", undefined, "Connect to a PS5 first.")} />
       )}
       {status && busy && <Progress status={status} onCancel={() => void consoleBackupApi.cancel().then(refresh)} />}
-      {status && !busy && view !== "guide" && status.host === addr && status.state !== "idle" && <Results status={status} />}
+      {status && !busy && (view === "backup" || view === "restore") && status.host === addr && status.state !== "idle" && <Results status={status} />}
       {view === "backup" && addr && <BackupPane addr={addr} status={status} busy={busy} refresh={refresh} />}
       {view === "restore" && addr && <RestorePane addr={addr} busy={busy} refresh={refresh} />}
+      {view === "match" && addr && <MatchPane key={addr} host={addr} />}
       {view === "guide" && <ResetGuide />}
     </div>
   );

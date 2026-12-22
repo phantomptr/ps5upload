@@ -843,7 +843,43 @@ struct Sock {
     s: Arc<UdpSocket>,
     addr: SocketAddr,
     held: Held,
+    /// This computer no longer has its address (another Wi-Fi, a new lease): offered to nobody
+    /// until it is back.
+    gone: bool,
+    reader: tokio::task::JoinHandle<()>,
 }
+
+/// A datagram and the socket (by its place in [`Driver::socks`]) it came in on.
+type Packet = (usize, SocketAddr, Vec<u8>);
+
+/// Hands what arrives on socket `i` to the driver.
+fn read_from(i: usize, s: Arc<UdpSocket>, tx: mpsc::Sender<Packet>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 2048];
+        loop {
+            match s.recv_from(&mut buf).await {
+                Ok((n, from)) => {
+                    if tx.send((i, from, buf[..n].to_vec())).await.is_err() {
+                        return;
+                    }
+                }
+                // An ICMP "port unreachable" from an earlier send shows up here on some
+                // systems (Windows): not the socket's end.
+                Err(_) => {
+                    if tx.is_closed() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+        }
+    })
+}
+
+/// How often this computer's addresses are looked at while a room is open.
+const ADDRS_EVERY: Duration = Duration::from_secs(10);
+/// Sockets kept at most: temporary IPv6 addresses change every day.
+const SOCKS_MAX: usize = 64;
 
 /// The router mapping now: outside address and how it was made.
 pub(crate) static NET_MAPPED: Mutex<Option<(SocketAddr, &'static str)>> = Mutex::new(None);
@@ -1241,41 +1277,23 @@ async fn start() -> Option<Arc<Net>> {
     );
     let (cmd, cmd_rx) = mpsc::unbounded_channel();
     let (pkt_tx, pkt_rx) = mpsc::channel(1024);
-    for (i, s) in socks.iter().enumerate() {
-        let s = s.clone();
-        let tx = pkt_tx.clone();
-        tokio::spawn(async move {
-            let mut buf = vec![0u8; 2048];
-            loop {
-                match s.recv_from(&mut buf).await {
-                    Ok((n, from)) => {
-                        if tx.send((i, from, buf[..n].to_vec())).await.is_err() {
-                            return;
-                        }
-                    }
-                    // An ICMP "port unreachable" from an earlier send shows up here on some
-                    // systems (Windows): not the socket's end.
-                    Err(_) => {
-                        if tx.is_closed() {
-                            return;
-                        }
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                }
-            }
-        });
-    }
     let net = Arc::new(Net { cmd: cmd.clone() });
     let d = Driver {
         socks: socks
             .into_iter()
-            .zip(local)
-            .map(|(s, addr)| Sock {
+            .zip(local.iter().copied())
+            .enumerate()
+            .map(|(i, (s, addr))| Sock {
+                reader: read_from(i, s.clone(), pkt_tx.clone()),
                 s,
                 addr,
                 held: Held::default(),
+                gone: false,
             })
             .collect(),
+        ips: local.iter().map(|a| a.ip()).collect(),
+        looked: Instant::now(),
+        pkt_tx,
         extra: Vec::new(),
         peers: Vec::new(),
         rooms: HashMap::new(),
@@ -1285,6 +1303,7 @@ async fn start() -> Option<Arc<Net>> {
         stun_kept: HashMap::new(),
         cmd: cmd.clone(),
         nat_want: None,
+        nat_task: None,
     };
     tokio::spawn(d.run(cmd_rx, pkt_rx));
     Some(net)
@@ -1329,6 +1348,10 @@ static NEXT_PEER: AtomicU64 = AtomicU64::new(1);
 
 struct Driver {
     socks: Vec<Sock>,
+    /// This computer's addresses when last looked at, best first, and when that was.
+    ips: Vec<IpAddr>,
+    looked: Instant,
+    pkt_tx: mpsc::Sender<Packet>,
     /// Outside candidates (STUN's, the router's), added to every new peer.
     extra: Vec<Candidate>,
     peers: Vec<Peer>,
@@ -1345,6 +1368,8 @@ struct Driver {
     cmd: mpsc::UnboundedSender<Cmd>,
     /// The task keeping the router mapping, while one is wanted.
     nat_want: Option<tokio::sync::watch::Sender<bool>>,
+    /// That task: the next one starts when it has taken its own mapping off the router.
+    nat_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 fn ice_name(s: IceConnectionState) -> &'static str {
@@ -1378,7 +1403,7 @@ impl Driver {
     async fn run(
         mut self,
         mut cmd_rx: mpsc::UnboundedReceiver<Cmd>,
-        mut pkt_rx: mpsc::Receiver<(usize, SocketAddr, Vec<u8>)>,
+        mut pkt_rx: mpsc::Receiver<Packet>,
     ) {
         // Turns in a row without a wait.
         let mut busy = 0u32;
@@ -1401,6 +1426,9 @@ impl Driver {
                 next = next.min(now + HELD_RETRY);
             }
             self.housekeep(now);
+            if !self.rooms.is_empty() && now.duration_since(self.looked) >= ADDRS_EVERY {
+                self.on_addrs(local_ips());
+            }
             if next <= Instant::now() {
                 // A peer has more for its socket now (its share of this turn is out): what came
                 // meanwhile is taken without a wait. The runtime's timer is no way to wait for
@@ -1551,8 +1579,8 @@ impl Driver {
     /// The kinds of candidates this engine gives a guest now (counts only).
     fn local_kinds(&self) -> netcheck::Kinds {
         let mut k = netcheck::Kinds::default();
-        for s in &self.socks {
-            if let Ok(c) = Candidate::host(s.addr, "udp") {
+        for a in self.addrs() {
+            if let Ok(c) = Candidate::host(a, "udp") {
                 k.note(&c, false);
             }
         }
@@ -1593,6 +1621,99 @@ impl Driver {
         self.extra.push(c);
     }
 
+    /// The sockets on addresses this computer has now, the best address first.
+    fn here(&self) -> impl Iterator<Item = (Arc<UdpSocket>, SocketAddr)> + '_ {
+        self.ips.iter().filter_map(|ip| {
+            self.socks
+                .iter()
+                .find(|s| !s.gone && s.addr.ip() == *ip)
+                .map(|s| (s.s.clone(), s.addr))
+        })
+    }
+
+    fn addrs(&self) -> impl Iterator<Item = SocketAddr> + '_ {
+        self.here().map(|(_, a)| a)
+    }
+
+    /// Follows this computer onto another network. The sockets were made once, on the addresses
+    /// it had then: after a change of Wi-Fi or a new address from the router, nobody could join
+    /// over the internet until the engine started again.
+    fn on_addrs(&mut self, ips: Vec<IpAddr>) {
+        self.looked = Instant::now();
+        if ips == self.ips {
+            return;
+        }
+        let mut changed = false;
+        for s in &mut self.socks {
+            let gone = !ips.contains(&s.addr.ip());
+            changed |= gone != s.gone;
+            s.gone = gone;
+        }
+        let port = self.socks.first().map_or(0, |s| s.addr.port());
+        for ip in &ips {
+            if self.socks.iter().any(|s| s.addr.ip() == *ip) {
+                continue;
+            }
+            changed |= self.add_sock(*ip, port);
+        }
+        self.ips = ips;
+        if !changed {
+            return;
+        }
+        crate::log_at!(
+            Info,
+            "together",
+            "join: this computer's network changed; internet guests are now taken on {} address(es)",
+            self.addrs().count()
+        );
+        // What the old network's router and STUN said is not true here: both are asked again.
+        self.extra.clear();
+        self.stun_kept.clear();
+        if self.rooms.len() > self.local_rooms.len() {
+            self.want_mapping(false);
+            self.want_stun(false);
+            self.want_mapping(true);
+            self.want_stun(true);
+        }
+    }
+
+    /// A socket on `ip`, on the same port as the others when it is free there.
+    fn add_sock(&mut self, ip: IpAddr, port: u16) -> bool {
+        // In the place of one whose address is gone, once nobody can still be using it.
+        let free = self
+            .peers
+            .is_empty()
+            .then(|| self.socks.iter().position(|s| s.gone))
+            .flatten();
+        if free.is_none() && self.socks.len() >= SOCKS_MAX {
+            return false;
+        }
+        let made = std::net::UdpSocket::bind((ip, port))
+            .or_else(|_| std::net::UdpSocket::bind((ip, 0)))
+            .and_then(|s| {
+                s.set_nonblocking(true)?;
+                UdpSocket::from_std(s)
+            })
+            .and_then(|s| Ok((s.local_addr()?, Arc::new(s))));
+        let Ok((addr, s)) = made else { return false };
+        let i = free.unwrap_or(self.socks.len());
+        let sock = Sock {
+            reader: read_from(i, s.clone(), self.pkt_tx.clone()),
+            s,
+            addr,
+            held: Held::default(),
+            gone: false,
+        };
+        match self.socks.get_mut(i) {
+            Some(old) => {
+                old.reader.abort();
+                *old = sock;
+            }
+            None => self.socks.push(sock),
+        }
+        true
+    }
+
     /// Asks the STUN servers while an internet room is open ([`keep_stun`], its own task), now
     /// when `want` (a room just opened); stops when not.
     fn want_stun(&mut self, want: bool) {
@@ -1601,7 +1722,7 @@ impl Driver {
             (Some(_), false) => self.stun_ask = None, // its task ends with the sender
             (None, true) => {
                 let (tx, rx) = tokio::sync::watch::channel(0u64);
-                let socks = self.socks.iter().map(|s| (s.s.clone(), s.addr)).collect();
+                let socks = self.here().collect();
                 tokio::spawn(keep_stun(socks, self.stun_pending.clone(), rx));
                 self.stun_ask = Some(tx);
             }
@@ -1620,11 +1741,9 @@ impl Driver {
                 // The address the router sees: the first IPv4 socket's (the one toward the LAN).
                 // UPnP and NAT-PMP map IPv4 ports only. IPv6 has no port to map, but the router's
                 // firewall is asked to let the engine's port in where it speaks PCP (nat.rs).
-                let v4 = self.socks.iter().map(|s| s.addr).find(|a| a.is_ipv4());
+                let v4 = self.addrs().find(|a| a.is_ipv4());
                 let v6: Vec<SocketAddr> = self
-                    .socks
-                    .iter()
-                    .map(|s| s.addr)
+                    .addrs()
                     .filter(|a| a.is_ipv6() && !outside_shared(a.ip()))
                     .collect();
                 if v4.is_none() && v6.is_empty() {
@@ -1633,7 +1752,14 @@ impl Driver {
                 let (tx, rx) = tokio::sync::watch::channel(true);
                 self.nat_want = Some(tx);
                 NET_ASKED.store(false, std::sync::atomic::Ordering::Relaxed);
-                tokio::spawn(keep_mapping(v4, v6, rx, self.cmd.clone()));
+                let (before, cmd) = (self.nat_task.take(), self.cmd.clone());
+                self.nat_task = Some(tokio::spawn(async move {
+                    // It ends by taking its port off the router, which is the same port.
+                    if let Some(t) = before {
+                        let _ = t.await;
+                    }
+                    keep_mapping(v4, v6, rx, cmd).await;
+                }));
             }
             _ => {}
         }
@@ -1642,6 +1768,7 @@ impl Driver {
     async fn on_cmd(&mut self, c: Cmd) {
         match c {
             Cmd::RoomOpen(r, kind) => {
+                self.on_addrs(local_ips());
                 self.rooms.insert(r, kind);
                 self.want_mapping(true);
                 self.want_stun(true);
@@ -1650,6 +1777,7 @@ impl Driver {
                 netcheck::kick();
             }
             Cmd::RoomOpenLocal(r, kind) => {
+                self.on_addrs(local_ips());
                 self.rooms.insert(r.clone(), kind);
                 self.local_rooms.insert(r);
             }
@@ -1663,7 +1791,7 @@ impl Driver {
                 }
             }
             Cmd::Socks(tx) => {
-                let _ = tx.send(self.socks.iter().map(|s| (s.s.clone(), s.addr)).collect());
+                let _ = tx.send(self.here().collect());
             }
             Cmd::PeerNet { room, gid, net } => {
                 if let Some(p) = self
@@ -1849,7 +1977,7 @@ impl Driver {
             b = with_track(b);
         }
         let mut rtc = b.build(now);
-        add_host_candidates(&mut rtc, self.socks.iter().map(|s| s.addr));
+        add_host_candidates(&mut rtc, self.addrs().collect::<Vec<_>>());
         for c in &self.extra {
             rtc.add_local_candidate(c.clone());
         }
@@ -3427,5 +3555,68 @@ mod track_tests {
                 None
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod network_change {
+    use super::*;
+
+    /// A driver on `ips`, as start() makes one.
+    fn driver(ips: &[IpAddr]) -> (Driver, mpsc::Receiver<Packet>) {
+        let (cmd, _) = mpsc::unbounded_channel();
+        let (pkt_tx, pkt_rx) = mpsc::channel(16);
+        let mut d = Driver {
+            socks: Vec::new(),
+            ips: Vec::new(),
+            looked: Instant::now(),
+            pkt_tx,
+            extra: Vec::new(),
+            peers: Vec::new(),
+            rooms: HashMap::new(),
+            local_rooms: std::collections::HashSet::new(),
+            stun_pending: StunPending::default(),
+            stun_ask: None,
+            stun_kept: HashMap::new(),
+            cmd,
+            nat_want: None,
+            nat_task: None,
+        };
+        d.on_addrs(ips.to_vec());
+        (d, pkt_rx)
+    }
+
+    #[tokio::test]
+    async fn the_sockets_follow_this_computer_to_another_network_and_back() {
+        let home = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let cafe = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let (mut d, mut pkts) = driver(&[home]);
+        let at_home = d.addrs().next().unwrap();
+        assert_eq!((d.socks.len(), at_home.ip()), (1, home));
+        d.extra.push(
+            Candidate::server_reflexive("198.51.100.7:5000".parse().unwrap(), at_home, "udp")
+                .unwrap(),
+        );
+        // Another network: only its address is offered, and nothing the old router said.
+        d.on_addrs(vec![cafe]);
+        let there: Vec<_> = d.addrs().collect();
+        assert_eq!(there.len(), 1);
+        assert_eq!(there[0].ip(), cafe);
+        assert!(d.extra.is_empty());
+        // What arrives there is heard, under the socket it came in on.
+        let from = UdpSocket::bind((cafe, 0)).await.unwrap();
+        from.send_to(b"hi", there[0]).await.unwrap();
+        let (i, _, data) = tokio::time::timeout(Duration::from_secs(5), pkts.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((d.socks[i].addr, data.as_slice()), (there[0], &b"hi"[..]));
+        // No network for a moment (asleep, Wi-Fi lost), then both: the order is the best first.
+        d.on_addrs(vec![]);
+        assert_eq!(d.addrs().count(), 0);
+        d.on_addrs(vec![home, cafe]);
+        let both: Vec<_> = d.addrs().map(|a| a.ip()).collect();
+        assert_eq!(both, [home, cafe]);
+        assert!(d.socks.len() <= 2, "a place that is free is used again");
     }
 }
