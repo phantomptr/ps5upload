@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.54
 
 - **Copying a save to another PS5 no longer fails on the first try (#1101).** The copy could stop with "fs_delete_path_not_allowed" and then work the second time: if the PS5 refreshed its list of running work just as a file was being deleted, the delete found itself on that list and refused itself. Needs the updated helper on the PS5 you copy to. On a PS5 Pro (FW 13.60), 729 quick writes and deletes in a row were all accepted; a whole save copy has not been tried yet.
 - **Restarting or turning off the PS5 from PS5Upload stops its background work first (#1184).** Mounting registered folder games again could still start while the console was going down. It now stops as soon as you ask for a restart or power-off, as it already did for rest mode. Not tested on a PS5 yet.
