@@ -17,10 +17,7 @@ What's new in ps5upload, written for humans.
 - **Sending the helper:** a moment of bad Wi-Fi no longer counts as the PS5 starting up, which held sends back for a few minutes.
 - **Smaller fixes:** leaving a room while you hold the talk buttons closes the mic; turning Tailscale on or off says why when it fails; two game dumps to a computer at once no longer spoil each other; on FW 4.03, a Remote Play banner setting that could not be applied turns itself off instead of trying again at every start.
 
-These changes were tested on a computer. The ones in the helper have not been tested on a PS5 yet.
-
-- **Play lowers the picture quality a little instead of getting choppy.** When a player's connection can't keep up, the PS5 is now told about it and sends a lighter picture by itself, with no restart. Once the connection keeps up again, the quality climbs back over a few minutes. Before, the PS5 kept sending full quality and the player's picture jumped ahead, skipping frames. Tested on a PS5 Pro (FW 13.60) with a slow test player: the PS5 went from 9.7 to about 7 Mbit/s within seconds and came back up after the player left.
-- **A Play picture that freezes on an iPhone starts again by itself.** In Chrome on an iPhone, the first try could show a frozen game picture until the page was opened again. The page now restarts a picture that stops moving while the game's data keeps arriving. Not tested on an iPhone yet.
+These changes were tested on a computer. On a PS5 Pro (FW 13.60) the new helper was sent and started normally; its fixes for the USB adapter, the Stop button and FW 4.03 have not been tried on a PS5 yet.
 
 ## 13.1.51
 
