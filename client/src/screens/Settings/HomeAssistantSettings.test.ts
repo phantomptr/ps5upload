@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { HomeAssistantView } from "../../api/homeAssistant";
+import { homeAssistant, type HomeAssistantView } from "../../api/homeAssistant";
 import { haPatch, haWords } from "./HomeAssistantSettings";
 
 const words = haWords(((_k: string, _v: unknown, fallback: string) => fallback) as Parameters<typeof haWords>[0]);
@@ -16,7 +16,16 @@ const view: HomeAssistantView = {
   consoles: [],
 };
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe("Settings › Home Assistant", () => {
+  it("reads an answer with nothing in it as switched off, not as a crash", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{}"));
+    expect(await homeAssistant()).toEqual({
+      ...view, enabled: false, host: "", user: "", has_password: false, connected: false,
+    });
+  });
+
   it("leaves the kept password alone unless one is typed", () => {
     const d = { host: " broker.local ", port: "1884", user: " ha ", password: "" };
     const p = haPatch(d, view, words);

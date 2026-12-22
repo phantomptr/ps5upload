@@ -283,6 +283,8 @@ test("a public room: listed with proof of work, read by the website's origin onl
   expect(hubLog).not.toContain(card!.room);
   expect(hubLog).not.toContain("Couch chaos");
   await page.getByTestId("join-leave").click();
+  // The room is closed without asking only once nobody plays; the leave takes a moment to arrive.
+  await expect.poll(async () => (await state()).guests?.[0]?.state ?? "left", { timeout: 10_000 }).toBe("left");
   await api("/api/join/close", { addr: consoleAddr });
 });
 

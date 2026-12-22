@@ -30,7 +30,23 @@ async function call(init?: RequestInit): Promise<HomeAssistantView> {
   const res = await engineFetch(`${getEngineUrl()}/api/home-assistant`, init);
   const body = (await res.json().catch(() => null)) as (HomeAssistantView & { error?: string }) | null;
   if (!res.ok || !body) throw new Error(body?.error || `HTTP ${res.status}`);
-  return body;
+  return whole(body);
+}
+
+/** Every field there, whatever the engine left out: Settings is one screen, and a missing one here
+ *  took all of it down. */
+function whole(b: Partial<HomeAssistantView>): HomeAssistantView {
+  return {
+    enabled: b.enabled === true,
+    host: b.host ?? "",
+    port: b.port ?? 1883,
+    user: b.user ?? "",
+    has_password: b.has_password === true,
+    control: b.control === true,
+    connected: b.connected === true,
+    error: b.error ?? "",
+    consoles: Array.isArray(b.consoles) ? b.consoles : [],
+  };
 }
 
 export const homeAssistant = () => call();

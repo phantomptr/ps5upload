@@ -148,7 +148,7 @@ const live = async (on: boolean) =>
 type RoomState = {
   pending?: Array<{ id: number; name: string }>;
   invite?: { code?: string } | null;
-  guests?: Array<{ name: string; player: number }>;
+  guests?: Array<{ name: string; player: number; state: string }>;
 };
 const roomState = async () =>
   (await api(`/api/join?addr=${consoleAddr}`)) as RoomState;
@@ -537,6 +537,10 @@ test("Join a room from the car: the room code, the ask, let in, playing; Full sc
   await page.mouse.move(940, 640);
   await page.getByTestId("join-leave").click();
   await expect(page.getByTestId("join-name-step")).toBeVisible({ timeout: 20_000 });
+  // Their own name is free again once the leave has arrived.
+  await expect
+    .poll(async () => (await roomState()).guests?.find((g) => g.name === "Car")?.state ?? "left", { timeout: 10_000 })
+    .toBe("left");
   await page.getByTestId("join-watch").click();
   await expect
     .poll(async () => (await roomState()).pending?.[0]?.name, { timeout: 45_000 })

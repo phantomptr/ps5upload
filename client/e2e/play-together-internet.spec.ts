@@ -227,13 +227,19 @@ test("a friend anywhere joins through the hub, is allowed, plays as Player 2 and
   // The picture: the session's stream reaches the guest over the data channel (the keyframe in
   // pieces) and draws.
   const stream = await makeStream(page);
-  for (const msg of stream) {
-    const r = await fetch(`${engine}/e2e/stream`, { method: "POST", body: Uint8Array.from(msg) });
-    expect(r.status).toBe(204);
-  }
+  // Again until it shows, as a PS5 never stops sending: the guest's player may still be starting
+  // when the first ones come, and pictures sent only once would then never be seen.
+  const send = async () => {
+    for (const msg of stream) {
+      const r = await fetch(`${engine}/e2e/stream`, { method: "POST", body: Uint8Array.from(msg) });
+      expect(r.status).toBe(204);
+    }
+  };
   // The pictures come as a video track (13.x); a browser without one draws them on the canvas. Either
   // way what counts is what the friend sees: the last picture's red, in the middle of the page.
   const middle = async () => {
+    await send();
+    await page.waitForTimeout(200);
     const png = await page.screenshot({ clip: { x: 600, y: 400, width: 8, height: 8 } });
     return page.evaluate(async (b64) => {
       const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
@@ -248,6 +254,9 @@ test("a friend anywhere joins through the hub, is allowed, plays as Player 2 and
   // The page asked its own origin for nothing but itself: no /api, no icon, no strings.
   expect(siteRequests).toEqual(["GET /join/"]);
 
+  // The bar hides itself while playing; the mouse brings it back.
+  await page.mouse.move(640, 500);
+  await page.mouse.move(640, 400);
   await page.getByTestId("join-leave").click();
   await expect(page.getByTestId("join-name-step")).toBeVisible();
   await expect.poll(async () => (await state()).guests?.[0]?.state, { timeout: 10_000 }).toBe("left");
