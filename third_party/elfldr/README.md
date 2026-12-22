@@ -4,6 +4,9 @@ Upstream: <https://github.com/ps5-payload-dev/elfldr> (GPLv3+, John Törnblom),
 at commit `02cfe91` ("uri_get_filename: sanity check uri"). The sources here
 are upstream's plus `ps5upload.patch`; `elfldr-ps5.elf` is built from them.
 
+`elfldr.c`, `pt.c` and `pt.h` are from the newer upstream commit `569a642`, which
+starts payloads correctly on firmware 14.xx.
+
 ps5upload sends `elfldr-ps5.elf` to a console's loader port (:9021) to replace
 the standard `elfldr.elf` running there, once per elfldr instance, so the
 console keeps a loader that cannot get stuck (see below).
