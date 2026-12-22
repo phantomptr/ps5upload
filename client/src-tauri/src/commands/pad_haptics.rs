@@ -51,7 +51,7 @@ pub struct Upsampler {
 
 impl Upsampler {
     pub fn push(&mut self, pcm: &[u8], out: &mut VecDeque<[f32; 2]>) {
-        for s in pcm.chunks_exact(4) {
+        for s in pcm.as_chunks::<4>().0 {
             let next = [
                 f32::from(i16::from_le_bytes([s[0], s[1]])) / 32768.0,
                 f32::from(i16::from_le_bytes([s[2], s[3]])) / 32768.0,
