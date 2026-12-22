@@ -330,8 +330,9 @@ fn installed() -> &'static Mutex<Installed> {
 }
 
 /// The pid this engine installed on `host` this boot, from the in-memory table: kept when the
-/// boot it was recorded in and the console's boot now are the same, or when either is unknown
-/// (as before the boot was asked).
+/// boot it was recorded in and the console's boot now are the same, or when no boot was recorded.
+/// A boot that can't be asked now does not vouch for a pid recorded in another one (#1265): the
+/// loader is then asked itself (`silent_client_check`), which tells the two builds apart.
 fn installed_this_boot(entry: Option<(i32, Option<i64>)>, booted_at: Option<i64>) -> Option<i32> {
     let (pid, then) = entry?;
     match (then, booted_at) {
@@ -342,7 +343,8 @@ fn installed_this_boot(entry: Option<(i32, Option<i64>)>, booted_at: Option<i64>
             }),
             Some(now),
         ),
-        _ => Some(pid),
+        (Some(_), None) => None,
+        (None, _) => Some(pid),
     }
 }
 
@@ -690,7 +692,8 @@ mod tests {
         );
         assert_eq!(
             installed_this_boot(Some((107, Some(1_000))), None),
-            Some(107)
+            None,
+            "a boot that can't be asked does not vouch for it"
         );
         assert_eq!(installed_this_boot(None, Some(1_000)), None);
     }

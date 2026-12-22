@@ -60,12 +60,15 @@ export function TailnetFound({
   onAdded,
   onResume,
   resuming = false,
+  resumeError = null,
 }: {
   appTailnet: AppTailnetStatus | null;
   onAdded: (id: string) => void;
   /** Turns this device's paused Tailscale back on. */
   onResume?: () => void;
   resuming?: boolean;
+  /** Why turning it back on failed. */
+  resumeError?: string | null;
 }) {
   const tr = useTr();
   const profiles = useRosterStore((s) => s.profiles);
@@ -135,6 +138,11 @@ export function TailnetFound({
         <Button size="sm" variant="ghost" onClick={() => later({ tailnet_ip: "paused" } as FoundConsole)}>
           {tr("cs_ask_later", undefined, "Later")}
         </Button>
+        {resumeError ? (
+          <p role="alert" className="basis-full text-xs text-[var(--color-bad)]">
+            {resumeError}
+          </p>
+        ) : null}
       </section>
     );
   }

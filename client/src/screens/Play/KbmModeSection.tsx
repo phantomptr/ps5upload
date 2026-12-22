@@ -1,5 +1,7 @@
 import { Button } from "../../components";
+import { hostOf } from "../../lib/addr";
 import { effectiveMode, kbmBlockReason, KBM_MODES, modeUnavailable, type KbmMode } from "../../lib/kbmInput";
+import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 import { useGameControlsStore } from "../../state/gameControls";
 import { rememberedMode, useKbmStore } from "../../state/kbm";
@@ -12,7 +14,11 @@ export function KbmModeSection({ running }: { running: boolean }) {
   const tr = useTr();
   const title = useGameControlsStore((s) => s.title);
   const modes = useKbmStore((s) => s.modes);
-  const caps = useKbmStore((s) => s.caps);
+  // While a game streams they are that console's (useNativeKbm); otherwise only the selected
+  // console's count, not what the one before it said.
+  const host = useConnectionStore((s) => s.host);
+  const allCaps = useKbmStore((s) => s.caps);
+  const caps = allCaps && (running || hostOf(allCaps.host) === hostOf(host ?? "")) ? allCaps : null;
   const status = useKbmStore((s) => s.status);
   const hintNow = useKbmStore((s) => s.hintNow);
   const cycleKey = useKbmStore((s) => shortcutLabel(s.shortcuts.cycle));

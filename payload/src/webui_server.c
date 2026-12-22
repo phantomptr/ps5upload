@@ -57,6 +57,9 @@
 #define WEBUI_QUEUE_DEPTH    32
 #define WEBUI_WAITING_MAX    32      /* connections waiting for their first bytes */
 #define WEBUI_PER_SOURCE_MAX 16      /* one address's connections anywhere in the server: a browser opens 6 */
+/* From the console itself: its own page and every client the USB adapter joins (their real address
+ * comes with their first bytes, after the accept), so up to four browsers' worth. */
+#define WEBUI_LOOPBACK_MAX   28
 /* Requests a LAN address may send: a burst well above a page load with a folder of covers, and a
  * steady pace no person keeps up (a folder upload sends a few a second). rate_gate.h. */
 #define WEBUI_RATE_BURST     400u
@@ -643,9 +646,9 @@ static void report_drops(srv_t *s, drops_t *d) {
         rate_gate_counts(&s->gate, &slow, NULL);
         if (d->queue_full || d->per_source || d->idle_evicted || expired || busy || slow)
             fprintf(stderr,
-                    "webui: connections turned away: %u queue full, %u over %d from one address, "
+                    "webui: connections turned away: %u queue full, %u over the limit from one address, "
                     "%u idle evicted, %u expired in the queue, %u transfers over %d at once, %u asked to slow down\n",
-                    d->queue_full, d->per_source, WEBUI_PER_SOURCE_MAX, d->idle_evicted, expired, busy,
+                    d->queue_full, d->per_source, d->idle_evicted, expired, busy,
                     WEBUI_LONG_MAX, slow);
     }
     memset(d, 0, sizeof *d);
@@ -831,7 +834,8 @@ static void *accept_main(void *arg) {
         c.fd = r;
         c.deadline_ms = mono_ms() + WEBUI_CONN_MS;
         c.src = peer_len >= sizeof peer && peer.sin_family == AF_INET ? ntohl(peer.sin_addr.s_addr) : 0;
-        if (source_count(s, waiting, n_waiting, c.src) >= WEBUI_PER_SOURCE_MAX) {
+        if (source_count(s, waiting, n_waiting, c.src) >=
+            (c.src == 0x7F000001u ? WEBUI_LOOPBACK_MAX : WEBUI_PER_SOURCE_MAX)) {
             close(r);
             drops.per_source++;
             continue;

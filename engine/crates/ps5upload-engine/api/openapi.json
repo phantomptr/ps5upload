@@ -27146,6 +27146,10 @@
                       },
                       "type": "array"
                     },
+                    "latest_seq": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "next_seq": {}
                   },
                   "type": "object"

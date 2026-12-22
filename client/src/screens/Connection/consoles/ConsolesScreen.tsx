@@ -72,7 +72,7 @@ export default function ConsolesScreen() {
   const profiles = useRosterStore((s) => s.profiles);
   const activeId = useRosterStore((s) => s.active_id);
   const setActive = useRosterStore((s) => s.setActive);
-  const { status: appTailnet, setPaused: setTailnetPaused, busy: tailnetBusy } = useTailnet();
+  const { status: appTailnet, setPaused: setTailnetPaused, busy: tailnetBusy, error: tailnetError } = useTailnet();
   const [params, setParams] = useSearchParams();
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const invite = useMemo(() => parseInvite(params.get("invite") ?? ""), [params]);
@@ -163,6 +163,7 @@ export default function ConsolesScreen() {
           onAdded={onAdded}
           onResume={() => void setTailnetPaused(false)}
           resuming={tailnetBusy}
+          resumeError={tailnetError}
         />
         {/* The PS5 stopped answering right after a helper send (#1006, #1016): what to do. */}
         {shown ? <HelperSilenceNotice host={shown.host} /> : null}

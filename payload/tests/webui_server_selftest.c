@@ -434,19 +434,26 @@ static int closed_by_server(int s, int wait_ms) {
     return recv(s, &b, 1, MSG_PEEK) <= 0;
 }
 
-/* One address cannot take the whole server: past its 16 connections the next are closed at once, and
+/* One address cannot take the whole server: past its connections (28 from the console itself, where
+ * the USB adapter's clients come from too; 16 from any other) the next are closed at once, and
  * another address is still served. Once it lets go, it is served again. */
 static void one_address_cannot_fill_the_server(void) {
-    enum { N = 30 };
+    enum { N = 40 };
     int idle[N], i, st, closed = 0;
     char resp[2048];
     double t0;
     for (i = 0; i < N; i++) idle[i] = dial();
     for (i = 0; i < N; i++) CHECK(idle[i] >= 0);
-    sleep_ms(300);
-    for (i = 0; i < N; i++)
-        if (idle[i] >= 0 && closed_by_server(idle[i], 50)) closed++;
-    CHECK(closed == N - 16);
+    /* Looked at together, without waiting on each: 28 waits of 50 ms took most of the idle deadline,
+     * so on a slow machine the server had dropped the idle ones and served the request below. */
+    t0 = now_s();
+    do {
+        sleep_ms(50);
+        closed = 0;
+        for (i = 0; i < N; i++)
+            if (idle[i] >= 0 && closed_by_server(idle[i], 0)) closed++;
+    } while (closed < N - 28 && now_s() - t0 < CONN_S / 2);
+    CHECK(closed == N - 28);
 
     /* The same address, over its limit: turned away, at once, not queued. */
     st = request("/api/x", webui_token(), resp, sizeof resp);

@@ -649,7 +649,7 @@ function MetricRow({
  */
 function TailnetRows({ host }: { host: string }) {
   const tr = useTr();
-  const { status, setPaused, busy } = useTailnet();
+  const { status, setPaused, busy, error } = useTailnet();
   const ps5 = consoleOnTailnet(status, host);
   const self = selfTailnet(status);
   if (!ps5 && self === "none") return null;
@@ -685,7 +685,7 @@ function TailnetRows({ host }: { host: string }) {
             role="switch"
             aria-checked={self !== "paused"}
             disabled={busy}
-            onClick={() => void setPaused(self !== "paused").catch(() => {})}
+            onClick={() => void setPaused(self !== "paused")}
             className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
               self === "paused"
                 ? "border-[var(--glass-edge)] text-[var(--color-muted)]"
@@ -699,6 +699,11 @@ function TailnetRows({ host }: { host: string }) {
                 : tr("v5_home_tailnet_connecting", undefined, "Connecting…")}
           </button>
         </div>
+      ) : null}
+      {error ? (
+        <p className="text-xs text-[var(--color-bad)]" role="alert" data-testid="home-tailnet-error">
+          {error}
+        </p>
       ) : null}
     </>
   );

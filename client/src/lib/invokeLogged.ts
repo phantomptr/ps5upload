@@ -31,6 +31,15 @@ export function goesToEngine(cmd: string): boolean {
   return (ENGINE_HOST_FS_COMMANDS.has(cmd) || ENGINE_NETWORK_COMMANDS.has(cmd)) && !engineIsOnThisDevice();
 }
 
+/** A look for a folder or file that isn't there (autoload folders on every drive, a log a feature
+ *  never wrote): an answer, not a failure. As warnings they were most of a Bug Report's lines. */
+export function isAbsence(cmd: string, msg: string): boolean {
+  return (
+    (cmd === "ps5_list_dir" && /fs_list_dir_opendir_errno_2\b/.test(msg)) ||
+    (cmd === "fs_read_preview" && /\bfs_read_stat_failed\b/.test(msg))
+  );
+}
+
 /**
  * Drop-in replacement for Tauri's `invoke` that leaves a log breadcrumb for
  * every command. This is the single highest-leverage logging change in the
@@ -101,6 +110,10 @@ export async function invoke<T>(
     // process_list_get lines out of 100 warnings, burying the outage they
     // were all describing. First one speaks, repeats stay quiet, a reminder
     // proves it is ongoing, and the success path announces recovery.
+    if (isAbsence(cmd, msg)) {
+      log.debug("cmd", `${cmd}: ${msg}`);
+      throw e;
+    }
     const action = observeInvokeOutcome(cmd, msg, Date.now());
     if (action.kind === "warn") {
       log.warn(

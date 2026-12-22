@@ -127,6 +127,44 @@ describe("a picture that stands still (an iPhone's first try, 13.1.52)", () => {
     for (let i = 0; i < 4; i++) await Promise.resolve();
   };
 
+  it("is left alone in a tab out of sight, where a browser shows no pictures", async () => {
+    vi.useFakeTimers();
+    const doc = document as unknown as { hidden?: boolean };
+    const was = doc.hidden;
+    Object.defineProperty(doc, "hidden", { value: true, configurable: true, writable: true });
+    const bytes = { n: 0 };
+    const t = new TrackPlayer(inner().p as unknown as WatchPlayer | MsePlayer);
+    t.setTrack(live(bytes));
+    for (let i = 0; i < 8; i++) {
+      bytes.n += 50_000;
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+    }
+    t.stats.snapshot();
+    await flush();
+    expect(t.stats.snapshot()).not.toHaveProperty("restarts");
+    Object.defineProperty(doc, "hidden", { value: was, configurable: true, writable: true });
+    t.stop();
+    vi.useRealTimers();
+  });
+
+  it("is left alone after five restarts that brought nothing", async () => {
+    vi.useFakeTimers();
+    const bytes = { n: 0 };
+    const t = new TrackPlayer(inner().p as unknown as WatchPlayer | MsePlayer);
+    t.setTrack(live(bytes));
+    for (let i = 0; i < 60; i++) {
+      bytes.n += 50_000;
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+    }
+    t.stats.snapshot();
+    await flush();
+    expect(t.stats.snapshot()).toMatchObject({ restarts: 5 });
+    t.stop();
+    vi.useRealTimers();
+  });
+
   it("is started again when bytes keep coming and nothing new shows", async () => {
     vi.useFakeTimers();
     const bytes = { n: 0 };

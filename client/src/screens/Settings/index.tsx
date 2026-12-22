@@ -1708,7 +1708,7 @@ function ResetPanel() {
         : tr(
             "reset_confirm_body_browser",
             undefined,
-            "This clears every setting and saved state this browser keeps for PS5Upload, and the page reloads fresh. The engine's own data on the server (console pairings, the Collection, saved servers, backport libraries, install history, logs) is not touched, and nothing on your PS5 is. This can't be undone.",
+            "This clears every setting and saved state this browser keeps for PS5Upload, and the page reloads fresh. The engine's own data on the server (console pairings, the Collection, saved servers, backport libraries, install history, logs) is not touched, and nothing on your PS5 is. Settings shared with other browsers that use this engine go back to their defaults there too. This can't be undone.",
           ),
       confirmLabel: tr("reset_confirm_action", undefined, "Delete everything"),
       destructive: true,

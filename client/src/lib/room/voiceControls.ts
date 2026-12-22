@@ -120,7 +120,7 @@ export function useVoiceControls(o: {
   // Controller chords (the pad loop holds their buttons back from the game while this listens).
   useEffect(() => {
     if (!on) return;
-    return bus.on((e) => {
+    const off = bus.on((e) => {
       if (!answers(voice, id)) return;
       if (e === "chat") return chatRef.current();
       if (!mayTalk) return;
@@ -128,6 +128,11 @@ export function useVoiceControls(o: {
       else if (e === "talk_down") void keys.talkDown();
       else keys.talkUp();
     });
+    // No talk_up comes once this stops listening: let go here, or the mic stays open.
+    return () => {
+      off();
+      keys.talkUp();
+    };
   }, [on, bus, mayTalk, voice, keys, id]);
   // The ` key: before the game's own key handling (capture), never while typing.
   useEffect(() => {

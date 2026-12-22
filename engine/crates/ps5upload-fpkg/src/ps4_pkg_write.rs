@@ -537,7 +537,7 @@ fn entry_id_for_path(rel: &str) -> Option<u32> {
     {
         return Some(0x1400 + n);
     }
-    if let Some(r) = rel.strip_prefix("keymap_rp/") {
+    if let Some(r) = rel.strip_prefix("keymap_rp/").filter(|r| r.is_ascii()) {
         if r.len() == 7 && r.starts_with('0') && r.ends_with(".png") {
             let n = two(&r[1..3])?;
             return (1..=10).contains(&n).then_some(0x1600 + n - 1);

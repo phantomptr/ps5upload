@@ -20,6 +20,7 @@ import { krakenKeptPaths } from "../../lib/krakenGuard";
 import {
   CONSOLE_ROOTS,
   findInPlace,
+  namesInPlace,
   listPlace,
   placeParent,
   placeTransferPath,
@@ -154,7 +155,13 @@ export function TwoPanes({
       // Names already in the destination are named before anything runs. Into the PS5 from
       // this computer or a server, Add files asks about each itself.
       if (route.via !== "upload") {
-        const destNames = toward === "other" ? pane.entries.map((e) => e.name) : ps.names;
+        // The whole folder, not only the page on screen (a name past it was replaced unasked).
+        const destNames =
+          toward === "other"
+            ? pane.more
+              ? await namesInPlace(place, dir).catch(() => pane.entries.map((e) => e.name))
+              : pane.entries.map((e) => e.name)
+            : ps.names;
         const clash = namesAlreadyThere(items.map((i) => i.name), destNames);
         if (clash.length > 0) {
           const ok = await confirm({
@@ -510,6 +517,7 @@ function useOtherPane(here: string, servers: Connection[]) {
       setRevealed(null);
       writeOtherPane({ place: p, path: "" });
       setEntries([]);
+      setMore(null);
       setError(null);
       setPlace(p);
     },

@@ -360,6 +360,14 @@ static void name_note(const cq_item_t *it, const char *reply, int smb) {
     free(why);
 }
 
+/* `it` is a copy taken before its job was asked about: a Stop pressed since then counts too, before
+ * the next step starts (it was missed, and the card went from "Stopping" to "Done"). */
+static void stop_seen(cq_item_t *it) {
+    cq_item_t *live = malloc(sizeof *live);
+    if (live && cq_get(it->id, live) && live->cancel) it->cancel = 1;
+    free(live);
+}
+
 /* Reads the running item's job and moves it along. */
 static void watch(cq_item_t *it, char *reply) {
     char body[CQ_JOB_MAX + 16], state[16], err[CQ_ERR_MAX];
@@ -396,6 +404,7 @@ static void watch(cq_item_t *it, char *reply) {
             /* the archive is on the console: now it is unpacked */
             cq_set_job(it->id, "", 1);
             it->step = 1;
+            stop_seen(it);
             if (!it->cancel) extract_step(it, reply);
             else {
                 drop_stage(it);
@@ -408,6 +417,7 @@ static void watch(cq_item_t *it, char *reply) {
             /* the package is on the console: now the install */
             cq_set_job(it->id, "", 1);
             it->step = 1;
+            stop_seen(it);
             if (!it->cancel) install_step(it, reply);
             else {
                 drop_stage(it);

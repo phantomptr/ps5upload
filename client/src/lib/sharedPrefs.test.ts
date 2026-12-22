@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import settingsApiRs from "../../../engine/crates/ps5upload-engine/src/settings_api.rs?raw";
 
-import { asDoc, MESH_KEYS, mergeEntries, plan, SHARED_KEYS, syncOnce, type Doc, type Entries, type PrefsApi } from "./sharedPrefs";
+import { asDoc, MESH_KEYS, mergeEntries, plan, resetSharedPrefs, SHARED_KEYS, syncOnce, type Doc, type Entries, type PrefsApi } from "./sharedPrefs";
 
 const PIN = "ps5upload.desktop-sidebar.pinned.v1";
 const CAP = "ps5upload.bandwidth_cap_mbps";
@@ -43,6 +43,31 @@ describe("the engine's typed settings (settings_api.rs)", () => {
   it("know every shared key", () => {
     const missing = SHARED_KEYS.filter((k) => !settingsApiRs.includes(`"${k}"`));
     expect(missing).toEqual([]);
+  });
+});
+
+describe("resetSharedPrefs", () => {
+  it("puts every shared setting back to its default on the engine, so a reload does not bring it back", async () => {
+    const later = Date.now() + 60_000; // another browser's clock runs ahead
+    const e = fakeEngine({ rev: 3, value: { keys: { [PIN]: { v: "[1]", at: later }, [CAP]: { v: "5", at: 1 }, "newer.key": { v: "x", at: 1 } } } });
+    store.set(CAP, "5");
+    await resetSharedPrefs(e);
+    const keys = e.doc.value?.keys ?? {};
+    expect(keys[PIN]?.v).toBeNull();
+    expect(keys[PIN]!.at).toBeGreaterThan(later);
+    expect(keys[CAP]?.v).toBeNull();
+    expect(keys["newer.key"]?.v).toBe("x"); // a key this build does not know is left alone
+    store.clear(); // what Reset does next, before the reload
+    await syncOnce(e);
+    expect(store.get(CAP)).toBeUndefined();
+    expect(store.get(PIN)).toBeUndefined();
+  });
+  it("tries again when another browser saves at the same moment, and says so when it never gets through", async () => {
+    const busy = { rev: 1, value: { keys: { [CAP]: { v: "5", at: 1 } } } };
+    let puts = 0;
+    const api: PrefsApi = { get: async () => busy, put: async () => (puts++, { conflict: busy }) };
+    await expect(resetSharedPrefs(api)).rejects.toThrow("another browser");
+    expect(puts).toBe(4);
   });
 });
 

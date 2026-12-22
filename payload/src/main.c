@@ -551,6 +551,12 @@ static void start_ava1_cb(void *ctx) {
     if (banner_settings.hide_rp_connection_status && webui_settings_rp_status_supported(fw_safe_kernel_version())) {
         int rc = rp_banner_apply();
         fprintf(stderr, "[payload2] Remote Play connection status: %s (%d)\n", rp_banner_result(rc), rc);
+        /* "STOP, do not retry": the setting goes off, or every start would write there again. */
+        if (rc == RP_BANNER_WRITE_UNCERTAIN || rc == RP_BANNER_VERIFY_FAILED) {
+            banner_settings.hide_rp_connection_status = 0;
+            fprintf(stderr, "[payload2] Remote Play connection status: the setting is turned off (%s)\n",
+                    webui_settings_save(WEBUI_SETTINGS_PATH, &banner_settings) == 0 ? "saved" : "not saved");
+        }
     }
     int ava1_rc = ava1_payload_start();
     if (ava1_rc != 0) fprintf(stderr, "ava1: server did not start (%d)\n", ava1_rc);

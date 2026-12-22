@@ -321,6 +321,12 @@ pub(crate) fn install_convert_sink() {
     });
 }
 
+/// The number of the newest line (0: none yet). Every engine start counts from 1 again, so a
+/// reader whose cursor is past this one read a previous run and has to start over.
+pub(crate) fn latest_seq() -> u64 {
+    SEQ.load(Ordering::Relaxed).saturating_sub(1)
+}
+
 /// Return every entry whose `seq` is strictly greater than `since`.
 /// Callers poll with `since = last-seen-seq` to receive only new lines.
 pub(crate) fn tail_since(since: u64) -> Vec<LogEntry> {

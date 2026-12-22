@@ -446,6 +446,14 @@ export function setPadTouchpad(on: boolean, onChange?: () => void, owner: PadTou
   const want = owners.size > 0;
   if (isTauriEnv()) {
     if (!isMobile()) nativeReader?.(want);
+    else if (!want) {
+      // The app lets its touchpad go when forwarding stops; a page that missed that message kept
+      // a finger down into the next stream.
+      nativeFollower = new Follower();
+      nativeAt = -Infinity;
+      nativeFingerDown = nativeClick = false;
+      update(IDLE);
+    }
     return;
   }
   if (want === browserOn) return;

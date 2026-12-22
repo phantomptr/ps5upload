@@ -474,7 +474,9 @@ impl TailnetEngine {
         // Left before anything starts again: a node a status read still held stayed on the
         // tailnet beside the one a rename started under the same keys.
         *lock(&self.serving) = None;
-        if let Some(node) = lock(&self.node).take() {
+        // Taken first, so the lock is not held while the last reader lets go of it.
+        let node = lock(&self.node).take();
+        if let Some(node) = node {
             if !drop_when_last(node, NODE_RELEASE_WAIT) {
                 crate::log_at!(
                     Warn,

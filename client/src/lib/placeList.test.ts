@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { findInPlace, localParent, placeParent, placeTransferPath, serverParent, type PlacePage } from "./placeList";
+import { findInPlace, namesInPlace, localParent, placeParent, placeTransferPath, serverParent, type PlacePage } from "./placeList";
 
 describe("place paths", () => {
   it("a server's or a console's parent", () => {
@@ -23,6 +23,18 @@ describe("place paths", () => {
     expect(placeParent({ kind: "console", host: "h" }, "/data/x")).toBe("/data");
     expect(placeTransferPath({ kind: "server", id: "nas" }, "/games")).toBe("remote://nas/games");
     expect(placeTransferPath({ kind: "computer" }, "/Users/me")).toBe("/Users/me");
+  });
+});
+
+describe("namesInPlace", () => {
+  it("reads every page of a folder", async () => {
+    const pages: Record<string, { entries: { name: string }[]; more: string | null }> = {
+      "": { entries: [{ name: "a" }], more: "2" },
+      "2": { entries: [{ name: "b" }], more: "3" },
+      "3": { entries: [{ name: "c" }], more: null },
+    };
+    const list = async (_p: unknown, _d: string, more?: string | null) => pages[more ?? ""];
+    expect(await namesInPlace({ kind: "server", id: "nas" }, "/d", list as never)).toEqual(["a", "b", "c"]);
   });
 });
 

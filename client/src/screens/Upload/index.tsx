@@ -637,14 +637,19 @@ export default function UploadScreen({
     if (!addAllToQueue(queueAdd, parts)) notQueued();
   };
 
-  const [pending, setPending] = useState<null | {
+  const [pendingAsk, setPending] = useState<null | {
     dest: string;
     addr: string;
+    source: string;
     entryCount: number;
     more: boolean;
     isFolder: boolean;
     flat: boolean;
   }>(null);
+  // The question is about what was checked: that console, that source. After a switch while the
+  // check ran, "Overwrite" would have replaced a folder on a PS5 nobody looked at.
+  const pending =
+    pendingAsk && host && pendingAsk.addr === consoleAddr(host) && pendingAsk.source === source?.path ? pendingAsk : null;
   // Separate from transferPhase — covers the pre-flight window (probe
   // in flight, dialog not yet open) where phase is still "idle" but
   // the button shouldn't accept a second click.
@@ -856,6 +861,7 @@ export default function UploadScreen({
       setPending({
         dest,
         addr,
+        source: source.path,
         entryCount: probe.exists ? probe.entryCount : 0,
         more: probe.exists && probe.more === true,
         isFolder,
@@ -953,6 +959,8 @@ export default function UploadScreen({
     included.every((r) => r.status !== "inspecting");
   const addBatch = (startNow: boolean, now: number) => {
     if (!batchReady) return;
+    // Another tab runs the queue: nothing would be queued, so the list stays as it is.
+    if (!useUploadQueueStore.getState().isLeader) return notQueued();
     // Split packages go as Stream & install even here (#1295): a copy put on the PS5 first would
     // be one of their parts.
     const split = toAdd.filter((r) => isSplitPkg(r.source));

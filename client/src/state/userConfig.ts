@@ -15,6 +15,7 @@ import { navListsFromSettings, type NavSettings } from "./navSettings";
 import { useBetaFeaturesStore } from "./betaFeatures";
 import { safeGetItem, safeRemoveItem } from "../lib/safeStorage";
 import { RESTORED_KEY } from "../lib/settingsBackup";
+import { resetSharedPrefs } from "../lib/sharedPrefs";
 
 /**
  * Mirror all persisted user settings to `~/.ps5upload/settings.json`.
@@ -410,6 +411,9 @@ export async function resetAllAppData(): Promise<number> {
   let removed = 0;
   if (isTauriEnv()) {
     removed = await invoke<number>("app_data_reset");
+  } else {
+    // Before this browser's own copy goes: a failure here is told, with nothing cleared yet.
+    await resetSharedPrefs();
   }
   // localStorage.clear() drops every ps5upload.* key the renderer owns in one
   // shot (the app owns its origin's storage). Best-effort.

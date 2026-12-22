@@ -99,6 +99,19 @@ export async function listPlace(
   return { entries: page.entries, more: page.next === null ? null : String(page.next) };
 }
 
+/** Every name in a folder of `place`, reading page after page. */
+export async function namesInPlace(place: Place, dir: string, list: typeof listPlace = listPlace): Promise<string[]> {
+  const names: string[] = [];
+  let more: string | null = null;
+  for (let i = 0; i < 1000; i++) {
+    const page: PlacePage = await list(place, dir, more);
+    names.push(...page.entries.map((e) => e.name));
+    if (!page.more) break;
+    more = page.more;
+  }
+  return names;
+}
+
 /** The entry called `name` in a folder of `place`, reading page after page; null when absent. */
 export async function findInPlace(
   place: Place,

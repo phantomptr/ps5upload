@@ -2338,7 +2338,7 @@ reset_mobile_finish_body: "Your data is deleted. PS5Upload has to close to finis
 reset_mobile_finish_action: "Close PS5Upload",
 reset_confirm_title: "Reset PS5Upload?",
 reset_confirm_body_v2: "This permanently deletes ALL local PS5Upload data: settings, your saved PS5s and their pairings, the Collection, saved servers and their passwords, backport libraries, install history, jobs and events, activity/queue history, logs, payload caches, and crash reports. It does NOT touch anything on your PS5. The app reloads to a fresh state. This can't be undone.",
-reset_confirm_body_browser: "This clears every setting and saved state this browser keeps for PS5Upload, and the page reloads fresh. The engine's own data on the server (console pairings, the Collection, saved servers, backport libraries, install history, logs) is not touched, and nothing on your PS5 is. This can't be undone.",
+reset_confirm_body_browser: "This clears every setting and saved state this browser keeps for PS5Upload, and the page reloads fresh. The engine's own data on the server (console pairings, the Collection, saved servers, backport libraries, install history, logs) is not touched, and nothing on your PS5 is. Settings shared with other browsers that use this engine go back to their defaults there too. This can't be undone.",
 reset_confirm_action: "Delete everything",
 shell_clear: "Clear history",
 shell_empty: "No history yet. Type a command below and press Enter. Try `ps`, `df -h`, or `ls /data`.",
