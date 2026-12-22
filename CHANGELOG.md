@@ -6,14 +6,14 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
-- **Copying a save to another PS5 no longer fails on the first try (#1101).** The copy could stop with "fs_delete_path_not_allowed" and then work the second time: if the PS5 refreshed its list of running work just as a file was being deleted, the delete found itself on that list and refused itself. Needs the updated helper on the PS5 you copy to. Not tested on a PS5 yet.
+- **Copying a save to another PS5 no longer fails on the first try (#1101).** The copy could stop with "fs_delete_path_not_allowed" and then work the second time: if the PS5 refreshed its list of running work just as a file was being deleted, the delete found itself on that list and refused itself. Needs the updated helper on the PS5 you copy to. On a PS5 Pro (FW 13.60), 729 quick writes and deletes in a row were all accepted; a whole save copy has not been tried yet.
 - **Restarting or turning off the PS5 from PS5Upload stops its background work first (#1184).** Mounting registered folder games again could still start while the console was going down. It now stops as soon as you ask for a restart or power-off, as it already did for rest mode. Not tested on a PS5 yet.
 - **"Copy for an AI app" on errors.** It copies the error and the log around it as a ready question, to paste into the AI app you use. Addresses, passwords and keys are removed; nothing is sent by PS5Upload itself.
 - **AI agents: the engine asks you before the riskiest actions.** Before deleting, restoring a save, stopping a game, running a command or changing the PS5's power, your AI app shows you what will happen and asks. A yes counts once, for that action only. This needs an AI app that supports the newest version of the standard (2026-07-28); others work as before.
 - **AI agents: three more ready-made tasks:** why an install failed, tidy my library, and back up my saves.
 - **Transfers:** a transfer that fails now tells the other side why, and a second upload into a folder that is still being written is refused instead of mixing with it.
 - **Bug Reports:** a password or key written in quotes in the log is now removed too.
-- **Newer foundations.** The desktop and phone app moved to Tauri 2.13, and the helper reads the PS5's game list with SQLite 3.55. Library updates.
+- **Newer foundations.** The desktop and phone app moved to Tauri 2.13, and the helper reads the PS5's game list with SQLite 3.55. Library updates. The new helper was tested on a PS5 Pro (FW 13.60), with uploads from the previous version of the app.
 
 ## 13.1.53
 
