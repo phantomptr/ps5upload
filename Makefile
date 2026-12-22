@@ -45,7 +45,7 @@ PS5_SDK_TAG := $(shell sed -n 's/^PS5_SDK_TAG=//p' scripts/ps5-sdk.env 2>/dev/nu
 ifeq ($(shell uname -s),Darwin)
   MACOS_LLVM_CONFIG := $(shell \
     if command -v brew >/dev/null 2>&1; then \
-      for formula in llvm llvm@23 llvm@22 llvm@18; do \
+      for formula in llvm llvm@23 llvm@23 llvm@18; do \
         prefix="$$(brew --prefix "$$formula" 2>/dev/null || true)"; \
         if [ -n "$$prefix" ] && [ -x "$$prefix/bin/llvm-config" ]; then \
           printf '%s\n' "$$prefix/bin/llvm-config"; \

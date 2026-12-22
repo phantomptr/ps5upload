@@ -129,7 +129,7 @@ jobs:
       - name: Install sccache
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
-          tool: sccache@0.18.0
+          tool: sccache@0.21.0
 
       # Writes from main only: a PR run (one that changes this workflow) checks the build and
       # reads main's entries, but what it wrote would be visible to that PR alone.

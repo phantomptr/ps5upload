@@ -16,7 +16,7 @@ SDK_CRT_BUILD := $(SDK_CRT_DIR)/build
 SDK_CRT1      := $(SDK_CRT_BUILD)/crt1.o
 
 SDK_CRT_CC := $(PS5_PAYLOAD_SDK)/bin/clang
-# lld, found the way the SDK's prospero-lld finds it: LLVM's bindir (Debian's lld-22 is there),
+# lld, found the way the SDK's prospero-lld finds it: LLVM's bindir (Debian's lld-23 is there),
 # else PATH, else Homebrew's lld formula (a separate formula from llvm since lld 19). Not
 # prospero-lld itself: it adds the payload linker script, which a -r link must not get.
 SDK_CRT_LLVM_BINDIR := $(shell $(PS5_PAYLOAD_SDK)/bin/prospero-llvm-config --bindir 2>/dev/null)
