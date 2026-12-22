@@ -7105,6 +7105,8 @@ async fn ask<S: GuestSocket>(
             if meta.viewer { "watch" } else { "play" },
             via.word()
         );
+        // The host may be on the couch with no app in sight: their phone says so, if they want.
+        crate::alerts::tell(crate::alerts::What::FriendAsks, &console, &name, "");
         wait_for_host(socket, &key, &console, id, &name, ip, rx, now, meta.viewer).await
     } else {
         crate::log_at!(

@@ -57,7 +57,7 @@ export function resultText(r: AutomationStepResult, tr: Tr): string {
     case "awake_already":
       return tr("auto_res_awake_already", undefined, "The PS5 was already on");
     case "no_wake":
-      return tr("auto_res_no_wake", undefined, "The PS5 did not wake up");
+      return tr("auto_res_no_wake", undefined, "The PS5 did not wake up. Waking needs Remote Play set up with it in PS5Upload.");
     case "installed":
       return tr("auto_res_installed", { count: d }, `Installed: ${d}`);
     case "nothing_new":
@@ -333,7 +333,10 @@ function AutomationForm({
     // The zone this automation was made in stays, also when it is changed from somewhere else.
     if (!zone) setZone(thisZone());
   }, [zone]);
-  const set = (p: Partial<Draft>) => setD((cur) => ({ ...cur, ...p }));
+  const set = (p: Partial<Draft>) => {
+    setD((cur) => ({ ...cur, ...p }));
+    setError(null);
+  };
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -420,7 +423,10 @@ function AutomationForm({
             <BrowseButton mode="folder" onPick={(folder) => set({ folder })} />
           </div>
         )}
-        {check("run_queue", d.queue, (queue) => set({ queue }))}
+        {/* The engine's own queue, which AI agents and the API fill: shown only where one made that
+            way already runs it. The app's queue is another one. */}
+        {automation?.steps.some((s) => s.do === "run_queue") &&
+          check("run_queue", d.queue, (queue) => set({ queue }))}
         {check("back_up_saves", d.backup, (backup) => set({ backup }))}
         {d.backup && (
           <p className="ps-6 text-xs text-[var(--color-muted)]">

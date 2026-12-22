@@ -922,6 +922,9 @@ fn tell(a: &Automation, outcome: Outcome, steps: &[StepResult]) {
             let why = steps
                 .iter()
                 .find(|s| !s.ok)
+                // The codes whose detail is a name, a count or a reason a person can use. The
+                // others' is for the log: the message says that it stopped, the app says why.
+                .filter(|s| matches!(s.code.as_str(), "some_failed" | "folder" | "backup"))
                 .map(|s| s.detail.clone())
                 .unwrap_or_default();
             tell(What::AutomationFailed, &a.console, &a.name, &why);

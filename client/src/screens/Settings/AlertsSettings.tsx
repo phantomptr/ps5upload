@@ -311,7 +311,10 @@ function AlertForm({
   const [d, setD] = useState<Draft>(() => draftOf(target));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const set = (p: Partial<Draft>) => setD((cur) => ({ ...cur, ...p }));
+  const set = (p: Partial<Draft>) => {
+    setD((cur) => ({ ...cur, ...p }));
+    setError(null);
+  };
   const kept = target ? tr("alerts_kept", undefined, "Saved. Leave it empty to keep it.") : undefined;
   const save = async () => {
     setBusy(true);
