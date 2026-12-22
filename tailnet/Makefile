@@ -46,6 +46,8 @@ else
   ifeq ($(SAN),1)
     BUILD ?= build/asan
     SANFLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+    # BearSSL calls memcpy(dst, NULL, 0), which copies nothing; glibc declares the pointer never null.
+    SANFLAGS += -fno-sanitize=nonnull-attribute
     OPT ?= -O1 -g
   else
     BUILD ?= build/host

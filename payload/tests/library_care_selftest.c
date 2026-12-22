@@ -372,6 +372,7 @@ static void test_organize(void) {
     CHECK(lc_org_undo(&W, back, lc_org_key_local, journal) == 0);
 
     /* an undo whose item changed since the apply: not put back */
+    free(o);
     o = new_plan("/data");
     add(o, "/data/org/a.pkg", "/data/org/A/a.pkg");
     CHECK(lc_org_preview(&W, o) == 1);
@@ -383,6 +384,7 @@ static void test_organize(void) {
 
     /* across devices (local scope): refused at preview */
     g_cross = 1;
+    free(o);
     o = new_plan("/data");
     add(o, "/data/org/c.pkg", "/data/org/C/c.pkg");
     CHECK(lc_org_preview(&W, o) == 0 && !strcmp(o->m[0].why, "cross_device"));
@@ -392,6 +394,7 @@ static void test_organize(void) {
     real("smb://s1", r, sizeof r);
     CHECK(mkdir(r, 0777) == 0);
     put("smb://s1/game.pkg", "g");
+    free(o);
     o = new_plan("smb://s1");
     add(o, "smb://s1/game.pkg", "smb://s1/PS4/CUSA00001 - G/G.pkg");
     add(o, "smb://s2/other.pkg", "smb://s1/o.pkg"); /* another share: outside the scope */
@@ -411,6 +414,7 @@ static void test_organize(void) {
     CHECK(lc_org_apply(&W, o, share_key, NULL) == 1);
     CHECK(there("smb://s1/PS4/CUSA00001 - G/G.pkg"));
     free(back);
+    free(o);
 }
 
 static void test_fencing(void) {

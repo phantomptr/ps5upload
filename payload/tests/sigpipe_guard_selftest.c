@@ -151,6 +151,15 @@ static void case_blocked_writer_lives(void) {
 /* The real shape: one thread inside the window, another writing. FreeBSD and Linux direct the signal at
  * the writing thread; macOS at the process, which would pick the thread in the window, so the case only
  * means something where the helper runs. */
+#if !defined(__APPLE__)
+static void *waiting_writer_main(void *arg) {
+    pthread_mutex_lock(&g_mu);
+    while (g_step == 0) pthread_cond_wait(&g_cv, &g_mu);
+    pthread_mutex_unlock(&g_mu);
+    return writer_main(arg);
+}
+#endif
+
 static void case_writer_during_window(void) {
 #if !defined(__APPLE__)
     pthread_t t;
@@ -159,8 +168,15 @@ static void case_writer_during_window(void) {
 
     signal(SIGPIPE, SIG_IGN);
     sigpipe_block_this_thread();
+    /* Started before the window, as the helper's threads are: one started by the thread inside it
+     * would inherit SIGPIPE unblocked. */
+    g_step = 0;
+    CHECK(pthread_create(&t, NULL, waiting_writer_main, errs) == 0);
     sigpipe_default_open(&w);
-    CHECK(pthread_create(&t, NULL, writer_main, errs) == 0);
+    pthread_mutex_lock(&g_mu);
+    g_step = 1;
+    pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mu);
     pthread_join(t, NULL);
     sigpipe_default_close(&w);
     CHECK(errs[0] == EPIPE);

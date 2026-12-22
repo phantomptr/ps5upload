@@ -107,7 +107,10 @@ PS5_SEVENZ_DEFS := $(SEVENZ_DEFS)
 HOST_CC ?= cc
 HOST_CXX ?= c++
 HOST_TP_FLAGS := -O2 -g -w
-HOST_OWN_FLAGS := -O1 -g -Wall -Wextra -Werror
+# GCC (the default cc on Linux) can't see the length check in xs_entry_begin and calls the paths it
+# builds after it possibly cut; clang, which builds the payload, has no such guess.
+HOST_OWN_FLAGS := -O1 -g -Wall -Wextra -Werror \
+	$(if $(findstring Free Software Foundation,$(shell $(HOST_CC) --version 2>/dev/null)),-Wno-format-truncation)
 
 all: $(ELF)
 

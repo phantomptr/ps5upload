@@ -1010,6 +1010,15 @@ RUN_LIMITED = perl $(CURDIR)/scripts/run-limited.pl $(SELFTEST_LIMIT)
 # Binaries and fixtures of the host self-tests: per checkout, so two checkouts (or two users) running
 # this at once do not overwrite each other's.
 SELFTEST_DIR := $(CURDIR)/$(PAYLOAD_DIR)/build/selftests
+# The host self-tests use clang, as the payload does: macOS's cc is clang, Linux's is GCC, whose
+# format-truncation guesses fail -Werror on code that clang accepts.
+SELFTEST_CC ?= $(if $(and $(filter Linux,$(shell uname)),$(shell command -v clang 2>/dev/null)),clang,cc)
+# Self-tests of code that uses BSD's sysctl, statfs or unmount: the PS5 and macOS have them, Linux
+# doesn't, so there they are skipped and say so (CI runs `make test-payload` on macOS).
+SELFTEST_BSD := $(filter-out Linux,$(shell uname))
+SELFTEST_BSD_CC = $(if $(SELFTEST_BSD),$(SELFTEST_CC),:)
+SELFTEST_BSD_RUN = $(if $(SELFTEST_BSD),$(RUN_LIMITED),:)
+SELFTEST_BSD_OK = $(if $(SELFTEST_BSD),✓,skipped (macOS/FreeBSD only):)
 
 # BearSSL built for the host, for the network sources daemon's self-tests (TLS fingerprints, Digest).
 BEARSSL_HOST_DIR := $(SELFTEST_DIR)/bearssl
@@ -1018,7 +1027,7 @@ BEARSSL_HOST_SRCS := $(sort $(wildcard third_party/bearssl/src/*/*.c))
 BEARSSL_HOST_OBJS := $(patsubst third_party/bearssl/src/%.c,$(BEARSSL_HOST_DIR)/%.o,$(BEARSSL_HOST_SRCS))
 $(BEARSSL_HOST_DIR)/%.o: third_party/bearssl/src/%.c
 	@mkdir -p $(dir $@)
-	@cc -O2 -w -Ithird_party/bearssl/inc -Ithird_party/bearssl/src -c -o $@ $<
+	@$(SELFTEST_CC) -O2 -w -Ithird_party/bearssl/inc -Ithird_party/bearssl/src -c -o $@ $<
 $(BEARSSL_HOST_LIB): $(BEARSSL_HOST_OBJS)
 	@rm -f $@
 	@ar rcs $@ $^
@@ -1046,133 +1055,133 @@ test-payload: payload
 	@echo "✓ Main payload and PS5Upload installer are PS5 ELFs with gzip resources"
 	@mkdir -p $(SELFTEST_DIR)
 	@echo "Running the FW 4.03 Remote Play banner policy self-test (mock operations, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-rp-banner-selftest \
 		$(PAYLOAD_DIR)/tests/rp_banner_selftest.c $(PAYLOAD_DIR)/src/rp_banner_sdk_policy.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-rp-banner-selftest
 	@echo "Running the Download to PS5 HTTP client self-test and fuzz loop (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-http-download-selftest \
 		$(PAYLOAD_DIR)/tests/http_download_selftest.c $(PAYLOAD_DIR)/src/http_download.c $(PAYLOAD_DIR)/src/http1.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-download-selftest
 	@echo "✓ pieces over several connections, retries, a file that changes on the server, continuing kept pieces"
 	@echo "Running Download to PS5 DNS fallback and resume record self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-dl-dns-resume-selftest \
 		$(PAYLOAD_DIR)/tests/dl_dns_resume_selftest.c $(PAYLOAD_DIR)/src/dl_dns.c $(PAYLOAD_DIR)/src/dl_resume.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dl-dns-resume-selftest
 	@echo "Running Stream & Install's USB relay self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-stream-relay-selftest \
 		$(PAYLOAD_DIR)/tests/stream_relay_selftest.c $(PAYLOAD_DIR)/src/stream_relay.c \
 		$(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/smb/smbd_json.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-stream-relay-selftest
 	@echo "Running Minion's library care self-test: trash, organize, leases (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-library-care-selftest \
 		$(PAYLOAD_DIR)/tests/library_care_selftest.c $(PAYLOAD_DIR)/src/library_care.c $(PAYLOAD_DIR)/src/leases.c \
 		$(PAYLOAD_DIR)/src/path_policy.c \
 		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-care-selftest
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-copy-check-selftest \
 		$(PAYLOAD_DIR)/tests/copy_check_selftest.c $(PAYLOAD_DIR)/src/copy_check.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-copy-check-selftest
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-klog-relay-selftest \
 		$(PAYLOAD_DIR)/tests/klog_relay_selftest.c $(PAYLOAD_DIR)/src/klog_relay.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-klog-relay-selftest
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-life-port-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-life-port-selftest \
 		$(PAYLOAD_DIR)/tests/life_port_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-life-port-selftest
 	@echo "Running the archive extractor's tests (host build)..."
 	@$(MAKE) -j$(JOBS) -C $(PAYLOAD_DIR)/extractor host-test
 	@echo "Running paged answer keep self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-mgmt-page-keep-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-mgmt-page-keep-selftest \
 		$(PAYLOAD_DIR)/tests/mgmt_page_keep_selftest.c -lpthread
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-mgmt-page-keep-selftest
 	@echo "Running play-time launch/resume self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-activity-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-activity-selftest \
 		$(PAYLOAD_DIR)/tests/activity_launch_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-activity-selftest
 	@echo "Running play-time title pick self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-play-pick-selftest \
 		$(PAYLOAD_DIR)/tests/play_pick_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-play-pick-selftest
 	@echo "Running app-info layout self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-app-info-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-app-info-selftest \
 		$(PAYLOAD_DIR)/tests/app_info_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-app-info-selftest
 	@echo "Running param.json key self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-json-key-selftest \
 		$(PAYLOAD_DIR)/tests/json_key_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-json-key-selftest
 	@echo "✓ a registered game's title is its en-US block's, not the one after defaultLanguage"
 	@echo "Running file compare self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-file-compare-selftest \
 		$(PAYLOAD_DIR)/tests/file_compare_selftest.c $(PAYLOAD_DIR)/src/file_compare.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-file-compare-selftest
 	@echo "✓ the save write-back sees an edit that left the copy's size and mtime as they were"
 	@echo "Running uninstall outcome self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest \
 		$(PAYLOAD_DIR)/tests/unregister_outcome_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest
 	@echo "Running folder re-bind self-test (host build, #1084)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-folder-rebind-selftest \
 		$(PAYLOAD_DIR)/tests/folder_rebind_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-folder-rebind-selftest
 	@echo "Running console-install guard self-test (host build, #884)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-DREGISTER_C_PATH='"$(PAYLOAD_DIR)/src/register.c"' \
 		-o $(SELFTEST_DIR)/ps5upload-install-guard-selftest \
 		$(PAYLOAD_DIR)/tests/install_guard_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-install-guard-selftest
 	@echo "Running metadata title-id normalizer self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-tmdb-id-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-tmdb-id-selftest \
 		$(PAYLOAD_DIR)/tests/tmdb_id_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-tmdb-id-selftest
 	@echo "Running console port scan self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-net-ports-selftest \
 		$(PAYLOAD_DIR)/tests/net_ports_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-net-ports-selftest
 	@echo "Running fan servo self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-fan-servo-selftest \
 		$(PAYLOAD_DIR)/tests/fan_servo_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-fan-servo-selftest
 	@echo "✓ fan target writes keep the rest of the profile; the guard writes only after a reset and gives up after 5 failures"
 	@echo "Running cheat XML UTF-16 normalizer self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-xml-encoding-selftest \
 		$(PAYLOAD_DIR)/tests/xml_encoding_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-xml-encoding-selftest
 	@echo "✓ UTF-16 SHN/MC4 cheat files convert so their cheats appear"
 	@echo "Running web UI HTTP parser self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-http-selftest \
 		$(PAYLOAD_DIR)/tests/webui_http_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-http-selftest
 	@echo "Running webui strings lookup self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-strings-selftest \
 		$(PAYLOAD_DIR)/tests/webui_strings_selftest.c $(PAYLOAD_DIR)/src/webui_strings.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-strings-selftest
 	@echo "✓ GET /strings/<lang>.json answers only the embedded languages, never a crafted path"
 	@echo "Running console package reader self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-pkg-info-selftest \
 		$(PAYLOAD_DIR)/tests/pkg_info_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-info-selftest
 	@echo "✓ the console page's package preview reads PS4/PS5 headers and refuses out-of-range offsets"
 	@echo "Running the console's package rename self-test (host build, ASan + UBSan, real fake package)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-pkg-name-selftest \
 		$(PAYLOAD_DIR)/tests/pkg_name_selftest.c $(PAYLOAD_DIR)/src/pkg_info.c
 	@# One line on purpose: the stress gate replays only the lines naming the binary, so each run
@@ -1180,20 +1189,20 @@ test-payload: payload
 	@rm -rf $(SELFTEST_DIR)/pkg-name-ps4.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d && gzip -dc engine/crates/ps5upload-fpkg/tests/fixtures/ps4/synthetic.pkg.gz > $(SELFTEST_DIR)/pkg-name-ps4.pkg && gzip -dc $(PAYLOAD_DIR)/tests/fixtures/pkg_name_fixture.pkg.gz > $(SELFTEST_DIR)/pkg-name-fixture.pkg && $(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-name-selftest $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-ps4.pkg; rc=$$?; rm -rf $(SELFTEST_DIR)/pkg-name-ps4.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg $(SELFTEST_DIR)/pkg-name-fixture.pkg.d; exit $$rc
 	@echo "✓ a fake package's name changes in place, as the engine changes it (same bytes), and a refused or cut-off rename leaves it as it was (#1140)"
 	@echo "Running webui offline copy lookup self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-offline-selftest \
 		$(PAYLOAD_DIR)/tests/webui_offline_selftest.c $(PAYLOAD_DIR)/src/webui_offline.c $(PAYLOAD_DIR)/src/webui_http.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-offline-selftest
 	@echo "✓ GET /sw.js and /minion.appcache answer with their own types; the old /cache.appcache is 410 Gone; an old stored page is nudged to reload once"
 	@echo "Running webui auth self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-auth-selftest \
 		$(PAYLOAD_DIR)/tests/webui_auth_selftest.c $(PAYLOAD_DIR)/src/webui_auth.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-auth-selftest
 	@# A 2 s connection deadline and a 1 s listener watch instead of the helper's 5 s each: the
 	@# same timeout paths, a fraction of the wait.
 	@echo "Running webui server self-test (host build, ~15 s)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -DWEBUI_CONN_MS=2000u -DWEBUI_WATCH_MS=1000u \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -DWEBUI_CONN_MS=2000u -DWEBUI_WATCH_MS=1000u \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) \
 		-o $(SELFTEST_DIR)/ps5upload-webui-server-selftest \
 		$(PAYLOAD_DIR)/tests/webui_server_selftest.c $(PAYLOAD_DIR)/src/webui_server.c \
@@ -1201,95 +1210,95 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-server-selftest
 	@echo "✓ silent, half-sent and flooding web clients never stall the helper; an idle connection holds no worker; transfers leave one worker for the page"
 	@echo "Running webui codec self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-webui-codec-selftest \
 		$(PAYLOAD_DIR)/tests/webui_codec_selftest.c $(PAYLOAD_DIR)/src/webui_codec.c \
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-codec-selftest
 	@echo "✓ Unicode, quoted and very large folders survive the web UI's JSON both ways"
 	@echo "Running console link self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-launch-link-selftest \
 		$(PAYLOAD_DIR)/tests/launch_link_selftest.c $(PAYLOAD_DIR)/src/webui_codec.c \
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-launch-link-selftest
 	@echo "Running webui file transfer self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-files-selftest \
 		$(PAYLOAD_DIR)/tests/webui_files_selftest.c $(PAYLOAD_DIR)/src/webui_files.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-files-selftest
 	@echo "✓ text saves and uploads go through a same-folder temp + rename; a cut-off upload leaves no file; folders stream as a valid .tar"
 	@echo "Running SMB daemon path/address/JSON self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-path-selftest $(PAYLOAD_DIR)/tests/smbd_path_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_json.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-path-selftest
 	@echo "✓ share paths, server addresses and non-ASCII names parse; bad ones are refused"
 	@echo "Running SMB daemon copy state-machine self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-copy-selftest $(PAYLOAD_DIR)/tests/smbd_copy_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-selftest
 	@echo "✓ share copies go through a part file, survive a dropped server, cancel and refuse cleanly, with several reads in flight answered out of order, one read ahead, or one at a time"
 	@echo "Running SMB daemon copy self-test again (host build, ASan + UBSan: the read-ahead and window buffers and threads on every way out)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest $(PAYLOAD_DIR)/tests/smbd_copy_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest
 	@echo "✓ share copies with and without the read-ahead free what they hold however they end"
 	@echo "Running FTP reply and listing parser self-test and fuzz loop (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
 		-o $(SELFTEST_DIR)/ps5upload-ftp-parse-selftest $(PAYLOAD_DIR)/tests/ftp_parse_selftest.c $(PAYLOAD_DIR)/smb/ftp_parse.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftp-parse-selftest
 	@echo "✓ MLSD, Unix and Windows listings from real servers, passive replies, FEAT and PWD read right; random lines are refused safely"
 	@$(MAKE) --no-print-directory $(BEARSSL_HOST_LIB)
 	@echo "Running TLS fingerprint and certificate-name self-test and fuzz loop (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
 		-o $(SELFTEST_DIR)/ps5upload-nio-selftest $(PAYLOAD_DIR)/tests/nio_selftest.c $(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-nio-selftest
 	@echo "✓ certificate fingerprints match the desktop app's; names and expiry come out of a certificate, broken ones are refused"
 	@echo "Running the FTP client against a fake server (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
 		-o $(SELFTEST_DIR)/ps5upload-ftpfs-selftest $(PAYLOAD_DIR)/tests/ftpfs_selftest.c $(PAYLOAD_DIR)/smb/ftpfs.c \
 		$(PAYLOAD_DIR)/smb/ftp_parse.c $(PAYLOAD_DIR)/smb/nio.c $(PAYLOAD_DIR)/smb/smbd_path.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftpfs-selftest
 	@echo "Running HTTP/1.1 response reader self-test and fuzz loop (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-http1-selftest $(PAYLOAD_DIR)/tests/http1_selftest.c $(PAYLOAD_DIR)/src/http1.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http1-selftest
 	@echo "Running WebDAV listing (PROPFIND XML) self-test and fuzz loop (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -I$(PAYLOAD_DIR)/third_party/yxml \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -I$(PAYLOAD_DIR)/third_party/yxml \
 		-c -o $(SELFTEST_DIR)/yxml-asan.o $(PAYLOAD_DIR)/third_party/yxml/yxml.c
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
 		-I$(PAYLOAD_DIR)/third_party/yxml -o $(SELFTEST_DIR)/ps5upload-dav-xml-selftest $(PAYLOAD_DIR)/tests/dav_xml_selftest.c \
 		$(PAYLOAD_DIR)/smb/dav_xml.c $(SELFTEST_DIR)/yxml-asan.o
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dav-xml-selftest
 	@echo "Running WebDAV Basic and Digest sign-in self-test and fuzz loop (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
 		-o $(SELFTEST_DIR)/ps5upload-http-auth-selftest $(PAYLOAD_DIR)/tests/http_auth_selftest.c $(PAYLOAD_DIR)/smb/http_auth.c \
 		$(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-auth-selftest
 	@echo "✓ HTTP answers, WebDAV listings from real servers and Digest sign-in (RFC vectors) read right; random input is refused safely"
 	@echo "Running game library scan self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-library-selftest $(PAYLOAD_DIR)/tests/smbd_library_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_library.c $(PAYLOAD_DIR)/smb/smbd_image.c $(PAYLOAD_DIR)/smb/smbd_localfs.c \
 		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/src/pkg_info.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-library-selftest
 	@echo "✓ the library scan finds packages, folder dumps and images with their covers, stays inside its limits and never walks a dump"
 	@echo "Running the shared library cases through the PS5 page's reader (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-library-cases-selftest $(PAYLOAD_DIR)/tests/library_cases_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_library.c $(PAYLOAD_DIR)/smb/smbd_image.c $(PAYLOAD_DIR)/smb/smbd_localfs.c \
 		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/src/pkg_info.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-cases-selftest tests/library-cases
 	@echo "✓ every case in tests/library-cases (docs/library-rules.md) lists as the case says"
 	@echo "Running stream install serve session self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-serve-selftest $(PAYLOAD_DIR)/tests/smbd_serve_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_serve.c $(PAYLOAD_DIR)/smb/smbd_localfs.c $(PAYLOAD_DIR)/smb/smbd_path.c \
@@ -1297,13 +1306,13 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-serve-selftest
 	@echo "✓ a share's package is served to Sony's installer by range, tail first and head again, never cut short by a read that recovers, counted by exact coverage, and ends when done, stalled or unreadable"
 	@echo "Running disk image metadata self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-image-selftest $(PAYLOAD_DIR)/tests/smbd_image_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_image.c $(PAYLOAD_DIR)/src/pkg_info.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-image-selftest
 	@echo "✓ .exfat, .ffpkg and .ffpfs images name themselves from sce_sys/param.json with their icon0.png in a few small reads; a compressed or foreign one says why"
 	@echo "Running console page network-share routes self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(PAYLOAD_DIR)/smb \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(PAYLOAD_DIR)/smb \
 		-I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen -I$(AVA1_C)/third_party/monocypher \
 		-o $(SELFTEST_DIR)/ps5upload-webui-smb-selftest $(PAYLOAD_DIR)/tests/webui_smb_selftest.c \
 		$(PAYLOAD_DIR)/src/webui_smb.c $(PAYLOAD_DIR)/src/smb_shares.c $(PAYLOAD_DIR)/smb/smbd_json.c \
@@ -1314,39 +1323,39 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-smb-selftest
 	@echo "✓ saved shares keep passwords out of the page and the file; copies obey the helper's path policy"
 	@echo "Running path policy self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-path-policy-selftest $(PAYLOAD_DIR)/tests/path_policy_selftest.c \
 		$(PAYLOAD_DIR)/src/path_policy.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-path-policy-selftest
 	@echo "✓ the trust store and the saved shares' key are refused under /data and /user/data alike"
 	@echo "Running shell protected-path self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_BSD_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-include $(PAYLOAD_DIR)/tests/hostshim/nmount_shim.h \
 		-o $(SELFTEST_DIR)/ps5upload-shell-protected-selftest $(PAYLOAD_DIR)/tests/shell_protected_selftest.c \
 		$(PAYLOAD_DIR)/src/shell_builtin.c $(PAYLOAD_DIR)/src/path_policy.c $(PAYLOAD_DIR)/src/klog_relay.c
-	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-shell-protected-selftest
-	@echo "✓ the shell cannot read, delete, move or lock the trust store either"
+	@$(SELFTEST_BSD_RUN) $(SELFTEST_DIR)/ps5upload-shell-protected-selftest
+	@echo "$(SELFTEST_BSD_OK) the shell cannot read, delete, move or lock the trust store either"
 	@echo "Running file index name-match self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-index-glob-selftest $(PAYLOAD_DIR)/tests/index_glob_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-index-glob-selftest
 	@echo "✓ index name patterns match in linear time, whatever the pattern"
 	@echo "Running file manager prefs self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-files-prefs-selftest \
 		$(PAYLOAD_DIR)/tests/files_prefs_selftest.c $(PAYLOAD_DIR)/src/files_prefs.c $(PAYLOAD_DIR)/src/webui_codec.c \
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-files-prefs-selftest
 	@echo "✓ pinned/recent folders stay bounded; a garbled prefs file reads as empty; saves are atomic"
 	@echo "Running multi-device mesh self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-mesh-selftest \
 		$(PAYLOAD_DIR)/tests/mesh_selftest.c $(PAYLOAD_DIR)/src/mesh.c $(PAYLOAD_DIR)/src/webui_codec.c \
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-mesh-selftest
 	@echo "✓ devices connect (or ask, and are allowed or declined), are listed, renamed, blocked and pruned; locks lapse; shared documents keep their revision"
 	@echo "Running PS5Upload Play's loopback app API self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-app-api-selftest \
 		$(PAYLOAD_DIR)/tests/app_api_selftest.c $(PAYLOAD_DIR)/src/app_api.c $(PAYLOAD_DIR)/src/webui_http.c \
@@ -1354,7 +1363,7 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-app-api-selftest
 	@echo "✓ the app API answers only 127.0.0.1/localhost Hosts with no Origin, within its size limit; Remote Play turns on only when confirmed"
 	@echo "Running Play Rooms hosted-by marker + one-time grant self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-play-host-selftest \
 		$(PAYLOAD_DIR)/tests/play_host_selftest.c $(PAYLOAD_DIR)/src/play_host.c \
@@ -1362,13 +1371,13 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-play-host-selftest
 	@echo "✓ a room is kept per engine, replaced whole, gone after its time, bounded and cleaned; a grant is handed out once and expires"
 	@echo "Running the helper's request-rate gate self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-rate-gate-selftest \
 		$(PAYLOAD_DIR)/tests/rate_gate_selftest.c $(PAYLOAD_DIR)/src/rate_gate.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-rate-gate-selftest
 	@echo "✓ a person's pace is always served; only a source that keeps going while told to wait waits longer, never banned"
 	@echo "Running PS5Upload Play install self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-play-app-selftest \
 		$(PAYLOAD_DIR)/tests/play_app_selftest.c $(PAYLOAD_DIR)/src/play_app.c \
@@ -1379,7 +1388,7 @@ test-payload: payload
 	@$(MAKE) -j$(JOBS) -s -C tailnet test
 	@$(MAKE) -j$(JOBS) -s -C tailnet SAN=1 lib
 	@echo "Running the tailnet node self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen -Itailnet/include \
 		-o $(SELFTEST_DIR)/ps5upload-tailnet-node-selftest \
 		$(PAYLOAD_DIR)/tests/tailnet_node_selftest.c $(PAYLOAD_DIR)/src/tailnet_node.c $(PAYLOAD_DIR)/src/webui_codec.c \
@@ -1388,7 +1397,7 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-tailnet-node-selftest
 	@echo "✓ tailnet: on/off/sign-out, rename, renew, the allow-list, more ports (list, all, FTP helper), extra public addresses, rest/wake cycles in every state, settings on disk (no auth key stored), status JSON; core crypto, WireGuard, disco, STUN, IP"
 	@echo "Running lease table self-test (host build, ASan + UBSan: overlap, modes, TTL, fencing, aliases, waiting, the RPC gate)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-lease-selftest \
 		$(PAYLOAD_DIR)/tests/lease_selftest.c $(PAYLOAD_DIR)/src/leases.c $(PAYLOAD_DIR)/src/lease_guard.c $(PAYLOAD_DIR)/src/webui_codec.c \
@@ -1396,7 +1405,7 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-lease-selftest
 	@echo "✓ leases overlap both ways, modes follow the table, lapse, fence, alias the mesh locks, cap their waiters, and guard deletes and moves"
 	@echo "Running console journal self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-console-events-selftest \
 		$(PAYLOAD_DIR)/tests/console_events_selftest.c $(PAYLOAD_DIR)/src/console_events.c $(PAYLOAD_DIR)/src/webui_codec.c \
@@ -1404,7 +1413,7 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-console-events-selftest
 	@echo "✓ the journal resumes from since N, says gap on overrun or a new boot, filters, coalesces progress and caps its waiters"
 	@echo "Running shared library cache self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-library-manifest-selftest \
 		$(PAYLOAD_DIR)/tests/library_manifest_selftest.c $(PAYLOAD_DIR)/src/library_manifest.c $(PAYLOAD_DIR)/src/console_events.c \
@@ -1412,7 +1421,7 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-library-manifest-selftest
 	@echo "✓ one scan is everyone's: rev rises with new results and our own writes, not_modified, a stale share rescans once"
 	@echo "Running the SFTP client's SSH self-tests (host build, ASan + UBSan; BearSSL from the tailnet build above)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/smb/ssh -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
 		-Ithird_party/bearssl/src -I$(AVA1_C)/third_party/monocypher \
 		-o $(SELFTEST_DIR)/ps5upload-ssh-selftest $(PAYLOAD_DIR)/tests/ssh_selftest.c \
@@ -1420,7 +1429,7 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/ssh/ssh_key.c $(PAYLOAD_DIR)/smb/ssh/sftp_wire.c $(PAYLOAD_DIR)/smb/smbd_path.c \
 		$(AVA1_C)/third_party/monocypher/monocypher.c tailnet/build/asan/libbearssl.a
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ssh-selftest
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/smb/ssh -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
 		-Ithird_party/bearssl/src -I$(AVA1_C)/third_party/monocypher \
 		-o $(SELFTEST_DIR)/ps5upload-ssh-hostile-selftest $(PAYLOAD_DIR)/tests/ssh_hostile_selftest.c \
@@ -1430,52 +1439,52 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ssh-hostile-selftest
 	@echo "✓ SFTP: Ed25519/X25519 vectors, OpenSSH fingerprints, strict key exchange or AES-GCM only, no CBC/SHA-1/group1, both ciphers refuse a flipped bit, RSA and ed25519 keys sign; a hostile server (bad length, padding, tag, signature, downgrade, strict-kex break) is refused before any user data is sent; a cancel ends a wait at once"
 	@echo "Running console page tasks self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-console-tasks-selftest \
 		$(PAYLOAD_DIR)/tests/console_tasks_selftest.c $(PAYLOAD_DIR)/src/console_tasks.c $(PAYLOAD_DIR)/src/webui_codec.c \
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-console-tasks-selftest
 	@echo "✓ the apps see what the page started, how it ended and that it was cancelled, and nothing a PC started"
 	@echo "Running console page queue self-test (host build, #982)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-console-queue-selftest \
 		$(PAYLOAD_DIR)/tests/console_queue_selftest.c $(PAYLOAD_DIR)/src/console_queue.c $(PAYLOAD_DIR)/src/webui_codec.c \
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-console-queue-selftest
 	@echo "✓ the console's queue runs in order, one at a time; cancel, move to top, failures go on, a restart pauses after an install"
 	@echo "Running install cancel on the console self-test (host build, Sony calls stubbed, #1017)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-install-cancel-selftest \
 		$(PAYLOAD_DIR)/tests/install_cancel_selftest.c $(PAYLOAD_DIR)/src/install_cancel.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-install-cancel-selftest 2>/dev/null
 	@echo "✓ a cancel finds the task by content id and kind, stops it, unregisters it and checks it is gone; any refusal stops there"
 	@echo "Running helper log levels self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-plog-selftest \
 		$(PAYLOAD_DIR)/tests/plog_selftest.c $(PAYLOAD_DIR)/src/plog.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-plog-selftest
 	@echo "✓ per-category levels gate lines, a raise ends on time, bad settings change nothing"
 	@echo "Running AVA1 connection-end ring self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-ava1-ends-selftest \
 		$(PAYLOAD_DIR)/tests/ava1_ends_selftest.c $(PAYLOAD_DIR)/src/ava1_ends.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ava1-ends-selftest
 	@echo "✓ the newest 50 connection ends are kept across a restart, one line each, in a file a bug report reads"
 	@echo "Running Download to PS5 leftover clean-up self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-dl-inflight-selftest \
 		$(PAYLOAD_DIR)/tests/dl_inflight_selftest.c $(PAYLOAD_DIR)/src/dl_inflight.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dl-inflight-selftest
 	@echo "✓ a .part left by a helper that stopped is removed at the next start; nothing else is ever deleted"
 	@echo "Running Show on TV / Show on PC handoff self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-files-handoff-selftest \
 		$(PAYLOAD_DIR)/tests/files_handoff_selftest.c $(PAYLOAD_DIR)/src/files_handoff.c $(PAYLOAD_DIR)/src/files_prefs.c \
 		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-files-handoff-selftest
 	@echo "✓ a handoff opens once, expires after two minutes, and the PC reads the same prefs as the console"
 	@echo "Running Install through a computer self-test (host build)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(PAYLOAD_DIR)/smb \
 		-I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen -I$(AVA1_C)/third_party/monocypher \
 		-o $(SELFTEST_DIR)/ps5upload-install-help-selftest $(PAYLOAD_DIR)/tests/install_help_selftest.c \
@@ -1485,14 +1494,14 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-install-help-selftest
 	@echo "✓ an engine offers, takes the page's request and reports it; timeouts, Stop and refused input all end it plainly"
 	@echo "Running the PC keyboard and mouse (vinput) self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-vinput-selftest \
 		$(PAYLOAD_DIR)/tests/vinput_selftest.c $(PAYLOAD_DIR)/src/vinput.c \
 		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-vinput-selftest
 	@echo "✓ the stub says not supported; sessions open, hand over and close; a missed heartbeat or a stop lets go of every key"
 	@echo "Running the keyboard & mouse companion + relay self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -DVWIRE_DIR='"/tmp"' -DFRESH_ASK_MS=700 -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -DVWIRE_DIR='"/tmp"' -DFRESH_ASK_MS=700 -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-vinput-relay-selftest \
 		$(PAYLOAD_DIR)/tests/vinput_relay_selftest.c $(PAYLOAD_DIR)/src/vinput_relay.c $(PAYLOAD_DIR)/src/vinput_companion.c \
 		$(PAYLOAD_DIR)/src/vinput_wire.c $(PAYLOAD_DIR)/src/vinput.c \
@@ -1500,14 +1509,14 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-vinput-relay-selftest
 	@echo "✓ the companion takes only its token and one helper; the relay starts it, kills a silent one, starts it again with the devices, and never restarts one that did not get through Init on its own"
 	@echo "Running the Play Together controllers (vpad) self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-vpad-selftest \
 		$(PAYLOAD_DIR)/tests/vpad_selftest.c $(PAYLOAD_DIR)/src/vpad.c \
 		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-vpad-selftest
 	@echo "✓ pads open, resume and refuse another owner; old states are ignored; a silent pad rests once, an abandoned one goes; close, output and a stop remove them"
 	@echo "Running webui settings + tile self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -DWEBUI_TILE_HOST_TEST -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -DWEBUI_TILE_HOST_TEST -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-webui-settings-selftest \
 		$(PAYLOAD_DIR)/tests/webui_settings_selftest.c $(PAYLOAD_DIR)/src/webui_settings.c \
 		$(PAYLOAD_DIR)/src/webui_tile.c $(PAYLOAD_DIR)/src/webui_codec.c \
@@ -1515,13 +1524,13 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-settings-selftest
 	@echo "✓ a missing or garbled settings file falls back to defaults; the tile is written only when it differs"
 	@echo "Running webui input log self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-webui-inputlog-selftest \
 		$(PAYLOAD_DIR)/tests/webui_inputlog_selftest.c $(PAYLOAD_DIR)/src/webui_inputlog.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-inputlog-selftest
 	@echo "✓ the controller input log takes only plain short lines and never grows past its 64 KiB ring"
 	@echo "Running webui cheat download store self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-webui-cheats-store-selftest \
 		$(PAYLOAD_DIR)/tests/webui_cheats_store_selftest.c $(PAYLOAD_DIR)/src/webui_cheats_store.c \
 		$(PAYLOAD_DIR)/src/webui_files.c $(PAYLOAD_DIR)/src/webui_codec.c \
@@ -1529,125 +1538,125 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-webui-cheats-store-selftest
 	@echo "✓ a downloaded cheat is stored only under a plain name with its format's extension, through a same-folder temp + rename"
 	@echo "Running snapshots self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-backup-selftest \
 		$(PAYLOAD_DIR)/tests/backup_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-backup-selftest
 	@echo "✓ a snapshot restores byte for byte, the newest five are kept, the list stays valid and inside its buffer; a restore that put nothing back is not ok"
 	@echo "Running file replace self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-atomic-file-selftest \
 		$(PAYLOAD_DIR)/tests/atomic_file_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-atomic-file-selftest
 	@echo "✓ a replaced file is on disk before its rename, and a failure leaves the old one"
 	@echo "Running PSN sign-in backup self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-profile-np-selftest \
 		$(PAYLOAD_DIR)/tests/profile_np_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-profile-np-selftest
 	@echo "✓ a sign-in backup restores byte for byte, stays the first one, and a damaged one writes nothing wrong"
 	@echo "Running account name self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-profile-name-selftest \
 		$(PAYLOAD_DIR)/tests/profile_name_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-profile-name-selftest
 	@echo "✓ a rename passes the registry field's own size, and a name too long is refused, not cut"
 	@echo "Running notification store self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-notif-selftest \
 		$(PAYLOAD_DIR)/tests/notif_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-notif-selftest
 	@echo "✓ saved notifications come back exactly, the sequence never rewinds, a cut store keeps what it can"
 	@echo "Running JSON string escape self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-json-escape-selftest \
 		$(PAYLOAD_DIR)/tests/json_escape_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-json-escape-selftest
 	@echo "✓ a quote, a backslash or a control byte in a string cannot break a reply"
 	@echo "Running drive partitions self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-drive-partitions-selftest \
 		$(PAYLOAD_DIR)/tests/drive_partitions_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-drive-partitions-selftest
 	@echo "✓ every partition of a USB drive is listed with its own mount point, format and space"
 	@echo "Running UTF-8 cut self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-utf8-cut-selftest \
 		$(PAYLOAD_DIR)/tests/utf8_cut_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-utf8-cut-selftest
 	@echo "✓ a path cut short on a status line keeps whole characters"
 	@echo "Running user delete gate self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-user-guard-selftest \
 		$(PAYLOAD_DIR)/tests/user_guard_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-user-guard-selftest
 	@echo "✓ a signed-in user is never deleted, and an unknown state counts as signed in"
 	@echo "Running left-behind extraction request self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-archive-request-selftest \
 		$(PAYLOAD_DIR)/tests/archive_request_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-archive-request-selftest
 	@echo "✓ a request an extractor never read (it can hold a password) is deleted, one it may still read is kept"
 	@echo "Running console convert self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -DCONSOLE_CONVERT_SELFTEST -DCONVERT_START_MS=1500 \
+	@$(SELFTEST_BSD_CC) -O2 -Wall -Wextra -Werror -pthread -DCONSOLE_CONVERT_SELFTEST -DCONVERT_START_MS=1500 \
 		-DCONVERT_KILL_AFTER_MS=1000 -DCONVERT_KILL_WAIT_MS=1000 -DCONVERT_POWER_TICK_MS=100 \
 		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-console-convert-selftest \
 		$(PAYLOAD_DIR)/tests/console_convert_selftest.c $(PAYLOAD_DIR)/src/console_convert.c \
 		$(PAYLOAD_DIR)/src/console_convert_wire.c $(PAYLOAD_DIR)/src/webui_codec.c \
 		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
-	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-console-convert-selftest
-	@echo "✓ the converter's request, status (also cut short or garbage), Stop, kill, leftover sweep and zstd runtime"
+	@$(SELFTEST_BSD_RUN) $(SELFTEST_DIR)/ps5upload-console-convert-selftest
+	@echo "$(SELFTEST_BSD_OK) the converter's request, status (also cut short or garbage), Stop, kill, leftover sweep and zstd runtime"
 	@echo "Running AVA1 in-flight RPC gate self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(AVA1_C) \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(AVA1_C) \
 		-o $(SELFTEST_DIR)/ps5upload-ava1-rpc-gate-selftest \
 		$(PAYLOAD_DIR)/tests/ava1_rpc_gate_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ava1-rpc-gate-selftest
 	@echo "✓ the helper's exit waits for web UI calls and refuses new ones"
 	@echo "Running cheat title list self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cheats-list-selftest \
 		$(PAYLOAD_DIR)/tests/cheats_list_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cheats-list-selftest
 	@echo "✓ a large or badly encoded cheat pack lists as valid, bounded JSON"
 	@echo "Running cheat JSON field self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cheats-json-selftest \
 		$(PAYLOAD_DIR)/tests/cheats_json_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cheats-json-selftest
 	@echo "✓ a cheat's name is never taken for the game's; escapes decode; slips in a file do not lose its fields"
 	@echo "Running cheat reply self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cheats-reply-selftest \
 		$(PAYLOAD_DIR)/tests/cheats_reply_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cheats-reply-selftest
 	@echo "✓ an XML attribute is never read past its tag; a cheat list too long for its reply ends at a whole cheat"
 	@echo "Running cheat apply-plan self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cheats-plan-selftest \
 		$(PAYLOAD_DIR)/tests/cheats_plan_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cheats-plan-selftest
 	@echo "✓ a cheat's code caves are written before the jumps into them, and removed after"
 	@echo "Running cheat engine guard self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cheats-guard-selftest \
 		$(PAYLOAD_DIR)/tests/cheats_guard_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cheats-guard-selftest
 	@echo "✓ the cheat engine switch survives a helper restart, and a game its cheats keep crashing is paused"
 	@echo "Running cheat session self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cheats-session-selftest \
 		$(PAYLOAD_DIR)/tests/cheats_session_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cheats-session-selftest
 	@echo "✓ saved cheats apply once the game's code is loaded, are put back when the game undoes them, and say why when they cannot"
 	@echo "Running XML game patch self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-game-patch-selftest \
 		$(PAYLOAD_DIR)/tests/game_patch_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-game-patch-selftest
 	@echo "✓ PS-Game-Patch XML entries parse to the addresses, patterns and bytes GoldHEN would write"
 	@echo "Running title dump self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-app-dump-selftest \
 		$(PAYLOAD_DIR)/tests/app_dump_selftest.c $(PAYLOAD_DIR)/src/app_dump_core.c $(PAYLOAD_DIR)/src/app_dump_pkg.c \
 		$(PAYLOAD_DIR)/src/app_dump_fself.c $(PAYLOAD_DIR)/src/app_dump_self.c $(PAYLOAD_DIR)/src/app_dump_sha256.c \
@@ -1655,31 +1664,31 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-app-dump-selftest
 	@echo "✓ a running title dumps with its package entries, appmeta, trophy and DLC; a stop leaves dump-incomplete.txt; decryption failures are counted, an unknown firmware keeps the plain copy"
 	@echo "Running trophy account fix self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-trophy-fix-selftest \
 		$(PAYLOAD_DIR)/tests/trophy_fix_selftest.c $(PAYLOAD_DIR)/src/trophy_fix.c $(PAYLOAD_DIR)/src/app_dump_sha256.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-trophy-fix-selftest
 	@echo "✓ trophy files: only the exact old account id is replaced (both byte orders, hashes written again), links never followed, a dry run changes nothing, a backup is kept first and puts the file back"
 	@echo "Running home-screen restore self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-title-restore-selftest \
 		$(PAYLOAD_DIR)/tests/title_restore_selftest.c $(PAYLOAD_DIR)/src/title_restore.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-title-restore-selftest
 	@echo "✓ restore: only a package no database knows is moved aside (same drive, databases backed up first); a failed install puts it back into a free place (its unfinished copy uninstalled first), a finished one deletes only the copy aside; the internal drive is asked for 1.2x + 1 GiB"
 	@echo "Running console clean-up rules self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cleanup-rules-selftest \
 		$(PAYLOAD_DIR)/tests/cleanup_rules_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cleanup-rules-selftest
 	@echo "✓ clean-up removes only its categories' paths: never the package library, saves, installed games or another drive's system folders"
 	@echo "Running attached-image mount self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-image-mount-selftest \
 		$(PAYLOAD_DIR)/tests/image_mount_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-image-mount-selftest
 	@echo "✓ a title's nullfs link to a disk image keeps no drive margin, so edits to the game fit its spare room"
 	@echo "Running drive id self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-drive-id-selftest \
 		$(PAYLOAD_DIR)/tests/drive_id_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-drive-id-selftest
@@ -1694,120 +1703,120 @@ test-payload: payload
 	@./payload/tools/check-mp1-readonly.sh $(PAYLOAD_DIR)
 	@echo "✓ no clock-changing /dev/mp1 request anywhere in the payload"
 	@echo "Running GPU/CPU clock (mp1) self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-mp1-clock-selftest \
 		$(PAYLOAD_DIR)/tests/mp1_clock_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-mp1-clock-selftest
 	@echo "✓ clock reads are bounded, cached for 2 s, stop for good after one refusal (not a busy moment), and never change a clock"
 	@echo "Running \"Remove PS5Upload from this PS5\" folder delete self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-helper-uninstall-selftest \
 		$(PAYLOAD_DIR)/tests/helper_uninstall_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-helper-uninstall-selftest
 	@echo "✓ everything goes but a kept folder; links are removed, never followed; another filesystem is never entered"
 	@echo "Running home screen restart self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-DHOME_RESTART_HOST_TEST -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-home-restart-selftest \
 		$(PAYLOAD_DIR)/tests/home_restart_selftest.c $(PAYLOAD_DIR)/src/home_restart.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-home-restart-selftest
 	@echo "✓ home screen restart: only the one process with the exact name, never a second signal to a reused pid or an unreadable one, refusals send nothing, 30 s between two"
 	@echo "Running registry read self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-DREG_SCAN_HOST_TEST -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-reg-scan-selftest \
 		$(PAYLOAD_DIR)/tests/reg_scan_selftest.c $(PAYLOAD_DIR)/src/reg_scan.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-reg-scan-selftest
 	@echo "✓ registry reads: typed, auto and ranged reads, secrets only as a hash, the probe cap, the lock in short chunks, resume after the time budget"
 	@echo "Running game frame count (/dev/dce) self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-game-fps-selftest \
 		$(PAYLOAD_DIR)/tests/game_fps_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-game-fps-selftest
 	@echo "✓ the frame count is read from what the kernel wrote, \"no game\" is an answer, a failure reopens the device, and the reply keys are the engine's"
 	@echo "Running measured CPU clock self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cpu-measure-selftest \
 		$(PAYLOAD_DIR)/tests/cpu_measure_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cpu-measure-selftest
 	@echo "✓ each core measured once on a worker thread, best run wins, cached for 2 s, tried again when no CPU takes the pin"
 	@echo "Running CPU usage (idle threads) self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-cpu-usage-selftest \
 		$(PAYLOAD_DIR)/tests/cpu_usage_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cpu-usage-selftest
 	@echo "✓ CPU usage: idle threads found by name once, busy share per CPU, the getter never told more room than it has, off for the session after a first failure"
 	@echo "Running SIGPIPE guard self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-sigpipe-guard-selftest \
 		$(PAYLOAD_DIR)/tests/sigpipe_guard_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sigpipe-guard-selftest
 	@echo "✓ with SIGPIPE at its default for one Sony call, a write to a closed peer on any other thread kills nothing"
 	@echo "Running basic sensor read self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-hw-temps-flight-selftest \
 		$(PAYLOAD_DIR)/tests/hw_temps_flight_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-hw-temps-flight-selftest
 	@echo "✓ one sensor read at a time, a stalled getter holds nobody up, a stale answer says so"
 	@echo "Running clock read self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-hw-bg-read-selftest \
 		$(PAYLOAD_DIR)/tests/hw_bg_read_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-hw-bg-read-selftest
 	@echo "✓ a clock read that does not come back costs one thread and holds nobody up"
 	@echo "Running hw-guard fault-recovery self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-hw-guard-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-hw-guard-selftest \
 		$(PAYLOAD_DIR)/tests/hw_guard_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-hw-guard-selftest
 	@echo "✓ hw-guard recovers Sony-getter faults without dropping the helper"
 	@echo "Running wake-watchdog safety self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-wake-watchdog-selftest \
 		$(PAYLOAD_DIR)/tests/wake_watchdog_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-wake-watchdog-selftest
 	@echo "✓ only a ucred that really changed is written again: a clock jump or a throttled thread never is"
 	@echo "Running power-phase self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-power-phase-selftest \
 		$(PAYLOAD_DIR)/tests/power_phase_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-power-phase-selftest
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-power-phase-live-selftest \
 		$(PAYLOAD_DIR)/tests/power_phase_live_selftest.c $(PAYLOAD_DIR)/src/power_phase.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-power-phase-live-selftest
 	@echo "✓ going to rest and the minute after a wake: no fan or kernel work, tailnet without sockets until the network is back"
 	@echo "Running USB Ethernet adapter self-tests (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-selftest $(PAYLOAD_DIR)/tests/usbnet_selftest.c $(PAYLOAD_DIR)/src/usbnet_util.c \
 		$(PAYLOAD_DIR)/src/webui_http.c $(PAYLOAD_DIR)/usbnet/rtl.c $(PAYLOAD_DIR)/usbnet/ncm.c $(PAYLOAD_DIR)/usbnet/link.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-selftest
 	@echo "✓ adapter IDs, descriptors, bulk aggregates, large frames, checksum flags, the link debounce and Minion's PROXY line"
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-perf-selftest $(PAYLOAD_DIR)/tests/usbnet_perf_selftest.c \
 		$(PAYLOAD_DIR)/usbnet/perf.c $(PAYLOAD_DIR)/src/usbnet_util.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-perf-selftest
 	@echo "✓ where an upload's time goes in the adapter's daemon: shares, the status's figures as the helper passes them on, the log line (#986)"
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Dioctl=usbn_test_ioctl \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Dioctl=usbn_test_ioctl \
 		-Dusleep=usbn_test_usleep -I$(PAYLOAD_DIR)/tests/usbnet_host -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-regs-selftest $(PAYLOAD_DIR)/tests/usbnet_regs_selftest.c \
 		$(PAYLOAD_DIR)/usbnet/vendor_regs.c $(PAYLOAD_DIR)/usbnet/rtl.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-regs-selftest
 	@echo "✓ the adapter chip's register requests, byte for byte, and its large packet sizes, against a fake chip"
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-Dioctl=usbn_test_ioctl -Dpoll=usbn_test_poll -I$(PAYLOAD_DIR)/tests/usbnet_host -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest $(PAYLOAD_DIR)/tests/usbnet_vendor_selftest.c \
 		$(PAYLOAD_DIR)/usbnet/vendor.c $(PAYLOAD_DIR)/usbnet/perf.c $(PAYLOAD_DIR)/usbnet/rtl.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-vendor-selftest
 	@echo "✓ the adapter's receive depth: eight while serving, and a deeper ring falls back if the console refuses more; the pipelined receive keeps transfers waiting while lwIP works, in order; larger transfers from the same pool, and back to 48 KiB if refused; automatic 128 KiB on the RTL8157/8159; Maximum speed with 32 buffers and 16 waiting, back to the usual ones if refused (#986)"
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
 		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest \
 		$(PAYLOAD_DIR)/tests/usbnet_dhcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \
 		$(wildcard third_party/lwip/src/core/*.c) $(wildcard third_party/lwip/src/core/ipv4/*.c) \
 		$(wildcard third_party/lwip/src/api/*.c) third_party/lwip/src/netif/ethernet.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-dhcp-selftest
 	@echo "✓ the adapter's network layer gets, reads back and releases a DHCP lease, and takes a static address"
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -w -pthread -I$(PAYLOAD_DIR)/usbnet \
 		-I$(PAYLOAD_DIR)/include -Ithird_party/lwip/src/include -o $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest \
 		$(PAYLOAD_DIR)/tests/usbnet_tcp_selftest.c $(PAYLOAD_DIR)/usbnet/net.c $(PAYLOAD_DIR)/usbnet/sys_arch.c \
 		$(wildcard third_party/lwip/src/core/*.c) $(wildcard third_party/lwip/src/core/ipv4/*.c) \
@@ -1820,71 +1829,71 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-usbnet-tcp-selftest hugedrop
 	@echo "✓ the adapter's TCP with large packets off (1500, as before) and on (9000, the chip's checksums, a 1500 computer still served), large frames in one buffer each, and 16K (a 9014 computer still at 8960; 16K frames a switch drops: back to 9000 for the session)"
 	@echo "Running save param.sfo self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-save-sfo-selftest \
 		$(PAYLOAD_DIR)/tests/save_sfo_selftest.c $(PAYLOAD_DIR)/src/save_sfo.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-save-sfo-selftest
 	@echo "✓ a save's param.sfo: fields read, the owner written in place, damaged files refused"
 	@echo "Running save read-only close self-test (host build, ASan + UBSan)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-save-readonly-selftest \
 		$(PAYLOAD_DIR)/tests/save_readonly_selftest.c $(PAYLOAD_DIR)/src/save_readonly.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-save-readonly-selftest
 	@echo "✓ a save opened read-only closes with its copy deleted and the save folder untouched (#1186)"
 	@echo "Running process-identity self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-proc-identity-selftest \
 		$(PAYLOAD_DIR)/tests/proc_identity_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-proc-identity-selftest
 	@echo "✓ only our own threads are ever in SIGKILL range"
 	@echo "Running start lock + takeover wait self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -DTAKEOVER_FLOCK=test_flock -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -DTAKEOVER_FLOCK=test_flock -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-takeover-lock-selftest \
 		$(PAYLOAD_DIR)/tests/takeover_lock_selftest.c $(PAYLOAD_DIR)/src/takeover_flag.c $(PAYLOAD_DIR)/src/start_dedupe.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-takeover-lock-selftest
 	@echo "✓ two helpers starting together run one after the other, or the second leaves the start to a same-or-newer one that answers; a holder that dies, hangs or has no flock never leaves nobody serving; the busy report and if_idle read right"
 	@echo "Running start/stop trace self-test (host build, #903)..."
-	@cc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+	@$(SELFTEST_BSD_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
 		-DSTART_TRACE_MAX=300 -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-start-trace-selftest \
 		$(PAYLOAD_DIR)/tests/start_trace_selftest.c $(PAYLOAD_DIR)/src/start_trace.c
-	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-start-trace-selftest
-	@echo "✓ every start/stop step is one whole line on the disk before the next step, with its pid; an unmount is bracketed"
+	@$(SELFTEST_BSD_RUN) $(SELFTEST_DIR)/ps5upload-start-trace-selftest
+	@echo "$(SELFTEST_BSD_OK) every start/stop step is one whole line on the disk before the next step, with its pid; an unmount is bracketed"
 	@echo "Running prior-instance verdict self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-instance-verdict-selftest \
 		$(PAYLOAD_DIR)/tests/instance_verdict_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-instance-verdict-selftest
 	@echo "✓ an externally-killed predecessor is reported, never guessed at"
 	@echo "Running ptrace timeout-recovery self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-ptrace-recovery-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-ptrace-recovery-selftest \
 		$(PAYLOAD_DIR)/tests/ptrace_recovery_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ptrace-recovery-selftest
 	@echo "✓ ptrace timeout recovery never resumes injected registers"
 	@echo "Running ShellUI launch result self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-shellui-launch-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-shellui-launch-selftest \
 		$(PAYLOAD_DIR)/tests/shellui_launch_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-shellui-launch-selftest
 	@echo "✓ a Sony launch error reaches the caller as an error with its code, not as 'never ran'"
 	@echo "Running launch route self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-launch-route-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-launch-route-selftest \
 		$(PAYLOAD_DIR)/tests/launch_route_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-launch-route-selftest
 	@echo "✓ a launch the console refuses for the title itself stops before the ShellUI route"
 	@echo "Running app.db raw-scan self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-appdb-scan-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-appdb-scan-selftest \
 		$(PAYLOAD_DIR)/tests/appdb_scan_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-appdb-scan-selftest
 	@echo "✓ app.db scan recovers titles without sqlite"
 	@echo "Running content-database self-test (host build)..."
 	@mkdir -p $(SELFTEST_DIR)/ps5upload-cdb
-	@cc -O1 -w -c -o $(SELFTEST_DIR)/ps5upload-cdb/sqlite3.o \
+	@$(SELFTEST_CC) -O1 -w -c -o $(SELFTEST_DIR)/ps5upload-cdb/sqlite3.o \
 		-DSQLITE_OS_UNIX=1 -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 \
 		-DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_OMIT_DEPRECATED=1 \
 		-DSQLITE_OMIT_JSON=1 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0 \
 		-DSQLITE_UNTESTABLE=1 \
 		$(PAYLOAD_DIR)/third_party/sqlite3/sqlite3.c
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-I$(PAYLOAD_DIR)/third_party/sqlite3 \
 		-DCONTENT_DB_APP='"$(SELFTEST_DIR)/ps5upload-cdb/app.db"' \
 		-DCONTENT_DB_APPINFO='"$(SELFTEST_DIR)/ps5upload-cdb/appinfo.db"' \
@@ -1897,7 +1906,7 @@ test-payload: payload
 	@echo "✓ content databases read via SQL, with guarded writes"
 	@echo "Running Game Activity JSON self-test (host build)..."
 	@mkdir -p $(SELFTEST_DIR)/ps5upload-actjson
-	@cc -O2 -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_BSD_CC) -O2 -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(PAYLOAD_DIR)/tests/hostshim \
 		-I$(PAYLOAD_DIR)/third_party/sqlite3 \
 		-DKERN_PROC_PROC=8 \
@@ -1910,16 +1919,16 @@ test-payload: payload
 		$(PAYLOAD_DIR)/src/content_db.c \
 		$(PAYLOAD_DIR)/tests/activity_json_selftest.c \
 		$(SELFTEST_DIR)/ps5upload-cdb/sqlite3.o
-	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-actjson/selftest
-	@echo "✓ every Game Activity tab names its titles, in the keys the engine reads"
+	@$(SELFTEST_BSD_RUN) $(SELFTEST_DIR)/ps5upload-actjson/selftest
+	@echo "$(SELFTEST_BSD_OK) every Game Activity tab names its titles, in the keys the engine reads"
 	@echo "Running timed initializer serialization self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-timed-init-selftest \
 		$(PAYLOAD_DIR)/tests/timed_init_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-timed-init-selftest
 	@echo "✓ timed-out Sony initialization cannot overlap a retry"
 	@echo "Running installer daemon logic self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/installer \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/installer \
 		-o $(SELFTEST_DIR)/ps5upload-installer-selftest \
 		$(PAYLOAD_DIR)/tests/installer_selftest.c \
 		$(PAYLOAD_DIR)/installer/protocol.c \
@@ -1928,7 +1937,7 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-selftest
 	@echo "✓ installer request parse, replies, path safety and admission are sound"
 	@echo "Running installer HTTP/coverage self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/installer \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/installer \
 		-o $(SELFTEST_DIR)/ps5upload-installer-http-selftest \
 		$(PAYLOAD_DIR)/tests/installer_http_selftest.c \
 		$(PAYLOAD_DIR)/installer/http_range.c \
@@ -1936,7 +1945,7 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-http-selftest
 	@echo "✓ installer range parse, headers, coverage and job ring are sound"
 	@echo "Running installer loopback server self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/installer \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/installer \
 		-o $(SELFTEST_DIR)/ps5upload-installer-loopback-selftest \
 		$(PAYLOAD_DIR)/tests/installer_loopback_selftest.c \
 		$(PAYLOAD_DIR)/installer/loopback.c \
@@ -1947,14 +1956,14 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-loopback-selftest
 	@echo "✓ loopback server ranges, 404s foreign paths and .crc, serves a real sidecar, holds no package open between requests (#979)"
 	@echo "Running installer hint-table self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/installer \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/installer \
 		-o $(SELFTEST_DIR)/ps5upload-installer-hints-selftest \
 		$(PAYLOAD_DIR)/tests/installer_hints_selftest.c \
 		$(PAYLOAD_DIR)/installer/hints.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-hints-selftest
 	@echo "✓ installer hint table maps known Sony codes without third-party names"
 	@echo "Running installer listener/stop/init-bound self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/installer \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/installer \
 		-o $(SELFTEST_DIR)/ps5upload-installer-guard-selftest \
 		$(PAYLOAD_DIR)/tests/installer_guard_selftest.c \
 		$(PAYLOAD_DIR)/installer/listen_guard.c \
@@ -1962,59 +1971,59 @@ test-payload: payload
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-guard-selftest
 	@echo "✓ installer accept loops back off, stop waits for installs, init bound is monotonic"
 	@echo "Running param.json SDK-rewrite self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sdk-param-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sdk-param-selftest \
 		$(PAYLOAD_DIR)/tests/sdk_param_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sdk-param-selftest
 	@echo "✓ SDK version rewrite reports what it actually changed"
 	@echo "Running ELF param-segment self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-elf-param-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-elf-param-selftest \
 		$(PAYLOAD_DIR)/tests/elf_param_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-elf-param-selftest
 	@echo "✓ SDK patcher targets param segments, not stray magic bytes"
 	@echo "Running sandbox library-overlay unmount self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sandbox-unmount-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sandbox-unmount-selftest \
 		$(PAYLOAD_DIR)/tests/sandbox_unmount_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sandbox-unmount-selftest
 	@echo "✓ only a game sandbox's unionfs lib overlay may be force-unmounted"
 	@echo "Running SDK version-pair self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sdk-pairs-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sdk-pairs-selftest \
 		$(PAYLOAD_DIR)/tests/sdk_pairs_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sdk-pairs-selftest
 	@echo "✓ an SDK downgrade writes both halves of the version pair"
 	@echo "Running libc.prx backport-patch self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-libc-backport-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-libc-backport-selftest \
 		$(PAYLOAD_DIR)/tests/libc_backport_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-libc-backport-selftest
 	@echo "✓ the libc.prx symbol swap is same-length and idempotent"
 	@echo "Running fakelib overlay path/refusal self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-fakelib-overlay-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-fakelib-overlay-selftest \
 		$(PAYLOAD_DIR)/tests/fakelib_overlay_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-fakelib-overlay-selftest
 	@echo "✓ fakelib overlay accepts only game sandbox library targets"
 	@echo "Running sys_time settimeofday-fallback self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-sys-time-fallback-selftest \
 		$(PAYLOAD_DIR)/src/sys_time.c \
 		$(PAYLOAD_DIR)/tests/sys_time_fallback_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sys-time-fallback-selftest
 	@echo "✓ clock set falls back to settimeofday only when the SCE path did not take"
 	@echo "Running cross-device rename-guard self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-cross-device-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-cross-device-selftest \
 		$(PAYLOAD_DIR)/tests/cross_device_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cross-device-selftest
 	@echo "✓ cross-mount renames are refused before they can panic the kernel"
 	@echo "Running game temp folder path self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-app-temp-path-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-app-temp-path-selftest \
 		$(PAYLOAD_DIR)/tests/app_temp_path_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-app-temp-path-selftest
 	@echo "✓ a running game's temp folder (/app_temp<N>) is a place files may go"
 	@echo "Running Remote Play registry-key self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-rp-keys-selftest \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-rp-keys-selftest \
 		$(PAYLOAD_DIR)/tests/rp_keys_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-rp-keys-selftest
 	@echo "✓ Remote Play keys match Sony's entry-number formula"
 	@echo "Running SDK Changer filesystem-safety self-test (host build)..."
-	@cc -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-sdk-changer-file-selftest \
 		$(PAYLOAD_DIR)/tests/sdk_changer_file_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sdk-changer-file-selftest
