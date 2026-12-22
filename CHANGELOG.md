@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.53
 
 - **Play in a background tab or app no longer restarts its picture every few seconds.** The check added in 13.1.52 for a frozen picture took a hidden page for one, which could cut the sound.
 - **Logs in a Bug Report are easier to trust.** Engine lines now carry the time they happened, not the time the window came back to the front; they show up again right after the engine restarts; and looking for a folder that isn't there is no longer logged as a failure.
