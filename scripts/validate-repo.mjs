@@ -210,7 +210,7 @@ if (full) {
     runInline("android compile (mobile target)", "make", ["android-build"]);
   } else {
     process.stdout.write(
-      "\n==> android compile — skipped (no Android toolchain: need rustup + ANDROID_HOME + NDK + JDK 17)\n",
+      "\n==> android compile — skipped (no Android toolchain: need rustup + ANDROID_HOME + NDK + JDK 25)\n",
     );
   }
 }

@@ -221,7 +221,7 @@ export function outputLines({ lanes, all, newTests = false, newCTests = false })
   out.push(`all=${all}`);
   // The stress gate's job (stress-new-tests): a PR that adds or changes a test.
   out.push(`new_tests=${newTests}`);
-  out.push(`new_tests_os=${newCTests ? "macos-15" : "ubuntu-24.04"}`);
+  out.push(`new_tests_os=${newCTests ? "macos-26" : "ubuntu-24.04"}`);
   return out;
 }
 

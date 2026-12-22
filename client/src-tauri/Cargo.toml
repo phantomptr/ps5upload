@@ -4,7 +4,7 @@ version = "13.1.52"
 description = "The all-in-one PS5 companion app."
 license = "GPL-3.0-or-later"
 edition = "2021"
-rust-version = "1.87"  # is_multiple_of (engine crates it links); CI builds with rust-toolchain.toml
+rust-version = "1.100"  # the toolchain in rust-toolchain.toml
 
 [lib]
 name = "ps5upload_desktop_lib"
@@ -21,8 +21,8 @@ ava1 = "=1.0.18"
 # Tauri core + the native file dialogs. File reads/writes go through our
 # own commands (see commands/save_text_file.rs), and links open through
 # tauri-plugin-opener below.
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
-tauri-plugin-dialog = "2"
+tauri = { version = "2.13", features = ["protocol-asset", "tray-icon"] }
+tauri-plugin-dialog = "2.9"
 # Native OS notifications (system tray/center) — mirrors the in-app
 # notification inbox to the desktop notification center and the Android
 # notification shade. Cross-platform (macOS/Windows/Linux/Android/iOS).
@@ -114,7 +114,7 @@ libc = "0.2"
 # commands/screenshot_convert.rs.
 # Desktop-only: drag a file out of Files onto the desktop (commands/dragout.rs).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-drag = "2"
+tauri-plugin-drag = "2.2"
 # Desktop-only: a DualSense's touchpad for Remote Play (commands/pad_touchpad.rs, #589); the
 # Gamepad API has no fingers and WKWebView/WebKitGTK no WebHID. Backends picked so no system
 # library is needed at build time: hid.dll directly on Windows, hidraw + a pure-Rust udev on
@@ -175,10 +175,10 @@ evdev = "0.13"
 tokio = { version = "1", features = ["signal"] }
 # Linux: the WebKitGTK version this process runs with (linux_gpu.rs). Already in the tree
 # through wry.
-webkit2gtk-sys = "2"
+webkit2gtk-sys = "3"
 # Linux: reload the page when the window's web process dies (linux_webview.rs). Already in the
 # tree through wry (which turns on v2_40); v2_20 is the signal's own minimum.
-webkit2gtk = { version = "2", features = ["v2_20"] }
+webkit2gtk = { version = "3", features = ["v2_20"] }
 
 [dev-dependencies]
 # Matches the asset protocol's scope patterns the way Tauri does (asset_scope_tests in lib.rs).

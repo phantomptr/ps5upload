@@ -69,13 +69,13 @@ CLIENT_DIR  := client
 
 # Android (Tauri mobile). The engine is linked in-process (no sidecar);
 # only the PS5 payload is bundled. Needs the Android SDK (ANDROID_HOME),
-# a JDK 17, an NDK, and the aarch64-linux-android Rust target via rustup
+# a JDK (25 LTS; 17 or newer works), an NDK, and the aarch64-linux-android Rust target via rustup
 # (Homebrew `rust` ships only the host std and can't cross-compile).
 # JDK/NDK are auto-detected where possible — override any on the CLI.
 ANDROID_TARGET     ?= aarch64
 ANDROID_RUST_TARGET ?= aarch64-linux-android
-# macOS resolves a JDK 17 via java_home; elsewhere fall back to $JAVA_HOME.
-ANDROID_JAVA_HOME  ?= $(shell /usr/libexec/java_home -v 17 2>/dev/null || echo "$$JAVA_HOME")
+# macOS resolves a JDK via java_home, the newest LTS first; elsewhere fall back to $JAVA_HOME.
+ANDROID_JAVA_HOME  ?= $(shell /usr/libexec/java_home -F -v 25 2>/dev/null || /usr/libexec/java_home -F -v 21 2>/dev/null || /usr/libexec/java_home -F -v 17 2>/dev/null || echo "$$JAVA_HOME")
 # Newest NDK installed under the SDK.
 ANDROID_NDK_HOME   ?= $(shell ls -d "$(ANDROID_HOME)"/ndk/* 2>/dev/null | sort -V | tail -1)
 ANDROID_GEN_DIR    := $(CLIENT_DIR)/src-tauri/gen/android
@@ -187,7 +187,7 @@ help:
 	@echo "  make dist-mac|dist-mac-x64"
 	@echo "  make dist-linux|dist-linux-arm"
 	@echo ""
-	@echo "Android (Tauri mobile — needs Android SDK + JDK 17 + NDK + rustup):"
+	@echo "Android (Tauri mobile — needs Android SDK + JDK 25 + NDK + rustup):"
 	@echo "  make run-android      - Build + run with live reload; emulator in the FOREGROUND (window)"
 	@echo "  make run-android-background - Same, but the emulator runs headless (no window)"
 	@echo "      Both reuse a running emulator instead of booting another; run-android"
@@ -345,7 +345,7 @@ setup-client:
 
 # Build the Android APK only when the toolchain is configured; otherwise skip
 # with a notice so `make build` still works on machines without the Android
-# SDK/NDK/JDK 17 (desktop-only contributors, CI desktop jobs). Uses the same
+# SDK/NDK/JDK (desktop-only contributors, CI desktop jobs). Uses the same
 # vars `android-deps` checks. `android-build` self-depends on `payload`, so the
 # embedded ELF is always current.
 _android-build-if-ready:
@@ -354,7 +354,7 @@ _android-build-if-ready:
 		$(MAKE) android-build && $(MAKE) _android-install-if-device; \
 	else \
 		echo "⚠ Skipping Android APK build — toolchain not configured."; \
-		echo "  Need rustup + ANDROID_HOME + an NDK + JDK 17. Run 'make android-deps' to see what's missing."; \
+		echo "  Need rustup + ANDROID_HOME + an NDK + a JDK (25). Run 'make android-deps' to see what's missing."; \
 	fi
 
 # Install the freshly-built universal debug APK onto every connected device
@@ -715,8 +715,8 @@ dist-linux-arm: payload setup-client
 android-deps:
 	@command -v rustup >/dev/null 2>&1 || { echo "ERROR: rustup is required for Android cross-compilation (Homebrew 'rust' ships only the host std). Install from https://rustup.rs"; exit 1; }
 	@test -n "$(ANDROID_HOME)" || { echo "ERROR: ANDROID_HOME is not set — point it at your Android SDK (e.g. ~/Library/Android/sdk)"; exit 1; }
-	@test -n "$(ANDROID_NDK_HOME)" || { echo "ERROR: no NDK under $(ANDROID_HOME)/ndk — install via Android Studio or 'sdkmanager \"ndk;28.0.12916984\"'"; exit 1; }
-	@test -n "$(ANDROID_JAVA_HOME)" || { echo "ERROR: JDK 17 not found — set JAVA_HOME or install Temurin 17"; exit 1; }
+	@test -n "$(ANDROID_NDK_HOME)" || { echo "ERROR: no NDK under $(ANDROID_HOME)/ndk — install via Android Studio or 'sdkmanager \"ndk;30.0.16248370\"'"; exit 1; }
+	@test -n "$(ANDROID_JAVA_HOME)" || { echo "ERROR: no JDK found — set JAVA_HOME or install Temurin 25"; exit 1; }
 	@rustup target list --installed 2>/dev/null | grep -qx '$(ANDROID_RUST_TARGET)' || rustup target add $(ANDROID_RUST_TARGET)
 	@echo "Android toolchain OK — JDK=$(ANDROID_JAVA_HOME) NDK=$(ANDROID_NDK_HOME) target=$(ANDROID_RUST_TARGET)"
 

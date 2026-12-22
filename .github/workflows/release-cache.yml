@@ -72,11 +72,11 @@ jobs:
       # publish.yml's build-client matrix: same runners, same targets, but not Windows (above).
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             platform: macos
             arch: arm64
             rust_target: aarch64-apple-darwin
-          - os: macos-15
+          - os: macos-26
             platform: macos
             arch: x64
             rust_target: x86_64-apple-darwin
@@ -102,7 +102,7 @@ jobs:
           check-latest: true
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
           targets: ${{ matrix.rust_target }}
@@ -127,7 +127,7 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-registry-
 
       - name: Install sccache
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: sccache@0.18.0
 

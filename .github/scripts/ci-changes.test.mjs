@@ -176,7 +176,7 @@ test("new_tests: on for a PR that adds or changes a test, off for everything run
 
 test("new_tests_os: macOS when a payload self-test changed (make test-payload runs them there), else Linux", () => {
   const os = (files) => outputLines(classify(files)).find((l) => l.startsWith("new_tests_os="));
-  assert.equal(os(["payload/tests/smbd_copy_selftest.c", "client/src/lib/format.test.ts"]), "new_tests_os=macos-15");
+  assert.equal(os(["payload/tests/smbd_copy_selftest.c", "client/src/lib/format.test.ts"]), "new_tests_os=macos-26");
   assert.equal(os(["engine/crates/ps5upload-ctest/tests/readback.rs"]), "new_tests_os=ubuntu-24.04");
   assert.equal(os([]), "new_tests_os=ubuntu-24.04");
 });

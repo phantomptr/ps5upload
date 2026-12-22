@@ -170,7 +170,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
           components: rustfmt, clippy
@@ -305,7 +305,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
 
@@ -330,7 +330,7 @@ jobs:
           restore-keys: ${{ runner.os }}-engine-test-${{ matrix.part }}-${{ steps.cache-key.outputs.rust }}-
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-nextest
 
@@ -481,7 +481,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
 
@@ -541,7 +541,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
           components: rustfmt, clippy
@@ -564,7 +564,7 @@ jobs:
           restore-keys: ${{ runner.os }}-engine-test-libs-${{ steps.cache-key.outputs.rust }}-
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-nextest
 
@@ -624,7 +624,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
 
@@ -695,7 +695,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
 
@@ -733,7 +733,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
 
@@ -821,13 +821,13 @@ jobs:
           # host-side build scripts and proc macros, and one job instead of two takes one of the
           # 5 concurrent macOS runners this ~30-job workflow queues for. Windows keeps one target
           # per job: two targets in one run failed there with "can't find crate for `core`".
-          - os: macos-15
+          - os: macos-26
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             target_args: --target aarch64-apple-darwin --target x86_64-apple-darwin
-          - os: windows-2022
+          - os: windows-2025
             targets: x86_64-pc-windows-msvc
             target_args: --target x86_64-pc-windows-msvc
-          - os: windows-2022
+          - os: windows-2025
             targets: aarch64-pc-windows-msvc
             target_args: --target aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
@@ -844,7 +844,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
           targets: ${{ matrix.targets }}
@@ -854,7 +854,7 @@ jobs:
       # like the cargo caches above (a PR's own entries would be visible to that PR alone);
       # a PR reads main's. A cache sccache cannot reach is a miss, never a failed build.
       - name: Install sccache
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: sccache@0.18.0
 
@@ -921,7 +921,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: [ubuntu-24.04, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -931,7 +931,7 @@ jobs:
           submodules: true
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
           components: rustfmt, clippy
@@ -1286,7 +1286,7 @@ jobs:
           node-version: 26
           check-latest: true
       - name: Install cargo-audit and cargo-deny
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-audit,cargo-deny
       - name: Install gitleaks (checksum-verified release)
@@ -1317,7 +1317,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.scripts == 'true' && '["ubuntu-24.04","macos-15","windows-2022"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.scripts == 'true' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1387,13 +1387,13 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Install Rust (rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-llvm-cov
 
@@ -1402,7 +1402,7 @@ jobs:
       # ~26 of this job's ~32 min). engine/.config/nextest.toml still serializes the
       # timing-sensitive binaries.
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-nextest
 
@@ -1585,7 +1585,7 @@ jobs:
     name: payload host self-tests (make test-payload)
     needs: [changes, payload]
     if: needs.changes.outputs.payload == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1655,7 +1655,7 @@ jobs:
 
       - name: Install Rust (rust-toolchain.toml)
         if: steps.plan.outputs.rust == 'true'
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
 
@@ -1680,7 +1680,7 @@ jobs:
 
       - name: Install cargo-nextest
         if: steps.plan.outputs.rust == 'true'
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-nextest
 
@@ -1726,14 +1726,14 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
 
-      - name: Setup JDK 17
+      - name: Setup JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "25"
 
       - name: Install Rust + Android targets
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1 # rust-toolchain.toml
           targets: aarch64-linux-android,armv7-linux-androideabi
@@ -1811,9 +1811,9 @@ jobs:
       - name: Resolve NDK
         shell: bash
         run: |
-          # Preferred NDK major (r27 = NDK 27.x). Update when CI is
+          # Preferred NDK major (r30 = NDK 30.x). Update when CI is
           # validated against a newer one.
-          PREFERRED_MAJOR="27"
+          PREFERRED_MAJOR="30"
           ndk=""
           for candidate in \
             "$ANDROID_HOME/ndk/${PREFERRED_MAJOR}."* \
