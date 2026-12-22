@@ -368,6 +368,19 @@ pub fn all_title_dirs(list: &List) -> Vec<(String, String)> {
     out
 }
 
+/// A backup's time past this one is no time it can have been made at: it was made while the
+/// computer's clock ran ahead. A day's room, for a clock that is only a little off.
+pub fn ahead_of(now_ms: u64) -> String {
+    crate::save_backup::stamp(now_ms + 24 * 3600 * 1000)
+}
+
+/// Whether the backup `name` says it was made after `ahead` ([`ahead_of`]). Such a one counts as
+/// the oldest when versions are thinned out: taken for the newest, it kept its place for good and
+/// the real backups went in its stead.
+fn dated_after(title_id: &str, name: &str, ahead: &str) -> bool {
+    parse_backup_name(title_id, name).is_some_and(|(_, at)| at.as_str() > ahead)
+}
+
 /// Which backups to delete so `keep` of this save's (`title_id`, `user`) backups of kind `tag`
 /// made on this PS5 remain, counted across every folder of the place in both layouts (`files`):
 /// the oldest, and only files named the way this app names its backups.
@@ -395,7 +408,14 @@ pub fn to_prune(
             None => shared_is_mine(f),
         })
         .collect();
-    mine.sort_by(|a, b| a.name.cmp(&b.name).then(a.dir.cmp(&b.dir)));
+    let ahead = ahead_of(crate::save_backup::now_ms());
+    mine.sort_by(|a, b| {
+        let key = |f: &Found| !dated_after(title_id, &f.name, &ahead);
+        key(a)
+            .cmp(&key(b))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.dir.cmp(&b.dir))
+    });
     let drop = mine.len().saturating_sub(keep.max(1) as usize);
     mine.into_iter().take(drop).cloned().collect()
 }
@@ -821,6 +841,32 @@ pub(crate) mod tests {
     /// Backups are kept per PS5: each console's go in its own folder inside the game's, and its
     /// "Versions to keep" counts and deletes there only. The ones in the game's folder itself
     /// (made before 13.0.7) list for everyone and are deleted only when known to be this PS5's.
+    /// A computer whose clock ran ahead for a while made backups dated years from now. They are
+    /// thinned out first, not kept for good while the real ones go.
+    #[test]
+    fn a_backup_dated_in_the_future_goes_before_the_real_ones() {
+        let stem = auto_backup_stem("PPSA01234", 1);
+        let file = |at: &str| Found {
+            dir: "PPSA01234".into(),
+            name: format!("{stem}{at}.zip"),
+            size: 1,
+        };
+        let files = [
+            file("2026-11-01_000000"),
+            file("2026-11-02_000000"),
+            file("2199-01-01_000000"),
+        ];
+        let gone = |keep| -> Vec<String> {
+            to_prune_unread(&files, "PPSA01234", 1, None, keep, None)
+                .into_iter()
+                .map(|f| f.name.trim_start_matches(&stem).to_string())
+                .collect()
+        };
+        assert_eq!(gone(2), ["2199-01-01_000000.zip"]);
+        assert_eq!(gone(1), ["2199-01-01_000000.zip", "2026-11-01_000000.zip"]);
+        assert!(gone(3).is_empty());
+    }
+
     #[test]
     fn each_ps5_keeps_and_prunes_its_own_backups() {
         const A: &str = "F8461C0A0B01";

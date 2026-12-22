@@ -2874,13 +2874,18 @@ async fn ps5_list_dir(
     }
 }
 
-/// A folder that isn't there is a 404, not a failing console: the payload answered, and said
-/// ENOENT (`…_errno_2`). Everything else stays 502. The body is the same either way, which is
+/// A folder that isn't there is a 404, and one the console may not open a 403, not a failing
+/// console: the payload answered, and said ENOENT (`…_errno_2`) or EPERM/EACCES (`…_errno_1`,
+/// `…_errno_13`). As a 502 each was logged as the engine failing and recovering, once a minute
+/// while a screen that walks the drives was open. Everything else stays 502. The body is the same either way, which is
 /// what the app reads.
 fn list_dir_error_status(msg: &str) -> StatusCode {
     // `ends_with`, so errno 20 (ENOTDIR) and friends aren't read as 2.
-    if msg.trim_end().ends_with("_errno_2") {
+    let msg = msg.trim_end();
+    if msg.ends_with("_errno_2") {
         StatusCode::NOT_FOUND
+    } else if msg.ends_with("_errno_1") || msg.ends_with("_errno_13") {
+        StatusCode::FORBIDDEN
     } else {
         StatusCode::BAD_GATEWAY
     }
@@ -5278,7 +5283,16 @@ async fn ps5_fs_read_preview(
             )
                 .into_response()
         }
-        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+        Err(e) => {
+            // A file that isn't there is an answer, not a failing console (list_dir_error_status).
+            let msg = format!("{e:#}");
+            let code = if ps5upload_core::fs_ops::is_not_found(&msg) {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            json_err(code, msg).into_response()
+        }
     }
 }
 
@@ -16165,14 +16179,14 @@ mod list_dir_status_tests {
     use super::*;
 
     #[test]
-    fn a_missing_folder_is_404_and_anything_else_stays_502() {
+    fn a_missing_folder_is_404_a_closed_one_403_and_anything_else_stays_502() {
         let missing = "payload rejected FS_LIST_DIR(/mnt/usb0/ps5upload/pkg_library): fs_list_dir_opendir_errno_2";
         assert_eq!(list_dir_error_status(missing), StatusCode::NOT_FOUND);
-        // EACCES, errno 20 (ENOTDIR) and a dead link are not "not there".
         assert_eq!(
             list_dir_error_status("payload rejected FS_LIST_DIR(/x): fs_list_dir_opendir_errno_13"),
-            StatusCode::BAD_GATEWAY
+            StatusCode::FORBIDDEN
         );
+        // errno 20 (ENOTDIR) and a dead link are neither "not there" nor "not allowed".
         assert_eq!(
             list_dir_error_status("payload rejected FS_LIST_DIR(/x): fs_list_dir_opendir_errno_20"),
             StatusCode::BAD_GATEWAY

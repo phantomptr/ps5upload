@@ -647,9 +647,8 @@ struct Saved {
 /// Each field read on its own: one that doesn't parse (a hand-edited `max_players: 300`) is
 /// left at its default, and every other kept setting still loads.
 fn read_invites(path: &std::path::Path) -> Saved {
-    let Some(serde_json::Value::Object(o)) = std::fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    let Some(serde_json::Value::Object(o)) =
+        crate::state_io::read_json::<serde_json::Value>("Play Together settings", path)
     else {
         return Saved::default();
     };
@@ -6804,7 +6803,15 @@ async fn ask<S: GuestSocket>(
     // Gets in without the host's answer only with a valid pass (Entry::Again is made from nothing
     // else) for a room that was already open: one opened for this ask always asks.
     let friend = matches!(entry, Entry::Again(_)) && !meta.opened_for_ask;
-    let found = with_parties(|m| {
+    let found = with_parties(|all| {
+        // A room held for the host's own other device ("Play from another device") is no Play
+        // Room: nobody asks their way into it, whatever pass they hold. (A friend's pass used to
+        // seat them there without the host being asked.) That device itself never comes this way
+        // (self_play::seat); only a second controller beside it does (Entry::Group).
+        let m: HashMap<&String, &Party> = all
+            .iter()
+            .filter(|(_, p)| matches!(entry, Entry::Group(..)) || !p.is_private())
+            .collect();
         if let Entry::Group(console, _) = &entry {
             return m
                 .get(&host_key(console))
@@ -6834,7 +6841,7 @@ async fn ask<S: GuestSocket>(
                 1 => m
                     .iter()
                     .next()
-                    .map(|(k, p)| (k.clone(), p.console.clone()))
+                    .map(|(k, p)| ((*k).clone(), p.console.clone()))
                     .ok_or("closed"),
                 _ => Err("key"),
             };
@@ -6846,7 +6853,7 @@ async fn ask<S: GuestSocket>(
                 Entry::Code(c) => p.code_ok(c, now),
                 Entry::Nearby | Entry::Again(_) | Entry::Group(..) | Entry::Lobby(_) => false,
             })
-            .map(|(k, p)| (k.clone(), p.console.clone()));
+            .map(|(k, p)| ((*k).clone(), p.console.clone()));
         if let Some(h) = hit {
             return Ok(h);
         }
@@ -15962,6 +15969,47 @@ mod tests {
         let mut sam = guest(&url, serde_json::json!({"hello": {"again": pass}})).await;
         assert_eq!(next(&mut sam).await["why"], "not_playing");
         assert!(with_party(&host_key(console), |_| ()).is_none());
+
+        // The host plays from another device of theirs: a room is held for it, and it is nobody
+        // else's to come into. Not with a pass that gets Sam into a Play Room without asking...
+        set_live(console, 2);
+        {
+            let mut g = SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = g.clone().unwrap_or_default();
+            st.room.approval.friends = true;
+            *g = Some(st);
+        }
+        with_parties(|m| {
+            m.insert(
+                host_key(console),
+                Party::new_private(console, 2, "Host".into(), settings()),
+            )
+        });
+        tokio::time::sleep(crate::join_friends::AGAIN_GAP).await;
+        let mut sam = guest(&url, serde_json::json!({"hello": {"again": pass}})).await;
+        let r = next(&mut sam).await;
+        assert_eq!(
+            (r["stage"].as_str(), r["why"].as_str()),
+            (Some("refused"), Some("not_playing")),
+            "{r}"
+        );
+        // ...nor from "Playing nearby".
+        let mut near = guest(
+            &url,
+            serde_json::json!({"hello": {"nearby": true, "name": "Lee"}}),
+        )
+        .await;
+        assert_eq!(next(&mut near).await["stage"], "refused");
+        assert_eq!(
+            with_party(&host_key(console), |p| (
+                p.is_private(),
+                p.guests_in(),
+                p.pending.len()
+            )),
+            Some((true, 0, 0)),
+            "still the host's own"
+        );
+        with_parties(|m| m.remove(&host_key(console)));
         let _ = f;
     }
 

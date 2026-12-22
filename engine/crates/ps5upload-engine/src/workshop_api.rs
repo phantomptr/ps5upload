@@ -136,10 +136,7 @@ fn settings_path() -> Option<PathBuf> {
 }
 
 fn read_from(path: &std::path::Path) -> Stored {
-    std::fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    crate::state_io::read_json("workshop settings", path).unwrap_or_default()
 }
 
 fn write_to(path: &std::path::Path, s: Stored) -> Result<(), String> {

@@ -258,12 +258,20 @@ pub fn tag_of(name: &str) -> Option<&str> {
 
 /// Which of `names` (one folder's files) to delete so `keep` of the backups tagged `tag` remain:
 /// the oldest, and only names this app gives them.
-pub fn to_prune(names: &[String], tag: Option<&str>, keep: u32) -> Vec<String> {
+/// `made`: the backup just stored there, always the newest whatever its date says.
+pub fn to_prune(names: &[String], made: &str, tag: Option<&str>, keep: u32) -> Vec<String> {
     let mut mine: Vec<&String> = names
         .iter()
         .filter(|n| ours(n) && tag_of(n) == tag)
         .collect();
-    mine.sort();
+    // One dated after tomorrow was made while the clock ran ahead: the first to go, not the last.
+    let ahead = format!(
+        "folder_{}",
+        crate::save_layout::ahead_of(crate::save_backup::now_ms())
+    );
+    // Oldest first: (dated ahead, dated right, just made).
+    let rank = |n: &String| u8::from(*n <= ahead) + 2 * u8::from(n == made);
+    mine.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
     let drop = mine.len().saturating_sub(keep.max(1) as usize);
     mine.into_iter().take(drop).cloned().collect()
 }
@@ -424,7 +432,7 @@ pub(crate) async fn store_on_server(
         let _ = std::fs::remove_file(&sum_file);
     }
     let names = server_names(fs, &dir).await;
-    for old in to_prune(&names, tag_of(name), keep) {
+    for old in to_prune(&names, name, tag_of(name), keep) {
         let p = format!("{dir}/{old}");
         if p != target {
             let _ = fs.remove_file(&p).await;
@@ -501,7 +509,7 @@ pub(crate) fn store_on_drive(
         .filter(|(_, d, _)| !d)
         .map(|(n, _, _)| n)
         .collect();
-    for old in to_prune(&names, tag_of(name), keep) {
+    for old in to_prune(&names, name, tag_of(name), keep) {
         let p = format!("{dir}/{old}");
         if p != dest {
             let _ = c.delete(&p);
@@ -550,7 +558,7 @@ pub(crate) fn store_here(
                 .collect()
         })
         .unwrap_or_default();
-    for old in to_prune(&names, tag_of(name), keep) {
+    for old in to_prune(&names, name, tag_of(name), keep) {
         if old != name {
             let _ = std::fs::remove_file(folder.join(old));
         }
@@ -1280,6 +1288,39 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_from_a_clock_that_ran_ahead_goes_first() {
+        let names: Vec<String> = [
+            "folder_2026-11-01_000000.zip",
+            "folder_2026-11-02_000000.zip",
+            "folder_2199-01-01_000000.zip",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            to_prune(&names, "", None, 2),
+            vec!["folder_2199-01-01_000000.zip".to_string()]
+        );
+        assert_eq!(
+            to_prune(&names, "", None, 1),
+            vec![
+                "folder_2199-01-01_000000.zip".to_string(),
+                "folder_2026-11-01_000000.zip".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn the_backup_just_made_is_the_newest_whatever_its_date_says() {
+        let names = [
+            "folder_2026-11-01_000000.zip",
+            "folder_2199-01-01_000000.zip",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(to_prune(&names, &names[1], None, 1), [names[0].clone()]);
+    }
+
+    #[test]
     fn versions_to_keep_count_each_kind_apart_and_spare_other_files() {
         let names: Vec<String> = [
             "folder_2026-11-01_000000.zip",
@@ -1293,11 +1334,15 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         assert_eq!(
-            to_prune(&names, None, 2),
+            to_prune(&names, "", None, 2),
             vec!["folder_2026-11-01_000000.zip".to_string()]
         );
-        assert!(to_prune(&names, Some(BEFORE_RESTORE_TAG), 2).is_empty());
-        assert_eq!(to_prune(&names, None, 0).len(), 2, "at least one is kept");
+        assert!(to_prune(&names, "", Some(BEFORE_RESTORE_TAG), 2).is_empty());
+        assert_eq!(
+            to_prune(&names, "", None, 0).len(),
+            2,
+            "at least one is kept"
+        );
     }
 
     #[test]

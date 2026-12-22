@@ -23,8 +23,10 @@ const KEY: &str = "confirm";
 const TTL: Duration = Duration::from_secs(300);
 /// Questions open at once; the oldest goes first.
 const OPEN_MAX: usize = 64;
-/// The arguments as shown in the question.
+/// How much of one argument the question shows; of a longer one its start and its end.
 const SHOWN_MAX: usize = 600;
+/// What says which call it is comes before what goes with it.
+const SHOWN_FIRST: [&str; 6] = ["console", "method", "path", "command", "action", "title_id"];
 /// `0` leaves the asking to the AI app, for an agent that runs with nobody there.
 const ENV: &str = "PS5UPLOAD_MCP_ASK";
 
@@ -196,19 +198,41 @@ fn sorted(value: &Value) -> Value {
 }
 
 fn shown(arguments: &Map<String, Value>) -> String {
-    let mut text = String::new();
-    for (name, value) in arguments {
-        let value = match value {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
-        text.push_str(&format!("{name}: {}\n", value.replace(['\n', '\r'], " ")));
+    let rank = |name: &str| {
+        SHOWN_FIRST
+            .iter()
+            .position(|f| *f == name)
+            .unwrap_or(SHOWN_FIRST.len())
+    };
+    let mut named: Vec<_> = arguments.iter().collect();
+    named.sort_by_key(|(name, _)| (rank(name), name.as_str()));
+    named
+        .into_iter()
+        .map(|(name, value)| {
+            let value = match value {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            format!("{name}: {}", shortened(&value.replace(['\n', '\r'], " ")))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `text`, or its start and end with how much is left out between: a cut end could hide the part
+/// of a command that matters.
+fn shortened(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= SHOWN_MAX {
+        return text.to_string();
     }
-    let text = text.trim_end();
-    match text.char_indices().nth(SHOWN_MAX) {
-        Some((cut, _)) => format!("{}… (cut: the call is longer)", &text[..cut]),
-        None => text.to_string(),
-    }
+    let half = SHOWN_MAX / 2;
+    format!(
+        "{} … ({} characters not shown) … {}",
+        chars[..half].iter().collect::<String>(),
+        chars.len() - 2 * half,
+        chars[chars.len() - half..].iter().collect::<String>()
+    )
 }
 
 fn random_id() -> String {
@@ -221,6 +245,25 @@ fn random_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What decides is always on the screen, however long the rest is.
+    #[test]
+    fn a_long_argument_never_hides_which_call_it_is_or_its_end() {
+        let long = json!({
+            "body": "x".repeat(5_000),
+            "method": "POST",
+            "path": "/api/ps5/power/control",
+        });
+        let text = shown(long.as_object().unwrap());
+        assert!(
+            text.starts_with("method: POST\npath: /api/ps5/power/control\nbody: xxx"),
+            "{text}"
+        );
+        assert!(text.contains("4400 characters not shown"), "{text}");
+        let command = format!("echo {}; rm -rf /data/x", "a".repeat(3_000));
+        let text = shown(json!({ "command": command }).as_object().unwrap());
+        assert!(text.ends_with("; rm -rf /data/x"), "{text}");
+    }
 
     fn args(path: &str) -> Map<String, Value> {
         json!({"console": "192.168.1.2", "path": path})

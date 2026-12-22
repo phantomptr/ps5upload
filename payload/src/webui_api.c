@@ -184,6 +184,7 @@ static int call_text_more(uint16_t method, const char *body, size_t len, uint8_t
     int st;
     *text = NULL;
     *text_len = 0;
+    *out_len = 0; /* the early returns below answer without calling: the caller still reads it */
     if (more) *more = 0;
     if (len) {
         ava1_w_t w;

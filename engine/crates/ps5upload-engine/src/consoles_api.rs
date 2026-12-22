@@ -111,16 +111,17 @@ impl KeyStore {
             }
         };
         let mut map = BTreeMap::new();
-        if let Ok(bytes) = std::fs::read(dir.join("console-keys.json")) {
-            if let Ok(file) = serde_json::from_slice::<KeyFile>(&bytes) {
-                for (host, blob) in file.consoles {
-                    // Keys that no longer decrypt (the key file was replaced) are gone: the user
-                    // pairs again.
-                    if let Some(c) = open_sealed(&key, &blob)
-                        .and_then(|p| serde_json::from_slice::<Creds>(&p).ok())
-                    {
-                        map.insert(host, c);
-                    }
+        if let Some(file) = crate::state_io::read_json::<KeyFile>(
+            "consoles: Remote Play keys",
+            &dir.join("console-keys.json"),
+        ) {
+            for (host, blob) in file.consoles {
+                // Keys that no longer decrypt (the key file was replaced) are gone: the user
+                // pairs again.
+                if let Some(c) =
+                    open_sealed(&key, &blob).and_then(|p| serde_json::from_slice::<Creds>(&p).ok())
+                {
+                    map.insert(host, c);
                 }
             }
         }
