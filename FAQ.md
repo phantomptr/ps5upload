@@ -408,18 +408,19 @@ With a **Play Room** (13.0.0; before that it was called Play Together). Your fri
 phone, tablet, computer or TV, or their own PS5 or PS4 with **PS5Upload Play**, on your network or
 anywhere else, and plays your PS5 as Player 2, 3 or 4 while you play as Player 1.
 
-1. **Make your room.** Open **Play › Rooms › Your room**: pick a name, the size (2, 3 or 4
-   players), who can see it and an optional password, then press **Create a Play Room**. It starts
-   Remote Play and opens your room. While you play, **Play Room** on the picture's bar (on a phone:
-   **⋯ › Play Room**) opens it again.
+1. **Make your room.** Open **Play › Rooms › Your room**. It shows what will open: your last room,
+   or a Private one for 4 players the first time. **Change** sets its name, the size (2, 3 or 4
+   players), who can see it, an optional password and what your friends play on. Press **Open
+   room**: it starts Remote Play and opens your room. While you play, **Play Room** on the picture's
+   bar (on a phone: **⋯ › Play Room**) opens it too; just looking at **Your room** opens nothing.
 2. **Invite.** Your friend scans the QR code with their phone's camera, or you send the link
    (**Copy link**, or **Share** on a phone). The same link works on your Wi-Fi and over the
-   internet. With the PS5Upload app they can instead type the room code (like `K7M-2QX`; it works
+   internet, for as long as your room is open; **New link** ends the old one. With the PS5Upload app they can instead type the room code (like `K7M-2QX`; it works
    from anywhere) in **Play › Rooms › Join with a code/link**, pick you under **Playing
    nearby**, or find your room under **Rooms** when it is Public. No app? The link opens a page in any browser.
-   The page first asks **How do you want to play?**: **Open in the PS5Upload app** (with a link
-   to download it), **Play in this browser**, **Play on my PS5 / PS4** (PS5Upload Play on their
-   own console), or **Watch** when your room takes viewers.
+   They type their name and press **Play here**. The same page also has **Ask to watch** when your
+   room takes viewers, **Open in the PS5Upload app** (with a link to download it) and **Play on my
+   PS5 / PS4** (PS5Upload Play on their own console).
 3. **Let in.** Their name pops up over your picture: press **Let in** (or **Say no**). People you've
    played with get in without asking, unless you turn that off (see "Who can find my Play Room, and
    who gets in?").
@@ -544,7 +545,7 @@ We don't support forwarding the engine's port on your router: its pages use plai
 Set up Remote Play in PS5Upload, and be in front: the PS5 should show your own user, the one your
 Remote Play is set up with, when you open the room. That's all; players choose **Add User › Play quickly** on
 the PS5 when they join, so you don't need a user per friend. A PS5 takes 4 players at most, and you
-are Player 1. **Create room** checks this live under **Get your PS5 ready**.
+are Player 1. **Your room** checks this live and says when someone else is in front.
 
 Tip: if you want a friend's saves kept, make them their own user on the PS5 once (**PS button** ›
 your profile picture › **Switch user** › **Add user**, then switch back to yourself) and give it to
@@ -600,10 +601,11 @@ computer's firewall on the VPN's network (Windows often counts a WireGuard tunne
 network and blocks it).
 
 **Q: A link asks "Open in the PS5Upload app?". What should I pick?**
-A Play Room invite, a phone controller link or a watch link opened in a browser asks first
-(11.0.1). **Open in the app** opens the PS5Upload app on that device (Windows, macOS, Linux,
-Android or iPhone) through a `ps5upload://` link: an invite opens in **Play › Rooms › Join with
-a code/link** ready to join, a controller link makes the device that computer's controller.
+A phone controller link or a watch link opened in a browser asks first (11.0.1); a Play Room
+invite has it as a button under **Play here**. **Open in the app** opens the PS5Upload app on that
+device (Windows, macOS, Linux, Android or iPhone) through a `ps5upload://` link: an invite opens in
+**Play › Rooms › Join with a code/link** ready to join, a controller link makes the device that
+computer's controller.
 **Continue in browser** plays in the page, no app needed. Tick **Remember my choice on this
 device** to skip the question next time. If **Open in the app** does nothing, the app isn't on that
 device: press **Continue in browser** (that also forgets a remembered "app"). A remembered

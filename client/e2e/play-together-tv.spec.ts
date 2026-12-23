@@ -104,17 +104,13 @@ test("the /join page with a TV's remote: arrows, OK and Back reach everything, a
   });
   await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });
 
-  // "Open in the app?": the remote starts on the first button, Down goes to the browser.
-  await expect(page.getByTestId("open-in-app")).toBeFocused({
-    timeout: 30_000,
-  });
-  await page.keyboard.press("ArrowDown");
-  await expect(page.getByTestId("open-in-browser")).toBeFocused();
+  // The name is there from last time: Play here has the focus at once; Down is the app, Up the name.
+  await expect(page.getByTestId("join-go")).toBeFocused({ timeout: 30_000 });
   // A ring to see from the couch.
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("open-in-app")).toBeFocused();
   expect(await ringWidth(page)).toBeGreaterThanOrEqual(3);
-  await page.keyboard.press("Enter");
-
-  // The name is there from last time: Join has the focus; Up is the name, Down Join again.
+  await page.keyboard.press("ArrowUp");
   await expect(page.getByTestId("join-go")).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(page.getByTestId("join-name")).toBeFocused();

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
-// "How do you want to play?" on the website's join page (join/JoinChooser), and "Play on my PS5 /
+// The website's join page and the other ways in under its name (join/JoinChooser), and "Play on my PS5 /
 // PS4" by the code PS5Upload Play shows on its home screen (join/Ps5Page ConsoleStep): found on
 // the hub by its fingerprint, then handed over sealed (the hub sees a blob only).
 
@@ -39,7 +39,7 @@ async function serveSite(page: Page, find: () => { status: number; body: unknown
   return asked;
 }
 
-test("a room link asks how to play, and its PS5 / PS4 step finds the console by its code", async ({ page }) => {
+test("a room link opens on the name, and its PS5 / PS4 step finds the console by its code", async ({ page }) => {
   // The console's key, as PS5Upload Play publishes it.
   let answer: () => { status: number; body: unknown } = () => ({ status: 404, body: { why: "no_console" } });
   const asked = await serveSite(page, () => answer());
@@ -55,10 +55,9 @@ test("a room link asks how to play, and its PS5 / PS4 step finds the console by 
     });
   });
   await page.goto(ROOM_LINK, { waitUntil: "domcontentloaded" });
-  const chooser = page.getByTestId("join-chooser");
-  await expect(chooser).toContainText("How do you want to play?", { timeout: 30_000 });
-  // The room takes viewers: Watch too.
-  await expect(page.getByTestId("choose-watch")).toBeVisible();
+  await expect(page.getByTestId("join-name-step")).toBeVisible({ timeout: 30_000 });
+  // The room takes viewers: watching too.
+  await expect(page.getByTestId("join-watch")).toHaveText("Ask to watch");
   await page.getByTestId("choose-ps5").click();
 
   const step = page.getByTestId("console-step");
@@ -97,11 +96,10 @@ test("a room link asks how to play, and its PS5 / PS4 step finds the console by 
   expect(JSON.stringify(signals)).not.toContain("couch42");
   expect(JSON.stringify(signals)).not.toContain("7KM29P");
 
-  // Back to the choice, then Watch: the name step asks to watch.
+  // Back to the name and the other ways in.
   await page.getByTestId("console-back").click();
-  await page.getByTestId("choose-watch").click();
   await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await expect(page.getByTestId("join-go")).toHaveText("Ask to watch");
+  await expect(page.getByTestId("join-watch")).toBeVisible();
 });
 
 test("the TV's QR code with no room on this phone says what to do first", async ({ page }) => {

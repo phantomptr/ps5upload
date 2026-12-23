@@ -197,9 +197,6 @@ test("a friend anywhere joins through the hub, is allowed, plays as Player 2 and
 
   // The same link, from the local copy of the website.
   await page.goto(link.replace(SITE, `${siteOrigin}/join/`), { waitUntil: "domcontentloaded" });
-  // The page asks how to play first; this test plays in the browser.
-  await expect(page.getByTestId("join-chooser")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("open-in-browser").first().click();
   await page.getByTestId("join-name").fill("Ben");
   await page.getByTestId("join-go").click();
   await expect(page.getByTestId("join-stage")).toContainText("to let you in", { timeout: 30_000 });
@@ -273,8 +270,6 @@ test("the invite service can't be reached: the page offers the host's own page o
   const lan = `${engine}/join`;
   const link = `${siteOrigin}/join/#room=${"r".repeat(22)}&k=${key}&fp=${fp}&hub=127.0.0.1:${dead}&lan=${encodeURIComponent(lan)}`;
   await page.goto(link, { waitUntil: "domcontentloaded" });
-  // The page asks how to play first; this friend plays in the browser.
-  await page.getByTestId("open-in-browser").first().click();
   // Before the friend types anything: a few seconds, then the way in on the Wi-Fi.
   const open = page.getByTestId("open-on-wifi-link");
   await expect(open).toBeVisible({ timeout: 10_000 });
@@ -282,8 +277,7 @@ test("the invite service can't be reached: the page offers the host's own page o
   // A tap goes there: the engine's own guest page, with the same invite key.
   await open.click();
   await expect(page).toHaveURL(`${lan}#i=${key}`);
-  // (A LAN link in a browser first asks how to play.)
-  await expect(page.getByTestId("join-chooser").or(page.getByTestId("join-name-step"))).toBeVisible();
+  await expect(page.getByTestId("join-name-step")).toBeVisible();
 });
 
 /** A TCP proxy to the hub that holds every chunk `oneWayMs` each way (a hub that far away), and a
@@ -356,7 +350,6 @@ test("timeline: Join to the channel open and the host asked, with the hub far aw
           if (t.startsWith("[join] ")) marks.push([t.slice(7), Date.now()]);
         });
         await page.goto(link, { waitUntil: "domcontentloaded" });
-        await page.getByTestId("open-in-browser").first().click();
         await page.getByTestId("join-name").fill(`T${rtt}x${run}`);
         // The friend reading the page and typing a name.
         await page.waitForTimeout(pause);

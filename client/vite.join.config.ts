@@ -86,9 +86,7 @@ import { pageCss } from "./vite.pageCss";
 // steps while Play is started at home (waking, the passcode, why it failed), the shared header, and
 // Full screen in a Tesla that measures what it did (join/TeslaFull.tsx, videoFull.ts); about 42 KiB
 // with their English. /play, where people start, carries no player (vite.play.config.ts).
-// 828 (824.7 measured, 14.0.0): "Press PS" with its button on the picker banner, and a room code box
-// where an invite no longer works; under 1 KiB with their English.
-const RAW_BUDGET = 828 * 1024;
+const RAW_BUDGET = 824 * 1024;
 /** One language's file: the largest (Bengali) is 50.2 KiB with /me and the steps into a game
  *  (13.1.36), 44.3 before. */
 const LANG_BUDGET = 53 * 1024;

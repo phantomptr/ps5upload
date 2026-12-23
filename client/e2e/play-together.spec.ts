@@ -385,33 +385,31 @@ async function serveJoinPage(page: Page, { ask = false }: { ask?: boolean } = {}
   if (!ask) await page.addInitScript(() => localStorage.setItem("ps5upload.openIn", "browser"));
 }
 
-test("a friend's browser asks first: the PS5Upload app, this browser, or their own PS5 / PS4", async ({ page }) => {
+test("a friend's browser: the name and Play here on one screen, the app and their own PS5 / PS4 under it", async ({ page }) => {
   await serveJoinPage(page, { ask: true });
+  const names: string[] = [];
+  await page.routeWebSocket(/\/api\/join\/ws/, (ws) => {
+    ws.onMessage((m) => {
+      if (typeof m !== "string" || !m.includes("hello")) return;
+      names.push((JSON.parse(m) as { hello: { name: string } }).hello.name);
+      ws.send(JSON.stringify({ stage: "joined", player: 2, token: "T", hevc: false }));
+    });
+  });
   await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("join-chooser")).toContainText("How do you want to play?");
+  await expect(page.getByTestId("join-name-step")).toBeVisible();
   await expect(page.getByTestId("open-in-app")).toHaveText("Open in the PS5Upload app");
   await expect(page.getByTestId("choose-download")).toHaveAttribute("href", "https://ps5upload.phantomptr.com/#download");
   await expect(page.getByTestId("choose-ps5")).toHaveText("Play on my PS5 / PS4");
-  // An invite says nothing about viewers: no Watch.
-  await expect(page.getByTestId("choose-watch")).toHaveCount(0);
-  await expect(page.getByTestId("join-name-step")).toHaveCount(0);
-  await page.getByTestId("open-in-remember").check();
-  await page.getByTestId("open-in-browser").click();
-  await expect(page.getByTestId("join-name-step")).toBeVisible();
-  // Remembered: the next link goes straight to the page.
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await expect(page.getByTestId("join-chooser")).toHaveCount(0);
-});
-
-test("a browser that carried on without remembering isn't asked again on a reload", async ({ page }) => {
-  await serveJoinPage(page, { ask: true });
-  await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("open-in-browser").click();
-  await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await expect(page.getByTestId("join-chooser")).toHaveCount(0);
+  // An invite says nothing about viewers: no Ask to watch.
+  await expect(page.getByTestId("join-watch")).toHaveCount(0);
+  // One press from the name to the host's yes.
+  await page.getByTestId("join-name").fill("Ben");
+  await expect(page.getByTestId("join-go")).toHaveText("Play here");
+  await page.getByTestId("join-go").click();
+  await expect.poll(() => names).toEqual(["Ben"]);
+  await expect(page.getByTestId("join-game")).toBeAttached();
+  // It worked here: the next link doesn't offer the app again.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("ps5upload.openIn"))).toBe("browser");
 });
 
 /** One second of 320x240 H.264 as the engine forwards it (kind 0 header, kind 1 frames). */
