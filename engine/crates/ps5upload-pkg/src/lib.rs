@@ -1229,6 +1229,12 @@ fn file_has_package_head(path: &Path) -> bool {
     magic == PKG_MAGIC || magic == PKG_MAGIC_FIH || head == ps3::PS3_MAGIC
 }
 
+/// A package's first four bytes, of any kind known here (an update that holds only the changes too).
+pub fn is_package_magic(head: [u8; 4]) -> bool {
+    let magic = u32::from_be_bytes(head);
+    magic == PKG_MAGIC || magic == PKG_MAGIC_FIH || head == *b"\x7fLIH" || head == ps3::PS3_MAGIC
+}
+
 fn walk_entries(
     f: &mut (impl Read + Seek),
     container_base: u64,

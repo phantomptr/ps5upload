@@ -2095,6 +2095,12 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             remote_opened = Some((remote, opened));
         }
     }
+    if known_header
+        .as_ref()
+        .is_some_and(|h| h.authenticity == ps5upload_pkg::PkgAuthenticity::Retail)
+    {
+        state.jobs.update(&job, |s| s.official = true);
+    }
     crate::log_at!(
         Info,
         "install",
@@ -2203,19 +2209,26 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     if ended_by_stop(&state, &job, &req, started, None).await {
         return;
     }
-    if let Some(t) = &title_id {
-        if let Some((reason, hint)) =
-            refusal_before_delivery(&req, &category, t, platform, &mgmt).await
-        {
-            state.jobs.update(&job, |s| {
-                s.phase = Phase::Failed;
-                s.verdict = Some(Verdict::Failed);
-                s.reason = Some(reason);
-                s.hint = Some(hint.clone());
-            });
-            finalize(&state, &job, &req, started).await;
-            return;
-        }
+    let refusal = if is_bare_later_part(&req.source, &mgmt).await {
+        Some((
+            FailReason::LaterPart,
+            "This file is a later part of a package. Install the first part instead, with all the parts in one folder."
+                .to_string(),
+        ))
+    } else if let Some(t) = &title_id {
+        refusal_before_delivery(&req, &category, t, platform, &mgmt).await
+    } else {
+        None
+    };
+    if let Some((reason, hint)) = refusal {
+        state.jobs.update(&job, |s| {
+            s.phase = Phase::Failed;
+            s.verdict = Some(Verdict::Failed);
+            s.reason = Some(reason);
+            s.hint = Some(hint.clone());
+        });
+        finalize(&state, &job, &req, started).await;
+        return;
     }
     // The destructive-reinstall guard: for what is known to be installed, and for a base game
     // the console could not say anything about.
@@ -3786,6 +3799,52 @@ async fn create_serve_session_for(
     Ok((start.session_id, start.url))
 }
 
+/// `name` is a later file of a package in parts: `Game_2.pkg`, `Game.pkg.1`, `Game.pkg.002`. A name
+/// only: `My_Game_2.pkg` can be a package of its own, which its first bytes then say.
+fn named_as_later_part(name: &str) -> bool {
+    use crate::collection::split::{named_part, suffix_part};
+    if let Some((_, n)) = named_part(name) {
+        return n > 0;
+    }
+    match suffix_part(name) {
+        // Counted (`.001`): the first is 0 or 1; else (`.0`) every one is a later part.
+        Some((lead, n)) => name.len() - lead.len() - 1 < 2 || n > 1,
+        None => false,
+    }
+}
+
+/// The source is a later part sent on its own: named as one, and without a package header.
+async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {
+    let (path, on_console) = match source {
+        Source::HostFile(p) if !p.contains("://") => (p.clone(), false),
+        Source::ConsolePath(p) => (p.clone(), true),
+        _ => return false,
+    };
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+    if !named_as_later_part(name) {
+        return false;
+    }
+    let mgmt = mgmt.to_string();
+    tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        let mut head = [0u8; 4];
+        let read = if on_console {
+            ps5upload_core::fs_ops::fs_read(&mgmt, &path, 0, 4)
+                .ok()
+                .filter(|b| b.len() == 4)
+                .map(|b| head.copy_from_slice(&b))
+        } else {
+            std::fs::File::open(&path)
+                .and_then(|mut f| f.read_exact(&mut head))
+                .ok()
+        };
+        // Not readable is not our call: the install says what is wrong.
+        read.is_some() && !ps5upload_pkg::is_package_magic(head)
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// A package file on this computer's header, for what the caller did not say about it.
 fn read_host_header(path: &str) -> Option<ps5upload_pkg::ReaderMetadata> {
     use std::io::{Read, Seek, SeekFrom};
@@ -3841,6 +3900,47 @@ fn image_refusal_applies(category: &str, header: Option<&ps5upload_pkg::ReaderMe
                 == ps5upload_pkg::kind::Kind::Base
         }
         None => true,
+    }
+}
+
+#[cfg(test)]
+mod later_part_tests {
+    use super::{is_bare_later_part, named_as_later_part, Source};
+
+    #[test]
+    fn only_the_name_of_a_later_part_is_one() {
+        for name in ["G_1.pkg", "G_02.PKG", "G.pkg.0", "G.pkg.10", "G.pkg.002"] {
+            assert!(named_as_later_part(name), "{name}");
+        }
+        for name in [
+            "G.pkg",
+            "G_0.pkg",
+            "G_00.pkg",
+            "G.pkg.001",
+            "G.pkg.000",
+            "G.zip.2",
+        ] {
+            assert!(!named_as_later_part(name), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_package_with_such_a_name_is_still_a_package() {
+        let dir = std::env::temp_dir().join(format!("ps5u-later-part-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (bytes, bare) in [
+            (b"\x7fCNT", false),
+            (b"\x7fFIH", false),
+            (b"\x01\x02\x03\x04", true),
+        ] {
+            let p = dir.join("Game_2.pkg");
+            std::fs::write(&p, bytes).unwrap();
+            let source = Source::HostFile(p.to_string_lossy().into_owned());
+            assert_eq!(is_bare_later_part(&source, "").await, bare, "{bytes:?}");
+        }
+        let gone = Source::HostFile(dir.join("Gone_2.pkg").to_string_lossy().into_owned());
+        assert!(!is_bare_later_part(&gone, "").await);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

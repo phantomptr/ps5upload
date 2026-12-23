@@ -5176,7 +5176,8 @@
           "base_missing",
           "busy",
           "image_mounted",
-          "reply_lost"
+          "reply_lost",
+          "later_part"
         ],
         "type": "string"
       },
@@ -8841,6 +8842,10 @@
               }
             ],
             "description": "Windows only: which local adapter faces the console, what network category Windows gave it\nand whether the firewall lets this engine in on it. Set when the console could not reach\nthis computer; the UI offers the fixes it implies. Never set off Windows."
+          },
+          "official": {
+            "description": "The package's own envelope says Sony signed it: the console takes those from the store, and\nrefuses this one with a bare code (#1325). Absent when it isn't, or can't be told (a PS4 one).",
+            "type": "boolean"
           },
           "package_type": {
             "description": "The package's type as the engine came to know it (`PS4DP`, `PS5GD`…), for a check the\nclient goes on making after the job has ended.",

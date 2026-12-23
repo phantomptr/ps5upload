@@ -252,6 +252,11 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
     "The installer rejected the request.",
     false,
   ],
+  later_part: [
+    "pkg.reason.later_part",
+    "This file is a later part of a package and can't be installed on its own. Put all the parts in one folder and install the first one.",
+    true,
+  ],
   sony_refused: [
     "pkg.reason.sony_refused",
     "The PS5 declined the install.",

@@ -7059,6 +7059,8 @@ export interface InstallStatus {
   /** `"nexhen"`: our installer did not start, and the package, already on the PS5 or a link,
    *  went through nexHEN's package installer. Absent otherwise. */
   via?: "nexhen" | null;
+  /** The package's own envelope says Sony signed it (#1325). Absent when it isn't, or can't be told. */
+  official?: boolean;
   started_at: number;
   updated_at: number;
 }
