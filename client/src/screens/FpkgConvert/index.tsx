@@ -27,7 +27,7 @@ import { engineIsOnThisDevice } from "../../state/engine";
 import { profileNameForHost, useRosterStore } from "../../state/roster";
 import { useWebviewDropAll } from "../../lib/useWebviewDrop";
 import { useConnectionStore } from "../../state/connection";
-import { useConvertPrefs } from "../../state/convertPrefs";
+import { type MakeKind, useConvertPrefs } from "../../state/convertPrefs";
 import {
   archiveIsUnpacked,
   imageFormatOf,
@@ -240,6 +240,7 @@ export default function WorkshopScreen() {
   const make = useConvertPrefs((s) => s.make);
   const setMake = useConvertPrefs((s) => s.setMake);
   const showMake = useConvertPrefs((s) => s.showMake);
+  const showRememberedMake = useConvertPrefs((s) => s.showRememberedMake);
   const imageFormat = useConvertPrefs((s) => s.imageFormat);
   const imageCompress = useConvertPrefs((s) => s.imageCompress);
   const setImageChoice = useConvertPrefs((s) => s.setImageChoice);
@@ -415,9 +416,6 @@ export default function WorkshopScreen() {
   const ps4Addon = inspection?.ps4_kind === "addon";
   // A PS4 game's package is a PS4 one (the engine writes it; a PS5 package needs param.json).
   const ps4 = !!inspection?.ps4_game && !ps4Addon;
-  useEffect(() => {
-    if (ps4Addon && make !== "folder") setMake("folder");
-  }, [ps4Addon, make, setMake]);
   // A PS4 update and its game, merged into one image or folder: the other half of the pair is
   // picked here, and the pair is checked by the engine before anything is made.
   // "This is the whole game (dumped with its update installed)": ticked for this source only.
@@ -425,9 +423,19 @@ export default function WorkshopScreen() {
   const [wholeGameFor, setWholeGameFor] = useState<string | null>(null);
   const offersWholeGame = wholeGameOffered(inspection, source);
   const ps4WholeGame = offersWholeGame && wholeGameFor === source.trim();
+  // The one thing this game can become. Shown while it is the game checked, and the user's own
+  // choice comes back after it: it used to be remembered as the choice for the next game.
+  const onlyMake: MakeKind | null = ps4Addon ? "folder" : ps4WholeGame ? "pkg" : null;
+  const makeForced = useRef(false);
   useEffect(() => {
-    if (ps4WholeGame && make !== "pkg") setMake("pkg");
-  }, [ps4WholeGame, make, setMake]);
+    if (onlyMake) {
+      makeForced.current = true;
+      if (make !== onlyMake) showMake(onlyMake);
+    } else if (makeForced.current) {
+      makeForced.current = false;
+      showRememberedMake();
+    }
+  }, [onlyMake, make, showMake, showRememberedMake]);
   const role = ps4WholeGame ? null : mergeRole(inspection);
   const [mergeOther, setMergeOther] = useState("");
   const [merged, setMerged] = useState<FpkgInspection | null>(null);
@@ -1179,8 +1187,32 @@ export default function WorkshopScreen() {
     ) : undefined;
 
   // Making a PS5 package: whether the console can open one this big at the chosen level.
-  const fit = inspection && make === "pkg" && !locked ? fitFor(inspection, compression, estimates, consoleFirmware) : null;
-  const sizeLine = fit ? <PackageFitLine fit={fit} onMakeImage={() => setMake("image")} /> : null;
+  const packageFit = inspection && !locked ? fitFor(inspection, compression, estimates, consoleFirmware) : null;
+  const tooBig = !!packageFit && !packageFit.fits;
+  const pickMake = (m: MakeKind) => {
+    setMake(m);
+    if (m === "image" && then === "stream") setThen("upload");
+    if (m === "folder") setThen("keep");
+  };
+  const sizeLine =
+    packageFit && make === "pkg" ? <PackageFitLine fit={packageFit} onMakeImage={() => pickMake("image")} /> : null;
+  /** A package the check says the PS5 can't start is made only after a question. */
+  const packageWanted = async (): Promise<boolean> =>
+    build.kind !== "pkg" ||
+    !tooBig ||
+    (await confirm({
+      title: tr("fpkg.too_big.confirm_title", undefined, "Make a package the PS5 can't start?"),
+      message: tr(
+        "fpkg.too_big.confirm_body",
+        undefined,
+        "This package is too big for the PS5: it would install but never start. A game image is the way to play this game.",
+      ),
+      confirmLabel: tr("fpkg.too_big.confirm_yes", undefined, "Make the package anyway"),
+      destructive: true,
+    }));
+  const askedRun = async () => {
+    if (await packageWanted()) run();
+  };
 
   const gameCard = (
     <GameCard
@@ -1217,6 +1249,7 @@ export default function WorkshopScreen() {
       inspection={inspection}
       packsKept={packsKept}
       sizeLine={sizeLine}
+      consoleFirmware={locked ? null : consoleFirmware}
       checking={checking}
       locked={locked}
       queueStarts={queueAutoStart}
@@ -1384,17 +1417,15 @@ export default function WorkshopScreen() {
 
           <MakeCard
             make={make}
-            onMake={(m) => {
-              setMake(m);
-              if (m === "image" && then === "stream") setThen("upload");
-              if (m === "folder") setThen("keep");
-            }}
+            onMake={pickMake}
             // While a game is being made, what is checked under ① is that game, not the next.
             checked={!locked && inspection !== null}
             archive={!locked && isArchiveSource(src)}
             forNext={locked}
             ps4={!locked && ps4}
             kraken={kraken}
+            only={onlyMake}
+            tooBig={tooBig}
           />
 
           <OptionsCard
@@ -1519,7 +1550,7 @@ export default function WorkshopScreen() {
             title={runIsShown ? (inspection?.title ?? null) : pipelineName}
             sourceBytes={runIsShown ? (inspection?.bytes ?? 0) : 0}
             choice={runChoice}
-            onRun={run}
+            onRun={() => void askedRun()}
             canImage={canImage}
             canFolder={canFolder}
             isFolderSource={isFolderSource}
@@ -1557,7 +1588,8 @@ export default function WorkshopScreen() {
                 : undefined
             }
             canQueue={!!source.trim() && !noFiles}
-            onQueue={() => {
+            onQueue={async () => {
+              if (!(await packageWanted())) return;
               const r = queueAdd(
                 source.trim(),
                 isLocalFolder,
@@ -1685,7 +1717,7 @@ export default function WorkshopScreen() {
               <Button size="sm" variant="secondary" onClick={showRun}>
                 {tr("workshop_bar_review", undefined, "Review")}
               </Button>
-              <Button size="sm" variant="primary" onClick={run} disabled={!barRun.canRun}>
+              <Button size="sm" variant="primary" onClick={() => void askedRun()} disabled={!barRun.canRun}>
                 {barRun.label}
               </Button>
             </>

@@ -24,6 +24,9 @@ export function NextGameNote() {
  * checked the package is marked as the ordinary choice (a PS5 fake package plays on every
  * jailbroken firmware, up to 13.60). The folder is never marked: it is a way back, not a way in.
  * For a PS4 game the package is a PS4 fake package, which the engine writes from the game.
+ *
+ * The mark moves only when the check rules the package out: too big for the PS5 to start
+ * (`tooBig`), or a source only one thing can be made of (`only`), where the others are off.
  */
 export function MakeCard({
   make,
@@ -34,6 +37,8 @@ export function MakeCard({
   forNext = false,
   ps4 = false,
   kraken = false,
+  only = null,
+  tooBig = false,
 }: {
   make: MakeKind;
   onMake: (make: MakeKind) => void;
@@ -49,9 +54,13 @@ export function MakeCard({
   /** Kraken Mount runs on the console (and ShadowMount+ does not): it mounts a PS5 package
    *  from a drive without installing it, and mounts no images. */
   kraken?: boolean;
+  /** All that can be made of the checked game (a PS4 add-on: a folder); null for anything. */
+  only?: MakeKind | null;
+  /** The package would be bigger than the PS5 can open: it would install and never start. */
+  tooBig?: boolean;
 }) {
   const tr = useTr();
-  const recommended: "pkg" | null = checked ? "pkg" : null;
+  const recommended: MakeKind | null = !checked ? null : (only ?? (tooBig ? "image" : "pkg"));
   const tiles: { id: MakeKind; icon: typeof Package; title: string; body: string }[] = [
     ps4
       ? {
@@ -84,7 +93,8 @@ export function MakeCard({
       id: "image",
       icon: HardDrive,
       title: tr("fpkg.make.image_title", undefined, "A game image"),
-      body: kraken
+      // Too big for a package leaves only the image, whichever mounter runs now.
+      body: kraken && !tooBig
         ? tr(
             "fpkg.make.image_body_kraken",
             undefined,
@@ -125,7 +135,7 @@ export function MakeCard({
                 type="button"
                 role="radio"
                 aria-checked={on}
-                disabled={locked}
+                disabled={locked || (checked && only !== null && only !== t.id)}
                 onClick={() => onMake(t.id)}
                 title={t.body}
                 className={`border rounded-[var(--radius-card)] transition-[background-color,border-color,box-shadow] px-2.5 py-2 text-start disabled:opacity-60 sm:px-3 ${
@@ -155,6 +165,18 @@ export function MakeCard({
             ? tr("fpkg.make.archive_later", undefined, "An archive is looked at after it is unpacked, so no choice is marked here.")
             : !checked
             ? tr("fpkg.make.pick_game", undefined, "Check a game under ① and the better choice for it on your PS5 is marked.")
+            : only === "folder"
+              ? tr(
+                  "fpkg.make.why_addon",
+                  undefined,
+                  "This is a PS4 add-on: only a game folder can be made of it.",
+                )
+            : tooBig
+              ? tr(
+                  "fpkg.make.why_too_big",
+                  undefined,
+                  "A package of this game would be too big for the PS5 to start, so a game image is marked instead.",
+                )
             : kraken && !ps4
               ? tr(
                   "fpkg.make.why_kraken",

@@ -20,7 +20,7 @@ export function backportRefusal(backport: BackportInfo, unpacks: boolean): "bloc
 }
 
 /** "M.mm" as a number to compare (`10.20` -> 1020), or null when it isn't one. */
-function firmwareNumber(v: string | null | undefined): number | null {
+export function firmwareNumber(v: string | null | undefined): number | null {
   const m = /^\s*(\d{1,2})\.(\d{1,2})\s*$/.exec(v ?? "");
   return m ? Number(m[1]) * 100 + Number(m[2].padEnd(2, "0")) : null;
 }

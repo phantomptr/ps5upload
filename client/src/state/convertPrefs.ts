@@ -68,6 +68,8 @@ interface ConvertPrefs {
   /** Shows `m` as what is being made without remembering it: a one-off run (the Workshop's
    *  Convert to folder) or the build that is running, never the user's own choice. */
   showMake: (m: MakeKind) => void;
+  /** Back to the user's own choice after `showMake`. */
+  showRememberedMake: () => void;
   /** Shows this image choice for now without remembering it (one action's preset). */
   showImageChoice: (format: ImageFormat, compress: boolean) => void;
   setImageLevel: (level: FfpfscLevel) => void;
@@ -163,6 +165,7 @@ export const useConvertPrefs = create<ConvertPrefs>((set) => ({
     set({ make: m });
   },
   showMake: (m) => set({ make: m }),
+  showRememberedMake: () => set({ make: parseMake(safeGetItem(KEY_MAKE)) }),
   showImageChoice: (format, compress) => set({ imageFormat: format, imageCompress: compress }),
   setImageChoice: (format, compress) => {
     safeSetItem(KEY_IMAGE_FORMAT, format);
