@@ -1,10 +1,11 @@
 import { useStore } from "zustand";
 
 import { consoleLight, consoleLightColor, type ConsoleLight } from "../lib/consolePower";
-import { consoleLightLabel } from "../lib/consoleLightLabel";
+import { consoleStateLabel, consoleStateOf } from "../lib/consoleNext";
 import { hostOf } from "../lib/addr";
 import { parsePS5Firmware } from "../lib/ps5Firmware";
 import { useHostRuntime } from "../state/connection";
+import { useHelperStopped } from "../state/helperStopped";
 import { useTr } from "../state/lang";
 import { pkgLibraryStore } from "../state/pkgLibrary";
 import { useRemotePlayStore } from "../state/remotePlay";
@@ -49,6 +50,7 @@ export function useConsoleNow(host: string): ConsoleNow {
   const key = hostOf(host);
   const rt = useHostRuntime(host);
   const light = consoleLight(rt);
+  const stopped = useHelperStopped(host);
   const { status: tailnet } = useTailnet();
   // One string, so the store only wakes the row when what it shows changed.
   const work = useUploadQueueStore((s) => {
@@ -68,7 +70,9 @@ export function useConsoleNow(host: string): ConsoleNow {
   if (kind === "install" || installing)
     return { light, busy: true, pct, text: withPct(tr("br_doing_installing", undefined, "Installing")) };
   if (playing) return { light, busy: true, pct: null, text: tr("installed_badge_playing", undefined, "Playing") };
-  const state = consoleLightLabel(light, tr);
+  // The words every other place uses for it (lib/consoleNext); the engine being down has its own
+  // notice, and the console keeps what was last known of it.
+  const state = consoleStateLabel(consoleStateOf({ host, engineStatus: "up", ...rt, stopped }), tr);
   if (queued > 0)
     return { light, busy: false, pct: null, text: `${state} · ${tr("console_tab_queue_count", { n: queued }, `${queued} in queue`)}` };
   if (light !== "up") return { light, busy: false, pct: null, text: state };

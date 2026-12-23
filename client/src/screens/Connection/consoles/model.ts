@@ -10,6 +10,7 @@ import type { MeshDevice } from "../../../api/mesh";
 import { compareVersions } from "../../../lib/semver";
 import { parsePS5Firmware } from "../../../lib/ps5Firmware";
 import { consoleAddr, hostOf } from "../../../lib/addr";
+import { consoleStateOf } from "../../../lib/consoleNext";
 import { showsHelperTooOld } from "../../../lib/helperTooOld";
 
 // ---- one console's card ----
@@ -72,15 +73,18 @@ export function cardStatus(i: CardInput): CardStatus {
   const host = i.host.trim();
   const up = rt.payloadStatus === "up";
   const pairing = rt.session === "needs_pairing";
-  const power: CardPower = !host
-    ? "unknown"
-    : rt.power === "rest"
+  // The same reading as Home, the sidebar and the other screens (lib/consoleNext).
+  const state = consoleStateOf({ host, engineStatus: "up", ...rt, stopped: i.stopped });
+  // A helper that is down on a console whose power is not known: something there answered (a
+  // refused connection; the minute after a send the engine does not look further), so it is on.
+  const power: CardPower =
+    state === "rest"
       ? "rest"
-      : up || pairing || rt.power === "awake"
-        ? "online"
-        : rt.payloadStatus === "down" || rt.power === "unreachable"
+      : state === "none" || state === "checking"
+        ? "unknown"
+        : state === "away" || (state === "stopped" && rt.power === "unreachable")
           ? "offline"
-          : "unknown";
+          : "online";
   const path: CardPath =
     power !== "online"
       ? { kind: "none" }

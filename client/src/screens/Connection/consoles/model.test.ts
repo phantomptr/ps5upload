@@ -79,6 +79,14 @@ describe("Consoles › a card at a glance", () => {
     expect(showChecklist(s)).toBe(true);
   });
 
+  it("no helper and nothing said about its power: on, not \"not answering\"", () => {
+    // A refused port is an answer, and the engine does not look further in the minute after a send.
+    const s = cardStatus(input({ runtime: rt({ payloadStatus: "down", power: "unknown" }) }));
+    expect(s.power).toBe("online");
+    expect(s.step).toBe("helper");
+    expect(showChecklist(s)).toBe(true);
+  });
+
   it("away: reached over Tailscale when home does not answer", () => {
     const s = cardStatus(
       input({

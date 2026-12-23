@@ -12392,6 +12392,14 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "site_nav": "Pages",
 "helper_send_recent_wait": "A helper was just sent to this PS5 and may still be starting. You can send again in {seconds} s.",
 "helper_send_just_started_wait": "The PS5 just started, and its jailbreak may still be loading: a helper sent now can crash it. You can send it in {seconds} s.",
+"console_state_engine": "App engine not running",
+"console_state_too_old": "Helper too old",
+"console_next_checking": "This takes a few seconds.",
+"console_next_stopped": "The PS5's files, games and settings need it. Send it again when you want to go on.",
+"console_next_pairing_title": "This PS5 hasn't let this device in yet",
+"console_next_pairing": "Pair with the code the PS5 shows, or press Allow on a device that already uses this PS5.",
+"engine_state_up": "Running",
+"engine_state_down": "Not running",
 };
 
 export default en;

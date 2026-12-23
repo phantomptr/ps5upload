@@ -38,6 +38,7 @@ import { meshFor, pollMesh, useMeshStore } from "../../../state/mesh";
 import { consoleOnTailnet } from "../../../state/useTailnet";
 import { useConsoleWake } from "../../../lib/useConsoleWake";
 import { cleanConsoleAddress, consoleAddr, hostOf } from "../../../lib/addr";
+import { consoleStateLabel } from "../../../lib/consoleNext";
 import { ps5SettingsLink } from "../../Settings/settingsTabs";
 import {
   allowList,
@@ -65,9 +66,9 @@ import { consoleBusy } from "../../../lib/usePoll";
 // ---- words ----
 
 export function statusLine(tr: Translator, s: CardStatus): string {
-  if (s.power === "rest") return tr("cs_card_rest", undefined, "In rest mode");
-  if (s.power === "offline") return tr("cs_card_offline", undefined, "Not reachable");
-  if (s.power === "unknown") return tr("cs_card_checking", undefined, "Checking…");
+  if (s.power === "rest") return consoleStateLabel("rest", tr);
+  if (s.power === "offline") return consoleStateLabel("away", tr);
+  if (s.power === "unknown") return consoleStateLabel("checking", tr);
   if (s.path.kind === "tailscale") {
     return s.path.via === "direct"
       ? tr("cs_card_via_tailscale_direct", { ip: s.path.addr }, "Online · Tailscale {ip}, direct")
@@ -90,11 +91,15 @@ function helperChip(tr: Translator, s: CardStatus): { text: string; tone: "good"
     case "sending":
       return { text: tr("cs_card_helper_sending", undefined, "Sending the helper…"), tone: "accent" };
     case "pairing":
-      return { text: tr("cs_card_helper_pairing", undefined, "Helper runs · waiting to let this device in"), tone: "warn" };
+      return { text: consoleStateLabel("pairing", tr), tone: "warn" };
     case "stopped":
-      return { text: tr("cs_card_helper_stopped", undefined, "Helper stopped by you"), tone: "neutral" };
+      return { text: consoleStateLabel("stopped", tr), tone: "neutral" };
     case "missing":
-      return { text: tr("cs_card_helper_missing", undefined, "Helper not running"), tone: "warn" };
+      return {
+        text: consoleStateLabel("no-helper", tr),
+        // A sleeping or absent PS5 has no helper either: that is not one more fault.
+        tone: s.power === "online" ? "warn" : "neutral",
+      };
     case "old":
       return {
         text: tr("cs_card_helper_old", undefined, "An older helper is running · send the helper to replace it"),

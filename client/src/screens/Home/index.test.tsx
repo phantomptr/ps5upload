@@ -31,11 +31,37 @@ describe("Home", () => {
     // A server render reads the store's initial state.
     const init = useConnectionStore.getInitialState();
     const was = { ...init };
-    Object.assign(init, { engineStatus: "up", payloadStatus: "down", power: "rest" });
+    Object.assign(init, { host: "192.168.1.100", engineStatus: "up", payloadStatus: "down", power: "rest" });
     expect(html()).not.toContain("/payloads?tab=send");
     // Awake with the helper down: a payload is how it gets running again.
     Object.assign(init, { power: "unknown" });
     expect(html()).toContain("/payloads?tab=send");
+    Object.assign(init, was);
+  });
+
+  it("the console panel and the badge name the console's own state, not first-time setup", () => {
+    const init = useConnectionStore.getInitialState();
+    const was = { ...init };
+    const at = (patch: object) => {
+      Object.assign(init, was, { host: "192.168.1.100", engineStatus: "up" }, patch);
+      return html();
+    };
+    const badge = (out: string) => /data-testid="home-connection-badge">(.*?)<\/span><\/span>|home-connection-badge.{0,400}/.exec(out)?.[0] ?? "";
+    const rest = at({ payloadStatus: "down", power: "rest" });
+    expect(rest).toContain("Your PS5 is in rest mode");
+    expect(rest).not.toContain("get started");
+    const pairing = at({ payloadStatus: "up", session: "needs_pairing" });
+    expect(pairing).not.toContain("Your PS5 is ready");
+    expect(badge(pairing)).toContain("Needs pairing");
+    expect(pairing).toContain("console-next-pair");
+    expect(badge(at({ payloadStatus: "unknown" }))).toContain("Checking…");
+    const away = at({ payloadStatus: "down", power: "unreachable" });
+    expect(away).toContain("Your PS5 isn&#x27;t answering");
+    expect(badge(away)).toContain("Not answering");
+    // The rows say it in words too, never "up", "down" or "unknown".
+    expect(away).toContain(">Running<");
+    expect(away).not.toMatch(/>(up|down|unknown)</);
+    expect(at({ payloadStatus: "up", session: "connected", payloadVersion: "14.0.0" })).toContain("Your PS5 is ready");
     Object.assign(init, was);
   });
 

@@ -22,13 +22,15 @@ import {
 } from "lucide-react";
 
 import { useConnectionStore } from "../../state/connection";
+import { useConsoleNext } from "../../state/useConsoleNext";
+import { engineStateLabel } from "../../lib/consoleNext";
 import { useActivityHistoryStore } from "../../state/activityHistory";
 import { useNotificationsStore } from "../../state/notifications";
 import { useRunningTitleIds } from "../../state/runningApps";
 import { useSensors, useTempsView } from "../../state/sensors";
 import { TempsNote } from "../../components/TempsNote";
 import { Badge, Card, ConsoleChip, Sparkline, Spinner } from "../../components";
-import { SendHelperButton } from "../../components/SendHelperButton";
+import { ConsoleNextAction } from "../../components/ConsoleNextAction";
 import { HelperUpdateNotice } from "../../layout/HelperUpdatePrompt";
 import { useHelperUpdatePromptStore } from "../../state/helperUpdatePrompt";
 import { PS5StartedTasks } from "../../components/PS5StartedTasks";
@@ -67,8 +69,6 @@ type RecentFilter = "all" | "done" | "failed";
 export default function HomeScreen() {
   const tr = useTr();
   const host = useConnectionStore((s) => s.host);
-  const payloadStatus = useConnectionStore((s) => s.payloadStatus);
-  const consolePower = useConnectionStore((s) => s.power);
   const engineStatus = useConnectionStore((s) => s.engineStatus);
   const payloadVersion = useConnectionStore((s) => s.payloadVersion);
   const ps5Kernel = useConnectionStore((s) => s.ps5Kernel);
@@ -95,24 +95,25 @@ export default function HomeScreen() {
     [history],
   );
 
-  const connected = engineStatus === "up" && payloadStatus === "up";
+  // What the console needs, said the same here as on every other screen (lib/consoleNext).
+  const now = useConsoleNext();
+  const connected = now.state === "ready";
   // The helper answers but is older than this app: its row reads as a warning, not as fine.
   const helperOutdated = useHelperUpdatePromptStore((s) => !!s.outdated[hostOf(host) || host]);
   // Asleep is not "setup required": nothing needs setting up, the console only needs a wake.
-  const resting =
-    !connected && engineStatus === "up" && payloadStatus === "down" && consolePower === "rest";
+  const resting = now.state === "rest";
   const readinessContext = {
     host,
     engineUp: engineStatus === "up",
-    helperUp: payloadStatus === "up",
+    helperUp: connected,
     kernelRw: ucredElevated,
   };
-  // An asleep console's helper is gone because of the rest, not a fault: say so on the tiles.
+  // The tiles give the console's own reason (asleep, not answering, needs pairing), not only
+  // that the helper is missing.
   const readinessFor = (operation: Operation) => {
     const r = evaluateOperationReadiness(operation, readinessContext);
-    if (!resting) return r;
-    const rest = tr("status_ps5_rest_mode", "In rest mode");
-    return { ...r, blockers: r.blockers.map((b) => (b === helperNotConnected() ? rest : b)) };
+    if (connected || now.state === "none" || now.state === "engine") return r;
+    return { ...r, blockers: r.blockers.map((b) => (b === helperNotConnected() ? now.label : b)) };
   };
 
   // The user at the selected console, greeted by name with their avatar; read in the background
@@ -164,12 +165,12 @@ export default function HomeScreen() {
             button): right-aligned on a wide window, under the title on a phone. */}
         <div className="flex flex-col items-start gap-2 sm:items-end">
           <span data-testid="home-connection-badge">
-            <Badge tone={connected ? "good" : resting ? "accent" : "warn"} size="md" dot>
-              {connected
-                ? tr("v5_home_connected", "Connected")
-                : resting
-                  ? tr("v5_home_rest_mode", "In rest mode")
-                  : tr("v5_home_setup_required", "Setup required")}
+            <Badge
+              tone={connected ? "good" : resting ? "accent" : now.state === "checking" ? "neutral" : "warn"}
+              size="md"
+              dot
+            >
+              {now.label}
             </Badge>
           </span>
           <ThanksButton />
@@ -325,34 +326,19 @@ export default function HomeScreen() {
                     {connected ? <Cable size={18} /> : <WifiOff size={18} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-sm font-semibold">
-                      {connected
-                        ? tr("v5_home_console_ready", "Your PS5 is ready")
-                        : tr(
-                            "v5_home_connect_title",
-                            "Connect a PS5 to get started",
-                          )}
-                    </h2>
+                    <h2 className="text-sm font-semibold">{now.title}</h2>
                     <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-muted)]">
-                      {connected
-                        ? tr(
-                            "v5_home_console_ready_desc",
-                            `Helper connected${host ? ` at ${host}` : ""}. Console operations are available.`,
-                          )
-                        : tr(
-                            "payload_not_connected_message",
-                            "Add your console address and send the helper once. We’ll verify every capability before enabling console actions.",
-                          )}
+                      {now.next}
                     </p>
                   </div>
                 </div>
-                {/* The helper is the one thing a known console needs to be usable, so it is sent
-                    from here rather than only from Connections. */}
-                {!connected && !resting && (
+                {/* The one thing it needs is done from here rather than only from Connections. With
+                    no console yet that is the link below. */}
+                {now.action && now.action !== "add" ? (
                   <div className="mt-4">
-                    <SendHelperButton wide />
+                    <ConsoleNextAction next={now} wide />
                   </div>
-                )}
+                ) : null}
                 {/* An older helper than this app: said here, with the button that updates it
                     (#941). Shows only while the console answers. */}
                 {connected && host ? <HelperUpdateNotice host={host} /> : null}
@@ -360,9 +346,9 @@ export default function HomeScreen() {
                   to="/connection"
                   className="mt-4 flex min-h-12 items-center justify-between gap-2 rounded-full border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] py-1.5 ps-5 pe-1.5 text-sm font-medium shadow-[var(--edge-highlight),var(--shadow-1)] transition-colors hover:bg-[var(--color-float)]"
                 >
-                  {connected
-                    ? tr("v5_home_manage_connection", "Manage connection")
-                    : tr("v5_home_connect", "Connect PS5")}
+                  {now.state === "none"
+                    ? tr("v5_home_connect", "Connect PS5")
+                    : tr("v5_home_manage_connection", "Manage connection")}
                   <ArrowRight
                     size={16}
                     aria-hidden
@@ -387,19 +373,27 @@ export default function HomeScreen() {
                 />
                 <MetricRow
                   label={tr("v5_home_engine", "Local engine")}
-                  value={engineStatus}
-                  tone={engineStatus === "up" ? "good" : "bad"}
+                  value={engineStateLabel(engineStatus, tr)}
+                  tone={engineStatus === "up" ? "good" : engineStatus === "down" ? "bad" : undefined}
                 />
                 <MetricRow
                   label={tr("v5_home_helper", "PS5 helper")}
                   value={
-                    resting
-                      ? tr("v5_home_rest_mode", "In rest mode")
-                      : payloadVersion
-                        ? `v${payloadVersion}`
-                        : payloadStatus
+                    connected && payloadVersion
+                      ? `v${payloadVersion}`
+                      : now.state === "none" || now.state === "engine"
+                        ? "—"
+                        : now.label
                   }
-                  tone={payloadStatus === "up" ? (helperOutdated ? "warn" : "good") : resting ? undefined : "warn"}
+                  tone={
+                    connected
+                      ? helperOutdated
+                        ? "warn"
+                        : "good"
+                      : resting || now.state === "checking" || now.state === "none" || now.state === "engine"
+                        ? undefined
+                        : "warn"
+                  }
                 />
                 <MetricRow
                   label={tr("v5_home_krw", "Kernel access")}
