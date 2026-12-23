@@ -102,6 +102,9 @@ import { useWaitingPoll } from "../Cheats/waitingPoll";
 import { runningOn, useRunningAppsStore } from "../../state/runningApps";
 // Direct import to avoid the barrel's circular-dep warning at build.
 import { SaveBackupsList } from "./SaveBackupsList";
+import { GameBackupVersions } from "../Saves/OfflineBackups";
+import { hasNoSaveHere } from "../Saves/missingBackups";
+import { userHex, userName } from "../Saves/saveUsers";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
 
@@ -1059,7 +1062,7 @@ function SavesTab({ titleId, host }: { titleId: string; host: string | null }) {
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
   const connected = !!host?.trim() && payloadStatus === "up";
   // user_id=0 lists every user's saves; we filter to this title client-side.
-  const { data, loading, refreshing, error } = useTabFetch(
+  const { data, loading, refreshing, error, reload } = useTabFetch(
     host,
     (addr) => savesList(addr, 0),
     [],
@@ -1069,16 +1072,16 @@ function SavesTab({ titleId, host }: { titleId: string; host: string | null }) {
     () => (data?.saves ?? []).filter((s: SaveEntry) => s.title_id === titleId),
     [data, titleId],
   );
-  // The console's users, for Restore to another user (#612). Names are a nicety.
-  const [users, setUsers] = useState<ProfileUser[]>([]);
+  // The console's users, for their names and Restore to another user (#612); null while asked.
+  const [users, setUsers] = useState<ProfileUser[] | null>(null);
   useEffect(() => {
     // Another console's users must not be offered here.
-    setUsers([]);
+    setUsers(null);
     if (!connected || !host) return;
     let live = true;
     profileInfo(mgmtAddr(host))
       .then((p) => live && setUsers(p.users ?? []))
-      .catch(() => {});
+      .catch(() => live && setUsers([]));
     return () => {
       live = false;
     };
@@ -1094,67 +1097,95 @@ function SavesTab({ titleId, host }: { titleId: string; host: string | null }) {
       error={error}
     >
       {!connected ? (
-        <NotConnectedNote />
-      ) : saves.length === 0 ? (
-        <p className="text-sm text-[var(--color-muted)]">
-          {tr(
-            "game_hub_no_saves",
+        <GameBackupVersions
+          key={titleId}
+          titleId={titleId}
+          game={gameName ?? titleId}
+          showUser
+          heading={tr(
+            "game_hub_saves_offline",
             undefined,
-            "No save data found for this title.",
+            "Backups of this game's saves. Connect the PS5 to restore one.",
           )}
-        </p>
+          empty={<NotConnectedNote />}
+        />
       ) : (
-        <>
-          <ul className="divide-y divide-[var(--color-border)]">
-            {saves.map((s) => (
-              <li
-                key={s.path}
-                className="flex items-center justify-between gap-4 py-2"
-              >
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-xs" title={s.path}>
-                    {s.path}
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--color-muted)]">
-                    <Badge tone="neutral" variant="soft">
-                      {s.kind === "ps4" ? "PS4" : "PS5"}
-                    </Badge>
-                    <span>
-                      {tr("game_hub_save_user", undefined, "User")} {s.user_id}
-                    </span>
-                    {s.size > 0 && <span>· {formatBytes(s.size)}</span>}
-                    {s.mtime > 0 && (
-                      <span>· {formatDate(new Date(s.mtime * 1000))}</span>
+        data && (
+          <>
+            {saves.length > 0 && (
+              <ul className="divide-y divide-[var(--color-border)]">
+                {saves.map((s) => (
+                  <li key={s.path} className="py-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-muted)]" title={s.path}>
+                      <Badge tone="neutral" variant="soft">
+                        {s.kind === "ps4" ? "PS4" : "PS5"}
+                      </Badge>
+                      <span className="text-sm font-medium text-[var(--color-text)]">
+                        {userName(s.user_id, users ?? []) ??
+                          tr("saves_user_other", { id: userHex(s.user_id) }, "Other user ({id})")}
+                      </span>
+                      {s.size > 0 && <span>· {formatBytes(s.size)}</span>}
+                      {s.mtime > 0 && (
+                        <span>· {formatDate(new Date(s.mtime * 1000))}</span>
+                      )}
+                    </div>
+                    {host && (
+                      <SaveBackupsList
+                        host={host}
+                        save={s}
+                        users={users ?? []}
+                        saves={data.saves}
+                        game={gameName ?? undefined}
+                      />
                     )}
-                  </div>
-                  {host && (
-                    <SaveBackupsList
-                      host={host}
-                      save={s}
-                      users={users}
-                      saves={data?.saves ?? []}
-                      game={gameName ?? undefined}
-                    />
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-4">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => navigate("/saves", { state: { titleId } })}
-            >
-              {tr(
-                "game_hub_manage_saves",
-                undefined,
-                "Back up / restore in Saves",
-              )}
-            </Button>
-          </div>
-        </>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {/* Backups with no save here to restore them from: a reset PS5, a deleted save, another
+                user's. Once the users are known: whose they are decides which those are. */}
+            {host && users !== null && (
+              <GameBackupVersions
+                key={titleId}
+                titleId={titleId}
+                game={gameName ?? titleId}
+                mine={(b) => hasNoSaveHere(b, data.saves, users)}
+                into={{ host, users, saves: data.saves, onDone: reload }}
+                showUser
+                heading={
+                  saves.length > 0
+                    ? tr("game_hub_saves_missing_more", undefined, "Other backups of this game:")
+                    : tr(
+                        "game_hub_saves_missing",
+                        undefined,
+                        "This PS5 has no save of this game, but there are backups:",
+                      )
+                }
+                empty={
+                  saves.length === 0 && (
+                    <p className="text-sm text-[var(--color-muted)]">
+                      {tr("game_hub_no_saves", undefined, "No save data found for this title.")}
+                    </p>
+                  )
+                }
+              />
+            )}
+          </>
+        )
       )}
+      <div className="mt-4">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => navigate("/saves", { state: { titleId } })}
+        >
+          {tr(
+            "game_hub_manage_saves",
+            undefined,
+            "Back up / restore in Saves",
+          )}
+        </Button>
+      </div>
     </TabCard>
   );
 }

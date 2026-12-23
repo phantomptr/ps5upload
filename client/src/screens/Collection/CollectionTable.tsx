@@ -142,7 +142,8 @@ export function CollectionTable({
           align: "right",
           cell: (g) => (
             <span className="tabular-nums">
-              {formatCollectionBytes(g.total_size_bytes)}
+              {/* Nothing of it here to weigh: only on the PS5. */}
+              {g.locations.length > 0 ? formatCollectionBytes(g.total_size_bytes) : "—"}
             </span>
           ),
         },

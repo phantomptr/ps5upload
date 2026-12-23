@@ -13,6 +13,7 @@ import { isArchiveSource, isInPlaceArchive } from "../../state/fpkgConversion";
 import { useTr } from "../../state/lang";
 import { Ps4KindNote } from "./Ps4Merge";
 import { prettyBytes } from "./RunCard";
+import { firmwareNumber } from "./SourceOptions";
 
 type Tr = (key: string, vars?: Record<string, string | number>, fallback?: string) => string;
 
@@ -42,6 +43,18 @@ export function firmwareLine(inspection: FpkgInspection, tr: Tr): string | null 
     return tr("fpkg.runsOn", { fw: shortFw(inspection.required_firmware) }, "Runs on FW {fw} and later");
   }
   return null;
+}
+
+/** The firmware the game asks for when this PS5 is on a lower one; null when it runs, or either is
+ *  not known. */
+export function firmwareTooLow(
+  inspection: Pick<FpkgInspection, "min_firmware" | "required_firmware">,
+  consoleFirmware: string | null | undefined,
+): string | null {
+  const asks = inspection.min_firmware ?? inspection.required_firmware;
+  const need = asks ? shortFw(asks) : null;
+  const [needs, have] = [firmwareNumber(need), firmwareNumber(consoleFirmware)];
+  return need !== null && needs !== null && have !== null && have < needs ? need : null;
 }
 
 /** "UP9000-PPSA03016_00-…" → "PPSA03016". */
@@ -84,6 +97,8 @@ export interface GameCardProps {
   packsKept?: boolean;
   /** Making a PS5 package: whether the console can open one this big (`PackageFitLine`). */
   sizeLine?: ReactNode;
+  /** The connected PS5's firmware, when known. */
+  consoleFirmware?: string | null;
 }
 
 export function GameCard(props: GameCardProps) {
@@ -95,6 +110,7 @@ export function GameCard(props: GameCardProps) {
   const replaced = failed.filter((c) => !checkMatters(c, !!props.packsKept));
   const passed = inspection?.checks.filter((c) => c.ok) ?? [];
   const fw = inspection ? firmwareLine(inspection, tr) : null;
+  const tooLow = inspection && !inspection.ps4_game ? firmwareTooLow(inspection, props.consoleFirmware) : null;
   return (
     <Card padded={false} className="p-3.5 sm:p-4">
       <div className="flex flex-col gap-2">
@@ -283,6 +299,15 @@ export function GameCard(props: GameCardProps) {
               {fw ? " · " : ""}
               {tr("fpkg.checksPassed_v2", { count: passed.length }, "Checks passed: {count}")}
             </div>
+            {tooLow && (
+              <div className="text-[var(--color-warn)]" data-testid="firmware-too-low">
+                {tr(
+                  "collection.fw_hint",
+                  { need: tooLow, have: props.consoleFirmware ?? "" },
+                  "It asks for firmware {need}; this PS5 is on {have}. It may not start unless it is backported.",
+                )}
+              </div>
+            )}
             {props.sizeLine}
             <Ps4KindNote inspection={inspection} />
             {!!inspection.unsigned_executables && (

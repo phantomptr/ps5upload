@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { backupPlace, mergeBackups, shownUnder } from "./SaveBackupsList";
+import { backupPlace, mergeBackups } from "./readBackups";
+import { shownUnder } from "./SaveBackupsList";
 
 describe("backups on the PS5's own drive", () => {
   const b = (stamp: string) => ({

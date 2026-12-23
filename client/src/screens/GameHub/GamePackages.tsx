@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Trash2 } from "lucide-react";
 import {
   Badge,
+  BrowseButton,
   Button,
   OverflowMenu,
   Spinner,
   type OverflowMenuItem,
 } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { invoke } from "../../lib/invokeLogged";
 import { consoleCanUninstallAddon, consoleUninstallAddon } from "../../api/addonUninstall";
 import {
   pkgMetadataConsole,
@@ -18,6 +20,7 @@ import {
 import type { GameView } from "../../api/games";
 import { hostOf, transferAddr } from "../../lib/addr";
 import { formatBytes } from "../../lib/format";
+import { humanizeCaught } from "../../lib/humanizeError";
 import { gamePath } from "../../lib/gamePage";
 import { useTr } from "../../state/lang";
 import { useInstallSettingsStore } from "../../state/installSettings";
@@ -36,6 +39,7 @@ import {
 } from "./addonSources";
 import { installOffers } from "./collectionInstall";
 import { installStagedPkg, stagedPkgAction } from "./installStaged";
+import { judgePicked, type PickedHeader } from "./pickedPackage";
 import type { InstalledAddon } from "./installedAddons";
 import { deletePackageFile } from "./deletePackageFile";
 import { verifiedInstallKeys, versionWithVerified, withVerifiedAddons } from "./verifiedInstalls";
@@ -249,9 +253,11 @@ export function GamePackages({
   const since = readSince || openedAt;
   // Each package file's install in the console queue, however it was started (this tab, the
   // Overview, Upload & Install). A string, so a progress tick does not re-render the tab.
+  // Files picked by hand count too, though no list has them.
+  const [pickedKeys, setPickedKeys] = useState<readonly string[]>([]);
   const mine = useMemo(
-    () => new Set(found.map((f) => installKey(sourceRequest(f.source)))),
-    [found],
+    () => new Set([...found.map((f) => installKey(sourceRequest(f.source))), ...pickedKeys]),
+    [found, pickedKeys],
   );
   const queueKey = useUploadQueueStore((s) =>
     [...installStatesBySource(s.items, host)]
@@ -510,6 +516,80 @@ export function GamePackages({
     );
   }
 
+  // A package anywhere on this computer or a saved server, picked by hand: only the game folders
+  // are looked through, so an update in Downloads was in no list here.
+  const [reading, setReading] = useState(false);
+  const [pickNote, setPickNote] = useState<string | null>(null);
+  async function installPicked(path: string) {
+    setPickNote(null);
+    setReading(true);
+    try {
+      const picked = judgePicked(
+        path,
+        await invoke<PickedHeader>("pkg_metadata_split", { path }),
+        titleId,
+        consoleVersion,
+      );
+      if (picked.ok) {
+        const { offer } = picked;
+        const source: PackageSource = { kind: "computer", version: offer.version, size: offer.size_bytes, path, offer };
+        setPickedKeys((k) => [...k, installKey(sourceRequest(source))]);
+        await install(source, offer.category === "gp");
+      } else if (picked.why === "not-newer") {
+        setPickNote(
+          tr(
+            "game_pkgs_pick_not_newer",
+            { version: picked.version, have: picked.have },
+            "That file is update v{version}, and this PS5 has v{have}. Nothing was queued.",
+          ),
+        );
+      } else if (picked.why === "base") {
+        setPickNote(
+          tr(
+            "game_pkgs_pick_base",
+            undefined,
+            "That file is the game itself, not an update or add-on. Install it from Upload & Install.",
+          ),
+        );
+      } else {
+        setPickNote(
+          picked.name
+            ? tr("game_pkgs_pick_other", { name: picked.name }, "That file is for another game: {name}. Nothing was queued.")
+            : tr("game_pkgs_pick_unknown", undefined, "That file doesn't say which game it is for. Nothing was queued."),
+        );
+      }
+    } catch (e) {
+      setPickNote(
+        tr("game_pkgs_pick_unreadable", { error: humanizeCaught(e) }, "Couldn't read that package: {error}"),
+      );
+    } finally {
+      setReading(false);
+    }
+  }
+  const pickLine = (
+    <div className="mt-3" data-testid="game-pkgs-pick">
+      <BrowseButton
+        purpose="install-package"
+        mode="file"
+        remote
+        busy={reading}
+        disabled={reading}
+        filters={[{ name: "PlayStation Package", extensions: ["pkg", "fpkg"] }]}
+        label={
+          kind === "updates"
+            ? tr("game_pkgs_pick_update", undefined, "Choose an update file…")
+            : tr("game_pkgs_pick_addon", undefined, "Choose an add-on file…")
+        }
+        onPick={(path) => void installPicked(path)}
+      />
+      {pickNote && (
+        <p className="mt-2 text-xs text-[var(--color-warn)]" role="alert">
+          {pickNote}
+        </p>
+      )}
+    </div>
+  );
+
   const drivesLine = (
     <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]">
       {drives.scanning ? (
@@ -574,9 +654,9 @@ export function GamePackages({
         {updates.length === 0 ? (
           <p className="text-sm text-[var(--color-muted)]">
             {tr(
-              "game_pkgs_updates_none",
+              "game_pkgs_updates_none_v2",
               undefined,
-              "No update packages for this game on the PS5's drives, in PS5Upload's library or on this computer.",
+              "No update packages for this game on the PS5's drives, in PS5Upload's library or in your game folders.",
             )}
           </p>
         ) : (
@@ -613,6 +693,7 @@ export function GamePackages({
             ))}
           </ul>
         )}
+        {pickLine}
         {drivesLine}
       </section>
     );
@@ -682,9 +763,9 @@ export function GamePackages({
         {!inventoryReady ? null : addons.missing.length === 0 ? (
           <p className="text-sm text-[var(--color-muted)]">
             {tr(
-              "game_pkgs_missing_none",
+              "game_pkgs_missing_none_v2",
               undefined,
-              "No other add-ons for this game on the PS5's drives, in PS5Upload's library or on this computer.",
+              "No other add-ons for this game on the PS5's drives, in PS5Upload's library or in your game folders.",
             )}
           </p>
         ) : (
@@ -692,6 +773,7 @@ export function GamePackages({
             {addons.missing.map((a) => addonRow(a, false))}
           </ul>
         )}
+        {pickLine}
         {drivesLine}
       </section>
     </>

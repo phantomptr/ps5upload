@@ -21,6 +21,13 @@ What's new in ps5upload, written for humans.
 - **Just say it.** Press **Ctrl + K** (**Cmd + K** on a Mac) and write what you want in your own words, like "wake the living room" or "how much space is left". You see what will happen first, and nothing happens before you press the button. It works without any AI, in every language of the app.
 - **Nothing starts by itself on a PS5 that is falling asleep.** For some seconds after rest mode was chosen, a PS5 can still answer. The queue, automations and automatic save backups now wait until it is awake again.
 - **Game pages take on the colours of the game's cover.**
+- **Save backups are there when you need them.** After a reset or on a new PS5, **Save Data** lists what you have backed up and restores it to a user there. **Restore…** says when your network share isn't answering, instead of "No backups yet". A game's page shows its backups with the PS5 off too.
+- **Your first backup takes one press.** **Back up now** suggests a folder and then makes the backup. A network share alone is enough too.
+- **Games shows what was on your PS5 while it is off.** When no game matches, it says which filters are on and clears them with one press.
+- **Updates and add-ons from anywhere.** Pick the file on the game's page; PS5Upload checks that it is for that game.
+- **Files:** **Move to…** shows a folder's real size and refuses one that won't fit. **Recent** keeps the folders you went to, not every step on the way, and the path box suggests folders.
+- **Workshop** points to a game image when a package would be too big to start, and warns when a game needs a newer firmware.
+- **Clean Up** lists your installed games by size, with when each was last played.
 - **Waking a PS5 counts once.** The PS5's log could show one wake from rest mode as two.
 - **Website: a new look.** A small racing game runs live on a TV, a laptop and a phone at the top of the page, and you can steer it. The menu fits on small laptops, phones have one too, and the feature list has eight newer features.
 - **AI apps that refuse by themselves (#1315).** Some AI apps answer "no" at once without showing you the question. PS5Upload now says so, instead of "the user said no", and the log shows what the app sent back.

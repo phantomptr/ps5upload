@@ -94,6 +94,8 @@ export interface SaveBackupStatus {
 export interface SaveBackupView {
   settings: SaveBackupSettings;
   status: SaveBackupStatus;
+  /** The folder to offer while none is chosen; "" for none. Absent from an engine before 14.0.0. */
+  suggested_dir?: string;
 }
 
 /** What a backup shows of the game at that moment, as read off the PS5 when it was made. */
@@ -471,7 +473,7 @@ export const saveBackupApi = {
       latest: Array<{ title_id: string; user_id: number; stamp: string }>;
       busy?: NowStep[];
     }>("/latest");
-    return { latest: r.latest, busy: r.busy ?? [] };
+    return { latest: r.latest ?? [], busy: r.busy ?? [] };
   },
   /** Switch emulators' saves on a console (bare IP): none when neither has saved. */
   switchSaves: (addr: string) =>

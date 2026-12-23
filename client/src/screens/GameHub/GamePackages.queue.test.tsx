@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { GameView } from "../../api/games";
@@ -48,15 +49,17 @@ const queueItem = (status: QueueItem["status"]) =>
 
 const render = () =>
   renderToStaticMarkup(
-    <GamePackages
-      titleId={TID}
-      title={GAME}
-      host={HOST}
-      view={view}
-      kind="addons"
-      installed={[]}
-      inventoryReady
-    />,
+    <MemoryRouter>
+      <GamePackages
+        titleId={TID}
+        title={GAME}
+        host={HOST}
+        view={view}
+        kind="addons"
+        installed={[]}
+        inventoryReady
+      />
+    </MemoryRouter>,
   );
 
 /** The Install button of the not-installed row. */
@@ -129,15 +132,17 @@ describe("Add-ons tab: a package from this computer on its way in", () => {
       } as never,
     ]);
     const html = renderToStaticMarkup(
-      <GamePackages
-        titleId={TID}
-        title={GAME}
-        host={HOST}
-        view={v}
-        kind="updates"
-        installed={[]}
-        inventoryReady
-      />,
+      <MemoryRouter>
+        <GamePackages
+          titleId={TID}
+          title={GAME}
+          host={HOST}
+          view={v}
+          kind="updates"
+          installed={[]}
+          inventoryReady
+        />
+      </MemoryRouter>,
     );
     expect(html).toContain("v01.002.000");
     expect(html).toContain("Installing…");
