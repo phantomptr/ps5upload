@@ -35,6 +35,8 @@
  *   src/main.c            1  dir    stderr.log -> stderr.log.old
  *   src/power_phase.c     2  dir    power.log -> power.log.old, stderr.log -> stderr.log.old (same folder)
  *   src/start_trace.c     1  dir    startup.log -> startup.log.old (same folder)
+ *   src/data_root.c       1  guard  a damaged helper folder: <name> -> <name>.broken-<time> beside it, refused
+ *                                   unless xdev_rename_crosses_l says XDEV_SAME (the folder can be a mount point)
  *   src/notif.c           1  dir    notification store: tmp -> final
  *   src/mgmt_fs.c         2  1 guard (fs.rename), 1 dir (fs.write tmp -> final)
  *   src/sdk_changer.c     3  dir    backup copy, patched file, restore (suffix stripped from the same name)
