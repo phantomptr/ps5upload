@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Switching between your PS5s, made simple.** All your PS5s are now in one list at the top of the sidebar: each has its own colour, its name, and says in words what it is doing, like "Uploading 37%" or "In rest mode". One click switches, or **Alt + 1**, **2**, **3**. On a phone the PS5 is at the top of the screen; tap it for the list. The tabs at the top and the copies in the status bar are gone.
+- **You stay on your page when you switch PS5.** The app used to jump to the page you last had open for the other one. To get that back: **Settings** > **When I switch to another PS5**.
 - **AI apps: Accept is enough.** When PS5Upload asked you before an AI app deleted something, you first had to turn on **Allow it once**, or **Accept** did nothing. It is on already now.
 - **AI apps: PS5Upload asks you in more cases.** Also before a copy, move, download or unpack that replaces files, and before an install that first removes the installed game or deletes its package afterwards.
 - **Install from parts: more names (#1317).** A package in parts named `Game.pkg.001`, `Game.pkg.002`… (or from `.000`) installs right on the PS5 too: choose **Install** on the first part in **Files**. It needs the new helper. Not tested on a PS5 yet.

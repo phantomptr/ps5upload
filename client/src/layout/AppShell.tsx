@@ -12,7 +12,7 @@ import LinkDropBanner from "./LinkDropBanner";
 import HelperUpdatePromptHost from "./HelperUpdatePrompt";
 import { InstallAskHost } from "../components/InstallAskHost";
 import { PairingDialog } from "../screens/Connection/PairingDialog";
-import ConsoleTabs from "./ConsoleTabs";
+import { ConsoleSwitcherBar } from "./ConsoleSwitcher";
 import ActivityBar from "./ActivityBar";
 import { WhatsNewOnLaunch } from "./UpdateToast";
 import UpdateBanner from "./UpdateBanner";
@@ -1913,6 +1913,8 @@ export default function AppShell() {
 
   // TV mode's own screens (#976): only the screen, no navigation around it (layout/TvModeFrame).
   const tvFrame = useTvFrame();
+  const hasConsole = useRosterStore((s) => s.profiles.length > 0);
+  const severalConsoles = useRosterStore((s) => s.profiles.length > 1);
 
   return (
     // No fill: the atmosphere is painted on <html> (index.css) and the shell
@@ -1942,10 +1944,18 @@ export default function AppShell() {
           className="h-top-bar flex shrink-0 items-center gap-2.5 pb-2 pt-[calc(var(--safe-top)_+_0.5rem)] phone:pb-0.5 phone:pt-[calc(var(--safe-top)_+_0.125rem)] md:hidden"
         >
           <NavigationControls />
-          <AppLogo size={28} />
-          {/* One word that never breaks (on a 320 px phone it wrapped its last letter onto a
-              second line). */}
-          <span className="shrink-0 whitespace-nowrap text-base font-semibold tracking-[-0.02em]">PS5Upload</span>
+          {/* The PS5 this app works with, and the way to another; the app's own name until there
+              is one. */}
+          {hasConsole ? (
+            <ConsoleSwitcherBar />
+          ) : (
+            <>
+              <AppLogo size={28} />
+              {/* One word that never breaks (on a 320 px phone it wrapped its last letter onto a
+                  second line). */}
+              <span className="shrink-0 whitespace-nowrap text-base font-semibold tracking-[-0.02em]">PS5Upload</span>
+            </>
+          )}
           {/* The bell on a phone too: its panel is a full-width sheet there. */}
           <div className="ms-auto flex items-center gap-2">
             {/* The web UI saved to a phone's Home Screen has no browser bar, so no reload: this
@@ -1982,7 +1992,7 @@ export default function AppShell() {
           >
             {/* A phone held sideways is short: less room over this row there. */}
             {/* On a phone held sideways, a screen with its own header (Files) takes this row's
-                place: only the console tabs stay (`html[data-screen-bar]`, index.css). */}
+                place (`html[data-screen-bar]`, index.css); the sidebar has the consoles. */}
             {!tvFrame && (
             <div
               data-top-row=""
@@ -1994,12 +2004,15 @@ export default function AppShell() {
               <div className="hidden md:block">
                 <NavigationControls />
               </div>
-              {/* Console tab strip — one tab per PS5; switches the viewed console
-                  while every console's uploads/installs keep running in their own
-                  background loops. Shown from the first console on, with the "+" that adds one. */}
-              <div className="min-w-0 flex-1" data-keep="">
-                <ConsoleTabs />
-              </div>
+              {/* Files on a phone has a header in the top bar's place: the console switcher stays,
+                  here (`.with-screen-bar`, index.css), when there is another to switch to. With one
+                  PS5 the row would only take room from the files. */}
+              {severalConsoles && (
+                <div className="with-screen-bar min-w-0 flex-1 py-1">
+                  <ConsoleSwitcherBar />
+                </div>
+              )}
+              <div className="hidden flex-1 md:block" />
               <TopBarActions />
             </div>
             )}

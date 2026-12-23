@@ -41,7 +41,7 @@ test("typing an address in Send payload does not switch consoles", async ({ page
 
   await page.goto("/payloads?tab=send", { waitUntil: "domcontentloaded" });
   const tabA = page.locator(`[data-console-id="${A.id}"]:visible`);
-  await expect(tabA).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+  await expect(tabA).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
 
   const box = page.locator("[data-scroll-root]:visible").getByLabel("PS5 IP address");
   await expect(box).toHaveValue(A.host);
@@ -51,7 +51,7 @@ test("typing an address in Send payload does not switch consoles", async ({ page
   // Every keystroke kept, the box still focused, and the selected console unchanged.
   await expect(box).toHaveValue("10.0.0.77");
   await expect(box).toBeFocused();
-  await expect(tabA).toHaveAttribute("aria-current", "page");
+  await expect(tabA).toHaveAttribute("aria-current", "true");
   expect(await page.evaluate(() => window.localStorage.getItem("ps5upload.host"))).toBe(A.host);
   await expect(page.locator("[data-scroll-root]:visible").getByText("10.0.0.77:9021")).toBeVisible();
 });
@@ -88,13 +88,13 @@ test("typing an address in First run keeps every keystroke and the console", asy
 
   await page.goto("/first-run", { waitUntil: "domcontentloaded" });
   const tabA = page.locator(`[data-console-id="${A.id}"]:visible`);
-  await expect(tabA).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+  await expect(tabA).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
   const box = page.locator("[data-scroll-root]:visible").getByPlaceholder("192.168.1.50");
   await box.fill("");
   await box.pressSequentially("10.0.0.77", { delay: 20 });
   await expect(box).toHaveValue("10.0.0.77");
   await expect(box).toBeFocused();
-  await expect(tabA).toHaveAttribute("aria-current", "page");
+  await expect(tabA).toHaveAttribute("aria-current", "true");
 });
 
 // The first click on Check is the wizard's first action. Blur commits the address, the commit

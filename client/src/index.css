@@ -559,6 +559,90 @@ body {
   display: none;
 }
 
+/*
+ * A console, wherever it is listed (layout/ConsoleSwitcher): its badge has its own colour, a dot for
+ * its state, and a ring that fills while it uploads or installs.
+ */
+.console-avatar {
+  --ring: 2px;
+  position: relative;
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 32%;
+  padding: var(--ring);
+  background: transparent;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.console-avatar.is-busy {
+  background: conic-gradient(var(--console) var(--pct, 100%), color-mix(in srgb, var(--console) 25%, transparent) 0);
+}
+.console-avatar-face {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  border-radius: 30%;
+  background:
+    linear-gradient(color-mix(in srgb, var(--console) 26%, transparent), color-mix(in srgb, var(--console) 26%, transparent)),
+    var(--atmosphere-base);
+  color: color-mix(in srgb, var(--console) 45%, var(--color-text));
+}
+.console-avatar-dot {
+  position: absolute;
+  inset-inline-end: -1px;
+  bottom: -1px;
+  width: 28%;
+  height: 28%;
+  min-width: 9px;
+  min-height: 9px;
+  border-radius: 999px;
+  border: 2px solid var(--atmosphere-base);
+}
+.console-row {
+  display: flex;
+  min-height: 2.75rem;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: var(--radius-card);
+  border: 1px solid transparent;
+  padding: 0.25rem 0.25rem 0.25rem 0.5rem;
+  transition: background-color 140ms ease;
+}
+[dir="rtl"] .console-row {
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
+}
+.console-row:hover {
+  background: var(--color-surface-3);
+}
+.console-row.is-active {
+  min-height: 3.5rem;
+  border-color: var(--glass-edge);
+  background: var(--color-surface-raised);
+  box-shadow: var(--edge-highlight), var(--shadow-1);
+}
+.console-row.is-drop {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.console-badge {
+  display: grid;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  place-items: center;
+  border-radius: var(--radius-card);
+}
+.console-badge:hover {
+  background: var(--color-surface-3);
+}
+.console-badge.is-active {
+  background: var(--color-surface-raised);
+  box-shadow: 0 0 0 1px var(--glass-edge), var(--shadow-1);
+}
+
 /* The faint dotted texture of the reference, fading out from the centre. */
 .dot-texture {
   background-image: radial-gradient(var(--dot-color) 1.2px, transparent 1.6px);
@@ -1339,15 +1423,17 @@ html[data-keyboard] [data-testid="activity-pill"] { display: none !important; }
    (PHONE_TOP_BAR_QUERY in lib/phoneLayout.ts). */
 /* A phone held sideways (the sidebar's layout, about 390 px tall; PHONE_LANDSCAPE_QUERY): the
    row over the page gives way the same way. Its search, reload and theme buttons go, the bell is
-   in the screen's header, and only the console tabs stay. With the Files header under it, two
+   in the screen's header, and the consoles are in the sidebar. With the Files header under it, two
    rows left room for about two files. */
 @media (min-width: 768px) and (pointer: coarse) and (orientation: landscape) and (max-height: 520px) {
   html[data-screen-bar] [data-top-row] {
     padding-top: var(--safe-top);
   }
-  html[data-screen-bar] [data-top-row] > :not([data-keep]) { display: none; }
+  html[data-screen-bar] [data-top-row] > * { display: none; }
 }
+.with-screen-bar { display: none; }
 @media (max-width: 767.98px) {
+  html[data-screen-bar] .with-screen-bar { display: block; }
   html[data-screen-bar] [data-top-bar] {
     min-height: 0;
     padding-top: var(--safe-top);

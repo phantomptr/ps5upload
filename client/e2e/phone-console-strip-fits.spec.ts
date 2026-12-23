@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-// #856: with several PS5s the console strip at the top scrolls sideways, and each tab's
+// #856: with several PS5s the console strip then at the top scrolled sideways, and each tab's
 // screen-reader label (absolutely placed) sat at its unscrolled spot, far past the right edge.
 // The page grew wider than the screen, and Android's WebView grew its viewport to match: the tab
 // bar went off the bottom and the app was drawn shrunk into the top-left corner.
@@ -13,11 +13,15 @@ test("phone: many consoles keep the page as wide as the screen", async ({ page }
   });
   await page.setViewportSize({ width: 412, height: 900 });
   await page.goto("/play", { waitUntil: "domcontentloaded" });
-  await expect(page.locator("[data-console-id]:visible")).toHaveCount(5, { timeout: 30_000 });
+  await expect(page.locator("[data-console-id]:visible")).toHaveCount(1, { timeout: 30_000 });
   const wider = () =>
     page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   await expect.poll(wider).toBeLessThanOrEqual(0);
   const nav = await page.locator("[data-bottom-nav]:visible").boundingBox();
   expect(nav).not.toBeNull();
   expect(nav!.y + nav!.height).toBeLessThanOrEqual(900);
+  // All of them are in the list behind the name.
+  await page.locator('[data-testid="roster-picker-trigger"]:visible').click();
+  await expect(page.locator("[data-sheet-console]")).toHaveCount(5);
+  expect(await wider()).toBeLessThanOrEqual(0);
 });

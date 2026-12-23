@@ -6,7 +6,7 @@ import {
   useConnectionStore,
 } from "./state/connection";
 import { Navigate, Route, Routes, useLocation, useNavigate, type Location } from "react-router";
-import { recallRoute, rememberRoute, staysOnConsoleSwitch } from "./lib/consoleRoutes";
+import { recallRoute, rememberRoute, routeAfterSwitch } from "./lib/consoleRoutes";
 import { payloadCardLink, RUNNING_LINK } from "./screens/Payloads/payloadTabs";
 
 import { lazyWithReload } from "./lib/lazyWithReload";
@@ -146,11 +146,10 @@ const KEPT_CONSOLES = 3;
 
 const NO_CONSOLE = "no-console";
 
-/** Each console keeps its own screen (#518): the route is remembered for the console it was
- *  used with, and switching to a console goes back to where it was left (across restarts, for
- *  any number of consoles). Nothing moves the first time a console is used here, or when its
- *  screen is the one already shown. Here, above the per-console trees: inside one, the console
- *  never changes. */
+/** Switching console keeps the page on show, now about the other console; or, when chosen in
+ *  Settings, goes back to the page last used with it (#518). The rule is lib/consoleRoutes. The route
+ *  is remembered for the console it was used with, across restarts. Here, above the per-console
+ *  trees: inside one, the console never changes. */
 function useConsoleRouteMemory() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -165,11 +164,10 @@ function useConsoleRouteMemory() {
     if (host !== before) {
       lastHost.current = host;
       // A switch from one console to another (not the first console set at start).
-      // Not from the Consoles page: it shows the console picked, so it stays.
-      if (before && host && !staysOnConsoleSwitch(route) && !tvScreen) {
-        const back = recallRoute(host);
-        if (back && back !== route) {
-          navigate(back);
+      if (before && host && !tvScreen) {
+        const to = routeAfterSwitch(route, recallRoute(host));
+        if (to) {
+          navigate(to, { replace: true });
           return; // the new route is remembered when it lands
         }
       }

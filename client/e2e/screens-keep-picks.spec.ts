@@ -80,7 +80,7 @@ test("a package dropped for one PS5 is not installed on the next one selected", 
   await page.goto("/faq", { waitUntil: "domcontentloaded" });
   const tabA = page.locator(`[data-console-id="${A.id}"]:visible`);
   const tabB = page.locator(`[data-console-id="${B.id}"]:visible`);
-  await expect(tabA).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+  await expect(tabA).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
   // As the app does it after a drop's "Install…": the screen, with the file in the router state.
   await page.evaluate(() => {
     const state = { usr: { droppedPath: "/tmp/dropped-game.pkg" }, key: "drop1", idx: 1 };
@@ -95,7 +95,7 @@ test("a package dropped for one PS5 is not installed on the next one selected", 
     );
   await expect.poll(queued, { timeout: 30_000 }).toContain(A.host);
   await tabB.click();
-  await expect(tabB).toHaveAttribute("aria-current", "page");
+  await expect(tabB).toHaveAttribute("aria-current", "true");
   await page.waitForTimeout(1500);
   expect(await queued()).not.toContain(B.host);
 });
@@ -247,7 +247,7 @@ test("a copy that was cut off is said once, not at every switch of console", asy
   await mock(page, () => undefined, [A, B]);
   await page.goto("/faq", { waitUntil: "domcontentloaded" });
   const tab = (id: string) => page.locator(`[data-console-id="${id}"]:visible`);
-  await expect(tab(A.id)).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+  await expect(tab(A.id)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
   const told = () =>
     page.evaluate(
       () => (window.localStorage.getItem("ps5upload.notifications.v1") ?? "").split("was interrupted").length - 1,
@@ -255,7 +255,7 @@ test("a copy that was cut off is said once, not at every switch of console", asy
   await expect.poll(told).toBe(1);
   for (const id of [B.id, A.id, B.id]) {
     await tab(id).click();
-    await expect(tab(id)).toHaveAttribute("aria-current", "page");
+    await expect(tab(id)).toHaveAttribute("aria-current", "true");
   }
   await page.waitForTimeout(500);
   expect(await told()).toBe(1);

@@ -12,7 +12,7 @@ for (const path of ["/faq", "/play"]) {
     }, [A, B] as const);
     await page.route((u) => u.pathname.startsWith("/api/"), (r) => r.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
     await page.goto(path, { waitUntil: "domcontentloaded" });
-    await expect(page.locator(`[data-console-id="${A.id}"]:visible`)).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+    await expect(page.locator(`[data-console-id="${A.id}"]:visible`)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
     const misses: string[] = [];
     for (let i = 0; i < 16; i++) {
       const to = i % 2 === 0 ? B : A;
@@ -29,7 +29,7 @@ for (const path of ["/faq", "/play"]) {
       await page.mouse.up();
       await page.waitForTimeout(300);
       const cur = await page.locator(`[data-console-id="${to.id}"]:visible`).getAttribute("aria-current");
-      if (cur !== "page") misses.push(`click ${i} spot ${fx},${fy} wobble ${wobble}`);
+      if (cur !== "true") misses.push(`click ${i} spot ${fx},${fy} wobble ${wobble}`);
     }
     expect(misses).toEqual([]);
   });

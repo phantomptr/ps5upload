@@ -11,7 +11,7 @@ import { useNavSidebarStore } from "../state/navSidebar";
 import { isTauriEnv } from "../lib/tauriEnv";
 import { useBetaFeaturesStore } from "../state/betaFeatures";
 import { AppLogo } from "../components/AppLogo";
-import RosterPicker from "./RosterPicker";
+import { ConsoleSwitcher } from "./ConsoleSwitcher";
 import {
   FIXED_NAV_ITEMS,
   isFixedNav,
@@ -337,7 +337,7 @@ export default function Sidebar() {
         )}
       </div>
 
-      {!collapsed && <RosterPicker />}
+      <ConsoleSwitcher collapsed={collapsed} />
 
       <nav
         aria-label={tr("v5_tab_primary_nav", undefined, "Primary")}

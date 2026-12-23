@@ -32,7 +32,7 @@ test("each console keeps its own screens across a console switch", async ({
   // Each console's tree has its own tab strip; only the one on show is visible.
   const tabA = page.locator(`[data-console-id="${A.id}"]:visible`);
   const tabB = page.locator(`[data-console-id="${B.id}"]:visible`);
-  await expect(tabA).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+  await expect(tabA).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
 
   // The screen on show, whichever console's it is.
   const search = page
@@ -41,7 +41,7 @@ test("each console keeps its own screens across a console switch", async ({
   await search.fill("rest mode");
 
   await tabB.click();
-  await expect(tabB).toHaveAttribute("aria-current", "page");
+  await expect(tabB).toHaveAttribute("aria-current", "true");
   // B has its own screen: nothing of A's typing is in it.
   await expect(search).toHaveValue("");
   await search.fill("firewall");
@@ -49,10 +49,10 @@ test("each console keeps its own screens across a console switch", async ({
   await expect(page.locator("[data-scroll-root]:visible")).toHaveCount(1);
 
   await tabA.click();
-  await expect(tabA).toHaveAttribute("aria-current", "page");
+  await expect(tabA).toHaveAttribute("aria-current", "true");
   await expect(search).toHaveValue("rest mode");
 
   await tabB.click();
-  await expect(tabB).toHaveAttribute("aria-current", "page");
+  await expect(tabB).toHaveAttribute("aria-current", "true");
   await expect(search).toHaveValue("firewall");
 });

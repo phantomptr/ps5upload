@@ -42,6 +42,11 @@ const SHORTCUTS: Array<{
         descKey: "shortcuts_cmd_palette",
         description: "Open command palette",
       },
+      {
+        keys: "Alt + 1 … 9",
+        descKey: "shortcuts_switch_console",
+        description: "Switch to another PS5, in the order of the list",
+      },
       { keys: "?", descKey: "shortcuts_help", description: "Show this help" },
       {
         keys: "Esc",
