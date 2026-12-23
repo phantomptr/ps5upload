@@ -62,10 +62,8 @@ if (net) {
   const prefix = location.pathname.replace(/\/pad\/?$/, "");
   const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${prefix}/api/pad/ws?t=${encodeURIComponent(key)}&name=${name}&d=${device}${watch ? "&w=1" : ""}`;
 
-  // A link opened in a browser: offer the PS5Upload app first (Slack-style).
-  root.render(
-    <OpenInAppGate appLink={padAppLink(location.href)}>
-      <PadApp url={url} computer={location.hostname} watch={watch} />
-    </OpenInAppGate>,
-  );
+  const page = <PadApp url={url} computer={location.hostname} watch={watch} />;
+  // A controller's link opened in a browser: offer the PS5Upload app first (Slack-style). A link to
+  // watch goes to a friend, who mostly has no app: the picture, without a question before it.
+  root.render(watch ? page : <OpenInAppGate appLink={padAppLink(location.href)}>{page}</OpenInAppGate>);
 }
