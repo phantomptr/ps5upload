@@ -128,5 +128,10 @@ describe("checking a batch before it is added", () => {
     expect(one.blocked).toBe(false);
     expect(one.issues.get("p1")?.[0]).toMatchObject({ key: "batch_missing_parts", vars: { listed: 1, total: 2 } });
     expect(validateBatch([part(1), part(2)], [], new Map()).issues.size).toBe(0);
+    // The set's first row offers to add the rest, once.
+    const six = (n: number) => ({ ...part(n), setIssue: { kind: "manual-parts" as const, total: 6 } });
+    const two = validateBatch([six(1), six(2)], [], new Map());
+    expect(two.issues.get("p1")?.[0].missingParts).toBe(4);
+    expect(two.issues.get("p2")?.[0].missingParts).toBeUndefined();
   });
 });

@@ -48,6 +48,8 @@ export interface BatchReviewProps {
   onArchiveChoice?: (id: string, choice: ArchiveChoice) => void;
   /** A .pkg row: install it, or copy it as a file. */
   onPkgChoice?: (id: string, choice: PkgChoice) => void;
+  /** A row whose set has parts missing from the list: list them too. */
+  onAddParts?: (id: string) => void;
   onClear: () => void;
   /** Hand the listed games, folders and images to the Workshop to convert first. */
   onConvert?: (state: WorkshopHandOver) => void;
@@ -220,6 +222,17 @@ export function BatchReview(p: BatchReviewProps) {
                   {issues.map((i) => (
                     <div key={i.text} className="text-xs text-[var(--color-warn)]">
                       {tr(i.key, i.vars, i.text)}
+                      {!!i.missingParts && p.onAddParts && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="mt-1 flex"
+                          onClick={() => p.onAddParts!(r.id)}
+                          data-testid="batch-add-parts"
+                        >
+                          {tr("batch_add_parts", { count: i.missingParts }, "Add the other {count}")}
+                        </Button>
+                      )}
                     </div>
                   ))}
                   {archiveRow && p.onArchiveChoice && (

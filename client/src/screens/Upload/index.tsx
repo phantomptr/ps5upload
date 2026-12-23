@@ -598,10 +598,10 @@ export default function UploadScreen({
    *  Every part resolves to the SAME destination (resolveUploadDest strips
    *  the `.partN` marker), so the queue runs them in order into one folder.
    */
-  const handleQueueAllParts = (paths: string[]) => {
-    if (!host?.trim() || paths.length === 0) return;
+  const queueAllParts = (paths: string[]): string[] | null => {
+    if (!host?.trim() || paths.length === 0) return null;
     // Nothing chosen yet: never unpack (or send) the set without the user's say.
-    if (source?.kind === "archive" && !archiveExtractMode) return;
+    if (source?.kind === "archive" && !archiveExtractMode) return null;
     const addr = consoleAddr(host);
     const parts: Parameters<typeof queueAdd>[0][] = [];
     for (const partPath of paths) {
@@ -634,7 +634,9 @@ export default function UploadScreen({
         registerAfterUpload: false,
       });
     }
-    if (!addAllToQueue(queueAdd, parts)) notQueued();
+    const ids = addAllToQueue(queueAdd, parts);
+    if (!ids) notQueued();
+    return ids;
   };
 
   const [pendingAsk, setPending] = useState<null | {
@@ -645,8 +647,7 @@ export default function UploadScreen({
     more: boolean;
     isFolder: boolean;
     flat: boolean;
-    /** Asked for Upload (true) or for Add to queue. */
-    start: boolean;
+    intent: UploadIntent;
   }>(null);
   // The question is about what was checked: that console, that source. After a switch while the
   // check ran, "Overwrite" would have replaced a folder on a PS5 nobody looked at.
@@ -669,10 +670,10 @@ export default function UploadScreen({
     dest: string;
     addr: string;
     flat: boolean;
-    start: boolean;
+    intent: UploadIntent;
   } | null>(null);
-  /** Set while the picked folder becomes the destination: whether the re-check starts the queue. */
-  const recheckAfterMove = useRef<{ start: boolean } | null>(null);
+  /** Set while the picked folder becomes the destination: what the re-check is for. */
+  const recheckAfterMove = useRef<UploadIntent | null>(null);
   // handleUpload is past its first check and waiting on the slow-path check.
   const uploadStarting = useRef(false);
 
@@ -762,35 +763,36 @@ export default function UploadScreen({
    *  row like every other send. There is one way things go to the
    *  console: the one-shot transfer this replaced showed the same progress in a card of
    *  its own and could not run beside the queue. Add to queue (`start` false) only adds it. */
-  const sendNow = (strategy: "overwrite" | "resume", start: boolean) => {
-    const id = handleAddToQueue(strategy);
-    if (!id || !host) return;
-    if (start) queueStartAdded(host, [id]);
+  const sendNow = (strategy: "overwrite" | "resume", { start, parts }: UploadIntent) => {
+    const one = parts ? null : handleAddToQueue(strategy);
+    const ids = parts ? queueAllParts(parts) : one ? [one] : null;
+    if (!ids?.length || !host) return;
+    if (start) queueStartAdded(host, ids);
     // It is on the queue now: the form is free for the next thing (left there, it joined the
     // next list dropped and was sent again), and its row is brought into view.
     clearPick();
-    showQueueRow(id);
+    showQueueRow(ids[0]);
   };
 
   const pickAnotherFolder = (folder: string) => {
-    const start = elsewhereFrom?.start ?? true;
+    const intent = elsewhereFrom?.intent ?? { start: true };
     setElsewhereFrom(null);
     const { volume, subpath } = splitUploadFolder(
       folder,
       availableVolumes.map((v) => v.path),
     );
     if (volume === (destinationVolume ?? "/data") && subpath === destinationSubpath.replace(/^\/+|\/+$/g, "")) {
-      void handleUpload(start);
+      void handleUpload(intent);
       return;
     }
-    recheckAfterMove.current = { start };
+    recheckAfterMove.current = intent;
     chooseDestination(volume, subpath);
   };
   useEffect(() => {
     const recheck = recheckAfterMove.current;
     if (!recheck) return;
     recheckAfterMove.current = null;
-    void handleUpload(recheck.start);
+    void handleUpload(recheck);
     // Runs once the picked folder is the destination; handleUpload reads it from this render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [destinationVolume, destinationSubpath]);
@@ -798,11 +800,12 @@ export default function UploadScreen({
   const beginUpload = (strategy: UploadStrategy) => {
     if (!source || !pending) return;
     setPending(null);
-    sendNow(strategy === "resume" ? "resume" : "overwrite", pending.start);
+    sendNow(strategy === "resume" ? "resume" : "overwrite", pending.intent);
   };
 
   /** Upload, or Add to queue (`start` false): the same check of the destination for both. */
-  const handleUpload = async (start = true) => {
+  const handleUpload = async (intent: UploadIntent) => {
+    const { start, parts } = intent;
     // detectError set = source couldn't be inspected (corrupt/unreadable
     // zip, failed folder walk). Don't ship a half-detected source — for an
     // archive that's `zipInfo: null`, which would fail deep in the flow.
@@ -849,7 +852,7 @@ export default function UploadScreen({
     }
     if (!goOn) return;
     if (source.kind === "pkg") {
-      sendNow("overwrite", start);
+      sendNow("overwrite", intent);
       return;
     }
     // Archives extract into a directory, so the pre-flight probe treats them
@@ -858,20 +861,17 @@ export default function UploadScreen({
     const unpacks = source.kind === "archive" && !archiveAsIs;
     const isFolder =
       source.kind === "folder" || source.kind === "game-folder" || unpacks;
-    const { dest } = resolveUploadDest(
-      destinationVolume,
-      destinationSubpath,
-      source.path,
-      unpacks,
-      archiveIntoSubfolder,
-    );
+    const destOf = (path: string) =>
+      resolveUploadDest(destinationVolume, destinationSubpath, path, unpacks, archiveIntoSubfolder).dest;
+    // Unpacked, the parts of a set share one folder; sent as they are, each is a file of its own.
+    const dests = [...new Set((parts ?? [source.path]).map(destOf))];
     const addr = consoleAddr(host);
 
     // Pre-flight: does the destination already have content? If no,
     // just go. If yes, the user needs to pick Override / Resume / Cancel
     // (unless they've set "always overwrite" in Settings).
     if (alwaysOverwrite) {
-      sendNow("overwrite", start);
+      sendNow("overwrite", intent);
       return;
     }
     setPreflightBusy(true);
@@ -882,7 +882,13 @@ export default function UploadScreen({
       // how full it is; for files it means checking the parent for a
       // same-named entry. Either way we want the dialog to reflect what
       // the upload will actually land on, not the parent dir.
-      const probe = await probeDestination(addr, dest, isFolder);
+      let dest = dests[0];
+      let probe = await probeDestination(addr, dest, isFolder);
+      for (const next of dests.slice(1)) {
+        if (probe.exists && probe.entryCount > 0) break;
+        dest = next;
+        probe = await probeDestination(addr, dest, isFolder);
+      }
       // Another console or source was picked while the check ran: this answer is not about it.
       if (
         hostOf(useConnectionStore.getState().host) !== hostOf(host) ||
@@ -890,7 +896,7 @@ export default function UploadScreen({
       )
         return;
       if (!probe.exists || probe.entryCount === 0) {
-        sendNow("overwrite", start);
+        sendNow("overwrite", intent);
         return;
       }
       setPending({
@@ -902,12 +908,12 @@ export default function UploadScreen({
         isFolder,
         // Extracted straight into the destination: the destination is the folder itself.
         flat: unpacks && !archiveIntoSubfolder,
-        start,
+        intent,
       });
     } catch (e) {
       // A PS5 that is off or asleep can still have things queued for later; nothing is sent now.
       if (!start) {
-        sendNow("overwrite", false);
+        sendNow("overwrite", intent);
         return;
       }
       // Network/engine failure on probe — surface inline. Without this
@@ -1096,7 +1102,7 @@ export default function UploadScreen({
           onOverride={() => beginUpload("overwrite")}
           onResume={() => beginUpload("resume")}
           onElsewhere={() => {
-            setElsewhereFrom({ dest: pending.dest, addr: pending.addr, flat: pending.flat, start: pending.start });
+            setElsewhereFrom({ dest: pending.dest, addr: pending.addr, flat: pending.flat, intent: pending.intent });
             setPending(null);
           }}
           onCancel={() => setPending(null)}
@@ -1230,6 +1236,7 @@ export default function UploadScreen({
           onPassword={(id, pw) => batch.setPassword(id, pw)}
           onArchiveChoice={(id, c) => batch.setArchiveChoice(id, c)}
           onPkgChoice={(id, c) => batch.setPkgChoice(id, c)}
+          onAddParts={(id) => void batch.addOtherParts(id)}
           onClear={() => batch.clear()}
           onConvert={(state) => navigate("/workshop", { state })}
         />
@@ -1251,7 +1258,6 @@ export default function UploadScreen({
           onChooseArchive={(choice) =>
             setArchiveChosen({ path: source.path, choice })
           }
-          onQueueAllParts={handleQueueAllParts}
           destinationVolume={destinationVolume}
           destinationSubpath={destinationSubpath}
           availableVolumes={availableVolumes}
@@ -1272,8 +1278,8 @@ export default function UploadScreen({
           onToggleExclude={toggleExclude}
           onAddExclude={addExclude}
           onRemoveExclude={removeExclude}
-          onUpload={() => void handleUpload()}
-          onAddToQueue={() => void handleUpload(false)}
+          onUpload={(parts) => void handleUpload({ start: true, parts })}
+          onAddToQueue={(parts) => void handleUpload({ start: false, parts })}
           consoleHost={host?.trim() ? host : null}
         />
       )}
@@ -1285,6 +1291,12 @@ export default function UploadScreen({
       {!embedded && <UnfinishedUploads key={host?.trim() ? hostOf(host) : ""} host={host?.trim() ? host : undefined} />}
     </div>
   );
+}
+
+/** What was pressed: Upload (`start`) or Add to queue, for the source or for every part of its set. */
+interface UploadIntent {
+  start: boolean;
+  parts?: string[];
 }
 
 // ─── Step 1: picker ────────────────────────────────────────────────────────
@@ -1450,7 +1462,6 @@ function Step2Options(props: {
   detecting: boolean;
   detectError: string | null;
   zipInspectEntries: number | null;
-  onQueueAllParts: (paths: string[]) => void;
   mountAfterUpload: boolean;
   mountReadOnly: boolean;
   registerAfterUpload: boolean;
@@ -1482,8 +1493,9 @@ function Step2Options(props: {
   onToggleExclude: (p: string) => void;
   onAddExclude: (p: string) => void;
   onRemoveExclude: (p: string) => void;
-  onUpload: () => void;
-  onAddToQueue: () => void;
+  /** `parts`: every part of the set the source belongs to, sent one after the other. */
+  onUpload: (parts?: string[]) => void;
+  onAddToQueue: (parts?: string[]) => void;
   /** The console being uploaded to, for the package viewer's checks. */
   consoleHost: string | null;
 }) {
@@ -1523,7 +1535,6 @@ function Step2Options(props: {
     onUpload,
     onAddToQueue,
     consoleHost,
-    onQueueAllParts,
   } = props;
   // A package's main action (#81, #580's report): Stream & install from this computer, nothing
   // copied to the PS5 first; queued on the console's queue, and the pick is done. Add to queue
@@ -1559,7 +1570,7 @@ function Step2Options(props: {
       : undefined;
   const streamThis = streamPkg ? () => streamPkg(true) : undefined;
   const addToQueue = () =>
-    streamPkg ? streamPkg(false) : onAddToQueue();
+    streamPkg ? streamPkg(false) : onAddToQueue(allParts);
   // The .pkg source is open in the package viewer.
   const [viewingPkg, setViewingPkg] = useState(false);
   const tr = useTr();
@@ -1639,6 +1650,9 @@ function Step2Options(props: {
       cancelled = true;
     };
   }, [source]);
+
+  /** Every part of the set this is one of: together they are the game, so they go together. */
+  const allParts = partSet && partSet.paths.length > 1 ? partSet.paths : undefined;
 
   const { icon: KindIcon, label: kindLabel } = detectedLabel(source, tr);
   // A .rar source has its own dedicated card (RarSourceCard) that owns ALL of
@@ -1720,7 +1734,11 @@ function Step2Options(props: {
         : tr("upload_uploading", "Uploading…")
       : source.kind === "pkg"
         ? tr("install.uploadInstall", "Upload & install")
-        : tr("upload_now", "Upload");
+        : allParts
+          ? tr("upload_all_parts", { count: allParts.length }, "Upload all {count} parts")
+          : tr("upload_now", "Upload");
+  const uploadMain = () => onUpload(allParts);
+  const onlyThisPart = tr("upload_only_this_part", undefined, "Only this part");
   // One row of actions on a phone (below): the main one, the rest behind ⋯.
   const phone = usePhoneLayout();
   // Why Upload / Add to queue are greyed out while an archive waits for its choice.
@@ -1846,26 +1864,11 @@ function Step2Options(props: {
                 </div>
                 <div className="mt-1 text-[var(--color-muted)]">
                   {tr(
-                    "upload_multipart_body",
+                    "upload_multipart_body2",
                     undefined,
-                    "Each part is its own archive holding different files, so only this part's files are sent. Upload every part to the SAME destination and they'll merge into one folder.",
+                    "Each part holds different files, so the game needs all of them.",
                   )}
                 </div>
-                {partSet.paths.length > 1 && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="mt-2"
-                    disabled={inFlight || queueRunning || archiveUndecided}
-                    onClick={() => onQueueAllParts(partSet.paths)}
-                  >
-                    {tr(
-                      "upload_multipart_queue_all",
-                      { count: String(partSet.paths.length) },
-                      `Add all ${partSet.paths.length} parts to the queue`,
-                    )}
-                  </Button>
-                )}
               </div>
             )}
             <ElfSourceHint path={source.path} />
@@ -2206,7 +2209,7 @@ function Step2Options(props: {
         </>
       )}
 
-      <TransferStatus onRetry={onUpload} />
+      <TransferStatus onRetry={uploadMain} />
 
       {/* The actions stay in view at the bottom of the window however long the options above
           are (a game folder with every fold open is taller than a laptop screen). On a phone
@@ -2229,7 +2232,7 @@ function Step2Options(props: {
                 ? [
                     {
                       label: uploadLabel,
-                      onSelect: onUpload,
+                      onSelect: uploadMain,
                       disabled: uploadDisabled,
                       description: splitPkg
                         ? splitPkgHint
@@ -2239,6 +2242,16 @@ function Step2Options(props: {
                             "Copies it to the PS5 first, then installs it.",
                           ),
                       testId: "upload-now-menu",
+                    },
+                  ]
+                : []),
+              ...(allParts
+                ? [
+                    {
+                      label: onlyThisPart,
+                      onSelect: () => onUpload(),
+                      disabled: uploadDisabled,
+                      testId: "upload-only-this-part",
                     },
                   ]
                 : []),
@@ -2278,7 +2291,7 @@ function Step2Options(props: {
           ) : (
             <button
               type="button"
-              onClick={onUpload}
+              onClick={uploadMain}
               disabled={uploadDisabled}
               className={ACTION_PRIMARY + " min-w-0 flex-1 truncate"}
               data-testid="upload-now"
@@ -2349,9 +2362,20 @@ function Step2Options(props: {
           >
             {tr("upload_add_to_queue", "Add to queue")}
           </button>
+          {allParts && (
+            <button
+              type="button"
+              onClick={() => onUpload()}
+              disabled={uploadDisabled}
+              className={ACTION_PLAIN}
+              data-testid="upload-only-this-part"
+            >
+              {onlyThisPart}
+            </button>
+          )}
           <button
             type="button"
-            onClick={onUpload}
+            onClick={uploadMain}
             disabled={uploadDisabled}
             title={
               splitPkg
@@ -2418,7 +2442,7 @@ function Step2Options(props: {
               `Couldn't check the destination: ${preflightError}. Make sure the PS5 is reachable, then try again.`,
             )}
             action={
-              <Button variant="primary" size="sm" onClick={onUpload}>
+              <Button variant="primary" size="sm" onClick={uploadMain}>
                 {tr("upload_failed_retry", "Retry")}
               </Button>
             }

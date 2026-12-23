@@ -124,4 +124,20 @@ describe("the Upload batch", () => {
     await flush();
     expect(choice()).toEqual(["as-is", "unpack", "as-is"]);
   });
+
+  it("adds the rest of a part set, unpacked or not as the listed one is", async () => {
+    setBatchSiblingLister(async () => ["Game.part1.zip", "Game.part2.zip", "Game.part3.zip", "Other.zip"]);
+    setBatchInspector(async (path) => ({ kind: "archive", path, meta: null, wrappedHint: null, zipInfo: null }));
+    useUploadBatch.getState().add([{ path: "/dl/Game.part2.zip", isDir: false }]);
+    await flush();
+    const first = useUploadBatch.getState().rows[0];
+    useUploadBatch.getState().setArchiveChoice(first.id, "unpack");
+    await useUploadBatch.getState().addOtherParts(first.id);
+    await flush();
+    expect(useUploadBatch.getState().rows.map((r) => [r.path, r.archiveChoice])).toEqual([
+      ["/dl/Game.part2.zip", "unpack"],
+      ["/dl/Game.part1.zip", "unpack"],
+      ["/dl/Game.part3.zip", "unpack"],
+    ]);
+  });
 });
