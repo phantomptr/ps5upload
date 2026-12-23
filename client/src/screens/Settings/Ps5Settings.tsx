@@ -231,9 +231,9 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
           onChange={(on) => setConsoleSetting(id, "wake_for_uploads", on)}
           label={tr("upload_wake_for_uploads", undefined, "Wake the PS5 for a waiting upload")}
           hint={tr(
-            "upload_wake_for_uploads_hint_ps5",
+            "upload_wake_for_uploads_hint_ps5_v2",
             undefined,
-            "When an upload is waiting for this PS5 in rest mode, send it a wake signal and carry on once its helper is back. Needs wake set up for this PS5 on the Connection screen. On by default.",
+            "When an upload is waiting for this PS5 in rest mode, send it a wake signal. The upload carries on once the helper runs again: send it, or switch on Reconnect automatically under Rest mode. Needs Wake set up on this PS5's card in Connection. On by default.",
           )}
         />
       </Section>

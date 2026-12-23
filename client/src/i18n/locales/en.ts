@@ -12447,6 +12447,7 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "cs_restart_no_pm": "Payload Manager isn't running on this PS5. Get it in Payloads › Library, start it on the PS5, then press this again.",
 "cs_restart_turn_on": "Start it by itself",
 "cs_restart_open_library": "Open Payloads",
+"upload_wake_for_uploads_hint_ps5_v2": "When an upload is waiting for this PS5 in rest mode, send it a wake signal. The upload carries on once the helper runs again: send it, or switch on Reconnect automatically under Rest mode. Needs Wake set up on this PS5's card in Connection. On by default.",
 };
 
 export default en;
