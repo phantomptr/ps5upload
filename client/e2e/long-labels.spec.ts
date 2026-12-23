@@ -112,7 +112,7 @@ test.describe("computer", () => {
     const row = link.locator("xpath=..");
     const pin = row.getByRole("button").first();
     await expect(pin).toBeVisible();
-    const label = link.locator("span.truncate");
+    const label = link.locator("span.flex-1");
     const l = (await label.boundingBox())!;
     const p = (await pin.boundingBox())!;
     expect(l.x + l.width).toBeLessThanOrEqual(p.x + 0.5);

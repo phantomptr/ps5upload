@@ -365,7 +365,7 @@ export function MoreRow({
         }
       >
         <Icon size={22} strokeWidth={1.75} className="shrink-0 text-[var(--color-muted)]" />
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 flex-1 leading-tight break-words hyphens-auto">
           {tr(item.key, undefined, item.fallback)}
         </span>
         {hidden && (

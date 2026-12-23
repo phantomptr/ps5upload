@@ -103,8 +103,9 @@ describe("console Clean up", () => {
     expect(html).toContain("85.7 GiB");
   });
 
-  it("disables Remove with nothing selected and while busy", () => {
-    expect(view({ selected: new Set() })).toMatch(/aria-disabled="true"[^>]*data-action="cleanup-remove"|data-action="cleanup-remove"[^>]*aria-disabled="true"/);
+  it("has no Remove with nothing selected (it read \"Remove 0 B\"), nor while busy", () => {
+    expect(view({ selected: new Set() })).not.toContain('data-action="cleanup-remove"');
+    expect(view({ selected: new Set([1]) })).toContain('data-action="cleanup-remove"');
     expect(view({ scanning: true, scan: scan([], { state: "running", phase: "packages" }) })).toContain(
       t("cw_cleanup_phase_packages"),
     );
