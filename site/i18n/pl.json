@@ -535,7 +535,6 @@
   "rooms.open_now": "Pokoje otwarte teraz: publiczne {public} · prywatne {private}",
   "rooms.route.text": "Dla każdego znajomego aplikacja wybiera twoją sieć domową, Tailscale lub internet i mówi, jak dobre jest połączenie: Świetne, Dobre, Grywalne lub Słabe, z pingiem każdego gracza. Przez internet obraz utrzymuje 60 fps, nawet gdy zginie kilka pakietów.",
   "rooms.route.title": "Najlepsza droga dla każdego znajomego",
-  "rooms.s1.text": "W <b>Graj</b> otwórz <b>Pokój gry</b> i naciśnij <b>Utwórz Pokój gry</b>. To uruchamia transmisję i otwiera twój pokój z linkiem do pokoju, kodem QR i kodem pokoju do udostępnienia.",
   "rooms.s1.title": "Utwórz pokój",
   "rooms.s2.text": "Przez link lub kod QR, kod pokoju z dowolnego miejsca, listę <b>Pokoje</b>, <b>Zagraj ponownie</b> albo w pobliżu przez twoje Wi-Fi. Widzisz ich imię i naciskasz <b>Wpuść</b>.",
   "rooms.s2.title": "Znajomi dołączają po swojemu",
@@ -636,5 +635,17 @@
   "ts.lead": "Graj na PS5 z dowolnego miejsca przez własne konto Tailscale. Na żadnym urządzeniu nie trzeba instalować aplikacji Tailscale: aplikacja i PS5 same dołączają do twojego tailnetu.",
   "ts.mine.text": "Twój telefon, laptop lub tablet loguje się do twojego tailnetu i łączy się z PS5 tak, jakbyś był w domu: graj i korzystaj też z reszty PS5Upload.",
   "ts.mine.title": "Twoje urządzenia: Tailscale",
-  "ts.title": "Tailscale: twoja PS5 z dowolnego miejsca"
+  "ts.title": "Tailscale: twoja PS5 z dowolnego miejsca",
+  "tour.now.title": "Ekran główny pokazuje, co się dzieje",
+  "tour.now.text": "Gdy coś się przesyła lub instaluje, ekran główny zaczyna się od tego: obraz gry, postęp, prędkość i pozostały czas. Potem Twoja ostatnia gra, o jedno naciśnięcie dalej.",
+  "tour.now.t1": "Wszystkie Twoje PS5 na jednej liście, każde ze swoim kolorem i tym, co właśnie robi",
+  "tour.now.t2": "Jedno kliknięcie przełącza na inne PS5, a Ty zostajesz na tej samej stronie",
+  "alt.now": "Ekran główny podczas przesyłania gry: okładka, 37 procent, prędkość i pozostały czas, a niżej karta gry.",
+  "tour.ask.title": "Po prostu powiedz",
+  "tour.ask.text": "Naciśnij <kbd>Ctrl</kbd> <kbd>K</kbd> i napisz własnymi słowami, czego chcesz: „obudź to w salonie”, „ile zostało miejsca”. Najpierw widzisz, co się stanie, a nic się nie dzieje, dopóki nie naciśniesz przycisku.",
+  "tour.ask.t1": "Działa bez AI i bez konta, w każdym języku aplikacji",
+  "tour.ask.t2": "O ponowne uruchomienie i wyłączenie pyta dwa razy",
+  "alt.ask": "Pasek z wpisanym „wake the living room” i karta z jednym przyciskiem wybudzania.",
+  "play.phones.t5": "Chcesz tylko pokazać? <b>Udostępnij ekran</b> daje Ci link: znajomi oglądają w przeglądarce, bez instalowania czegokolwiek",
+  "rooms.s1.text2": "W <b>Graj</b> otwórz <b>Pokoje</b> i naciśnij <b>Otwórz pokój</b>. To uruchamia transmisję i otwiera twój pokój z linkiem do pokoju, kodem QR i kodem pokoju do udostępnienia."
 }

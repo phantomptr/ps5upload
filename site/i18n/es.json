@@ -535,7 +535,6 @@
   "rooms.open_now": "Salas abiertas ahora: {public} públicas · {private} privadas",
   "rooms.route.text": "Para cada amigo la app elige tu red de casa, Tailscale o internet, y dice lo buena que es la conexión: Excelente, Buena, Jugable o Mala, con el ping de cada jugador. Por internet la imagen mantiene 60 fps aunque se pierdan algunos paquetes.",
   "rooms.route.title": "El mejor camino para cada amigo",
-  "rooms.s1.text": "En <b>Jugar</b>, abre <b>Sala de juego</b> y pulsa <b>Crear una Sala de juego</b>. Inicia la transmisión y abre tu sala, con un enlace de la sala, un código QR y un código de sala para compartir.",
   "rooms.s1.title": "Crea una sala",
   "rooms.s2.text": "Con el enlace o el código QR, el código de sala desde cualquier sitio, la lista <b>Salas</b>, <b>Jugar otra vez</b> o cerca en tu Wi-Fi. Ves su nombre y pulsas <b>Dejar entrar</b>.",
   "rooms.s2.title": "Tus amigos se unen como prefieran",
@@ -636,5 +635,17 @@
   "ts.lead": "Juega a tu PS5 desde cualquier sitio con tu propia cuenta de Tailscale. No hay que instalar la app de Tailscale en ningún dispositivo: la app y la PS5 se unen solas a tu tailnet.",
   "ts.mine.text": "Tu móvil, portátil o tableta inicia sesión en tu tailnet y llega a la PS5 como si estuvieras en casa: juega y usa también el resto de PS5Upload.",
   "ts.mine.title": "Tus propios dispositivos: Tailscale",
-  "ts.title": "Tailscale: tu PS5, desde cualquier sitio"
+  "ts.title": "Tailscale: tu PS5, desde cualquier sitio",
+  "tour.now.title": "Inicio muestra lo que está pasando",
+  "tour.now.text": "Mientras algo se sube o se instala, Inicio empieza por ahí: la imagen del juego, cuánto lleva, a qué velocidad y cuánto falta. Después, el último juego que jugaste, a una pulsación.",
+  "tour.now.t1": "Todas tus PS5 en una lista, cada una con su color y lo que está haciendo ahora",
+  "tour.now.t2": "Un clic cambia a otra PS5 y sigues en la misma página",
+  "alt.now": "Inicio mientras se sube un juego: su portada, 37 por ciento, la velocidad y el tiempo restante, y debajo la tarjeta para jugar.",
+  "tour.ask.title": "Solo dilo",
+  "tour.ask.text": "Pulsa <kbd>Ctrl</kbd> <kbd>K</kbd> y escribe lo que quieres con tus palabras: «despierta la del salón», «cuánto espacio queda». Primero ves lo que va a pasar, y no pasa nada hasta que pulsas el botón.",
+  "tour.ask.t1": "Funciona sin IA y sin cuenta, en todos los idiomas de la app",
+  "tour.ask.t2": "Reiniciar y apagar se preguntan dos veces",
+  "alt.ask": "La barra con «wake the living room» escrito y una tarjeta con un solo botón para despertarla.",
+  "play.phones.t5": "¿Solo quieres enseñarlo? <b>Comparte tu pantalla</b> te da un enlace: tus amigos lo ven en su navegador, sin instalar nada",
+  "rooms.s1.text2": "En <b>Jugar</b>, abre <b>Salas</b> y pulsa <b>Abrir sala</b>. Inicia la transmisión y abre tu sala, con un enlace de la sala, un código QR y un código de sala para compartir."
 }

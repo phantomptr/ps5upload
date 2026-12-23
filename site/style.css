@@ -2266,3 +2266,15 @@ button[data-hero-pause]:not([data-state]) {
   margin-top: 0;
   border-top: 0;
 }
+
+/* Keys to press, in running text. */
+kbd {
+  display: inline-block;
+  padding: 0.05em 0.45em;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-bottom-width: 2px;
+  border-radius: 0.35em;
+  font: inherit;
+  font-size: 0.9em;
+  line-height: 1.3;
+}

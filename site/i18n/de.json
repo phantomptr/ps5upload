@@ -535,7 +535,6 @@
   "rooms.open_now": "Jetzt offene Räume: {public} öffentlich · {private} privat",
   "rooms.route.text": "Für jeden Freund wählt die App dein Heimnetz, Tailscale oder das Internet und sagt, wie gut die Verbindung ist: Ausgezeichnet, Gut, Spielbar oder Schwach, mit dem Ping jedes Spielers. Übers Internet hält das Bild 60 fps, auch wenn ein paar Pakete verloren gehen.",
   "rooms.route.title": "Der beste Weg für jeden Freund",
-  "rooms.s1.text": "Öffne in <b>Spielen</b> den Tab <b>Spieleraum</b> und drück <b>Spieleraum erstellen</b>. Das startet den Stream und öffnet deinen Raum, mit einem Raumlink, einem QR-Code und einem Raumcode zum Teilen.",
   "rooms.s1.title": "Einen Raum erstellen",
   "rooms.s2.text": "Über den Link oder den QR-Code, den Raumcode von überall, die Liste <b>Räume</b>, <b>Nochmal spielen</b> oder in der Nähe in deinem WLAN. Du siehst ihren Namen und drückst <b>Reinlassen</b>.",
   "rooms.s2.title": "Freunde treten bei, wie sie wollen",
@@ -636,5 +635,17 @@
   "ts.lead": "Spiel deine PS5 von überall über dein eigenes Tailscale-Konto. Auf keinem Gerät musst du eine Tailscale-App installieren: Die App und die PS5 treten deinem Tailnet von selbst bei.",
   "ts.mine.text": "Dein Handy, Laptop oder Tablet meldet sich in deinem Tailnet an und erreicht die PS5, als wärst du zu Hause: Spiel darauf und nutz auch den Rest von PS5Upload.",
   "ts.mine.title": "Deine eigenen Geräte: Tailscale",
-  "ts.title": "Tailscale: deine PS5, von überall"
+  "ts.title": "Tailscale: deine PS5, von überall",
+  "tour.now.title": "Start zeigt, was gerade läuft",
+  "tour.now.text": "Während etwas hochgeladen oder installiert wird, beginnt Start damit: mit dem Bild des Spiels, wie weit es ist, wie schnell und wie lange es noch dauert. Danach kommt dein letztes Spiel, einen Druck entfernt.",
+  "tour.now.t1": "Alle deine PS5-Konsolen in einer Liste, jede mit eigener Farbe und dem, was sie gerade tut",
+  "tour.now.t2": "Ein Klick wechselt zu einer anderen PS5, und du bleibst auf derselben Seite",
+  "alt.now": "Start, während ein Spiel hochgeladen wird: sein Cover, 37 Prozent, Geschwindigkeit und Restzeit, darunter die Spielen-Karte.",
+  "tour.ask.title": "Sag es einfach",
+  "tour.ask.text": "Drück <kbd>Strg</kbd> <kbd>K</kbd> und schreib in deinen eigenen Worten, was du willst: „Wohnzimmer aufwecken“, „wie viel Platz ist noch frei“. Du siehst erst, was passieren wird, und nichts passiert, bevor du den Knopf drückst.",
+  "tour.ask.t1": "Funktioniert ganz ohne KI und ohne Konto, in jeder Sprache der App",
+  "tour.ask.t2": "Vor Neustart und Ausschalten wird zweimal gefragt",
+  "alt.ask": "Die Eingabezeile mit „wake the living room“ und einer Karte mit einem Knopf zum Aufwecken.",
+  "play.phones.t5": "Willst du es nur zeigen? <b>Bildschirm teilen</b> gibt dir einen Link: Freunde schauen im Browser zu, ohne etwas zu installieren",
+  "rooms.s1.text2": "Öffne in <b>Spielen</b> den Tab <b>Räume</b> und drück <b>Raum öffnen</b>. Das startet den Stream und öffnet deinen Raum, mit einem Raumlink, einem QR-Code und einem Raumcode zum Teilen."
 }

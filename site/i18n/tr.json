@@ -535,7 +535,6 @@
   "rooms.open_now": "Şu an açık odalar: {public} herkese açık · {private} özel",
   "rooms.route.text": "Uygulama her arkadaş için ev ağınızı, Tailscale'i veya interneti seçer ve ne kadar iyi olduğunu söyler: Mükemmel, İyi, Oynanabilir veya Zayıf, her oyuncunun pingiyle birlikte. İnternet üzerinden birkaç paket kaybolduğunda bile görüntü 60 fps'de kalır.",
   "rooms.route.title": "Her arkadaş için en iyi yol",
-  "rooms.s1.text": "<b>Oyna</b>'da <b>Oyun Odası</b>'nı açın ve <b>Oyun Odası oluştur</b>'a basın. Yayını başlatır ve odanızı paylaşmanız için bir oda bağlantısı, QR kod ve oda koduyla açar.",
   "rooms.s1.title": "Bir oda oluşturun",
   "rooms.s2.text": "Bağlantıdan veya QR koddan, her yerden oda koduyla, <b>Odalar</b> listesinden, <b>Yeniden oyna</b>'dan ya da Wi-Fi'nizde yakından. Adlarını görür ve <b>İçeri al</b>'a basarsınız.",
   "rooms.s2.title": "Arkadaşlar kendi yollarıyla katılır",
@@ -636,5 +635,17 @@
   "ts.lead": "PS5'inizi kendi Tailscale hesabınız üzerinden her yerden oynayın. Hiçbir cihaza Tailscale uygulaması kurmanız gerekmez: uygulama ve PS5 tailnet'inize kendiliğinden katılır.",
   "ts.mine.text": "Telefonunuz, dizüstünüz ya da tabletiniz tailnet'inizde oturum açar ve PS5'e evdeymişsiniz gibi ulaşır: oynayın, PS5Upload'ın geri kalanını da kullanın.",
   "ts.mine.title": "Kendi cihazlarınız: Tailscale",
-  "ts.title": "Tailscale: PS5'iniz, her yerden"
+  "ts.title": "Tailscale: PS5'iniz, her yerden",
+  "tour.now.title": "Ana sayfa neler olduğunu gösterir",
+  "tour.now.text": "Bir şey yüklenirken veya kurulurken ana sayfa onunla başlar: oyunun kendi görseli, ne kadarının bittiği, hızı ve kalan süre. Ardından son oynadığınız oyun gelir, tek dokunuş uzağınızda.",
+  "tour.now.t1": "Tüm PS5'leriniz tek listede, her birinin kendi rengi ve şu anda ne yaptığıyla",
+  "tour.now.t2": "Tek tıkla başka bir PS5'e geçersiniz ve aynı sayfada kalırsınız",
+  "alt.now": "Bir oyun yüklenirken ana sayfa: kapağı, yüzde 37, hız ve kalan süre, altında oynama kartı.",
+  "tour.ask.title": "Sadece söyleyin",
+  "tour.ask.text": "<kbd>Ctrl</kbd> <kbd>K</kbd> tuşlarına basın ve ne istediğinizi kendi sözlerinizle yazın: “oturma odasındakini uyandır”, “ne kadar yer kaldı”. Önce ne olacağını görürsünüz ve siz düğmeye basmadan hiçbir şey olmaz.",
+  "tour.ask.t1": "Yapay zekâ ve hesap olmadan, uygulamanın tüm dillerinde çalışır",
+  "tour.ask.t2": "Yeniden başlatma ve kapatma iki kez sorulur",
+  "alt.ask": "“wake the living room” yazılmış çubuk ve tek uyandırma düğmesi olan bir kart.",
+  "play.phones.t5": "Yalnızca göstermek mi istiyorsunuz? <b>Ekranınızı paylaşın</b> size bir bağlantı verir: arkadaşlarınız hiçbir şey kurmadan tarayıcılarında izler",
+  "rooms.s1.text2": "<b>Oyna</b>'da <b>Odalar</b>'nı açın ve <b>Odayı aç</b>'a basın. Yayını başlatır ve odanızı paylaşmanız için bir oda bağlantısı, QR kod ve oda koduyla açar."
 }

@@ -535,7 +535,6 @@
   "rooms.open_now": "Ruang yang terbuka sekarang: {public} publik · {private} privat",
   "rooms.route.text": "Untuk setiap teman, aplikasi memilih jaringan rumah Anda, Tailscale, atau internet, dan memberi tahu seberapa bagus koneksinya: Sangat baik, Baik, Bisa dimainkan, atau Buruk, dengan ping setiap pemain. Lewat internet, gambar tetap 60 fps saat beberapa paket hilang.",
   "rooms.route.title": "Jalur terbaik untuk setiap teman",
-  "rooms.s1.text": "Di <b>Main</b>, buka <b>Ruang Main</b> dan tekan <b>Buat Ruang Main</b>. Ini memulai stream dan membuka ruang Anda, dengan tautan ruang, kode QR, dan kode ruang untuk dibagikan.",
   "rooms.s1.title": "Buat ruang",
   "rooms.s2.text": "Dari tautan atau kode QR, kode ruang dari mana saja, daftar <b>Ruang</b>, <b>Main lagi</b>, atau dari dekat lewat Wi-Fi Anda. Anda melihat nama mereka dan menekan <b>Izinkan masuk</b>.",
   "rooms.s2.title": "Teman bergabung dengan caranya sendiri",
@@ -636,5 +635,17 @@
   "ts.lead": "Mainkan PS5 Anda dari mana saja lewat akun Tailscale Anda sendiri. Tidak ada aplikasi Tailscale yang perlu dipasang di perangkat mana pun: aplikasi dan PS5 masuk ke tailnet Anda dengan sendirinya.",
   "ts.mine.text": "Ponsel, laptop, atau tablet Anda masuk ke tailnet Anda dan menjangkau PS5 seperti saat di rumah: mainkan, dan pakai juga bagian lain PS5Upload.",
   "ts.mine.title": "Perangkat Anda sendiri: Tailscale",
-  "ts.title": "Tailscale: PS5 Anda, dari mana saja"
+  "ts.title": "Tailscale: PS5 Anda, dari mana saja",
+  "tour.now.title": "Beranda menampilkan yang sedang berjalan",
+  "tour.now.text": "Saat ada yang diunggah atau dipasang, Beranda dimulai dari situ: gambar gamenya, sejauh mana prosesnya, kecepatannya, dan sisa waktunya. Lalu game terakhir Anda, cukup satu tekan.",
+  "tour.now.t1": "Semua PS5 Anda dalam satu daftar, masing-masing dengan warnanya dan apa yang sedang dilakukannya",
+  "tour.now.t2": "Satu klik beralih ke PS5 lain, dan Anda tetap di halaman yang sama",
+  "alt.now": "Beranda saat sebuah game diunggah: sampulnya, 37 persen, kecepatan dan sisa waktu, dengan kartu main di bawahnya.",
+  "tour.ask.title": "Katakan saja",
+  "tour.ask.text": "Tekan <kbd>Ctrl</kbd> <kbd>K</kbd> dan tulis keinginan Anda dengan kata-kata sendiri: “bangunkan yang di ruang tamu”, “berapa sisa ruang”. Anda melihat dulu apa yang akan terjadi, dan tidak ada yang terjadi sebelum Anda menekan tombolnya.",
+  "tour.ask.t1": "Bekerja tanpa AI dan tanpa akun, dalam semua bahasa aplikasi",
+  "tour.ask.t2": "Mulai ulang dan matikan ditanyakan dua kali",
+  "alt.ask": "Bilah dengan tulisan “wake the living room” dan kartu dengan satu tombol untuk membangunkan.",
+  "play.phones.t5": "Hanya ingin memperlihatkan? <b>Bagikan layar Anda</b> memberi Anda tautan: teman menonton di browser mereka, tanpa memasang apa pun",
+  "rooms.s1.text2": "Di <b>Main</b>, buka <b>Ruang</b> dan tekan <b>Buka ruang</b>. Ini memulai stream dan membuka ruang Anda, dengan tautan ruang, kode QR, dan kode ruang untuk dibagikan."
 }

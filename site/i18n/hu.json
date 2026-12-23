@@ -535,7 +535,6 @@
   "rooms.open_now": "Most nyitott szobák: {public} nyilvános · {private} privát",
   "rooms.route.text": "Az app minden barátnál kiválasztja az otthoni hálózatot, a Tailscale-t vagy az internetet, és megmondja, mennyire jó: Kiváló, Jó, Játszható vagy Gyenge, minden játékos pingjével. Interneten át a kép akkor is tartja a 60 fps-t, ha elveszik néhány csomag.",
   "rooms.route.title": "A legjobb út minden barátnak",
-  "rooms.s1.text": "A <b>Játék</b> lapon nyisd meg a <b>Játékszoba</b> fület, és nyomd meg a <b>Játékszoba létrehozása</b> gombot. Ez elindítja a streamet és megnyitja a szobádat egy megosztható szobalinkkel, QR-kóddal és szobakóddal.",
   "rooms.s1.title": "Hozz létre egy szobát",
   "rooms.s2.text": "Linkkel vagy QR-kóddal, szobakóddal bárhonnan, a <b>Szobák</b> listából, az <b>Újra játszom</b> gombbal vagy a közelből, a Wi-Fi-den. Látod a nevüket, és megnyomod a <b>Beengedés</b> gombot.",
   "rooms.s2.title": "A barátok a maguk módján csatlakoznak",
@@ -636,5 +635,17 @@
   "ts.lead": "Játssz a PS5-öddel bárhonnan a saját Tailscale-fiókodon át. Egyik eszközre sem kell Tailscale appot telepíteni: az app és a PS5 magától csatlakozik a tailnetedhez.",
   "ts.mine.text": "A telefonod, laptopod vagy tableted bejelentkezik a tailnetedre, és úgy éri el a PS5-öt, mintha otthon lennél: játssz rajta, és használd a PS5Upload többi részét is.",
   "ts.mine.title": "Saját eszközeid: Tailscale",
-  "ts.title": "Tailscale: a PS5-öd, bárhonnan"
+  "ts.title": "Tailscale: a PS5-öd, bárhonnan",
+  "tour.now.title": "A Kezdőlap megmutatja, mi történik",
+  "tour.now.text": "Amíg valami feltöltődik vagy települ, a Kezdőlap azzal indul: a játék képével, hogy hol tart, milyen gyors és mennyi van hátra. Utána a legutóbbi játékod jön, egy gombnyomásra.",
+  "tour.now.t1": "Az összes PS5-öd egy listában, mindegyik saját színnel és azzal, amit éppen csinál",
+  "tour.now.t2": "Egy kattintással másik PS5-re válthatsz, és ugyanazon az oldalon maradsz",
+  "alt.now": "A Kezdőlap egy játék feltöltése közben: a borítója, 37 százalék, a sebesség és a hátralévő idő, alatta a játék kártyája.",
+  "tour.ask.title": "Csak mondd ki",
+  "tour.ask.text": "Nyomd meg a <kbd>Ctrl</kbd> <kbd>K</kbd> billentyűket, és írd le a saját szavaiddal, mit szeretnél: „ébreszd fel a nappalit”, „mennyi hely maradt”. Előbb látod, mi fog történni, és semmi sem történik, amíg meg nem nyomod a gombot.",
+  "tour.ask.t1": "Mesterséges intelligencia és fiók nélkül működik, az alkalmazás minden nyelvén",
+  "tour.ask.t2": "Az újraindításra és a kikapcsolásra kétszer kérdez rá",
+  "alt.ask": "A sáv a beírt „wake the living room” szöveggel, és egy kártya egyetlen ébresztő gombbal.",
+  "play.phones.t5": "Csak megmutatnád? A <b>Képernyő megosztása</b> egy linket ad: a barátaid a böngészőjükben nézik, telepítés nélkül",
+  "rooms.s1.text2": "A <b>Játék</b> lapon nyisd meg a <b>Szobák</b> fület, és nyomd meg a <b>Szoba megnyitása</b> gombot. Ez elindítja a streamet és megnyitja a szobádat egy megosztható szobalinkkel, QR-kóddal és szobakóddal."
 }

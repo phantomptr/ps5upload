@@ -535,7 +535,6 @@
   "rooms.open_now": "Salles ouvertes en ce moment : {public} publiques · {private} privées",
   "rooms.route.text": "Pour chaque ami, l'app choisit votre réseau domestique, Tailscale ou internet, et indique la qualité de la connexion : Excellente, Bonne, Jouable ou Faible, avec le ping de chaque joueur. Par internet, l'image tient les 60 fps quand quelques paquets se perdent.",
   "rooms.route.title": "Le meilleur chemin pour chaque ami",
-  "rooms.s1.text": "Dans <b>Jouer</b>, ouvrez <b>Salle de jeu</b> et appuyez sur <b>Créer une Salle de jeu</b>. Ça lance le flux et ouvre votre salle, avec un lien de la salle, un QR code et un code de salle à partager.",
   "rooms.s1.title": "Créez une salle",
   "rooms.s2.text": "Via le lien ou le QR code, le code de salle depuis n'importe où, la liste <b>Salles</b>, <b>Rejouer</b> ou à proximité sur votre Wi-Fi. Vous voyez leur nom et vous appuyez sur <b>Faire entrer</b>.",
   "rooms.s2.title": "Vos amis rejoignent comme ils veulent",
@@ -636,5 +635,17 @@
   "ts.lead": "Jouez à votre PS5 de n'importe où avec votre propre compte Tailscale. Aucune app Tailscale à installer sur vos appareils : l'app et la PS5 rejoignent votre tailnet toutes seules.",
   "ts.mine.text": "Votre téléphone, votre portable ou votre tablette se connecte à votre tailnet et atteint la PS5 comme si vous étiez chez vous : jouez, et utilisez aussi le reste de PS5Upload.",
   "ts.mine.title": "Vos propres appareils : Tailscale",
-  "ts.title": "Tailscale : votre PS5, de n'importe où"
+  "ts.title": "Tailscale : votre PS5, de n'importe où",
+  "tour.now.title": "L'accueil montre ce qui se passe",
+  "tour.now.text": "Pendant un envoi ou une installation, l'accueil commence par là : l'image du jeu, où il en est, à quelle vitesse et combien de temps il reste. Vient ensuite votre dernier jeu, à une pression.",
+  "tour.now.t1": "Toutes vos PS5 dans une seule liste, chacune avec sa couleur et ce qu'elle fait en ce moment",
+  "tour.now.t2": "Un clic passe à une autre PS5, et vous restez sur la même page",
+  "alt.now": "L'accueil pendant l'envoi d'un jeu : sa jaquette, 37 pour cent, la vitesse et le temps restant, puis la carte Jouer.",
+  "tour.ask.title": "Dites-le, tout simplement",
+  "tour.ask.text": "Appuyez sur <kbd>Ctrl</kbd> <kbd>K</kbd> et écrivez ce que vous voulez avec vos mots : « réveille celle du salon », « combien d'espace reste-t-il ». Vous voyez d'abord ce qui va se passer, et rien ne se passe avant que vous appuyiez sur le bouton.",
+  "tour.ask.t1": "Fonctionne sans IA et sans compte, dans toutes les langues de l'application",
+  "tour.ask.t2": "Redémarrer et éteindre demandent deux confirmations",
+  "alt.ask": "La barre avec « wake the living room » saisi, et une carte avec un seul bouton pour réveiller.",
+  "play.phones.t5": "Vous voulez seulement montrer ? <b>Partager votre écran</b> vous donne un lien : vos amis regardent dans leur navigateur, sans rien installer",
+  "rooms.s1.text2": "Dans <b>Jouer</b>, ouvrez <b>Salles</b> et appuyez sur <b>Ouvrir la salle</b>. Ça lance le flux et ouvre votre salle, avec un lien de la salle, un QR code et un code de salle à partager."
 }
