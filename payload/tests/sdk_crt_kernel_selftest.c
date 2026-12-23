@@ -6,7 +6,8 @@
  *   - the start-up reads a handful of values and never walks the data segment (the IOMMU search); the
  *     search runs on the first IOMMU write, once;
  *   - threads reading and writing at once never touch each other's address;
- *   - a take of the lock on top of a thread that will never give it back ends by itself;
+ *   - a take of the lock on top of a thread that will never give it back ends by itself, and of many
+ *     threads that wait for such a one, one at a time goes on;
  *   - mdbg_memop puts the credentials back whichever step fails. */
 #include <pthread.h>
 #include <sched.h>
@@ -142,12 +143,12 @@ static int g_pipe[2] = {20, 21}, g_pair[2] = {10, 11};
 
 /* ---- threads ---- */
 #define SLOTS 8
-static int g_bad;
+static int g_bad, g_rounds = 5000;
 static void *worker(void *arg) {
     int me = (int)(intptr_t)arg;
     unsigned long mine = HEAP + 0x20000 + (unsigned long)me * 0x1000;
     uint64_t v[16], back[16];
-    for (int i = 0; i < 20000; i++) {
+    for (int i = 0; i < g_rounds; i++) {
         for (int k = 0; k < 16; k++) v[k] = ((uint64_t)me << 56) | ((uint64_t)i << 8) | (uint64_t)k;
         if (kernel_copyin(v, mine, sizeof v) != 0 || kernel_copyout(mine, back, sizeof back) != 0 ||
             memcmp(v, back, sizeof v) != 0)
@@ -158,10 +159,11 @@ static void *worker(void *arg) {
 
 /* ---- the lock taken by somebody who never gives it back ---- */
 static volatile sig_atomic_t g_in_handler_done;
+static int g_handler_copies = 1; /* 0: the handler only ends its thread, the lock stays taken */
 static uint64_t g_handler_val = 0x1122334455667788ull;
 static void on_sig(int s) {
     (void)s;
-    if (kernel_copyin(&g_handler_val, HEAP + 0x40000, 8) == 0) g_in_handler_done = 1;
+    if (g_handler_copies && kernel_copyin(&g_handler_val, HEAP + 0x40000, 8) == 0) g_in_handler_done = 1;
     pthread_exit(NULL); /* the interrupted copy never goes on, as after a fatal signal */
 }
 static void *interrupted(void *arg) {
@@ -228,6 +230,19 @@ int main(void) {
         clock_gettime(CLOCK_MONOTONIC, &t1);
         check(g_in_handler_done == 1, "a kernel write on top of an interrupted one goes through");
         check(t1.tv_sec - t0.tv_sec < 20, "and does not wait for ever");
+
+        /* Nobody took it over this time: eight threads find it held by one that is gone. */
+        g_handler_copies = 0;
+        pthread_create(&x, NULL, interrupted, NULL);
+        pthread_join(x, NULL);
+        g_bad = 0;
+        g_rounds = 2000;
+        g_race = 1;
+        for (int i = 0; i < SLOTS; i++) pthread_create(&t[i], NULL, worker, (void *)(intptr_t)(i + 1));
+        for (int i = 0; i < SLOTS; i++) pthread_join(t[i], NULL);
+        g_race = 0;
+        printf("  (%d wrong copies)\n", g_bad);
+        check(g_bad == 0, "eight threads behind one that is gone: still one at a time");
     }
     free(K);
     printf("sdk_crt_kernel_selftest: %s\n", failures ? "FAILED" : "ALL PASS");

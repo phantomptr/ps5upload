@@ -149,45 +149,62 @@ static struct {
  * between a take and its give calls copyin, copyout or the cache. Taken inside kernel_rw_lock (this one
  * is the innermost), never the other way round.
  *
- * A plain flag, since this runs before libraries are resolved and before threads exist. The wait is
- * bounded: a fatal-signal handler may write the kernel (the dumper's pager restore) on top of a
- * thread it interrupted in here, which will never give the lock back. After about 2 s the caller goes
- * on without it, as every caller did before there was a lock.
+ * A plain word, since this runs before libraries are resolved and before threads exist: 0 when free,
+ * else the holder's ticket, a new one for every take. The wait on one holder is bounded: a fatal-signal
+ * handler may write the kernel (the dumper's pager restore) on top of a thread it interrupted in here,
+ * which will never give the lock back. When the same ticket has stood for about 2 s, one waiter takes the
+ * lock over from it. A lock that keeps changing hands is waited for however long that takes: going on
+ * without it would aim the pipe under a thread that is using it.
  **/
 #define KRW_SPINS    2000
 #define KRW_SLEEPS   2000
 #define KRW_SLEEP_NS 1000000
 
-static int krw_busy = 0;
+static unsigned int krw_holder = 0;
+static unsigned int krw_tickets = 0;
 
-static int
+static unsigned int
 krw_take(void) {
   struct {
     long sec;
     long nsec;
   } ts = {0, KRW_SLEEP_NS};
+  unsigned int seen = 0;
+  unsigned int mine;
+  unsigned int cur;
+  int waited = 0;
 
-  for(int i=0; i<KRW_SPINS+KRW_SLEEPS; i++) {
-    if(!__atomic_load_n(&krw_busy, __ATOMIC_RELAXED) &&
-       !__atomic_exchange_n(&krw_busy, 1, __ATOMIC_ACQUIRE)) {
-      return 1;
+  do {
+    mine = __atomic_add_fetch(&krw_tickets, 1, __ATOMIC_RELAXED);
+  } while(!mine);
+
+  while(1) {
+    cur = __atomic_load_n(&krw_holder, __ATOMIC_RELAXED);
+    if(cur != seen) {
+      seen = cur;
+      waited = 0;
     }
-    if(i < KRW_SPINS) {
+    if(!cur || waited >= KRW_SPINS+KRW_SLEEPS) {
+      if(__atomic_compare_exchange_n(&krw_holder, &cur, mine, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        return mine;
+      }
+      continue;
+    }
+    if(waited++ < KRW_SPINS) {
+#if defined(__x86_64__)
       __asm__ __volatile__("pause");
+#endif
     } else {
       __crt_syscall(SYS_nanosleep, &ts, 0);
     }
   }
-
-  return 0;
 }
 
 
 static void
-krw_give(int taken) {
-  if(taken) {
-    __atomic_store_n(&krw_busy, 0, __ATOMIC_RELEASE);
-  }
+krw_give(unsigned int mine) {
+  /* Not ours any more when a waiter took it over: then it is not ours to give. */
+  __atomic_compare_exchange_n(&krw_holder, &mine, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 
 
@@ -694,7 +711,7 @@ kernel_write(unsigned long kaddr, void* data, unsigned long len) {
 int
 kernel_copyin(const void *uaddr, unsigned long kaddr, unsigned long len) {
   kernel_pipebuf_t buf = {0};
-  int taken;
+  unsigned int taken;
   int err = -1;
 
   if(!kaddr || !uaddr || !len) {
@@ -733,7 +750,7 @@ out:
 int
 kernel_copyout(unsigned long kaddr, void *uaddr, unsigned long len) {
   kernel_pipebuf_t buf = {0};
-  int taken;
+  unsigned int taken;
   int err = -1;
 
   if(!kaddr || !uaddr || !len) {
@@ -914,7 +931,7 @@ kernel_get_proc(int pid) {
   unsigned int other_pid = 0;
   unsigned long addr = 0;
   unsigned long next = 0;
-  int taken;
+  unsigned int taken;
 
   if(pid <= 0) {
     pid = __crt_syscall(SYS_getpid);

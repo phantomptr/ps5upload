@@ -17,8 +17,8 @@ Our changes, all in `ps5upload.patch`:
    walks the kernel's data segment and reads behind everything there that looks like a pointer. Only
    the qaflags/secflags/targetid/utokflags setters need the answer, and the helper calls none.
 3. **One kernel read or write at a time** (`kernel.c`, `krw_take`/`krw_give`). Each complete
-   `kernel_copyin`/`kernel_copyout`, and each look into the process cache, holds a small lock with a
-   bounded wait: they all aim one shared pipe, and `dlopen()` reads the kernel from any thread.
+   `kernel_copyin`/`kernel_copyout`, and each look into the process cache, holds a small lock. A
+   waiter takes it over only from a holder that is stuck (the same one for about 2 s). They all aim one shared pipe, and `dlopen()` reads the kernel from any thread.
 4. **`mdbg_memop` always puts the credentials back** once it started to change them (`mdbg.c`).
 
 `scripts/update-ps5-sdk.sh` does this check on every SDK bump: it re-vendors `crt/` and

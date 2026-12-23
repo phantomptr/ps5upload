@@ -147,7 +147,8 @@ const COMPILERS = /^(?:\S*\/)?(?:cc|gcc|clang|c\+\+|g\+\+|clang\+\+)(?:-\d+)?(?:
  * listing. A build is a compiler command naming the file; a run is any later command naming the
  * binary a build writes (-o); a prep is a fixture `mkdir -p` under the self-test folder, or a
  * sub-make (`: ... -C <dir> ...` under MAKE=:) whose folder the build reads from, or one of a
- * file target the build links (`: --no-print-directory <dir>/libx.a`).
+ * file target the build links (`: --no-print-directory <dir>/libx.a`), or the compile of an object the
+ * build links.
  */
 export function selftestCommands(cmds, testFile) {
   const builds = [];
@@ -177,6 +178,9 @@ export function selftestCommands(cmds, testFile) {
     const file = /^: ((?:-\S+ )*)(\S+\.(?:a|o|so|dylib))$/.exec(c);
     if (file && builds.some((b) => b.split(" ").includes(file[2]))) preps.push(`make ${file[1]}${file[2]}`);
     if (/^mkdir -p \S+$/.test(c)) preps.push(c);
+    // An object the build links, compiled by the recipe itself: without it an older one is tested.
+    const obj = COMPILERS.test(c) && /\s-c\s/.test(c) ? /(?:^|\s)-o\s+(\S+\.o)(?:\s|$)/.exec(c) : null;
+    if (obj && builds.some((b) => b.split(" ").includes(obj[1]))) preps.push(c);
   }
   return { builds, runs, preps: [...new Set(preps)] };
 }
