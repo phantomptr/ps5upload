@@ -23,3 +23,9 @@ export function keepBothName(name: string, n: number, dir: boolean): string {
   const m = /^(.+) \((\d+)\)$/.exec(stem);
   return `${m ? m[1] : stem} (${n})${ext}`;
 }
+
+/** One of the PS5's own partitions, which the helper reads only when asked to (its
+ *  is_unsafe_read_root_allowed). */
+export function isSystemPath(path: string): boolean {
+  return /^\/(?:system|system_data|system_ex)(?:\/|$)/.test(path);
+}

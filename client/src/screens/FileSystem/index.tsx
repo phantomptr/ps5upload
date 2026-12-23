@@ -1,3 +1,4 @@
+import { isSystemPath } from "../../lib/consolePath";
 import { gameFormatLabel, gameFormatTag } from "../../lib/gameFormatTag";
 import { useOnChange } from "../../lib/useOnChange";
 import { isFirstOfParts } from "../../lib/pkgParts";
@@ -503,6 +504,7 @@ export default function FileSystemScreen() {
   const meshDrives = useMeshDriveShortcuts(host ?? "", payloadStatus === "up");
   const clipboard = useFsClipboardStore();
   const systemFileRead = useUploadSettingsStore((s) => s.systemFileRead);
+  const setSystemFileRead = useUploadSettingsStore((s) => s.setSystemFileRead);
   const canDragOut = dragOutAvailable();
   // Install a .pkg straight from where it sits in the browser — saves the
   // round-trip through the Install Package screen's drive scan.
@@ -3164,6 +3166,23 @@ export default function FileSystemScreen() {
     const addr = consoleAddr(host);
     const remote = joinPath(to?.from ?? path, entry.name);
     const kind: "file" | "folder" = entry.kind === "dir" ? "folder" : "file";
+    // The PS5's own folders are listed here, so a download from them has to work (#1327): asked
+    // once, and then allowed for good (the switch in Settings). Reading only; nothing else opens up.
+    let readSystem = systemFileRead;
+    if (!readSystem && isSystemPath(remote)) {
+      const ok = await confirmDialog({
+        title: tr("fs_system_download_title", undefined, "Download one of the PS5's own files?"),
+        message: tr(
+          "fs_system_download_body",
+          undefined,
+          "This belongs to the PS5's system. Downloading a copy is safe: nothing on the PS5 changes. PS5Upload won't ask again.",
+        ),
+        confirmLabel: tr("fs_system_download_ok", undefined, "Download a copy"),
+      });
+      if (!ok) return "stopped";
+      setSystemFileRead(true);
+      readSystem = true;
+    }
 
     // asZip: pick a .zip save path and stream-zip into it (no scratch dir).
     // Otherwise: pick a destination folder and pull the file/tree as-is.
@@ -3184,7 +3203,7 @@ export default function FileSystemScreen() {
       dest = destZip;
       rootName = destZip.split(/[\\/]/).pop() || `${entry.name}.zip`;
       start = () =>
-        startTransferDownloadZip(remote, destZip, addr, kind, systemFileRead);
+        startTransferDownloadZip(remote, destZip, addr, kind, readSystem);
     } else {
       // A saved server (8.0.0): the engine pulls it off the console and writes it there.
       const picked = to
@@ -3218,7 +3237,7 @@ export default function FileSystemScreen() {
       dest = picked;
       rootName = entry.name;
       start = () =>
-        startTransferDownload(remote, picked, addr, kind, systemFileRead, !!to?.move);
+        startTransferDownload(remote, picked, addr, kind, readSystem, !!to?.move);
     }
     setActionError(null);
     let jobId: string;

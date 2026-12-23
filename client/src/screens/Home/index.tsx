@@ -38,6 +38,7 @@ import { ServersCard } from "./ServersCard";
 import { HealthCard } from "./HealthCard";
 import { LowSpaceCard } from "./LowSpaceCard";
 import { WhatsNewCard } from "./WhatsNewCard";
+import { NowCard } from "./NowCard";
 import { PlayCard } from "./PlayCard";
 import { RecentGames } from "./RecentGames";
 import { greetingPart } from "./greeting";
@@ -181,6 +182,8 @@ export default function HomeScreen() {
       <div className="@container">
         <div className="grid gap-6 @4xl:grid-cols-[minmax(0,1fr)_21rem]">
           <div className="@container min-w-0 space-y-6">
+            {/* What runs now, while something does. */}
+            <NowCard />
             {/* Play (10.0.0): first on Home. Hidden on request; nothing below needs it. */}
             <PlayCard />
             {/* Rooms open now, a link to them (hidden when none, or the hub can't be reached). */}

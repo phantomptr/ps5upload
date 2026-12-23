@@ -163,7 +163,10 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("VideoDecoder", { isConfigSupported: async () => ({ supported: true }) });
 });
-afterEach(() => {
+afterEach(async () => {
+  // A fake socket tells of its close a tick later: let it, while the page's stand-ins are there.
+  vi.useRealTimers();
+  await new Promise((r) => setTimeout(r, 0));
   // A stream a test left running must not tick once `window` is gone.
   for (const id of frames) clearTimeout(id);
   frames.clear();

@@ -190,6 +190,9 @@ pub struct Plan {
     held: Vec<String>,
     /// The 64 KiB blocks whose CRC in `playgo-chunk.crc` the change rewrites.
     crc_blocks: Vec<u64>,
+    /// Where in that table block 0 is: 0 in a whole package, something else in one that holds only
+    /// what changed and lists the blocks of the whole game ([`table_shift`]).
+    crc_shift: i64,
     /// The members of the trailing ZIP whose own CRC-32 the change rewrites.
     zip_members: Vec<String>,
 }
@@ -208,6 +211,35 @@ impl Plan {
 
 fn sha256(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
+}
+
+/// How far a checksum table (4 bytes a block, little-endian) lists the package's blocks from where a
+/// whole package lists them, or `None` when that is not certain: every block of `sums` (number and
+/// checksum) has to be listed there, and at one place only.
+fn table_shift(table: &[u8], sums: &[(u64, u32)]) -> Option<i64> {
+    let entry = |i: i64| {
+        let at = usize::try_from(i).ok()?.checked_mul(4)?;
+        let four = table.get(at..at + 4)?;
+        Some(u32::from_le_bytes([four[0], four[1], four[2], four[3]]))
+    };
+    let &(first, sum) = sums.first()?;
+    let mut found = None;
+    for i in 0..(table.len() / 4) as i64 {
+        if entry(i) != Some(sum) {
+            continue;
+        }
+        let shift = i - first as i64;
+        if sums
+            .iter()
+            .all(|&(b, s)| entry(b as i64 + shift) == Some(s))
+        {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(shift);
+        }
+    }
+    found
 }
 
 fn refused<T>(reason: impl Into<String>) -> Result<T> {
@@ -358,6 +390,7 @@ fn new_plan(
         reader_reads_name: false,
         held,
         crc_blocks: Vec::new(),
+        crc_shift: 0,
         zip_members: Vec::new(),
     };
     (plan, edits)
@@ -1305,19 +1338,44 @@ impl Ps5 {
             .iter()
             .find(|m| m.name.ends_with("/playgo-chunk.crc"))
         {
-            if m.size != zip.zip_start.div_ceil(BLOCK) * 4 || m.size > MAX_CRC_TABLE {
-                return refused(
-                    "the package's block checksums (playgo-chunk.crc) are not one per 64 KiB \
-                     block, so they can't be brought up to date",
-                );
+            let own = zip.zip_start.div_ceil(BLOCK);
+            if m.size > MAX_CRC_TABLE || !m.size.is_multiple_of(4) {
+                return refused(format!(
+                    "the package's block checksums (playgo-chunk.crc, {} bytes for {own} blocks) \
+                     are not a table this app knows, so they can't be brought up to date",
+                    m.size
+                ));
             }
             let old = file.read_at(m.offset, m.size as usize)?;
             let mut new = old.clone();
+            let shift = if m.size == own * 4 {
+                0
+            } else {
+                // A package with only the changes (a backport, say) can list another number of
+                // blocks than it has. Its own bytes say where the ones to rewrite are listed.
+                let mut sums = Vec::with_capacity(blocks.len());
+                for b in &blocks {
+                    let start = b * BLOCK;
+                    let len = (zip.zip_start - start).min(BLOCK) as usize;
+                    sums.push((*b, crc32c(&file.read_at(start, len)?)));
+                }
+                match table_shift(&old, &sums) {
+                    Some(shift) => shift,
+                    None => {
+                        return refused(format!(
+                            "the package's block checksums (playgo-chunk.crc) list {} blocks for \
+                             the {own} it has, and the ones a new name changes were not found in \
+                             them, so they can't be brought up to date",
+                            m.size / 4
+                        ))
+                    }
+                }
+            };
             for b in &blocks {
                 let start = b * BLOCK;
                 let len = (zip.zip_start - start).min(BLOCK) as usize;
                 let mut block = file.read_at(start, len)?;
-                let at = *b as usize * 4;
+                let at = (*b as i64 + shift) as usize * 4;
                 if old[at..at + 4] != crc32c(&block).to_le_bytes() {
                     return refused(
                         "the package's block checksums (playgo-chunk.crc) don't match its \
@@ -1336,6 +1394,7 @@ impl Ps5 {
             }
             zip_crc(file, m, &old, &new, plan)?;
             plan.crc_blocks = blocks;
+            plan.crc_shift = shift;
         }
 
         if let Some(m) = zip
@@ -2014,7 +2073,8 @@ fn check_loaded(loaded: Loaded, plan: &Plan) -> Result<()> {
                         let start = b * BLOCK;
                         let len = (zip.zip_start - start).min(BLOCK) as usize;
                         let block = p.file.read_at(start, len)?;
-                        if p.file.read_at(m.offset + b * 4, 4)? != crc32c(&block).to_le_bytes() {
+                        let at = (*b as i64 + plan.crc_shift) as u64 * 4;
+                        if p.file.read_at(m.offset + at, 4)? != crc32c(&block).to_le_bytes() {
                             return wrong(format!("block {b}'s checksum is wrong"));
                         }
                     }

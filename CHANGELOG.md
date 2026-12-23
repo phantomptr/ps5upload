@@ -15,6 +15,9 @@ What's new in ps5upload, written for humans.
 - **Better translations.** French, Turkish, Indonesian, Korean, Hungarian, German and Russian now address you in one way throughout the app and the website; they used to switch between formal and informal. About 2,900 texts were corrected, some of which said the wrong thing.
 - **Long menu names are no longer cut** in the sidebar and on **More**, for example in German and Russian. **Clean Up** shows its Remove button only once something is selected; it used to say "Remove 0 B".
 - **A nicer Home.** The Play card shows the art of the game you last played, and its colours light up the card. Big titles use the same typeface as the website.
+- **See what is running, with its game.** While something uploads or installs, Home starts with it: the game's picture, how far it is and how long it still takes. The activity list shows the pictures too.
+- **More backports can be renamed (#1318).** **Name on the PS5** now also works for a backport whose checksums cover the whole game.
+- **Files: downloading the PS5's own files works (#1327).** PS5Upload asks once instead of saying it is not allowed. Copying them changes nothing on the PS5.
 - **Waking a PS5 counts once.** The PS5's log could show one wake from rest mode as two.
 - **Website: a new look.** A small racing game runs live on a TV, a laptop and a phone at the top of the page, and you can steer it. The menu fits on small laptops, phones have one too, and the feature list has eight newer features.
 - **AI apps that refuse by themselves (#1315).** Some AI apps answer "no" at once without showing you the question. PS5Upload now says so, instead of "the user said no", and the log shows what the app sent back.
