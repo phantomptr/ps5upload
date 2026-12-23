@@ -10,7 +10,7 @@ vi.mock("../api/ps5", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ps5")>();
   return {
     ...actual,
-    uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+    uploadQueueLoad: vi.fn(async () => ({ items: [] })),
     uploadQueueSave: vi.fn(async () => {}),
   };
 });

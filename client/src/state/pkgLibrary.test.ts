@@ -43,7 +43,7 @@ vi.mock("../api/ps5", () => ({
   // The console queue (installs run through it) persists and mints tx ids.
   generateTxIdHex: () => Math.random().toString(16).slice(2).padEnd(12, "0"),
   uploadQueueSave: vi.fn(async () => {}),
-  uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+  uploadQueueLoad: vi.fn(async () => ({ items: [] })),
   UploadJobError: class UploadJobError extends Error {
     reason?: string;
     detail?: string;
@@ -93,7 +93,6 @@ beforeEach(() => {
     items: [],
     runningHosts: {},
     running: false,
-    continueOnFailure: true,
     loaded: true,
   });
 });
@@ -2332,7 +2331,6 @@ describe("installs go through the console queue", () => {
       items: [],
       runningHosts: {},
       running: false,
-      continueOnFailure: true,
       loaded: true,
     });
     // A fresh store: other blocks replace store methods and never put them back.

@@ -233,7 +233,6 @@ export const QueuePanel = memo(function QueuePanel({
     () => new Set(busyKey ? busyKey.split("\n") : []),
     [busyKey],
   );
-  const continueOnFailure = useUploadQueueStore((s) => s.continueOnFailure);
   const running = useUploadQueueStore((s) => s.running);
   const runningHosts = useUploadQueueStore((s) => s.runningHosts);
   const limitedHosts = useUploadQueueStore((s) => s.limitedHosts);
@@ -258,9 +257,6 @@ export const QueuePanel = memo(function QueuePanel({
   const moveDown = useUploadQueueStore((s) => s.moveDown);
   const moveTo = useUploadQueueStore((s) => s.moveTo);
   const retryFailed = useUploadQueueStore((s) => s.retryFailed);
-  const setContinueOnFailure = useUploadQueueStore(
-    (s) => s.setContinueOnFailure,
-  );
   const { confirm, dialog: clearDialog } = useConfirm();
   // (2.11.0) Mutual-exclusion with the Upload-screen one-shot
   // transfer. The PS5 payload's transfer port is single-client,
@@ -394,15 +390,6 @@ export const QueuePanel = memo(function QueuePanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Toggle
-            checked={continueOnFailure}
-            onChange={setContinueOnFailure}
-            label={tr(
-              "queue_continue_on_failure",
-              undefined,
-              "Continue on failure",
-            )}
-          />
           <span
             title={tr(
               "queue_auto_start_tooltip",

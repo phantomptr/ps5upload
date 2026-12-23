@@ -44,7 +44,6 @@ import {
   patchItem,
   removeItem,
   resetRunningToPending,
-  shouldContinueAfterFailure,
 } from "../lib/queueOps";
 import {
   averageRate,
@@ -134,6 +133,7 @@ import {
   recoveryResendsHelper,
   MAX_AUTO_RECOVER_ATTEMPTS,
   PostUploadStepError,
+  queueGoesOnAfter,
   shouldAutoRecover,
   shouldParkForWake,
 } from "../lib/uploadRecovery";
@@ -471,9 +471,6 @@ export type AddQueueItem = Pick<
 
 interface QueueState {
   items: QueueItem[];
-  /** When false, runner stops at the first failure. When true, it
-   *  marks the failed item and moves to the next pending. */
-  continueOnFailure: boolean;
   /** True while ANY console's runner loop is active. Derived from
    *  `runningHosts` — kept as a flat boolean for the many consumers that
    *  only care "is the queue doing anything" (AppShell keep-awake, the
@@ -578,7 +575,6 @@ interface QueueState {
    *  the whole thing no-ops unless the `autoResume` setting is on. Returns how
    *  many rows it re-drove. */
   resumeFailedRecoverable: (host: string) => Promise<number>;
-  setContinueOnFailure: (b: boolean) => void;
   /** Rows were just added by an action the person expects to go (Install, Upload now,
    *  Send, Convert & install). One rule for all of them (#536): with the
    *  "Start the queue when you add something" setting on (the default), the console's
@@ -608,7 +604,6 @@ interface QueueState {
 
 interface QueueDocument {
   items: QueueItem[];
-  continueOnFailure: boolean;
 }
 
 const POLL_INTERVAL_MS = 500;
@@ -639,16 +634,11 @@ function newId(): string {
 /** Distinct console hosts (bare IP, port-stripped) among the pending items,
  *  in first-seen order. The per-console parallel runner spawns one drain
  *  loop per host. Pure — exported for tests. */
-export function distinctPendingHosts(
-  items: QueueItem[],
-  opts: { includeWaitingForWake?: boolean } = {},
-): string[] {
+export function distinctPendingHosts(items: QueueItem[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const it of items) {
     if (it.status !== "pending" || it.paused) continue;
-    // A row parked for a sleeping console waits for the wake, not for the next Start-all pass.
-    if (it.waitingForWake && opts.includeWaitingForWake === false) continue;
     const h = hostOf(it.addr);
     if (!seen.has(h)) {
       seen.add(h);
@@ -656,10 +646,6 @@ export function distinctPendingHosts(
     }
   }
   return out;
-}
-
-function pendingCount(items: QueueItem[]): number {
-  return items.reduce((n, it) => (it.status === "pending" ? n + 1 : n), 0);
 }
 
 /** Install-order priority for a queued item. A base game must install before
@@ -1165,7 +1151,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       for (const it of items) if (it.status === "running") rh[hostOf(it.addr)] = true;
       set({
         items,
-        continueOnFailure: doc.continueOnFailure ?? false,
         loaded: true,
         persistenceError: null,
         isLeader: false,
@@ -1229,7 +1214,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     saveTimer = setTimeout(() => {
       saveTimer = null;
       if (!get().loaded || !get().isLeader) return;
-      const { items, continueOnFailure } = get();
+      const { items } = get();
       // Redact RAR passwords before persisting — they stay in the live
       // in-memory items (so the current run can extract) but never touch disk.
       const persistItems = items.map((it) => {
@@ -1242,7 +1227,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         }
         return out;
       });
-      const doc: QueueDocument = { items: persistItems, continueOnFailure };
+      const doc: QueueDocument = { items: persistItems };
       void uploadQueueSave(doc)
         .then(() => set({ persistenceError: null }))
         .catch((e) => {
@@ -2550,18 +2535,16 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
             if (!isLive()) return;
             // One failed install never holds up the installs queued after it
             // (Install all used to carry on past a failure too). Nor does a failed row sent
-            // now hold up the upload it paused.
-            if (
-              !isInstall &&
-              !next.sendNowAt &&
-              !shouldContinueAfterFailure(get().continueOnFailure)
-            ) {
+            // now hold up the upload it paused, nor an upload that failed for its own reason (a
+            // damaged archive, a missing file, a full drive) the uploads after it. Only a
+            // console that can't be reached or won't take uploads stops the run.
+            if (!isInstall && !next.sendNowAt && !queueGoesOnAfter(e, reason, message)) {
               // A failure a re-send can't fix ends the run for good: nothing carries on by itself.
               const failed = get().items.find((it) => it.id === next.id);
               if (!failed || !canResumeUnattended(failed)) wholeQueueStarted.delete(nh);
               break drain; // hard stop: tear down this console's loop
             }
-            break; // continueOnFailure → move to the next item
+            break; // the fault was that item's → move to the next one
           }
 
           // Recoverable: show the "recovering (n/max)" state, hold the
@@ -2762,7 +2745,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
 
   const actions: QueueState = {
     items: [],
-    continueOnFailure: false,
     running: false,
     runningHosts: {},
     limitedHosts: {},
@@ -2894,7 +2876,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         const live = get().items.filter((it) => !kept.some((k) => k.id === it.id));
         set({
           items: [...kept, ...live],
-          continueOnFailure: doc.continueOnFailure ?? false,
           loaded: true,
           persistenceError: null,
         });
@@ -3493,11 +3474,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       return ids.length;
     },
 
-    setContinueOnFailure(b) {
-      set({ continueOnFailure: b });
-      scheduleSave();
-    },
-
     startAdded(host, ids) {
       const h = hostOf(host);
       if (useUploadSettingsStore.getState().queueAutoStart) {
@@ -3709,33 +3685,17 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
 
     async start() {
       // "Start all": kick every console that has pending work into its own
-      // parallel drain loop. Re-evaluate the pending host set after each
-      // batch so a console added mid-run (or one whose items only appeared
-      // after the first batch) still gets drained — but only when
-      // continueOnFailure is set, so a stop-on-failure console isn't
-      // silently auto-restarted. Each console's transfer port is single-
-      // client, so per-console work stays serial while DIFFERENT consoles
-      // overlap; each item belongs to exactly one console ⇒ exactly one
-      // loop ever claims it (no cross-loop claim race).
-      for (let pass = 0; ; pass++) {
-        // The first pass is the user's Start and takes rows parked for a sleeping console too;
-        // later passes leave them to the wake, or a console still asleep would loop here. That
-        // goes for the whole console: a later pass restarting it for a second row would un-park
-        // the first, which parks again ahead of it, forever.
-        const hosts = distinctPendingHosts(get().items, {
-          includeWaitingForWake: pass === 0,
-        }).filter((h) => !get().runningHosts[h] && (pass === 0 || !hostAsleep(h)));
-        if (hosts.length === 0) break;
-        // A row still being looked up after a reload is pending but no run can take it yet: wait
-        // for the answer. Otherwise startHost drains nothing and this loop spins in microtasks,
-        // so the fetch that would end the lookup never completes and the tab hangs.
-        await reattachLookup;
-        const before = pendingCount(get().items);
-        await Promise.all(hosts.map((h) => get().startHost(h)));
-        if (!get().continueOnFailure) break;
-        // Nothing left the pending list and nothing was added: another pass would do the same.
-        if (pendingCount(get().items) === before) break;
-      }
+      // parallel drain loop. Each console's transfer port is single-client, so
+      // per-console work stays serial while DIFFERENT consoles overlap; each
+      // item belongs to exactly one console ⇒ exactly one loop ever claims it
+      // (no cross-loop claim race). A console that only gets work later waits
+      // for its own start (startAdded, or Start).
+      const hosts = distinctPendingHosts(get().items).filter((h) => !get().runningHosts[h]);
+      if (hosts.length === 0) return;
+      // A row still being looked up after a reload is pending but no run can take it yet: wait
+      // for the answer, or startHost drains nothing.
+      await reattachLookup;
+      await Promise.all(hosts.map((h) => get().startHost(h)));
     },
 
     stop() {
@@ -3783,7 +3743,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     replaceDestination: () => Promise.resolve(),
     uploadElsewhere: () => false,
     resumeFailedRecoverable: () => Promise.resolve(0),
-    setContinueOnFailure: () => undefined,
     start: () => Promise.resolve(),
     stop: () => undefined,
     startHost: () => Promise.resolve(),

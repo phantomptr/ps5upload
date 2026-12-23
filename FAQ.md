@@ -2257,8 +2257,9 @@ Yes. **Upload & Install** has one queue for the console, below the drop zone: up
 installs, including what Workshop and a game's page hand to it. Each row shows live progress,
 current speed and time left while running, and the average speed after it completes. The queue
 runs one item at a time and persists across app restarts, so an item interrupted by a crash
-picks up cleanly when you press Start again. Tick **Continue on failure** to keep going when one
-item fails instead of stopping the whole batch.
+picks up cleanly when you press Start again. An item that fails for its own reason (a damaged
+archive, a missing file, no room on its drive) is marked failed and the next one goes; the queue
+stops only when the PS5 can't be reached.
 
 **Start the queue when you add something** (on the queue panel and in Settings › Uploads) decides
 what Install, Upload now and Send do: on (the default), they start the console's whole queue
