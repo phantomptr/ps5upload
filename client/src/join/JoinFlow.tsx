@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Users } from "lucide-react";
 
 import { useTr } from "../state/lang";
@@ -83,6 +83,7 @@ export function JoinFlow({
   hostKeys,
   me = false,
   onCancel = backToRooms,
+  codeBox = null,
 }: {
   url: string;
   invite: string | null;
@@ -104,6 +105,8 @@ export function JoinFlow({
   /** "Play as me" (`&me=1`): the host's own private link. Joined at once as the host, no name
    *  step and no "How do you want to play?". */
   me?: boolean;
+  /** Where a room code can be typed when the link turns out not to work any more. */
+  codeBox?: ReactNode;
   /** Cancel on a room's name step (absent: back to the Rooms list it came from). */
   onCancel?: () => void;
 }) {
@@ -248,6 +251,7 @@ export function JoinFlow({
         session={session}
         lanUrl={lanUrl}
         hubDown={hubDown}
+        codeBox={codeBox}
         onLeave={() => setSession(null)}
         onAgain={() => {
           session.stop();

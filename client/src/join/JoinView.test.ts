@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backStep, endText, focusWhere, isPicking, pathLabel, pickerBanner, pickText, pickWarning, roleNote, showsGuide, waitProfileText } from "./JoinView";
+import { backStep, endText, focusWhere, isPicking, linkIsDead, pathLabel, pickerBanner, pickText, pickWarning, retryIsUseless, roleNote, showsGuide, waitProfileText } from "./JoinView";
 import { readServerMessage } from "../lib/joinProtocol";
 
 describe("guest's Back and Esc, for a TV's remote (#926)", () => {
@@ -148,6 +148,23 @@ describe("guest page: watching (viewers)", () => {
     // Asked to watch: "full" is about the viewers' places.
     expect(endText(tr, { kind: "refused", why: "full" }, "Ann", false, true)).toBe("No more viewers fit in this room right now.");
     expect(endText(tr, { kind: "refused", why: "full" }, "Ann", false, false)).not.toContain("viewers");
+  });
+
+  it("a link that doesn't work any more says so, and isn't offered again", () => {
+    // It said "Your place in the game was lost", and its button sent the same dead link again.
+    const expired = { kind: "refused", why: "expired" } as const;
+    expect(endText(tr, expired, "Ann", true)).toBe("This invite has expired. Ask Ann for a new link.");
+    expect(endText(tr, expired, "Ann", true, false, true)).toBe("Your place in the game was lost. Ask Ann to let you in again.");
+    expect(retryIsUseless(expired, false)).toBe(true);
+    expect(linkIsDead(expired, false)).toBe(true);
+    // Knocked on a room: the same ask can be made again.
+    expect(retryIsUseless(expired, true)).toBe(false);
+    expect(linkIsDead(expired, true)).toBe(false);
+    for (const why of ["no_viewers", "old"] as const) expect(retryIsUseless({ kind: "refused", why }, false), why).toBe(true);
+    for (const why of ["denied", "no_answer", "full", "busy"] as const) {
+      expect(retryIsUseless({ kind: "refused", why }, false), why).toBe(false);
+      expect(linkIsDead({ kind: "refused", why }, false), why).toBe(false);
+    }
   });
 
   it("a move by the host and the answer to an ask for a seat, newest first", () => {

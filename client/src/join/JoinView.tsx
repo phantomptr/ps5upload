@@ -193,10 +193,14 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
     switch (stage.why) {
       case "no_viewers":
         return tr("join_no_viewers", undefined, "This room doesn't take viewers.");
+      case "expired":
+        // An invite's link or code the room gave out before and doesn't take any more (New link,
+        // or a room left open with nobody there). Only a room joined without one says "expired" of
+        // a place that was lost: with an invite the engine asks the host again instead.
+        if (room) return tr("join_refused_expired", { host }, `Your place in the game was lost. Ask ${host} to let you in again.`);
+        return tr("join_refused_key", { host }, `This invite has expired. Ask ${host} for a new link.`);
       case "key":
         return tr("join_refused_key", { host }, `This invite has expired. Ask ${host} for a new link.`);
-      case "expired":
-        return tr("join_refused_expired", { host }, `Your place in the game was lost. Ask ${host} to let you in again.`);
       case "full":
         // The room's own size, when the engine says it (a room can take 2 to 4).
         return stage.allowed && stage.allowed > 1
@@ -414,6 +418,19 @@ function AgainWith({
   return null;
 }
 
+/** Asking again the same way can't work: the link is not the room's any more, the room takes no
+ *  viewers, or this app is too old for it. `room`: joined without an invite. */
+export function retryIsUseless(stage: JoinStage, room: boolean): boolean {
+  if (stage.kind === "ended") return stage.why === "left" || stage.why === "mismatch";
+  return stage.kind === "refused" && (stage.why === "key" || stage.why === "no_viewers" || stage.why === "old" || (stage.why === "expired" && !room));
+}
+
+/** The link is the problem: another one, or the room's code, is the way in. */
+export function linkIsDead(stage: JoinStage, room: boolean): boolean {
+  if (room) return false;
+  return (stage.kind === "refused" && (stage.why === "key" || stage.why === "expired")) || (stage.kind === "ended" && (stage.why === "no_room" || stage.why === "mismatch"));
+}
+
 /** What a viewer or a moved guest is told in a line, read out by a screen reader: the host gave
  *  them a seat or moved them to watching, and what became of their ask for a seat. The newest of
  *  the two; null: nothing to say. */
@@ -627,6 +644,7 @@ export function JoinView({
   hubDown = false,
   roomExtras = null,
   ownPs5 = null,
+  codeBox = null,
 }: {
   session: JoinSession;
   inApp?: boolean;
@@ -643,6 +661,8 @@ export function JoinView({
   onAgainWith?: (o: { name?: string; password?: string }) => void;
   /** Play Rooms: the room strip, chat and voice drawn over the game (RoomOverlay), or null. */
   roomExtras?: React.ReactNode;
+  /** Where a room code can be typed instead, shown when the link is what doesn't work. */
+  codeBox?: React.ReactNode;
   /** The person plays their own PS5 from another device: its name, instead of who they play as. */
   ownPs5?: string | null;
   /** Full screen on or off; the page asks the browser, the app its window. */
@@ -1048,8 +1068,9 @@ export function JoinView({
   }
 
   if (stage.kind === "refused" || stage.kind === "ended") {
-    // A link that is not the host's never works: no asking again with it.
-    const again = stage.kind === "refused" || (stage.why !== "left" && stage.why !== "mismatch");
+    const byRoom = !session.opts.invite && !!session.opts.internet && !session.opts.selfPlay;
+    // A link that is not the host's (any more) never works: no asking again with it.
+    const again = !retryIsUseless(stage, byRoom);
     return (
       <div
         className={
@@ -1069,12 +1090,18 @@ export function JoinView({
             host,
             session.opts.internet ?? !!session.opts.transport,
             !!session.opts.role,
-            !session.opts.invite && !!session.opts.internet && !session.opts.selfPlay,
+            byRoom,
             !!session.opts.owner,
           )}
         </p>
         {/* The invite service can't be reached: on the host's Wi-Fi, their own page still works. */}
         {lanUrl && stage.why === "no_hub" && <OpenOnWifi href={lanUrl} />}
+        {/* The code a friend can read out is quicker than another link. */}
+        {codeBox && !session.opts.owner && linkIsDead(stage, byRoom) && (
+          <div className="w-full max-w-sm text-start" data-testid="join-ended-code">
+            {codeBox}
+          </div>
+        )}
         {stage.kind === "refused" && onAgainWith && <AgainWith stage={stage} onAgainWith={onAgainWith} />}
         <div className="flex flex-wrap justify-center gap-2">
           {again && (

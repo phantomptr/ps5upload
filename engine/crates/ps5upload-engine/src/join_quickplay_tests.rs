@@ -695,8 +695,8 @@ fn tap(p: &mut Party, id: u64, b: u32, t: Instant) {
     p.saw_input(id, 0, t);
 }
 
-/// The player is told to press PS until it went through on their turn, and again only once ○
-/// closed the picker (not when it goes back from Add User's menu to the row).
+/// The player is told to press PS until it went through on their turn, and again once ○ closed the
+/// picker; never while they wait their turn or once they picked.
 #[test]
 fn a_picking_player_is_asked_for_ps_until_it_went_through() {
     let console = "10.88.1.9";
@@ -714,14 +714,15 @@ fn a_picking_player_is_asked_for_ps_until_it_went_through() {
     assert!(!needs(&p, b), "waiting their turn: nothing to press yet");
     tap(&mut p, a, vpad::button::PS, t);
     assert!(!needs(&p, a));
-    // Add User (one left), ✕ into its menu, ○ back to the row: the picker is still up.
+    // ○ closes it: PS brings it up again.
+    tap(&mut p, a, vpad::button::CIRCLE, t);
+    assert!(needs(&p, a));
+    tap(&mut p, a, vpad::button::PS, t);
+    // Add User (one left) and ✕: into its menu, and ○ there asks for nothing.
     tap(&mut p, a, vpad::button::LEFT, t);
     tap(&mut p, a, vpad::button::CROSS, t);
     tap(&mut p, a, vpad::button::CIRCLE, t);
     assert!(!needs(&p, a));
-    // ○ on the row closes it: PS brings it up again.
-    tap(&mut p, a, vpad::button::CIRCLE, t);
-    assert!(needs(&p, a));
     set_test_local_users(console, None);
     set_host_user(console, None);
 }

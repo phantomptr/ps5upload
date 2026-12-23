@@ -275,11 +275,8 @@ pub(crate) struct QuickPick {
     /// Their pad is being made again: still picking (the turn stays theirs).
     pub(crate) remaking: bool,
     /// PS went through once for this picker: it waits for ○ (the picker may be closed) or a new
-    /// pad before it goes through again.
+    /// pad before it goes through again. Until it has, the apps ask for it (`needs_ps`).
     ps_spent: bool,
-    /// Their PS went through and the picker has not been closed since (○ on its row closes it; ○ in
-    /// Add User's menu goes back to the row): the apps ask for PS until then (`needs_ps`).
-    ps_done: bool,
     /// The PS press now held goes through.
     pub(crate) ps_pass: bool,
     circle_down: bool,
@@ -311,7 +308,6 @@ impl QuickPick {
         self.seen_other = false;
         self.remaking = false;
         self.ps_spent = false;
-        self.ps_done = false;
         self.ps_pass = false;
         self.scripted = false;
         self.script_due = false;
@@ -392,10 +388,6 @@ impl QuickPick {
         let circle = buttons & vpad::button::CIRCLE != 0;
         if circle && !self.circle_down {
             self.ps_spent = false;
-            // (Read before the cursor sees this ○, [`Party::saw_picker`].)
-            if !self.cursor.past_row {
-                self.ps_done = false;
-            }
         }
         self.circle_down = circle;
         if buttons & vpad::button::PS == 0 {
@@ -424,7 +416,6 @@ impl QuickPick {
             ));
         }
         self.ps_spent = true;
-        self.ps_done = true;
         if auto {
             self.scripted = true;
             self.script_due = true;
@@ -750,7 +741,6 @@ impl Party {
                 let free = self.free_user(id);
                 if let Some(g) = self.guest_mut(id) {
                     g.qp.ps_spent = false;
-                    g.qp.ps_done = false;
                     if let (Some((user, name, by)), false) = (free, g.qp.remaking) {
                         // A free user (a Quick Play guest an earlier player left, or a local
                         // user): theirs at once, no picker, nothing passed to the PS5.
@@ -1082,7 +1072,7 @@ impl Party {
             "picker": picker,
             // The PS button brings the picker up and theirs has not gone through yet: the apps say
             // "Press PS" instead of only what never to pick.
-            "needs_ps": picker && !g.qp.ps_done,
+            "needs_ps": picker && !g.qp.ps_spent,
             "pick_guard": guard,
         })
     }

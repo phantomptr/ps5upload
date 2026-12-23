@@ -880,7 +880,8 @@ describe("Play Rooms knocks over the hub", () => {
       hub.say({ t: "signal", from: "host", data: { knock: "no", why } });
       await vi.advanceTimersByTimeAsync(0);
       expect(stages[stages.length - 1]).toEqual({ kind: "refused", why });
-      expect(endText(tr, stages[stages.length - 1], "Sam")).toBe(text);
+      // (Knocked on a room, with no invite: "expired" is a place that was lost.)
+      expect(endText(tr, stages[stages.length - 1], "Sam", true, false, true)).toBe(text);
     }
   });
 

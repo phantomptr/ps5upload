@@ -639,6 +639,9 @@ test("a friend is told why they can't play, and can ask again", async ({ page })
     if (i === 0) await expect(page.getByTestId("join-again")).toHaveText("Try again");
     if (i + 1 < answers.length) await page.getByTestId("join-again").click();
   }
+  // A link the room doesn't take any more: asking again with it can't work, so it isn't offered.
+  await expect(page.getByTestId("join-again")).toHaveCount(0);
+  await expect(page.getByTestId("join-done")).toBeVisible();
 });
 
 test.describe("a friend whose browser speaks German", () => {
