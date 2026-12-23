@@ -124,7 +124,7 @@ check() { # name, kind (required|optional)
   elif [[ "$size" == 0 ]]; then
     echo "FAIL  empty: $1"; fail=1
   # 13.1.55 shipped a small tool in place of the app: the whole Linux app is over 200 MB.
-  elif [[ "$1" == PS5Upload-*linux*.@(AppImage|zip) ]] && (( size < 100 * 1024 * 1024 )); then
+  elif [[ "$1" == PS5Upload-*linux*.AppImage || "$1" == PS5Upload-*linux*.zip ]] && (( size < 100 * 1024 * 1024 )); then
     echo "FAIL  too small to hold the app ($(human "$size")): $1"; fail=1
   else
     printf 'ok    %10s  %s\n' "$(human "$size")" "$1"
