@@ -1,6 +1,5 @@
-// "Create a Play Room" as stages (Stop first, The room, Get your PS5 ready, Who will join?, Check
-// and open), and who plays as which PS5 user: the logic, kept apart from the screens so it is
-// tested on its own.
+// "Create a Play Room" (what it will open, who will join, what is not right yet), and who plays as
+// which PS5 user: the logic, kept apart from the screens so it is tested on its own.
 //
 // Facts it rests on: a PS5 seats 4 players at most, the host is Player 1, so a room has up to 3
 // more players (2-4). Each player picks Quick Play on the PS5's own picker; the engine puts the
@@ -18,6 +17,7 @@ import type { ProfileInfo } from "../../../api/ps5";
 import type { RoomDraft } from "../../../state/roomDraft";
 import { shownVisibility, type SavedRoom } from "../../../lib/room/room";
 import type { CodecPref } from "../../../lib/rpHdr";
+import { safeGetItem, safeSetItem } from "../../../lib/safeStorage";
 import { accountIdToB64 } from "../../Accounts/accountId";
 import { userSlots } from "../../Accounts/userSlots";
 import type { JoinGuest, ProfilesState } from "../playTogetherState";
@@ -183,31 +183,22 @@ export function assignNeed(guest: JoinGuest): AssignNeed {
   return { kind: "choose" };
 }
 
-/** The stages of the flow. "stop" only while Remote Play runs on this PS5 and the host has not
- *  chosen to go on with it; going on with it ("continued") skips the picture (set when a stream
- *  starts). */
-export type SetupStage = "stop" | "room" | "ready" | "who" | "check";
-
-export function setupStages(s: { streamingHere: boolean; continued: boolean }): SetupStage[] {
-  if (s.streamingHere && !s.continued) return ["stop", "room", "ready", "who", "check"];
-  if (s.streamingHere) return ["room", "ready", "check"];
-  return ["room", "ready", "who", "check"];
-}
-
-/** Whether the step list may go to `to` from `at`: back to an earlier stage, never ahead (Next
- *  moves forward, and Stop first is left only by Stop or Continue anyway). */
-export function canGoTo(stages: SetupStage[], at: SetupStage, to: SetupStage): boolean {
-  const i = stages.indexOf(at);
-  const j = stages.indexOf(to);
-  return j >= 0 && i >= 0 && j < i;
-}
-
 /** Who will join: any device (PS4 included: H.264, up to 1080p) or PS5s, computers and phones
  *  (the best: HEVC where this device decodes it). */
 export type Audience = "any" | "best";
 
 export function audienceFrom(codec: CodecPref): Audience {
   return codec === "h264" ? "any" : "best";
+}
+
+const AUDIENCE_KEY = "ps5upload.room.audience";
+/** Who joined the last room opened here (the next one starts from it); else the general setting. */
+export function lastAudience(codec: CodecPref): Audience {
+  const v = safeGetItem(AUDIENCE_KEY);
+  return v === "any" || v === "best" ? v : audienceFrom(codec);
+}
+export function keepAudience(a: Audience): void {
+  safeSetItem(AUDIENCE_KEY, a);
 }
 
 /** The video format this stream starts with for the audience: H.264 for any device; otherwise
@@ -232,7 +223,23 @@ export function draftFacts(
   };
 }
 
-/** Why the room is not fully ready (the yellow notes of Check and open). Never a reason not to
+/** Player 1's user, as the form shows it: known (the host said so before, or the Remote Play
+ *  pairing's account is signed in: `set` it when the room opens), or asked, only when several
+ *  users are signed in and nothing says which one is the host's. */
+export function hostChoice(
+  users: ConsoleUserFacts[],
+  stream: StreamUserFacts | null | undefined,
+  chosen: number | null,
+): { known: ConsoleUserFacts | null; set: number | null; ask: boolean } {
+  const h = findHost(users, stream, chosen);
+  const signed = users.filter((u) => u.signedIn && u.name);
+  const me = signed.find((u) => u.id === h.id) ?? null;
+  if (me && h.source === "chosen") return { known: me, set: null, ask: false };
+  if (me && (h.source === "remote_play" || signed.length === 1)) return { known: me, set: me.id, ask: false };
+  return { known: null, set: null, ask: signed.length > 1 };
+}
+
+/** Why the room is not fully ready (the yellow notes above Open room). Never a reason not to
  *  open. */
 export type SetupNote =
   | { kind: "unread" }

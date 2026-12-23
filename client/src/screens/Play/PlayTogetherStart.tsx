@@ -9,7 +9,6 @@ import { InternetHint } from "./NetworkChoice";
 import { clearPendingRoom, joinApi, setPendingRoom } from "./playTogetherState";
 import { createBody, draftProblem } from "./PlayRoom/CreateRoom";
 import { RoomSetupFlow, type OpenRoomHere } from "./PlayRoom/RoomSetupFlow";
-import type { SetupStage } from "./PlayRoom/roomSetup";
 import type { CodecPref } from "../../lib/rpHdr";
 import { peopleIn } from "../../lib/room/room";
 import type { SavedRoom } from "../../lib/room/room";
@@ -45,7 +44,8 @@ export function PlayTogetherStart({
     void joinApi.read(host).then((s) => {
       if (!alive) return;
       setGot(
-        s && {
+        // Not answered: nothing is known of the last room (what opens then is said: Private).
+        !s ? { host, invites: null, savedSize: 4, saved: null } : {
           host,
           invites: s.settings.invites,
           // Room size as saved (max_players + 1: a 12.6 file with 3 friends is a 4-player room).
@@ -83,12 +83,17 @@ export function PlayTogetherStart({
         saved={now.saved}
         openRoom={rest.streamingHere && openRoom?.host === host ? openRoom.room : null}
       />
-      {/* A friend with a PS5 joins with PS5Upload Play (once per device, dismiss for good). */}
-      <PlayAppTip />
-      {/* PS5Upload Play on this PS5: install, update, open or remove it from here. */}
-      <PlayAppInstall host={host} />
-      {/* PS5Upload Play on the PS5: pair it here with the code it shows on the TV. */}
-      <PlayAppPairing />
+      {/* (While a stream plays here, only the room itself: the picture is below.) */}
+      {!rest.live && (
+        <>
+          {/* A friend with a PS5 joins with PS5Upload Play (once per device, dismiss for good). */}
+          <PlayAppTip />
+          {/* PS5Upload Play on this PS5: install, update, open or remove it from here. */}
+          <PlayAppInstall host={host} />
+          {/* PS5Upload Play on the PS5: pair it here with the code it shows on the TV. */}
+          <PlayAppPairing />
+        </>
+      )}
     </div>
   );
 }
@@ -146,8 +151,12 @@ export interface PlayTogetherStartViewProps {
   openRoom?: OpenRoomHere | null;
   /** Stops that stream. */
   onStop?: () => void;
-  /** The stage shown first (tests). */
-  startAt?: SetupStage;
+  /** The stream plays here already: the room opens on it (nothing is started). */
+  live?: boolean;
+  /** This computer is paired with the PS5 for Remote Play (without it: Set up Play). */
+  paired?: boolean;
+  /** Change is open from the start (tests). */
+  changeOpen?: boolean;
   /** Play as (a console paired as more than one PS5 user), or null. */
   playAs: ReactNode;
   /** Invites work: "anywhere", "wifi" (the settings say only on the Wi-Fi), null (the engine has
@@ -173,7 +182,9 @@ export function PlayTogetherStartView({
   streamingHere = false,
   openRoom = null,
   onStop = () => {},
-  startAt,
+  live = false,
+  paired = true,
+  changeOpen,
 }: PlayTogetherStartViewProps) {
   const tr = useTr();
   const navigate = useNavigate();
@@ -245,13 +256,18 @@ export function PlayTogetherStartView({
         streamingHere={streamingHere}
         openRoom={openRoom}
         onStop={onStop}
-        startAt={startAt}
+        live={live}
+        paired={paired}
+        changeOpen={changeOpen}
         canStart={canStart && !draftBad}
         starting={starting}
         startLabel={startLabel}
         onOpen={(codec) => {
           // The room opens with these choices once the stream is up (joinApi.open).
-          setPendingRoom(host, createBody(useRoomDraft.getState().draft, saved, { lang, region: ownRegion() }));
+          const body = createBody(useRoomDraft.getState().draft, saved, { lang, region: ownRegion() });
+          // The last room's settings could not be read: what the form shows, never a Public one
+          // the engine may still keep.
+          setPendingRoom(host, saved || body.visibility ? body : { ...body, visibility: "private" });
           onStart(codec ? { codec } : null);
         }}
       />

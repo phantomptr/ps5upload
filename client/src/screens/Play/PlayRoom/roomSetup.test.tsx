@@ -6,6 +6,8 @@ import type { ProfileInfo, ProfileSlot } from "../../../api/ps5";
 import { installWindowStub } from "../../../test-utils/storage";
 import { readJoinState, type JoinGuest, type ProfilesState } from "../playTogetherState";
 import { PlayTogetherStartView, type PlayTogetherStartViewProps } from "../PlayTogetherStart";
+import { readSavedRoom } from "../../../lib/room/room";
+import { useRoomDraft } from "../../../state/roomDraft";
 import { AssignUser } from "./AssignUser";
 import { RoomReadyChecklist, type Readiness } from "./RoomReadyChecklist";
 import { noteText, setupSummary } from "./RoomSetupFlow";
@@ -13,15 +15,16 @@ import {
   assignNeed,
   assignOptions,
   audienceFrom,
-  canGoTo,
   codecFor,
   consoleUsers,
   draftFacts,
   findHost,
+  hostChoice,
+  keepAudience,
+  lastAudience,
   preselect,
   readyChecks,
   setupNotes,
-  setupStages,
 } from "./roomSetup";
 
 const tr = ((key: string, vars: Record<string, string | number> | undefined, fallback: string) => {
@@ -238,8 +241,11 @@ describe("a player's card: giving a PS5 user (optional)", () => {
   });
 });
 
-describe("Create a Play Room in stages", () => {
-  beforeEach(() => installWindowStub());
+describe("Create a Play Room on one screen", () => {
+  beforeEach(() => {
+    installWindowStub();
+    useRoomDraft.getState().clear();
+  });
   const view = (p: Partial<PlayTogetherStartViewProps> = {}) =>
     renderToStaticMarkup(
       <MemoryRouter>
@@ -257,14 +263,33 @@ describe("Create a Play Room in stages", () => {
       </MemoryRouter>,
     );
 
-  it("starts at The room, with the steps listed; later steps can't be clicked", () => {
-    const out = view();
-    expect(out).toContain('data-stage="room"');
-    for (const s of ["room", "ready", "who", "check"]) expect(out).toContain(`data-testid="room-setup-step-${s}"`);
-    expect(out).toMatch(/<button type="button" disabled="" [^>]*data-testid="room-setup-step-check"/);
-    expect(out).not.toContain("room-setup-step-stop");
-    expect(out).toContain('data-testid="room-create"');
-    expect(out).toContain('data-testid="room-setup-next"');
+  it("what will open, one button, the rest under Change", () => {
+    const saved = readSavedRoom({ name: "Couch chaos", visibility: "private", size: 3 })!;
+    const out = view({ saved });
+    expect(out).toContain("Couch chaos");
+    expect(out).toMatch(/data-testid="room-setup-summary">3 players · [^<]*Private</);
+    expect(out).toMatch(/<button(?![^>]* disabled="")[^>]*data-testid="pt-start-invite"/);
+    expect(out).toContain('aria-expanded="false" data-testid="room-setup-change"');
+    expect(out).not.toContain('data-testid="room-create"');
+    expect(out).not.toContain("room-setup-next");
+    // Everything is there once Change is open, each thing once.
+    const all = view({ saved, changeOpen: true });
+    for (const id of ["room-create", "room-size", "room-setup-who", "room-local-mp-note"])
+      expect(all.split(`data-testid="${id}"`).length, id).toBe(2);
+  });
+
+  it("a room that was Public says so before it opens again; not known yet, it can't be opened", () => {
+    expect(view()).not.toContain('data-testid="room-setup-public"');
+    const out = view({ saved: readSavedRoom({ visibility: "public", size: 4 }) });
+    expect(out).toContain("Public");
+    expect(out).toContain("Anyone can find it in Rooms");
+    expect(view({ invites: undefined })).toMatch(/<button[^>]* disabled=""[^>]*data-testid="pt-start-invite"/);
+  });
+
+  it("no pairing: Set up Play is the button, not a greyed out Open", () => {
+    const out = view({ paired: false, canStart: false });
+    expect(out).toContain('data-testid="play-open-setup"');
+    expect(out).not.toContain("pt-start-invite");
   });
 
   it("Remote Play running here: Stop first, saying a room open on it closes", () => {
@@ -273,21 +298,27 @@ describe("Create a Play Room in stages", () => {
     expect(out).toContain('data-testid="room-setup-stop-go"');
     expect(out).toContain('data-testid="room-setup-continue"');
     expect(out).toContain("Your room Couch is open with 3 people in it. Stopping closes it.");
+    expect(out).not.toContain("pt-start-invite");
   });
 
-  it("forward only with Next; back to any earlier step", () => {
-    const st = setupStages({ streamingHere: true, continued: false });
-    expect(setupStages({ streamingHere: true, continued: true })).toEqual(["room", "ready", "check"]);
-    expect(canGoTo(st, "stop", "room")).toBe(false);
-    expect(canGoTo(st, "ready", "check")).toBe(false);
-    expect(canGoTo(st, "ready", "room")).toBe(true);
-    expect(canGoTo(st, "check", "stop")).toBe(true);
+  it("Player 1 is known from the pairing, and asked only when nothing says who it is", () => {
+    const two = consoleUsers(join([[ME, "PhantomPtr"], [U1, "User1", true]]), info, RP);
+    expect(hostChoice(two, RP, null)).toMatchObject({ known: { id: ME }, set: ME, ask: false });
+    expect(hostChoice(two, RP, U1)).toMatchObject({ known: { id: U1 }, set: null, ask: false });
+    expect(hostChoice(two, null, null)).toEqual({ known: null, set: null, ask: true });
+    const one = consoleUsers(join([[U1, "User1", true]]), info, null);
+    expect(hostChoice(one, null, null)).toMatchObject({ known: { id: U1 }, set: U1, ask: false });
+    // The pairing's user is not signed in: never set for them.
+    expect(hostChoice(consoleUsers(join([[U1, "User1", true], [U2, "User2"]]), info, RP), RP, null)).toMatchObject({ set: null, ask: true });
   });
 
-  it("who will join sets this stream's video format; what the form opens", () => {
+  it("who will join sets this stream's video format and is kept for the next room", () => {
     expect(audienceFrom("h264")).toBe("any");
     expect(codecFor("any", "hdr")).toBe("h264");
     expect(codecFor("best", "h264")).toBe("auto");
+    expect(lastAudience("auto")).toBe("best");
+    keepAudience("any");
+    expect(lastAudience("auto")).toBe("any");
     expect(draftFacts({ size: 4, visibility: "public", password: "abcd" }, null, 3)).toEqual({ size: 4, visibility: "public", password: true });
   });
 });

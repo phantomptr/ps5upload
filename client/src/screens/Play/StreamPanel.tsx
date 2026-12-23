@@ -100,8 +100,9 @@ import { linuxSoftwareVideo, linuxSoftwareVideoAfterCrash } from "../../lib/vide
 import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel, RoomClosedCard } from "./PlayTogether";
+import { shownVisibility } from "../../lib/room/room";
 import { PlayTogetherStart, togetherStartKind } from "./PlayTogetherStart";
-import { clearPendingRoom, friendsIn, seatAsks, useJoinHost } from "./playTogetherState";
+import { EMPTY_JOIN, clearPendingRoom, friendsIn, seatAsks, useJoinHost } from "./playTogetherState";
 import { closeEndedRoom, restartRoom, StreamEndedCard } from "./StreamEndedCard";
 
 /** Errors that only say the stream ended: the restart card says it better while a room was open. */
@@ -639,6 +640,24 @@ export function StreamPanel({
   // Play Together on the console streaming (whichever it is): its friends, asks and invite.
   const [joinHost, setJoinHost] = useJoinHost(streaming, target?.host ?? null);
   const friendsPlaying = friendsIn(joinHost).length;
+  // A room opens only when it was asked for (Open room, the stream bar's Play Room button, Restart
+  // with the same settings): looking at "Your room" while playing shows what would open instead.
+  // One that is open shows at once. Not asked any more once Your room is left.
+  const [roomAsked, setRoomAsked] = useState(false);
+  const roomOpen = joinHost.open;
+  useEffect(() => {
+    if (!togetherOpen) setRoomAsked(false);
+    // (Kept through "Lower to" and other restarts, where the room is not read for a moment.)
+    else if (roomOpen) setRoomAsked(true);
+  }, [togetherOpen, roomOpen]);
+  /** Play Room pressed: the last room again, straight away; one that was Public is shown first
+   *  (it is never opened without its owner seeing that it is public). */
+  const askForRoom = () => {
+    const seen = joinHost !== EMPTY_JOIN && shownVisibility(joinHost.roomSaved?.visibility ?? "private") !== "public";
+    setTogetherOpen(true);
+    setRoomClosed(false);
+    if (seen) setRoomAsked(true);
+  };
   // The host's stream ended with a room open (engine `stream_end`, 13.1.13): read while nothing
   // streams, for the console it streamed (or the one picked here after a reload). Never started
   // again by itself: the card asks.
@@ -1394,7 +1413,7 @@ export function StreamPanel({
     onTogether: () => {
       setMenuOpen(false);
       if (full) exitFull();
-      setTogetherOpen(true);
+      askForRoom();
     },
     onGame: () => {
       setMenuOpen(false);
@@ -1727,7 +1746,8 @@ export function StreamPanel({
                   onClick={() => {
                     if (full) exitFull();
                     setPhonesOpen(false);
-                    setTogetherOpen(!togetherOpen);
+                    if (togetherOpen) setTogetherOpen(false);
+                    else askForRoom();
                   }}
                   testId="rp-together"
                 >
@@ -1965,13 +1985,15 @@ export function StreamPanel({
           }
           // Play my PS5's Start (or its Show it here / switch), the same code path; the room's
           // video format is for this stream alone.
-          onStart={(quality) =>
+          onStart={(quality) => {
+            setRoomAsked(true);
             void (togetherStart === "switch"
               ? switchHere(quality)
               : togetherStart === "attach"
                 ? start(true, elsewhere ?? undefined)
-                : start(false, undefined, quality))
-          }
+                : start(false, undefined, quality));
+          }}
+          paired={paired}
           // Remote Play on this PS5 that this page doesn't show: the room's first stage offers to
           // stop it (users can't be switched or added during Remote Play).
           streamingHere={togetherStart === "attach"}
@@ -2226,8 +2248,8 @@ export function StreamPanel({
         </Callout>
       )}
 
-      {/* Play together says so with no console at all too: Start and invite is greyed out. */}
-      {(profile || togetherOpen) && !paired && !running && (
+      {/* (Your room says it on its own card.) */}
+      {profile && !togetherOpen && !paired && !running && (
         <Callout
           tone="info"
           title={tr("play_not_ready", undefined, "Set up Play for this console first")}
@@ -2248,6 +2270,7 @@ export function StreamPanel({
       {streamEnd && endAddr && (
         <StreamEndedCard
           end={streamEnd}
+          isPublic={shownVisibility(endState.roomSaved?.visibility ?? "private") === "public"}
           onRestart={async () => {
             // Same console, user and video format as the last start; then the room again (the
             // engine kept its settings and code) and its panel, so players reconnect.
@@ -2261,6 +2284,7 @@ export function StreamPanel({
               setJoinHost(r.state);
               setRoomClosed(false);
               setTogetherOpen(true);
+              setRoomAsked(true);
             }
             return r.error;
           }}
@@ -2343,9 +2367,24 @@ export function StreamPanel({
         }) && <SameUserHeadsUp name={target?.userName ?? null} />}
 
       {togetherOpen && running && target && roomClosed && (
-        <RoomClosedCard onOpen={() => setRoomClosed(false)} onHide={() => setTogetherOpen(false)} />
+        <RoomClosedCard onOpen={askForRoom} onHide={() => setTogetherOpen(false)} />
       )}
-      {togetherOpen && running && target && !roomClosed && (
+      {togetherOpen && running && target && !roomClosed && !roomAsked && !roomOpen && joinHost !== EMPTY_JOIN && (
+        <PlayTogetherStart
+          live
+          host={target.host}
+          consoleName={target.name}
+          canStart
+          starting={false}
+          startLabel={tr("room_open_go", undefined, "Open room")}
+          onStart={() => {
+            inviteFocus.current = true;
+            setRoomAsked(true);
+          }}
+          playAs={null}
+        />
+      )}
+      {togetherOpen && running && target && !roomClosed && (roomAsked || roomOpen) && (
         <PlayTogetherPanel
           addr={target.host}
           state={joinHost}

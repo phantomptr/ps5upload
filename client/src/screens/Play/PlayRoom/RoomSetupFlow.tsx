@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Gamepad2, MonitorSmartphone, Play, Square } from "lucide-react";
+import { useNavigate } from "react-router";
+import { ChevronDown, ChevronUp, Gamepad2, Globe, MonitorSmartphone, Play, Square, Users } from "lucide-react";
 
 import { Button, Callout } from "../../../components";
 import { useConfirm } from "../../../components/ConfirmDialog";
@@ -8,21 +9,21 @@ import type { CodecPref } from "../../../lib/rpHdr";
 import { useTr } from "../../../state/lang";
 import { useRemotePlayStore } from "../../../state/remotePlay";
 import { useRoomDraft } from "../../../state/roomDraft";
-import { CreateRoomFields } from "./CreateRoom";
-import { ChoiceRow, visibilityText } from "./roomControls";
-import { RoomReadyChecklist, useRoomReadiness } from "./RoomReadyChecklist";
+import { joinApi } from "../playTogetherState";
+import { CreateRoomFields, roomNameShown } from "./CreateRoom";
+import { visibilityText } from "./roomControls";
+import { HostUserAsk, RoomReadyChecklist, SwitchBackSteps, useRoomReadiness } from "./RoomReadyChecklist";
 import {
-  audienceFrom,
   codecFor,
-  canGoTo,
   consoleUsers,
   draftFacts,
+  hostChoice,
+  keepAudience,
+  lastAudience,
   readyChecks,
   setupNotes,
-  setupStages,
   type Audience,
   type SetupNote,
-  type SetupStage,
 } from "./roomSetup";
 
 type Tr = ReturnType<typeof useTr>;
@@ -31,21 +32,6 @@ type Tr = ReturnType<typeof useTr>;
 export interface OpenRoomHere {
   name: string;
   people: number;
-}
-
-export function stageTitle(tr: Tr, s: SetupStage): string {
-  switch (s) {
-    case "stop":
-      return tr("room_setup_stage_stop", undefined, "Stop first");
-    case "room":
-      return tr("room_setup_stage_room", undefined, "The room");
-    case "ready":
-      return tr("room_setup_stage_ready", undefined, "Get your PS5 ready");
-    case "who":
-      return tr("room_setup_stage_who", undefined, "Who will join?");
-    case "check":
-      return tr("room_setup_stage_check", undefined, "Check and open");
-  }
 }
 
 /** "3 players · PS4s can join · Public · password on". */
@@ -83,9 +69,10 @@ export function noteText(tr: Tr, n: SetupNote): string {
 }
 
 /**
- * "Create a Play Room" in stages: Stop first (only while Remote Play runs on this PS5), The room,
- * Get your PS5 ready, Who will join? and Check and open. Nothing here blocks opening: what is not
- * ready is said in yellow, and "Open anyway" opens it.
+ * "Create a Play Room" on one screen: what will open (the last room again, or a Private one), one
+ * button, and everything else under Change. Only what is not right yet is said above the button
+ * (someone else in front on the PS5, a user to choose); "Open anyway" opens it all the same. Remote
+ * Play running on this PS5 but not shown here is stopped, or gone on with, first.
  */
 export function RoomSetupFlow({
   host,
@@ -96,13 +83,15 @@ export function RoomSetupFlow({
   saved,
   netHints,
   streamingHere,
+  live = false,
+  paired = true,
   openRoom,
   onStop,
   canStart,
   starting,
   startLabel,
   onOpen,
-  startAt,
+  changeOpen = false,
 }: {
   host: string | null;
   consoleName: string | null;
@@ -114,6 +103,10 @@ export function RoomSetupFlow({
   netHints: ReactNode;
   /** Remote Play runs on this PS5 (started elsewhere: another window, the API). */
   streamingHere: boolean;
+  /** The stream plays here already: the room opens on it, nothing is started. */
+  live?: boolean;
+  /** This computer is paired with the PS5 for Remote Play. */
+  paired?: boolean;
   /** The room open on that stream, if any. */
   openRoom: OpenRoomHere | null;
   onStop: () => void;
@@ -122,29 +115,24 @@ export function RoomSetupFlow({
   startLabel: string;
   /** Open room: the stream starts with this video format (null: as it runs now). */
   onOpen: (codec: CodecPref | null) => void;
-  /** The stage shown first (tests); the first one otherwise. */
-  startAt?: SetupStage;
+  /** Change is open from the start (tests). */
+  changeOpen?: boolean;
 }) {
   const tr = useTr();
+  const navigate = useNavigate();
   const { confirm, dialog } = useConfirm();
   const savedCodec = useRemotePlayStore((s) => s.prefs.codec);
   const draft = useRoomDraft((s) => s.draft);
-  const setDraft = useRoomDraft((s) => s.set);
   const [continued, setContinued] = useState(false);
   const [stopping, setStopping] = useState(false);
-  // Next pressed into Check and open: Next goes away there, so the focus moves on to Open room
-  // (a keyboard user is not left on the page's start).
-  const [nextToOpen, setNextToOpen] = useState(false);
-  const [audience, setAudience] = useState<Audience>(() => audienceFrom(savedCodec));
-  const stages = setupStages({ streamingHere, continued });
-  const [want, setWant] = useState<SetupStage>(startAt ?? stages[0]);
-  const at = stages.includes(want) ? want : stages[0];
-  const i = stages.indexOf(at);
-  const ready = useRoomReadiness(host, at === "ready" || at === "check");
+  const [opening, setOpening] = useState(false);
+  const [change, setChange] = useState(changeOpen);
+  const [audience, setAudience] = useState<Audience>(() => lastAudience(savedCodec));
+  const stopFirst = streamingHere && !continued;
+  // The stream keeps the format it started with.
+  const streaming = streamingHere || live;
+  const ready = useRoomReadiness(host, paired && !stopFirst);
   const facts = draftFacts(draft, saved, savedSize);
-  // Remote Play runs here (gone on with, or the Stop first stage skipped): no profile can be added,
-  // and the stream keeps the format it started with.
-  const streaming = streamingHere;
 
   const stop = async () => {
     if (openRoom) {
@@ -165,40 +153,25 @@ export function RoomSetupFlow({
   };
 
   // Nothing said about the PS5's users before they are read.
-  const checks = ready.join ? readyChecks(consoleUsers(ready.join, ready.info, ready.stream), !!ready.paired) : undefined;
-  const notes = setupNotes({ unread: ready.read && !ready.join, streaming, checks });
-  const next = stages[i + 1];
-  const back = i > 0 ? stages[i - 1] : null;
+  const users = ready.join ? consoleUsers(ready.join, ready.info, ready.stream) : null;
+  const checks = users ? readyChecks(users, paired) : undefined;
+  const notes = setupNotes({ unread: ready.read && !ready.join, streaming: streamingHere, checks: live ? undefined : checks });
+  const me = users ? hostChoice(users, ready.stream, ready.join?.hostUser?.id ?? null) : null;
+  // Whoever is in front matters only before the stream: then the PS5 switches no users.
+  const away = !streaming && checks?.front.kind === "switch" ? checks.front : null;
 
-  return (
-    <div className="space-y-4" data-testid="room-setup" data-stage={at}>
-      <ol className="flex flex-wrap gap-1.5" aria-label={tr("room_setup_steps", undefined, "Steps")}>
-        {stages.map((s, n) => (
-          <li key={s}>
-            {/* Back to an earlier step only: forward is Next (and Stop first is left by Stop or
-                Continue anyway). */}
-            <button
-              type="button"
-              aria-current={s === at ? "step" : undefined}
-              disabled={s !== at && !canGoTo(stages, at, s)}
-              onClick={() => canGoTo(stages, at, s) && setWant(s)}
-              className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
-                s === at
-                  ? "border-[var(--color-accent)] bg-[var(--color-accent-solid)] text-[var(--color-on-accent,#fff)]"
-                  : canGoTo(stages, at, s)
-                    ? "border-[var(--color-border)] hover:bg-[var(--color-surface-3)]"
-                    : "cursor-default border-[var(--color-border)] text-[var(--color-muted)] opacity-60"
-              }`}
-              data-testid={`room-setup-step-${s}`}
-            >
-              <span aria-hidden>{n + 1}</span>
-              {stageTitle(tr, s)}
-            </button>
-          </li>
-        ))}
-      </ol>
+  const open = async () => {
+    setOpening(true);
+    // The pairing says who the host is: kept with the room, so their user is never a player's.
+    if (host && me?.set != null) await joinApi.hostUser(host, me.set);
+    setOpening(false);
+    if (!streaming) keepAudience(audience);
+    onOpen(streaming ? null : codecFor(audience, savedCodec));
+  };
 
-      {at === "stop" && (
+  if (stopFirst)
+    return (
+      <div className="space-y-4" data-testid="room-setup" data-stage="stop">
         <Callout
           tone="warn"
           title={tr(
@@ -234,140 +207,147 @@ export function RoomSetupFlow({
             </div>
           </div>
         </Callout>
-      )}
+        {dialog}
+      </div>
+    );
 
-      {at === "room" && (
-        <>
-          <CreateRoomFields invites={invites} savedSize={savedSize} defaultName={defaultName} saved={saved} />
-          {netHints}
-        </>
-      )}
-
-      {at === "ready" && host && (
-        <div className="space-y-3">
-          <p className="text-sm text-[var(--color-muted)]">
-            {tr("room_setup_ready_quick", undefined, "You are Player 1. Check these before you open the room.")}
+  return (
+    <div className="space-y-4" data-testid="room-setup" data-stage="room">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="min-w-0 flex-1 basis-[14rem]">
+          <p className="truncate font-medium" data-testid="room-setup-name">
+            {roomNameShown(tr, draft, saved, defaultName)}
           </p>
-          <ChoiceRow
-            label={tr("room_size", undefined, "Size")}
-            value={facts.size}
-            choices={[2, 3, 4].map((n) => ({ value: n, label: tr("room_size_n", { n }, `${n} players`) }))}
-            onPick={(n) => setDraft({ size: n })}
-            testId="room-setup-size"
-          />
-          <p className="text-xs text-[var(--color-muted)]">{tr("room_local_mp_note", undefined, "Players need a game with local multiplayer; others can watch.")}</p>
-          <RoomReadyChecklist host={host} ready={ready} streaming={streaming} />
-        </div>
-      )}
-
-      {at === "who" && (
-        <fieldset className="space-y-1.5" data-testid="room-setup-who">
-          <legend className="mb-1.5 text-sm font-medium">{tr("room_setup_who_q", undefined, "What will your friends play on?")}</legend>
-          <div className="grid gap-1.5 sm:grid-cols-2">
-            {(
-              [
-                {
-                  v: "any" as const,
-                  Icon: Gamepad2,
-                  label: tr("room_setup_who_any", undefined, "Any device, PS4 included"),
-                  hint: tr("room_setup_who_any_hint", undefined, "H.264, up to 1080p"),
-                },
-                {
-                  v: "best" as const,
-                  Icon: MonitorSmartphone,
-                  label: tr("room_setup_who_best", undefined, "PS5s, computers and phones"),
-                  hint: tr("room_setup_who_best_hint", undefined, "Best quality (HEVC). PS4s can't join."),
-                },
-              ]
-            ).map(({ v, Icon, label, hint }) => (
-              <label
-                key={v}
-                className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${
-                  audience === v ? "border-[var(--color-accent)] bg-[var(--color-accent-soft)]" : "border-[var(--color-border)]"
-                }`}
-                data-testid={`room-setup-who-${v}`}
-              >
-                <input type="radio" name="room-setup-who" className="mt-0.5 h-4 w-4 shrink-0" checked={audience === v} onChange={() => setAudience(v)} />
-                <span className="min-w-0">
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <Icon size={14} className="shrink-0" aria-hidden />
-                    {label}
-                  </span>
-                  <span className="block text-xs text-[var(--color-muted)]">{hint}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-          <p className="text-xs text-[var(--color-muted)]">
-            {tr("room_setup_who_note", undefined, "Only for this stream. Settings keep your usual video format.")}
-          </p>
-        </fieldset>
-      )}
-
-      {at === "check" && (
-        <div className="space-y-3" data-testid="room-setup-check">
-          <p className="text-sm font-medium" data-testid="room-setup-summary">
+          <p className="text-sm text-[var(--color-muted)]" data-testid="room-setup-summary">
             {setupSummary(tr, { ...facts, audience: streaming ? null : audience })}
           </p>
-          {notes.length > 0 && (
-            <ul className="space-y-1" data-testid="room-setup-notes">
-              {notes.map((n, k) => (
-                <li key={k} className="text-xs text-[var(--color-warn)]" data-testid={`room-setup-note-${n.kind}`}>
-                  {noteText(tr, n)}
-                </li>
-              ))}
-            </ul>
+          {/* A room anyone can find is said in so many words: the last room may have been one. */}
+          {facts.visibility === "public" && (
+            <p className="mt-1 flex items-center gap-1.5 text-sm" data-testid="room-setup-public">
+              <Globe size={14} className="shrink-0" aria-hidden />
+              {visibilityText(tr, "public").hint}
+            </p>
           )}
-          <p className="text-xs text-[var(--color-muted)]">
-            {tr("room_setup_game", undefined, "The room shows the game your PS5 is playing. Start it on the PS5 when the room is open.")}
-          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          leftIcon={change ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          onClick={() => setChange((v) => !v)}
+          aria-expanded={change}
+          data-testid="room-setup-change"
+        >
+          {tr("room_host_change", undefined, "Change")}
+        </Button>
+      </div>
+
+      {change && (
+        <div className="space-y-4 border-t border-[var(--color-border)] pt-4" data-testid="room-setup-more">
+          <CreateRoomFields invites={invites} savedSize={savedSize} defaultName={defaultName} saved={saved} />
+          {!streaming && <WhoJoins value={audience} onPick={setAudience} />}
+          {invites !== "wifi" && netHints}
+          {host && paired && (ready.join || ready.unread) && <RoomReadyChecklist host={host} ready={ready} streaming={streaming} />}
         </div>
       )}
+      {/* Invites that work on this Wi-Fi only are a surprise later: said without Change. */}
+      {invites === "wifi" && netHints}
 
-      <div className="flex flex-wrap items-center gap-2">
-        {back && (
-          <Button size="md" variant="ghost" leftIcon={<ArrowLeft size={14} className="rtl:rotate-180" />} onClick={() => setWant(back)} data-testid="room-setup-back">
-            {tr("room_setup_back", undefined, "Back")}
-          </Button>
-        )}
-        {at !== "stop" && next && (
-          <Button
-            size="md"
-            variant="primary"
-            onClick={() => {
-              setNextToOpen(next === "check");
-              setWant(next);
-            }}
-            data-testid="room-setup-next"
-          >
-            {tr("room_setup_next", undefined, "Next")}
-            <ArrowRight size={14} aria-hidden className="ms-1.5 rtl:rotate-180" />
-          </Button>
-        )}
-        {at === "check" && (
+      {!change && me?.known && (
+        <p className="text-sm text-[var(--color-muted)]" data-testid="room-setup-me">
+          {tr("room_host_plays_as", { name: me.known.name }, `You play as ${me.known.name} (Player 1).`)}
+        </p>
+      )}
+      {!change && me?.ask && host && <HostUserAsk host={host} ready={ready} />}
+      {notes.length > 0 && (
+        <ul className="space-y-1" data-testid="room-setup-notes">
+          {notes.map((n, k) => (
+            <li key={k} className="text-xs text-[var(--color-warn)]" data-testid={`room-setup-note-${n.kind}`}>
+              {noteText(tr, n)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!change && away && <SwitchBackSteps you={away.name} line={false} />}
+
+      {paired ? (
+        <div className="space-y-2">
           <Button
             variant="primary"
             size="md"
-            leftIcon={<Play size={14} />}
-            onClick={() => onOpen(streaming ? null : codecFor(audience, savedCodec))}
-            disabled={!canStart}
-            loading={starting}
-            autoFocus={nextToOpen}
+            leftIcon={live ? <Users size={14} /> : <Play size={14} />}
+            onClick={() => void open()}
+            // Not before the last room's settings are read: it may be a Public one.
+            disabled={!canStart || opening || (!!host && invites === undefined)}
+            loading={starting || opening}
             className="max-sm:w-full"
             data-testid="pt-start-invite"
           >
-            {notes.length ? tr("room_setup_open_anyway", undefined, "Open anyway") : startLabel}
+            {away ? tr("room_setup_open_anyway", undefined, "Open anyway") : startLabel}
           </Button>
-        )}
-      </div>
-      {at === "check" && consoleName && (
-        <p className="text-xs text-[var(--color-muted)]" data-testid="room-create-note">
-          {streaming
-            ? tr("room_setup_note_attach", { console: consoleName }, `Shows the stream of ${consoleName} here and opens your room.`)
-            : tr("room_create_note", { console: consoleName }, `Starts Remote Play on ${consoleName} and opens your room.`)}
-        </p>
+          {consoleName && !live && (
+            <p className="text-xs text-[var(--color-muted)]" data-testid="room-create-note">
+              {streaming
+                ? tr("room_setup_note_attach", { console: consoleName }, `Shows the stream of ${consoleName} here and opens your room.`)
+                : tr("room_create_note", { console: consoleName }, `Starts Remote Play on ${consoleName} and opens your room.`)}
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2" data-testid="room-setup-unpaired">
+          <p className="text-sm">{tr("play_not_ready", undefined, "Set up Play for this console first")}</p>
+          <Button variant="primary" size="md" className="max-sm:w-full" onClick={() => navigate("/play/setup")} data-testid="play-open-setup">
+            {tr("play_setup_title", undefined, "Set up Play")}
+          </Button>
+        </div>
       )}
       {dialog}
     </div>
+  );
+}
+
+/** "What will your friends play on?": the video format of the stream this room starts. */
+function WhoJoins({ value, onPick }: { value: Audience; onPick: (a: Audience) => void }) {
+  const tr = useTr();
+  const choices = [
+    {
+      v: "any" as const,
+      Icon: Gamepad2,
+      label: tr("room_setup_who_any", undefined, "Any device, PS4 included"),
+      hint: tr("room_setup_who_any_hint", undefined, "H.264, up to 1080p"),
+    },
+    {
+      v: "best" as const,
+      Icon: MonitorSmartphone,
+      label: tr("room_setup_who_best", undefined, "PS5s, computers and phones"),
+      hint: tr("room_setup_who_best_hint", undefined, "Best quality (HEVC). PS4s can't join."),
+    },
+  ];
+  return (
+    <fieldset className="space-y-1.5" data-testid="room-setup-who">
+      <legend className="mb-1.5 text-sm font-medium">{tr("room_setup_who_q", undefined, "What will your friends play on?")}</legend>
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        {choices.map(({ v, Icon, label, hint }) => (
+          <label
+            key={v}
+            className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${
+              value === v ? "border-[var(--color-accent)] bg-[var(--color-accent-soft)]" : "border-[var(--color-border)]"
+            }`}
+            data-testid={`room-setup-who-${v}`}
+          >
+            <input type="radio" name="room-setup-who" className="mt-0.5 h-4 w-4 shrink-0" checked={value === v} onChange={() => onPick(v)} />
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Icon size={14} className="shrink-0" aria-hidden />
+                {label}
+              </span>
+              <span className="block text-xs text-[var(--color-muted)]">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-[var(--color-muted)]">
+        {tr("room_setup_who_note", undefined, "Only for this stream. Settings keep your usual video format.")}
+      </p>
+    </fieldset>
   );
 }

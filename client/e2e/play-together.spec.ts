@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import { routeEngine, toRoomCheck } from "./fixtures/engine";
+import { routeEngine, toRoomForm } from "./fixtures/engine";
 
 // Play Together (#641): friends play the host's PS5 as Player 2–4. The host opens it from the
 // stream bar (QR, Allow, Remove); a friend's browser opens /join (the engine's join_page.html,
@@ -234,7 +234,7 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
   await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   await expect(page.getByTestId("pt-start")).toContainText("Play your PS5 games with friends");
   await expect(page.getByTestId("rp-start")).toHaveCount(0);
-  await toRoomCheck(page);
+  await toRoomForm(page);
   await page.getByTestId("pt-start-invite").click();
 
   // Start and invite: the stream, then Play Together opened with its invite.
@@ -268,7 +268,62 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
   expect(streams).toBe(1);
 });
 
-test("Play together with no console set up says so, and Start and invite waits", async ({ page }) => {
+// Looking at a tab must not publish anything: it opened the last room at once, a Public one too.
+for (const vis of ["private", "public"] as const)
+  test(`Your room while playing shows what would open, and opens nothing until asked (last room ${vis})`, async ({ page }) => {
+    await consoleSetUp(page);
+    const posts: { path: string; body: unknown }[] = [];
+    await routeEngine(page, (path, req) => {
+      if (path === "/api/version") return { version: "14.0.0", caps: {} };
+      if (path === "/api/ps5/rp/session") return { host: null };
+      if (!path.startsWith("/api/join")) return {};
+      if (req.method() === "POST") posts.push({ path, body: req.postDataJSON() });
+      const open = posts.some((p) => p.path === "/api/join/open");
+      const invite = { key: INVITE, code: "K7M2QX", code_display: "K7M-2QX", url: LINK, urls: [LINK], expires_in_s: 1800 };
+      if (path === "/api/join/invite") return invite;
+      return {
+        open,
+        console: "192.168.1.100",
+        playing: true,
+        invite: open ? invite : null,
+        guests: [],
+        pending: [],
+        settings: { block_system_buttons: true, max_players: 3, invites: "anywhere", internet_invites: true },
+        room_saved: { visibility: vis, size: 4, name: "Couch", name_default: "Ann's room", player_default: "Ann", public_ok: true },
+      };
+    });
+    await page.routeWebSocket(/\/api\/ps5\/rp\/ws/, (ws) => {
+      ws.onMessage((m) => {
+        if ((JSON.parse(String(m)) as { host?: string }).host) ws.send(JSON.stringify({ stage: "first_frame" }));
+      });
+    });
+    const opens = () => posts.filter((p) => p.path === "/api/join/open");
+    await page.goto("/play", { waitUntil: "domcontentloaded" });
+    await page.getByTestId("rp-start").click({ timeout: 30_000 });
+    await expect(page.getByTestId("rp-stop").first()).toBeAttached();
+    await page.getByRole("radio", { name: "Rooms" }).click();
+    const card = page.getByTestId("room-setup");
+    await expect(card.getByTestId("room-setup-name")).toHaveText("Couch");
+    await expect(card.getByTestId("room-setup-summary")).toHaveText(`4 players · ${vis === "public" ? "Public" : "Private"}`);
+    await expect(card.getByTestId("room-setup-public")).toHaveCount(vis === "public" ? 1 : 0);
+    await page.waitForTimeout(1500);
+    expect(opens()).toEqual([]);
+
+    // The stream bar's Play Room button asks for a room: the last one opens in that press, unless
+    // it was Public, which is shown first.
+    await page.getByRole("radio", { name: "Play here" }).click();
+    await page.getByTestId("rp-toolbar").hover();
+    await page.getByTestId("rp-together").click();
+    if (vis === "public") {
+      await expect(page.getByTestId("room-setup-public")).toHaveText("Anyone can find it in Rooms");
+      expect(opens()).toEqual([]);
+      await page.getByTestId("pt-start-invite").click();
+    }
+    await expect(page.getByTestId("pt-panel")).toBeVisible();
+    await expect.poll(() => opens().length).toBeGreaterThan(0);
+  });
+
+test("Play together with a console not set up says so, and its button is Set up Play", async ({ page }) => {
   await page.addInitScript(() => {
     window.localStorage.setItem("ps5upload.host", "192.168.1.100");
     window.localStorage.setItem(
@@ -279,9 +334,10 @@ test("Play together with no console set up says so, and Start and invite waits",
   await routeEngine(page, (path) => (path === "/api/version" ? { version: "10.8.0", caps: {} } : path === "/api/ps5/rp/session" ? { host: null } : {}));
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
-  await toRoomCheck(page);
-  await expect(page.getByTestId("pt-start-invite")).toBeDisabled();
-  await expect(page.getByTestId("play-open-setup")).toBeVisible();
+  await toRoomForm(page);
+  await expect(page.getByTestId("pt-start-invite")).toHaveCount(0);
+  await page.getByTestId("play-open-setup").click();
+  await expect(page).toHaveURL(/\/play\/setup$/);
 });
 
 test("an old helper is pointed at the update", async ({ page }) => {

@@ -98,7 +98,7 @@ function ps5Words(tr: Tr): Record<string, ReactNode> {
 }
 
 /** Numbered steps, one action each, under where they are done. */
-function Steps({ items, after, testId }: { items: ReactNode[]; after: ReactNode; testId: string }) {
+function Steps({ items, after, testId }: { items: ReactNode[]; after?: ReactNode; testId: string }) {
   const tr = useTr();
   return (
     <div className="space-y-1 ps-6 text-xs" data-testid={testId}>
@@ -108,7 +108,7 @@ function Steps({ items, after, testId }: { items: ReactNode[]; after: ReactNode;
           <li key={i}>{it}</li>
         ))}
       </ol>
-      <p className="text-[var(--color-muted)]">{after}</p>
+      {after && <p className="text-[var(--color-muted)]">{after}</p>}
     </div>
   );
 }
@@ -132,8 +132,8 @@ export function AddUserSteps({ you }: { you: string }) {
   );
 }
 
-/** How to switch back to the host's user. */
-function SwitchBackSteps({ you }: { you: string }) {
+/** How to switch back to the host's user. `line`: under a line that ticks once it is done. */
+export function SwitchBackSteps({ you, line = true }: { you: string; line?: boolean }) {
   const tr = useTr();
   const w = ps5Words(tr);
   return (
@@ -143,7 +143,7 @@ function SwitchBackSteps({ you }: { you: string }) {
         trNodes(tr, "room_add_1", {}, w, "Press the {ps}."),
         trNodes(tr, "room_switch_2", { you }, w, `Select {pic} › {switch} › ${you}.`),
       ]}
-      after={tr("room_line_turns_green", undefined, "This line turns green by itself.")}
+      after={line && tr("room_line_turns_green", undefined, "This line turns green by itself.")}
     />
   );
 }
@@ -287,6 +287,14 @@ export function RoomReadyChecklist({
       <HostUserPick host={host} users={users} me={me} confirmedId={join.hostUser?.id ?? null} reload={ready.reload} />
     </div>
   );
+}
+
+/** Player 1 asked on the form itself: several users are signed in and nothing says which one is
+ *  the host's. */
+export function HostUserAsk({ host, ready }: { host: string; ready: Readiness }) {
+  if (!ready.join) return null;
+  const users = consoleUsers(ready.join, ready.info, ready.stream);
+  return <HostUserPick host={host} users={users} me={users.find((u) => u.host) ?? null} confirmedId={ready.join.hostUser?.id ?? null} reload={ready.reload} />;
 }
 
 /** "You are Player 1": the host's own user, chosen among the signed-in ones (preselected: the
