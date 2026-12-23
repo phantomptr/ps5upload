@@ -55,7 +55,9 @@ import { useHelperReplaceGuard } from "../useHelperReplaceGuard";
 import { OnPausedSwitch } from "../TailnetBits";
 import TailnetPanel from "../TailnetPanel";
 import { cardStatus, isTailnetIp, showChecklist, type CardStatus } from "./model";
+import { ReachRow } from "./ReachRow";
 import { SetupChecklist } from "./SetupChecklist";
+import { WakeRow } from "./WakeRow";
 import { ElfldrFirstCallout } from "./setupBits";
 import { TrustedDevices, AskRows } from "./TrustedDevices";
 import { InviteSheet } from "./InviteSheet";
@@ -171,43 +173,6 @@ function dotClass(s: CardStatus): string {
 }
 
 // ---- the ways to reach it ----
-
-function ReachRow({
-  icon,
-  label,
-  value,
-  note,
-  control,
-  muted = false,
-  children,
-  testId,
-}: {
-  icon: ReactNode;
-  label: string;
-  value?: ReactNode;
-  note?: ReactNode;
-  control?: ReactNode;
-  muted?: boolean;
-  children?: ReactNode;
-  testId: string;
-}) {
-  return (
-    <li className={`py-2.5 ${muted ? "opacity-70" : ""}`} data-testid={testId}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--color-surface-3)] text-[var(--color-muted)]" aria-hidden>
-          {icon}
-        </span>
-        <div className="min-w-0 flex-1 basis-40">
-          <div className="text-xs font-medium text-[var(--color-muted)]">{label}</div>
-          {value ? <div className="min-w-0 break-words text-sm">{value}</div> : null}
-        </div>
-        {control ? <div className="flex shrink-0 flex-wrap items-center gap-2">{control}</div> : null}
-      </div>
-      {note ? <div className="mt-1 ps-11 text-xs text-[var(--color-muted)]">{note}</div> : null}
-      {children ? <div className="mt-2 ps-0 sm:ps-11">{children}</div> : null}
-    </li>
-  );
-}
 
 /** The home address, editable in place. Always tried first. */
 function HomeAddress({
@@ -484,6 +449,8 @@ export interface ConsoleCardViewProps {
   checklist: ReactNode;
   tailnetPanel: ReactNode;
   trusted: ReactNode;
+  /** Waking it from rest mode: whether it is set up, and the set-up itself. */
+  wakeRow?: ReactNode;
   stop: ReactNode;
   /** The helper send to this console: its step, its failure, or how long it waits. */
   send?: HelperSendState | null;
@@ -612,6 +579,7 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
             panel={p.tailnetPanel}
           />
           <InternetRow />
+          {p.wakeRow}
         </ul>
       </section>
 
@@ -656,6 +624,11 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
         </Button>
       </div>
       {showChecklist(s) || p.send?.needsPairing ? null : <HelperSendStatus host={p.profile.host} send={p.send ?? null} className="mt-2" />}
+      {s.power === "rest" && !p.canWake ? (
+        <p className="mt-2 text-xs text-[var(--color-muted)]" data-testid="console-card-wake-missing">
+          {tr("cs_card_wake_not_set_up", undefined, "Wake it with the controller. Once it is on, you can set up Wake here.")}
+        </p>
+      ) : null}
       {p.wakeError ? (
         <p role="alert" className="mt-2 text-xs text-[var(--color-bad)]">
           {p.wakeError}
@@ -832,6 +805,7 @@ export function ConsoleCard({
         }
         tailnetPanel={<TailnetPanel host={host} startTest={testNonce} />}
         trusted={<TrustedDevices host={host} consoleName={profile.name} state={up ? mesh.state : null} />}
+        wakeRow={<WakeRow host={host} power={status.power} />}
         stop={<StopHelperButton host={host} size="sm" />}
         send={send}
         onResend={() => void resend()}

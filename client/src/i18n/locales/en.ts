@@ -12419,6 +12419,10 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "look_for_console_busy": "Looking…",
 "look_for_console_found": "Found it at a new address: switch to it at the top.",
 "look_for_console_none": "Not found on this network. Check that the PS5 is on, and on the same network as this device.",
+"cs_card_wake_not_set_up": "Wake it with the controller. Once it is on, you can set up Wake here.",
+"cs_wake_label": "Wake from rest mode",
+"cs_wake_hint": "Turn the PS5 on from here, also for an upload that waits. Set it up once.",
+"cs_wake_needs_on": "It can be set up while the PS5 is on.",
 };
 
 export default en;

@@ -9,6 +9,7 @@ import type { MeshState } from "../../../api/mesh";
 import { autoUpdateNote, ConsoleCardView, tailnetSummary, type ConsoleCardViewProps, type TailnetSummary } from "./ConsoleCard";
 import type { Translator } from "../../../state/lang";
 import { cardStatus } from "./model";
+import { WakeRow } from "./WakeRow";
 import { TrustedDevicesView } from "./TrustedDevices";
 
 const profile = { id: "p1", name: "Living room", host: "192.168.1.100" };
@@ -188,6 +189,26 @@ describe("Consoles › a console's card", () => {
     expect(html).toContain("In rest mode");
     expect(html).toContain('data-testid="consoles-wake"');
     expect(html).not.toContain('data-testid="checklist-slot"');
+    expect(html).not.toContain("console-card-wake-missing");
+  });
+
+  it("asleep and Wake never set up: says how to wake it and where to set that up", () => {
+    const html = card({ payloadStatus: "down", power: "rest" }, { canWake: false });
+    expect(html).toContain("Wake it with the controller.");
+    expect(html).not.toContain('data-testid="consoles-wake"');
+  });
+
+  it("the card is where Wake is set up (Settings and the upload hint send people here)", () => {
+    const row = (power: "online" | "rest") =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <WakeRow host={profile.host} power={power} />
+        </MemoryRouter>,
+      );
+    expect(row("online")).toContain("Wake from rest mode");
+    expect(row("online")).toContain("Not set up");
+    expect(row("online")).toContain('data-testid="consoles-wake-setup"');
+    expect(row("rest")).toContain("while the PS5 is on");
   });
 
   it("a device asking shows Allow / Decline on the card", () => {
