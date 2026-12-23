@@ -149,7 +149,7 @@ export default function HomeScreen() {
               {greeting}
             </p>
           </div>
-          <h1 className="text-[2.25rem] leading-[1.05] font-bold tracking-[-0.035em] sm:text-[3rem]">
+          <h1 className="font-display text-[1.8rem] leading-[1.15] font-semibold tracking-[-0.02em] sm:text-[2.4rem]">
             {tr("v5_home_title", "Home")}
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-[var(--color-muted)]">

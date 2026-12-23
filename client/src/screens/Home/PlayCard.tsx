@@ -10,7 +10,7 @@ import { usePlaySetupMarks } from "../../state/playSetup";
 import { usePlayTimeStore } from "../../state/playTime";
 import { useRemotePlayStore } from "../../state/remotePlay";
 import { useRosterStore } from "../../state/roster";
-import { CollectionCover } from "../Collection/CollectionCover";
+import { COVER_THUMB_PX, CollectionCover } from "../Collection/CollectionCover";
 import { useStreamLaunch } from "../Play/game/streamLaunch";
 import { usePlaySetup } from "../Play/setup/usePlaySetup";
 
@@ -43,6 +43,8 @@ export function PlayCard() {
   const lastId = setup.host ? lastPlayedOn(lastSeen, setup.host) : null;
   const lastGame = lastId ? (collectionGames(library).find((g) => g.game_id === lastId) ?? null) : null;
   const name = profile?.name || setup.host;
+  // The card's picture: the last game's own art, never its initials.
+  const art = setup.ready && lastGame && (lastGame.local_cover || lastGame.cover_url) ? lastGame : null;
 
   const play = () => {
     // Asked of the Play screen, not started here: its Start has guards (a friend's game this
@@ -62,14 +64,24 @@ export function PlayCard() {
   const { done, total } = setup.progress;
   return (
     <section
-      className="surface-panel relative overflow-hidden p-5"
+      className="surface-panel play-stage"
       aria-label={tr("play_title", undefined, "Play")}
       data-testid="home-play"
       data-state={streaming ? "playing" : setup.ready ? "ready" : "setup"}
     >
+      {art && (
+        <>
+          <div className="play-stage-light" aria-hidden>
+            <CollectionCover game={art} size={COVER_THUMB_PX} />
+          </div>
+          <div className="play-stage-art" aria-hidden data-testid="home-play-art">
+            <CollectionCover game={art} />
+          </div>
+        </>
+      )}
       <button
         type="button"
-        className="absolute end-3 top-3 rounded-full p-1.5 text-[var(--color-muted)] hover:bg-[var(--color-surface-3)] phone:end-1.5 phone:top-1.5 phone:grid phone:min-w-11 phone:place-items-center"
+        className="absolute end-3 top-3 rounded-full border border-[var(--glass-edge)] bg-[var(--color-float)] p-1.5 text-[var(--color-muted)] hover:text-[var(--color-text)] phone:end-1.5 phone:top-1.5 phone:grid phone:min-w-11 phone:place-items-center"
         aria-label={tr("play_home_hide", undefined, "Hide from Home")}
         title={tr("play_home_hide", undefined, "Hide from Home")}
         onClick={() => setHidden(true)}
@@ -77,12 +89,14 @@ export function PlayCard() {
       >
         <X size={14} />
       </button>
+      {/* The text's own column: beside the picture when there is one. */}
+      <div className={art ? "play-stage-text" : "p-5 sm:p-6"}>
       <div className="flex flex-wrap items-center gap-4 pe-8">
         <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-accent)]">
           <MonitorPlay size={24} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold">{tr("play_title", undefined, "Play")}</h2>
+          <h2 className="font-display text-xl font-semibold tracking-[-0.02em]">{tr("play_title", undefined, "Play")}</h2>
           <p className="text-sm text-[var(--color-muted)]">
             {streaming
               ? tr("play_home_playing", { name: target?.name || name }, `Playing ${target?.name || name}`)
@@ -142,6 +156,7 @@ export function PlayCard() {
           </Button>
         </div>
       )}
+      </div>
     </section>
   );
 }

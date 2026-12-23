@@ -252,6 +252,8 @@ test("the checklist ticks steps by itself and does the ones it can", async ({ pa
   await page.getByRole("navigation").first().locator('a[href="/home"]').first().click();
   await expect(page.getByTestId("home-play")).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
   await expect(page.getByTestId("home-play-start")).toBeVisible();
+  // No game played yet: no picture on the card, and no stand-in for one.
+  await expect(page.getByTestId("home-play-art")).toHaveCount(0);
 });
 
 test("a step ticks by itself when the console changes", async ({ page }) => {

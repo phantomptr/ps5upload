@@ -841,6 +841,7 @@ for (const lang of LANGS) {
         await fakeConsole(page, { paired: true, theme, lang });
         await page.goto("/home", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("home-play-continue")).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId("home-play-art").locator("img")).toBeVisible();
         await page.waitForTimeout(1500);
         await shot(page, "home", theme);
 

@@ -53,6 +53,8 @@
   --font-sans:
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Noto Sans", Helvetica, Arial, sans-serif;
+  /* Big titles (src/display-font.css); the system face wherever that font isn't loaded. */
+  --font-display: Unbounded, var(--font-sans);
   /* Monospace gets a proper stack (paths, content-ids, kernel strings are
    * everywhere in this app) instead of the browser default. */
   --font-mono:
@@ -483,6 +485,78 @@ body {
   border-radius: var(--radius-panel);
   background: var(--color-surface-raised);
   box-shadow: var(--edge-highlight), var(--shadow-1);
+}
+
+/*
+ * Home's Play card, lit by the last game's own art: the picture stands at the far end and melts into
+ * the card, and a blurred copy of it colours the rest. The text sits on the card's surface, never on
+ * the picture. Under a phone's width the picture steps back and only the light stays.
+ */
+.play-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  container-type: inline-size;
+  /* Small text needs more than the usual muted grey here: any colour can shine through. */
+  --color-muted: color-mix(in srgb, var(--color-text) 84%, transparent);
+}
+.play-stage-light,
+.play-stage-art {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+.play-stage-light {
+  inset: -30%;
+  opacity: 0.2;
+  filter: blur(48px) saturate(1.6);
+}
+:root:is([data-theme="light"], [data-theme="peach"]) .play-stage-light {
+  opacity: 0.16;
+}
+.play-stage-art {
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 52%;
+  -webkit-mask-image: linear-gradient(to left, #000 30%, rgb(0 0 0 / 0.72) 52%, rgb(0 0 0 / 0.28) 74%, rgb(0 0 0 / 0.08) 89%, transparent 100%);
+  mask-image: linear-gradient(to left, #000 30%, rgb(0 0 0 / 0.72) 52%, rgb(0 0 0 / 0.28) 74%, rgb(0 0 0 / 0.08) 89%, transparent 100%);
+}
+[dir="rtl"] .play-stage-art {
+  -webkit-mask-image: linear-gradient(to right, #000 30%, rgb(0 0 0 / 0.72) 52%, rgb(0 0 0 / 0.28) 74%, rgb(0 0 0 / 0.08) 89%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 30%, rgb(0 0 0 / 0.72) 52%, rgb(0 0 0 / 0.28) 74%, rgb(0 0 0 / 0.08) 89%, transparent 100%);
+}
+.play-stage-text {
+  max-width: 58cqi;
+  padding: 1.75rem 1.5rem;
+}
+.play-stage-light > *,
+.play-stage-art > * {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  background: none;
+}
+/* A cover's name is mostly at its top: keep that part when the card is wider than it is tall. */
+.play-stage-art > img {
+  object-position: 50% 12%;
+}
+@container (max-width: 34rem) {
+  .play-stage-art {
+    display: none;
+  }
+  .play-stage-text {
+    max-width: none;
+    padding: 1.25rem;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .play-stage-light {
+    display: none;
+  }
+}
+:root[data-transparency="reduced"] .play-stage-light,
+:root[data-contrast="high"] .play-stage-light {
+  display: none;
 }
 
 /* The faint dotted texture of the reference, fading out from the centre. */
