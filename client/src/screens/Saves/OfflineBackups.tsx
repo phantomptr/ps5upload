@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, History } from "lucide-react";
 
-import { saveBackupApi, serverBackupApi } from "../../api/saveBackup";
+import { saveBackupApi } from "../../api/saveBackup";
 import { GameIcon, Spinner } from "../../components";
 import { formatBytes } from "../../lib/format";
 import { useLangStore, useTr } from "../../state/lang";
-import { mergeBackups, stampLabel, type ListedBackup } from "../GameHub/SaveBackupsList";
+import { stampLabel, UnreadPlaces } from "../GameHub/SaveBackupsList";
+import { readBackups, type BackupsRead } from "../GameHub/readBackups";
 import { MomentPicture, MomentWords } from "../GameHub/SaveMoment";
 import { backupAgo, backupKey } from "./backupStatus";
 import { useSaveGameName, useSaveNames } from "./gameNames";
@@ -160,28 +161,24 @@ function Row({
 function Versions({ b }: { b: LatestBackup }) {
   const tr = useTr();
   const lang = useLangStore((s) => s.lang);
-  const [list, setList] = useState<ListedBackup[] | null>(null);
+  const [read, setRead] = useState<BackupsRead | null>(null);
+  const [again, setAgain] = useState(0);
+  const list = read?.backups ?? null;
   useEffect(() => {
     let live = true;
-    void Promise.all([
-      saveBackupApi.list(b.title_id).catch(() => []),
-      serverBackupApi.list(b.title_id).catch(() => []),
-    ]).then(([local, server]) => {
-      const mine = (x: { user_id: number }) => x.user_id >>> 0 === b.user_id >>> 0;
-      if (live) setList(mergeBackups(local.filter(mine), server.filter(mine)));
+    const mine = (x: { user_id: number }) => x.user_id >>> 0 === b.user_id >>> 0;
+    // The engine lists nothing for a share that isn't set up.
+    void readBackups(b.title_id, { folder: true, server: true }, mine).then((r) => {
+      if (live) setRead(r);
     });
     return () => {
       live = false;
     };
-  }, [b.title_id, b.user_id]);
+  }, [b.title_id, b.user_id, again]);
   return (
     <div className="border-t border-[var(--color-border)] px-3 py-2 text-xs">
       {list === null ? (
         <Spinner size={12} />
-      ) : list.length === 0 ? (
-        <p className="text-[var(--color-muted)]">
-          {tr("saves_offline_unread", undefined, "The network share isn't answering, so its versions can't be listed.")}
-        </p>
       ) : (
         <ul className="space-y-1">
           {list.map((v) => (
@@ -199,6 +196,15 @@ function Versions({ b }: { b: LatestBackup }) {
             </li>
           ))}
         </ul>
+      )}
+      {read && read.unread.length > 0 && (
+        <UnreadPlaces
+          unread={read.unread}
+          onRetry={() => {
+            setRead(null);
+            setAgain((n) => n + 1);
+          }}
+        />
       )}
     </div>
   );

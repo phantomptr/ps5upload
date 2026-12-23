@@ -30,7 +30,8 @@ import {
 } from "lucide-react";
 import { saveBackupApi, type NowStep } from "../../api/saveBackup";
 import { SaveBackupsList } from "../GameHub/SaveBackupsList";
-import { backupAgo, backupKey, nowStepText } from "./backupStatus";
+import { agoText, backupKey, nowStepText } from "./backupStatus";
+import { newestBackup, noteUsbBackup, readUsbDates, usbDateOf } from "./usbBackupDates";
 import { useLangStore } from "../../state/lang";
 import {
   convertSave,
@@ -203,6 +204,13 @@ export default function SavesScreen() {
   const [backingUp, setBackingUp] = useState<Set<string>>(() => new Set());
   // When the list was read: "2 hours ago" is counted from it.
   const [latestAt, setLatestAt] = useState(() => Date.now());
+  // When each save was last backed up to the USB drive from here: the engine's list has no USB.
+  const [usbDates, setUsbDates] = useState(() => readUsbDates());
+  const usbBackedUp = useCallback((on: string, e: SaveEntry) => {
+    const now = Date.now();
+    setUsbDates(noteUsbBackup(on, e.title_id, e.user_id, now));
+    setLatestAt(now);
+  }, []);
   // What each Back up now still open on the engine is doing, by game and user (#1039).
   const [nowSteps, setNowSteps] = useState<Map<string, NowStep>>(() => new Map());
   const loadLatest = useCallback(async () => {
@@ -932,6 +940,7 @@ export default function SavesScreen() {
       // manual mkdir needed.
       const jobId2 = await startTransferFile(hostZip, remoteZip, addr, null);
       await waitForJob(jobId2);
+      usbBackedUp(backupHost, entry);
       pushNotification(
         "success",
         withConsolePrefix(backupHost, tr("saves_notif_backed_up_usb", { id: entry.title_id }, "Backed up {id} to USB")),
@@ -1551,6 +1560,15 @@ export default function SavesScreen() {
               users={users}
               saves={allSaves ?? []}
               who={whoseName(restoreOf)}
+              // Backups on the PS5's USB drive are not in the list: a way to them (desktop app).
+              onLookUsb={
+                isTauriEnv()
+                  ? () => {
+                      setUsbPicker({ titleId: restoreOf.title_id });
+                      setRestoreOf(null);
+                    }
+                  : undefined
+              }
               onClose={() => {
                 setRestoreOf(null);
                 void loadLatest();
@@ -1851,7 +1869,13 @@ export default function SavesScreen() {
                       </>
                     )}
                     <span aria-hidden>·</span>
-                    <BackupStatus stamp={latest.get(backupKey(e.title_id, e.user_id)) ?? null} now={latestAt} />
+                    <BackupStatus
+                      newest={newestBackup(
+                        latest.get(backupKey(e.title_id, e.user_id)) ?? null,
+                        usbDateOf(usbDates, host ?? "", e.title_id, e.user_id),
+                      )}
+                      now={latestAt}
+                    />
                     {link && (
                       <>
                         <span aria-hidden>·</span>
@@ -2271,12 +2295,11 @@ function CopyFor({
   );
 }
 
-/** "Backed up 2 h ago" (good), or "Not backed up yet" (warning). */
-function BackupStatus({ stamp, now }: { stamp: string | null; now: number }) {
+/** "Backed up 2 h ago" or "Backed up to USB 2 h ago" (good), or "Not backed up yet" (warning). */
+function BackupStatus({ newest, now }: { newest: { at: number; usb: boolean } | null; now: number }) {
   const tr = useTr();
   const lang = useLangStore((s) => s.lang);
-  const ago = stamp ? backupAgo(stamp, now, lang) : null;
-  if (!ago) {
+  if (!newest) {
     return (
       <div className="mt-0.5 flex items-center gap-1 text-xs text-[var(--color-warn)]" data-testid="save-backup-status" data-backed-up="false">
         <AlertTriangle size={11} aria-hidden />
@@ -2287,7 +2310,9 @@ function BackupStatus({ stamp, now }: { stamp: string | null; now: number }) {
   return (
     <div className="mt-0.5 flex items-center gap-1 text-xs text-[var(--color-good)]" data-testid="save-backup-status" data-backed-up="true">
       <CheckCircle2 size={11} aria-hidden />
-      {tr("saves_backed_up_ago", { when: ago }, "Backed up {when}")}
+      {newest.usb
+        ? tr("saves_backed_up_usb_ago", { when: agoText(newest.at, now, lang) }, "Backed up to USB {when}")
+        : tr("saves_backed_up_ago", { when: agoText(newest.at, now, lang) }, "Backed up {when}")}
     </div>
   );
 }
@@ -2311,6 +2336,7 @@ function RestorePicker({
   users,
   saves,
   who,
+  onLookUsb,
   onClose,
 }: {
   host: string;
@@ -2318,6 +2344,7 @@ function RestorePicker({
   users: ProfileUser[];
   saves: SaveEntry[];
   who: string;
+  onLookUsb?: () => void;
   onClose: () => void;
 }) {
   const tr = useTr();
@@ -2345,13 +2372,26 @@ function RestorePicker({
           saves={saves}
           game={game}
           empty={
-            <p className="text-xs text-[var(--color-muted)]" data-testid="save-restore-none">
-              {tr(
-                "saves_restore_none",
-                undefined,
-                "No backups of this save yet. Press Back up now, or turn on Automatic backups above.",
+            <div className="flex flex-col items-start gap-2 text-xs text-[var(--color-muted)]" data-testid="save-restore-none">
+              <p>
+                {tr(
+                  "saves_restore_none",
+                  undefined,
+                  "No backups of this save yet. Press Back up now, or turn on Automatic backups above.",
+                )}
+              </p>
+              {onLookUsb && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<HardDrive size={12} />}
+                  onClick={onLookUsb}
+                  data-testid="save-restore-look-usb"
+                >
+                  {tr("saves_restore_look_usb", undefined, "Look on the USB drive")}
+                </Button>
               )}
-            </p>
+            </div>
           }
         />
       </div>

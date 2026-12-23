@@ -17,7 +17,11 @@ export function stampMs(stamp: string): number | null {
  *  stamp can't be read. */
 export function backupAgo(stamp: string, now: number, lang: string): string | null {
   const at = stampMs(stamp);
-  if (at === null) return null;
+  return at === null ? null : agoText(at, now, lang);
+}
+
+/** How long before `now` the moment `at` (both Unix ms) was, in the app's language. */
+export function agoText(at: number, now: number, lang: string): string {
   const secs = Math.round((at - now) / 1000);
   let rtf: Intl.RelativeTimeFormat;
   try {
