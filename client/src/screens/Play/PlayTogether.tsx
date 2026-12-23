@@ -198,7 +198,8 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   );
 }
 
-/** The TV, as the friend will see it: "Who's using this controller?" with Quick Play picked. */
+/** The TV, as the friend will see it: "Who's using this controller?" with Add User picked (the first
+ *  of the row; Play quickly is in its menu). */
 function TvHint() {
   const tr = useTr();
   return (
@@ -206,11 +207,11 @@ function TvHint() {
       <div className="rounded-md border-4 border-neutral-700 bg-gradient-to-b from-slate-800 to-slate-950 p-2 text-white">
         <p className="mb-2 text-center text-[10px] text-white/80">{tr("pt_tv_who", undefined, "Who's using this controller?")}</p>
         <div className="flex justify-center gap-1.5">
-          <span className="h-7 w-7 rounded-full bg-white/20" />
-          <span className="h-7 w-7 rounded-full bg-white/20" />
           <span className="flex h-7 items-center rounded-full bg-white px-2 text-[9px] font-semibold text-black ring-2 ring-sky-400">
-            {tr("pt_tv_quick", undefined, "Quick Play")}
+            {tr("room_ps5_add_user", undefined, "Add user")}
           </span>
+          <span className="h-7 w-7 shrink-0 rounded-full bg-white/20" />
+          <span className="h-7 w-7 shrink-0 rounded-full bg-white/20" />
         </div>
       </div>
       <div className="mx-auto h-1.5 w-12 rounded-b bg-neutral-700" />
@@ -1030,7 +1031,7 @@ export function PlayTogetherPanel({
           <Step n={3} title={tr("pt_step_tv", undefined, "On the TV")}>
             <TvHint />
             <p className="text-xs text-[var(--color-muted)]">
-              {tr("pt_step_tv_quick", undefined, "Each player presses PS and chooses Quick Play. You don't need to do anything.")}
+              {tr("pt_step_tv_add", undefined, "Each player presses PS and chooses Add User › Play quickly. You don't need to do anything.")}
             </p>
             <p className="text-xs text-[var(--color-muted)]">
               {tr(

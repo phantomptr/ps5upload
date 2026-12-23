@@ -695,6 +695,37 @@ fn tap(p: &mut Party, id: u64, b: u32, t: Instant) {
     p.saw_input(id, 0, t);
 }
 
+/// The player is told to press PS until it went through on their turn, and again only once ○
+/// closed the picker (not when it goes back from Add User's menu to the row).
+#[test]
+fn a_picking_player_is_asked_for_ps_until_it_went_through() {
+    let console = "10.88.1.9";
+    let mut p = room_with_users(console, None);
+    let t = Instant::now();
+    let a = player(&mut p, "Alex", 2, t);
+    let b = player(&mut p, "Bea", 3, t + Duration::from_millis(1));
+    p.tick_turns(t);
+    p.guest_mut(a).unwrap().trace.counts(1, 0);
+    let needs = |p: &Party, id: u64| {
+        let g = p.guests.iter().find(|g| g.id == id).unwrap();
+        p.pick_json(g, t)["needs_ps"] == true
+    };
+    assert!(needs(&p, a));
+    assert!(!needs(&p, b), "waiting their turn: nothing to press yet");
+    tap(&mut p, a, vpad::button::PS, t);
+    assert!(!needs(&p, a));
+    // Add User (one left), ✕ into its menu, ○ back to the row: the picker is still up.
+    tap(&mut p, a, vpad::button::LEFT, t);
+    tap(&mut p, a, vpad::button::CROSS, t);
+    tap(&mut p, a, vpad::button::CIRCLE, t);
+    assert!(!needs(&p, a));
+    // ○ on the row closes it: PS brings it up again.
+    tap(&mut p, a, vpad::button::CIRCLE, t);
+    assert!(needs(&p, a));
+    set_test_local_users(console, None);
+    set_host_user(console, None);
+}
+
 /// The cursor starts on the host's profile: ✕ there never reaches the PS5 (and the player is
 /// told); a step right off it lets ✕ through; back on the host's profile it is held again.
 #[test]

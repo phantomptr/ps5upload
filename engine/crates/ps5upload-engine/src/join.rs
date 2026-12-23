@@ -3991,6 +3991,7 @@ impl Party {
             // ✕ was just held back (`pick_guard`), and a user given them with no picker
             // (`auto_given`, with `plays_as`).
             "picker": self.pick_json(g, Instant::now())["picker"],
+            "needs_ps": self.pick_json(g, Instant::now())["needs_ps"],
             "pick_guard": self.pick_json(g, Instant::now())["pick_guard"],
             "auto_given": self.pick_json(g, Instant::now())["auto_given"],
             "queue": g.stats.queue.load(Ordering::Relaxed),

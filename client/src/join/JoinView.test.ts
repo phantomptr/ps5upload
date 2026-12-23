@@ -117,11 +117,11 @@ describe("guest page: room safety (13.1.10)", () => {
     expect(isPicking(st("queued"))).toBe(false);
     expect(isPicking(st(null))).toBe(true);
     expect(isPicking(st(null, { waitProfile: true }))).toBe(false);
-    expect(pickText(tr, st("picking"), false)).toBe("Press PS and choose Quick Play.");
-    expect(pickText(tr, st("picking"), true)).toBe("Tap the PS button at the bottom of the screen, then choose Quick Play.");
-    expect(pickText(tr, st("host_pick"), false)).toBe("That's the host's profile. Choose Quick Play.");
-    expect(pickText(tr, st("picking", { hostPick: true }), true)).toBe("That's the host's profile. Choose Quick Play.");
-    expect(pickText(tr, st("taken_user"), false)).toBe("That user is taken. Choose Quick Play.");
+    expect(pickText(tr, st("picking"), false)).toBe("Press PS and choose Add User › Play quickly.");
+    expect(pickText(tr, st("picking"), true)).toBe("Tap the PS button at the bottom of the screen, then choose Add User › Play quickly.");
+    expect(pickText(tr, st("host_pick"), false)).toBe("That's the host's profile. Choose Add User › Play quickly.");
+    expect(pickText(tr, st("picking", { hostPick: true }), true)).toBe("That's the host's profile. Choose Add User › Play quickly.");
+    expect(pickText(tr, st("taken_user"), false)).toBe("That user is taken. Choose Add User › Play quickly.");
     expect(waitProfileText(tr, st("queued", { queuePos: 1 }))).toBe("You're next: getting you ready to play…");
     expect(waitProfileText(tr, st("queued", { queuePos: 3 }))).toBe("You're number 3 in line.");
     expect(waitProfileText(tr, st("waiting_user"))).toBe("The host is setting up your controller…");
@@ -167,7 +167,9 @@ describe("the picker banner (engine picker / pick_guard, 13.1.13)", () => {
     const m = readServerMessage(JSON.stringify({ status: { player: 2, picker: true, pick_guard: { on_host: true, blocked: true, host: "Pat" }, auto_given: true } }));
     expect(m?.kind === "status" && m.status).toMatchObject({ picker: true, pickGuard: { onHost: true, blocked: true, host: "Pat" }, autoGiven: true });
     const old = readServerMessage(JSON.stringify({ status: { player: 2 } }));
-    expect(old?.kind === "status" && old.status).toMatchObject({ picker: null, pickGuard: null, autoGiven: false });
+    expect(old?.kind === "status" && old.status).toMatchObject({ picker: null, needsPs: false, pickGuard: null, autoGiven: false });
+    const ps = readServerMessage(JSON.stringify({ status: { player: 2, picker: true, needs_ps: true } }));
+    expect(ps?.kind === "status" && ps.status.needsPs).toBe(true);
   });
 
   it("says never pick the host's profile while the picker may be up, firmer once a ✕ was held back", () => {
@@ -177,6 +179,12 @@ describe("the picker banner (engine picker / pick_guard, 13.1.13)", () => {
     expect(pickerBanner(tr, { picker: true, pickGuard: { onHost: true, blocked: true, host: "Pat" }, host: "Ann" }, null)).toBe(
       "✕ was held back: you may be on Pat's profile, and picking it ends the game for everyone. Press left a few times to reach Add User, then press ✕.",
     );
+    // Their PS has not gone through: the TV asks nothing yet, so PS comes first (it was only told
+    // what not to pick, on a picker nobody saw).
+    expect(pickerBanner(tr, { picker: true, needsPs: true, pickGuard: null, host: "Ann" }, null)).toBe(
+      "Press PS to choose who you are, then pick Add User › Play quickly. Never pick Ann's profile: it ends the game for everyone.",
+    );
+    expect(pickerBanner(tr, { picker: true, needsPs: true, pickGuard: { onHost: true, blocked: true, host: "Pat" }, host: "Ann" }, null)).toContain("was held back");
     // No name anywhere: "the host".
     expect(pickerBanner(tr, { picker: true, pickGuard: null, host: null }, null)).toContain("Never pick the host's profile");
     expect(pickerBanner(tr, { picker: false, pickGuard: { onHost: true, blocked: true, host: "Pat" }, host: "Ann" }, "Ann")).toBeNull();

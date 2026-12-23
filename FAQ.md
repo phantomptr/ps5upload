@@ -443,7 +443,7 @@ Mbps**), or take 720p or 30 fps in Play › Settings › Picture.
 Your friend types a name (and the password, if the room has one and they didn't come from your
 invite) and waits while you press **Let in**. A **You are Player 2** chip (in the controller's
 light-bar colour) shows which player they are, and a note reminds them to press **PS** and pick
-**Quick Play** on the TV. On the PS5's home screen only you, the host, control the menus; in games
+**Add User › Play quickly** on the TV. On the PS5's home screen only you, the host, control the menus; in games
 their controller plays.
 
 - **Controls.** A controller connected to their device (USB or Bluetooth: press any button), or
@@ -520,7 +520,7 @@ their own PS5 or PS4 can join on its TV with PS5Upload Play (see "PS5Upload Play
 **Q: Can a friend who isn't at my place play together, or use a phone controller?**
 A Play Room, yes: the invite link works anywhere (12.1.0). Your friend needs nothing installed; the
 link opens in any browser, a phone on mobile data included. Send it, or let them scan the QR code;
-then, as at home, they type a name, you press **Let in**, and they pick **Quick Play** on the TV.
+then, as at home, they type a name, you press **Let in**, and they pick **Add User › Play quickly** on the TV.
 The link takes the shortest way by itself: your Wi-Fi when they're on it, Tailscale when you both
 use the Tailscale app, or the internet.
 
@@ -542,7 +542,7 @@ We don't support forwarding the engine's port on your router: its pages use plai
 
 **Q: How do I get my PS5 ready to host a Play Room?**
 Set up Remote Play in PS5Upload, and be in front: the PS5 should show your own user, the one your
-Remote Play is set up with, when you open the room. That's all; players choose **Quick Play** on
+Remote Play is set up with, when you open the room. That's all; players choose **Add User › Play quickly** on
 the PS5 when they join, so you don't need a user per friend. A PS5 takes 4 players at most, and you
 are Player 1. **Create room** checks this live under **Get your PS5 ready**.
 
@@ -3720,7 +3720,7 @@ can't turn that rule off. What works:
 1. Stream as a **second PS5 user** (**Play › Stream as another user…**, see the answer above), and
    when your controller at the PS5 asks who is using it, pick **your main user**, not the one
    Play streams as.
-2. In a Play Room, players choose **Quick Play** (see "Which PS5 user does a player play as?"), so a
+2. In a Play Room, players choose **Add User › Play quickly** (see "Which PS5 user does a player play as?"), so a
    player's controller never takes the stream's user. A ✕ on your profile never reaches the PS5,
    and if the stream stops anyway, the room offers **Restart with the same settings**.
 
@@ -4666,7 +4666,7 @@ friends at most.
   hold **+ R1** to talk, **+ □** the **Room menu** (chat, mic, volume).
 - Hold **OPTIONS + TOUCHPAD** for your friend's PS button (about a second; it sends one short press. "How do I press the PS button?" under Play has every other device).
 - Hold **L1 + R1 + OPTIONS + TOUCHPAD** to leave the game.
-- When the PS5 asks "Who's using this controller?", choose **Quick Play**.
+- When the PS5 asks "Who's using this controller?", choose **Add User › Play quickly**.
 
 The app opens on this list every time (press ✕ **Got it**), the Room menu's **Controls** shows it
 in a game, and Settings › **Controls** too. △ shows the same list, and Settings › **Show the controls while playing** keeps a reminder on

@@ -243,9 +243,9 @@ export function RoomReadyChecklist({
         </div>
         <p className="text-xs text-[var(--color-muted)]">
           {tr(
-            "room_need_intro_quick",
+            "room_need_intro_add",
             undefined,
-            "Friends pick Quick Play on your PS5 when they join. You don't need to make users for them.",
+            "Friends pick Add User › Play quickly on your PS5 when they join. You don't need to make users for them.",
           )}
         </p>
         <ul className="space-y-2.5">

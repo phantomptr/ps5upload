@@ -146,7 +146,7 @@ describe("Get your PS5 ready: each line says what to do next", () => {
 
   it("everything ready: two lines and the optional tip, nothing about users for players", () => {
     const out = html(ready(join([[ME, "PhantomPtr", true]], ME), { ...info, users: [info.users[0]] }));
-    expect(out).toContain("Friends pick Quick Play on your PS5 when they join. You don&#x27;t need to make users for them.");
+    expect(out).toContain("Friends pick Add User › Play quickly on your PS5 when they join. You don&#x27;t need to make users for them.");
     expect(out).toMatch(/data-testid="room-setup-left">Ready</);
     for (const id of ["rp", "front"]) expect(out).toMatch(new RegExp(`data-testid="room-setup-check-${id}" data-ok="yes"`));
     expect(out).not.toContain("room-setup-check-users");

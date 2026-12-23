@@ -496,7 +496,7 @@ test("a friend's browser joins, plays as Player 2, and survives a dropped connec
 
   allow();
   await expect(page.getByTestId("join-player")).toHaveText("You are Player 2");
-  await expect(page.getByTestId("join-picking")).toHaveText("Press PS and choose Quick Play.");
+  await expect(page.getByTestId("join-picking")).toHaveText("Press PS and choose Add User › Play quickly.");
   await expect(page.getByTestId("join-guide")).toContainText("On your controller, press PS once");
   await expect(page.getByTestId("join-pad")).toHaveText("Your controller is ready");
   await expect.poll(() => page.getByTestId("watch-canvas").evaluate((c) => (c as HTMLCanvasElement).width)).toBe(320);
@@ -709,6 +709,14 @@ test("while the PS5's picker may be up: one banner at the top, never the host's 
   await page.getByTestId("join-name").fill("Ben");
   await page.getByTestId("join-go").click();
   const banner = page.getByTestId("join-picker-banner");
+  // Their PS press has not brought the picker up yet: it comes first, with the button right there.
+  await expect(banner).toBeVisible({ timeout: 30_000 });
+  send({ picker: true, needs_ps: true, pick_guard: { on_host: true, blocked: false, host: "Ann" } });
+  await expect(banner).toContainText("Press PS to choose who you are, then pick Add User › Play quickly.");
+  await expect(page.getByTestId("join-picker-ps")).toBeVisible();
+  await page.getByTestId("join-picker-ps").click();
+  send({ picker: true, needs_ps: false, pick_guard: { on_host: true, blocked: false, host: "Ann" } });
+  await expect(page.getByTestId("join-picker-ps")).toHaveCount(0);
   await expect(banner).toHaveText("Never pick Ann's profile: it ends the game for everyone. Choose Add User › Play quickly.", { timeout: 30_000 });
   // The older hints and the guide card don't draw over the middle of the picture meanwhile.
   await expect(page.getByTestId("join-picking")).toHaveCount(0);
