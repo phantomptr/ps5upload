@@ -12436,6 +12436,7 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "cs_setup_other_ways_web": "Other ways: another payload",
 "bringup_desc_v3": "For every boot, once your playlists are set up in Payloads: runs your bring-up playlist (kstuff, ShadowMount+…), sends the helper, then runs your auto-loader playlist.",
 "connection_first_run_nudge_body_v3": "The setup wizard sends kstuff and ShadowMount+ (get the files from their project pages), then the helper, in the right order. If your console already loads kstuff itself (an autoloader, etaHEN), press Send helper instead.",
+"first_run_step3_hint_files_v3": "Download kstuff and ShadowMount+ (optional) here, or choose files you already have. They are sent to your PS5 in the right order with the recommended waits, then ps5upload's helper.",
 };
 
 export default en;

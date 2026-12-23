@@ -1,4 +1,5 @@
 import type { PayloadLocalEntry } from "../api/ps5";
+import { safeGetItem, safeSetItem } from "./safeStorage";
 
 /** The file the wizard sends for one payload of the chain: the one the user picked, else the copy
  *  already in the app's payload library (downloaded in Payloads › Library), else none. */
@@ -43,4 +44,32 @@ export function createRunTokens(): { start: () => () => boolean; cancel: () => v
       current += 1;
     },
   };
+}
+
+/** The files picked in the wizard, by console (which one it was, not its address) and payload: a
+ *  look at another screen used to lose them. */
+const FILES_KEY = "ps5upload.first_run_files.v1";
+
+function allFiles(): Record<string, Record<string, string>> {
+  try {
+    const v: unknown = JSON.parse(safeGetItem(FILES_KEY) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, Record<string, string>>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function pickedFilesFor(consoleKey: string): Record<string, string> {
+  const own = allFiles()[consoleKey];
+  if (!own || typeof own !== "object") return {};
+  return Object.fromEntries(Object.entries(own).filter((e): e is [string, string] => typeof e[1] === "string" && !!e[1]));
+}
+
+/** Keeps the picked file of one payload; null forgets it (the app's own copy is used again). */
+export function rememberPickedFile(consoleKey: string, payloadId: string, path: string | null): Record<string, string> {
+  const own = { ...pickedFilesFor(consoleKey) };
+  if (path) own[payloadId] = path;
+  else delete own[payloadId];
+  if (consoleKey) safeSetItem(FILES_KEY, JSON.stringify({ ...allFiles(), [consoleKey]: own }));
+  return own;
 }

@@ -44,6 +44,7 @@ async function setUp(
         const r = opts.status?.(u.searchParams.get("addr") ?? "") ?? { body: { error: "x", reason: "ava1_unreachable", power: "unreachable" }, code: 502 };
         return json(route, r.body, r.code);
       }
+      if (u.pathname === "/api/ps5/port-check") return json(route, { open: u.searchParams.get("port") === "9021", error: null });
       if (u.pathname === "/api/discover") {
         (asked.discover ??= []).push(body());
         return json(route, { ok: true, scanned_ms: 1, browsed_services: [], candidates: opts.candidates ?? [] });
@@ -116,3 +117,50 @@ for (const [name, status, heading, badge, button] of [
     expect(asked.send ?? []).toHaveLength(0);
   });
 }
+
+test("the setup wizard checks the known address by itself and downloads kstuff in place", async ({ page }) => {
+  // A desktop screen: a stand-in for the Tauri runtime.
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    let id = 0;
+    const calls: string[] = ((w as { __calls?: string[] }).__calls = []);
+    w.__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string) => {
+        calls.push(cmd);
+        if (cmd === "payload_check") return { reachable: false, engine: true, error: "x", reason: "helper_not_ava1", power: "awake", loader: "up" };
+        if (cmd === "payloads_local_inventory")
+          return (w as { __downloaded?: boolean }).__downloaded
+            ? [{ payload_id: "kstuff-echostretch", version: "v1.7", path: "/lib/kstuff.elf", size: 1, mtime: 1 }]
+            : [];
+        if (cmd === "engine_url_get") return window.location.origin;
+        return null;
+      },
+      transformCallback: () => ++id,
+      unregisterCallback: () => {},
+      convertFileSrc: (p: string) => p,
+      metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+      plugins: {},
+    };
+    w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  });
+  const downloads: string[] = [];
+  await setUp(page, { to: "/home" });
+  await page.route(
+    (u) => /\/api\/payloads\/[^/]+\/download/.test(u.pathname),
+    async (route) => {
+      downloads.push(new URL(route.request().url()).pathname);
+      await page.evaluate(() => ((window as unknown as { __downloaded: boolean }).__downloaded = true));
+      return json(route, { version: "v1.7", path: "/lib/kstuff.elf", file_name: "kstuff.elf", sha256: "", checksum: "none", replaced: "" });
+    },
+  );
+  await page.goto("/first-run", { waitUntil: "domcontentloaded" });
+  const send = main(page).getByRole("button", { name: /^Send \(kstuff/ });
+  // No press on Check: the second step is there.
+  await expect(send).toBeDisabled({ timeout: 30_000 });
+  await main(page).getByTestId("first-run-download-kstuff-echostretch").click();
+  await expect(main(page).getByText("the copy in the app (v1.7)")).toBeVisible();
+  await expect(send).toBeEnabled();
+  expect(downloads).toEqual(["/api/payloads/kstuff-echostretch/download"]);
+  // Nothing went to the PS5: that is the Send button's.
+  expect(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls.filter((c) => c === "payload_send"))).toEqual([]);
+});

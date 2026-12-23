@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   Sparkles,
   CheckCircle2,
   XCircle,
   CircleDashed,
+  Download,
   Send,
   ArrowRight,
   Cable,
@@ -21,7 +22,10 @@ import {
 } from "../../api/ps5";
 import { cleanConsoleAddress, hostOf, mgmtAddr } from "../../lib/addr";
 import { checkConsole, closedPortText, payloadManagerReadyText } from "../../lib/consoleCheck";
-import { chainFileFor, createRunTokens, settleBusyRows } from "../../lib/firstRunPayloads";
+import { chainFileFor, createRunTokens, pickedFilesFor, rememberPickedFile, settleBusyRows } from "../../lib/firstRunPayloads";
+import { downloadPayload, downloadsHere } from "../../api/payloadDownloads";
+import { PayloadSourceError } from "../../api/payloadSources";
+import { sourceProblemText } from "../Payloads/PayloadSources";
 import { openExternalUrl } from "../../lib/openExternalUrl";
 import { pickPath } from "../../lib/pickPath";
 import { runningChainPayloads, type ChainPayload } from "../../lib/runningChain";
@@ -33,7 +37,7 @@ import { useHelperReplaceGuard } from "../Connection/useHelperReplaceGuard";
 import { PageHeader, Button, Spinner } from "../../components";
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
-import { withConsolePrefix } from "../../state/roster";
+import { profileIdForHost, useRosterStore, withConsolePrefix } from "../../state/roster";
 import { humanizeCaught } from "../../lib/humanizeError";
 
 /**
@@ -42,8 +46,9 @@ import { humanizeCaught } from "../../lib/humanizeError";
  * Goal: take a brand-new user from "I just opened the app" to
  * "kstuff + ShadowMount+ + ps5upload all loaded and verified" in
  * one screen. The user downloads kstuff and
- * ShadowMount+ in Payloads › Library (or from their projects) and picks the files here (a copy
- * saved in the app's library is used when none is picked).
+ * ShadowMount+ here (into the app's library, as Payloads › Library does) or picks files they have.
+ * The console is checked as the screen opens, and the picked files are kept per console, so a look
+ * at another screen loses nothing.
  *
  * Sections (each gates the next):
  *   1. Connect       — ip + reachability (uses existing portCheck)
@@ -69,10 +74,6 @@ type StepState = "idle" | "busy" | "ok" | "fail";
 const KSTUFF_CURRENT = "kstuff-echostretch";
 const SMP_ID = "shadowmountplus";
 
-/** A check asked for just before committing a new address; the commit remounts this screen
- *  (each console has its own screens), so the new mount runs it. */
-let pendingFirstRunCheck = false;
-
 export default function FirstRunScreen() {
   const tr = useTr();
   const navigate = useNavigate();
@@ -93,7 +94,10 @@ export default function FirstRunScreen() {
   const [step3Detail, setStep3Detail] = useState<InstallStep[]>([]);
   // The kstuff and ShadowMount+ files the user picked; the library's copies (from an older
   // version of the app) stand in for a file not picked.
-  const [picked, setPicked] = useState<Record<string, string>>({});
+  const consoleKey = useRosterStore((s) => profileIdForHost(host, s.profiles)) ?? hostOf(host);
+  const [picked, setPicked] = useState<Record<string, string>>(() => pickedFilesFor(consoleKey));
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<Record<string, string>>({});
   const [inventory, setInventory] = useState<PayloadLocalEntry[]>([]);
   const [homepages, setHomepages] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -125,11 +129,29 @@ export default function FirstRunScreen() {
           { name: "All files", extensions: ["*"] },
         ],
       });
-      if (typeof p === "string" && p) setPicked((prev) => ({ ...prev, [id]: p }));
+      if (typeof p === "string" && p) setPicked(rememberPickedFile(consoleKey, id, p));
     } catch (e) {
       pushNotification("warning", tr("send_notif_picker_failed", undefined, "Couldn't open file picker"), {
         body: e instanceof Error ? e.message : String(e),
       });
+    }
+  };
+
+  /** The newest release of `id` into the app's own library, which the wizard then sends. */
+  const downloadChainFile = async (id: string) => {
+    if (downloading) return;
+    setDownloading(id);
+    setDownloadError((e) => ({ ...e, [id]: "" }));
+    try {
+      await downloadPayload(id);
+      const inv = await payloadsLocalInventory();
+      setInventory(Array.isArray(inv) ? inv : []);
+      setPicked(rememberPickedFile(consoleKey, id, null));
+    } catch (e) {
+      const why = e instanceof PayloadSourceError ? sourceProblemText(tr, e.problem) : humanizeCaught(e);
+      setDownloadError((prev) => ({ ...prev, [id]: why }));
+    } finally {
+      setDownloading(null);
     }
   };
 
@@ -151,19 +173,20 @@ export default function FirstRunScreen() {
       if (thenCheck) void handleCheck();
       return;
     }
-    const changed = await commitAddress(value, () => {
-      if (thenCheck) pendingFirstRunCheck = true;
-    });
+    // Each console has its own screens: the new address's own mount checks it.
+    const changed = await commitAddress(value);
     if (!changed) setHostDraft(host);
   };
+  // The address is known already: checked at once, coming back from another screen too.
   useEffect(() => {
-    if (!pendingFirstRunCheck) return;
-    pendingFirstRunCheck = false;
-    void handleCheck();
+    if (host.trim()) void handleCheck();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Bumped by typing and by each check: an answer about the address before is dropped. */
+  const checkRun = useRef(0);
   async function handleCheck() {
+    const mine = ++checkRun.current;
     if (!host?.trim()) {
       setStep1("fail");
       setStep1Msg(
@@ -186,6 +209,7 @@ export default function FirstRunScreen() {
     // The same check as the Connection screen: rest mode, a running helper with its loader
     // closed, Payload Manager, and why a probe failed.
     const check = await checkConsole(host);
+    if (mine !== checkRun.current) return;
     switch (check.kind) {
       case "loader":
         setStep1("ok");
@@ -452,6 +476,7 @@ export default function FirstRunScreen() {
               onBlur={() => void commitAndCheck(false)}
               onChange={(e) => {
                 setHostDraft(e.target.value);
+                checkRun.current += 1;
                 setStep1("idle");
                 setStep1Msg(
                   tr(
@@ -502,9 +527,9 @@ export default function FirstRunScreen() {
           >
             <p className="mb-3 text-xs text-[var(--color-muted)]">
               {tr(
-                "first_run_step3_hint_files_v2",
+                "first_run_step3_hint_files_v3",
                 undefined,
-                "Choose your kstuff and ShadowMount+ (optional) files here: download them in Payloads › Library or from their project pages. They are sent to your PS5 in the right order with the recommended waits, then ps5upload's helper.",
+                "Download kstuff and ShadowMount+ (optional) here, or choose files you already have. They are sent to your PS5 in the right order with the recommended waits, then ps5upload's helper.",
               )}
             </p>
             <ul className="mb-3 space-y-2">
@@ -535,6 +560,19 @@ export default function FirstRunScreen() {
                             )
                         : tr("first_run_file_none", undefined, "no file chosen")}
                     </span>
+                    {file?.from !== "library" && downloadsHere() ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<Download size={12} />}
+                        loading={downloading === id}
+                        onClick={() => void downloadChainFile(id)}
+                        disabled={downloading !== null || step3 === "busy"}
+                        data-testid={`first-run-download-${id}`}
+                      >
+                        {tr("payloads_download", undefined, "Download")}
+                      </Button>
+                    ) : null}
                     <Button
                       variant="secondary"
                       size="sm"
@@ -552,6 +590,11 @@ export default function FirstRunScreen() {
                         {tr("payloads_project_page", undefined, "Project page")}
                       </Button>
                     )}
+                    {downloadError[id] ? (
+                      <p role="alert" className="basis-full text-[var(--color-bad)]">
+                        {downloadError[id]}
+                      </p>
+                    ) : null}
                   </li>
                 );
               })}
