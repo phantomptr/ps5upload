@@ -85,13 +85,12 @@ vi.mock("../api/remote", () => ({
   },
 }));
 // The console of the moment: what the connection bar says when the install starts.
-// (Hoisted: the Upload form reads it as it loads.)
-const conn = vi.hoisted(() => ({
+const conn = {
   host: "10.0.0.2",
   payloadStatus: "up",
   ps5Kernel: null as string | null,
   runtimeByHost: {} as Record<string, { ps5Kernel: string | null }>,
-}));
+};
 vi.mock("./connection", () => ({ useConnectionStore: { getState: () => conn } }));
 // The roster the recorded install target is checked against.
 const roster = { profiles: [] as { id: string; name: string; host: string }[] };

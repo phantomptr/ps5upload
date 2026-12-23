@@ -303,6 +303,9 @@ function landInStashedDraft(pickedFor: string, path: string, patch: Partial<Uplo
   return true;
 }
 
+/** Where the console selected at start-up was last sent to (state/connection starts on this host). */
+const startDest = typeof window === "undefined" ? null : loadUploadDest(safeGetItem("ps5upload.host"));
+
 export const useUploadStore = create<UploadState>((set, get) => ({
   source: null,
   detecting: false,
@@ -316,7 +319,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
       ? true
       : safeGetItem("ps5upload.register_after_upload") !== "false",
   pkgChoice: typeof window === "undefined" ? "install" : loadPkgChoice(),
-  destinationVolume: loadUploadDest(useConnectionStore.getState().host)?.volume ?? null,
+  destinationVolume: startDest?.volume ?? null,
   // Default to /data/homebrew/ — the community-standard scan path
   // that third-party PS5 game scanners typically walk. Files landed
   // here are auto-discoverable by other PS5 tools the user might also
@@ -324,7 +327,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
   // users into a tool-specific subfolder and broke interop. Users with
   // a different preference can still edit the field; the change only
   // affects the first-launch default.
-  destinationSubpath: loadUploadDest(useConnectionStore.getState().host)?.subpath ?? "homebrew",
+  destinationSubpath: startDest?.subpath ?? "homebrew",
   excludeMode: "all",
   excludes: defaultExcludes,
 
