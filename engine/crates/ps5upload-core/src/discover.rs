@@ -117,6 +117,10 @@ mod confidence {
     /// running on that host — even stronger than the loader port,
     /// because nothing else binds 9120.
     pub const PAYLOAD_PORT_OPEN: u8 = 70;
+    /// :9120 and nothing else, while real PS5s on these networks answered by name: more likely
+    /// another machine that happens to use the port (a k3s node was one). Still shown, as a maybe:
+    /// a PS5 with Remote Play switched off does not answer.
+    pub const PORT_ONLY_BESIDE_PS5S: u8 = 40;
     /// The console answered Sony's own discovery as a PS5: it is one.
     pub const SAYS_PS5: u8 = 100;
     /// `_sonic-loader._tcp` mDNS service type seen for this host —
@@ -293,6 +297,7 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
     merge_asked(&mut candidates, asked, |ip| {
         tcp_probe(IpAddr::V4(ip), PS5_AVA1_PORT)
     });
+    doubt_port_only(&mut candidates);
 
     // Highest confidence first; by IP within that, so rows don't shuffle between runs.
     candidates.sort_by(|a, b| {
@@ -359,6 +364,20 @@ fn merge_asked(
         c.host_id = host_id;
         c.confidence = confidence::SAYS_PS5;
         c.likely_ps5 = true;
+    }
+}
+
+/// Where PS5s answered for themselves, a host known by our port alone is only a maybe.
+fn doubt_port_only(candidates: &mut [DiscoveredHost]) {
+    if !candidates.iter().any(|c| c.host_id.is_some()) {
+        return;
+    }
+    for c in candidates {
+        if c.host_id.is_none() && c.power.is_none() && c.confidence == confidence::PAYLOAD_PORT_OPEN
+        {
+            c.confidence = confidence::PORT_ONLY_BESIDE_PS5S;
+            c.likely_ps5 = false;
+        }
     }
 }
 
@@ -692,6 +711,37 @@ mod tests {
         );
         assert!(crate::payload_lifecycle::port_is_open(&addr, PROBE_TIMEOUT));
         assert_eq!(loader.connections(), 3);
+    }
+
+    #[test]
+    fn a_host_with_only_our_port_is_a_maybe_once_real_ps5s_answered() {
+        let host = |ip: &str, confidence, id: Option<&str>| DiscoveredHost {
+            ip: ip.into(),
+            hostname: None,
+            all_ips: vec![ip.into()],
+            services: vec![],
+            loader_port_open: confidence > 70,
+            payload_port_open: true,
+            confidence,
+            likely_ps5: true,
+            power: None,
+            host_id: id.map(Into::into),
+        };
+        // Nobody answered (no broadcast here): the port is all there is to go by.
+        let mut alone = vec![host("192.168.1.2", 70, None)];
+        doubt_port_only(&mut alone);
+        assert!(alone[0].likely_ps5);
+        let mut rows = vec![
+            host("192.168.1.2", 70, None),
+            host("192.168.1.3", 100, None), // its loader answers too
+            host("192.168.1.4", 100, Some("AA")),
+        ];
+        doubt_port_only(&mut rows);
+        assert_eq!(
+            rows.iter().map(|c| c.likely_ps5).collect::<Vec<_>>(),
+            [false, true, true]
+        );
+        assert_eq!(rows[0].confidence, 40);
     }
 
     #[test]

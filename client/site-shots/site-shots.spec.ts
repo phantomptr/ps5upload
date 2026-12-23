@@ -1471,8 +1471,7 @@ for (const lang of LANGS) {
             [lang] as const,
           );
           await page.goto(`/join/#${NET_FRAGMENT}`, { waitUntil: "domcontentloaded" });
-          // An invite asks how to join first; the picture is the in-browser name step.
-          await page.getByTestId("open-in-browser").first().click({ timeout: 30_000 });
+          // An invite opens on the name and "Play here".
           await expect(page.getByTestId("join-name-step")).toBeVisible({ timeout: 30_000 });
           await page.getByTestId("join-name").fill("Sam");
           await page.getByTestId("join-name").blur();
