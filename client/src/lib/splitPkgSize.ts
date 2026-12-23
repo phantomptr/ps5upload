@@ -1,9 +1,8 @@
-// The bytes a package takes with its split parts, from a listing of the folder it is in. Two
-// layouts exist: `Game.pkg` + `Game.pkg.0`, `Game.pkg.1`… (the engine's split-set parser) and
-// `Game_0.pkg`, `Game_1.pkg`… (sets named by part). A lone package is its own size.
-
-const SUFFIX_PART = /^(.*\.pkg)\.(\d+)$/i;
-const NAMED_PART = /^(.*)_(\d+)\.pkg$/i;
+// The bytes a package takes with its split parts, from a listing of the folder it is in. The
+// layouts: `Game.pkg` + `Game.pkg.0`, `Game.pkg.1`… (the engine's split-set parser), `Game_0.pkg`,
+// `Game_1.pkg`… (sets named by part) and `Game.pkg.001`, `Game.pkg.002`… A lone package is its own
+// size.
+import { countedPart, isFirstOfParts, NAMED_PART, SUFFIX_PART } from "./pkgParts";
 
 export interface ListedFile {
   name: string;
@@ -15,6 +14,15 @@ export interface ListedFile {
  *  so a set never counts twice. */
 export function splitPkgBytes(name: string, size: number, siblings: readonly ListedFile[]): number {
   let total = Math.max(0, size);
+  const counted = countedPart(name);
+  if (counted) {
+    if (!isFirstOfParts(name, siblings)) return total;
+    for (const s of siblings) {
+      const m = countedPart(s.name);
+      if (m && m.lead === counted.lead && m.width === counted.width && m.n > counted.n) total += Math.max(0, s.size);
+    }
+    return total;
+  }
   const named = NAMED_PART.exec(name);
   if (/\.pkg$/i.test(name) && !named) {
     const lower = name.toLowerCase();

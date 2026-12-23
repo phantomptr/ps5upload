@@ -7,7 +7,7 @@
  */
 import { formatBytes } from "../../lib/format";
 import { ApiError, call, callBlob } from "../api";
-import { partsErrorText } from "../../lib/pkgParts";
+import { isCountedFirst, partsErrorText } from "../../lib/pkgParts";
 import { deviceNameText } from "../../lib/consoleLeases";
 import { t } from "../strings";
 import { opCause, opResult, type OpEnd, type OpStatus } from "./opJob";
@@ -42,8 +42,13 @@ export interface PkgInfo {
   parts?: number;
 }
 
-/** "x.pkg" (any case). */
+/** "x.pkg" (any case), or a set's first part named "x.pkg.001". */
 export function isPkg(name: string): boolean {
+  return isSharePkg(name) || isCountedFirst(name);
+}
+
+/** "x.pkg" on a network share: a set is only read on the PS5's own drives. */
+export function isSharePkg(name: string): boolean {
   return /\.pkg$/i.test(name);
 }
 

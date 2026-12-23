@@ -6,7 +6,10 @@
  *   Game_0.pkg + Game_1.pkg, Game_2.pkg, ...  (also _00, _01: a number is spelled with the first
  *                                              one's width or with 1 to 3 digits)
  *
- * A later _N.pkg with a package header of its own is another package: it ends the set. The two
+ *   Game.pkg.001 + Game.pkg.002, ...          (counted from 1, or from 0: at least two digits, all
+ *                                              as wide as the first one's)
+ *
+ * A later _N.pkg with a package header of its own is another package: it ends the set. The
  * layouts never mix, and parts are taken in order up to the first number that is not there.
  *
  * The parts are only ever read. Each is opened without following a link, and has to be as long
@@ -26,6 +29,10 @@
 #define PKG_PARTS_WHY_MAX 320u
 
 typedef struct pkg_parts pkg_parts_t;
+
+/* `path` is named as the first part of a set that is counted (Game.pkg.001, Game.pkg.000): a package
+ * although it does not end in .pkg. */
+int pkg_parts_counted_first(const char *path);
 
 /* The set whose first part is `first` (an absolute path). A lone package is a set of one. NULL with
  * a token in *cause ("not_found", "not_a_file", "read_failed", "pkg_no_memory"). */

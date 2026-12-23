@@ -212,7 +212,7 @@ static int read_pkg(const char *path, char *norm, size_t cap, pkg_info_t *info, 
     unsigned i;
     const char *bad;
     pkg_parts_t *set;
-    if (!pkg_ends_with_ci(path, ".pkg")) {
+    if (!pkg_ends_with_ci(path, ".pkg") && !pkg_parts_counted_first(path)) {
         *cause = "pkg_not_pkg";
         return 400;
     }

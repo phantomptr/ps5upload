@@ -33,7 +33,7 @@ import {
 import { Spinner } from "../../components";
 import { menuKeyAction } from "../../lib/menuKeys";
 import { useBackDismiss } from "../../lib/systemBack";
-import { isInstallPackagePath } from "../../lib/pkgDropDedupe";
+import { isListedPackage } from "../../lib/bulkPkgInstall";
 import { isExtractableArchive } from "../../lib/archiveName";
 import type { Translator } from "../../state/lang";
 
@@ -359,7 +359,7 @@ export function buildRowActions(e: RowEntry, ctx: RowActionsContext): RowAction[
         run: () => ctx.verify(e),
       },
     );
-  if (!isDir && isInstallPackagePath(e.name))
+  if (!isDir && isListedPackage(e.name))
     actions.push({
       id: "install",
       icon: PackagePlus,
