@@ -3017,6 +3017,7 @@ upload_status_preparing_hint: "(building the file list and reading the first bat
 upload_wrapped_hint_intro: "This folder isn't a game on its own, but it contains a game folder inside:",
 upload_wrapped_hint_suffix: ". Did you mean to upload that one?",
 upload_mount_after_desc: "After the image lands on the PS5, the payload mounts it via the kernel's LVD backend. Off by default — turn on if you also want the image attached so the title shows up in the launcher immediately.",
+upload_mount_after_desc2: "Mounts the image once it is on the PS5, so its files can be used. Its row in the queue then offers to add the game to the home screen.",
 upload_mount_readonly_desc: "Recommended. Prevents the PS5 from writing save data into the image (which would silently corrupt the file on disk and break re-mount). Turn it off when you intend to edit the image — replacing files, adding DLC, or applying a backport patch — and remember those edits are permanent.",
 upload_dest_will_create: "If the destination folder doesn't exist yet on the PS5, it will be created when you start the upload.",
 dashboard: "Dashboard",

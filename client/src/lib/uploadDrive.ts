@@ -17,6 +17,7 @@ export interface UploadDest {
 }
 
 function load(): Record<string, UploadDest> {
+  if (typeof window === "undefined") return {};
   try {
     const parsed: unknown = JSON.parse(safeGetItem(STORAGE_KEY) ?? "{}");
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, UploadDest>) : {};

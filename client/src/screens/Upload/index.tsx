@@ -4385,8 +4385,8 @@ function MountAfterUploadCard({
             </div>
             <div className="mt-0.5 text-xs text-[var(--color-muted)]">
               {tr(
-                "upload_mount_after_desc",
-                "After the image lands on the PS5, the payload mounts it via the kernel's LVD backend. Off by default — turn on if you also want the image attached so the title shows up in the launcher immediately.",
+                "upload_mount_after_desc2",
+                "Mounts the image once it is on the PS5, so its files can be used. Its row in the queue then offers to add the game to the home screen.",
               )}
             </div>
           </div>

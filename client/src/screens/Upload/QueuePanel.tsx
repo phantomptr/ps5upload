@@ -83,6 +83,7 @@ import {
   canPauseItem,
   isInstallWork,
   failedBaseFor,
+  finishedGame,
   heldByBase,
   keptPackagePath,
   useUploadQueueStore,
@@ -93,6 +94,9 @@ import {
 import { isRemotePath } from "../../lib/remotePath";
 import { recoveryResendsHelper } from "../../lib/uploadRecovery";
 import { useTransferStore } from "../../state/transfer";
+import { useConnectionStore } from "../../state/connection";
+import { gamePath } from "../../lib/gamePage";
+import { useGameLaunch } from "../../lib/useGameLaunch";
 import { useUploadSettingsStore } from "../../state/uploadSettings";
 import {
   BottleneckLine,
@@ -919,6 +923,79 @@ export function FinishedRowNotes({
           </div>
         )
       )}
+    </>
+  );
+}
+
+/** Where a finished game leads: Play and its page once it is on the home screen, or the button that
+ *  puts it there. */
+function FinishedRowActions({ item }: { item: QueueItem }) {
+  const inRouter = useInRouterContext();
+  const connected = useConnectionStore((s) => s.host);
+  const game = finishedGame(item);
+  // Play acts on the connected console; another console's row is only listed here.
+  const here = hostOf(connected) === hostOf(item.addr);
+  if (!game && !item.homeScreenPath) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="queue-finished-actions">
+      {item.homeScreenPath && <AddToHomeButton id={item.id} />}
+      {game?.play && here && <PlayFinishedButton game={game} />}
+      {game && inRouter && <OpenGameButton titleId={game.titleId} />}
+    </div>
+  );
+}
+
+function PlayFinishedButton({ game }: { game: NonNullable<ReturnType<typeof finishedGame>> }) {
+  const tr = useTr();
+  const { launch, launchingId, dialogs } = useGameLaunch();
+  return (
+    <>
+      {dialogs}
+      <Button
+        variant="primary"
+        size="sm"
+        leftIcon={<Play size={12} />}
+        loading={launchingId !== null}
+        onClick={() => void launch({ titleId: game.titleId, titleName: game.name, source: game.source })}
+        data-testid="queue-play"
+      >
+        {tr("game_play_here", undefined, "Play")}
+      </Button>
+    </>
+  );
+}
+
+function OpenGameButton({ titleId }: { titleId: string }) {
+  const tr = useTr();
+  const navigate = useNavigate();
+  return (
+    <Button variant="secondary" size="sm" onClick={() => navigate(gamePath(titleId))} data-testid="queue-open-game">
+      {tr("game_open_page", undefined, "Open game page")}
+    </Button>
+  );
+}
+
+function AddToHomeButton({ id }: { id: string }) {
+  const tr = useTr();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const add = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await useUploadQueueStore.getState().addToHomeScreen(id);
+    } catch (e) {
+      setFailed(humanizeCaught(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button variant="primary" size="sm" loading={busy} onClick={() => void add()} data-testid="queue-add-home">
+        {tr("library_register", undefined, "Add to home screen")}
+      </Button>
+      {failed && <span className="basis-full text-xs text-[var(--color-bad)]">{failed}</span>}
     </>
   );
 }
@@ -1826,6 +1903,7 @@ export function QueueRow({
         </div>
       )}
       {item.status === "done" && !isInstall && <FinishedRowNotes item={item} />}
+      {item.status === "done" && <FinishedRowActions item={item} />}
       {keptPackagePath(item) && (
         <KeptPackageNote
           id={item.id}

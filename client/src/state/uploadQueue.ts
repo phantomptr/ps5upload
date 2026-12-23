@@ -85,7 +85,7 @@ import { clearForReplace, destInFolder, offersConflictActions } from "../lib/des
 import { existingCopyOf, materializeRemote, releaseCopy } from "../lib/materialize";
 import { staticTranslator as tx } from "../lib/trStatic";
 import { deviceNameText } from "../lib/consoleLeases";
-import { registerAfterUploadWarning } from "../lib/registerAfterUpload";
+import { libraryRefusesToo, registerAfterUploadWarning } from "../lib/registerAfterUpload";
 
 /** Failed status reads in a row (2 s apart) before a found install counts as lost. */
 const FIND_JOB_MAX_UNANSWERED = 150;
@@ -415,6 +415,12 @@ export interface QueueItem {
   /** Display name (or title id) the post-upload register produced when
    *  `registerAfterUpload` ran and succeeded. Null otherwise. */
   registeredAs: string | null;
+  /** The title ID of `registeredAs`: what Play starts. */
+  registeredId?: string | null;
+  /** Where a finished game folder, or an image mounted by the row, can be put on the home screen
+   *  from (`addToHomeScreen`), while it is not there yet. Null when there is nothing to add: it is
+   *  on it, ShadowMount+ has it, or its layout can't be started. */
+  homeScreenPath?: string | null;
   /** Non-fatal warnings the post-upload mount surfaced — layout
    *  invalid (no sce_sys/param.json at root), kernel forced RO, etc.
    *  Pre-2.2.52 these warnings only appeared when the user mounted
@@ -576,6 +582,9 @@ interface QueueState {
   /** Deletes the partial file a single-file upload left when the drive filled up, and gives
    *  the row a new job id so its next attempt starts fresh. Throws with the console's reason. */
   discardPartial: (id: string) => Promise<void>;
+  /** Puts a finished row's game on the PS5's home screen (`homeScreenPath`). Throws with the
+   *  console's reason. */
+  addToHomeScreen: (id: string) => Promise<void>;
   /** Deletes the package copy a finished install left on the PS5 (`keptPackagePath`). False when
    *  it stays: Kraken Mount uses that file, or another row is about to install from it. Throws
    *  with the console's reason. */
@@ -922,6 +931,39 @@ export function keptPackagePath(
   if (it.sourceKind === "pkg") return it.resolvedDest || null;
   // A package that failed at its install and was retried from its copy (retryPatch).
   return it.install?.via === "library" ? it.install.path : null;
+}
+
+/** The game a finished row put on the PS5, to start it or open its page: a confirmed install, or a
+ *  folder or image on the home screen. `play` is false for an update or DLC and for an install that
+ *  may not start. Null for anything else. Pure. */
+export function finishedGame(it: QueueItem): { titleId: string; name: string; source: string | null; play: boolean } | null {
+  if (it.status !== "done") return null;
+  if (it.registeredId && it.registeredAs)
+    return { titleId: it.registeredId, name: it.registeredAs, source: it.mountedAt ?? it.resolvedDest, play: true };
+  if (it.installPhase !== "done" && it.installPhase !== "warn") return null;
+  const titleId = titleIdFromContentId(it.contentId ?? "");
+  return titleId
+    ? { titleId, name: it.displayName, source: null, play: it.installPhase === "done" && installOrderPriority(it) === 0 }
+    : null;
+}
+
+/** Puts a game folder on the PS5's home screen. */
+async function registerFolder(
+  addr: string,
+  path: string,
+  /** A mounted image is left as it is: the retry writes into the game's own files. */
+  mayPatch = true,
+): Promise<{ registeredAs: string; registeredId: string }> {
+  let res;
+  try {
+    res = await appRegister(addr, path);
+  } catch (e) {
+    if (!mayPatch) throw e;
+    // Some firmwares reject the plain register; the Library
+    // flow's DRM-type-patch retry usually lands it.
+    res = await appRegister(addr, path, { patchDrmType: true });
+  }
+  return { registeredAs: res.title_name?.trim() ? res.title_name : res.title_id, registeredId: res.title_id };
 }
 
 /** Whether a finished upload's source may be deleted ("Delete source after upload"). Not when
@@ -1608,6 +1650,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     mountedAt: string | null;
     mountWarnings: string[];
     registeredAs: string | null;
+    registeredId?: string | null;
+    homeScreenPath?: string | null;
     installPhase: QueueItem["installPhase"];
     installedTitle: string | null;
     installNote?: string | null;
@@ -1867,6 +1911,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           }
         }
         let mountedAt: string | null = null;
+        let homeScreenPath: string | null = null;
         const mountWarnings: string[] = [];
         // Re-check liveness before initiating the mount. Without this,
         // a Stop click between the engine's done-snapshot arrival and
@@ -1936,6 +1981,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 readOnly: item.mountReadOnly,
               });
               mountedAt = mounted.mount_point;
+              // Offered on the row, not done by itself.
+              if (mounted.layout_valid !== false) homeScreenPath = mounted.mount_point;
               // Surface non-fatal mount diagnostics — same warnings the
               // Library row's Mount button shows.
               if (mounted.layout_valid === false) {
@@ -1977,6 +2024,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         // failure lands in mountWarnings (the row's existing warning list)
         // rather than failing an upload whose bytes are already committed.
         let registeredAs: string | null = null;
+        let registeredId: string | null = null;
+        if (item.sourceKind === "game-folder") homeScreenPath = snap.dest ?? item.resolvedDest;
         if (
           isLive() &&
           item.sourceKind === "game-folder" &&
@@ -1984,22 +2033,13 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         ) {
           const finalDest = snap.dest ?? item.resolvedDest;
           try {
-            let res;
-            try {
-              res = await appRegister(item.addr, finalDest);
-            } catch {
-              // Some firmwares reject the plain register; the Library
-              // flow's DRM-type-patch retry usually lands it.
-              res = await appRegister(item.addr, finalDest, {
-                patchDrmType: true,
-              });
-            }
-            registeredAs = res.title_name?.trim()
-              ? res.title_name
-              : res.title_id;
+            ({ registeredAs, registeredId } = await registerFolder(item.addr, finalDest));
+            homeScreenPath = null;
           } catch (e) {
             // The helper's reason in words; the Library pointer only where the Library could.
-            mountWarnings.push(registerAfterUploadWarning(e instanceof Error ? e.message : String(e)));
+            const raw = e instanceof Error ? e.message : String(e);
+            mountWarnings.push(registerAfterUploadWarning(raw));
+            if (libraryRefusesToo(raw)) homeScreenPath = null;
           }
         }
         // Pkg finisher (the queue merge): once the .pkg lands in the staging
@@ -2266,6 +2306,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           mountedAt,
           mountWarnings,
           registeredAs,
+          registeredId,
+          homeScreenPath,
           installPhase,
           installedTitle,
         };
@@ -2494,6 +2536,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
             mountedAt,
             mountWarnings,
             registeredAs,
+            registeredId,
+            homeScreenPath,
             installPhase,
             installedTitle,
             installNote,
@@ -2518,6 +2562,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
               mountedAt,
               mountWarnings,
               registeredAs,
+              registeredId: registeredId ?? null,
+              homeScreenPath: homeScreenPath ?? null,
               installPhase,
               installedTitle,
               installNote: installNote ?? null,
@@ -3524,6 +3570,22 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       scheduleSave();
     },
 
+    async addToHomeScreen(id) {
+      const item = get().items.find((it) => it.id === id);
+      if (!item?.homeScreenPath) return;
+      const isFolder = item.sourceKind === "game-folder";
+      const done = await registerFolder(item.addr, item.homeScreenPath, isFolder);
+      set((s) => ({
+        items: patchItem(s.items, id, {
+          ...done,
+          homeScreenPath: null,
+          // A folder's only warning is that this had not worked.
+          ...(isFolder ? { mountWarnings: [] } : {}),
+        }),
+      }));
+      scheduleSave();
+    },
+
     async deleteKeptPackage(id) {
       const item = get().items.find((it) => it.id === id);
       const path = item ? keptPackagePath(item) : null;
@@ -3902,6 +3964,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     retryWithPassword: () => false,
     discardPartial: () => Promise.resolve(),
     deleteKeptPackage: () => Promise.resolve(false),
+    addToHomeScreen: () => Promise.resolve(),
     replaceDestination: () => Promise.resolve(),
     uploadElsewhere: () => false,
     resumeFailedRecoverable: () => Promise.resolve(0),
