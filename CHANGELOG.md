@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 13.1.57
 
 - **PS5Upload no longer starts things on your PS5 through Payload Manager by itself (#903).** When the PS5's payload loader (port 9021) was closed, the app started its own copy through Payload Manager as soon as it was opened, and one PS5 Pro shut down right after that. It now leaves a closed loader alone, and only a press on **Send helper** can go through Payload Manager. A helper that is running is no longer replaced that way: the app keeps it and tells you to start elfldr first. Why the PS5 shut down isn't proven. Thanks to Casaca87 for the logs.
 - **The app leaves your PS5's payload loader alone (#903, #1312).** Until now it replaced elfldr with its own build after every helper start, on some PS5s while payloads were still starting. It no longer does. If you want that build, which can't get stuck after a dropped connection, choose it yourself: **Payloads › On this PS5 › elfldr › Use PS5Upload's loader**.
