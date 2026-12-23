@@ -10,6 +10,10 @@ use crate::throttle::{Escalation, Rule, Rules};
 /// The guest page's origin.
 pub const GUEST_PAGE_ORIGIN: &str = "https://ps5upload.phantomptr.com";
 
+/// The owner's homepage. Its page views are counted (site.rs), nothing else: this origin opens
+/// no room and joins none.
+pub const HOME_ORIGIN: &str = "https://phantomptr.com";
+
 /// The PS5Upload app's own pages (Tauri's WebView): `tauri://localhost` on macOS and iOS,
 /// `http://tauri.localhost` on Android and Windows (`https://` when the app opts into it). The
 /// app joins an internet invite from its page, so these are allowed by default next to the guest

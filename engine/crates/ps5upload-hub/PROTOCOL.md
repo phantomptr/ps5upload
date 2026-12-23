@@ -368,14 +368,17 @@ is not run on Fly (no UDP there).
 - `/ws/` is `/ws`. A request to `/ws` that is not a WebSocket upgrade gets 400, 405 or 426.
 - `GET /robots.txt`: `User-agent: *` / `Disallow: /`.
 - `POST /v`: a website page view (`src/site.rs`). Only from the site's origin
-  (`https://ps5upload.phantomptr.com`; any other origin, or none, gets 403). The body is at most
+  (`https://ps5upload.phantomptr.com`; any other origin except the homepage's, below, or none, gets 403). The body is at most
   512 bytes of JSON, `{"p": page path, "r": referring site's host}`; the hub adds 1 to the counter
   of (page, source), where the page is one of `/`, `/faq/`, `/rooms/` or `other`, and the source is
   the referrer sorted into a fixed list of names (`direct`, `site`, `google`, `reddit`, `github`
   and so on, else `other`). Nothing else is kept: no address, browser, cookie or id. A request
   with `DNT: 1` or `Sec-GPC: 1` is not counted (the page does not send one), and one client counts
   at most 30 views a minute. Always 204 (with the site's CORS header) unless the origin is wrong.
-- `GET /site-stats`: those counters as JSON, `{"started": unix seconds, "total": n, "views":
+  The owner's homepage (`https://phantomptr.com`) may send it too: its views are counted apart,
+  by its own fixed list of pages, and are only in the private metrics
+  (`hub_home_views_total{page,source}`), not in `/site-stats`. That origin can do nothing else here.
+- `GET /site-stats`: the PS5Upload site's counters as JSON, `{"started": unix seconds, "total": n, "views":
   {page: {source: n}}}`, totals since the hub started (they are in memory: a restart or a
   scale-to-zero stop starts them from 0 again, with a new `started`).
 - Anything else: 404. The hub's name is public, so scanners and crawlers ask for `/`, `/.env`

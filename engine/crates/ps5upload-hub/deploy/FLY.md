@@ -142,6 +142,8 @@ Reading it:
   snapshot also reads `GET /site-stats` (a lower bound: views between its last read and a stop
   are only in Prometheus). `hub_site_beacons_refused_total{why}` counts beacons not counted
   (`origin`, `size`, `rate`, `bad`, `dnt`).
+- `hub_home_views_total{page,source}`: the same for phantomptr.com, only here (not in
+  `/site-stats`, which is public).
 - `hub_http_strays_total{class=...}`: plain HTTP requests that were not a WebSocket to `/ws`,
   by class of path only. These are the 404s in Fly's HTTP status chart: the hub's name is in
   public certificate logs, so scanners and crawlers ask for `/`, `/.env`, `/phpinfo` and so on
