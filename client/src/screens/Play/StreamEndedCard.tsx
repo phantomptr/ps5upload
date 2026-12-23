@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { Button, Callout } from "../../components";
 import { useTr } from "../../state/lang";
+import { visibilityText } from "./PlayRoom/roomControls";
 import { joinApi, openRoomWithInvite, type JoinHostState, type StreamEnd } from "./playTogetherState";
 
 type Tr = ReturnType<typeof useTr>;
@@ -55,10 +56,13 @@ export async function closeEndedRoom(addr: string): Promise<JoinHostState | null
  */
 export function StreamEndedCard({
   end,
+  isPublic = false,
   onRestart,
   onCloseRoom,
 }: {
   end: StreamEnd;
+  /** The room was Public: Restart opens it to everyone again, so it is said here. */
+  isPublic?: boolean;
   /** Resolves to the engine's refusal (`too_many`), else null. */
   onRestart: () => Promise<string | null>;
   onCloseRoom: () => Promise<void>;
@@ -76,6 +80,11 @@ export function StreamEndedCard({
   return (
     <div data-testid="rp-stream-ended" data-reason={end.reason}>
       <Callout tone="warn" title={streamEndTitle(tr, end)}>
+        {isPublic && (
+          <p className="mt-1 text-sm" data-testid="rp-stream-ended-public">
+            {`${visibilityText(tr, "public").label}: ${visibilityText(tr, "public").hint}`}
+          </p>
+        )}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" variant="primary" disabled={busy} onClick={() => run(onRestart)} data-testid="rp-stream-ended-restart">
             {tr("rp_end_restart", undefined, "Restart with the same settings")}

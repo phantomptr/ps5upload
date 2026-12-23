@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { pairingFingerprint, pairingStale, usePlaySetupMarks } from "./playSetup";
+import { useRemotePlayStore } from "./remotePlay";
 
 const OLD = "00112233445566778899aabbccddeeff";
 const NEW = "ffeeddccbbaa99887766554433221100";
@@ -29,5 +30,26 @@ describe("a pairing the PS5 no longer recognises (#1009)", () => {
     expect(pairingStale(stale, "192.0.2.11", OLD)).toBe(false);
     expect(pairingStale(stale, "192.0.2.10", null)).toBe(false);
     expect(pairingStale(stale, "", OLD)).toBe(false);
+  });
+
+  const target = { host: "192.0.2.10", name: "PS5", registKey: OLD, rpKey: "00" };
+
+  it("is marked when the PS5 refuses it, with no press: Home and Set up say pair again too", () => {
+    for (const code of ["keys", "pairing_unknown"]) {
+      usePlaySetupMarks.setState({ stale: {} });
+      useRemotePlayStore.setState({ target, error: null });
+      useRemotePlayStore.setState({ error: { code, detail: "" } });
+      expect(pairingStale(usePlaySetupMarks.getState().stale, target.host, OLD), code).toBe(true);
+    }
+    usePlaySetupMarks.setState({ stale: {} });
+    useRemotePlayStore.setState({ error: { code: "unreachable", detail: "" } });
+    expect(usePlaySetupMarks.getState().stale).toEqual({});
+  });
+
+  it("is not stale any more once a picture comes through with it", () => {
+    usePlaySetupMarks.getState().markPairingStale(target.host, OLD);
+    useRemotePlayStore.setState({ target, error: null, phase: "connecting" });
+    useRemotePlayStore.setState({ phase: "playing" });
+    expect(usePlaySetupMarks.getState().stale).toEqual({});
   });
 });

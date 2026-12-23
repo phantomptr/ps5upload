@@ -390,6 +390,12 @@ export function JoinAFriend({
           session={session}
           inApp
           onLeave={() => useJoinStore.getState().clear()}
+          // Back to the form, whose first box takes a code or another link.
+          codeBox={
+            <Button variant="primary" size="md" className="w-full" onClick={() => useJoinStore.getState().clear()} data-testid="join-ended-code-open">
+              {tr("rooms_code_link", undefined, "Join with a code/link")}
+            </Button>
+          }
           onAgain={() => {
             const link = lastLink;
             useJoinStore.getState().clear();

@@ -1,5 +1,5 @@
 import { DoorOpen, Keyboard, LayoutGrid, ListChecks, LogIn, MonitorPlay, MonitorSmartphone, Users } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { Button, PageHeader, SegmentedControl } from "../../components";
@@ -9,7 +9,7 @@ import { useRemotePlayStore } from "../../state/remotePlay";
 import { useConnectionStore } from "../../state/connection";
 import { engineIsOnThisDevice } from "../../state/engine";
 import { useRosterStore } from "../../state/roster";
-import { useStreamLaunch } from "./game/streamLaunch";
+import { useStreamLaunch, waitingAsk } from "./game/streamLaunch";
 import { usePlaySetup } from "./setup/usePlaySetup";
 import { COARSE_QUERY, COMPACT_QUERY, useMedia } from "./immersive";
 import { StreamPanel } from "./StreamPanel";
@@ -23,6 +23,7 @@ import { NoPs5Card } from "./NoPs5";
 import { RoomsOpenLine } from "../../components/RoomsOpenLine";
 import { AnotherDevice } from "./AnotherDevice";
 import { SelfPlayLine } from "./SelfPlayLine";
+import { hostOf } from "../../lib/addr";
 import { PLAY_TAB_KEY as TAB_KEY } from "../../lib/consoleRoutes";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 
@@ -89,6 +90,18 @@ export default function PlayScreen() {
       return next;
     });
   }, []);
+  // A stream (or a game on it) asked for on another screen plays on Play here, whatever tab was
+  // open last: only that tab takes the request, and "Your room" is about opening a room. A room's
+  // own stream on that console keeps its tab.
+  const askedAt = useStreamLaunch((s) => waitingAsk(s)?.at ?? 0);
+  const [askSeen, setAskSeen] = useState(0);
+  if (askedAt && askedAt !== askSeen) {
+    setAskSeen(askedAt);
+    const rp = useRemotePlayStore.getState();
+    const roomsOwn =
+      mode === "together" && streaming && hostOf(rp.target?.host ?? "") === waitingAsk(useStreamLaunch.getState())?.host;
+    if (mode !== "mine" && !roomsOwn) setModeNow("mine");
+  }
   // Another PS5 picked at the top while on Another device (lib/consoleRoutes staysOnConsoleSwitch):
   // that PS5's own Play shows the same tab. Each PS5 keeps its screens, and this runs whenever
   // they come on show.
@@ -105,6 +118,22 @@ export default function PlayScreen() {
     setMode(modeParam);
     setParams({}, { replace: true });
   }, [modeParam, setParams, setMode]);
+  // /play?share=1 (a "Share your screen" button elsewhere): Play here with that panel open. Nothing is
+  // started or shared by it: its two choices do that.
+  const shareParam = params.get("share") === "1";
+  const [shareAsked, setShareAsked] = useState(0);
+  useEffect(() => {
+    if (!shareParam) return;
+    setMode("mine");
+    setShareAsked((n) => n + 1);
+    setParams({}, { replace: true });
+  }, [shareParam, setParams, setMode]);
+  // Seen there: coming back to Play here later doesn't open it again.
+  const modeWas = useRef(mode);
+  useEffect(() => {
+    if (modeWas.current === "mine" && mode !== "mine") setShareAsked(0);
+    modeWas.current = mode;
+  }, [mode]);
   // Play together is the same stream as Play my PS5 with its invite panel (StreamPanel stays
   // mounted between the two, so switching never touches the stream). The stream bar's button
   // and the menu switch here and back.
@@ -246,7 +275,7 @@ export default function PlayScreen() {
           {/* Play my PS5 with none added: say what works without one. Its Settings (controller,
               sound) stay below for a guest to set up. */}
           {!hasConsole && !tv && <NoPs5Card onRooms={() => setMode("rooms")} onCode={() => setMode("friend")} />}
-          <StreamPanel together={mode === "together"} onTogether={onTogether} tvFull={tv} />
+          <StreamPanel together={mode === "together"} onTogether={onTogether} tvFull={tv} shareAsked={shareAsked} />
         </>
       )}
     </div>

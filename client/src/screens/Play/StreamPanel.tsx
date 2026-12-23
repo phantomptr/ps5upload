@@ -18,6 +18,7 @@ import {
   Lock,
   Minimize,
   Monitor,
+  MonitorUp,
   MonitorOff,
   MonitorPlay,
   MoreHorizontal,
@@ -38,7 +39,7 @@ import { useTr } from "../../state/lang";
 import { phaseText } from "../../lib/rpPhaseText";
 import { useAndroidPipStore } from "../../lib/androidPip";
 import { useRosterStore } from "../../state/roster";
-import { usePlaySetupMarks } from "../../state/playSetup";
+import "../../state/playSetup";
 import { chosenRpUser, rpUsersOf } from "../../lib/rpUsers";
 import { rpUserLabel, rpUserOption } from "./setup/PairedUsers";
 import { useRpUserPlaces } from "./useRpUserPlaces";
@@ -100,8 +101,10 @@ import { linuxSoftwareVideo, linuxSoftwareVideoAfterCrash } from "../../lib/vide
 import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel, RoomClosedCard } from "./PlayTogether";
+import { shownVisibility } from "../../lib/room/room";
+import { ShareScreenPanel, shareScreenText, type ShareTo } from "./ShareScreen";
 import { PlayTogetherStart, togetherStartKind } from "./PlayTogetherStart";
-import { clearPendingRoom, friendsIn, seatAsks, useJoinHost } from "./playTogetherState";
+import { EMPTY_JOIN, clearPendingRoom, friendsIn, seatAsks, useJoinHost } from "./playTogetherState";
 import { closeEndedRoom, restartRoom, StreamEndedCard } from "./StreamEndedCard";
 
 /** Errors that only say the stream ended: the restart card says it better while a room was open. */
@@ -190,7 +193,7 @@ import { RpPasscodeBox } from "./RpPasscodeBox";
 import { pressClosedSettings, SETTINGS_OPENER, SettingsDrawer } from "./SettingsDrawer";
 import { CaptureVideo } from "./CaptureVideo";
 import { beforeRemotePlay, useRpBlockers } from "../../state/rpBlockers";
-import { useRpQualityStore } from "../../state/rpQuality";
+import { above720, useRpQualityStore } from "../../state/rpQuality";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -499,10 +502,13 @@ export function StreamPanel({
   together = false,
   onTogether,
   tvFull = false,
+  shareAsked = 0,
 }: {
   /** TV mode (#976): a stream fills the screen as soon as it starts here, and again each time
    *  this screen is opened while it plays (Resume). */
   tvFull?: boolean;
+  /** /play?share=1 (another screen's "Share your screen"): each new number opens that panel. */
+  shareAsked?: number;
   /** Play › Play together is on show: before a stream, its Start and invite; during one, the
    *  Play Together panel with the picture. */
   together?: boolean;
@@ -520,8 +526,10 @@ export function StreamPanel({
   const error = useRemotePlayStore((s) => s.error);
   // A start is under way before it has a stream: looking for blockers, waiting for the PS5's slot.
   const blockersChecking = useRpBlockers((s) => !!s.checking);
+  const blockersHolding = useRpBlockers((s) => !!(s.held || s.waiting || s.pausing));
   const slotWait = useRpQualityStore((s) => !!s.switching);
   const startHeld = blockersChecking || slotWait;
+  const lastQuality = useRemotePlayStore((s) => s.lastQuality);
   const stats = useRemotePlayStore((s) => s.stats);
   const light = useRemotePlayStore((s) => s.light);
   const prefs = useRemotePlayStore((s) => s.prefs);
@@ -539,6 +547,14 @@ export function StreamPanel({
   /** The Game panel over the picture (or under it, on a phone's page). */
   const [gameOpen, setGameOpen] = useState(false);
   const [phonesOpen, setPhonesOpen] = useState(false);
+  /** "Share your screen": its panel, and who the link is for once that was pressed. */
+  const [shareOpen, setShareOpen] = useState(shareAsked > 0);
+  const [shareTo, setShareTo] = useState<ShareTo | null>(null);
+  const [shareSeen, setShareSeen] = useState(shareAsked);
+  if (shareSeen !== shareAsked) {
+    setShareSeen(shareAsked);
+    if (shareAsked) setShareOpen(true);
+  }
   /** Play Together (#641): friends as Player 2–4. */
   const [togetherOpenHere, setTogetherOpenHere] = useState(false);
   /** The host closed the room: the panel shows that instead of opening a new room by itself. */
@@ -637,6 +653,24 @@ export function StreamPanel({
   // Play Together on the console streaming (whichever it is): its friends, asks and invite.
   const [joinHost, setJoinHost] = useJoinHost(streaming, target?.host ?? null);
   const friendsPlaying = friendsIn(joinHost).length;
+  // A room opens only when it was asked for (Open room, the stream bar's Play Room button, Restart
+  // with the same settings): looking at "Your room" while playing shows what would open instead.
+  // One that is open shows at once. Not asked any more once Your room is left.
+  const [roomAsked, setRoomAsked] = useState(false);
+  const roomOpen = joinHost.open;
+  useEffect(() => {
+    if (!togetherOpen) setRoomAsked(false);
+    // (Kept through "Lower to" and other restarts, where the room is not read for a moment.)
+    else if (roomOpen) setRoomAsked(true);
+  }, [togetherOpen, roomOpen]);
+  /** Play Room pressed: the last room again, straight away; one that was Public is shown first
+   *  (it is never opened without its owner seeing that it is public). */
+  const askForRoom = () => {
+    const seen = joinHost !== EMPTY_JOIN && shownVisibility(joinHost.roomSaved?.visibility ?? "private") !== "public";
+    setTogetherOpen(true);
+    setRoomClosed(false);
+    if (seen) setRoomAsked(true);
+  };
   // The host's stream ended with a room open (engine `stream_end`, 13.1.13): read while nothing
   // streams, for the console it streamed (or the one picked here after a reload). Never started
   // again by itself: the card asks.
@@ -1130,6 +1164,7 @@ export function StreamPanel({
     streamingHost: streaming && target ? hostOf(target.host) : null,
     // "busy" is waited out (startWhenFree): not a failure yet.
     streamFailed: !!error && error.code !== "busy",
+    starting: startHeld || blockersHolding || error?.code === "busy",
     // The console asked for is the selected one (the runner checks it is the connected one).
     startStream: async () => {
       if (streaming && !running) await switchHere();
@@ -1391,8 +1426,9 @@ export function StreamPanel({
     onTogether: () => {
       setMenuOpen(false);
       if (full) exitFull();
-      setTogetherOpen(true);
+      askForRoom();
     },
+    onShare: () => openShare(),
     onGame: () => {
       setMenuOpen(false);
       setSettingsOpen(false);
@@ -1710,6 +1746,7 @@ export function StreamPanel({
                   onClick={() => {
                     if (full) exitFull();
                     setTogetherOpen(false);
+                    setShareOpen(false);
                     setPhonesOpen((v) => !v);
                   }}
                   testId="rp-phones"
@@ -1724,7 +1761,8 @@ export function StreamPanel({
                   onClick={() => {
                     if (full) exitFull();
                     setPhonesOpen(false);
-                    setTogetherOpen(!togetherOpen);
+                    if (togetherOpen) setTogetherOpen(false);
+                    else askForRoom();
                   }}
                   testId="rp-together"
                 >
@@ -1938,6 +1976,14 @@ export function StreamPanel({
         </div>
   );
 
+  const openShare = () => {
+    setMenuOpen(false);
+    if (full) exitFull();
+    setPhonesOpen(false);
+    setTogetherOpen(false);
+    setShareTo(null);
+    setShareOpen(true);
+  };
   const togetherStart = togetherStartKind({
     otherStream: !!otherStream,
     streaming,
@@ -1945,6 +1991,32 @@ export function StreamPanel({
     host: profile?.host ?? null,
   });
 
+  const shareButton = (
+    <Button variant="secondary" size="md" leftIcon={<MonitorUp size={14} />} onClick={openShare} data-testid="share-screen-open">
+      {shareScreenText(tr)}
+    </Button>
+  );
+  const sharePanel = shareOpen && !togetherOpen && paired && (
+    <ShareScreenPanel
+      consoleHost={target?.host ?? profile?.host ?? null}
+      consoleName={profile?.name || profile?.host || ""}
+      to={shareTo}
+      streaming={running || startHeld}
+      playing={sessionPlaying}
+      onPick={(to) => {
+        setShareTo(to);
+        // No stream yet: the same Start as Play here's own (or its Show it here / switch).
+        if (running || startHeld) return;
+        void (togetherStart === "switch" ? switchHere() : togetherStart === "attach" ? start(true, elsewhere ?? undefined) : start());
+      }}
+      link={padLink}
+      onLink={setPadLink}
+      onClose={() => {
+        setShareOpen(false);
+        setShareTo(null);
+      }}
+    />
+  );
   return (
     <div className="space-y-3">
       {!running && togetherOpen && (
@@ -1962,13 +2034,15 @@ export function StreamPanel({
           }
           // Play my PS5's Start (or its Show it here / switch), the same code path; the room's
           // video format is for this stream alone.
-          onStart={(quality) =>
+          onStart={(quality) => {
+            setRoomAsked(true);
             void (togetherStart === "switch"
               ? switchHere(quality)
               : togetherStart === "attach"
                 ? start(true, elsewhere ?? undefined)
-                : start(false, undefined, quality))
-          }
+                : start(false, undefined, quality));
+          }}
+          paired={paired}
           // Remote Play on this PS5 that this page doesn't show: the room's first stage offers to
           // stop it (users can't be switched or added during Remote Play).
           streamingHere={togetherStart === "attach"}
@@ -2053,8 +2127,12 @@ export function StreamPanel({
             <Settings2 size={14} />
             {tr("rp_settings", undefined, "Settings")}
           </Button>
+          {paired && !shareOpen && !tvFull && shareButton}
         </div>
       )}
+      {/* While it plays: with its name, above the picture (on a phone it is in the menu). */}
+      {running && !togetherOpen && !shareOpen && !compact && !tvFull && !full && <div className="flex justify-end">{shareButton}</div>}
+      {sharePanel}
       {/* Which PS5 user Start streams as, and the way to a second one for playing on the couch
           (#1041). With several users the Play as picker names it. */}
       {!running && !togetherOpen && paired && (
@@ -2223,8 +2301,8 @@ export function StreamPanel({
         </Callout>
       )}
 
-      {/* Play together says so with no console at all too: Start and invite is greyed out. */}
-      {(profile || togetherOpen) && !paired && !running && (
+      {/* (Your room says it on its own card.) */}
+      {profile && !togetherOpen && !paired && !running && (
         <Callout
           tone="info"
           title={tr("play_not_ready", undefined, "Set up Play for this console first")}
@@ -2245,6 +2323,7 @@ export function StreamPanel({
       {streamEnd && endAddr && (
         <StreamEndedCard
           end={streamEnd}
+          isPublic={shownVisibility(endState.roomSaved?.visibility ?? "private") === "public"}
           onRestart={async () => {
             // Same console, user and video format as the last start; then the room again (the
             // engine kept its settings and code) and its panel, so players reconnect.
@@ -2258,6 +2337,7 @@ export function StreamPanel({
               setJoinHost(r.state);
               setRoomClosed(false);
               setTogetherOpen(true);
+              setRoomAsked(true);
             }
             return r.error;
           }}
@@ -2278,28 +2358,33 @@ export function StreamPanel({
           action={
             errorHere.code === "rp_off" && rpOffSignedIn !== true ? (
               <OpenSignInStep />
-            ) : errorHere.code === "keys" ? (
-              <Button size="sm" variant="primary" onClick={() => navigate("/play/setup")} data-testid="rp-err-pair-again">
-                {tr("play_setup_title", undefined, "Set up Play")}
-              </Button>
-            ) : errorHere.code === "pairing_unknown" && profile ? (
-              // The PS5 forgot the pairing (#1009): Set up for this console, with the old pairing
-              // marked stale so the pair step opens. The keys stay until a new pairing replaces them.
+            ) : (errorHere.code === "keys" || errorHere.code === "pairing_unknown") && profile ? (
+              // The PS5 did not take the pairing (#1009): Set up for this console, whose pair step
+              // is open (state/playSetup marked it stale as the error came). The keys stay until a
+              // new pairing replaces them.
               <Button
                 size="sm"
                 variant="primary"
                 onClick={() => {
-                  if (profile.wake_regist_key) {
-                    usePlaySetupMarks.getState().markPairingStale(profile.host, profile.wake_regist_key);
-                  }
                   if (useRosterStore.getState().active_id !== profile.id) {
                     useRosterStore.getState().setActive(profile.id);
                   }
                   navigate("/play/setup");
                 }}
-                data-testid="rp-err-pairing-unknown"
+                data-testid={errorHere.code === "keys" ? "rp-err-pair-again" : "rp-err-pairing-unknown"}
               >
                 {tr("rp_err_pairing_unknown_action", undefined, "Pair again")}
+              </Button>
+            ) : errorHere.code === "video_refused" && above720({ sessionQuality: lastQuality, prefs }) ? (
+              // For this session only: Settings keep the picture the person chose.
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={startHeld}
+                onClick={() => void start(false, undefined, { ...(lastQuality ?? {}), res: "1280x720" })}
+                data-testid="rp-err-start-720"
+              >
+                {tr("rp_err_start_720", undefined, "Start at 720p")}
               </Button>
             ) : sameUserEndMessage(tr, errorHere) ? (
               <SameUserEndAction />
@@ -2335,9 +2420,24 @@ export function StreamPanel({
         }) && <SameUserHeadsUp name={target?.userName ?? null} />}
 
       {togetherOpen && running && target && roomClosed && (
-        <RoomClosedCard onOpen={() => setRoomClosed(false)} onHide={() => setTogetherOpen(false)} />
+        <RoomClosedCard onOpen={askForRoom} onHide={() => setTogetherOpen(false)} />
       )}
-      {togetherOpen && running && target && !roomClosed && (
+      {togetherOpen && running && target && !roomClosed && !roomAsked && !roomOpen && joinHost !== EMPTY_JOIN && (
+        <PlayTogetherStart
+          live
+          host={target.host}
+          consoleName={target.name}
+          canStart
+          starting={false}
+          startLabel={tr("room_open_go", undefined, "Open room")}
+          onStart={() => {
+            inviteFocus.current = true;
+            setRoomAsked(true);
+          }}
+          playAs={null}
+        />
+      )}
+      {togetherOpen && running && target && !roomClosed && (roomAsked || roomOpen) && (
         <PlayTogetherPanel
           addr={target.host}
           state={joinHost}

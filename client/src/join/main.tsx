@@ -88,6 +88,7 @@ if (handoff) {
       lanUrl={lan ? lanTarget(lan, { key: net.key }) : null}
       hostKeys={friendKeys({ fp: net.fp })}
       me={me}
+      codeBox={<CodeBox source={{ base: hubHttpBase(net.hub, location), viaEngine: false }} onRoom={(r, code) => enterRoom(net.hub, r, code)} />}
     />,
   );
 } else if (pageGo && !hash.get("i")) {
@@ -106,19 +107,21 @@ if (handoff) {
   lanFlow();
 }
 
+/** The room a code named, on this page: its name step, with the code in the knock. */
+function enterRoom(hub: string, r: FoundRoom, code: string) {
+  const room: RoomFragment = { lobby: r.lobby, hub, host: null, tag: "", pw: r.pw, via: "rooms", code, ...(r.viewersMax > 0 ? { watch: "ask" as const } : {}) };
+  history.replaceState(null, "", roomFragment(room));
+  show(<JoinFlow key={r.lobby} url={hubSocketUrl(hub)} invite={null} host={null} room={room} />);
+}
+
 /** "Have a room code?" (ROOM_CODES.md), on the website with the public hub or on a self-hosted
  *  page with its own. A room it finds is joined here as one from the Rooms page, with the code in
  *  the knock (the password asked first). */
 function showCodeBox(hub: string) {
-  const join = (r: FoundRoom, code: string) => {
-    const room: RoomFragment = { lobby: r.lobby, hub, host: null, tag: "", pw: r.pw, via: "rooms", code, ...(r.viewersMax > 0 ? { watch: "ask" as const } : {}) };
-    history.replaceState(null, "", roomFragment(room));
-    show(<JoinFlow url={hubSocketUrl(hub)} invite={null} host={null} room={room} />);
-  };
   show(
     <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 text-white" data-join-ui="">
       <div className="w-full max-w-sm">
-        <CodeBox source={{ base: hubHttpBase(hub, location), viaEngine: false }} onRoom={join} />
+        <CodeBox source={{ base: hubHttpBase(hub, location), viaEngine: false }} onRoom={(r, code) => enterRoom(hub, r, code)} />
         {/* A self-hosted page: its own Rooms page beside it (#1166). The website's has its menu. */}
         {location.origin !== SITE && <RoomsLink />}
       </div>

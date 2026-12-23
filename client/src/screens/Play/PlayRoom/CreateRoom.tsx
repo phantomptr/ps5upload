@@ -86,9 +86,7 @@ export function CreateRoomFields({
   const playerIssue = player.trim() ? nameProblem(player, 1, 24) : null;
   const name = draft.name ?? saved?.name ?? "";
   const nameIssue = name.trim() ? nameProblem(name, 3, 32) : null;
-  // The name an empty field gets: "<your name>'s room", as the engine makes it.
-  const who = player.trim() && !playerIssue ? player.trim() : (saved?.playerDefault ?? "");
-  const namePlaceholder = who ? defaultRoomName(tr, who) : saved?.nameDefault || defaultName;
+  const namePlaceholder = emptyRoomName(tr, draft, saved, defaultName);
   const pw = draft.password ?? "";
   const pwShort = pw.length > 0 && pw.length < 4;
   // A password kept from the last room stays unless a new one is typed or it is removed here.
@@ -233,6 +231,18 @@ export function CreateRoomFields({
       {dialog}
     </div>
   );
+}
+
+/** The name an empty field gets: "<your name>'s room", as the engine makes it. */
+function emptyRoomName(tr: Tr, d: RoomDraft, saved: SavedRoom | null, defaultName: string): string {
+  const player = (d.player ?? saved?.player ?? "").trim();
+  const who = player && !nameProblem(player, 1, 24) ? player : (saved?.playerDefault ?? "");
+  return who ? defaultRoomName(tr, who) : saved?.nameDefault || defaultName;
+}
+
+/** What the room will be called. */
+export function roomNameShown(tr: Tr, d: RoomDraft, saved: SavedRoom | null, defaultName: string): string {
+  return (d.name ?? saved?.name ?? "").trim() || emptyRoomName(tr, d, saved, defaultName);
 }
 
 /** Approvals (design 3.1), the Advanced part: "Ask me", with two more ways in without asking.

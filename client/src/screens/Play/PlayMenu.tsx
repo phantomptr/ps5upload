@@ -6,6 +6,7 @@ import {
   Minimize,
   Monitor,
   MonitorOff,
+  MonitorUp,
   PictureInPicture2,
   Scaling,
   Settings2,
@@ -24,6 +25,7 @@ import { CaptureRow } from "./CaptureControls";
 import { GoLiveBarIcon } from "./GoLivePanel";
 import { useTouchFirst } from "./TouchControls";
 import { PsButton } from "./PsButton";
+import { shareScreenText } from "./ShareScreen";
 
 /** Volume, on the picture's bar and in the player menu (Settings has it too). Keys and presses
  *  on it never reach the pad. */
@@ -118,6 +120,7 @@ export function PlayMenu({
   onGame,
   onPsButton,
   onTogether,
+  onShare,
   onGoLive,
   goLiveHint,
 }: {
@@ -134,6 +137,8 @@ export function PlayMenu({
   onPsButton?: { send: () => void; done: () => void };
   /** Play Together (#641): friends as Player 2–4. */
   onTogether?: () => void;
+  /** "Share your screen": a link for someone to watch. */
+  onShare?: () => void;
   /** Stream (Go live): where the engine can, the web UI on a phone included (#731). */
   onGoLive?: () => void;
   /** The phone app, where Go live can't run: say where it does. */
@@ -244,6 +249,9 @@ export function PlayMenu({
             onClick={onTogether}
             testId="rp-menu-together"
           />
+        )}
+        {onShare && !inFull && (
+          <Tile label={shareScreenText(tr)} icon={<MonitorUp size={18} />} onClick={onShare} testId="rp-menu-share" />
         )}
         {onGoLive && !inFull && (
           <Tile

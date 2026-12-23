@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Users } from "lucide-react";
 
 import { useTr } from "../state/lang";
@@ -12,7 +12,9 @@ import type { NetPath } from "./netPath";
 import { defaultName, lastName, rememberName } from "./guestName";
 import { OpenOnWifi, useHubDown } from "./OpenOnWifi";
 import { ConsoleStep } from "./Ps5Page";
-import { JoinChooser, choiceNeeded } from "./JoinChooser";
+import { appOffered, OtherWays } from "./JoinChooser";
+import { OPEN_IN_KEY, markTabInBrowser } from "../components/OpenInAppGate";
+import { safeSetItem } from "../lib/safeStorage";
 import { SITE, handoffLink, playOnPs5Url, saveInvite } from "./ps5Handoff";
 import { hubHttpBase, readHubConfig, selfHostedHandoffHub } from "./hubConfig";
 import { sidewaysNow } from "../lib/pageFill";
@@ -83,6 +85,7 @@ export function JoinFlow({
   hostKeys,
   me = false,
   onCancel = backToRooms,
+  codeBox = null,
 }: {
   url: string;
   invite: string | null;
@@ -104,6 +107,8 @@ export function JoinFlow({
   /** "Play as me" (`&me=1`): the host's own private link. Joined at once as the host, no name
    *  step and no "How do you want to play?". */
   me?: boolean;
+  /** Where a room code can be typed when the link turns out not to work any more. */
+  codeBox?: ReactNode;
   /** Cancel on a room's name step (absent: back to the Rooms list it came from). */
   onCancel?: () => void;
 }) {
@@ -118,12 +123,11 @@ export function JoinFlow({
   // card said so, or the host's own page asking its engine. `watch`: what the last ask was.
   const [canWatch, setCanWatch] = useState(!!room?.watch);
   const [watch, setWatch] = useState(room?.watch === "go");
-  // A link opened in a browser starts on "How do you want to play?" (JoinChooser); a typed code
-  // on a host's own page has no link. Not after a reload while joined.
-  const [chose, setChose] = useState(false);
-  const [step, setStep] = useState<"choose" | "ps5" | "name">(() =>
-    (invite || room) && !me && !hasPlace(invite) && choiceNeeded() ? "choose" : "name",
-  );
+  // A link opened in a browser: the other ways into it (the app, their own PS5 / PS4) under Play
+  // here. A typed code on a host's own page has no link to hand on, and "Play as me" is this device's.
+  const [step, setStep] = useState<"name" | "ps5">("name");
+  const linked = (!!invite || !!room) && !me;
+  const [app] = useState(() => linked && appOffered());
   // "Play on my PS5 / PS4" on a self-hosted page with its own hub (#1166): the console is found
   // and handed the invite there. Null: the website's own page does it.
   const [ownHub, setOwnHub] = useState<string | null>(null);
@@ -165,6 +169,8 @@ export function JoinFlow({
     // A room from Rooms: the responsibility notice first, once per device (design 7B).
     if (room && room.via === "rooms" && !(await notice.ask())) return;
     setWatch(asViewer);
+    // This tab plays in the browser: a reload mid-game asks nothing.
+    markTabInBrowser();
     const role = asViewer ? { role: "viewer" as const } : {};
     const keys = room ? friendKeys({ lobby: room.lobby }) : (hostKeys ?? []);
     const t = room
@@ -218,6 +224,17 @@ export function JoinFlow({
   // This page has no store: the session is its own.
   useEffect(() => (session ? holdWhileJoined(session) : undefined), [session]);
 
+  // A join that worked here: this device plays in the browser from now on (the next link doesn't
+  // offer the app again).
+  useEffect(() => {
+    if (!session || me) return;
+    const seen = () => {
+      if (session.snapshot.stage.kind === "joined") safeSetItem(OPEN_IN_KEY, "browser");
+    };
+    seen();
+    return session.subscribe(seen);
+  }, [session, me]);
+
   const latestGo = useRef(go);
   useEffect(() => {
     latestGo.current = go;
@@ -248,6 +265,7 @@ export function JoinFlow({
         session={session}
         lanUrl={lanUrl}
         hubDown={hubDown}
+        codeBox={codeBox}
         onLeave={() => setSession(null)}
         onAgain={() => {
           session.stop();
@@ -277,6 +295,27 @@ export function JoinFlow({
     );
   }
 
+  const toPs5 = () => {
+    // The hub and the sealing need the website's own page: a page on the home network
+    // (http, another origin) hands the link over to it. A self-hosted page whose
+    // hub.json names the room's hub does it itself (#1166).
+    if (location.origin !== SITE) {
+      const link = handoffLink(location.href);
+      const linkHub = link?.net?.hub ?? link?.room?.hub;
+      const toSite = () => void (location.href = playOnPs5Url(location.href));
+      if (!linkHub || !window.isSecureContext) return toSite();
+      void readHubConfig(location.host).then((h) => {
+        const own = selfHostedHandoffHub(h, linkHub, window.isSecureContext);
+        if (!own) return toSite();
+        saveInvite(location.href);
+        setOwnHub(own);
+        setStep("ps5");
+      });
+      return;
+    }
+    saveInvite(location.href);
+    setStep("ps5");
+  };
   const shownHost = host ?? tr("join_host_fallback", undefined, "your friend");
   const nameStep = (
     <div className="flex min-h-[100dvh] items-center justify-center bg-black px-6 py-6 text-white" data-testid="join-name-step" data-join-ui="">
@@ -345,11 +384,10 @@ export function JoinFlow({
           data-testid="join-go"
           data-watch={watch ? "1" : undefined}
         >
-          {watch ? tr("rooms_watch_ask", undefined, "Ask to watch") : tr("join_button", undefined, "Join")}
+          {watch ? tr("rooms_watch_ask", undefined, "Ask to watch") : app ? tr("play_mode_mine", undefined, "Play here") : tr("join_button", undefined, "Join")}
         </button>
-        {/* Watching instead: no seat, no controller. Only where the host takes viewers and the
-            page started without the choice (it has Watch). */}
-        {canWatch && !watch && !chose && (
+        {/* Watching instead: no seat, no controller. Only where the host takes viewers. */}
+        {canWatch && !watch && (
           <button
             type="button"
             disabled={!name.trim() || (!!room?.pw && password.length < 4)}
@@ -360,6 +398,7 @@ export function JoinFlow({
             {tr("rooms_watch_ask", undefined, "Ask to watch")}
           </button>
         )}
+        {linked && <OtherWays appLink={typeof location === "undefined" ? "" : joinAppLink(location.href)} app={app} onPs5={toPs5} />}
         {/* A room is picked from the website's Rooms list: Cancel goes back to it. */}
         {room && (
           <button
@@ -393,41 +432,6 @@ export function JoinFlow({
       {notice.sheet}
     </div>
   );
-  if (step === "choose") {
-    return (
-      <JoinChooser
-        appLink={joinAppLink(location.href)}
-        canWatch={canWatch}
-        onChoose={(c) => {
-          if (c === "ps5") {
-            // The hub and the sealing need the website's own page: a page on the home network
-            // (http, another origin) hands the link over to it. A self-hosted page whose
-            // hub.json names the room's hub does it itself (#1166).
-            if (location.origin !== SITE) {
-              const link = handoffLink(location.href);
-              const linkHub = link?.net?.hub ?? link?.room?.hub;
-              const toSite = () => void (location.href = playOnPs5Url(location.href));
-              if (!linkHub || !window.isSecureContext) return toSite();
-              void readHubConfig(location.host).then((h) => {
-                const own = selfHostedHandoffHub(h, linkHub, window.isSecureContext);
-                if (!own) return toSite();
-                saveInvite(location.href);
-                setOwnHub(own);
-                setStep("ps5");
-              });
-              return;
-            }
-            saveInvite(location.href);
-            setStep("ps5");
-            return;
-          }
-          setWatch(c === "watch");
-          setChose(true);
-          setStep("name");
-        }}
-      />
-    );
-  }
   if (step === "ps5") {
     const inv = saveInvite(location.href);
     return (
@@ -436,7 +440,7 @@ export function JoinFlow({
           {inv && (
             <ConsoleStep
               invite={inv}
-              onBack={() => setStep("choose")}
+              onBack={() => setStep("name")}
               {...(ownHub ? { hub: ownHub, source: { base: hubHttpBase(ownHub, location), viaEngine: false }, qr: false } : {})}
             />
           )}

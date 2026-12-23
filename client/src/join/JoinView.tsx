@@ -92,11 +92,11 @@ export function isPicking(s: Pick<JoinStatus, "state" | "waitProfile" | "pick"> 
 /** What to do on the picker, in one line: Quick Play (after a wrong pick, why first). `touch`: the
  *  page's own controller is on screen, its PS button at the bottom. */
 export function pickText(tr: Tr, s: Pick<JoinStatus, "pick" | "hostPick"> | null, touch: boolean): string {
-  if (s?.pick === "host_pick" || s?.hostPick) return tr("join_pick_host", undefined, "That's the host's profile. Choose Quick Play.");
-  if (s?.pick === "taken_user") return tr("join_pick_taken", undefined, "That user is taken. Choose Quick Play.");
+  if (s?.pick === "host_pick" || s?.hostPick) return tr("join_pick_host_add", undefined, "That's the host's profile. Choose Add User › Play quickly.");
+  if (s?.pick === "taken_user") return tr("join_pick_taken_add", undefined, "That user is taken. Choose Add User › Play quickly.");
   return touch
-    ? tr("join_pick_quick_touch", undefined, "Tap the PS button at the bottom of the screen, then choose Quick Play.")
-    : tr("join_pick_quick", undefined, "Press PS and choose Quick Play.");
+    ? tr("join_pick_quick_touch_add", undefined, "Tap the PS button at the bottom of the screen, then choose Add User › Play quickly.")
+    : tr("join_pick_quick_add", undefined, "Press PS and choose Add User › Play quickly.");
 }
 
 /** 42 → "0:42". */
@@ -133,11 +133,18 @@ export function pickWarning(
 }
 
 /** The banner at the top while this player's PS5 picker may be up (an engine that says `picker`):
- *  never the host's profile, Add User › Play quickly instead; firmer once a ✕ on the host's
- *  profile was held back. Null when nothing is being picked. */
-export function pickerBanner(tr: Tr, s: Pick<JoinStatus, "picker" | "pickGuard" | "host"> | null, fallback: string | null): string | null {
+ *  press PS first, while theirs has not gone through (nothing on the TV asks them anything until
+ *  then); then never the host's profile, Add User › Play quickly instead; firmer once a ✕ on the
+ *  host's profile was held back. Null when nothing is being picked. */
+export function pickerBanner(tr: Tr, s: (Pick<JoinStatus, "picker" | "pickGuard" | "host"> & { needsPs?: boolean }) | null, fallback: string | null): string | null {
   if (!s?.picker) return null;
   const host = s.pickGuard?.host ?? s.host ?? fallback ?? tr("join_the_host", undefined, "the host");
+  if (s.needsPs && !s.pickGuard?.blocked)
+    return tr(
+      "join_picker_press_ps",
+      { host },
+      `Press PS to choose who you are, then pick Add User › Play quickly. Never pick ${host}'s profile: it ends the game for everyone.`,
+    );
   return s.pickGuard?.blocked
     ? tr(
         "join_picker_blocked_v2",
@@ -186,10 +193,14 @@ export function endText(tr: Tr, stage: JoinStage, host: string, internet = false
     switch (stage.why) {
       case "no_viewers":
         return tr("join_no_viewers", undefined, "This room doesn't take viewers.");
+      case "expired":
+        // An invite's link or code the room gave out before and doesn't take any more (New link,
+        // or a room left open with nobody there). Only a room joined without one says "expired" of
+        // a place that was lost: with an invite the engine asks the host again instead.
+        if (room) return tr("join_refused_expired", { host }, `Your place in the game was lost. Ask ${host} to let you in again.`);
+        return tr("join_refused_key", { host }, `This invite has expired. Ask ${host} for a new link.`);
       case "key":
         return tr("join_refused_key", { host }, `This invite has expired. Ask ${host} for a new link.`);
-      case "expired":
-        return tr("join_refused_expired", { host }, `Your place in the game was lost. Ask ${host} to let you in again.`);
       case "full":
         // The room's own size, when the engine says it (a room can take 2 to 4).
         return stage.allowed && stage.allowed > 1
@@ -407,6 +418,19 @@ function AgainWith({
   return null;
 }
 
+/** Asking again the same way can't work: the link is not the room's any more, the room takes no
+ *  viewers, or this app is too old for it. `room`: joined without an invite. */
+export function retryIsUseless(stage: JoinStage, room: boolean): boolean {
+  if (stage.kind === "ended") return stage.why === "left" || stage.why === "mismatch";
+  return stage.kind === "refused" && (stage.why === "key" || stage.why === "no_viewers" || stage.why === "old" || (stage.why === "expired" && !room));
+}
+
+/** The link is the problem: another one, or the room's code, is the way in. */
+export function linkIsDead(stage: JoinStage, room: boolean): boolean {
+  if (room) return false;
+  return (stage.kind === "refused" && (stage.why === "key" || stage.why === "expired")) || (stage.kind === "ended" && (stage.why === "no_room" || stage.why === "mismatch"));
+}
+
 /** What a viewer or a moved guest is told in a line, read out by a screen reader: the host gave
  *  them a seat or moved them to watching, and what became of their ask for a seat. The newest of
  *  the two; null: nothing to say. */
@@ -620,6 +644,7 @@ export function JoinView({
   hubDown = false,
   roomExtras = null,
   ownPs5 = null,
+  codeBox = null,
 }: {
   session: JoinSession;
   inApp?: boolean;
@@ -636,6 +661,8 @@ export function JoinView({
   onAgainWith?: (o: { name?: string; password?: string }) => void;
   /** Play Rooms: the room strip, chat and voice drawn over the game (RoomOverlay), or null. */
   roomExtras?: React.ReactNode;
+  /** Where a room code can be typed instead, shown when the link is what doesn't work. */
+  codeBox?: React.ReactNode;
   /** The person plays their own PS5 from another device: its name, instead of who they play as. */
   ownPs5?: string | null;
   /** Full screen on or off; the page asks the browser, the app its window. */
@@ -1041,8 +1068,9 @@ export function JoinView({
   }
 
   if (stage.kind === "refused" || stage.kind === "ended") {
-    // A link that is not the host's never works: no asking again with it.
-    const again = stage.kind === "refused" || (stage.why !== "left" && stage.why !== "mismatch");
+    const byRoom = !session.opts.invite && !!session.opts.internet && !session.opts.selfPlay;
+    // A link that is not the host's (any more) never works: no asking again with it.
+    const again = !retryIsUseless(stage, byRoom);
     return (
       <div
         className={
@@ -1062,12 +1090,18 @@ export function JoinView({
             host,
             session.opts.internet ?? !!session.opts.transport,
             !!session.opts.role,
-            !session.opts.invite && !!session.opts.internet && !session.opts.selfPlay,
+            byRoom,
             !!session.opts.owner,
           )}
         </p>
         {/* The invite service can't be reached: on the host's Wi-Fi, their own page still works. */}
         {lanUrl && stage.why === "no_hub" && <OpenOnWifi href={lanUrl} />}
+        {/* The code a friend can read out is quicker than another link. */}
+        {codeBox && !session.opts.owner && linkIsDead(stage, byRoom) && (
+          <div className="w-full max-w-sm text-start" data-testid="join-ended-code">
+            {codeBox}
+          </div>
+        )}
         {stage.kind === "refused" && onAgainWith && <AgainWith stage={stage} onAgainWith={onAgainWith} />}
         <div className="flex flex-wrap justify-center gap-2">
           {again && (
@@ -1208,7 +1242,7 @@ export function JoinView({
       )}
       {picking && !viewer && !onSeat && !padRefused && status?.freeGuest && (
         <span className="rounded-2xl bg-black/60 px-2.5 py-1 text-white/85" data-testid="join-free-guest">
-          {tr("join_free_guest", { name: status.freeGuest }, `Choose ${status.freeGuest} on the PS5 (a free guest), or Quick Play.`)}
+          {tr("join_free_guest_add", { name: status.freeGuest }, `Choose ${status.freeGuest} on the PS5 (a free guest), or Add User › Play quickly.`)}
         </span>
       )}
       {warn && (
@@ -1565,16 +1599,28 @@ export function JoinView({
         )}
 
         {banner && (
-          <p
+          <div
             role="status"
-            className={`pointer-events-none absolute left-1/2 z-40 w-max max-w-[min(36rem,calc(100%-2rem))] -translate-x-1/2 rounded-2xl bg-amber-300 px-3 py-1.5 text-center text-xs font-medium text-black ${
+            className={`pointer-events-none absolute left-1/2 z-40 flex w-max max-w-[min(36rem,calc(100%-2rem))] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl bg-amber-300 px-3 py-1.5 text-center text-xs font-medium text-black ${
               chrome.shown && !below ? "top-14" : "top-[max(0.5rem,env(safe-area-inset-top))]"
             }`}
             data-testid="join-picker-banner"
             data-blocked={status?.pickGuard?.blocked ? "1" : undefined}
           >
-            {banner}
-          </p>
+            <span className="min-w-0 flex-1 basis-[12rem]">{banner}</span>
+            {/* PS right here while it is the next thing to press: the buttons above hide, and a
+                controller's own home button may be this computer's. */}
+            {status?.needsPs && canPs && (
+              <PsButton
+                send={() => session.sendPad()}
+                label={tr("join_press_ps", undefined, "Press PS")}
+                testId="join-picker-ps"
+                className="pointer-events-auto shrink-0 rounded-full bg-black px-3 py-1.5 text-xs font-bold text-white hover:bg-black/80"
+              >
+                {tr("join_press_ps", undefined, "Press PS")}
+              </PsButton>
+            )}
+          </div>
         )}
         {pickHint && !pickerSaid && !onSeat && touch && !chrome.shown && !reconnecting && (
           <p
@@ -1608,9 +1654,9 @@ export function JoinView({
             <p className="font-semibold">{tr("join_guide_title", undefined, "One more step on the TV")}</p>
             <p className="mt-1 text-white/75">
               {tr(
-                "join_guide_body",
+                "join_guide_body_add",
                 undefined,
-                'On your controller, press PS once. The TV asks "Who\'s using this controller?". Pick Quick Play or your own user. The host doesn\'t need to do anything.',
+                'On your controller, press PS once. The TV asks "Who\'s using this controller?". Pick Add User › Play quickly or your own user. The host doesn\'t need to do anything.',
               )}
             </p>
             {warn && <p className="mt-1 font-medium text-amber-300">{warn}</p>}

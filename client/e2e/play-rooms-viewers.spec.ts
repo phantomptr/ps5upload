@@ -90,7 +90,7 @@ test("the Rooms list: both counts, Ask to watch, a full room still watchable, an
   await expect(watch).toBeFocused();
   await page.keyboard.press("Enter");
   await page.getByTestId("room-notice-accept").click();
-  // The join page with watching picked; it asks how (join/JoinChooser).
+  // The join page with watching picked.
   await expect(page).toHaveURL(/\/join\/#.*watch=2/);
 });
 

@@ -180,21 +180,18 @@ test("Play together page: one link, nothing to choose; Start and invite from the
   await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   const start = page.getByTestId("pt-start");
   await expect(start).toContainText("Play your PS5 games with friends");
+  const change = start.getByTestId("room-setup-change");
+  await change.click();
   await expect(start.getByTestId("pt-start-net-internet-hint")).toContainText("Works from anywhere");
   await expect(start.getByTestId("pt-start-net-internet-support")).toContainText("a donation keeps it going");
   await expect(start.getByTestId("pt-start-net-home")).toHaveCount(0);
   // Nothing opened before the button.
   expect(posts.find((p) => p.path === "/api/join/open")).toBeUndefined();
 
-  // Create a Play Room is in stages, forward by Next only: all of it from the keyboard. Next keeps
-  // the focus, and on the last stage (where Next goes) the focus is on Open room.
-  const setup = start.getByTestId("room-setup");
-  await setup.getByTestId("room-setup-next").focus();
-  for (const stage of ["ready", "who", "check"]) {
-    await page.keyboard.press("Enter");
-    await expect(setup).toHaveAttribute("data-stage", stage);
-  }
-  await expect(start.getByTestId("pt-start-invite")).toBeFocused();
+  // One screen, one button, all of it from the keyboard.
+  await change.press("Enter");
+  await expect(start.getByTestId("room-setup-more")).toHaveCount(0);
+  await start.getByTestId("pt-start-invite").focus();
   await page.keyboard.press("Enter");
   const panel = page.getByTestId("pt-panel");
   await expect(panel.getByTestId("pt-url")).toHaveText(NET_URL, { timeout: 15_000 });
@@ -219,6 +216,7 @@ test("Play together page: Support opens Thanks", async ({ page }) => {
   await fakeEngine(page, () => "internet");
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
+  await page.getByTestId("room-setup-change").click();
   await page.getByTestId("pt-start-net-internet-donate").click();
   await expect(page).toHaveURL(/\/thanks$/);
 });

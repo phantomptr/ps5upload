@@ -1,6 +1,8 @@
 import { X } from "lucide-react";
 
 import { Spinner } from "../../../components";
+import { SendHelperButton } from "../../../components/SendHelperButton";
+import { useConnectionStore } from "../../../state/connection";
 import { useTr } from "../../../state/lang";
 import { useStreamLaunch } from "./streamLaunch";
 
@@ -10,11 +12,16 @@ export function LaunchStatus({ nameOf = (h: string) => h }: { nameOf?: (host: st
   const tr = useTr();
   const p = useStreamLaunch((s) => s.pending);
   const clear = useStreamLaunch((s) => s.clear);
+  // The console answers and its helper does not: it is not running there. Offered at once, while
+  // the wait goes on (after a wake it may be sent by itself).
+  const helperDown = useConnectionStore((s) => (p ? s.runtimeByHost[p.host]?.payloadStatus === "down" : false));
   if (!p) return null;
   const name = p.titleName || p.titleId;
   const text =
     p.stage === "stream"
       ? tr("rp_launch_stage_stream", { name }, `Starting the stream for ${name}…`)
+      : p.stage === "helper" && p.helperLate
+        ? tr("rp_launch_helper_late", { name }, `The PS5's helper isn't running. Send it, and ${name} starts.`)
       : p.stage === "helper"
         ? tr("rp_launch_stage_helper", { name }, `Waiting for the PS5's helper to start ${name}…`)
         : p.stage === "launch"
@@ -33,6 +40,8 @@ export function LaunchStatus({ nameOf = (h: string) => h }: { nameOf?: (host: st
                 )
               : "";
   const failed = p.stage === "failed";
+  const late = p.stage === "helper" && !!p.helperLate;
+  const offerSend = late || (p.stage === "helper" && helperDown);
   return (
     <div
       className="pointer-events-auto absolute left-1/2 top-16 z-30 flex w-max max-w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 items-center gap-2 rounded-2xl bg-black/85 px-4 py-2 text-sm text-white shadow-lg ring-1 ring-white/10"
@@ -42,9 +51,16 @@ export function LaunchStatus({ nameOf = (h: string) => h }: { nameOf?: (host: st
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
+      // Enter on a button here presses it, not the game's.
+      onKeyDown={(e) => e.stopPropagation()}
     >
-      {!failed && <Spinner size={14} />}
-      <span className={`min-w-0 flex-1 ${failed ? "text-amber-300" : ""}`}>{text}</span>
+      {!failed && !late && <Spinner size={14} />}
+      <span className={`min-w-0 flex-1 ${failed || late ? "text-amber-300" : ""}`}>{text}</span>
+      {offerSend && (
+        <span className="shrink-0" data-testid="rp-launch-send-helper">
+          <SendHelperButton size="sm" />
+        </span>
+      )}
       <button
         type="button"
         onClick={clear}

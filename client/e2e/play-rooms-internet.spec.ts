@@ -257,9 +257,6 @@ test("a public room: listed with proof of work, read by the website's origin onl
   // the host lets them in, WebRTC through the hub's signalling.
   const link = `${siteOrigin}/join/#lobby=${card!.room}&hub=127.0.0.1:${hubPort}&via=rooms&n=${encodeURIComponent(card!.host)}&tag=${card!.tag}&pw=1`;
   await page.goto(link, { waitUntil: "domcontentloaded" });
-  const gate = page.getByTestId("open-in-browser").first();
-  await expect(gate.or(page.getByTestId("join-name-step"))).toBeVisible({ timeout: 15_000 });
-  if (await gate.isVisible()) await gate.click();
   await page.getByTestId("join-name").fill("Ben");
   await page.getByTestId("join-password").fill("couch42");
   await page.getByTestId("join-go").click();
@@ -305,8 +302,6 @@ test("an older hub: the room says it has no public rooms, the lobby waits quietl
   const inv = (await api("/api/join/invite", { addr: consoleAddr, internet: true })) as { key: string; internet: { url: string } };
   await expect.poll(async () => (await state()).invite?.internet?.state, { timeout: 15_000 }).toBe("hosted");
   await page.goto(inv.internet.url.replace(SITE, `${siteOrigin}/join/`), { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("join-chooser")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("open-in-browser").first().click();
   await page.getByTestId("join-name").fill("Ben");
   await page.getByTestId("join-go").click();
   await expect.poll(async () => (await state()).pending?.[0]?.name, { timeout: 30_000 }).toBe("Ben");

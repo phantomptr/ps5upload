@@ -37,13 +37,10 @@ export async function routeEngine(
   );
 }
 
-/** Create a Play Room is in stages, forward by Next only: Next until Check and open, where Open
- *  room is. */
-export async function toRoomCheck(page: Page): Promise<void> {
+/** Create a Play Room, ready to open (its last room's settings read). `change`: with everything
+ *  under Change on show. */
+export async function toRoomForm(page: Page, { change = false }: { change?: boolean } = {}): Promise<void> {
   const setup = page.getByTestId("room-setup");
   await expect(setup).toBeVisible({ timeout: 30_000 });
-  for (let n = 0; n < 5 && (await setup.getAttribute("data-stage")) !== "check"; n++) {
-    await setup.getByTestId("room-setup-next").click();
-  }
-  await expect(setup).toHaveAttribute("data-stage", "check");
+  if (change) await setup.getByTestId("room-setup-change").click();
 }

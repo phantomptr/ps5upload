@@ -201,6 +201,9 @@ export interface JoinStatus {
   /** This player's PS5 picker ("Who's using this controller?") may be up now; null from an engine
    *  that doesn't say (the older hints then). */
   picker: boolean | null;
+  /** Their PS press has not brought the picker up yet: "Press PS" comes first (14.0.0; false from
+   *  an engine that doesn't say). */
+  needsPs: boolean;
   /** The picker's guard: the cursor is on the host's profile (`onHost`), a ✕ there was just held
    *  back (`blocked`), and the host's name. */
   pickGuard: { onHost: boolean; blocked: boolean; host: string | null } | null;
@@ -642,6 +645,7 @@ function readValue(v: Record<string, unknown>): ServerMessage | null {
         role: s.role === "viewer" || s.role === "player" ? s.role : null,
         viewer: s.role === "viewer" ? readViewer(s.viewer) : null,
         picker: typeof s.picker === "boolean" ? s.picker : null,
+        needsPs: s.needs_ps === true,
         pickGuard: readPickGuard(s.pick_guard),
         autoGiven: s.auto_given === true,
       },

@@ -4,6 +4,7 @@ import type { NpState, RemotePlayReadiness } from "../../../api/ps5";
 import {
   blockersDue,
   enableKept,
+  settingsOff,
   nextStep,
   playReady,
   setupProgress,
@@ -183,6 +184,11 @@ describe("Play setup", () => {
 
   it("says whether Turn on and Allow took (#971)", () => {
     expect(enableKept("service", R())).toBe(true);
+    // One press switches on whichever is off, the PS5's own switch first.
+    expect(settingsOff(R({ service_enabled: 0, has_per_user: 1, user_enabled: 0 }))).toEqual(["service", "user"]);
+    expect(settingsOff(R({ has_per_user: 1, user_enabled: 0 }))).toEqual(["user"]);
+    expect(settingsOff(R({ service_enabled: 0, has_per_user: 0, user_enabled: 0 }))).toEqual(["service"]);
+    expect(settingsOff(R())).toEqual([]);
     expect(enableKept("service", R({ service_enabled: 0 }))).toBe(false);
     expect(enableKept("user", R({ user_enabled: 0 }))).toBe(false);
     expect(enableKept("user", R())).toBe(true);

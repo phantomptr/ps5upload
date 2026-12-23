@@ -31,6 +31,11 @@ What's new in ps5upload, written for humans.
 - **Uploads remember the drive and folder of each PS5,** and say when something doesn't fit. When a drive is full, **Make room** and **Use another drive** are right there.
 - **Less asking.** **Upload** starts at once when nothing is in the way, and **Add to queue** asks before it replaces something. Pick one part of a multi-part game and all its parts are sent.
 - **What next?** A finished game offers **Play** and its page, and the leftover package can be deleted in one press.
+- **Share your screen.** On the **Play** page you get a link to send. Friends watch in their browser, with nothing to install, and each one over the internet needs your **Allow** first.
+- **Rooms are simpler and safer.** Creating one is a single screen. "Your room" no longer opens a room just because you looked at it, and you always see it when a room is Public before it opens. An invite link works for as long as the room is open.
+- **Joining a friend starts with your name and "Play here".** A second player is told to press **PS**, with a button for it.
+- **Play starts when you press it.** From **Home**, TV mode or a game's page the stream starts right away, whichever tab you used last. If the helper isn't running, send it right there and the game starts.
+- **Play setup:** Remote Play is turned on and paired in one press. "Pair again" opens the pairing step, and **720p** is one press away when a connection is slow.
 - **Save backups are there when you need them.** After a reset or on a new PS5, **Save Data** lists what you have backed up and restores it to a user there. **Restore…** says when your network share isn't answering, instead of "No backups yet". A game's page shows its backups with the PS5 off too.
 - **Your first backup takes one press.** **Back up now** suggests a folder and then makes the backup. A network share alone is enough too.
 - **Games shows what was on your PS5 while it is off.** When no game matches, it says which filters are on and clears them with one press.
