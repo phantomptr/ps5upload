@@ -1,10 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { TvHomeButton } from "../../../layout/TvModeFrame";
-import { Check, ChevronDown, ChevronRight, CircleDot, ExternalLink, MonitorPlay, Play as PlayIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleDot, Copy, ExternalLink, MonitorPlay, Play as PlayIcon } from "lucide-react";
 
 import { profileActivate, remoteplayEnable, type RemotePlayReadiness } from "../../../api/ps5";
 import { Button, Callout, PageHeader, Toggle } from "../../../components";
+import { useConfirm } from "../../../components/ConfirmDialog";
+import { writeClipboard } from "../../../lib/clipboard";
 import { mgmtAddr, transferAddr } from "../../../lib/addr";
 import { openExternalUrl } from "../../../lib/openExternalUrl";
 import { humanizePs5Error, isPairPending } from "../../../lib/humanizeError";
@@ -25,6 +27,7 @@ import { npBackupTarget, npSignInReadiness } from "../../Accounts/npSignIn";
 import { signInCheck } from "../../Accounts/signInCheck";
 import { clearSignInMark, knownUids, signInFacts } from "../../Accounts/signInMark";
 import { AddUserGuide } from "./AddUserGuide";
+import { canGiveId, giveAccountId, giveIdMessage } from "./giveAccountId";
 import { PairedUsers } from "./PairedUsers";
 import { PinPairForm } from "./PinPairForm";
 import { SignInCheckPanel } from "./SignInCheckPanel";
@@ -85,6 +88,10 @@ export default function PlaySetupScreen() {
   const open = opened === null ? s.next : opened === "none" ? null : opened;
   const addr = s.host ? mgmtAddr(s.host) : "";
 
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  /** The account ID made here just now: shown to write down until it is closed. */
+  const [given, setGiven] = useState<{ host: string; user: string; id: string } | null>(null);
+  const [idCopied, setIdCopied] = useState(false);
   // Pairing with Remote Play off asks before the PS5's setting is changed.
   const { ask: askTurnOn, dialog: turnOnDialog } = useAskTurnOnRemotePlay();
   const pairNow = () => pairConsole(s.host, s.profileId!, undefined, undefined, askTurnOn);
@@ -162,6 +169,28 @@ export default function PlaySetupScreen() {
           np: s.np,
         })
       : null;
+  const giveTo = !lostId && canGiveId(s.info, idTarget) ? idTarget : null;
+  const giveId = async (to: NonNullable<typeof giveTo>) => {
+    const ok = await confirm({
+      title: tr("play_setup_give_id_title", { user: to.username }, `Give ${to.username} an account ID?`),
+      message: giveIdMessage(tr),
+      confirmLabel: tr("play_setup_give_id", { user: to.username }, `Give ${to.username} an ID`),
+    });
+    if (!ok) return;
+    await run("account", "account", async () => {
+      const got = await giveAccountId(s.host, addr, to);
+      if (got.kind === "given") setGiven({ host: s.host, user: to.username, id: got.id });
+      if (got.kind === "not_kept") {
+        throw new SetupStepError(
+          tr(
+            "play_setup_account_not_kept",
+            { id: got.id },
+            `The PS5 did not keep ${got.id}. Send the helper again from Connection and try once more.`,
+          ),
+        );
+      }
+    });
+  };
   const steps: Record<SetupKey, { title: string; body: string; act?: ReactNode; always?: ReactNode }> = {
     connect: {
       title: tr("play_setup_connect_title", undefined, "Connect to your PS5"),
@@ -210,9 +239,9 @@ export default function PlaySetupScreen() {
     account: {
       title: tr("rpg_account_title", undefined, "Give that user an account ID"),
       body: tr(
-        "play_setup_account_body",
+        "play_setup_account_body2",
         undefined,
-        "Play pairs with an account ID. A user linked to PlayStation Network already has one; an offline user needs one: set it in Accounts (any ID works; write it down, saves made afterwards are tied to it).",
+        "Play pairs with an account ID. A user linked to PlayStation Network already has one; an offline user needs one. PS5Upload can make it here, or you can set your own in Accounts.",
       ),
       act: (
         <div className="space-y-2">
@@ -260,9 +289,32 @@ export default function PlaySetupScreen() {
           <p className="text-xs" data-testid="play-setup-account-region-language">
             {accountInfoLanguageWarning(tr)}
           </p>
-          <Button size="sm" variant="primary" onClick={() => navigate("/accounts")}>
-            {tr("remotePlay_show_accounts", undefined, "Show accounts")}
-          </Button>
+          {giveTo ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                size="sm"
+                variant="primary"
+                loading={busy === "account"}
+                disabled={busy !== null}
+                onClick={() => void giveId(giveTo)}
+                data-testid="play-setup-give-id"
+              >
+                {tr("play_setup_give_id", { user: giveTo.username }, `Give ${giveTo.username} an ID`)}
+              </Button>
+              <button
+                type="button"
+                className="text-xs font-medium text-[var(--color-accent)] hover:underline"
+                onClick={() => navigate("/accounts")}
+                data-testid="play-setup-own-id"
+              >
+                {tr("play_setup_own_id", undefined, "Use my own ID")}
+              </button>
+            </div>
+          ) : (
+            <Button size="sm" variant="primary" onClick={() => navigate("/accounts")}>
+              {tr("remotePlay_show_accounts", undefined, "Show accounts")}
+            </Button>
+          )}
         </div>
       ),
     },
@@ -472,6 +524,7 @@ export default function PlaySetupScreen() {
   return (
     <div className="app-page space-y-4">
       {turnOnDialog}
+      {confirmDialog}
       <PageHeader
         icon={MonitorPlay}
         title={tr("play_setup_title", undefined, "Set up Play")}
@@ -628,6 +681,34 @@ export default function PlaySetupScreen() {
         {/* A user this app set an account ID for is gone, and no sign-in run says so above. */}
         {s.connected && s.signIn.kind !== "gone" && (
           <KeptUserGoneNote host={s.host} knownUids={knownUids(r, s.info)} />
+        )}
+        {given && given.host === s.host && (
+          <Callout
+            tone="success"
+            title={tr("play_setup_given", { user: given.user, id: given.id }, `${given.user}'s account ID is ${given.id}`)}
+            onDismiss={() => setGiven(null)}
+            action={
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={idCopied ? <Check size={14} /> : <Copy size={14} />}
+                onClick={() =>
+                  void writeClipboard(given.id).then((ok) => {
+                    if (!ok) return;
+                    setIdCopied(true);
+                    window.setTimeout(() => setIdCopied(false), 1500);
+                  })
+                }
+                data-testid="play-setup-given-copy"
+              >
+                {idCopied ? tr("pt_copied", undefined, "Copied") : tr("copy", undefined, "Copy")}
+              </Button>
+            }
+          >
+            <span data-testid="play-setup-given">
+              {tr("play_setup_given_body", undefined, "Write it down: saves made from now on are tied to it. This device remembers it too, and can put the same one back if a restart drops it.")}
+            </span>
+          </Callout>
         )}
         <ol className="space-y-2">
           {SETUP_ORDER.map((key, i) => {

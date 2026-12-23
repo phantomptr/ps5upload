@@ -254,6 +254,50 @@ test("the checklist ticks steps by itself and does the ones it can", async ({ pa
   await expect(page.getByTestId("home-play-art")).toHaveCount(0);
 });
 
+test("an offline user gets an account ID right here, after a yes; nothing to make up", async ({ page }) => {
+  const c = await consoleHalfSetUp(page);
+  c.readiness = { ...c.readiness, account_uid: 0, account_id_raw: 0, account_type: "" };
+  const writes: unknown[] = [];
+  await page.route(
+    (u) => u.pathname === "/api/profile/info" || u.pathname === "/api/profile/activate",
+    async (route) => {
+      const activate = new URL(route.request().url()).pathname.endsWith("/activate");
+      if (activate) {
+        writes.push(route.request().postDataJSON());
+        c.readiness = { ...c.readiness, account_uid: 0x10000000, account_id_raw: 1, account_type: "np" };
+      }
+      const id = writes.length ? "0x000000000000ab12" : "0x0";
+      const body = activate
+        ? { ok: true, id }
+        : {
+            ok: true,
+            uid: 0x10000000,
+            uid_hex: "0x10000000",
+            username: "Alice",
+            users: [{ uid: 0x10000000, uid_hex: "0x10000000", username: "Alice" }],
+            slots: [{ slot: 1, name: "Alice", type: "", flags: 0, id, activated: false, offline_activated: false }],
+          };
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+    },
+  );
+  await page.goto("/play/setup", { waitUntil: "domcontentloaded" });
+  const step = page.locator('[data-step="account"]');
+  await expect(step).toHaveAttribute("data-state", "todo", { timeout: 30_000 });
+  await step.getByTestId("play-setup-give-id").click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("Saves made from now on are tied to this ID");
+  await expect(ask).toContainText("region-locked market");
+  // No: nothing is written.
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  expect(writes).toEqual([]);
+  await step.getByTestId("play-setup-give-id").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Give Alice an ID" }).click();
+  await expect(step).toHaveAttribute("data-state", "ok");
+  expect(writes).toHaveLength(1);
+  await expect(page.getByTestId("play-setup")).toContainText("Alice's account ID is 0xab12");
+  await expect(page.getByTestId("play-setup-given-copy")).toBeVisible();
+});
+
 test("a step ticks by itself when the console changes", async ({ page }) => {
   const c = await consoleHalfSetUp(page);
   // Nobody signed in: no user in front, none with an account ID.
