@@ -7,9 +7,7 @@ import { useNavigate } from "react-router";
 import { AlertTriangle, ArrowRight, Send, Sparkles } from "lucide-react";
 
 import { Button, ErrorCard } from "../../../components";
-import { bundledPayloadInfo, type BundledPayloadInfo } from "../../../api/ps5";
-import { formatBytes } from "../../../lib/format";
-import { formatDate } from "../../../lib/formatDate";
+import { bundledPayloadInfo } from "../../../api/ps5";
 import { humanizeCaught } from "../../../lib/humanizeError";
 import { useTr, type Translator } from "../../../state/lang";
 import type { HelperSendPhase } from "../../../state/helperSend";
@@ -101,14 +99,14 @@ export function FirstRunNudge() {
         </div>
         <div className="text-[var(--color-muted)]">
           {tr(
-            "connection_first_run_nudge_body_files",
+            "connection_first_run_nudge_body_v3",
             undefined,
-            "The setup wizard sends kstuff and ShadowMount+ (get the files from their project pages), then the helper, in the right order. If your console already loads kstuff itself (an autoloader, etaHEN), step 2 below sends just the helper.",
+            "The setup wizard sends kstuff and ShadowMount+ (get the files from their project pages), then the helper, in the right order. If your console already loads kstuff itself (an autoloader, etaHEN), press Send helper instead.",
           )}
         </div>
       </div>
       <Button
-        variant="primary"
+        variant="secondary"
         size="sm"
         rightIcon={<ArrowRight size={11} className="rtl:rotate-180" />}
         onClick={() => navigate("/first-run")}
@@ -119,37 +117,19 @@ export function FirstRunNudge() {
   );
 }
 
-/** Which ps5upload.elf a send uses: its size and build date. If the date is older than your last
- *  `make payload`, the app holds a stale bundled copy and needs a rebuild. */
+/** The app's own ps5upload.elf is missing or can't be read: nothing here can send the helper. Says
+ *  nothing while it is fine. */
 export function BundledPayloadBanner() {
   const tr = useTr();
-  const [info, setInfo] = useState<BundledPayloadInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    bundledPayloadInfo()
-      .then(setInfo)
-      .catch((e) => setErr(humanizeCaught(e)));
+    bundledPayloadInfo().catch((e) => setErr(humanizeCaught(e)));
   }, []);
-  if (err) {
-    return (
-      <ErrorCard
-        title={tr("connection_bundled_payload_unavailable", "Bundled helper not available")}
-        detail={<div className="mt-0.5 break-words font-mono text-xs opacity-90">{err}</div>}
-      />
-    );
-  }
-  if (!info) return null;
-  const built = info.mtime > 0 ? formatDate(new Date(info.mtime * 1000)) : "unknown";
-  const basename = info.path.split(/[\\/]/).pop() ?? info.path;
+  if (!err) return null;
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-muted)]"
-      title={info.path}
-    >
-      <span>
-        <span className="font-semibold text-[var(--color-text)]">{basename}</span> · {formatBytes(info.size)}
-      </span>
-      <span>{tr("connection_built", { date: built }, `built: ${built}`)}</span>
-    </div>
+    <ErrorCard
+      title={tr("connection_bundled_payload_unavailable", "Bundled helper not available")}
+      detail={<div className="mt-0.5 break-words font-mono text-xs opacity-90">{err}</div>}
+    />
   );
 }

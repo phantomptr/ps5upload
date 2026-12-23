@@ -12432,6 +12432,10 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "cs_add_update_address": "Update address",
 "look_for_console_asleep": "It is at its address, in rest mode.",
 "look_for_console_on": "It is on, at its address. Its helper isn't running, or isn't reached yet.",
+"cs_setup_other_ways": "Other ways: the setup wizard, Quick bring-up, another payload",
+"cs_setup_other_ways_web": "Other ways: another payload",
+"bringup_desc_v3": "For every boot, once your playlists are set up in Payloads: runs your bring-up playlist (kstuff, ShadowMount+…), sends the helper, then runs your auto-loader playlist.",
+"connection_first_run_nudge_body_v3": "The setup wizard sends kstuff and ShadowMount+ (get the files from their project pages), then the helper, in the right order. If your console already loads kstuff itself (an autoloader, etaHEN), press Send helper instead.",
 };
 
 export default en;

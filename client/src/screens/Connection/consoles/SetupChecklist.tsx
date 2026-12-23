@@ -2,7 +2,7 @@
 // that console is not ready; the elfldr warning and the payloads tip live here, not on the page.
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Circle, Moon, Send, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, Circle, Moon, Send, XCircle } from "lucide-react";
 
 import { Button } from "../../../components";
 import { useTr } from "../../../state/lang";
@@ -13,10 +13,15 @@ import { HelperSendStatus, useHelperSend } from "../../../components/HelperSendS
 import { sendHelperTo } from "../../../state/helperSendRuntime";
 import { clearHelperStopped } from "../../../state/helperStopped";
 import { usePairingStore } from "../../../state/pairing";
+import { bringUpStatusFor, useBringUpStore } from "../../../state/bringUp";
+import { profileForHost } from "../../../state/consoleSettings";
+import { usePayloadPlaylistsStore } from "../../../state/payloadPlaylists";
+import { useRosterStore } from "../../../state/roster";
 import { isTauriEnv } from "../../../lib/tauriEnv";
 import { hostOf } from "../../../lib/addr";
 import { useHelperReplaceGuard } from "../useHelperReplaceGuard";
 import PathCheck from "../PathCheck";
+import { useBringUpPlaylistId } from "../../Settings/ConsoleBringUp";
 import { BringUpPanel } from "../BringUpPanel";
 import type { CardStatus, SetupStep } from "./model";
 import {
@@ -69,6 +74,40 @@ function Step({
         {children ? <div className="mt-2 flex flex-col gap-2">{children}</div> : null}
       </div>
     </li>
+  );
+}
+
+/** The ways round step 2 that most visits do not need, folded to one line. */
+export function OtherWays({ active, bringsUp, host }: { active: boolean; bringsUp: boolean; host: string }) {
+  const tr = useTr();
+  const [open, setOpen] = useState(false);
+  // The one-tap path sends from this machine, so not in the browser, and acts on the selected
+  // console. A run started here stays in view.
+  const quick = isTauriEnv() && active && !bringsUp;
+  const running = useBringUpStore((s) => bringUpStatusFor(s, host).kind !== "idle") && quick;
+  const shown = open || running;
+  return (
+    <div>
+      <button
+        type="button"
+        className="flex items-center gap-1.5 py-1.5 text-start text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]"
+        aria-expanded={shown}
+        onClick={() => setOpen(!shown)}
+        data-testid="consoles-other-ways"
+      >
+        {shown ? <ChevronDown size={13} /> : <ChevronRight size={13} className="rtl:rotate-180" />}
+        {isTauriEnv()
+          ? tr("cs_setup_other_ways", undefined, "Other ways: the setup wizard, Quick bring-up, another payload")
+          : tr("cs_setup_other_ways_web", undefined, "Other ways: another payload")}
+      </button>
+      {shown ? (
+        <div className="mt-2 flex flex-col gap-2">
+          {isTauriEnv() ? <FirstRunNudge /> : null}
+          {quick ? <BringUpPanel /> : null}
+          <SendPayloadPointer />
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -156,6 +195,11 @@ export function SetupChecklist({
   const [elapsed, setElapsed] = useState(0);
   const started = useRef<number | null>(null);
   const busy = send?.state === "busy";
+  // This console's own bring-up playlist, when one is set and has steps.
+  const consoleId = useRosterStore((s) => profileForHost(target, s.profiles)?.id ?? null);
+  const bringUpId = useBringUpPlaylistId(consoleId);
+  const hasPlaylist = usePayloadPlaylistsStore((s) => (s.playlists.find((p) => p.id === bringUpId)?.steps.length ?? 0) > 0);
+  const bringsUp = isTauriEnv() && active && hasPlaylist;
 
   useEffect(() => {
     if (!busy) {
@@ -255,10 +299,13 @@ export function SetupChecklist({
                   did not stay. */}
               {status.loader === "down" || (send?.state === "fail" && !send.hold) ? <ElfldrFirstCallout /> : null}
               {isTauriEnv() ? <BundledPayloadBanner /> : null}
+              {/* One main button: this PS5's bring-up playlist when it has one, which sends the
+                  helper too; otherwise Send helper. Everything else is under Other ways. */}
+              {bringsUp ? <BringUpPanel primary /> : null}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
-                  variant="primary"
+                  variant={bringsUp ? "secondary" : "primary"}
                   leftIcon={<Send size={13} />}
                   loading={busy}
                   disabled={busy || !!send?.hold}
@@ -270,11 +317,7 @@ export function SetupChecklist({
               </div>
               {/* The busy steps are the button's own words here. */}
               {send?.state === "fail" ? <HelperSendStatus host={target} send={send} /> : null}
-              {isTauriEnv() ? <FirstRunNudge /> : null}
-              {/* The one-tap path (bring-up playlist, helper, auto-loader); it sends from this
-                  machine, so not in the browser, and it acts on the selected console. */}
-              {isTauriEnv() && active ? <BringUpPanel /> : null}
-              <SendPayloadPointer />
+              <OtherWays active={active} bringsUp={bringsUp} host={target} />
             </>
           ) : null}
         </Step>
