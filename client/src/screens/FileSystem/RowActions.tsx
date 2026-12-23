@@ -477,7 +477,7 @@ export function RowActionButtonList({ actions }: { actions: RowAction[] }) {
   return (
     <div
       data-testid="fs-row-actions"
-      className="ms-2 hidden shrink-0 items-center gap-1 roomy:flex"
+      className="fs-quiet-actions ms-2 hidden shrink-0 items-center gap-1 roomy:flex"
     >
       {actions.filter((a) => !a.menuOnly).map((a) => (
         <button

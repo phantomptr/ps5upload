@@ -684,6 +684,25 @@ body {
   mask-image: radial-gradient(closest-side, #000 30%, transparent 100%);
 }
 
+/* Files: a row's buttons. Eight on every row are a wall of symbols, so they stay faint and without
+ * colour until the row is pointed at or the keyboard is in it. Never on a touch screen, where nothing
+ * can be pointed at. */
+@media (hover: hover) and (pointer: fine) {
+  .fs-quiet-actions {
+    opacity: 0.4;
+    filter: grayscale(1);
+    transition: opacity 120ms ease;
+  }
+  [data-fs-name]:is(:hover, :focus-within) .fs-quiet-actions {
+    opacity: 1;
+    filter: none;
+  }
+}
+:root[data-contrast="high"] .fs-quiet-actions {
+  opacity: 1;
+  filter: none;
+}
+
 /* White circular icon button (the bell / avatar of the reference). */
 .icon-orb-button {
   display: inline-grid;
