@@ -925,10 +925,18 @@ for (const lang of LANGS) {
         await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => c.width), { timeout: 20_000 }).toBe(1920);
         await page.getByTestId("rp-toolbar").hover();
         await page.waitForTimeout(600);
+        // Starting the stream scrolls the picture into view and leaves the title half under the bar.
+        const toTop = () =>
+          page.getByTestId("rp-stage").filter({ visible: true }).evaluate((el) => {
+            for (let box = el.parentElement; box; box = box.parentElement) box.scrollTop = 0;
+          });
+        await toTop();
+        await page.waitForTimeout(300);
         await shot(page, "play", theme);
         await page.getByTestId("rp-phones").click();
         await page.getByTestId("rp-pad-mode-watch").click().catch(() => {});
         await page.waitForTimeout(800);
+        await toTop();
         await shot(page, "phones", theme);
       });
     });

@@ -700,9 +700,6 @@ code {
 }
 
 @media (max-width: 720px) {
-  .nav {
-    display: none;
-  }
   .top-actions {
     margin-inline-start: auto;
   }
@@ -1061,9 +1058,6 @@ code {
   }
 }
 @media (max-width: 640px) {
-  .nav {
-    display: none;
-  }
   .hero-phone {
     width: 32%;
     inset-inline-end: 0;
@@ -1435,9 +1429,24 @@ code {
     display: none;
   }
 }
+/* Too narrow for one line: the links get a row of their own under the name, scrolled sideways. */
 @media (max-width: 900px) {
+  html {
+    scroll-padding-top: 116px;
+  }
+  .top-row {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 6px 10px;
+    padding-block: 10px 6px;
+  }
   .nav {
-    display: none;
+    order: 3;
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .nav a {
+    padding: 4px 10px;
   }
   .top-actions {
     margin-inline-start: auto;
