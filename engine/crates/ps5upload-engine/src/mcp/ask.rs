@@ -11,7 +11,8 @@
 //!
 //! The form's box comes ticked: sending the form is the yes. Unticked and required, it left people
 //! stuck in front of an Accept that did nothing. It is still required, and has to come back as true:
-//! an app that says "accept" without having shown a form sends no box (#1315).
+//! an app that says "accept" without having shown a form sends no box (#1315). One that fills in the
+//! form's defaults by itself would, so a yes counts only when a person had the time to give it.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -77,6 +78,7 @@ struct Ticket {
 
 pub(crate) struct Asks {
     on: bool,
+    yes_after: Duration,
     open: Mutex<HashMap<String, Ticket>>,
 }
 
@@ -112,6 +114,9 @@ impl No {
     }
 }
 
+/// A yes needs at least this long after the question. Longer than for a no: a yes too few is asked
+/// again, a yes too many can't be taken back.
+const YES_AFTER: Duration = Duration::from_secs(1);
 /// Nobody reads a question and answers it faster than this: the AI app answered by itself.
 const TOO_FAST: Duration = Duration::from_millis(250);
 
@@ -127,6 +132,8 @@ pub(crate) enum NoAnswer {
     Cancelled,
     /// `accept` without the field that says what was allowed.
     Incomplete,
+    /// A yes that came back faster than a person can give one.
+    TooFast,
     /// No action the standard knows.
     Unreadable,
 }
@@ -136,15 +143,17 @@ impl NoAnswer {
         match self {
             Self::Cancelled => "cancelled",
             Self::Incomplete => "accepted without the \"confirm\" field",
+            Self::TooFast => "a yes within a second, too fast for a person",
             Self::Unreadable => "not an answer the standard knows",
         }
     }
 }
 
 /// Only a sent form with the box ticked is a yes; everything else keeps the tool from running.
-fn verdict_of(answer: &Value, after: Duration) -> Verdict {
+fn verdict_of(answer: &Value, after: Duration, yes_after: Duration) -> Verdict {
     match answer.get("action").and_then(Value::as_str) {
         Some("accept") => match answer.get("content").and_then(|c| c.get(KEY)) {
+            Some(Value::Bool(true)) if after < yes_after => Verdict::Unanswered(NoAnswer::TooFast),
             Some(Value::Bool(true)) => Verdict::Run,
             Some(Value::Bool(false)) => Verdict::Declined(No::BoxOff, after),
             _ => Verdict::Unanswered(NoAnswer::Incomplete),
@@ -163,7 +172,17 @@ impl Asks {
     pub(crate) fn new(on: bool) -> Self {
         Self {
             on,
+            yes_after: YES_AFTER,
             open: Mutex::default(),
+        }
+    }
+
+    /// Takes a yes at once.
+    #[cfg(test)]
+    fn quick() -> Self {
+        Self {
+            yes_after: Duration::ZERO,
+            ..Self::new(true)
         }
     }
 
@@ -184,7 +203,7 @@ impl Asks {
         let state = params.get("requestState").and_then(Value::as_str);
         if let (Some(answer), Some(state)) = (answer, state) {
             if let Some(after) = self.redeem(state, &digest) {
-                return verdict_of(answer, after);
+                return verdict_of(answer, after, self.yes_after);
             }
             // Spent, too old, or for another call: ask again.
         }
@@ -445,7 +464,7 @@ mod tests {
 
     #[test]
     fn a_yes_runs_the_call_that_was_shown_once() {
-        let asks = Asks::new(true);
+        let asks = Asks::quick();
         let a = args("/data/a");
         let q = ask(&asks, &a);
         assert_eq!(q["resultType"], "input_required");
@@ -469,6 +488,25 @@ mod tests {
             reply(&asks, &a, "me", &q["requestState"], yes()),
             Verdict::Ask(_)
         ));
+    }
+
+    /// An app that sends the form's defaults back by itself approves nothing, and its yes is spent.
+    #[test]
+    fn a_yes_in_no_time_is_not_the_persons() {
+        let asks = Asks::new(true);
+        let a = args("/data/a");
+        let q = ask(&asks, &a);
+        assert_eq!(
+            reply(&asks, &a, "me", &q["requestState"], yes()),
+            Verdict::Unanswered(NoAnswer::TooFast)
+        );
+        assert!(matches!(
+            reply(&asks, &a, "me", &q["requestState"], yes()),
+            Verdict::Ask(_)
+        ));
+        let given = |ms| verdict_of(&yes(), Duration::from_millis(ms), YES_AFTER);
+        assert_eq!(given(999), Verdict::Unanswered(NoAnswer::TooFast));
+        assert_eq!(given(1_000), Verdict::Run);
     }
 
     #[test]
