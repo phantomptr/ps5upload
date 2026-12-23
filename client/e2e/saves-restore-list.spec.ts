@@ -95,3 +95,69 @@ test("Restore… says there is no backup once every place was read", async ({ pa
   await page.getByTestId("save-restore-pick").click();
   await expect(page.getByTestId("save-restore-none")).toContainText("No backups of this save yet");
 });
+
+test("the first Back up now offers a folder and makes the backup with the same press", async ({ page }) => {
+  let dir = "";
+  const calls: string[] = [];
+  await open(page, {
+    answer: (path, _url, req) => {
+      if (path === "/api/save-backup") {
+        if (req.method() === "PUT") {
+          dir = (req.postDataJSON() as { dir: string }).dir;
+          calls.push(`dir ${dir}`);
+        }
+        return {
+          body: {
+            settings: { enabled: false, dir, keep: 5, hosts: [], skipped_hosts: [] },
+            status: { running: false, last_at: 0, backed_up: 0, failed: 0, last_error: null },
+            suggested_dir: "/home/ann/PS5Upload/save-backups",
+          },
+        };
+      }
+      if (path === "/api/save-backup/now") {
+        calls.push("now");
+        return { body: { ok: true, file: "x.zip" } };
+      }
+      return undefined;
+    },
+  });
+  await page.getByTestId("save-back-up-now").click();
+  const ask = page.getByTestId("first-backup-folder");
+  await expect(ask.getByTestId("first-backup-folder-path")).toHaveText("/home/ann/PS5Upload/save-backups");
+  expect(calls).toEqual([]);
+  // Cancel makes nothing.
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(calls).toEqual([]);
+  await page.getByTestId("save-back-up-now").click();
+  await ask.getByRole("button", { name: "Use this folder and back up" }).click();
+  await expect.poll(() => calls).toEqual(["dir /home/ann/PS5Upload/save-backups", "now"]);
+  // Asked once only.
+  await page.getByTestId("save-back-up-now").click();
+  await expect.poll(() => calls.length).toBe(3);
+});
+
+test("Back up now goes to the network share when that is the only place set", async ({ page }) => {
+  let now = 0;
+  await open(page, {
+    target: "remote://nas/saves",
+    answer: (path) => {
+      if (path === "/api/save-backup")
+        return {
+          body: {
+            settings: { enabled: false, dir: "", keep: 5, hosts: [], skipped_hosts: [] },
+            status: { running: false, last_at: 0, backed_up: 0, failed: 0, last_error: null },
+            suggested_dir: "/data/save-backups",
+          },
+        };
+      if (path === "/api/save-backup/now") {
+        now += 1;
+        return { body: { ok: true, file: "x.zip" } };
+      }
+      return undefined;
+    },
+  });
+  await page.getByTestId("save-back-up-now").click();
+  await expect.poll(() => now).toBe(1);
+  await expect(page.getByTestId("first-backup-folder")).toHaveCount(0);
+});

@@ -119,6 +119,9 @@ export function consoleChoicePatch(
 interface AutoSaveBackupState {
   settings: SaveBackupSettings | null;
   status: SaveBackupStatus | null;
+  /** The folder the engine offers while none is chosen; null from an engine that offers none
+   *  (before 14.0.0, which also can't make a backup asked for with only a network share set). */
+  suggestedDir: string | null;
   /** The last error talking to the engine (a refused folder, an engine that is down). */
   error: string | null;
   refresh: () => Promise<void>;
@@ -146,11 +149,12 @@ interface AutoSaveBackupState {
 export const useAutoSaveBackupStore = create<AutoSaveBackupState>((set, get) => ({
   settings: null,
   status: null,
+  suggestedDir: null,
   error: null,
   refresh: async () => {
     try {
       const v = await saveBackupApi.view();
-      set({ settings: v.settings, status: v.status, error: null });
+      set({ settings: v.settings, status: v.status, suggestedDir: v.suggested_dir ?? null, error: null });
     } catch (e) {
       set({ error: e instanceof Error ? e.message : String(e) });
     }

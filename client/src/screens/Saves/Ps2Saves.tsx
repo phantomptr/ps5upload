@@ -14,6 +14,7 @@ import { pushNotification } from "../../state/notifications";
 import { useAutoSaveBackupStore } from "../../state/autoSaveBackup";
 import { useTr } from "../../state/lang";
 import { SaveBackupsList } from "../GameHub/SaveBackupsList";
+import { useBackupFolder } from "./useBackupFolder";
 import { humanizeCaught } from "../../lib/humanizeError";
 
 /** The PlayStation 2 emulators' memory cards and saved states (Crux2, PS5SX2), and the PlayStation
@@ -186,7 +187,9 @@ function Ps2SaveRow({
       : tr("saves_ps2_states", undefined, "Saved states");
 
   // A snapshot takes every save of the title: the emulator's cards and its saved states.
+  const { ensureFolder, folderDialog } = useBackupFolder();
   const backUp = useCallback(async () => {
+    if (!(await ensureFolder())) return;
     setBusy(true);
     try {
       await saveBackupApi.snapshot({
@@ -215,7 +218,7 @@ function Ps2SaveRow({
     } finally {
       setBusy(false);
     }
-  }, [host, save.title_id, save.emulator, tr, onBackedUp]);
+  }, [ensureFolder, host, save.title_id, save.emulator, tr, onBackedUp]);
 
   return (
     <li
@@ -287,6 +290,7 @@ function Ps2SaveRow({
           </div>
         }
       />
+      {folderDialog}
     </li>
   );
 }

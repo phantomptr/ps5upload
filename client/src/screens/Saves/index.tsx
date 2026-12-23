@@ -47,6 +47,7 @@ import CopyToUserDialog from "./CopyToUserDialog";
 import ConvertDialog from "./ConvertDialog";
 import { convertTargets } from "./convertTargets";
 import { partMissingText } from "./partMissing";
+import { useBackupFolder } from "./useBackupFolder";
 import { canCopyToOtherUser, copyTargets, localUserCount } from "./copyTargets";
 import { saveImagesOf } from "./saveImages";
 import { saveFile } from "../../lib/rpCapture";
@@ -348,9 +349,11 @@ export default function SavesScreen() {
       markBusy(entry.path, false);
     }
   };
-  // Back up now: this user's save of the game, every part of it, into the backup folder.
+  // Back up now: this user's save of the game, every part of it, into the backup folder (asked for
+  // first when there is no place for backups yet).
+  const { ensureFolder, folderDialog } = useBackupFolder();
   const handleBackUpNow = async (entry: SaveEntry) => {
-    if (!host?.trim()) return;
+    if (!host?.trim() || !(await ensureFolder())) return;
     setBackingUp((p) => new Set(p).add(entry.path));
     try {
       await saveBackupApi.now({ addr: consoleAddr(host.trim()), title_id: entry.title_id, user_id: entry.user_id >>> 0 });
@@ -1322,6 +1325,7 @@ export default function SavesScreen() {
     <SaveGamesContext.Provider value={games}>
     <div className="app-page">
       {confirmDialogNode}
+      {folderDialog}
       <PageHeader
         icon={Save}
         title={tr("saves_title", undefined, "Save Data")}

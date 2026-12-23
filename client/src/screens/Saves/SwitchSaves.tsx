@@ -14,6 +14,7 @@ import { pushNotification } from "../../state/notifications";
 import { useAutoSaveBackupStore } from "../../state/autoSaveBackup";
 import { useTr } from "../../state/lang";
 import { SaveBackupsList } from "../GameHub/SaveBackupsList";
+import { useBackupFolder } from "./useBackupFolder";
 import { humanizeCaught } from "../../lib/humanizeError";
 
 /** The profile folder's number as the engine gives it (its first 7 hex digits; 0 for the
@@ -131,7 +132,9 @@ function SwitchSaveRow({ host, save }: { host: string; save: SwitchSave }) {
       ? tr("saves_switch_console", undefined, "Console")
       : tr("saves_switch_profile", { id: profileHex(save.user_id) }, "Profile {id}");
 
+  const { ensureFolder, folderDialog } = useBackupFolder();
   const backUp = useCallback(async () => {
+    if (!(await ensureFolder())) return;
     setBusy(true);
     try {
       await saveBackupApi.snapshot({ addr: hostOf(host), title_id: save.title_id });
@@ -149,7 +152,7 @@ function SwitchSaveRow({ host, save }: { host: string; save: SwitchSave }) {
     } finally {
       setBusy(false);
     }
-  }, [host, save.title_id, tr]);
+  }, [ensureFolder, host, save.title_id, tr]);
 
   return (
     <li
@@ -221,6 +224,7 @@ function SwitchSaveRow({ host, save }: { host: string; save: SwitchSave }) {
           </div>
         }
       />
+      {folderDialog}
     </li>
   );
 }

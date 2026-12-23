@@ -94,6 +94,8 @@ export interface SaveBackupStatus {
 export interface SaveBackupView {
   settings: SaveBackupSettings;
   status: SaveBackupStatus;
+  /** The folder to offer while none is chosen; "" for none. Absent from an engine before 14.0.0. */
+  suggested_dir?: string;
 }
 
 /** What a backup shows of the game at that moment, as read off the PS5 when it was made. */
