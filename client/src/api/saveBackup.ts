@@ -473,7 +473,7 @@ export const saveBackupApi = {
       latest: Array<{ title_id: string; user_id: number; stamp: string }>;
       busy?: NowStep[];
     }>("/latest");
-    return { latest: r.latest, busy: r.busy ?? [] };
+    return { latest: r.latest ?? [], busy: r.busy ?? [] };
   },
   /** Switch emulators' saves on a console (bare IP): none when neither has saved. */
   switchSaves: (addr: string) =>

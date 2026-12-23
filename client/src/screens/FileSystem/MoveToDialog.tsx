@@ -229,7 +229,7 @@ export function MoveToDialog({
             </span>
           )}
           {summary}
-          {create && !plan.alreadyThere && (
+          {create && !blocked && (
             <span data-testid="move-creates-folder">
               {" "}
               {tr("fs_move_will_create", { path: dest }, "{path} isn't there yet and will be created.")}

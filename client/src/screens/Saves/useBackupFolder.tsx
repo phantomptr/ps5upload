@@ -3,7 +3,6 @@ import { FolderOpen, Save } from "lucide-react";
 
 import { Button, Modal } from "../../components";
 import { pickPath } from "../../lib/pickPath";
-import { isTauriEnv } from "../../lib/tauriEnv";
 import { useAutoSaveBackupStore } from "../../state/autoSaveBackup";
 import { useServerBackupStore } from "../../state/serverSaveBackup";
 import { useTr } from "../../state/lang";
@@ -75,17 +74,11 @@ function FirstBackupFolder({ suggested, onDone }: { suggested: string; onDone: (
     >
       <div className="flex flex-col gap-3 text-sm" data-testid="first-backup-folder">
         <p>
-          {isTauriEnv()
-            ? tr(
-                "saves_first_folder_body",
-                undefined,
-                "Backups are kept in this folder on your computer, away from the PS5. You can change it later in Backup settings.",
-              )
-            : tr(
-                "saves_first_folder_body_engine",
-                undefined,
-                "Backups are kept in this folder on the computer PS5Upload runs on, away from the PS5. You can change it later in Backup settings.",
-              )}
+          {tr(
+            "saves_first_folder_body",
+            undefined,
+            "Backups are kept in this folder on the computer PS5Upload runs on, away from the PS5. You can change it later in Backup settings.",
+          )}
         </p>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-field)] border border-[var(--color-border)] px-3 py-2">
           <span className="min-w-0 flex-1 basis-[12rem] break-all font-mono text-xs" data-testid="first-backup-folder-path">
