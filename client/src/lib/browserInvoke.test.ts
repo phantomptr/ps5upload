@@ -682,8 +682,8 @@ describe("Payload Library and console tools in the web UI", () => {
     expect(asked()).toMatchObject({ url: "/api/discover", body: { timeout_ms: 4000 } });
     fetchMock.mockReset();
     answer({ ok: true, candidates: [] });
-    await browserInvoke("discover_ps5", { timeoutSecs: null });
-    expect(asked().body).toEqual({});
+    await browserInvoke("discover_ps5", { timeoutSecs: null, askConsoles: true });
+    expect(asked().body).toEqual({ ask_consoles: true });
   });
 });
 

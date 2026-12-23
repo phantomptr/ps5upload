@@ -151,6 +151,25 @@ describe("Consoles › how a device was let in", () => {
   });
 });
 
+describe("Consoles › a PS5 found by its own answer", () => {
+  it("is a row with its name and what it is doing, with no helper on it", () => {
+    const rows = mergeFound(
+      [
+        lanHost("192.168.1.30", { hostname: "PS5-123", power: "awake", loader_port_open: false, payload_port_open: false, confidence: 100 }),
+        lanHost("192.168.1.40", { hostname: "Office", power: "rest", loader_port_open: false, payload_port_open: false, confidence: 100 }),
+      ],
+      [],
+      null,
+      {},
+      [],
+    );
+    expect(rows.map((r) => [r.name, r.power, r.helperRunning])).toEqual([
+      ["PS5-123", "awake", false],
+      ["Office", "rest", false],
+    ]);
+  });
+});
+
 describe("Consoles › invite links", () => {
   it("round-trips name, addresses and key", () => {
     const inv = { name: "Living room", home: "192.168.1.100", tailnet: "100.101.4.7", key: KEY_A };

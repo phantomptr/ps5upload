@@ -226,6 +226,8 @@ export interface FoundRow {
   confidence: number;
   /** Its helper answers (the home scan saw port 9120 open, or Tailscale reached it). */
   helperRunning: boolean;
+  /** On or in rest mode, when the PS5 said so itself. */
+  power: "awake" | "rest" | null;
   /** Already on this app's list: that entry's id. */
   listedId: string | null;
 }
@@ -239,6 +241,7 @@ interface Part {
   source: FoundSource;
   confidence: number;
   helper: boolean;
+  power: "awake" | "rest" | null;
   listedId: string | null;
 }
 
@@ -270,6 +273,7 @@ export function mergeFound(
       source: "home",
       confidence: h.confidence,
       helper: h.payload_port_open,
+      power: h.power ?? null,
       listedId: null,
     });
   }
@@ -286,6 +290,7 @@ export function mergeFound(
       source: "tailscale",
       confidence: 100,
       helper: c.reachable,
+      power: null,
       listedId: c.listed?.id ?? null,
     });
   }
@@ -299,6 +304,7 @@ export function mergeFound(
       source: "invite",
       confidence: 100,
       helper: false,
+      power: null,
       listedId: null,
     });
   }
@@ -365,6 +371,7 @@ export function mergeFound(
       sources: order.filter((s) => g.some((p) => p.source === s)),
       confidence: Math.max(...g.map((p) => p.confidence)),
       helperRunning: g.some((p) => p.helper),
+      power: g.find((p) => p.power)?.power ?? null,
       listedId: listed,
     });
   }

@@ -15,7 +15,7 @@ import { appLinkRoute } from "../../../lib/appLinks";
 import { AskPrompt, onConsolesPage, pendingAsks } from "./ConsoleAsks";
 import { InviteView } from "./InviteSheet";
 import { AddSheetView, type ScanState } from "./AddConsoleSheet";
-import { inviteLink, mergeFound, parseInvite } from "./model";
+import { inviteLink, mergeFound, parseInvite, type FoundRow } from "./model";
 
 const KEY = "ab".repeat(32);
 const ASKER = "cd".repeat(32);
@@ -208,6 +208,7 @@ describe("Consoles › invite, ask, allow", () => {
       ],
       lanError: null,
       lanDone: true,
+      lanBlind: false,
       tailnet: {
         backend: "builtin",
         can_list: true,
@@ -219,31 +220,7 @@ describe("Consoles › invite, ask, allow", () => {
       lanKeys: { "192.168.1.100": KEY },
     };
     const rows = mergeFound(scan.lan, scan.tailnet!.consoles, invite, scan.lanKeys, []);
-    const html = renderToStaticMarkup(
-      <MemoryRouter>
-        <AddSheetView
-          scan={scan}
-          invite={invite}
-          rows={rows}
-          busy={null}
-          typed=""
-          pasted=""
-          scanningQr={false}
-          qrOk={false}
-          error={null}
-          firstRun={false}
-          onScan={() => {}}
-          onAdd={() => {}}
-          onOpen={() => {}}
-          onTyped={() => {}}
-          onAddTyped={() => {}}
-          onPasted={() => {}}
-          onScanQr={() => {}}
-          onQrInvite={() => {}}
-          onQrClose={() => {}}
-        />
-      </MemoryRouter>,
-    );
+    const html = sheet(scan, rows, { invite });
     expect(html.match(/data-testid="consoles-found-row"/g)).toHaveLength(1);
     expect(html).toContain("Home network");
     expect(html).toContain("Tailscale");
@@ -252,4 +229,65 @@ describe("Consoles › invite, ask, allow", () => {
     expect(html).not.toContain('data-testid="consoles-scan-qr"');
     expect(html).toContain('data-testid="consoles-invite-paste"');
   });
+
+  it("a PS5 with nothing of ours on it is offered by name, on or in rest mode", () => {
+    const found = (ip: string, name: string, power: "awake" | "rest") => ({
+      ip, hostname: name, all_ips: [ip], services: [], loader_port_open: false, payload_port_open: false, confidence: 100, likely_ps5: true, power,
+    });
+    const scan = { ...NO_SCAN, lan: [found("192.168.1.30", "PS5-123", "awake"), found("192.168.1.40", "Office", "rest")] };
+    const html = sheet(scan, mergeFound(scan.lan, [], null, {}, []));
+    expect(html.match(/data-testid="consoles-found-add"/g)).toHaveLength(2);
+    expect(html).toContain("PS5-123");
+    expect(html).toContain("On. Its helper isn&#x27;t running yet");
+    expect(html).toContain("In rest mode: you can add it now");
+    expect(html).not.toContain("possibly PS5");
+  });
+
+  it("an empty scan says what to check, and in Docker that the container is the reason", () => {
+    expect(sheet(NO_SCAN, [])).toContain("Is the PS5 on, and on this network?");
+    const docker = sheet({ ...NO_SCAN, lanBlind: true }, []);
+    expect(docker).toContain("runs in Docker here");
+    expect(docker).not.toContain("Is the PS5 on");
+  });
 });
+
+const NO_SCAN: ScanState = {
+  scanning: false,
+  lan: [],
+  lanError: null,
+  lanDone: true,
+  lanBlind: false,
+  tailnet: null,
+  tailnetError: null,
+  lanKeys: {},
+};
+
+function sheet(scan: ScanState, rows: FoundRow[], over: Partial<Parameters<typeof AddSheetView>[0]> = {}): string {
+  const noop = () => {};
+  return renderToStaticMarkup(
+    <MemoryRouter>
+      <AddSheetView
+        scan={scan}
+        invite={null}
+        rows={rows}
+        busy={null}
+        typed=""
+        pasted=""
+        scanningQr={false}
+        qrOk={false}
+        error={null}
+        firstRun={false}
+        onScan={noop}
+        onAdd={noop}
+        onOpen={noop}
+        onTyped={noop}
+        onAddTyped={noop}
+        onPasted={noop}
+        onScanQr={noop}
+        onQrInvite={noop}
+        onQrClose={noop}
+        {...over}
+      />
+    </MemoryRouter>,
+  );
+}

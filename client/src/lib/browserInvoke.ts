@@ -2067,6 +2067,7 @@ export async function browserInvoke<T>(
         {
           timeout_ms:
             args["timeoutSecs"] == null ? undefined : (args["timeoutSecs"] as number) * 1000,
+          ask_consoles: args["askConsoles"] === true ? true : undefined,
         },
         /*long=*/ true,
       );

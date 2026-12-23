@@ -12423,6 +12423,11 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "cs_wake_label": "Wake from rest mode",
 "cs_wake_hint": "Turn the PS5 on from here, also for an upload that waits. Set it up once.",
 "cs_wake_needs_on": "It can be set up while the PS5 is on.",
+"cs_add_in_rest": "In rest mode: you can add it now, and wake it later",
+"cs_add_is_on": "On. Its helper isn't running yet: you can send it once it's added",
+"cs_add_home_docker": "PS5Upload runs in Docker here, and its container can't see your home network. Start it with host networking, or type the PS5's address below.",
+"cs_add_home_none_v2": "Nothing found on the home network. Is the PS5 on, and on this network? One with Remote Play turned off in its settings can't be found this way: type its address below.",
+"cs_add_first_run_v2": "Let's find your PS5. Turn it on, and keep it on the same network as this device.",
 };
 
 export default en;

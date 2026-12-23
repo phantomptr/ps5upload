@@ -48,6 +48,14 @@ function sourceLabel(tr: Translator, s: FoundSource): string {
   return tr("cs_add_src_invite", undefined, "Invite");
 }
 
+/** What a found PS5 is doing, in a line. */
+export function foundText(tr: Translator, r: Pick<FoundRow, "helperRunning" | "power">): string {
+  if (r.helperRunning) return tr("cs_add_helper_runs", undefined, "PS5Upload's helper answers");
+  if (r.power === "rest") return tr("cs_add_in_rest", undefined, "In rest mode: you can add it now, and wake it later");
+  if (r.power === "awake") return tr("cs_add_is_on", undefined, "On. Its helper isn't running yet: you can send it once it's added");
+  return tr("cs_add_helper_off", undefined, "Its helper isn't running yet: you can send it once it's added");
+}
+
 function FoundLine({
   r,
   busy,
@@ -78,9 +86,7 @@ function FoundLine({
           {r.tailnet ? <span>{r.tailnet}</span> : null}
         </div>
         <div className="text-xs text-[var(--color-muted)]">
-          {r.helperRunning
-            ? tr("cs_add_helper_runs", undefined, "PS5Upload's helper answers")
-            : tr("cs_add_helper_off", undefined, "Its helper isn't running yet: you can send it once it's added")}
+          {foundText(tr, r)}
         </div>
       </div>
       {r.listedId ? (
@@ -183,6 +189,8 @@ export interface ScanState {
   lan: DiscoveredHost[];
   lanError: string | null;
   lanDone: boolean;
+  /** The engine runs in a container that cannot see the home network. */
+  lanBlind: boolean;
   tailnet: FoundConsoles | null;
   tailnetError: string | null;
   lanKeys: Record<string, string>;
@@ -233,8 +241,21 @@ export function AddSheetView({
   const tr = useTr();
   const pastedBad = pasted.trim() !== "" && !parseInvite(pasted);
   const notes: string[] = [];
-  if (scan.lanDone && scan.lanError) notes.push(tr("cs_add_home_unavailable", undefined, "The home network can't be scanned from here: the desktop and Android apps can. Type the address below."));
-  else if (scan.lanDone && scan.lan.length === 0) notes.push(tr("cs_add_home_none", undefined, "Nothing found on the home network. Is the PS5 on, on this network?"));
+  if (scan.lanDone && scan.lanError && scan.lan.length === 0) notes.push(tr("cs_add_home_unavailable", undefined, "The home network can't be scanned from here: the desktop and Android apps can. Type the address below."));
+  else if (scan.lanDone && scan.lan.length === 0)
+    notes.push(
+      scan.lanBlind
+        ? tr(
+            "cs_add_home_docker",
+            undefined,
+            "PS5Upload runs in Docker here, and its container can't see your home network. Start it with host networking, or type the PS5's address below.",
+          )
+        : tr(
+            "cs_add_home_none_v2",
+            undefined,
+            "Nothing found on the home network. Is the PS5 on, and on this network? One with Remote Play turned off in its settings can't be found this way: type its address below.",
+          ),
+    );
   if (scan.tailnetError)
     notes.push(tr("cs_add_ts_failed", { error: scan.tailnetError }, "Tailscale couldn't be scanned: {error}"));
   else if (scan.tailnet?.backend === "none")
@@ -246,9 +267,9 @@ export function AddSheetView({
       {firstRun ? (
         <p className="text-[var(--color-muted)]">
           {tr(
-            "cs_add_first_run",
+            "cs_add_first_run_v2",
             undefined,
-            "Let's find your PS5. Turn it on and run your jailbreak's loader, keep it on the same network as this device, then scan.",
+            "Let's find your PS5. Turn it on, and keep it on the same network as this device.",
           )}
         </p>
       ) : null}
@@ -400,6 +421,7 @@ const EMPTY_SCAN: ScanState = {
   lan: [],
   lanError: null,
   lanDone: false,
+  lanBlind: false,
   tailnet: null,
   tailnetError: null,
   lanKeys: {},
@@ -440,9 +462,10 @@ export function AddConsoleSheet({
   const runScan = useCallback(async () => {
     const gen = ++scanGen.current;
     setScan((s) => ({ ...s, scanning: true, lanError: null, tailnetError: null }));
-    const lanP = discoverPs5()
-      .then((r) => ({ lan: Array.isArray(r?.candidates) ? r.candidates : [], err: r?.error ?? null }))
-      .catch((e) => ({ lan: [] as DiscoveredHost[], err: humanizeCaught(e) }));
+    // Opened or pressed by the person, so the PS5s themselves are asked too.
+    const lanP = discoverPs5(undefined, true)
+      .then((r) => ({ lan: Array.isArray(r?.candidates) ? r.candidates : [], err: r?.error ?? null, blind: !!r?.note }))
+      .catch((e) => ({ lan: [] as DiscoveredHost[], err: humanizeCaught(e), blind: false }));
     // A failed Tailscale scan is said (below the list), not shown as "nothing found there".
     let tnErr: string | null = null;
     const tnP = tailnetConsoles(true).catch((e) => {
@@ -462,7 +485,7 @@ export function AddConsoleSheet({
         }),
     );
     if (gen !== scanGen.current) return;
-    setScan((s) => ({ ...s, lan: lan.lan, lanError: lan.err, lanDone: true, lanKeys: keys }));
+    setScan((s) => ({ ...s, lan: lan.lan, lanError: lan.err, lanDone: true, lanBlind: lan.blind, lanKeys: keys }));
     const tn = await tnP;
     if (gen !== scanGen.current) return;
     setScan((s) => ({ ...s, scanning: false, tailnet: tn, tailnetError: tnErr }));

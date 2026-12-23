@@ -2448,6 +2448,10 @@ export interface DiscoveredHost {
   /** Pre-computed `confidence >= 50` so the renderer doesn't repeat
    *  the threshold value. UI shows a green badge when true. */
   likely_ps5: boolean;
+  /** What the PS5 said of itself when it was asked (`askConsoles`). */
+  power?: "awake" | "rest";
+  /** The PS5's own id in discovery, the same at every address. */
+  host_id?: string;
 }
 
 export interface DiscoverResult {
@@ -2458,15 +2462,21 @@ export interface DiscoverResult {
   /** Present only on init failure (e.g., mDNS daemon refused to start
    *  because something else holds the port). UI shows it inline. */
   error?: string;
+  /** Set when the engine runs in a container that cannot see the home network. */
+  note?: string;
 }
 
 /** Browse the LAN for PS5 candidates via mDNS-SD + TCP probe.
- *  `timeoutSecs` is clamped to [1, 10] on the Rust side; default 3s. */
+ *  `timeoutSecs` is clamped to [1, 10] on the Rust side; default 3s.
+ *  `askConsoles` asks the PS5s themselves too (a broadcast): it finds one with no helper, awake
+ *  or in rest mode. Only for a search the person opened or pressed. */
 export async function discoverPs5(
   timeoutSecs?: number,
+  askConsoles = false,
 ): Promise<DiscoverResult> {
   return invoke<DiscoverResult>("discover_ps5", {
     timeoutSecs: timeoutSecs ?? null,
+    askConsoles,
   });
 }
 
