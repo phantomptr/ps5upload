@@ -19,6 +19,7 @@
   <link rel="canonical" id="canonical" href="https://ps5upload.phantomptr.com/" />
   <link rel="icon" href="assets/favicon.png" />
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="preload" href="assets/fonts/unbounded-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="style.css" />
   <!-- The language, decided before anything is drawn (the same list as app.js): the page waits
        for its words instead of flashing English, and right-to-left languages lay out that way
@@ -123,9 +124,7 @@
   <main id="main">
     <!-- Hero: Play first, with the app around it. -->
     <section class="hero">
-      <div class="hero-glow" aria-hidden="true"></div>
-      <div class="wrap hero-row">
-        <div class="hero-text">
+      <div class="wrap hero-head">
           <div class="hero-pills">
             <p class="eyebrow" id="hero-version" data-i18n="hero.eyebrow">Free and open source</p>
             <a class="hero-new" href="#together">
@@ -134,12 +133,15 @@
               <span class="hero-new-arrow" aria-hidden="true">→</span>
             </a>
           </div>
-          <h1 data-i18n="hero.title">Your PS5, on <span class="grad">every screen</span>.</h1>
+        <h1 data-i18n="hero.title">Your PS5, on every screen.</h1>
+        <div class="hero-side">
           <p class="lead" data-i18n="hero.lead">
             Play your PS5 from your computer, phone or browser, and manage everything on it from
             the same app: install games, move files, keep your saves and set it all up with a
             checklist that ticks itself.
           </p>
+        </div>
+        <div class="hero-act">
           <div class="hero-cta">
             <a class="btn primary" id="hero-download" href="https://github.com/phantomptr/ps5upload/releases">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
@@ -156,23 +158,27 @@
           <p class="rooms-live" data-rooms-live hidden><span class="live-dot" aria-hidden="true"></span><a href="rooms/" data-rooms-live-text></a></p>
           <p class="fine" id="hero-fine">macOS · Windows · Linux · Android · iPhone · Docker</p>
         </div>
-        <div class="hero-stage">
-          <figure class="device laptop">
-            <div class="screen">
-              <picture>
-                <source srcset="assets/shots/play-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="play" />
-                <img src="assets/shots/play-light.webp" data-i18n-attr="alt:alt.play" alt="Play: a PS5 game streamed into PS5Upload on a computer, with its controls bar." width="1600" height="1000" data-theme-img="play" />
-              </picture>
-            </div>
-          </figure>
-          <figure class="device phone hero-phone">
-            <div class="screen">
-              <picture>
-                <source srcset="assets/shots/m-home-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="m-home" />
-                <img src="assets/shots/m-home-light.webp" data-i18n-attr="alt:alt.m_home" alt="PS5Upload on a phone: Home with the Play card." width="390" height="844" data-theme-img="m-home" />
-              </picture>
-            </div>
-          </figure>
+      </div>
+      <!-- One game, live on three screens (hero.js). The laptop is a real picture of the app. -->
+      <div class="hero-stage" data-hero-stage role="group" tabindex="0" data-i18n-attr="aria-label:hero.stage" aria-label="The same racing game running on a phone, a TV and a laptop. Steer with the arrow keys.">
+        <canvas class="hero-glow" data-hero-glow width="48" height="27" aria-hidden="true"></canvas>
+        <div class="hero-tv" aria-hidden="true"><canvas data-hero-screen width="1200" height="675"></canvas></div>
+        <div class="hero-laptop" aria-hidden="true">
+          <div class="hero-lid">
+            <picture>
+              <source srcset="assets/shots/play-dark.webp" media="(prefers-color-scheme: dark)" data-theme-src="play" />
+              <img src="assets/shots/play-light.webp" alt="" width="1600" height="1000" data-theme-img="play" />
+            </picture>
+            <canvas data-hero-screen data-hero-in-app width="720" height="405" hidden></canvas>
+          </div>
+        </div>
+        <div class="hero-handheld" aria-hidden="true"><canvas data-hero-screen width="640" height="360"></canvas></div>
+        <div class="wrap hero-foot">
+          <p data-i18n="hero.steer">Go on, steer: mouse, finger or arrow keys.</p>
+          <button type="button" data-hero-pause>
+            <span class="when-running" data-i18n="hero.pause">Pause</span>
+            <span class="when-still" data-i18n="hero.run">Start the race</span>
+          </button>
         </div>
       </div>
       <ul class="wrap badges" data-i18n-attr="aria-label:badges.label" aria-label="At a glance">
@@ -186,7 +192,6 @@
     <!-- Play Rooms (13.0; Play Together since 11.0, over the internet since 11.6). The id stays
          "together" so old links keep working. -->
     <section class="section together" id="together" aria-labelledby="together-title">
-      <div class="together-glow" aria-hidden="true"></div>
       <div class="wrap together-head">
         <p class="kicker" data-i18n="rooms.kicker">New in 13: one room, from anywhere</p>
         <h2 id="together-title" data-i18n="rooms.title">Play Rooms: your friends, on your PS5</h2>
@@ -1491,6 +1496,7 @@
   </footer>
 
   <script src="platform.js" defer></script>
+  <script src="hero.js" defer></script>
   <script src="app.js" defer></script>
   <script src="visit.js" defer></script>
 </body>

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { shotsVersion } from "./shotsVersion";
 
@@ -933,6 +933,12 @@ for (const lang of LANGS) {
         await toTop();
         await page.waitForTimeout(300);
         await shot(page, "play", theme);
+        // Where the game is in the picture, in percent: the website runs its own over it (site/hero.js).
+        const at = await canvas.evaluate((c) => {
+          const r = c.getBoundingClientRect();
+          return [(r.left / innerWidth) * 100, (r.top / innerHeight) * 100, (r.width / innerWidth) * 100, (r.height / innerHeight) * 100];
+        });
+        writeFileSync(`${dir}/play-at.json`, JSON.stringify(at.map((n) => Math.round(n * 1000) / 1000)));
         await page.getByTestId("rp-phones").click();
         await page.getByTestId("rp-pad-mode-watch").click().catch(() => {});
         await page.waitForTimeout(800);

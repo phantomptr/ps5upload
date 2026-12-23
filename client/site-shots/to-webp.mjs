@@ -2,7 +2,7 @@
 // assets (site/assets/shots/, and site/assets/shots/<language>/). Needs cwebp (brew install webp).
 // Several run at once: a full set is some 1,400 pictures.
 import { execFile } from "node:child_process";
-import { mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { promisify } from "node:util";
 
@@ -28,3 +28,12 @@ async function worker() {
 }
 await Promise.all(Array.from({ length: Math.min(8, availableParallelism()) }, worker));
 console.log(`${total} pictures`);
+
+// Where the game is in each language's Play picture (site-shots.spec.ts), in one file for site/hero.js.
+const OUT = new URL("./out/", import.meta.url).pathname;
+const at = {};
+for (const lang of ["en", ...readdirSync(OUT).filter((f) => statSync(OUT + f).isDirectory()).sort()]) {
+  const f = `${OUT}${lang === "en" ? "" : `${lang}/`}play-at.json`;
+  if (existsSync(f)) at[lang] = JSON.parse(readFileSync(f, "utf8"));
+}
+writeFileSync(new URL("../../site/assets/shots/play-at.json", import.meta.url), `${JSON.stringify(at)}\n`);
