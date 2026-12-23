@@ -1,3 +1,5 @@
+import { AskCard } from "./ask/AskCard";
+import { useAsk } from "./ask/useAsk";
 import { useCollectionStore } from "../state/collection";
 import { gamePath } from "../lib/gamePage";
 import { gamesApi, type InstalledGame } from "../api/games";
@@ -384,6 +386,8 @@ export function CommandPalette() {
   };
 
   const commands = useCommands(close, open);
+  // A sentence that asks for something ("wake the Pro") gets its card above the results.
+  const { asked, games: askGames } = useAsk(open, query);
 
   // Global hotkey: Cmd/Ctrl+K. Skip when the user is typing in any
   // input/textarea/contenteditable to avoid stealing keyboard input.
@@ -490,6 +494,8 @@ export function CommandPalette() {
   if (!open) return null;
 
   const handleKey = (e: React.KeyboardEvent) => {
+    // A card's own buttons take their keys themselves.
+    if (e.target instanceof Element && e.target.closest("[data-ask-cards]")) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setActiveIdx((i) => Math.min(i + 1, filtered.length - 1));
@@ -502,6 +508,11 @@ export function CommandPalette() {
     }
     if (e.key === "Enter") {
       e.preventDefault();
+      // With a card up, Enter goes to its button and does not press it.
+      if (asked.length > 0) {
+        panelRef.current?.querySelector<HTMLElement>("[data-testid=ask-go]")?.focus();
+        return;
+      }
       const cmd = filtered[activeIdx];
       if (cmd) void cmd.run();
     }
@@ -538,8 +549,9 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={tr(
-              "cmdpalette_search_placeholder",
-              "Type a command or search…",
+              "ask_placeholder",
+              undefined,
+              "Search, or just say it: wake the Pro, how much space is left…",
             )}
             className="field-quiet flex-1 bg-transparent text-sm"
           />
@@ -547,8 +559,15 @@ export function CommandPalette() {
             {tr("cmdpalette_esc", "Esc")}
           </span>
         </div>
-        <div className="max-h-[50vh] overflow-y-auto p-2">
-          {filtered.length === 0 ? (
+        {asked.length > 0 && (
+          <div className="max-h-[45vh] space-y-2 overflow-y-auto border-b border-[var(--color-border)] p-2" data-ask-cards="" data-testid="ask-cards">
+            {asked.map((a, i) => (
+              <AskCard key={`${a.kind} ${a.console} ${a.games.join()}`} asked={a} games={askGames} first={i === 0} onClose={close} />
+            ))}
+          </div>
+        )}
+        <div className="max-h-[50vh] overflow-y-auto p-2 empty:hidden">
+          {filtered.length === 0 && asked.length > 0 ? null : filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-[var(--color-muted)]">
               {tr(
                 "cmdpalette_no_match",
