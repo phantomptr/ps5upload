@@ -164,3 +164,50 @@ test("the setup wizard checks the known address by itself and downloads kstuff i
   // Nothing went to the PS5: that is the Send button's.
   expect(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls.filter((c) => c === "payload_send"))).toEqual([]);
 });
+
+test("a PS5 that wakes without its helper, with the default settings: one notice, and nothing is sent", async ({ page }) => {
+  // The desktop app: the build whose reconnect loop could send.
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown> & { __phase: string; __calls: string[] };
+    let id = 0;
+    w.__phase = "up";
+    w.__calls = [];
+    const down = { reachable: false, engine: true, error: "x" };
+    const says: Record<string, unknown> = {
+      up: { ok: true, reachable: true, engine: true, status: { version: "14.0.0", ucred_elevated: true, instance_id: 1 } },
+      rest: { ...down, reason: "console_rest_mode", power: "rest" },
+      awake: { ...down, reason: "helper_not_ava1", power: "awake", loader: "up" },
+    };
+    w.__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string) => {
+        w.__calls.push(cmd);
+        if (cmd === "payload_check") return says[w.__phase];
+        if (cmd === "engine_url_get") return window.location.origin;
+        return null;
+      },
+      transformCallback: () => ++id,
+      unregisterCallback: () => {},
+      convertFileSrc: (f: string) => f,
+      metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+      plugins: {},
+    };
+    w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  });
+  const asked: Record<string, unknown[]> = {};
+  await setUp(page, { to: "/home" }, asked);
+  const phase = (p: string) => page.evaluate((x) => void ((window as unknown as { __phase: string }).__phase = x), p);
+  await expect(main(page).getByTestId("home-connection-badge")).toHaveText("Connected", { timeout: 60_000 });
+  await phase("rest");
+  await expect(main(page).getByTestId("home-connection-badge")).toHaveText("In rest mode", { timeout: 60_000 });
+  await phase("awake");
+  const notice = page.getByText("The PS5 is back on, but its helper isn't running");
+  await expect(notice).toBeVisible({ timeout: 60_000 });
+  await expect(main(page).getByRole("heading", { name: "Helper isn't running on the PS5" })).toBeVisible();
+  // Past the notice's own time and two rounds of the reconnect loop: not said again, nothing sent.
+  await expect(notice).toHaveCount(0, { timeout: 30_000 });
+  await page.waitForTimeout(16_000);
+  await expect(notice).toHaveCount(0);
+  const calls = await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
+  expect(calls.filter((c) => c === "payload_send" || c === "bundled_payload_path")).toEqual([]);
+  expect(asked.send ?? []).toHaveLength(0);
+});
