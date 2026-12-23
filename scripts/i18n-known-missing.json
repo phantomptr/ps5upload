@@ -2755,7 +2755,6 @@
       "remote_play",
       "search_saved_tooltip",
       "smp_meta_json",
-      "status_helper_version",
       "task_dump"
     ]
   },
@@ -3067,8 +3066,7 @@
       "rp_pip",
       "search_saved_tooltip",
       "shortcuts_sec_filesystem",
-      "smp_meta_json",
-      "status_helper_version"
+      "smp_meta_json"
     ]
   },
   "ja": {

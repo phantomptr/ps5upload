@@ -1255,6 +1255,8 @@ pub fn api_router(state: PkgInstallStateHandle) -> Router {
         // install tracker uses, so the UI and the completion check can't
         // disagree. Read-only; safe to poll from the package list.
         .route("/api/pkg/install/preflight", get(install_preflight_handler))
+        // Read-only: asks the console to connect here and starts nothing.
+        .route("/api/pkg/install/reach", get(install_reach_handler))
         .route("/api/pkg/payload-restore", post(payload_restore_handler))
         // File system → Load payload: a .elf/.bin already on the console, to its loader.
         .route(
@@ -2000,6 +2002,30 @@ fn install_preflight(
         _ => String::new(),
     };
     resp
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReachQuery {
+    #[serde(alias = "console", alias = "host")]
+    pub addr: String,
+}
+
+/// Whether the console can fetch a package from this computer, which is what Stream & install
+/// needs. The same check an install makes before it hands a package over, so the app can pick the
+/// way that works before anything is queued.
+#[derive(Debug, Default, Serialize)]
+pub struct InstallReachResponse {
+    /// `true` only when the console definitely cannot. `false` when it can, and also when it could
+    /// not be asked (an older helper, a console that is off): nothing is known then.
+    pub blocked: bool,
+    /// Why, when `blocked`.
+    pub reach: Option<crate::install::reach::ReachFail>,
+    /// Windows' own account of the network, when it has one.
+    pub net_diag: Option<crate::win_net::NetDiag>,
+}
+
+async fn install_reach_handler(Query(q): Query<ReachQuery>) -> Response<Body> {
+    json_ok(&crate::install::reach_now(&q.addr).await)
 }
 
 async fn install_preflight_handler(Query(q): Query<PreflightQuery>) -> Response<Body> {

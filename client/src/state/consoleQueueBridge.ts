@@ -5,6 +5,7 @@
 import type { PkgRename } from "../api/pkgName";
 import type { ExternalPkg } from "../api/ps5";
 import { hostOf } from "../lib/addr";
+import type { RoomNeeded } from "../lib/rowSpace";
 import type { LinkInstallMode } from "./linkInstallPrefs";
 import type { AddQueueItem } from "./uploadQueue";
 
@@ -33,6 +34,10 @@ export interface InstallResult {
   stagedFallbackRecommended?: boolean;
   /** The PS5 could not reach this computer to fetch the package: the row offers the firewall fix. */
   streamUnreachable?: boolean;
+  /** There was too little room for it: how much, on which drive (lib/rowSpace). */
+  noSpace?: RoomNeeded;
+  /** Not run because it would have replaced a game the console has, and nobody said to. */
+  alreadyInstalled?: boolean;
 }
 
 /** The numbers behind an install's percentage, so the queue row can show
@@ -50,7 +55,18 @@ export interface InstallProgress {
   originBytesPerSec?: number;
 }
 
+/** What the person said yes to when they pressed Install, for that one package on that one
+ *  console (state/pkgChecks): the install then doesn't stop to ask it again. Anything else it
+ *  finds is still asked about. */
+export interface InstallConsent {
+  /** Replace the installed game, or apply an update the game already has. */
+  replaces?: "game" | "update";
+  /** Go on although it looks too big for the drives. */
+  space?: true;
+}
+
 export interface InstallHooks {
+  consent?: InstallConsent | null;
   onProgress: (pct: number, progress?: InstallProgress) => void;
   /** A sentence about what the install is doing that the numbers can't say
    *  (waiting for the console, verifying, retrying). "" clears it. */
@@ -76,6 +92,7 @@ export interface EnqueueInstallInput {
   /** False: only add the row; it waits for Start queue like any other row added with
    *  "Add to queue". Default (true): the console's queue starts as `startAdded` says. */
   start?: boolean;
+  consent?: InstallConsent | null;
 }
 
 export interface EnqueuedInstall {

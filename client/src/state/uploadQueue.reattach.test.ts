@@ -14,7 +14,7 @@ vi.mock("../api/ps5", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ps5")>();
   return {
     ...actual,
-    uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+    uploadQueueLoad: vi.fn(async () => ({ items: [] })),
     uploadQueueSave: vi.fn(async () => {}),
     startTransferFile: vi.fn(async () => "fresh-job"),
     jobStatus: vi.fn(async () => ({ status: "running" })),
@@ -119,7 +119,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
           deletePkgAfterInstall: false,
         },
       ],
-      continueOnFailure: false,
     } as never);
     resolveJob.mockResolvedValueOnce({ state: "running", pct: 40 });
     resolveJob.mockResolvedValue({ state: "finished", result: { ok: true } });
@@ -146,7 +145,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
           installJobId: "install-job",
         },
       ],
-      continueOnFailure: false,
     } as never);
     resolveJob.mockResolvedValue({ state: "finished", result: { ok: true } });
     await useUploadQueueStore.getState().hydrate();
@@ -167,7 +165,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
           installJobId: "install-job",
         },
       ],
-      continueOnFailure: false,
     } as never);
     resolveJob.mockResolvedValue({
       state: "finished",
@@ -194,7 +191,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
           installPhase: "installing",
         },
       ],
-      continueOnFailure: false,
     } as never);
     await useUploadQueueStore.getState().hydrate();
     expect(row("p")?.status).toBe("failed");
@@ -214,7 +210,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
           installJobId: "install-job",
         },
       ],
-      continueOnFailure: false,
     } as never);
     resolveJob.mockResolvedValueOnce({ state: "unanswered" });
     resolveJob.mockResolvedValue({ state: "finished", result: { ok: true } });
@@ -228,7 +223,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
 
   it("adopts a job the engine is still running, without starting the upload again or cancelling it", async () => {
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "a", status: "running", jobId: "J1" }],
     } as never);
     let polls = 0;
@@ -252,7 +246,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
 
   it("asks again after a failed read instead of calling a live upload stopped (#945)", async () => {
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "retry", status: "running", jobId: "J2" }],
     } as never);
     let answer: () => void = () => {};
@@ -283,7 +276,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
 
   it("adopts a job that finished while the page was away", async () => {
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "fin", status: "running", jobId: "J3" }],
     } as never);
     vi.mocked(jobStatus).mockResolvedValue({ status: "done", bytes_sent: 10, dest: "/data/big.bin" } as never);
@@ -295,7 +287,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
 
   it("offers Resume when the engine no longer knows its job", async () => {
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "b", status: "running", jobId: "GONE" }],
     } as never);
     vi.mocked(jobStatus).mockRejectedValue(new Error("job not found"));
@@ -312,7 +303,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
 
   it("ends as stopped part-way, not checking forever, when the engine never answers", async () => {
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "mute", status: "running", jobId: "J4" }],
     } as never);
     vi.mocked(jobStatus).mockRejectedValue(new Error("Service unavailable"));
@@ -330,7 +320,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
 
   it("asks again after a reload that came while it was still checking", async () => {
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "again", status: "pending", checkingJob: true, jobId: "J5" }],
     } as never);
     vi.mocked(jobStatus).mockResolvedValue({ status: "done", bytes_sent: 10, dest: "/data/big.bin" } as never);
@@ -342,7 +331,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
 
   it("Start all during the lookup waits for it instead of spinning (and hanging the tab)", async () => {
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: true,
       items: [{ ...base, id: "d", status: "running", jobId: "GONE" }],
     } as never);
     let answer: (e: Error) => void = () => {};
@@ -364,7 +352,6 @@ describe("the web UI re-attaches to running jobs after a reload", () => {
 
   it("never carries an adopt marker across a reload", async () => {
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "c", status: "pending", attachJobId: "STALE" }],
     } as never);
     await useUploadQueueStore.getState().hydrate();

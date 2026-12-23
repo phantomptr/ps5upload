@@ -60,6 +60,18 @@ import {
 } from "../../state/transfer";
 import { useConnectionStore } from "../../state/connection";
 import { redeployWhyText, useRedeployWhy } from "../../state/redeployStatus";
+import { useConsoleWake } from "../../lib/useConsoleWake";
+import { fitOnDrive, uploadDrive, uploadDriveNow } from "../../lib/uploadDrive";
+import { askAboutPackages, factToShow, gamesComing, usePkgFacts, type PkgToCheck } from "../../state/pkgChecks";
+import type { InstallConsent } from "../../state/consoleQueueBridge";
+import { InstallWayNote, PkgFactLine, PkgRoomLine } from "./PkgNotes";
+import {
+  installWay,
+  reachForPress,
+  useStreamReach,
+  type InstallWay,
+  type ReachState,
+} from "../../state/installWay";
 import { log } from "../../state/logs";
 import { hostOf } from "../../lib/addr";
 import { Modal } from "../../components/Modal";
@@ -141,7 +153,7 @@ import { streamPackages } from "./streamPackages";
 import { resolveUploadDest } from "../../lib/uploadDest";
 import { QueuePanel } from "./QueuePanel";
 import { UnfinishedUploads } from "./UnfinishedUploads";
-import { addAllToQueue } from "./queueAdds";
+import { addAllToQueue, showQueueRow } from "./queueAdds";
 import { RunningEngineJobs } from "../../components/RunningEngineJobs";
 import { BottleneckLine, JobLiveNotes, UnsettledLine } from "./Bottleneck";
 import { WhySlowPanel } from "./WhySlow";
@@ -235,7 +247,7 @@ export default function UploadScreen({
     mountAfterUpload,
     mountReadOnly,
     registerAfterUpload,
-    destinationVolume,
+    destinationVolume: chosenVolume,
     destinationSubpath,
     excludeMode,
     excludes,
@@ -247,6 +259,7 @@ export default function UploadScreen({
     setMountReadOnly,
     setRegisterAfterUpload,
     setDestination,
+    chooseDestination: storeDestination,
     setPkgChoice,
     setExcludeMode,
     toggleExclude,
@@ -274,6 +287,7 @@ export default function UploadScreen({
       setRegisterAfterUpload: s.setRegisterAfterUpload,
       setPkgChoice: s.setPkgChoice,
       setDestination: s.setDestination,
+      chooseDestination: s.chooseDestination,
       setExcludeMode: s.setExcludeMode,
       toggleExclude: s.toggleExclude,
       addExclude: s.addExclude,
@@ -490,6 +504,10 @@ export default function UploadScreen({
     () => (drives.volumes ?? []).filter((v) => v.writable && !v.is_placeholder),
     [drives.volumes],
   );
+  // The drive really used: the one chosen, else the console's drive for packages, else internal.
+  // Everything below reads this one, so what is shown, checked and sent is the same place.
+  const destDrive = uploadDrive(host ?? "", chosenVolume, drives.volumes);
+  const destinationVolume = destDrive.volume;
 
   /** Snapshot the current source + destination + options into a queue
    *  item. Captured at click time, so subsequent edits to the form
@@ -557,6 +575,9 @@ export default function UploadScreen({
    *  don't bleed into the queued item. */
   const handleAddToQueue = (
     strategy: "overwrite" | "resume",
+    consent?: InstallConsent,
+    /** Install was pressed: it installs once it is there, whatever the switch says. */
+    install = false,
   ): string | null => {
     if (!source || !host?.trim()) return null;
     if (source.kind === "archive" && !archiveExtractMode) return null;
@@ -579,7 +600,9 @@ export default function UploadScreen({
           q.resolvedDest === item.resolvedDest,
       );
     if (same) return same.id;
-    const added = addAllToQueue(queueAdd, [item]);
+    const added = addAllToQueue(queueAdd, [
+      { ...item, ...(consent ? { consent } : {}), ...(install ? { installAfterUpload: true } : {}) },
+    ]);
     if (!added) {
       notQueued();
       return null;
@@ -598,10 +621,10 @@ export default function UploadScreen({
    *  Every part resolves to the SAME destination (resolveUploadDest strips
    *  the `.partN` marker), so the queue runs them in order into one folder.
    */
-  const handleQueueAllParts = (paths: string[]) => {
-    if (!host?.trim() || paths.length === 0) return;
+  const queueAllParts = (paths: string[]): string[] | null => {
+    if (!host?.trim() || paths.length === 0) return null;
     // Nothing chosen yet: never unpack (or send) the set without the user's say.
-    if (source?.kind === "archive" && !archiveExtractMode) return;
+    if (source?.kind === "archive" && !archiveExtractMode) return null;
     const addr = consoleAddr(host);
     const parts: Parameters<typeof queueAdd>[0][] = [];
     for (const partPath of paths) {
@@ -634,7 +657,9 @@ export default function UploadScreen({
         registerAfterUpload: false,
       });
     }
-    if (!addAllToQueue(queueAdd, parts)) notQueued();
+    const ids = addAllToQueue(queueAdd, parts);
+    if (!ids) notQueued();
+    return ids;
   };
 
   const [pendingAsk, setPending] = useState<null | {
@@ -645,6 +670,7 @@ export default function UploadScreen({
     more: boolean;
     isFolder: boolean;
     flat: boolean;
+    intent: UploadIntent;
   }>(null);
   // The question is about what was checked: that console, that source. After a switch while the
   // check ran, "Overwrite" would have replaced a folder on a PS5 nobody looked at.
@@ -667,8 +693,10 @@ export default function UploadScreen({
     dest: string;
     addr: string;
     flat: boolean;
+    intent: UploadIntent;
   } | null>(null);
-  const recheckAfterMove = useRef(false);
+  /** Set while the picked folder becomes the destination: what the re-check is for. */
+  const recheckAfterMove = useRef<UploadIntent | null>(null);
   // handleUpload is past its first check and waiting on the slow-path check.
   const uploadStarting = useRef(false);
 
@@ -687,7 +715,8 @@ export default function UploadScreen({
   const userChoseDest = useRef(false);
   const chooseDestination = (volume: string | null, subpath?: string) => {
     userChoseDest.current = true;
-    setDestination(volume, subpath);
+    // Only the folder was changed: a drive nobody picked, or one that is away right now, stays so.
+    storeDestination(volume === destinationVolume ? chosenVolume : volume, subpath);
   };
 
   // A .pkg copied as a file (for Kraken Mount): when Kraken Mount runs on this console, the
@@ -718,7 +747,7 @@ export default function UploadScreen({
       host: h,
       copying: !!pkgCopyIds,
       userChose: userChoseDest.current,
-      current: { volume: destinationVolume, subpath: destinationSubpath },
+      current: { volume: chosenVolume, subpath: destinationSubpath },
       target: kraken
         ? krakenCopyDestination(destinationVolume, kraken, availableVolumes.map((v) => v.path))
         : null,
@@ -739,37 +768,61 @@ export default function UploadScreen({
     : null;
   const inKrakenFolder =
     !!krakenDest &&
-    krakenDest.volume === (destinationVolume ?? "/data") &&
+    krakenDest.volume === destinationVolume &&
     krakenDest.subpath === destinationSubpath.replace(/^\/+|\/+$/g, "");
+
+  const clearPick = () => {
+    resetTransfer(host);
+    reset();
+    // Also dismiss the Override/Resume dialog if it's open —
+    // it refers to a source the user just cleared, and leaving
+    // it visible would let them click Override on a gone source
+    // (beginUpload silently returns when source is null).
+    setPending(null);
+  };
 
   /** Upload now: the item goes into this console's queue, which then starts as every add
    *  does (#536: the whole queue in order, or nothing until Start when "Start the queue when
    *  you add something" is off), so its progress, install, mount and result show on its queue
    *  row like every other send. There is one way things go to the
    *  console: the one-shot transfer this replaced showed the same progress in a card of
-   *  its own and could not run beside the queue. */
-  const sendNow = (strategy: "overwrite" | "resume") => {
-    const id = handleAddToQueue(strategy);
-    if (id && host) queueStartAdded(host, [id]);
+   *  its own and could not run beside the queue. Add to queue (`start` false) only adds it. */
+  const sendNow = (
+    strategy: "overwrite" | "resume",
+    { start, parts, install }: UploadIntent,
+    consent?: InstallConsent,
+  ) => {
+    const one = parts ? null : handleAddToQueue(strategy, consent, install);
+    const ids = parts ? queueAllParts(parts) : one ? [one] : null;
+    if (!ids?.length || !host) return;
+    if (start) queueStartAdded(host, ids);
+    // It is on the queue now: the form is free for the next thing (left there, it joined the
+    // next list dropped and was sent again), and its row is brought into view.
+    clearPick();
+    showQueueRow(ids[0]);
   };
 
   const pickAnotherFolder = (folder: string) => {
+    const intent = elsewhereFrom?.intent ?? { start: true };
     setElsewhereFrom(null);
     const { volume, subpath } = splitUploadFolder(
       folder,
       availableVolumes.map((v) => v.path),
     );
-    if (volume === (destinationVolume ?? "/data") && subpath === destinationSubpath.replace(/^\/+|\/+$/g, "")) {
-      void handleUpload();
+    if (volume === destinationVolume && subpath === destinationSubpath.replace(/^\/+|\/+$/g, "")) {
+      void handleUpload(intent);
       return;
     }
-    recheckAfterMove.current = true;
-    chooseDestination(volume, subpath);
+    recheckAfterMove.current = intent;
+    // For this upload: the usual place stays the one remembered.
+    userChoseDest.current = true;
+    setDestination(volume, subpath);
   };
   useEffect(() => {
-    if (!recheckAfterMove.current) return;
-    recheckAfterMove.current = false;
-    void handleUpload();
+    const recheck = recheckAfterMove.current;
+    if (!recheck) return;
+    recheckAfterMove.current = null;
+    void handleUpload(recheck);
     // Runs once the picked folder is the destination; handleUpload reads it from this render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [destinationVolume, destinationSubpath]);
@@ -777,10 +830,12 @@ export default function UploadScreen({
   const beginUpload = (strategy: UploadStrategy) => {
     if (!source || !pending) return;
     setPending(null);
-    sendNow(strategy === "resume" ? "resume" : "overwrite");
+    sendNow(strategy === "resume" ? "resume" : "overwrite", pending.intent);
   };
 
-  const handleUpload = async () => {
+  /** Upload, or Add to queue (`start` false): the same check of the destination for both. */
+  const handleUpload = async (intent: UploadIntent) => {
+    const { start, parts } = intent;
     // detectError set = source couldn't be inspected (corrupt/unreadable
     // zip, failed folder walk). Don't ship a half-detected source — for an
     // archive that's `zipInfo: null`, which would fail deep in the flow.
@@ -814,17 +869,26 @@ export default function UploadScreen({
     setPreflightBusy(true);
     let goOn: boolean;
     try {
-      goOn = await guardSlowPath(
-        host,
-        source.meta?.total_size ?? source.pkgInfo?.totalBytes ?? source.zipInfo?.total_uncompressed ?? null,
-      );
+      // Only something sent now is asked about a slow way to the PS5.
+      goOn =
+        !start ||
+        (await guardSlowPath(
+          host,
+          source.meta?.total_size ?? source.pkgInfo?.totalBytes ?? source.zipInfo?.total_uncompressed ?? null,
+        ));
     } finally {
       uploadStarting.current = false;
       setPreflightBusy(false);
     }
     if (!goOn) return;
     if (source.kind === "pkg") {
-      sendNow("overwrite");
+      setPreflightBusy(true);
+      const consents = await (intent.install || useInstallSettingsStore.getState().autoInstallAfterUpload
+        ? askPackages(pkgList)
+        : Promise.resolve(new Map<string, InstallConsent>())
+      ).finally(() => setPreflightBusy(false));
+      if (consents && useUploadStore.getState().source?.path === source.path)
+        sendNow("overwrite", intent, consents.get(source.path));
       return;
     }
     // Archives extract into a directory, so the pre-flight probe treats them
@@ -833,20 +897,17 @@ export default function UploadScreen({
     const unpacks = source.kind === "archive" && !archiveAsIs;
     const isFolder =
       source.kind === "folder" || source.kind === "game-folder" || unpacks;
-    const { dest } = resolveUploadDest(
-      destinationVolume,
-      destinationSubpath,
-      source.path,
-      unpacks,
-      archiveIntoSubfolder,
-    );
+    const destOf = (path: string) =>
+      resolveUploadDest(destinationVolume, destinationSubpath, path, unpacks, archiveIntoSubfolder).dest;
+    // Unpacked, the parts of a set share one folder; sent as they are, each is a file of its own.
+    const dests = [...new Set((parts ?? [source.path]).map(destOf))];
     const addr = consoleAddr(host);
 
     // Pre-flight: does the destination already have content? If no,
     // just go. If yes, the user needs to pick Override / Resume / Cancel
     // (unless they've set "always overwrite" in Settings).
     if (alwaysOverwrite) {
-      sendNow("overwrite");
+      sendNow("overwrite", intent);
       return;
     }
     setPreflightBusy(true);
@@ -857,18 +918,40 @@ export default function UploadScreen({
       // how full it is; for files it means checking the parent for a
       // same-named entry. Either way we want the dialog to reflect what
       // the upload will actually land on, not the parent dir.
-      const probe = await probeDestination(addr, dest, isFolder);
+      let dest = dests[0];
+      let probe = await probeDestination(addr, dest, isFolder);
+      for (const next of dests.slice(1)) {
+        if (probe.exists && probe.entryCount > 0) break;
+        dest = next;
+        probe = await probeDestination(addr, dest, isFolder);
+      }
+      // Another console or source was picked while the check ran: this answer is not about it.
+      if (
+        hostOf(useConnectionStore.getState().host) !== hostOf(host) ||
+        useUploadStore.getState().source?.path !== source.path
+      )
+        return;
+      if (!probe.exists || probe.entryCount === 0) {
+        sendNow("overwrite", intent);
+        return;
+      }
       setPending({
         dest,
         addr,
         source: source.path,
-        entryCount: probe.exists ? probe.entryCount : 0,
-        more: probe.exists && probe.more === true,
+        entryCount: probe.entryCount,
+        more: probe.more === true,
         isFolder,
         // Extracted straight into the destination: the destination is the folder itself.
         flat: unpacks && !archiveIntoSubfolder,
+        intent,
       });
     } catch (e) {
+      // A PS5 that is off or asleep can still have things queued for later; nothing is sent now.
+      if (!start) {
+        sendNow("overwrite", intent);
+        return;
+      }
       // Network/engine failure on probe — surface inline. Without this
       // catch the try/finally swallowed the throw and the button just
       // de-busied with no UI feedback, so the user clicked Upload and
@@ -882,6 +965,25 @@ export default function UploadScreen({
   // ── Several sources: the review list ──
   const batchRows = useUploadBatch((s) => s.rows);
   const batch = useUploadBatch.getState();
+
+  // ── What the PS5 says about the picked packages ──
+  // Read as they are picked, shown beside them, and asked about once when they are sent, not
+  // hours later at each install's own turn.
+  const pkgList = packagesIn(
+    batchRows.length > 0 ? batchRows.filter((r) => r.include) : source ? [{ path: source.path, source }] : [],
+  );
+  const reach = useStreamReach(host, payloadStatus === "up" && pkgList.length > 0);
+  const pkgFacts = usePkgFacts(host, payloadStatus === "up", pkgList);
+  const queueGames = useUploadQueueStore(
+    useShallow((s) => [...gamesComing([], s.items, host ?? "")].sort()),
+  );
+  const pkgGamesComing = new Set([...gamesComing(pkgList, [], host ?? ""), ...queueGames]);
+  /** The answers to put on the packages' rows; null: do nothing (no, or another console by now). */
+  const askPackages = async (pkgs: PkgToCheck[]) => {
+    if (!host || pkgs.length === 0 || payloadStatus !== "up") return new Map<string, InstallConsent>();
+    const consents = await askAboutPackages(host, pkgs, useUploadQueueStore.getState().items, drives.volumes);
+    return hostOf(useConnectionStore.getState().host) === hostOf(host) ? consents : null;
+  };
   const [batchStrategy, setBatchStrategy] = useState<"overwrite" | "resume">(
     "resume",
   );
@@ -957,10 +1059,17 @@ export default function UploadScreen({
     !batchCheck.blocked &&
     !batchUndecided &&
     included.every((r) => r.status !== "inspecting");
-  const addBatch = (startNow: boolean, now: number) => {
+  /** `install`: by Install, so the packages install whatever the switch below the list says. */
+  const addBatch = async (startNow: boolean, install = false) => {
+    const [, now] = freshStamp();
     if (!batchReady) return;
     // Another tab runs the queue: nothing would be queued, so the list stays as it is.
     if (!useUploadQueueStore.getState().isLeader) return notQueued();
+    const installs = toAdd.filter(
+      (r) => install || isSplitPkg(r.source) || useInstallSettingsStore.getState().autoInstallAfterUpload,
+    );
+    const consents = await askPackages(packagesIn(installs));
+    if (!consents) return;
     // Split packages go as Stream & install even here (#1295): a copy put on the PS5 first would
     // be one of their parts.
     const split = toAdd.filter((r) => isSplitPkg(r.source));
@@ -974,6 +1083,7 @@ export default function UploadScreen({
             category: r.source?.pkgInfo?.category ?? undefined,
             contentId: r.source?.pkgInfo?.contentId || undefined,
             size: r.source?.pkgInfo?.totalBytes || null,
+            consent: consents.get(r.path),
           })),
           startNow,
         ),
@@ -982,7 +1092,12 @@ export default function UploadScreen({
     const items = toAdd
       .filter((r) => !isSplitPkg(r.source))
       .map((r, i) => batchItemFor(r, i === 0, `${r.id}${Math.random().toString(36).slice(2, 6)}`, now))
-      .filter((it): it is NonNullable<typeof it> => !!it);
+      .filter((it): it is NonNullable<typeof it> => !!it)
+      .map((it) =>
+        it.sourceKind === "pkg"
+          ? { ...it, consent: consents.get(it.sourcePath), ...(install ? { installAfterUpload: true } : {}) }
+          : it,
+      );
     const ids = addAllToQueue(queueAdd, items);
     // Not added (another tab runs the queue): the list stays, to send from that tab or later.
     if (!ids) return notQueued();
@@ -1003,12 +1118,15 @@ export default function UploadScreen({
     (batchRest.length === 0 || (!batchCheck.blocked && !batchUndecided));
   // `start`: Stream & install starts the console's queue as any add does; Add to queue only adds
   // the rows (packages as stream installs too), and they wait for Start queue.
-  const streamBatch = async (now: number, start = true) => {
+  const streamBatch = async (start = true) => {
+    const [, now] = freshStamp();
     if (!canStreamBatch || !host) return;
     // Another tab runs the queue: nothing would be queued, so the list stays as it is.
     if (!useUploadQueueStore.getState().isLeader) return notQueued();
     const pkgs = batchPkgs;
     const rest = batchRest;
+    const consents = await askPackages(packagesIn(pkgs));
+    if (!consents) return;
     const restItems = rest
       .map((r, i) => batchItemFor(r, i === 0, `${r.id}${Math.random().toString(36).slice(2, 6)}`, now))
       .filter((it): it is NonNullable<typeof it> => !!it);
@@ -1030,11 +1148,18 @@ export default function UploadScreen({
             category: info?.category ?? undefined,
             contentId: info?.contentId || undefined,
             size: info?.totalBytes ? info.totalBytes : null,
+            consent: consents.get(r.path),
           };
         }),
         start,
       ),
     );
+  };
+  /** Install on the list: the way that works for this PS5, as for one package. */
+  const installBatch = async (start: boolean) => {
+    if (!host) return;
+    if (installWay(await reachForPress(host)) === "upload") await addBatch(start, true);
+    else await streamBatch(start);
   };
   const batchKindLabel = (r: BatchRow) =>
     r.source
@@ -1055,7 +1180,7 @@ export default function UploadScreen({
           onOverride={() => beginUpload("overwrite")}
           onResume={() => beginUpload("resume")}
           onElsewhere={() => {
-            setElsewhereFrom({ dest: pending.dest, addr: pending.addr, flat: pending.flat });
+            setElsewhereFrom({ dest: pending.dest, addr: pending.addr, flat: pending.flat, intent: pending.intent });
             setPending(null);
           }}
           onCancel={() => setPending(null)}
@@ -1124,7 +1249,8 @@ export default function UploadScreen({
               volume={destinationVolume}
               subpath={destinationSubpath}
               onChange={chooseDestination}
-              resolvedDest={`${destinationVolume ?? "/data"}/${destinationSubpath.replace(/^\/+|\/+$/g, "")}/…`}
+              missing={destDrive.fellBack ? chosenVolume : null}
+              resolvedDest={`${destinationVolume}/${destinationSubpath.replace(/^\/+|\/+$/g, "")}/…`}
               availableVolumes={availableVolumes}
             />
           }
@@ -1178,17 +1304,30 @@ export default function UploadScreen({
           }
           addCount={toAdd.length}
           canAdd={batchReady}
-          onAdd={(startNow) => addBatch(startNow, Date.now())}
-          streamCount={batchPkgs.length}
+          onAdd={(startNow) => void addBatch(startNow)}
+          installCount={batchPkgs.length}
           restCount={batchRest.length}
+          way={installWay(reach.reach)}
+          canInstall={installWay(reach.reach) === "upload" ? batchReady : canStreamBatch}
+          onInstall={(start) => void installBatch(start)}
+          onStream={() => void streamBatch()}
           canStream={canStreamBatch}
-          onStream={() => void streamBatch(Date.now())}
-          onQueueStream={() => void streamBatch(Date.now(), false)}
           onRemove={(id) => batch.remove(id)}
           onInclude={(id, v) => batch.setInclude(id, v)}
           onPassword={(id, pw) => batch.setPassword(id, pw)}
           onArchiveChoice={(id, c) => batch.setArchiveChoice(id, c)}
           onPkgChoice={(id, c) => batch.setPkgChoice(id, c)}
+          onAddParts={(id) => void batch.addOtherParts(id)}
+          noteFor={(r) => {
+            const p = pkgList.find((x) => x.path === r.path);
+            return p ? <PkgFactLine facts={factToShow(p, pkgFacts.get(p.path), pkgGamesComing)} /> : null;
+          }}
+          packagesNote={
+            <>
+              <PkgRoomLine bytes={pkgList.reduce((n, p) => n + p.bytes, 0)} volumes={drives.volumes} />
+              {pkgList.length > 0 && <InstallWayNote {...reach} />}
+            </>
+          }
           onClear={() => batch.clear()}
           onConvert={(state) => navigate("/workshop", { state })}
         />
@@ -1210,8 +1349,8 @@ export default function UploadScreen({
           onChooseArchive={(choice) =>
             setArchiveChosen({ path: source.path, choice })
           }
-          onQueueAllParts={handleQueueAllParts}
           destinationVolume={destinationVolume}
+          destinationMissing={destDrive.fellBack ? chosenVolume : null}
           destinationSubpath={destinationSubpath}
           availableVolumes={availableVolumes}
           excludeMode={excludeMode}
@@ -1219,15 +1358,7 @@ export default function UploadScreen({
           transferKind={transferKind}
           preflightBusy={preflightBusy}
           preflightError={preflightError}
-          onClear={() => {
-            resetTransfer(host);
-            reset();
-            // Also dismiss the Override/Resume dialog if it's open —
-            // it refers to a source the user just cleared, and leaving
-            // it visible would let them click Override on a gone source
-            // (beginUpload silently returns when source is null).
-            setPending(null);
-          }}
+          onClear={clearPick}
           onUseWrappedHint={(p) => pickFolder(p)}
           onSetMountAfterUpload={setMountAfterUpload}
           onSetMountReadOnly={setMountReadOnly}
@@ -1239,8 +1370,21 @@ export default function UploadScreen({
           onToggleExclude={toggleExclude}
           onAddExclude={addExclude}
           onRemoveExclude={removeExclude}
-          onUpload={handleUpload}
-          onAddToQueue={handleAddToQueue}
+          pkgNote={
+            pkgList.length > 0 && (
+              <>
+                <PkgFactLine
+                  facts={factToShow(pkgList[0], pkgFacts.get(pkgList[0].path), pkgGamesComing)}
+                />
+                <PkgRoomLine bytes={pkgList[0].bytes} volumes={drives.volumes} />
+              </>
+            )
+          }
+          onAskPackage={() => askPackages(pkgList)}
+          reach={reach}
+          onInstallByUpload={(start) => void handleUpload({ start, install: true })}
+          onUpload={(parts) => void handleUpload({ start: true, parts })}
+          onAddToQueue={(parts) => void handleUpload({ start: false, parts })}
           consoleHost={host?.trim() ? host : null}
         />
       )}
@@ -1252,6 +1396,34 @@ export default function UploadScreen({
       {!embedded && <UnfinishedUploads key={host?.trim() ? hostOf(host) : ""} host={host?.trim() ? host : undefined} />}
     </div>
   );
+}
+
+/** The packages to install among picked sources, for the checks on the PS5. */
+function packagesIn(rows: readonly { path: string; source: PickedSource | null }[]): PkgToCheck[] {
+  return rows.flatMap(({ path, source }) => {
+    const info = source?.kind === "pkg" ? source.pkgInfo : null;
+    if (!info) return [];
+    return [
+      {
+        path,
+        label: info.title?.trim() || path.split(/[\\/]/).pop() || path,
+        contentId: info.contentId,
+        category: info.category,
+        platform: info.platform || null,
+        appVer: info.appVer ?? null,
+        bytes: info.totalBytes,
+      },
+    ];
+  });
+}
+
+/** What was pressed: Upload (`start`) or Add to queue, for the source or for every part of its set. */
+interface UploadIntent {
+  start: boolean;
+  parts?: string[];
+  /** A package, by Install: it installs once it is on the PS5, whatever "install automatically once
+   *  the upload finishes" says. */
+  install?: boolean;
 }
 
 // ─── Step 1: picker ────────────────────────────────────────────────────────
@@ -1417,7 +1589,6 @@ function Step2Options(props: {
   detecting: boolean;
   detectError: string | null;
   zipInspectEntries: number | null;
-  onQueueAllParts: (paths: string[]) => void;
   mountAfterUpload: boolean;
   mountReadOnly: boolean;
   registerAfterUpload: boolean;
@@ -1427,7 +1598,9 @@ function Step2Options(props: {
   archiveChosen: { paths: string[]; bytes: number } | null;
   rarPassword: string | null;
   onChooseArchive: (choice: ArchiveChoice) => void;
-  destinationVolume: string | null;
+  destinationVolume: string;
+  /** The drive chosen before, when it is not there now. */
+  destinationMissing: string | null;
   destinationSubpath: string;
   availableVolumes: Volume[];
   excludeMode: ExcludeMode;
@@ -1449,8 +1622,17 @@ function Step2Options(props: {
   onToggleExclude: (p: string) => void;
   onAddExclude: (p: string) => void;
   onRemoveExclude: (p: string) => void;
-  onUpload: () => void;
-  onAddToQueue: (strategy: "overwrite" | "resume") => void;
+  /** What the PS5 has of the picked package, and the room it needs. */
+  pkgNote?: React.ReactNode;
+  /** Whether the PS5 can fetch from this computer: decides how Install sends a package. */
+  reach: ReachState;
+  /** Install, by copying the package to the PS5 first. */
+  onInstallByUpload: (start: boolean) => void;
+  /** Asks what the picked package needs asking; the answers to put on its row, or null for no. */
+  onAskPackage: () => Promise<Map<string, InstallConsent> | null>;
+  /** `parts`: every part of the set the source belongs to, sent one after the other. */
+  onUpload: (parts?: string[]) => void;
+  onAddToQueue: (parts?: string[]) => void;
   /** The console being uploaded to, for the package viewer's checks. */
   consoleHost: string | null;
 }) {
@@ -1468,6 +1650,7 @@ function Step2Options(props: {
     rarPassword,
     onChooseArchive,
     destinationVolume,
+    destinationMissing,
     destinationSubpath,
     availableVolumes,
     excludeMode,
@@ -1490,14 +1673,18 @@ function Step2Options(props: {
     onUpload,
     onAddToQueue,
     consoleHost,
-    onQueueAllParts,
+    pkgNote,
+    onAskPackage,
+    reach,
+    onInstallByUpload,
   } = props;
+  const [asking, setAsking] = useState(false);
   // A package's main action (#81, #580's report): Stream & install from this computer, nothing
   // copied to the PS5 first; queued on the console's queue, and the pick is done. Add to queue
   // queues the same stream install without starting the queue (`start` false).
   const streamPkg =
     source?.kind === "pkg" && consoleHost
-      ? (start: boolean) => {
+      ? async (start: boolean) => {
           // Another tab runs the queue: nothing would be queued, so the pick stays.
           if (!useUploadQueueStore.getState().isLeader) {
             pushNotification(
@@ -1506,6 +1693,10 @@ function Step2Options(props: {
             );
             return;
           }
+          setAsking(true);
+          const consents = await onAskPackage().finally(() => setAsking(false));
+          // No, or something else was picked meanwhile.
+          if (!consents || useUploadStore.getState().source?.path !== source.path) return;
           void Promise.all(
             streamPackages(
               pkgLibraryStore(consoleHost).getState().installStream,
@@ -1516,6 +1707,7 @@ function Step2Options(props: {
                   category: source.pkgInfo?.category ?? undefined,
                   contentId: source.pkgInfo?.contentId || undefined,
                   size: source.pkgInfo?.totalBytes ?? null,
+                  consent: consents.get(source.path),
                 },
               ],
               start,
@@ -1524,9 +1716,17 @@ function Step2Options(props: {
           onClear();
         }
       : undefined;
-  const streamThis = streamPkg ? () => streamPkg(true) : undefined;
-  const addToQueue = () =>
-    streamPkg ? streamPkg(false) : onAddToQueue("overwrite");
+  const isPkg = source.kind === "pkg";
+  const way = installWay(reach.reach, isSplitPkg(source));
+  /** Install (or Add to queue, without `start`): the way that works, decided at the press. */
+  const install = async (start: boolean) => {
+    if (!streamPkg || !consoleHost) return onUpload();
+    setAsking(true);
+    const now = await reachForPress(consoleHost).finally(() => setAsking(false));
+    if (installWay(now, isSplitPkg(source)) === "upload") onInstallByUpload(start);
+    else await streamPkg(start);
+  };
+  const addToQueue = () => (streamPkg ? void install(false) : onAddToQueue(allParts));
   // The .pkg source is open in the package viewer.
   const [viewingPkg, setViewingPkg] = useState(false);
   const tr = useTr();
@@ -1550,15 +1750,19 @@ function Step2Options(props: {
     ArchiveSetIssue,
     { kind: "manual-parts" }
   > | null>(null);
+  /** A single file's own size, from the folder it is in. */
+  const [fileBytes, setFileBytes] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
     setPartSet(null);
     setIssue(null);
+    setFileBytes(null);
     // Not just archives: a natively-split volume (`Game.7z.001`, `Game.z01`,
     // `Game.r00`) doesn't end in a known archive extension, so it arrives
     // here as kind "file". That is exactly the case that needs warning
     // about — left alone it uploads as a raw blob.
-    if (source.kind !== "archive" && source.kind !== "file") return;
+    // (An image is listed for its size only.)
+    if (source.kind !== "archive" && source.kind !== "file" && source.kind !== "image") return;
     const path = source.path;
     const sep = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
     if (sep <= 0) return;
@@ -1568,6 +1772,8 @@ function Step2Options(props: {
       try {
         const entries = await localFs.listDir(dir);
         if (cancelled) return;
+        setFileBytes(entries.find((e) => !e.is_dir && e.name === name)?.size || null);
+        if (source.kind === "image") return;
         const names = entries.filter((e) => !e.is_dir).map((e) => e.name);
         const issue = diagnoseArchiveSet(name, names);
         if (!issue) return;
@@ -1607,6 +1813,9 @@ function Step2Options(props: {
     };
   }, [source]);
 
+  /** Every part of the set this is one of: together they are the game, so they go together. */
+  const allParts = partSet && partSet.paths.length > 1 ? partSet.paths : undefined;
+
   const { icon: KindIcon, label: kindLabel } = detectedLabel(source, tr);
   // A .rar source has its own dedicated card (RarSourceCard) that owns ALL of
   // its messaging — password prompt, wrong-password, missing-volume. So the
@@ -1627,6 +1836,13 @@ function Step2Options(props: {
   const asIs = isArchive && archiveExtractMode === "as-is";
   const unpacks = isArchive && !asIs;
   const archiveUndecided = isArchive && !archiveExtractMode;
+  // What this takes on the PS5. Not for one part of a set: the others are not counted in it.
+  const sendBytes =
+    archiveUndecided || allParts
+      ? null
+      : unpacks
+        ? (archiveChosen?.bytes ?? source.zipInfo?.total_uncompressed ?? null)
+        : (source.meta?.total_size ?? fileBytes);
   const showExcludes =
     source.kind === "folder" || source.kind === "game-folder" || unpacks;
   // Only offer ps5upload's own mount-after-upload for images the payload can
@@ -1672,22 +1888,45 @@ function Step2Options(props: {
   );
   const uploadDisabled =
     detecting ||
+    asking ||
     inFlight ||
     preflightBusy ||
     (!!detectError && !asIs) ||
     archiveUndecided ||
     splitPkg;
   const addToQueueDisabled =
-    detecting || preflightBusy || (!!detectError && !asIs) || archiveUndecided;
+    detecting || asking || preflightBusy || (!!detectError && !asIs) || archiveUndecided;
   const uploadLabel = preflightBusy
     ? tr("upload_checking", "Checking…")
     : inFlight
       ? transferKind === "starting"
         ? tr("upload_starting", "Starting…")
         : tr("upload_uploading", "Uploading…")
-      : source.kind === "pkg"
+      : isPkg
+        ? tr("pkglib.install", undefined, "Install")
+        : allParts
+          ? tr("upload_all_parts", { count: allParts.length }, "Upload all {count} parts")
+          : tr("upload_now", "Upload");
+  const uploadMain = () => (isPkg ? void install(true) : onUpload(allParts));
+  const mainDisabled = isPkg
+    ? detecting || inFlight || asking || preflightBusy || !!detectError
+    : uploadDisabled;
+  // The way Install does not take, for whoever wants it anyway.
+  const otherWay = streamPkg && {
+    label:
+      way === "stream"
         ? tr("install.uploadInstall", "Upload & install")
-        : tr("upload_now", "Upload");
+        : tr("pkglib.streamInstall", undefined, "Stream & install"),
+    onSelect: way === "stream" ? () => onUpload() : () => void streamPkg(true),
+    disabled: way === "stream" ? uploadDisabled : mainDisabled,
+    description: splitPkg
+      ? splitPkgHint
+      : way === "stream"
+        ? tr("upload_phone_upload_first", undefined, "Copies it to the PS5 first, then installs it.")
+        : tr("upload_other_way_stream", undefined, "The PS5 fetches it from this computer, without a copy first."),
+    testId: "upload-other-way",
+  };
+  const onlyThisPart = tr("upload_only_this_part", undefined, "Only this part");
   // One row of actions on a phone (below): the main one, the rest behind ⋯.
   const phone = usePhoneLayout();
   // Why Upload / Add to queue are greyed out while an archive waits for its choice.
@@ -1813,26 +2052,11 @@ function Step2Options(props: {
                 </div>
                 <div className="mt-1 text-[var(--color-muted)]">
                   {tr(
-                    "upload_multipart_body",
+                    "upload_multipart_body2",
                     undefined,
-                    "Each part is its own archive holding different files, so only this part's files are sent. Upload every part to the SAME destination and they'll merge into one folder.",
+                    "Each part holds different files, so the game needs all of them.",
                   )}
                 </div>
-                {partSet.paths.length > 1 && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="mt-2"
-                    disabled={inFlight || queueRunning || archiveUndecided}
-                    onClick={() => onQueueAllParts(partSet.paths)}
-                  >
-                    {tr(
-                      "upload_multipart_queue_all",
-                      { count: String(partSet.paths.length) },
-                      `Add all ${partSet.paths.length} parts to the queue`,
-                    )}
-                  </Button>
-                )}
               </div>
             )}
             <ElfSourceHint path={source.path} />
@@ -2010,7 +2234,8 @@ function Step2Options(props: {
         source={source}
         destinationVolume={destinationVolume}
         destinationSubpath={destinationSubpath}
-        excludes={excludes}
+        // The same files the upload sends: with "upload everything" on, none are left out.
+        excludes={excludeMode === "rules" ? excludes : []}
       />
 
       {showMountToggle && (
@@ -2097,7 +2322,9 @@ function Step2Options(props: {
             onView={
               isRemotePath(source.path) ? undefined : () => setViewingPkg(true)
             }
-            streams={!!streamThis}
+            way={way}
+            reach={reach}
+            note={pkgNote}
           />
           <PackagePanel
             path={viewingPkg ? source.path : null}
@@ -2121,6 +2348,8 @@ function Step2Options(props: {
             volume={destinationVolume}
             subpath={destinationSubpath}
             onChange={onSetDestination}
+            missing={destinationMissing}
+            size={sendBytes}
             availableVolumes={availableVolumes}
             gameFolder={
               source.kind === "game-folder" && !isRemotePath(source.path)
@@ -2173,7 +2402,7 @@ function Step2Options(props: {
         </>
       )}
 
-      <TransferStatus onRetry={onUpload} />
+      <TransferStatus onRetry={uploadMain} />
 
       {/* The actions stay in view at the bottom of the window however long the options above
           are (a game folder with every fold open is taller than a laptop screen). On a phone
@@ -2192,20 +2421,14 @@ function Step2Options(props: {
             triggerVariant="secondary"
             triggerClassName="h-10 w-10 shrink-0 justify-center rounded-full px-0"
             items={[
-              ...(streamThis
+              ...(otherWay ? [otherWay] : []),
+              ...(allParts
                 ? [
                     {
-                      label: uploadLabel,
-                      onSelect: onUpload,
+                      label: onlyThisPart,
+                      onSelect: () => onUpload(),
                       disabled: uploadDisabled,
-                      description: splitPkg
-                        ? splitPkgHint
-                        : tr(
-                            "upload_phone_upload_first",
-                            undefined,
-                            "Copies it to the PS5 first, then installs it.",
-                          ),
-                      testId: "upload-now-menu",
+                      testId: "upload-only-this-part",
                     },
                   ]
                 : []),
@@ -2232,27 +2455,15 @@ function Step2Options(props: {
               },
             ]}
           />
-          {streamThis ? (
-            <button
-              type="button"
-              onClick={streamThis}
-              disabled={inFlight}
-              className={ACTION_PRIMARY + " min-w-0 flex-1 truncate"}
-              data-testid="upload-stream-install"
-            >
-              {tr("pkglib.streamInstall", undefined, "Stream & install")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onUpload}
-              disabled={uploadDisabled}
-              className={ACTION_PRIMARY + " min-w-0 flex-1 truncate"}
-              data-testid="upload-now"
-            >
-              {uploadLabel}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={uploadMain}
+            disabled={mainDisabled}
+            className={ACTION_PRIMARY + " min-w-0 flex-1 truncate"}
+            data-testid={isPkg ? "upload-install" : "upload-now"}
+          >
+            {uploadLabel}
+          </button>
         </div>
       ) : (
         <div
@@ -2283,6 +2494,14 @@ function Step2Options(props: {
               {tr("upload_convert_first", undefined, "Convert first")}
             </button>
           )}
+          {otherWay && (
+            <OverflowMenu
+              ariaLabel={tr("more_actions", undefined, "More actions")}
+              triggerVariant="secondary"
+              triggerClassName="h-10 w-10 shrink-0 justify-center rounded-full px-0"
+              items={[otherWay]}
+            />
+          )}
           {/* Add-to-queue: capture the current source + options into the
               persisted upload queue without starting the transfer. The
               Resume variant only makes sense for folders (single files
@@ -2304,9 +2523,9 @@ function Step2Options(props: {
                   ? undecidedHint
                   : streamPkg
                     ? tr(
-                        "upload_add_stream_to_queue_tooltip",
+                        "upload_add_install_to_queue_tooltip",
                         undefined,
-                        "Add a Stream & install to the queue without starting it. Nothing is copied to the PS5 first.",
+                        "Adds the install to the queue without starting it",
                       )
                     : tr(
                         "upload_add_to_queue_tooltip",
@@ -2316,14 +2535,24 @@ function Step2Options(props: {
           >
             {tr("upload_add_to_queue", "Add to queue")}
           </button>
+          {allParts && (
+            <button
+              type="button"
+              onClick={() => onUpload()}
+              disabled={uploadDisabled}
+              className={ACTION_PLAIN}
+              data-testid="upload-only-this-part"
+            >
+              {onlyThisPart}
+            </button>
+          )}
           <button
             type="button"
-            onClick={onUpload}
-            disabled={uploadDisabled}
+            onClick={uploadMain}
+            disabled={mainDisabled}
+            data-testid={isPkg ? "upload-install" : undefined}
             title={
-              splitPkg
-                ? splitPkgHint
-                : detecting
+              detecting
                 ? tr(
                     "upload_disabled_scanning",
                     undefined,
@@ -2349,30 +2578,10 @@ function Step2Options(props: {
                           "Adds to the queue. It runs when you press Start queue (Start the queue when you add something is off)",
                         )
             }
-            className={
-              // For a package, Stream & install (next) is the main action;
-              // uploading it first is the fallback.
-              streamThis ? ACTION_PLAIN : ACTION_PRIMARY
-            }
+            className={ACTION_PRIMARY}
           >
             {uploadLabel}
           </button>
-          {streamThis && (
-            <button
-              type="button"
-              onClick={streamThis}
-              disabled={inFlight}
-              className={ACTION_PRIMARY}
-              data-testid="upload-stream-install"
-              title={tr(
-                "upload_pkg_stream_recommended",
-                undefined,
-                "Recommended: Stream & install sends it straight from this computer — nothing is copied to the PS5 first.",
-              )}
-            >
-              {tr("pkglib.streamInstall", undefined, "Stream & install")}
-            </button>
-          )}
         </div>
       )}
       {preflightError && (
@@ -2385,7 +2594,7 @@ function Step2Options(props: {
               `Couldn't check the destination: ${preflightError}. Make sure the PS5 is reachable, then try again.`,
             )}
             action={
-              <Button variant="primary" size="sm" onClick={onUpload}>
+              <Button variant="primary" size="sm" onClick={uploadMain}>
                 {tr("upload_failed_retry", "Retry")}
               </Button>
             }
@@ -2400,7 +2609,7 @@ function Step2Options(props: {
         destinationVolume={destinationVolume}
         destinationSubpath={destinationSubpath}
         excludes={withArchiveChoice(
-          excludes.filter((e) => e.enabled).map((e) => e.pattern),
+          excludeMode === "rules" ? excludes.filter((e) => e.enabled).map((e) => e.pattern) : [],
           unpacks ? archiveChosen?.paths : null,
         )}
       />
@@ -2426,7 +2635,7 @@ function MirrorToRosterButton({
   sourceKind: PickedSource["kind"];
   srcPath: string;
   archiveIntoSubfolder: boolean;
-  destinationVolume: string | null;
+  destinationVolume: string;
   destinationSubpath: string;
   excludes: string[];
 }) {
@@ -2444,7 +2653,6 @@ function MirrorToRosterButton({
   ) {
     return null;
   }
-  if (!destinationVolume) return null;
 
   async function fanOut() {
     setBusy(true);
@@ -2462,15 +2670,17 @@ function MirrorToRosterButton({
       // Same path rule as the one-shot upload, so a mirror lands exactly
       // where the primary PS5 got it — including the archive subfolder /
       // flat-extract choice.
-      const { dest } = resolveUploadDest(
-        destinationVolume,
-        destinationSubpath,
-        srcPath,
-        sourceKind === "archive",
-        archiveIntoSubfolder,
-      );
       const tasks = others.map(async (p) => {
         const addr = consoleAddr(p.host);
+        // Drives differ between consoles: one this PS5 does not have falls back as here.
+        const { volume } = await uploadDriveNow(p.host, destinationVolume);
+        const { dest } = resolveUploadDest(
+          volume,
+          destinationSubpath,
+          srcPath,
+          sourceKind === "archive",
+          archiveIntoSubfolder,
+        );
         try {
           // startTransferFile/Dir only ENQUEUE the job; pre-fix we
           // fired a success notification here and walked away. A
@@ -2566,25 +2776,15 @@ function ExistingDestinationDialog({
   onCancel: () => void;
 }) {
   const tr = useTr();
-  // Clean destination → simple Start/Cancel confirm.
-  // Existing content → three-way Override/Resume/Cancel for folders,
-  // two-way Override/Cancel for single files (no resume concept on a
-  // single blob).
-  const hasExisting = entryCount > 0;
-  const canResume = hasExisting && isFolder;
+  // Folders: Resume / Merge / Another folder / Cancel. A single file has nothing to resume.
+  // An empty destination is not asked about at all (handleUpload).
+  const canResume = isFolder;
 
   // The path goes in the subtitle (it wraps there); a long name in the title
   // was cut off on phones.
-  const title = !hasExisting
-    ? tr("upload_dialog_title_start", undefined, "Start upload?")
-    : tr("send_on_ps5", undefined, "Already on the PS5");
+  const title = tr("send_on_ps5", undefined, "Already on the PS5");
 
-  const subtitle = !hasExisting ? (
-    <>
-      {tr("upload_dialog_upload_to", "Upload to")}{" "}
-      <span className="font-mono text-xs">{dest}</span>?
-    </>
-  ) : (
+  const subtitle = (
     <>
       <span className="font-mono text-xs break-all">{dest}</span>
       <br />
@@ -2627,43 +2827,33 @@ function ExistingDestinationDialog({
               </span>
             </button>
           )}
-          {/* Start is the primary action in a clean destination (filled, like Resume);
-              with files already there Override is the risky one, so it stays plain. */}
+          {/* With files already there this is the risky one, so it stays plain. */}
           <button
             type="button"
             onClick={onOverride}
-            className={`${DIALOG_OPTION} ${hasExisting ? DIALOG_PLAIN : DIALOG_PRIMARY}`}
+            className={`${DIALOG_OPTION} ${DIALOG_PLAIN}`}
           >
             <span className="font-medium">
               {/* "Replace" means delete-then-put; a folder here is merged into, so it
                   says so. A single file is overwritten, which is a real replace. */}
-              {!hasExisting
-                ? tr("upload_start_upload", "Start upload")
-                : isFolder
-                  ? tr("upload_merge_into", undefined, "Merge into it")
-                  : tr("upload_replace", "Replace")}
+              {isFolder
+                ? tr("upload_merge_into", undefined, "Merge into it")
+                : tr("upload_replace", "Replace")}
             </span>
-            <span
-              className={
-                "text-xs " +
-                (hasExisting ? "text-[var(--color-muted)]" : "opacity-90")
-              }
-            >
-              {!hasExisting
-                ? tr("upload_start_desc", "Send all files to the PS5.")
-                : isFolder
-                  ? tr(
-                      "upload_merge_into_desc",
-                      undefined,
-                      "Files with the same name are replaced; other files already there stay.",
-                    )
-                  : tr(
-                      "upload_override_desc2",
-                      "Sends everything again. Files with the same name are replaced. Other files already there stay.",
-                    )}
+            <span className="text-xs text-[var(--color-muted)]">
+              {isFolder
+                ? tr(
+                    "upload_merge_into_desc",
+                    undefined,
+                    "Files with the same name are replaced; other files already there stay.",
+                  )
+                : tr(
+                    "upload_override_desc2",
+                    "Sends everything again. Files with the same name are replaced. Other files already there stay.",
+                  )}
             </span>
           </button>
-          {hasExisting && onElsewhere && (
+          {onElsewhere && (
             <button
               type="button"
               onClick={onElsewhere}
@@ -2691,12 +2881,10 @@ function ExistingDestinationDialog({
               {tr("upload_dialog_cancel", "Cancel")}
             </span>
             <span className="text-xs text-[var(--color-muted)]">
-              {hasExisting
-                ? tr(
-                    "upload_cancel_existing_desc",
-                    "Don't upload. Pick a different destination or source.",
-                  )
-                : tr("upload_cancel_desc", "Don't upload.")}
+              {tr(
+                "upload_cancel_existing_desc",
+                "Don't upload. Pick a different destination or source.",
+              )}
             </span>
           </button>
         </div>
@@ -3754,13 +3942,18 @@ function RarSourceCard() {
 function PkgFinisherCard({
   pkgInfo,
   onView,
-  streams,
+  way,
+  reach,
+  note,
 }: {
   pkgInfo: PkgSourceInfo | null;
   /** Open the package viewer on this package (a file on this computer). */
   onView?: () => void;
-  /** Stream & install is offered (the bar's main button): say it is the recommended path. */
-  streams?: boolean;
+  /** How Install sends it. */
+  way: InstallWay;
+  reach: ReachState;
+  /** What the PS5 already has of it, and the room it needs. */
+  note?: React.ReactNode;
 }) {
   const tr = useTr();
   const autoInstall = useInstallSettingsStore((s) => s.autoInstallAfterUpload);
@@ -3793,23 +3986,18 @@ function PkgFinisherCard({
           ) : null}
         </div>
       )}
-      {streams && (
-        <div className="mb-3 rounded-[var(--radius-field)] border border-[color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[var(--color-accent)]/10 p-3">
-          <p className="text-xs">
-            {tr(
-              "upload_pkg_stream_recommended",
-              undefined,
-              "Recommended: Stream & install sends it straight from this computer — nothing is copied to the PS5 first.",
-            )}
-          </p>
+      {note && <div className="mb-3 grid gap-1">{note}</div>}
+      {way === "stream" ? (
+        <p className="mb-3 text-xs text-[var(--color-muted)]">
+          {tr("pkg_way_stream", undefined, "The PS5 fetches it from this computer, so nothing is copied to it first.")}
+        </p>
+      ) : (
+        <div className="mb-3">
+          <InstallWayNote {...reach} />
         </div>
       )}
-      <p className="mb-3 text-xs text-[var(--color-muted)]">
-        {tr(
-          "upload_pkg_card_desc_upload",
-          undefined,
-          "Or Upload & install: Upload copies it into the PS5 package library first, then installs — for when the console can't reach this computer. The copy stays in the library until removed.",
-        )}
+      <p className="mb-1 text-xs font-medium">
+        {tr("pkg_way_upload_options", undefined, "When it is copied to the PS5 first")}
       </p>
       <Toggle
         checked={autoInstall}
@@ -4109,13 +4297,13 @@ function FolderDiffSlot({
   excludes,
 }: {
   source: PickedSource;
-  destinationVolume: string | null;
+  destinationVolume: string;
   destinationSubpath: string;
   excludes: { pattern: string; enabled: boolean }[];
 }) {
   const host = useConnectionStore((s) => s.host);
   if (source.kind !== "folder" && source.kind !== "game-folder") return null;
-  if (!destinationVolume || !host?.trim()) return null;
+  if (!host?.trim()) return null;
   // The diff walks the source on local disk; a folder on a saved server uploads in full.
   if (isRemotePath(source.path)) return null;
   const leaf =
@@ -4221,8 +4409,8 @@ function MountAfterUploadCard({
             </div>
             <div className="mt-0.5 text-xs text-[var(--color-muted)]">
               {tr(
-                "upload_mount_after_desc",
-                "After the image lands on the PS5, the payload mounts it via the kernel's LVD backend. Off by default — turn on if you also want the image attached so the title shows up in the launcher immediately.",
+                "upload_mount_after_desc2",
+                "Mounts the image once it is on the PS5, so its files can be used. Its row in the queue then offers to add the game to the home screen.",
               )}
             </div>
           </div>
@@ -4306,8 +4494,10 @@ function DestinationCard({
   resolvedDest,
   availableVolumes,
   gameFolder = false,
+  missing = null,
+  size = null,
 }: {
-  volume: string | null;
+  volume: string;
   subpath: string;
   onChange: (v: string | null, s?: string) => void;
   /** The fully-resolved on-PS5 path (`<volume>/<subpath>/<source-name>`)
@@ -4323,6 +4513,10 @@ function DestinationCard({
   /** A local game folder, which "Or send it as one game image" above can
    *  turn into an image; sending it to the exfat folder does not. */
   gameFolder?: boolean;
+  /** The drive chosen before, when it is not there now and `volume` stands in for it. */
+  missing?: string | null;
+  /** Bytes the source takes on the PS5, when known: says whether it fits. */
+  size?: number | null;
 }) {
   const tr = useTr();
   const activePreset = DESTINATION_PRESETS.find((p) => p.subpath === subpath);
@@ -4338,10 +4532,9 @@ function DestinationCard({
   // screen and lets the user pick a destination the upload will fail
   // on.
   const FALLBACK_VOLUMES = ["/data", "/mnt/ext0", "/mnt/usb0"];
-  const dropdownPaths =
-    availableVolumes.length > 0
-      ? availableVolumes.map((v) => v.path).sort()
-      : [...FALLBACK_VOLUMES].sort();
+  const listed = availableVolumes.length > 0 ? availableVolumes.map((v) => v.path) : FALLBACK_VOLUMES;
+  // The drive in use is always one of the options (a console can list /user for internal storage).
+  const dropdownPaths = [...new Set([...listed, volume])].sort();
   // Build a {path → likely-to-fit bytes} map so we can show "/mnt/ext1 (room for
   // about 450 GiB)" inline. Only when we actually got the live list back.
   //
@@ -4369,13 +4562,11 @@ function DestinationCard({
       <div className="mb-3 flex items-center gap-2 text-sm">
         <Select
           block={false}
-          value={volume ?? ""}
-          onChange={(e) => onChange(e.target.value || null)}
+          value={volume}
+          aria-label={tr("upload_dest_drive_label", undefined, "Drive")}
+          onChange={(e) => onChange(e.target.value)}
           options={[]}
         >
-          <option value="">
-            {tr("upload_dest_auto", "(default — /data)")}
-          </option>
           {dropdownPaths.map((p) => {
             const usable = usableBytesByPath.get(p);
             return (
@@ -4394,6 +4585,17 @@ function DestinationCard({
           onChange={(e) => onChange(volume, e.target.value)}
         />
       </div>
+
+      {missing && (
+        <p className="mb-2 text-xs text-[var(--color-warn)]" data-testid="upload-dest-missing">
+          {tr(
+            "upload_dest_missing",
+            { drive: missing, volume },
+            "{drive} isn't there right now, so this goes to {volume}.",
+          )}
+        </p>
+      )}
+      <FitLine size={size} volume={volume} volumes={availableVolumes} onPick={(v) => onChange(v)} />
 
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-[var(--color-muted)]">
@@ -4480,6 +4682,45 @@ function DestinationCard({
         )}
       </p>
     </section>
+  );
+}
+
+/** Whether the source fits on the chosen drive, and a switch to one with room when it does not.
+ *  Says, never blocks: what an earlier try left there isn't counted, and the size is an estimate. */
+function FitLine({
+  size,
+  volume,
+  volumes,
+  onPick,
+}: {
+  size: number | null;
+  volume: string;
+  volumes: Volume[];
+  onPick: (volume: string) => void;
+}) {
+  const tr = useTr();
+  const fit = fitOnDrive(size, volume, volumes);
+  if (!fit) return null;
+  return (
+    <div
+      data-testid="upload-fit"
+      className={`mb-2 flex flex-wrap items-center gap-2 text-xs ${
+        fit.verdict === "ok" ? "text-[var(--color-muted)]" : "text-[var(--color-warn)]"
+      }`}
+    >
+      <span>
+        {fit.verdict === "ok"
+          ? tr("upload_fit_ok", { size: formatBytes(size ?? 0) }, "{size}: fits on this drive.")
+          : fit.verdict === "warn"
+            ? tr("fs_move_tight", undefined, "It may not fit: the PS5 holds back more space as it writes.")
+            : tr("upload_fit_short", { short: formatBytes(fit.shortBy) }, "{short} too big for this drive.")}
+      </span>
+      {fit.better && (
+        <Button size="sm" variant="secondary" onClick={() => onPick(fit.better!)} data-testid="upload-fit-switch">
+          {tr("upload_fit_switch", { drive: fit.better }, "Use {drive}, which has room")}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -4646,6 +4887,7 @@ function PayloadReadinessBanner() {
   const helperTooOld = useConnectionStore((s) => s.helperTooOld);
   const host = useConnectionStore((s) => s.host);
   const redeployWhy = useRedeployWhy(host);
+  const wake = useConsoleWake(host);
   const navigate = useNavigate();
   if (status === "up") return null;
   // Asleep is not a fault: say so calmly, and that queued uploads wait for the wake.
@@ -4667,12 +4909,27 @@ function PayloadReadinessBanner() {
           </div>
           <div className="mt-0.5 text-[var(--color-muted)]">
             {tr(
-              "upload_rest_detail",
+              "upload_rest_detail2",
               undefined,
-              "Uploads wait for it to wake and carry on by themselves once the helper is back.",
+              "Uploads and installs wait for it to wake and carry on by themselves once the helper is back.",
             )}
           </div>
+          {wake.error && <div className="mt-1 text-xs text-[var(--color-bad)]">{wake.error}</div>}
         </div>
+        {wake.canWake && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="ms-auto shrink-0"
+            loading={wake.busy}
+            onClick={() => void wake.wake()}
+            data-testid="upload-rest-wake"
+          >
+            {wake.canSignIn
+              ? tr("power_action_wake_signin", undefined, "Wake & sign in")
+              : tr("power_action_wake", undefined, "Wake")}
+          </Button>
+        )}
       </div>
     );
   }

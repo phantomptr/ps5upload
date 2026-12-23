@@ -43,7 +43,7 @@ vi.mock("../api/ps5", () => ({
   // The console queue (installs run through it) persists and mints tx ids.
   generateTxIdHex: () => Math.random().toString(16).slice(2).padEnd(12, "0"),
   uploadQueueSave: vi.fn(async () => {}),
-  uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+  uploadQueueLoad: vi.fn(async () => ({ items: [] })),
   UploadJobError: class UploadJobError extends Error {
     reason?: string;
     detail?: string;
@@ -93,7 +93,6 @@ beforeEach(() => {
     items: [],
     runningHosts: {},
     running: false,
-    continueOnFailure: true,
     loaded: true,
   });
 });
@@ -102,6 +101,7 @@ import { answerInstallAsk, registerInstallAskHost, useInstallAskStore } from "./
 import { useToastStore } from "./toasts";
 import { useLogsStore } from "./logs";
 import { usePkgStorageStore } from "../lib/pkgStorage";
+import { installNeedBytes } from "../lib/installSpace";
 import {
   listVolumes,
   fsMkdir,
@@ -761,6 +761,8 @@ describe("withSpaceCause (0x80B21104 with a full install drive)", () => {
     expect(o.errMessage).not.toMatch(/Internal storage/);
     expect(o.errMessage).toMatch(/Installation location/);
     expect(o.installed).toBe(false);
+    // The row's Make room opens on the drive that is short.
+    expect(o.room).toEqual({ neededBytes: installNeedBytes(216 * GB), drive: "/mnt/ext1" });
   });
 
   it("keeps the message when every install drive has room", async () => {
@@ -1256,6 +1258,26 @@ describe("runPkgInstall — unified endpoint: verdict + Auto-Delete staging", ()
       await expect(run).resolves.toMatchObject({ installed: true });
       expect(mockedInstall).toHaveBeenCalledTimes(2);
       expect(mockedInstall.mock.calls[1][0].options?.allow_destructive_reinstall).toBe(true);
+      end();
+    });
+
+    it("does not ask again for what was agreed to when Install was pressed, and still asks about anything else", async () => {
+      const end = registerInstallAskHost();
+      const done = installStatus({ phase: "done", verdict: "installed" });
+      mockedStatus.mockResolvedValueOnce(guard("game")).mockResolvedValue(done);
+      const agreed = { replaces: "game" as const, space: true as const };
+      await expect(
+        runPkgInstall(host, path, null, null, false, undefined, undefined, undefined, undefined, undefined, agreed),
+      ).resolves.toMatchObject({ installed: true });
+      expect(useInstallAskStore.getState().pending).toHaveLength(0);
+      expect(mockedInstall.mock.calls[1][0].options?.allow_destructive_reinstall).toBe(true);
+
+      // The console has changed since: a yes to replacing the game says nothing about an update.
+      mockedStatus.mockReset().mockResolvedValueOnce(guard("update")).mockResolvedValue(done);
+      const run = runPkgInstall(host, path, null, null, false, undefined, undefined, undefined, undefined, undefined, agreed);
+      await vi.waitFor(() => expect(useInstallAskStore.getState().pending).toHaveLength(1));
+      answerInstallAsk(true);
+      await run;
       end();
     });
 
@@ -2227,15 +2249,11 @@ describe("uploadInstall (Convert's Upload & install)", () => {
     expect(r).toMatchObject({ ok: true });
   });
 
-  it("refuses while another install holds the lock, without uploading", async () => {
+  it("queues behind an install that is running now, instead of refusing", async () => {
+    mockSuccessfulInstall();
     pkgLibraryStore(host).setState({ installing: true });
-    const r = await pkgLibraryStore(host)
-      .getState()
-      .uploadInstall(localPath, host);
-    expect(r.ok).toBe(false);
-    expect(
-      vi.mocked(invoke).mock.calls.filter(([c]) => c === "transfer_file"),
-    ).toHaveLength(0);
+    const r = await onFakeClock(() => pkgLibraryStore(host).getState().uploadInstall(localPath, host));
+    expect(r).toEqual({ ok: true });
   });
 
   it("reports a header it cannot read", async () => {
@@ -2332,7 +2350,6 @@ describe("installs go through the console queue", () => {
       items: [],
       runningHosts: {},
       running: false,
-      continueOnFailure: true,
       loaded: true,
     });
     // A fresh store: other blocks replace store methods and never put them back.

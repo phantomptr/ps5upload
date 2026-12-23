@@ -14,7 +14,7 @@ vi.mock("../api/ps5", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ps5")>();
   return {
     ...actual,
-    uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+    uploadQueueLoad: vi.fn(async () => ({ items: [] })),
     uploadQueueSave: vi.fn(async () => {}),
     startTransferFile: vi.fn(async () => "job"),
     jobStatus: vi.fn(async () => ({ status: "running" })),
@@ -118,7 +118,6 @@ describe("pause / resume / send now", () => {
       running: false,
       runningHosts: {},
       limitedHosts: {},
-      continueOnFailure: false,
       loaded: true,
       isLeader: true,
     });
@@ -344,7 +343,6 @@ describe("pause / resume / send now", () => {
         { ...savedItem("waits"), paused: "sendNow" },
         { ...savedItem("sent"), status: "running", sendNowAt: 5 },
       ],
-      continueOnFailure: false,
     });
     vi.useRealTimers();
     useUploadQueueStore.setState({ loaded: false });
@@ -441,7 +439,6 @@ describe("pause / send now while the stopped upload is still ending", () => {
       running: false,
       runningHosts: {},
       limitedHosts: {},
-      continueOnFailure: false,
       loaded: true,
       isLeader: true,
     });

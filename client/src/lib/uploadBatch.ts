@@ -47,6 +47,8 @@ export interface BatchMsg {
   key: string;
   vars?: Record<string, string | number>;
   text: string;
+  /** How many parts of this row's set are not listed: the row offers to add them. */
+  missingParts?: number;
 }
 
 export interface BatchCheck {
@@ -88,15 +90,18 @@ function setIssueNote(r: BatchCheckRow, live: readonly BatchCheckRow[]): BatchMs
     case "manual-parts": {
       const self = parseArchivePart(fileNameOf(r.sourcePath));
       if (!self) return null;
-      const listed = live.filter((o) => {
+      const inList = live.filter((o) => {
         const p = parseArchivePart(fileNameOf(o.sourcePath));
         return p?.ext === self.ext && p.stem.toLowerCase() === self.stem.toLowerCase();
-      }).length;
+      });
+      const listed = inList.length;
       if (listed >= issue.total) return null;
       return {
         key: "batch_missing_parts",
         vars: { listed, total: issue.total },
         text: `${listed} of ${issue.total} parts are in this list. Add the rest, or only these parts' files arrive.`,
+        // On the first of them: one button does it for the set.
+        ...(inList[0] === r ? { missingParts: issue.total - listed } : {}),
       };
     }
   }

@@ -1334,7 +1334,7 @@ export default function WorkshopScreen() {
           host,
           volume: destVolume,
           subpath: destSubpath,
-          onChange: (volume, subpath) => useUploadStore.getState().setDestination(volume, subpath),
+          onChange: (volume, subpath) => useUploadStore.getState().chooseDestination(volume, subpath),
         }
       : undefined,
     // A folder can't go straight to the PS5: shown as this computer.

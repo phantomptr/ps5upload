@@ -3,18 +3,21 @@
 // the queue as any add does, and Add to queue, which only adds the rows.
 
 import { inStreamOrder } from "../../lib/streamSelection";
+import type { InstallConsent } from "../../state/consoleQueueBridge";
 
 export interface StreamPkg {
   path: string;
   category?: string;
   contentId?: string;
   size?: number | null;
+  /** What the person said yes to for this package (state/pkgChecks). */
+  consent?: InstallConsent;
 }
 
 type InstallStream = (
   source: string,
   host: string,
-  opts: { category?: string; contentId?: string; sizeBytes?: number | null; start?: boolean },
+  opts: { category?: string; contentId?: string; sizeBytes?: number | null; start?: boolean; consent?: InstallConsent },
 ) => Promise<unknown>;
 
 /** Queue each package as a stream install, games first, then updates, then DLC. Each joins the
@@ -32,6 +35,7 @@ export function streamPackages(
       contentId: p.contentId,
       sizeBytes: p.size ?? null,
       ...(start ? {} : { start: false }),
+      ...(p.consent ? { consent: p.consent } : {}),
     }),
   );
 }

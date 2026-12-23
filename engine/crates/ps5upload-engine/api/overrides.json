@@ -284,6 +284,9 @@
   "GET /api/pkg/install/preflight": {
    "summary": "Whether a package can install, and what is installed now"
   },
+  "GET /api/pkg/install/reach": {
+   "summary": "Whether a console can fetch a package from this computer"
+  },
   "GET /api/pkg/install/status": {
    "summary": "How an install job stands"
   },

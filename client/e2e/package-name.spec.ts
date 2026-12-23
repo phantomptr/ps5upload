@@ -96,7 +96,7 @@ test("a picked package's name is changed before it is installed", async ({ page 
   await expect(save).toBeDisabled();
   // The screen reads the package again: what it installs is the renamed package.
   await expect.poll(() => fake.headerReads).toBeGreaterThan(readsBefore);
-  await expect(page.getByTestId("upload-stream-install")).toBeVisible();
+  await expect(page.getByTestId("upload-install")).toBeVisible();
 
   // Every language, on request.
   await card.getByRole("checkbox").check();

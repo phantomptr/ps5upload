@@ -82,6 +82,11 @@ import {
   moveGroupOf,
   canPauseItem,
   isInstallWork,
+  failedBaseFor,
+  finishedGame,
+  heldByBase,
+  unreachableStreamIds,
+  keptPackagePath,
   useUploadQueueStore,
   type QueueItem,
   type QueueItemStatus,
@@ -90,6 +95,10 @@ import {
 import { isRemotePath } from "../../lib/remotePath";
 import { recoveryResendsHelper } from "../../lib/uploadRecovery";
 import { useTransferStore } from "../../state/transfer";
+import { useConnectionStore } from "../../state/connection";
+import { useToastStore } from "../../state/toasts";
+import { gamePath } from "../../lib/gamePage";
+import { useGameLaunch } from "../../lib/useGameLaunch";
 import { useUploadSettingsStore } from "../../state/uploadSettings";
 import {
   BottleneckLine,
@@ -102,12 +111,15 @@ import { RarPasswordPrompt } from "./RarPasswordPrompt";
 import { rarPasswordProblem } from "../../lib/rarPassword";
 import { partialUploadPath } from "../../lib/partialUpload";
 import { offersConflictActions } from "../../lib/destinationConflict";
+import { mayGoElsewhere, roomNeededFor, type RoomNeeded } from "../../lib/rowSpace";
+import { krakenKeptPaths } from "../../lib/krakenGuard";
+import { spacePlanLink } from "../../lib/spacePlan";
 import { UploadElsewhereDialog } from "./UploadElsewhereDialog";
 import { isStreamUnreachableError } from "../../lib/networkFix";
 import { streamInstallFailHelp } from "../../lib/streamInstallHint";
 import { convertFirstState, type WorkshopHandOver } from "../../lib/convertFirst";
 import { progressFigures, resumedShown } from "../../lib/resumedProgress";
-import { useInRouterContext, useNavigate } from "react-router";
+import { useInRouterContext, useLocation, useNavigate } from "react-router";
 import { NetworkFixActions } from "../InstallPackage/NetworkFixActions";
 import { archiveChoosable } from "../../lib/archiveChoice";
 import { ArchiveChooseCard, ArchiveChoiceText } from "./ArchiveChooseCard";
@@ -233,7 +245,6 @@ export const QueuePanel = memo(function QueuePanel({
     () => new Set(busyKey ? busyKey.split("\n") : []),
     [busyKey],
   );
-  const continueOnFailure = useUploadQueueStore((s) => s.continueOnFailure);
   const running = useUploadQueueStore((s) => s.running);
   const runningHosts = useUploadQueueStore((s) => s.runningHosts);
   const limitedHosts = useUploadQueueStore((s) => s.limitedHosts);
@@ -258,10 +269,22 @@ export const QueuePanel = memo(function QueuePanel({
   const moveDown = useUploadQueueStore((s) => s.moveDown);
   const moveTo = useUploadQueueStore((s) => s.moveTo);
   const retryFailed = useUploadQueueStore((s) => s.retryFailed);
-  const setContinueOnFailure = useUploadQueueStore(
-    (s) => s.setContinueOnFailure,
-  );
   const { confirm, dialog: clearDialog } = useConfirm();
+  // The PS5 can't fetch from this computer: every install that found that out can go the other way.
+  const hosts = [...new Set(items.map((it) => hostOf(it.addr)))];
+  const unreachable = hosts.flatMap((h) => unreachableStreamIds(items, h));
+  const [sendingUnreachable, setSendingUnreachable] = useState(false);
+  const sayIfRefused = (r: { ok: boolean; message?: string }) => {
+    if (!r.ok && r.message) useToastStore.getState().push({ tone: "warn", message: r.message });
+  };
+  const sendUnreachable = async () => {
+    setSendingUnreachable(true);
+    try {
+      for (const h of hosts) sayIfRefused(await useUploadQueueStore.getState().sendUnreachableByUpload(h));
+    } finally {
+      setSendingUnreachable(false);
+    }
+  };
   // (2.11.0) Mutual-exclusion with the Upload-screen one-shot
   // transfer. The PS5 payload's transfer port is single-client,
   // so a queue Start while a one-shot is in flight would block at
@@ -394,15 +417,6 @@ export const QueuePanel = memo(function QueuePanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Toggle
-            checked={continueOnFailure}
-            onChange={setContinueOnFailure}
-            label={tr(
-              "queue_continue_on_failure",
-              undefined,
-              "Continue on failure",
-            )}
-          />
           <span
             title={tr(
               "queue_auto_start_tooltip",
@@ -421,6 +435,22 @@ export const QueuePanel = memo(function QueuePanel({
             />
           </span>
 
+          {unreachable.length > 1 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<UploadCloud size={12} />}
+              loading={sendingUnreachable}
+              onClick={() => void sendUnreachable()}
+              data-testid="queue-unreachable-by-upload"
+            >
+              {tr(
+                "queue_unreachable_by_upload",
+                { count: unreachable.length },
+                "Send all {count} by upload instead",
+              )}
+            </Button>
+          )}
           {failedCount > 0 && (
             <Button
               variant="secondary"
@@ -522,7 +552,7 @@ export const QueuePanel = memo(function QueuePanel({
             onRemove={remove}
             onCancel={cancelItem}
             onRetry={(id) => void retryInstall(id)}
-            onRetryViaUpload={(id) => void retryInstallViaUpload(id)}
+            onRetryViaUpload={(id) => void retryInstallViaUpload(id).then(sayIfRefused)}
             busy={busy}
           />
         ))}
@@ -677,6 +707,8 @@ function ConsoleGroup({
     });
     return m;
   }, [sections]);
+  /** An update or DLC waiting for a game that did not install: the game's name. */
+  const heldFor = (item: QueueItem) => failedBaseFor(items, item)?.displayName;
   // Drag to reorder: the same rule as the arrows — a waiting row takes the place of another
   // waiting row of the same install tier on this console (moveGroupOf in the store).
   const nextIds = useMemo(
@@ -747,6 +779,7 @@ function ConsoleGroup({
                 dropSide={rowDrag.sideOf(item.id)}
                 busy={busy}
                 actions={rowActions}
+                heldFor={section.key === "next" ? heldFor(item) : undefined}
               />
             ))}
           </ul>
@@ -927,6 +960,122 @@ export function FinishedRowNotes({
   );
 }
 
+/** Where a finished game leads: Play and its page once it is on the home screen, or the button that
+ *  puts it there. */
+function FinishedRowActions({ item }: { item: QueueItem }) {
+  const inRouter = useInRouterContext();
+  const connected = useConnectionStore((s) => s.host);
+  const game = finishedGame(item);
+  // Play acts on the connected console; another console's row is only listed here.
+  const here = hostOf(connected) === hostOf(item.addr);
+  if (!game && !item.homeScreenPath) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="queue-finished-actions">
+      {item.homeScreenPath && <AddToHomeButton id={item.id} />}
+      {game?.play && here && <PlayFinishedButton game={game} />}
+      {game && inRouter && <OpenGameButton titleId={game.titleId} />}
+    </div>
+  );
+}
+
+function PlayFinishedButton({ game }: { game: NonNullable<ReturnType<typeof finishedGame>> }) {
+  const tr = useTr();
+  const { launch, launchingId, dialogs } = useGameLaunch();
+  return (
+    <>
+      {dialogs}
+      <Button
+        variant="primary"
+        size="sm"
+        leftIcon={<Play size={12} />}
+        loading={launchingId !== null}
+        onClick={() => void launch({ titleId: game.titleId, titleName: game.name, source: game.source })}
+        data-testid="queue-play"
+      >
+        {tr("game_play_here", undefined, "Play")}
+      </Button>
+    </>
+  );
+}
+
+function OpenGameButton({ titleId }: { titleId: string }) {
+  const tr = useTr();
+  const navigate = useNavigate();
+  return (
+    <Button variant="secondary" size="sm" onClick={() => navigate(gamePath(titleId))} data-testid="queue-open-game">
+      {tr("game_open_page", undefined, "Open game page")}
+    </Button>
+  );
+}
+
+function AddToHomeButton({ id }: { id: string }) {
+  const tr = useTr();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const add = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await useUploadQueueStore.getState().addToHomeScreen(id);
+    } catch (e) {
+      setFailed(humanizeCaught(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Button variant="primary" size="sm" loading={busy} onClick={() => void add()} data-testid="queue-add-home">
+        {tr("library_register", undefined, "Add to home screen")}
+      </Button>
+      {failed && <span className="basis-full text-xs text-[var(--color-bad)]">{failed}</span>}
+    </>
+  );
+}
+
+/** The package copy still on the PS5 after its install: its size, and one press to delete it. Not
+ *  offered for a package Kraken Mount uses: that file is the game (#894). */
+function KeptPackageNote({ id, host, path, size }: { id: string; host: string; path: string; size: number }) {
+  const tr = useTr();
+  const [kept, setKept] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void krakenKeptPaths(host, [{ path, isDir: false }]).then((used) => live && setKept(used.length > 0));
+    return () => {
+      live = false;
+    };
+  }, [host, path]);
+  if (kept) return null;
+  const remove = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      if (!(await useUploadQueueStore.getState().deleteKeptPackage(id))) setKept(true);
+    } catch (e) {
+      setFailed(humanizeCaught(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]" data-testid="queue-kept-package">
+      <span className="min-w-0 flex-1 basis-[12rem]">
+        {tr(
+          "queue_kept_package",
+          { size: formatBytes(size) },
+          "The package copy is still on the PS5 ({size}). The installed game doesn't need it.",
+        )}
+      </span>
+      <Button variant="secondary" size="sm" leftIcon={<Trash2 size={12} />} loading={busy} onClick={() => void remove()}>
+        {tr("queue_kept_package_delete", undefined, "Delete the copy")}
+      </Button>
+      {failed && <span className="basis-full text-[var(--color-bad)]">{failed}</span>}
+    </div>
+  );
+}
+
 /** What a row can ask of the queue, by id: one stable object for all of them. */
 interface QueueRowActions {
   moveUp: (id: string) => void;
@@ -952,6 +1101,7 @@ const QueueRowEntry = memo(function QueueRowEntry({
   dropSide,
   busy,
   actions,
+  heldFor,
 }: {
   item: QueueItem;
   position?: number;
@@ -961,6 +1111,7 @@ const QueueRowEntry = memo(function QueueRowEntry({
   dropSide: "before" | "after" | null;
   busy: ReadonlySet<string>;
   actions: QueueRowActions;
+  heldFor?: string;
 }) {
   const id = item.id;
   return (
@@ -979,6 +1130,7 @@ const QueueRowEntry = memo(function QueueRowEntry({
       onRetry={() => actions.retry(id)}
       onRetryViaUpload={() => actions.retryViaUpload(id)}
       busy={busy}
+      heldFor={heldFor}
     />
   );
 });
@@ -1005,6 +1157,7 @@ export function QueueRow({
   onRetry,
   onRetryViaUpload,
   busy = NO_BUSY_SERVERS,
+  heldFor,
 }: {
   item: QueueItem;
   /** 1-based place in this console's run order, for a waiting item. */
@@ -1026,6 +1179,8 @@ export function QueueRow({
   onRetryViaUpload: () => void;
   /** Saved servers a running transfer reads from (see busyServers). */
   busy?: ReadonlySet<string>;
+  /** The game this update or DLC waits for, because it did not install (`failedBaseFor`). */
+  heldFor?: string;
 }) {
   const tr = useTr();
   const { confirm, dialog: confirmNode } = useConfirm();
@@ -1555,11 +1710,37 @@ export function QueueRow({
             </span>
             {" · "}
             {tr(
-              "queue_waiting_for_wake_body",
+              "queue_waiting_for_wake_body2",
               undefined,
-              "The PS5 is in rest mode. This upload carries on by itself once the helper is back.",
+              "The PS5 is in rest mode. This carries on by itself once the helper is back.",
             )}
           </span>
+        </div>
+      )}
+
+      {isPending && heldFor && (
+        <div
+          data-testid="queue-held-for-game"
+          className="mt-2 flex flex-wrap items-center gap-2 rounded-[var(--radius-field)] bg-[var(--color-warn)]/10 px-2 py-1.5 text-xs text-[var(--color-warn)]"
+        >
+          <span className="min-w-0 flex-1 basis-[12rem]">
+            {tr("queue_held_for_game", { name: heldFor }, "Waiting: {name} didn't install, and this needs it.")}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={<RotateCcw size={12} />}
+            onClick={() => useUploadQueueStore.getState().retryBaseOf(item.id)}
+          >
+            {tr("queue_held_retry_game", undefined, "Retry the game")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => useUploadQueueStore.getState().installWithoutBase(item.id)}
+          >
+            {tr("pkglib.baseMissing.installAnyway", undefined, "Install anyway")}
+          </Button>
         </div>
       )}
 
@@ -1755,6 +1936,15 @@ export function QueueRow({
         </div>
       )}
       {item.status === "done" && !isInstall && <FinishedRowNotes item={item} />}
+      {item.status === "done" && <FinishedRowActions item={item} />}
+      {keptPackagePath(item) && (
+        <KeptPackageNote
+          id={item.id}
+          host={hostOf(item.addr)}
+          path={keptPackagePath(item)!}
+          size={item.installProgress?.total || item.totalBytes || item.bytesSent}
+        />
+      )}
 
       {item.status === "failed" && item.error && (
         <FailedRowErrorCard
@@ -1767,15 +1957,22 @@ export function QueueRow({
               ? { id: item.id, addr: item.addr, dest: item.resolvedDest }
               : undefined
           }
+          // No room: Retry alone fails the same way until something is freed or it goes elsewhere.
+          room={roomNeededFor(item) ?? undefined}
+          elsewhere={
+            mayGoElsewhere(item) ? { id: item.id, addr: item.addr, dest: item.resolvedDest } : undefined
+          }
+          name={rowName}
           // An install has its own retry choices below; an upload re-runs from here.
           onRetry={
             isInstall
               ? undefined
               : () => {
-                  if (useUploadQueueStore.getState().retryItem(item.id))
-                    void useUploadQueueStore
-                      .getState()
-                      .startHost(hostOf(item.addr), { onlyIds: [item.id] });
+                  const queue = useUploadQueueStore.getState();
+                  // A game's update and DLC held for it go after it.
+                  const held = heldByBase(queue.items, item.id);
+                  if (queue.retryItem(item.id))
+                    void queue.startHost(hostOf(item.addr), { onlyIds: [item.id, ...held] });
                 }
           }
         />
@@ -2288,7 +2485,6 @@ export function DestinationConflictActions({
   const { confirm, dialog } = useConfirm();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
   const replace = async () => {
     const ok = await confirm({
       title: tr("queue_conflict_replace_title", undefined, "Replace it on the PS5?"),
@@ -2330,17 +2526,65 @@ export function DestinationConflictActions({
         >
           {tr("queue_conflict_replace", undefined, "Replace")}
         </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          leftIcon={<FolderInput size={12} />}
+        <UploadElsewhereButton
+          id={id}
+          addr={addr}
+          dest={dest}
           disabled={busy}
-          onClick={() => setPicking(true)}
-          data-testid="queue-conflict-elsewhere"
-        >
-          {tr("queue_conflict_elsewhere", undefined, "Upload somewhere else")}
-        </Button>
+          label={tr("queue_conflict_elsewhere", undefined, "Upload somewhere else")}
+        />
       </div>
+      {failed && <p className="text-xs text-[var(--color-bad)]">{failed}</p>}
+    </div>
+  );
+}
+
+/** Opens Clean up's planner with this row's size and drive filled in, and a way back here. */
+function MakeRoomButton({ room, name }: { room: RoomNeeded; name: string }) {
+  const tr = useTr();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  return (
+    <Button
+      variant="primary"
+      size="sm"
+      onClick={() => navigate(spacePlanLink({ ...room, retry: { kind: "back", to: pathname, label: name } }))}
+      data-testid="queue-make-room"
+    >
+      {tr("cleanup_plan_open", undefined, "Make room")}
+    </Button>
+  );
+}
+
+/** Picks another folder on the PS5 for a failed upload, and sends it there. */
+function UploadElsewhereButton({
+  id,
+  addr,
+  dest,
+  label,
+  disabled,
+}: {
+  id: string;
+  addr: string;
+  dest: string;
+  label: string;
+  disabled?: boolean;
+}) {
+  const tr = useTr();
+  const [picking, setPicking] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <>
+      <Button
+        variant="secondary"
+        size="sm"
+        leftIcon={<FolderInput size={12} />}
+        disabled={disabled}
+        onClick={() => setPicking(true)}
+        data-testid="queue-conflict-elsewhere"
+      >
+        {label}
+      </Button>
       {failed && <p className="text-xs text-[var(--color-bad)]">{failed}</p>}
       {picking && (
         <UploadElsewhereDialog
@@ -2363,7 +2607,7 @@ export function DestinationConflictActions({
           }}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -2373,14 +2617,34 @@ function FailedRowErrorCard({
   detail,
   onRetry,
   conflict,
+  room,
+  elsewhere,
+  name,
 }: {
   rawError: string;
   reason: string | null;
   detail: string | null;
   onRetry?: () => void;
   conflict?: { id: string; addr: string; dest: string };
+  /** It failed for lack of room: offers Make room. */
+  room?: RoomNeeded;
+  /** An upload that can go to another folder instead. */
+  elsewhere?: { id: string; addr: string; dest: string };
+  /** The row's name, for the way back from the planner. */
+  name: string;
 }) {
   const tr = useTr();
+  const inRouter = useInRouterContext();
+  const retry = onRetry && (
+    <Button
+      variant="secondary"
+      size="sm"
+      leftIcon={<RotateCcw size={12} />}
+      onClick={onRetry}
+    >
+      {tr("queue_retry_item", undefined, "Retry")}
+    </Button>
+  );
   // Names Replace / Upload somewhere else only where those buttons are shown.
   const humanized = humanizeJobErrorReason(reason ?? undefined, { conflictActions: !!conflict });
   // Without a reason code the raw error is still said for a person first.
@@ -2394,15 +2658,19 @@ function FailedRowErrorCard({
         action={
           conflict ? (
             <DestinationConflictActions {...conflict} />
-          ) : onRetry && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<RotateCcw size={12} />}
-              onClick={onRetry}
-            >
-              {tr("queue_retry_item", undefined, "Retry")}
-            </Button>
+          ) : room ? (
+            <>
+              {inRouter && <MakeRoomButton room={room} name={name} />}
+              {elsewhere && (
+                <UploadElsewhereButton
+                  {...elsewhere}
+                  label={tr("queue_space_elsewhere", undefined, "Use another drive")}
+                />
+              )}
+              {retry}
+            </>
+          ) : (
+            retry
           )
         }
         detail={

@@ -20,6 +20,7 @@ import {
   isSpannedZip,
   parseArchivePart,
   parseSplitVolume,
+  siblingPartPaths,
   type ArchiveSetIssue,
 } from "../lib/archiveParts";
 import { invoke } from "../lib/invokeLogged";
@@ -58,6 +59,8 @@ export interface BatchEntry {
   isDir: boolean;
   size?: number | null;
   include?: boolean;
+  /** Chosen already (with another part of its set); its own listing picks one otherwise. */
+  archiveChoice?: ArchiveChoice | null;
 }
 
 type Inspector = (
@@ -90,7 +93,7 @@ export async function inspectSource(
   }
   if (isInstallPackagePath(path) && pkgChoice !== "copy") {
     const meta = (await invoke("pkg_metadata_split", { path })) as {
-      head?: { content_id?: string; title?: string; category?: string; platform?: string };
+      head?: { content_id?: string; title?: string; category?: string; platform?: string; app_ver?: string };
       parts?: unknown[];
       total_size?: number;
     };
@@ -102,6 +105,7 @@ export async function inspectSource(
         contentId: cid,
         title: meta.head?.title ?? null,
         category: meta.head?.category ?? null,
+        appVer: meta.head?.app_ver || null,
         totalBytes: meta.total_size ?? 0,
         platform: meta.head?.platform || platformFromTitleId(titleIdFromContentId(cid)),
         parts: meta.parts?.length ?? 1,
@@ -172,6 +176,8 @@ interface BatchState {
   setArchiveChoice: (id: string, choice: ArchiveChoice) => void;
   /** A .pkg row: install or copy. Remembered for the next package, and the row is re-read. */
   setPkgChoice: (id: string, choice: PkgChoice) => void;
+  /** Lists the parts beside this one (`Game.part02.zip` …) that are not in the list yet. */
+  addOtherParts: (id: string) => Promise<void>;
   clear: () => void;
 }
 
@@ -248,7 +254,7 @@ export const useUploadBatch = create<BatchState>((set, get) => {
           source: null,
           error: null,
           password: null,
-          archiveChoice: null,
+          archiveChoice: e.archiveChoice ?? null,
           pkgChoice: !e.isDir && isInstallPackagePath(e.path) ? remembered : null,
         });
       }
@@ -275,6 +281,18 @@ export const useUploadBatch = create<BatchState>((set, get) => {
         include: row.status === "error" ? true : row.include,
       });
       inspect(id);
+    },
+    addOtherParts: async (id) => {
+      const row = get().rows.find((r) => r.id === id);
+      if (!row) return;
+      const at = Math.max(row.path.lastIndexOf("/"), row.path.lastIndexOf("\\"));
+      const names = await siblings(row.path.slice(0, at)).catch(() => []);
+      // Emptied while the folder was read: nothing to add to.
+      const now = get().rows.find((r) => r.id === id);
+      if (!now) return;
+      get().add(
+        siblingPartPaths(row.path, names).map((path) => ({ path, isDir: false, archiveChoice: now.archiveChoice })),
+      );
     },
     setPassword: (id, password) => {
       patch(id, { password, status: "inspecting", error: null });

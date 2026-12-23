@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, X, XCircle } from "lucide-react";
 
-import { Button, Toggle } from "../../components";
+import { Button, OverflowMenu, Toggle } from "../../components";
 import { formatBytes } from "../../lib/format";
 import type { BatchCheck } from "../../lib/uploadBatch";
 import type { ArchiveChoice } from "../../lib/archiveDefault";
@@ -12,6 +12,7 @@ import type { BatchRow } from "../../state/uploadBatch";
 import { convertFirstState, type WorkshopHandOver } from "../../lib/convertFirst";
 import { useTr } from "../../state/lang";
 import type { PkgChoice } from "../../lib/pkgUploadChoice";
+import type { InstallWay } from "../../state/installWay";
 import { PkgChoiceField } from "./PkgChoiceField";
 import { STICKY_ACTIONS } from "./stickyActions";
 
@@ -32,15 +33,18 @@ export interface BatchReviewProps {
   addCount: number;
   canAdd: boolean;
   onAdd: (startNow: boolean) => void;
-  /** Packages in the list: Stream & install them (the main action when there are any). */
-  streamCount?: number;
+  /** Packages in the list: Install is then the main action. */
+  installCount?: number;
   /** The rest, uploaded in the same click. */
   restCount?: number;
-  canStream?: boolean;
+  /** How Install sends the packages: the way that works for this PS5. */
+  way?: InstallWay;
+  canInstall?: boolean;
+  /** Install; `start` false is Add to queue, which only adds the rows. */
+  onInstall?: (start: boolean) => void;
+  /** Stream & install, whatever `way` says. */
   onStream?: () => void;
-  /** Add to queue with packages in the list: they join the queue as stream installs, and
-   *  nothing starts (the rest is added as uploads). */
-  onQueueStream?: () => void;
+  canStream?: boolean;
   onRemove: (id: string) => void;
   onInclude: (id: string, include: boolean) => void;
   onPassword: (id: string, password: string) => void;
@@ -48,6 +52,12 @@ export interface BatchReviewProps {
   onArchiveChoice?: (id: string, choice: ArchiveChoice) => void;
   /** A .pkg row: install it, or copy it as a file. */
   onPkgChoice?: (id: string, choice: PkgChoice) => void;
+  /** What the PS5 has of a package row already. */
+  noteFor?: (row: BatchRow) => React.ReactNode;
+  /** About all the listed packages together (the room they need). */
+  packagesNote?: React.ReactNode;
+  /** A row whose set has parts missing from the list: list them too. */
+  onAddParts?: (id: string) => void;
   onClear: () => void;
   /** Hand the listed games, folders and images to the Workshop to convert first. */
   onConvert?: (state: WorkshopHandOver) => void;
@@ -125,7 +135,8 @@ function ArchiveChoiceField({
 }
 
 export function BatchReview(p: BatchReviewProps) {
-  const streams = !!p.onStream && (p.streamCount ?? 0) > 0;
+  const installs = !!p.onInstall && (p.installCount ?? 0) > 0;
+  const rest = p.restCount ?? 0;
   const tr = useTr();
   const inspecting = p.rows.filter((r) => r.status === "inspecting").length;
   const convertState = convertFirstState(
@@ -220,8 +231,20 @@ export function BatchReview(p: BatchReviewProps) {
                   {issues.map((i) => (
                     <div key={i.text} className="text-xs text-[var(--color-warn)]">
                       {tr(i.key, i.vars, i.text)}
+                      {!!i.missingParts && p.onAddParts && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="mt-1 flex"
+                          onClick={() => p.onAddParts!(r.id)}
+                          data-testid="batch-add-parts"
+                        >
+                          {tr("batch_add_parts", { count: i.missingParts }, "Add the other {count}")}
+                        </Button>
+                      )}
                     </div>
                   ))}
+                  {r.include && p.noteFor?.(r)}
                   {archiveRow && p.onArchiveChoice && (
                     <ArchiveChoiceField
                       choice={r.archiveChoice}
@@ -280,37 +303,68 @@ export function BatchReview(p: BatchReviewProps) {
         </div>
       )}
 
-      {streams && (p.restCount ?? 0) > 0 && (
-        <p className="text-xs text-[var(--color-muted)]">
-          {tr("batch_stream_rest", undefined, "Packages stream straight from this computer; everything else uploads as usual, in the same click.")}
-        </p>
-      )}
+      {p.packagesNote}
+
       <div className={STICKY_ACTIONS} data-testid="batch-actions">
-        {streams && (
-          <Button variant="primary" disabled={!p.canStream} onClick={p.onStream} data-testid="batch-stream-install">
-            {tr("batch_stream_now", { count: p.streamCount ?? 0 }, "Stream & install {count}")}
-          </Button>
-        )}
-        <Button variant={streams ? "secondary" : "primary"} disabled={!p.canAdd} onClick={() => p.onAdd(true)}>
-          {tr("batch_upload_now", { count: p.addCount }, "Upload {count} now")}
-        </Button>
-        {streams && p.onQueueStream ? (
-          <Button
-            disabled={!p.canStream}
-            onClick={p.onQueueStream}
-            title={tr(
-              "batch_add_stream_hint",
-              undefined,
-              "Packages join the queue as Stream & install, so nothing is copied to the PS5 first. Adds them without starting the queue.",
-            )}
-            data-testid="batch-add-stream"
-          >
-            {tr("batch_add", { count: (p.streamCount ?? 0) + (p.restCount ?? 0) }, "Add {count} to queue")}
-          </Button>
+        {installs ? (
+          <>
+            <Button
+              variant="primary"
+              disabled={!p.canInstall}
+              onClick={() => p.onInstall!(true)}
+              data-testid="batch-install"
+            >
+              {rest > 0
+                ? tr(
+                    "batch_install_and_upload",
+                    { count: p.installCount ?? 0, rest },
+                    "Install {count} and upload {rest}",
+                  )
+                : tr("batch_install_now", { count: p.installCount ?? 0 }, "Install {count}")}
+            </Button>
+            <Button disabled={!p.canInstall} onClick={() => p.onInstall!(false)} data-testid="batch-add-install">
+              {tr("batch_add", { count: (p.installCount ?? 0) + rest }, "Add {count} to queue")}
+            </Button>
+            <OverflowMenu
+              ariaLabel={tr("more_actions", undefined, "More actions")}
+              triggerVariant="secondary"
+              triggerClassName="h-10 w-10 shrink-0 justify-center rounded-full px-0"
+              items={[
+                p.way === "upload"
+                  ? {
+                      label: tr("pkglib.streamInstall", undefined, "Stream & install"),
+                      onSelect: () => p.onStream?.(),
+                      disabled: !p.canStream,
+                      description: tr(
+                        "upload_other_way_stream",
+                        undefined,
+                        "The PS5 fetches it from this computer, without a copy first.",
+                      ),
+                      testId: "batch-other-way",
+                    }
+                  : {
+                      label: tr("install.uploadInstall", undefined, "Upload & install"),
+                      onSelect: () => p.onAdd(true),
+                      disabled: !p.canAdd,
+                      description: tr(
+                        "upload_phone_upload_first",
+                        undefined,
+                        "Copies it to the PS5 first, then installs it.",
+                      ),
+                      testId: "batch-other-way",
+                    },
+              ]}
+            />
+          </>
         ) : (
-          <Button disabled={!p.canAdd} onClick={() => p.onAdd(false)}>
-            {tr("batch_add", { count: p.addCount }, "Add {count} to queue")}
-          </Button>
+          <>
+            <Button variant="primary" disabled={!p.canAdd} onClick={() => p.onAdd(true)}>
+              {tr("batch_upload_now", { count: p.addCount }, "Upload {count} now")}
+            </Button>
+            <Button disabled={!p.canAdd} onClick={() => p.onAdd(false)}>
+              {tr("batch_add", { count: p.addCount }, "Add {count} to queue")}
+            </Button>
+          </>
         )}
       </div>
     </section>

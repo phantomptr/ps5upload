@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
+import { useConnectionStore } from "../../state/connection";
 import {
   FinishedRowNotes,
   QueueRow,
@@ -147,6 +148,84 @@ describe("Queue panel", () => {
     expect(inRouter(waitingLibrary)).not.toContain('data-testid="queue-convert-first"');
     // Outside a router (a bare render) the row still draws, without the button.
     expect(row(folderRow)).not.toContain('data-testid="queue-convert-first"');
+  });
+
+  it("a row that failed for lack of room leads with Make room, and an upload can go to another drive", () => {
+    const failedRow = (over: Record<string, unknown>) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <QueueRow
+            item={item({
+              id: "s",
+              sourceKind: "file",
+              sourcePath: "/g/big.bin",
+              displayName: "big.bin",
+              resolvedDest: "/data/homebrew/big.bin",
+              addr: "10.0.0.2:9113",
+              status: "failed",
+              error: "no room",
+              ...over,
+            })}
+            onMoveUp={noop}
+            onMoveDown={noop}
+            onRemove={noop}
+            onCancel={noop}
+            onRetry={noop}
+            onRetryViaUpload={noop}
+          />
+        </MemoryRouter>,
+      );
+    const full = failedRow({ errorReason: "preflight_insufficient_space" });
+    expect(full).toContain('data-testid="queue-make-room"');
+    expect(full).toContain("Use another drive");
+    expect(full).toContain("Retry");
+    // Inside a game image, freeing the drive does not help.
+    expect(failedRow({ errorReason: "preflight_insufficient_space_image" })).not.toContain("queue-make-room");
+    const install = failedRow({
+      sourceKind: "install",
+      install: { via: "library", path: "/p.pkg" },
+      noSpace: { neededBytes: 1, drive: "internal" },
+    });
+    expect(install).toContain('data-testid="queue-make-room"');
+    expect(install).not.toContain("Use another drive");
+  });
+
+  it("a finished game leads to Play and its page; a mounted image to the home screen", () => {
+    const finished = (over: Record<string, unknown>) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <QueueRow
+            item={item({
+              id: "f",
+              sourceKind: "install",
+              sourcePath: "ps5:/p.pkg",
+              displayName: "Game",
+              addr: "10.0.0.2:9113",
+              install: { via: "library", path: "/p.pkg" },
+              contentId: "UP0000-CUSA01234_00-GAME000000000000",
+              category: "gd",
+              status: "done",
+              installPhase: "done",
+              ...over,
+            })}
+            onMoveUp={noop}
+            onMoveDown={noop}
+            onRemove={noop}
+            onCancel={noop}
+            onRetry={noop}
+            onRetryViaUpload={noop}
+          />
+        </MemoryRouter>,
+      );
+    // Rendered on the server, the store answers with its first state.
+    const here = useConnectionStore.getInitialState().host;
+    expect(finished({ addr: here })).toContain('data-testid="queue-play"');
+    expect(finished({ addr: here })).toContain("Open game page");
+    // Play acts on the connected console only.
+    expect(finished({ addr: "10.0.0.9" })).not.toContain('data-testid="queue-play"');
+    const image = finished({ sourceKind: "image", installPhase: null, contentId: null, mountedAt: "/data/G", homeScreenPath: "/data/G" });
+    expect(image).toContain("Add to home screen");
+    expect(image).not.toContain('data-testid="queue-play"');
   });
 
   it("offers Pause on a sending upload, not once its pkg is installing", () => {

@@ -288,3 +288,42 @@ export function shouldParkForWake(
   // this build can send is beside the point while the console sleeps.
   return asleep && isAutoRecoverable(reason, message, { canSendHelper: true });
 }
+
+/** Failures a retry can't fix that are the console's (or its helper's), not the item's: the next
+ *  upload to it would fail the same way. */
+const CONSOLE_REASON_SUBSTRINGS = [
+  "not_paired",
+  "ava1_wrong_console",
+  "ava1_no_identity",
+  "ava1_failed",
+  "helper_not_running",
+  "tx_table_full",
+] as const;
+
+/** Failures worth a retry that are still the item's own: its source stopped or could not be read
+ *  while the PS5 kept answering. */
+const ITEM_RETRYABLE_REASONS = new Set(["source_read_failed", "tar_read_error", "ava1_stalled"]);
+
+/**
+ * Whether the queue goes on with the next upload after this one failed for good.
+ *
+ * It does when the fault was that item's: a missing or damaged source, a password, a name already
+ * taken, a file too big for the drive, no room. A full drive is no reason to stop either: every
+ * upload is measured against its own drive before anything is sent (ps5upload-ava1 space.rs), so
+ * the ones that don't fit say so at once and a smaller one, or one for another drive, still goes.
+ * It does not when the console can't be reached or won't take uploads: the rest would only fail
+ * one by one.
+ */
+export function queueGoesOnAfter(
+  err: unknown,
+  reason: string | null | undefined,
+  message: string | null | undefined,
+): boolean {
+  if (err instanceof PostUploadStepError) return true;
+  const r = (reason ?? "").toLowerCase();
+  if (ITEM_RETRYABLE_REASONS.has(r)) return true;
+  if (CONSOLE_REASON_SUBSTRINGS.some((s) => r.includes(s)) || /^ava1_refused_\d+$/.test(r)) return false;
+  // Stopped by hand from somewhere else (the task list, another device): not a fault to skip.
+  if (!r && /^(transfer_)?cancelled$/i.test((message ?? "").trim())) return false;
+  return !isAutoRecoverable(reason, message);
+}

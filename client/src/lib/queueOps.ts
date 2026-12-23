@@ -123,13 +123,6 @@ export function patchItem<T extends { id: string }>(
   return next;
 }
 
-/** Decide whether the runner should continue after a failed item.
- *  Centralised so the rule (default = stop, opt-in skip) is testable
- *  and obvious instead of buried in the runner loop. */
-export function shouldContinueAfterFailure(continueOnFailure: boolean): boolean {
-  return continueOnFailure;
-}
-
 /** Reset any item that was actively running back to pending and zero
  *  the live counters. Used by the queue's stop() so a stopped row
  *  doesn't keep displaying its last mid-flight bytes/sec readout

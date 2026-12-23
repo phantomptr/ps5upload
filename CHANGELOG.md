@@ -25,6 +25,12 @@ What's new in ps5upload, written for humans.
 - **Add a PS5 finds your PS5 before the helper runs,** awake or in rest mode, by its name. If your PS5 gets a new address, **Look for it** finds it again and updates the saved one.
 - **One clear next step.** Every screen now says the same about your PS5, with one button for what it needs. When the helper can't be sent, the app says why, and how long to wait.
 - **Easier setup.** The setup wizard checks your PS5 by itself, downloads kstuff and ShadowMount+ for you and remembers your files. **Wake** is set up on the PS5's card in **Connection**, which also says what starts the helper after a restart.
+- **One Install button.** PS5Upload streams a package from your computer, or copies it to the PS5 first when the PS5 can't connect to your computer, and says why. The other way is behind **⋯**. If that happened to several installs, one press sends them all by upload.
+- **Questions come first, not after the upload.** "Reinstall?" and "Not enough space?" are asked once, when you press **Install**. The card also shows what the PS5 already has and how much room is needed.
+- **The queue keeps going.** One damaged or missing upload no longer stops the rest. If a game fails to install, its update and add-ons wait for it. Installs wait for a sleeping PS5, like uploads do.
+- **Uploads remember the drive and folder of each PS5,** and say when something doesn't fit. When a drive is full, **Make room** and **Use another drive** are right there.
+- **Less asking.** **Upload** starts at once when nothing is in the way, and **Add to queue** asks before it replaces something. Pick one part of a multi-part game and all its parts are sent.
+- **What next?** A finished game offers **Play** and its page, and the leftover package can be deleted in one press.
 - **Save backups are there when you need them.** After a reset or on a new PS5, **Save Data** lists what you have backed up and restores it to a user there. **Restore…** says when your network share isn't answering, instead of "No backups yet". A game's page shows its backups with the PS5 off too.
 - **Your first backup takes one press.** **Back up now** suggests a folder and then makes the backup. A network share alone is enough too.
 - **Games shows what was on your PS5 while it is off.** When no game matches, it says which filters are on and clears them with one press.
