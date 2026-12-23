@@ -10,6 +10,7 @@ import { autoUpdateNote, ConsoleCardView, tailnetSummary, type ConsoleCardViewPr
 import type { Translator } from "../../../state/lang";
 import { cardStatus } from "./model";
 import { WakeRow } from "./WakeRow";
+import { afterRestart, AfterRestartRow } from "./AfterRestartRow";
 import { TrustedDevicesView } from "./TrustedDevices";
 
 const profile = { id: "p1", name: "Living room", host: "192.168.1.100" };
@@ -209,6 +210,23 @@ describe("Consoles › a console's card", () => {
     expect(row("online")).toContain("Not set up");
     expect(row("online")).toContain('data-testid="consoles-wake-setup"');
     expect(row("rest")).toContain("while the PS5 is on");
+  });
+
+  it("says what brings the helper back after a restart, with one press to have the PS5 do it", () => {
+    const who = { atBoot: false, tauri: true, reconnect: false, bringUp: false };
+    expect(afterRestart(who)).toBe("you");
+    expect(afterRestart({ ...who, reconnect: true })).toBe("app");
+    expect(afterRestart({ ...who, bringUp: true })).toBe("app");
+    // A browser tab sends nothing by itself, whatever the switch says.
+    expect(afterRestart({ ...who, tauri: false, reconnect: true })).toBe("you");
+    expect(afterRestart({ ...who, atBoot: true })).toBe("itself");
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <AfterRestartRow host={profile.host} />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("You send the helper");
+    expect(html).toContain('data-testid="consoles-start-at-boot"');
   });
 
   it("a device asking shows Allow / Decline on the card", () => {

@@ -55,6 +55,7 @@ import { useHelperReplaceGuard } from "../useHelperReplaceGuard";
 import { OnPausedSwitch } from "../TailnetBits";
 import TailnetPanel from "../TailnetPanel";
 import { cardStatus, isTailnetIp, showChecklist, type CardStatus } from "./model";
+import { AfterRestartRow } from "./AfterRestartRow";
 import { ReachRow } from "./ReachRow";
 import { SetupChecklist } from "./SetupChecklist";
 import { WakeRow } from "./WakeRow";
@@ -451,6 +452,8 @@ export interface ConsoleCardViewProps {
   trusted: ReactNode;
   /** Waking it from rest mode: whether it is set up, and the set-up itself. */
   wakeRow?: ReactNode;
+  /** What brings the helper back after a restart. */
+  restartRow?: ReactNode;
   stop: ReactNode;
   /** The helper send to this console: its step, its failure, or how long it waits. */
   send?: HelperSendState | null;
@@ -580,6 +583,7 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
           />
           <InternetRow />
           {p.wakeRow}
+          {p.restartRow}
         </ul>
       </section>
 
@@ -806,6 +810,7 @@ export function ConsoleCard({
         tailnetPanel={<TailnetPanel host={host} startTest={testNonce} />}
         trusted={<TrustedDevices host={host} consoleName={profile.name} state={up ? mesh.state : null} />}
         wakeRow={<WakeRow host={host} power={status.power} />}
+        restartRow={<AfterRestartRow host={host} />}
         stop={<StopHelperButton host={host} size="sm" />}
         send={send}
         onResend={() => void resend()}

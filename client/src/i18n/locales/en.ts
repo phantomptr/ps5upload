@@ -12437,6 +12437,16 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "bringup_desc_v3": "For every boot, once your playlists are set up in Payloads: runs your bring-up playlist (kstuff, ShadowMount+…), sends the helper, then runs your auto-loader playlist.",
 "connection_first_run_nudge_body_v3": "The setup wizard sends kstuff and ShadowMount+ (get the files from their project pages), then the helper, in the right order. If your console already loads kstuff itself (an autoloader, etaHEN), press Send helper instead.",
 "first_run_step3_hint_files_v3": "Download kstuff and ShadowMount+ (optional) here, or choose files you already have. They are sent to your PS5 in the right order with the recommended waits, then ps5upload's helper.",
+"cs_restart_label": "After a restart",
+"cs_restart_itself": "The helper starts by itself",
+"cs_restart_itself_note": "Payload Manager on the PS5 starts it.",
+"cs_restart_app": "This app sends the helper",
+"cs_restart_app_note": "While it is open. You switched that on in Settings for this PS5.",
+"cs_restart_you": "You send the helper",
+"cs_restart_you_note": "With Payload Manager on the PS5, it can start by itself instead.",
+"cs_restart_no_pm": "Payload Manager isn't running on this PS5. Get it in Payloads › Library, start it on the PS5, then press this again.",
+"cs_restart_turn_on": "Start it by itself",
+"cs_restart_open_library": "Open Payloads",
 };
 
 export default en;
