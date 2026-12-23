@@ -44,7 +44,6 @@ test("with queue auto-start off, Upload waits for Start queue", async ({ page })
   const upload = page.getByRole("button", { name: "Upload", exact: true });
   await expect(upload).toBeEnabled({ timeout: 30_000 });
   await upload.click();
-  await page.getByRole("button", { name: /Start upload/ }).click();
 
   // Added, not started.
   await expect(page.getByTestId("queue-row").filter({ hasText: "notes.txt" }).first()).toBeVisible();

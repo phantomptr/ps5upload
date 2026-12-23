@@ -42,8 +42,7 @@ test("Upload sends through the queue", async ({ page }) => {
   const upload = page.getByRole("button", { name: "Upload", exact: true });
   await expect(upload).toBeEnabled({ timeout: 30_000 });
   await upload.click();
-  // The destination check asks first (Settings → Upload can turn this off).
-  await page.getByRole("button", { name: /Start upload/ }).click();
+  // Nothing is there on the PS5, so nothing is asked.
   // One transfer, started by the queue, and the item is a queue row.
   await expect.poll(() => calls.filter((c) => c.startsWith("POST /api/transfer/")).length, { timeout: 30_000 }).toBe(1);
   await expect(page.getByTestId("queue-row").filter({ hasText: "notes.txt" }).first()).toBeVisible();

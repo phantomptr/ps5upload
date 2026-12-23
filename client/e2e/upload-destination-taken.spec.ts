@@ -165,9 +165,44 @@ test("Upload asks up front when the file is already there, and Another folder se
   await expect(picker).toContainText("It goes to /mnt/ext1/homebrew/notes.txt");
   await page.getByTestId("upload-elsewhere-confirm").click();
 
-  // The new place is checked again: clear, so the usual start question.
+  // The new place is checked again: clear, so it goes with no further question.
   await expect.poll(() => statted.length, { timeout: 15_000 }).toBe(2);
   expect(statted[1]).toBe("/mnt/ext1/homebrew/notes.txt");
-  await page.getByRole("button", { name: /Start upload/ }).click();
   await expect.poll(() => transfers, { timeout: 30_000 }).toEqual(["/mnt/ext1/homebrew/notes.txt"]);
+});
+
+test("Add to queue asks too when the file is already there, and adds without starting", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("ps5upload.host", "192.168.1.100"));
+  const transfers: string[] = [];
+  await routeApi(page, (path) => {
+    if (path === "/api/version") return { body: { version: "12.6.2", caps: {} } };
+    if (path === "/api/ps5/status") return { body: { ok: true, version: "12.6.2" } };
+    if (path === "/api/files/upload")
+      return { body: { upload_id: "u1", path: "/tmp/u1/notes.txt", size: 5, filename: "notes.txt" } };
+    if (path === "/api/ps5/volumes") return { body: VOLUMES };
+    if (path === "/api/ps5/fs/stat") return { body: { kind: "file", size: 5, mtime: 1, mode: 0o644, dev: 1 } };
+    if (path === "/api/ps5/list-dir") return { body: { entries: [] } };
+    if (path.startsWith("/api/transfer/")) {
+      transfers.push(path);
+      return { body: { job_id: "job-1" } };
+    }
+    return undefined;
+  });
+
+  await page.goto("/send", { waitUntil: "domcontentloaded" });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "From this device…", exact: true }).click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+  const add = page.getByTestId("upload-add-to-queue");
+  await expect(add).toBeEnabled({ timeout: 30_000 });
+  await add.click();
+
+  const ask = page.getByRole("alertdialog");
+  await expect(ask.getByRole("heading", { name: "Already on the PS5" })).toBeVisible();
+  const row = page.getByTestId("queue-row").filter({ hasText: "notes.txt" });
+  await expect(row).toHaveCount(0);
+  await ask.getByRole("button", { name: /^Replace/ }).click();
+  await expect(row.first()).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(transfers).toEqual([]);
 });

@@ -645,6 +645,8 @@ export default function UploadScreen({
     more: boolean;
     isFolder: boolean;
     flat: boolean;
+    /** Asked for Upload (true) or for Add to queue. */
+    start: boolean;
   }>(null);
   // The question is about what was checked: that console, that source. After a switch while the
   // check ran, "Overwrite" would have replaced a folder on a PS5 nobody looked at.
@@ -667,8 +669,10 @@ export default function UploadScreen({
     dest: string;
     addr: string;
     flat: boolean;
+    start: boolean;
   } | null>(null);
-  const recheckAfterMove = useRef(false);
+  /** Set while the picked folder becomes the destination: whether the re-check starts the queue. */
+  const recheckAfterMove = useRef<{ start: boolean } | null>(null);
   // handleUpload is past its first check and waiting on the slow-path check.
   const uploadStarting = useRef(false);
 
@@ -747,29 +751,31 @@ export default function UploadScreen({
    *  you add something" is off), so its progress, install, mount and result show on its queue
    *  row like every other send. There is one way things go to the
    *  console: the one-shot transfer this replaced showed the same progress in a card of
-   *  its own and could not run beside the queue. */
-  const sendNow = (strategy: "overwrite" | "resume") => {
+   *  its own and could not run beside the queue. Add to queue (`start` false) only adds it. */
+  const sendNow = (strategy: "overwrite" | "resume", start: boolean) => {
     const id = handleAddToQueue(strategy);
-    if (id && host) queueStartAdded(host, [id]);
+    if (id && host && start) queueStartAdded(host, [id]);
   };
 
   const pickAnotherFolder = (folder: string) => {
+    const start = elsewhereFrom?.start ?? true;
     setElsewhereFrom(null);
     const { volume, subpath } = splitUploadFolder(
       folder,
       availableVolumes.map((v) => v.path),
     );
     if (volume === (destinationVolume ?? "/data") && subpath === destinationSubpath.replace(/^\/+|\/+$/g, "")) {
-      void handleUpload();
+      void handleUpload(start);
       return;
     }
-    recheckAfterMove.current = true;
+    recheckAfterMove.current = { start };
     chooseDestination(volume, subpath);
   };
   useEffect(() => {
-    if (!recheckAfterMove.current) return;
-    recheckAfterMove.current = false;
-    void handleUpload();
+    const recheck = recheckAfterMove.current;
+    if (!recheck) return;
+    recheckAfterMove.current = null;
+    void handleUpload(recheck.start);
     // Runs once the picked folder is the destination; handleUpload reads it from this render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [destinationVolume, destinationSubpath]);
@@ -777,10 +783,11 @@ export default function UploadScreen({
   const beginUpload = (strategy: UploadStrategy) => {
     if (!source || !pending) return;
     setPending(null);
-    sendNow(strategy === "resume" ? "resume" : "overwrite");
+    sendNow(strategy === "resume" ? "resume" : "overwrite", pending.start);
   };
 
-  const handleUpload = async () => {
+  /** Upload, or Add to queue (`start` false): the same check of the destination for both. */
+  const handleUpload = async (start = true) => {
     // detectError set = source couldn't be inspected (corrupt/unreadable
     // zip, failed folder walk). Don't ship a half-detected source — for an
     // archive that's `zipInfo: null`, which would fail deep in the flow.
@@ -814,17 +821,20 @@ export default function UploadScreen({
     setPreflightBusy(true);
     let goOn: boolean;
     try {
-      goOn = await guardSlowPath(
-        host,
-        source.meta?.total_size ?? source.pkgInfo?.totalBytes ?? source.zipInfo?.total_uncompressed ?? null,
-      );
+      // Only something sent now is asked about a slow way to the PS5.
+      goOn =
+        !start ||
+        (await guardSlowPath(
+          host,
+          source.meta?.total_size ?? source.pkgInfo?.totalBytes ?? source.zipInfo?.total_uncompressed ?? null,
+        ));
     } finally {
       uploadStarting.current = false;
       setPreflightBusy(false);
     }
     if (!goOn) return;
     if (source.kind === "pkg") {
-      sendNow("overwrite");
+      sendNow("overwrite", start);
       return;
     }
     // Archives extract into a directory, so the pre-flight probe treats them
@@ -846,7 +856,7 @@ export default function UploadScreen({
     // just go. If yes, the user needs to pick Override / Resume / Cancel
     // (unless they've set "always overwrite" in Settings).
     if (alwaysOverwrite) {
-      sendNow("overwrite");
+      sendNow("overwrite", start);
       return;
     }
     setPreflightBusy(true);
@@ -858,17 +868,33 @@ export default function UploadScreen({
       // same-named entry. Either way we want the dialog to reflect what
       // the upload will actually land on, not the parent dir.
       const probe = await probeDestination(addr, dest, isFolder);
+      // Another console or source was picked while the check ran: this answer is not about it.
+      if (
+        hostOf(useConnectionStore.getState().host) !== hostOf(host) ||
+        useUploadStore.getState().source?.path !== source.path
+      )
+        return;
+      if (!probe.exists || probe.entryCount === 0) {
+        sendNow("overwrite", start);
+        return;
+      }
       setPending({
         dest,
         addr,
         source: source.path,
-        entryCount: probe.exists ? probe.entryCount : 0,
-        more: probe.exists && probe.more === true,
+        entryCount: probe.entryCount,
+        more: probe.more === true,
         isFolder,
         // Extracted straight into the destination: the destination is the folder itself.
         flat: unpacks && !archiveIntoSubfolder,
+        start,
       });
     } catch (e) {
+      // A PS5 that is off or asleep can still have things queued for later; nothing is sent now.
+      if (!start) {
+        sendNow("overwrite", false);
+        return;
+      }
       // Network/engine failure on probe — surface inline. Without this
       // catch the try/finally swallowed the throw and the button just
       // de-busied with no UI feedback, so the user clicked Upload and
@@ -1055,7 +1081,7 @@ export default function UploadScreen({
           onOverride={() => beginUpload("overwrite")}
           onResume={() => beginUpload("resume")}
           onElsewhere={() => {
-            setElsewhereFrom({ dest: pending.dest, addr: pending.addr, flat: pending.flat });
+            setElsewhereFrom({ dest: pending.dest, addr: pending.addr, flat: pending.flat, start: pending.start });
             setPending(null);
           }}
           onCancel={() => setPending(null)}
@@ -1239,8 +1265,8 @@ export default function UploadScreen({
           onToggleExclude={toggleExclude}
           onAddExclude={addExclude}
           onRemoveExclude={removeExclude}
-          onUpload={handleUpload}
-          onAddToQueue={handleAddToQueue}
+          onUpload={() => void handleUpload()}
+          onAddToQueue={() => void handleUpload(false)}
           consoleHost={host?.trim() ? host : null}
         />
       )}
@@ -1450,7 +1476,7 @@ function Step2Options(props: {
   onAddExclude: (p: string) => void;
   onRemoveExclude: (p: string) => void;
   onUpload: () => void;
-  onAddToQueue: (strategy: "overwrite" | "resume") => void;
+  onAddToQueue: () => void;
   /** The console being uploaded to, for the package viewer's checks. */
   consoleHost: string | null;
 }) {
@@ -1526,7 +1552,7 @@ function Step2Options(props: {
       : undefined;
   const streamThis = streamPkg ? () => streamPkg(true) : undefined;
   const addToQueue = () =>
-    streamPkg ? streamPkg(false) : onAddToQueue("overwrite");
+    streamPkg ? streamPkg(false) : onAddToQueue();
   // The .pkg source is open in the package viewer.
   const [viewingPkg, setViewingPkg] = useState(false);
   const tr = useTr();
@@ -2566,25 +2592,15 @@ function ExistingDestinationDialog({
   onCancel: () => void;
 }) {
   const tr = useTr();
-  // Clean destination → simple Start/Cancel confirm.
-  // Existing content → three-way Override/Resume/Cancel for folders,
-  // two-way Override/Cancel for single files (no resume concept on a
-  // single blob).
-  const hasExisting = entryCount > 0;
-  const canResume = hasExisting && isFolder;
+  // Folders: Resume / Merge / Another folder / Cancel. A single file has nothing to resume.
+  // An empty destination is not asked about at all (handleUpload).
+  const canResume = isFolder;
 
   // The path goes in the subtitle (it wraps there); a long name in the title
   // was cut off on phones.
-  const title = !hasExisting
-    ? tr("upload_dialog_title_start", undefined, "Start upload?")
-    : tr("send_on_ps5", undefined, "Already on the PS5");
+  const title = tr("send_on_ps5", undefined, "Already on the PS5");
 
-  const subtitle = !hasExisting ? (
-    <>
-      {tr("upload_dialog_upload_to", "Upload to")}{" "}
-      <span className="font-mono text-xs">{dest}</span>?
-    </>
-  ) : (
+  const subtitle = (
     <>
       <span className="font-mono text-xs break-all">{dest}</span>
       <br />
@@ -2627,43 +2643,33 @@ function ExistingDestinationDialog({
               </span>
             </button>
           )}
-          {/* Start is the primary action in a clean destination (filled, like Resume);
-              with files already there Override is the risky one, so it stays plain. */}
+          {/* With files already there this is the risky one, so it stays plain. */}
           <button
             type="button"
             onClick={onOverride}
-            className={`${DIALOG_OPTION} ${hasExisting ? DIALOG_PLAIN : DIALOG_PRIMARY}`}
+            className={`${DIALOG_OPTION} ${DIALOG_PLAIN}`}
           >
             <span className="font-medium">
               {/* "Replace" means delete-then-put; a folder here is merged into, so it
                   says so. A single file is overwritten, which is a real replace. */}
-              {!hasExisting
-                ? tr("upload_start_upload", "Start upload")
-                : isFolder
-                  ? tr("upload_merge_into", undefined, "Merge into it")
-                  : tr("upload_replace", "Replace")}
+              {isFolder
+                ? tr("upload_merge_into", undefined, "Merge into it")
+                : tr("upload_replace", "Replace")}
             </span>
-            <span
-              className={
-                "text-xs " +
-                (hasExisting ? "text-[var(--color-muted)]" : "opacity-90")
-              }
-            >
-              {!hasExisting
-                ? tr("upload_start_desc", "Send all files to the PS5.")
-                : isFolder
-                  ? tr(
-                      "upload_merge_into_desc",
-                      undefined,
-                      "Files with the same name are replaced; other files already there stay.",
-                    )
-                  : tr(
-                      "upload_override_desc2",
-                      "Sends everything again. Files with the same name are replaced. Other files already there stay.",
-                    )}
+            <span className="text-xs text-[var(--color-muted)]">
+              {isFolder
+                ? tr(
+                    "upload_merge_into_desc",
+                    undefined,
+                    "Files with the same name are replaced; other files already there stay.",
+                  )
+                : tr(
+                    "upload_override_desc2",
+                    "Sends everything again. Files with the same name are replaced. Other files already there stay.",
+                  )}
             </span>
           </button>
-          {hasExisting && onElsewhere && (
+          {onElsewhere && (
             <button
               type="button"
               onClick={onElsewhere}
@@ -2691,12 +2697,10 @@ function ExistingDestinationDialog({
               {tr("upload_dialog_cancel", "Cancel")}
             </span>
             <span className="text-xs text-[var(--color-muted)]">
-              {hasExisting
-                ? tr(
-                    "upload_cancel_existing_desc",
-                    "Don't upload. Pick a different destination or source.",
-                  )
-                : tr("upload_cancel_desc", "Don't upload.")}
+              {tr(
+                "upload_cancel_existing_desc",
+                "Don't upload. Pick a different destination or source.",
+              )}
             </span>
           </button>
         </div>
