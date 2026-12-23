@@ -61,6 +61,7 @@ import {
 import { useConnectionStore } from "../../state/connection";
 import { redeployWhyText, useRedeployWhy } from "../../state/redeployStatus";
 import { useConsoleWake } from "../../lib/useConsoleWake";
+import { fitOnDrive, uploadDrive, uploadDriveNow } from "../../lib/uploadDrive";
 import { askAboutPackages, factToShow, gamesComing, usePkgFacts, type PkgToCheck } from "../../state/pkgChecks";
 import type { InstallConsent } from "../../state/consoleQueueBridge";
 import { PkgFactLine, PkgRoomLine } from "./PkgNotes";
@@ -239,7 +240,7 @@ export default function UploadScreen({
     mountAfterUpload,
     mountReadOnly,
     registerAfterUpload,
-    destinationVolume,
+    destinationVolume: chosenVolume,
     destinationSubpath,
     excludeMode,
     excludes,
@@ -251,6 +252,7 @@ export default function UploadScreen({
     setMountReadOnly,
     setRegisterAfterUpload,
     setDestination,
+    chooseDestination: storeDestination,
     setPkgChoice,
     setExcludeMode,
     toggleExclude,
@@ -278,6 +280,7 @@ export default function UploadScreen({
       setRegisterAfterUpload: s.setRegisterAfterUpload,
       setPkgChoice: s.setPkgChoice,
       setDestination: s.setDestination,
+      chooseDestination: s.chooseDestination,
       setExcludeMode: s.setExcludeMode,
       toggleExclude: s.toggleExclude,
       addExclude: s.addExclude,
@@ -494,6 +497,10 @@ export default function UploadScreen({
     () => (drives.volumes ?? []).filter((v) => v.writable && !v.is_placeholder),
     [drives.volumes],
   );
+  // The drive really used: the one chosen, else the console's drive for packages, else internal.
+  // Everything below reads this one, so what is shown, checked and sent is the same place.
+  const destDrive = uploadDrive(host ?? "", chosenVolume, drives.volumes);
+  const destinationVolume = destDrive.volume;
 
   /** Snapshot the current source + destination + options into a queue
    *  item. Captured at click time, so subsequent edits to the form
@@ -697,7 +704,8 @@ export default function UploadScreen({
   const userChoseDest = useRef(false);
   const chooseDestination = (volume: string | null, subpath?: string) => {
     userChoseDest.current = true;
-    setDestination(volume, subpath);
+    // Only the folder was changed: a drive nobody picked, or one that is away right now, stays so.
+    storeDestination(volume === destinationVolume ? chosenVolume : volume, subpath);
   };
 
   // A .pkg copied as a file (for Kraken Mount): when Kraken Mount runs on this console, the
@@ -728,7 +736,7 @@ export default function UploadScreen({
       host: h,
       copying: !!pkgCopyIds,
       userChose: userChoseDest.current,
-      current: { volume: destinationVolume, subpath: destinationSubpath },
+      current: { volume: chosenVolume, subpath: destinationSubpath },
       target: kraken
         ? krakenCopyDestination(destinationVolume, kraken, availableVolumes.map((v) => v.path))
         : null,
@@ -749,7 +757,7 @@ export default function UploadScreen({
     : null;
   const inKrakenFolder =
     !!krakenDest &&
-    krakenDest.volume === (destinationVolume ?? "/data") &&
+    krakenDest.volume === destinationVolume &&
     krakenDest.subpath === destinationSubpath.replace(/^\/+|\/+$/g, "");
 
   const clearPick = () => {
@@ -790,12 +798,14 @@ export default function UploadScreen({
       folder,
       availableVolumes.map((v) => v.path),
     );
-    if (volume === (destinationVolume ?? "/data") && subpath === destinationSubpath.replace(/^\/+|\/+$/g, "")) {
+    if (volume === destinationVolume && subpath === destinationSubpath.replace(/^\/+|\/+$/g, "")) {
       void handleUpload(intent);
       return;
     }
     recheckAfterMove.current = intent;
-    chooseDestination(volume, subpath);
+    // For this upload: the usual place stays the one remembered.
+    userChoseDest.current = true;
+    setDestination(volume, subpath);
   };
   useEffect(() => {
     const recheck = recheckAfterMove.current;
@@ -948,25 +958,14 @@ export default function UploadScreen({
   // ── What the PS5 says about the picked packages ──
   // Read as they are picked, shown beside them, and asked about once when they are sent, not
   // hours later at each install's own turn.
-  const pkgList = useMemo(
-    () =>
-      packagesIn(
-        batchRows.length > 0
-          ? batchRows.filter((r) => r.include)
-          : source
-            ? [{ path: source.path, source }]
-            : [],
-      ),
-    [batchRows, source],
+  const pkgList = packagesIn(
+    batchRows.length > 0 ? batchRows.filter((r) => r.include) : source ? [{ path: source.path, source }] : [],
   );
   const pkgFacts = usePkgFacts(host, payloadStatus === "up", pkgList);
   const queueGames = useUploadQueueStore(
     useShallow((s) => [...gamesComing([], s.items, host ?? "")].sort()),
   );
-  const pkgGamesComing = useMemo(
-    () => new Set([...gamesComing(pkgList, [], host ?? ""), ...queueGames]),
-    [pkgList, queueGames, host],
-  );
+  const pkgGamesComing = new Set([...gamesComing(pkgList, [], host ?? ""), ...queueGames]);
   /** The answers to put on the packages' rows; null: do nothing (no, or another console by now). */
   const askPackages = async (pkgs: PkgToCheck[]) => {
     if (!host || pkgs.length === 0 || payloadStatus !== "up") return new Map<string, InstallConsent>();
@@ -1048,7 +1047,8 @@ export default function UploadScreen({
     !batchCheck.blocked &&
     !batchUndecided &&
     included.every((r) => r.status !== "inspecting");
-  const addBatch = async (startNow: boolean, now: number) => {
+  const addBatch = async (startNow: boolean) => {
+    const [, now] = freshStamp();
     if (!batchReady) return;
     // Another tab runs the queue: nothing would be queued, so the list stays as it is.
     if (!useUploadQueueStore.getState().isLeader) return notQueued();
@@ -1101,7 +1101,8 @@ export default function UploadScreen({
     (batchRest.length === 0 || (!batchCheck.blocked && !batchUndecided));
   // `start`: Stream & install starts the console's queue as any add does; Add to queue only adds
   // the rows (packages as stream installs too), and they wait for Start queue.
-  const streamBatch = async (now: number, start = true) => {
+  const streamBatch = async (start = true) => {
+    const [, now] = freshStamp();
     if (!canStreamBatch || !host) return;
     // Another tab runs the queue: nothing would be queued, so the list stays as it is.
     if (!useUploadQueueStore.getState().isLeader) return notQueued();
@@ -1225,7 +1226,8 @@ export default function UploadScreen({
               volume={destinationVolume}
               subpath={destinationSubpath}
               onChange={chooseDestination}
-              resolvedDest={`${destinationVolume ?? "/data"}/${destinationSubpath.replace(/^\/+|\/+$/g, "")}/…`}
+              missing={destDrive.fellBack ? chosenVolume : null}
+              resolvedDest={`${destinationVolume}/${destinationSubpath.replace(/^\/+|\/+$/g, "")}/…`}
               availableVolumes={availableVolumes}
             />
           }
@@ -1279,12 +1281,12 @@ export default function UploadScreen({
           }
           addCount={toAdd.length}
           canAdd={batchReady}
-          onAdd={(startNow) => void addBatch(startNow, Date.now())}
+          onAdd={(startNow) => void addBatch(startNow)}
           streamCount={batchPkgs.length}
           restCount={batchRest.length}
           canStream={canStreamBatch}
-          onStream={() => void streamBatch(Date.now())}
-          onQueueStream={() => void streamBatch(Date.now(), false)}
+          onStream={() => void streamBatch()}
+          onQueueStream={() => void streamBatch(false)}
           onRemove={(id) => batch.remove(id)}
           onInclude={(id, v) => batch.setInclude(id, v)}
           onPassword={(id, pw) => batch.setPassword(id, pw)}
@@ -1318,6 +1320,7 @@ export default function UploadScreen({
             setArchiveChosen({ path: source.path, choice })
           }
           destinationVolume={destinationVolume}
+          destinationMissing={destDrive.fellBack ? chosenVolume : null}
           destinationSubpath={destinationSubpath}
           availableVolumes={availableVolumes}
           excludeMode={excludeMode}
@@ -1560,7 +1563,9 @@ function Step2Options(props: {
   archiveChosen: { paths: string[]; bytes: number } | null;
   rarPassword: string | null;
   onChooseArchive: (choice: ArchiveChoice) => void;
-  destinationVolume: string | null;
+  destinationVolume: string;
+  /** The drive chosen before, when it is not there now. */
+  destinationMissing: string | null;
   destinationSubpath: string;
   availableVolumes: Volume[];
   excludeMode: ExcludeMode;
@@ -1606,6 +1611,7 @@ function Step2Options(props: {
     rarPassword,
     onChooseArchive,
     destinationVolume,
+    destinationMissing,
     destinationSubpath,
     availableVolumes,
     excludeMode,
@@ -1694,15 +1700,19 @@ function Step2Options(props: {
     ArchiveSetIssue,
     { kind: "manual-parts" }
   > | null>(null);
+  /** A single file's own size, from the folder it is in. */
+  const [fileBytes, setFileBytes] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
     setPartSet(null);
     setIssue(null);
+    setFileBytes(null);
     // Not just archives: a natively-split volume (`Game.7z.001`, `Game.z01`,
     // `Game.r00`) doesn't end in a known archive extension, so it arrives
     // here as kind "file". That is exactly the case that needs warning
     // about — left alone it uploads as a raw blob.
-    if (source.kind !== "archive" && source.kind !== "file") return;
+    // (An image is listed for its size only.)
+    if (source.kind !== "archive" && source.kind !== "file" && source.kind !== "image") return;
     const path = source.path;
     const sep = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
     if (sep <= 0) return;
@@ -1712,6 +1722,8 @@ function Step2Options(props: {
       try {
         const entries = await localFs.listDir(dir);
         if (cancelled) return;
+        setFileBytes(entries.find((e) => !e.is_dir && e.name === name)?.size || null);
+        if (source.kind === "image") return;
         const names = entries.filter((e) => !e.is_dir).map((e) => e.name);
         const issue = diagnoseArchiveSet(name, names);
         if (!issue) return;
@@ -1774,6 +1786,13 @@ function Step2Options(props: {
   const asIs = isArchive && archiveExtractMode === "as-is";
   const unpacks = isArchive && !asIs;
   const archiveUndecided = isArchive && !archiveExtractMode;
+  // What this takes on the PS5. Not for one part of a set: the others are not counted in it.
+  const sendBytes =
+    archiveUndecided || allParts
+      ? null
+      : unpacks
+        ? (archiveChosen?.bytes ?? source.zipInfo?.total_uncompressed ?? null)
+        : (source.meta?.total_size ?? fileBytes);
   const showExcludes =
     source.kind === "folder" || source.kind === "game-folder" || unpacks;
   // Only offer ps5upload's own mount-after-upload for images the payload can
@@ -2147,7 +2166,8 @@ function Step2Options(props: {
         source={source}
         destinationVolume={destinationVolume}
         destinationSubpath={destinationSubpath}
-        excludes={excludes}
+        // The same files the upload sends: with "upload everything" on, none are left out.
+        excludes={excludeMode === "rules" ? excludes : []}
       />
 
       {showMountToggle && (
@@ -2259,6 +2279,8 @@ function Step2Options(props: {
             volume={destinationVolume}
             subpath={destinationSubpath}
             onChange={onSetDestination}
+            missing={destinationMissing}
+            size={sendBytes}
             availableVolumes={availableVolumes}
             gameFolder={
               source.kind === "game-folder" && !isRemotePath(source.path)
@@ -2559,7 +2581,7 @@ function Step2Options(props: {
         destinationVolume={destinationVolume}
         destinationSubpath={destinationSubpath}
         excludes={withArchiveChoice(
-          excludes.filter((e) => e.enabled).map((e) => e.pattern),
+          excludeMode === "rules" ? excludes.filter((e) => e.enabled).map((e) => e.pattern) : [],
           unpacks ? archiveChosen?.paths : null,
         )}
       />
@@ -2585,7 +2607,7 @@ function MirrorToRosterButton({
   sourceKind: PickedSource["kind"];
   srcPath: string;
   archiveIntoSubfolder: boolean;
-  destinationVolume: string | null;
+  destinationVolume: string;
   destinationSubpath: string;
   excludes: string[];
 }) {
@@ -2603,7 +2625,6 @@ function MirrorToRosterButton({
   ) {
     return null;
   }
-  if (!destinationVolume) return null;
 
   async function fanOut() {
     setBusy(true);
@@ -2621,15 +2642,17 @@ function MirrorToRosterButton({
       // Same path rule as the one-shot upload, so a mirror lands exactly
       // where the primary PS5 got it — including the archive subfolder /
       // flat-extract choice.
-      const { dest } = resolveUploadDest(
-        destinationVolume,
-        destinationSubpath,
-        srcPath,
-        sourceKind === "archive",
-        archiveIntoSubfolder,
-      );
       const tasks = others.map(async (p) => {
         const addr = consoleAddr(p.host);
+        // Drives differ between consoles: one this PS5 does not have falls back as here.
+        const { volume } = await uploadDriveNow(p.host, destinationVolume);
+        const { dest } = resolveUploadDest(
+          volume,
+          destinationSubpath,
+          srcPath,
+          sourceKind === "archive",
+          archiveIntoSubfolder,
+        );
         try {
           // startTransferFile/Dir only ENQUEUE the job; pre-fix we
           // fired a success notification here and walked away. A
@@ -4250,13 +4273,13 @@ function FolderDiffSlot({
   excludes,
 }: {
   source: PickedSource;
-  destinationVolume: string | null;
+  destinationVolume: string;
   destinationSubpath: string;
   excludes: { pattern: string; enabled: boolean }[];
 }) {
   const host = useConnectionStore((s) => s.host);
   if (source.kind !== "folder" && source.kind !== "game-folder") return null;
-  if (!destinationVolume || !host?.trim()) return null;
+  if (!host?.trim()) return null;
   // The diff walks the source on local disk; a folder on a saved server uploads in full.
   if (isRemotePath(source.path)) return null;
   const leaf =
@@ -4447,8 +4470,10 @@ function DestinationCard({
   resolvedDest,
   availableVolumes,
   gameFolder = false,
+  missing = null,
+  size = null,
 }: {
-  volume: string | null;
+  volume: string;
   subpath: string;
   onChange: (v: string | null, s?: string) => void;
   /** The fully-resolved on-PS5 path (`<volume>/<subpath>/<source-name>`)
@@ -4464,6 +4489,10 @@ function DestinationCard({
   /** A local game folder, which "Or send it as one game image" above can
    *  turn into an image; sending it to the exfat folder does not. */
   gameFolder?: boolean;
+  /** The drive chosen before, when it is not there now and `volume` stands in for it. */
+  missing?: string | null;
+  /** Bytes the source takes on the PS5, when known: says whether it fits. */
+  size?: number | null;
 }) {
   const tr = useTr();
   const activePreset = DESTINATION_PRESETS.find((p) => p.subpath === subpath);
@@ -4479,10 +4508,9 @@ function DestinationCard({
   // screen and lets the user pick a destination the upload will fail
   // on.
   const FALLBACK_VOLUMES = ["/data", "/mnt/ext0", "/mnt/usb0"];
-  const dropdownPaths =
-    availableVolumes.length > 0
-      ? availableVolumes.map((v) => v.path).sort()
-      : [...FALLBACK_VOLUMES].sort();
+  const listed = availableVolumes.length > 0 ? availableVolumes.map((v) => v.path) : FALLBACK_VOLUMES;
+  // The drive in use is always one of the options (a console can list /user for internal storage).
+  const dropdownPaths = [...new Set([...listed, volume])].sort();
   // Build a {path → likely-to-fit bytes} map so we can show "/mnt/ext1 (room for
   // about 450 GiB)" inline. Only when we actually got the live list back.
   //
@@ -4510,13 +4538,11 @@ function DestinationCard({
       <div className="mb-3 flex items-center gap-2 text-sm">
         <Select
           block={false}
-          value={volume ?? ""}
-          onChange={(e) => onChange(e.target.value || null)}
+          value={volume}
+          aria-label={tr("upload_dest_drive_label", undefined, "Drive")}
+          onChange={(e) => onChange(e.target.value)}
           options={[]}
         >
-          <option value="">
-            {tr("upload_dest_auto", "(default — /data)")}
-          </option>
           {dropdownPaths.map((p) => {
             const usable = usableBytesByPath.get(p);
             return (
@@ -4535,6 +4561,17 @@ function DestinationCard({
           onChange={(e) => onChange(volume, e.target.value)}
         />
       </div>
+
+      {missing && (
+        <p className="mb-2 text-xs text-[var(--color-warn)]" data-testid="upload-dest-missing">
+          {tr(
+            "upload_dest_missing",
+            { drive: missing, volume },
+            "{drive} isn't there right now, so this goes to {volume}.",
+          )}
+        </p>
+      )}
+      <FitLine size={size} volume={volume} volumes={availableVolumes} onPick={(v) => onChange(v)} />
 
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-[var(--color-muted)]">
@@ -4621,6 +4658,45 @@ function DestinationCard({
         )}
       </p>
     </section>
+  );
+}
+
+/** Whether the source fits on the chosen drive, and a switch to one with room when it does not.
+ *  Says, never blocks: what an earlier try left there isn't counted, and the size is an estimate. */
+function FitLine({
+  size,
+  volume,
+  volumes,
+  onPick,
+}: {
+  size: number | null;
+  volume: string;
+  volumes: Volume[];
+  onPick: (volume: string) => void;
+}) {
+  const tr = useTr();
+  const fit = fitOnDrive(size, volume, volumes);
+  if (!fit) return null;
+  return (
+    <div
+      data-testid="upload-fit"
+      className={`mb-2 flex flex-wrap items-center gap-2 text-xs ${
+        fit.verdict === "ok" ? "text-[var(--color-muted)]" : "text-[var(--color-warn)]"
+      }`}
+    >
+      <span>
+        {fit.verdict === "ok"
+          ? tr("upload_fit_ok", { size: formatBytes(size ?? 0) }, "{size}: fits on this drive.")
+          : fit.verdict === "warn"
+            ? tr("fs_move_tight", undefined, "It may not fit: the PS5 holds back more space as it writes.")
+            : tr("upload_fit_short", { short: formatBytes(fit.shortBy) }, "{short} too big for this drive.")}
+      </span>
+      {fit.better && (
+        <Button size="sm" variant="secondary" onClick={() => onPick(fit.better!)} data-testid="upload-fit-switch">
+          {tr("upload_fit_switch", { drive: fit.better }, "Use {drive}, which has room")}
+        </Button>
+      )}
+    </div>
   );
 }
 

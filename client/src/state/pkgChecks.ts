@@ -6,7 +6,7 @@
 // Never a refusal: a check that can't be read, or hasn't come back in time, asks nothing and
 // leaves the install's own guard to it.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { pkgInstallPreflight, type Volume } from "../api/ps5";
 import { hostOf, transferAddr } from "../lib/addr";
@@ -215,10 +215,7 @@ export async function askAboutPackages(
  *  helper is not up. */
 export function usePkgFacts(host: string | null, up: boolean, pkgs: readonly PkgToCheck[]): ReadonlyMap<string, PkgFacts> {
   const [facts, setFacts] = useState<ReadonlyMap<string, PkgFacts>>(new Map());
-  const key = useMemo(
-    () => (host && up ? pkgs.map((p) => `${p.path}|${keyFor(host, p)}`).join("\n") : ""),
-    [host, up, pkgs],
-  );
+  const key = host && up ? pkgs.map((p) => `${p.path}|${keyFor(host, p)}`).join("\n") : "";
   useEffect(() => {
     setFacts(new Map());
     if (!key || !host) return;

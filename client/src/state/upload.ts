@@ -12,6 +12,7 @@ import {
 } from "../api/ps5";
 import { useConnectionStore } from "./connection";
 import { hostOf } from "../lib/addr";
+import { loadUploadDest, saveUploadDest } from "../lib/uploadDrive";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
 import { isTarArchiveName, tarSuffix } from "../lib/tarNames";
@@ -166,6 +167,8 @@ export interface UploadState {
   /** Remember the .pkg choice and, when the picked source is a package, pick it again that way. */
   setPkgChoice(choice: PkgChoice): Promise<void>;
   setDestination(volume: string | null, subpath?: string): void;
+  /** A destination the person picked: kept for this console (lib/uploadDrive). */
+  chooseDestination(volume: string | null, subpath?: string): void;
   setExcludeMode(mode: ExcludeMode): void;
   toggleExclude(pattern: string): void;
   addExclude(pattern: string): void;
@@ -276,7 +279,7 @@ const draftStash = new Map<string, UploadDraft>();
 export function destinationVolumeFor(host: string | null | undefined): string | null {
   const key = draftKey(host);
   if (key === draftKey(useConnectionStore.getState().host)) return useUploadStore.getState().destinationVolume;
-  return draftStash.get(key)?.destinationVolume ?? null;
+  return draftStash.get(key)?.destinationVolume ?? loadUploadDest(host)?.volume ?? null;
 }
 
 const draftKey = (host: string | null | undefined): string =>
@@ -313,7 +316,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
       ? true
       : safeGetItem("ps5upload.register_after_upload") !== "false",
   pkgChoice: typeof window === "undefined" ? "install" : loadPkgChoice(),
-  destinationVolume: null,
+  destinationVolume: loadUploadDest(useConnectionStore.getState().host)?.volume ?? null,
   // Default to /data/homebrew/ — the community-standard scan path
   // that third-party PS5 game scanners typically walk. Files landed
   // here are auto-discoverable by other PS5 tools the user might also
@@ -321,7 +324,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
   // users into a tool-specific subfolder and broke interop. Users with
   // a different preference can still edit the field; the change only
   // affects the first-launch default.
-  destinationSubpath: "homebrew",
+  destinationSubpath: loadUploadDest(useConnectionStore.getState().host)?.subpath ?? "homebrew",
   excludeMode: "all",
   excludes: defaultExcludes,
 
@@ -589,13 +592,16 @@ export const useUploadStore = create<UploadState>((set, get) => ({
     // "in progress" (the completed result lives on source.zipInfo, which IS
     // preserved), so a backgrounded console never comes back with a stuck
     // spinner.
-    const d = draftStash.get(newKey) ?? BLANK_DRAFT;
+    // The folder is shared until a console has one of its own.
+    const last = loadUploadDest(newHost);
+    const d = draftStash.get(newKey) ?? { ...BLANK_DRAFT, destinationVolume: last?.volume ?? null };
     set({
       source: d.source,
       detectError: d.detectError,
       rarPassword: d.rarPassword,
       mountAfterUpload: d.mountAfterUpload,
       destinationVolume: d.destinationVolume,
+      destinationSubpath: last?.subpath ?? s.destinationSubpath,
       detecting: false,
       zipInspectEntries: null,
     });
@@ -637,6 +643,11 @@ export const useUploadStore = create<UploadState>((set, get) => ({
       destinationVolume,
       destinationSubpath: destinationSubpath ?? s.destinationSubpath,
     })),
+
+  chooseDestination: (volume, subpath) => {
+    get().setDestination(volume, subpath);
+    saveUploadDest(useConnectionStore.getState().host, { volume, subpath: get().destinationSubpath });
+  },
 
   setExcludeMode: (excludeMode) => set({ excludeMode }),
 
