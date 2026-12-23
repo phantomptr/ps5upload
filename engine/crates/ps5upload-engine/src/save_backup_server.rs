@@ -949,16 +949,33 @@ fn store_zip(
 /// Called by a change to a save with no local backup folder: the zip just made of the save there
 /// now goes to the server, so it outlives the change.
 pub fn keep_on_server(host: &str, entry: &SaveEntry, zip: &Path, tag: &str) -> Result<(), String> {
+    store_named(host, entry, zip, &backup_name(entry, Some(tag)))
+}
+
+/// The backup `zip` of `entry`, just made under its own name because the person asked for one and
+/// chose no backup folder, on the server, and noted as that save's newest.
+pub(crate) fn store_asked(host: &str, entry: &SaveEntry, zip: &Path) -> Result<(), String> {
+    let name = zip
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    store_named(host, entry, zip, &name)?;
+    let mut g = lock();
+    note_latest(
+        &mut g.state.latest,
+        &entry.title_id,
+        entry.user_id as u32,
+        stamp(now_ms()),
+    );
+    persist(&g);
+    Ok(())
+}
+
+fn store_named(host: &str, entry: &SaveEntry, zip: &Path, name: &str) -> Result<(), String> {
     let s = settings();
     let owner = local::owner_of(host, entry, s.arrange());
     let tmp = make_temp_dir(&entry.title_id)?;
-    let result = store_zip(
-        &s,
-        &owner,
-        &backup_name(entry, Some(tag)),
-        zip,
-        &tmp.join("readback.zip"),
-    );
+    let result = store_zip(&s, &owner, name, zip, &tmp.join("readback.zip"));
     let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     result.map(|_| ())
 }

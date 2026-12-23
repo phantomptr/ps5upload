@@ -1895,9 +1895,7 @@ pub const SNAP_TAG: &str = "snap";
 /// saving mid-copy would leave a torn backup). Tagged `snap`, kept apart from the automatic ones.
 pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
     let s = settings();
-    if s.dir.trim().is_empty() {
-        return Err("Choose a folder for save backups first (Saves › Automatic backups).".into());
-    }
+    place_asked(&s.dir, crate::save_backup_server::configured())?;
     let saves: Vec<SaveEntry> = list_saves(host)?
         .into_iter()
         .filter(|e| e.title_id.eq_ignore_ascii_case(title_id))
@@ -1907,20 +1905,74 @@ pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
     }
     let mut made = Vec::new();
     for entry in &saves {
-        made.push(snapshot_one(host, entry, &s)?);
+        made.push(back_up_asked(host, entry, &s, true)?);
     }
-    copy_made(
-        host,
-        &saves.iter().collect::<Vec<_>>(),
-        &made,
-        &s,
-        &|_, _| {},
-    );
+    if !s.dir.trim().is_empty() {
+        copy_made(
+            host,
+            &saves.iter().collect::<Vec<_>>(),
+            &made,
+            &s,
+            &|_, _| {},
+        );
+    }
     crate::log_info!(
         "save backup: snapshot of {title_id} on {host} ({} file(s))",
         made.len()
     );
     Ok(made)
+}
+
+/// Where a backup the person asks for goes.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Asked {
+    Folder,
+    Share,
+}
+
+/// The backup folder; with none chosen, the network share the save backups go to. Someone who set
+/// up only the share was told to choose a folder first.
+fn place_asked(dir: &str, share: bool) -> Result<Asked, String> {
+    if !dir.trim().is_empty() {
+        Ok(Asked::Folder)
+    } else if share {
+        Ok(Asked::Share)
+    } else {
+        Err("Choose a folder for save backups first (Saves › Automatic backups).".into())
+    }
+}
+
+/// One backup the person asked for, in the place [`place_asked`] names; `snap`: the game runs, so
+/// it is a snapshot. The path it was made at (gone again for one on the share: only its name is
+/// used).
+fn back_up_asked(
+    host: &str,
+    entry: &SaveEntry,
+    s: &Settings,
+    snap: bool,
+) -> Result<PathBuf, String> {
+    let make = |s: &Settings| {
+        if snap {
+            snapshot_one(host, entry, s)
+        } else {
+            back_up_one(host, entry, &s.dir, s.keep, None, &|| Ok(()))
+        }
+    };
+    if place_asked(&s.dir, crate::save_backup_server::configured())? == Asked::Folder {
+        return make(s);
+    }
+    let dir = make_temp_dir(&entry.title_id)?;
+    let here = Settings {
+        dir: dir.to_string_lossy().into_owned(),
+        keep: 1,
+        ..s.clone()
+    };
+    let made = make(&here).and_then(|zip| {
+        crate::save_backup_server::store_asked(host, entry, &zip)?;
+        Ok(zip)
+    });
+    let _ = cleanup_temp_dir(&here.dir);
+    made
 }
 
 /// One save's snapshot (see `snapshot`).
@@ -2005,9 +2057,7 @@ fn now_busy() -> Vec<Value> {
 /// sits still); otherwise an ordinary backup, counted with the automatic ones.
 pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, String> {
     let s = settings();
-    if s.dir.trim().is_empty() {
-        return Err("Choose a folder for save backups first (Saves › Automatic backups).".into());
-    }
+    let place = place_asked(&s.dir, crate::save_backup_server::configured())?;
     let run = NowRun::begin(title_id, user_id);
     let entry = list_saves(host)?
         .into_iter()
@@ -2015,18 +2065,17 @@ pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, 
         .ok_or_else(|| format!("{title_id} has no save of this user on the PS5."))?;
     // A Switch game's save is written by the emulator, whichever of its titles runs.
     let app = crate::emulator_saves::app_of(&entry);
-    let made = if running_of(host, &crate::emulator_saves::titles_of(app))?.is_some() {
-        snapshot_one(host, &entry, &s)?
-    } else {
-        back_up_one(host, &entry, &s.dir, s.keep, None, &|| Ok(()))?
-    };
-    copy_made(
-        host,
-        &[&entry],
-        std::slice::from_ref(&made),
-        &s,
-        &|step, drive| run.step(step.as_str(), Some(drive)),
-    );
+    let snap = running_of(host, &crate::emulator_saves::titles_of(app))?.is_some();
+    let made = back_up_asked(host, &entry, &s, snap)?;
+    if place == Asked::Folder {
+        copy_made(
+            host,
+            &[&entry],
+            std::slice::from_ref(&made),
+            &s,
+            &|step, drive| run.step(step.as_str(), Some(drive)),
+        );
+    }
     drop(run);
     crate::log_info!(
         "save backup: {title_id} of user {user_id:08x} backed up now on {host} ({})",
@@ -3126,10 +3175,34 @@ pub(crate) fn json_error(status: StatusCode, msg: impl Into<String>) -> Response
 
 fn view() -> Value {
     let g = shared().lock().unwrap_or_else(|e| e.into_inner());
-    json!({ "settings": g.settings, "status": g.status })
+    json!({
+        "settings": g.settings,
+        "status": g.status,
+        "suggested_dir": suggested_dir(|k| std::env::var(k).ok(), cfg!(target_os = "android")),
+    })
 }
 
-/// `GET /api/save-backup` — `{settings, status}`.
+/// The folder to offer for the backups when none is chosen yet: `save-backups` in the data folder
+/// this engine was given (a Docker volume, a phone app's own folder), else `PS5Upload/save-backups`
+/// in the home folder (not in Documents or Downloads, which macOS guards). "" when there is none to
+/// offer: on Android the app's own folder goes with the app, and a backup must not.
+fn suggested_dir(env: impl Fn(&str) -> Option<String>, android: bool) -> String {
+    let set = |k: &str| env(k).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+    if android {
+        return String::new();
+    }
+    set(ps5upload_core::state_dir::DATA_DIR_ENV)
+        .or_else(|| {
+            set("HOME")
+                .or_else(|| set("USERPROFILE"))
+                .map(|h| h.join("PS5Upload"))
+        })
+        .map(|d| d.join("save-backups").to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// `GET /api/save-backup` — `{settings, status, suggested_dir}` (`suggested_dir`: the folder to
+/// offer while none is chosen; "" for none).
 pub async fn get_view() -> Response {
     Json(view()).into_response()
 }
@@ -3911,6 +3984,47 @@ mod tests {
     }
 
     /// The app sends whose a USB backup is; an older app does not, and its request still reads.
+    #[test]
+    fn a_backup_asked_for_goes_to_the_share_when_it_is_the_only_place_set() {
+        assert_eq!(place_asked("/backups", true), Ok(Asked::Folder));
+        assert_eq!(place_asked("/backups", false), Ok(Asked::Folder));
+        assert_eq!(place_asked(" ", true), Ok(Asked::Share));
+        assert!(place_asked("", false).unwrap_err().contains("folder"));
+    }
+
+    #[test]
+    fn a_first_backup_folder_is_offered() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let at = |parts: &[&str]| parts.iter().collect::<PathBuf>().display().to_string();
+        assert_eq!(
+            suggested_dir(
+                env(&[("PS5UPLOAD_DATA_DIR", "/data"), ("HOME", "/root")]),
+                false
+            ),
+            at(&["/data", "save-backups"])
+        );
+        assert_eq!(
+            suggested_dir(
+                env(&[("PS5UPLOAD_DATA_DIR", " "), ("HOME", "/home/ann")]),
+                false
+            ),
+            at(&["/home/ann", "PS5Upload", "save-backups"])
+        );
+        assert_eq!(suggested_dir(env(&[]), false), "");
+        // A phone app's own folder is deleted with the app.
+        assert_eq!(
+            suggested_dir(env(&[("PS5UPLOAD_DATA_DIR", "/data/user/0/app")]), true),
+            ""
+        );
+    }
+
     #[test]
     fn a_restore_file_request_may_say_whose_backup_it_is() {
         let base = json!({
