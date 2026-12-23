@@ -5,7 +5,8 @@ import { Button } from "../components";
 import { hostOf } from "../lib/addr";
 import type { UpdateHold } from "../lib/helperUpdatePrompt";
 import { useHelperReplaceGuard } from "../screens/Connection/useHelperReplaceGuard";
-import { helperSendFor, useHelperSendStore, type HelperSendState } from "../state/helperSend";
+import { HelperSendStatus, useHelperSend } from "../components/HelperSendStatus";
+import type { HelperSendState } from "../state/helperSend";
 import { startHelperSilenceWatch } from "../state/helperSilence";
 import {
   dismissHelperPrompt,
@@ -97,7 +98,7 @@ export function HelperUpdateNoticeView({ view, hold, send, onUpdate, onDismiss }
         variant="primary"
         leftIcon={<RefreshCw size={13} />}
         loading={sending}
-        disabled={sending}
+        disabled={sending || !!send?.hold}
         onClick={onUpdate}
         data-testid="helper-update-now"
       >
@@ -107,16 +108,11 @@ export function HelperUpdateNoticeView({ view, hold, send, onUpdate, onDismiss }
         <p className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]" data-testid="helper-update-hold">
           {holdText(tr, hold)}
         </p>
-      ) : send?.msg ? (
-        <p
-          className={`mt-2 whitespace-pre-line text-xs leading-relaxed ${
-            send.state === "fail" ? "text-[var(--color-bad)]" : "text-[var(--color-muted)]"
-          }`}
-          data-testid="helper-update-step"
-        >
-          {send.msg}
-        </p>
-      ) : null}
+      ) : (
+        <div data-testid="helper-update-step">
+          <HelperSendStatus host={view.host} send={send} className="mt-2" />
+        </div>
+      )}
     </div>
   );
 }
@@ -126,7 +122,7 @@ export function HelperUpdateNotice({ host }: { host: string }) {
   const key = hostOf(host) || host;
   const view = useHelperUpdatePromptStore((s) => s.byHost[key] ?? null);
   const hold = useHelperUpdatePromptStore((s) => s.holds[key] ?? null);
-  const send = useHelperSendStore((s) => helperSendFor(s, host));
+  const send = useHelperSend(host);
   return (
     <HelperUpdateNoticeView
       view={view}

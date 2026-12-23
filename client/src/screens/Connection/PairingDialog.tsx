@@ -1,5 +1,5 @@
 import { useHelperReplaceGuard } from "./useHelperReplaceGuard";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "../../components";
@@ -7,6 +7,8 @@ import { Modal } from "../../components/Modal";
 import { useTr } from "../../state/lang";
 import { usePairingStore } from "../../state/pairing";
 import { sendHelperTo } from "../../state/helperSendRuntime";
+import { helperSendFor, useHelperSendStore, type HelperSendResult, type HelperSendState } from "../../state/helperSend";
+import { HelperSendStatus, useHelperSend } from "../../components/HelperSendStatus";
 import type { PairingView } from "../../api/ava1";
 
 export interface PairingPanelProps {
@@ -22,6 +24,10 @@ export interface PairingPanelProps {
   /** Send the helper again, then pair: a helper this app sends pairs by itself. Absent where
    *  the app cannot send a helper (the browser build). */
   onResend?: () => void;
+  /** Resend waits a moment (a helper just sent, a console just started). */
+  resendHeld?: boolean;
+  /** How the resend goes, or why it did not. */
+  resendStatus?: ReactNode;
   /** A closed window is asked again by itself, waiting for someone to allow this device. */
   waiting?: boolean;
 }
@@ -40,6 +46,8 @@ export function PairingPanel({
   onCancel,
   onForget,
   onResend,
+  resendHeld = false,
+  resendStatus = null,
   waiting = false,
 }: PairingPanelProps) {
   const tr = useTr();
@@ -215,6 +223,7 @@ export function PairingPanel({
               {tr("pairing_waiting_approval", undefined, "Waiting for someone to allow this device…")}
             </p>
           ) : null}
+          {resendStatus}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
           <Button variant="ghost" onClick={onCancel}>
@@ -224,6 +233,7 @@ export function PairingPanel({
             <Button
               variant="secondary"
               loading={busy}
+              disabled={resendHeld}
               onClick={onResend}
               data-testid="pairing-resend-helper"
             >
@@ -267,6 +277,12 @@ export function PairingPanel({
   );
 }
 
+/** Whether to ask the console again after a resend: a helper went out (or one is on its way), or
+ *  the new one runs and wants this app to pair. */
+export function resendPairs(result: HelperSendResult, end: HelperSendState | null): boolean {
+  return result !== "fail" || end?.needsPairing === true;
+}
+
 /** The dialog the store opens: when any call comes back not_paired, or from the Pair… button.
  *  Mounted once, in the app shell. The same engine routes serve the desktop, browser and
  *  Docker builds. */
@@ -284,6 +300,7 @@ export function PairingDialog() {
   const host = usePairingStore((s) => s.host);
   const waitForApproval = usePairingStore((s) => s.waitForApproval);
   const [sending, setSending] = useState(false);
+  const send = useHelperSend(host);
   const closed = open && view?.state === "closed";
   // A closed window waits for someone to allow this device, and asks again by itself.
   useEffect(() => {
@@ -299,8 +316,10 @@ export function PairingDialog() {
           if (!(await guard(host))) return;
           setSending(true);
           try {
-            await sendHelperTo(host, tr);
-            await retryAfterResend();
+            const sent = await sendHelperTo(host, tr);
+            // Asked again only when a helper went out (or this one wants to pair): after a send
+            // that failed or was held back, the panel says so and waits for a press.
+            if (resendPairs(sent, helperSendFor(useHelperSendStore.getState(), host))) await retryAfterResend();
           } finally {
             setSending(false);
           }
@@ -321,6 +340,8 @@ export function PairingDialog() {
           busy={busy || sending}
           error={error}
           onResend={resend ? () => void resend() : undefined}
+          resendHeld={!!send?.hold}
+          resendStatus={send && !send.needsPairing ? <HelperSendStatus host={host} send={send} /> : null}
           waiting={closed}
           onConfirm={(code) => void confirm(code)}
           onForget={() => void forgetAndPair()}

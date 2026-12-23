@@ -158,6 +158,7 @@ import {
 } from "../state/consoleSettings";
 import { ensurePayloadCurrent, lastEnsureOutcome } from "../lib/ensurePayloadCurrent";
 import { loaderOpenSince, noteConsoleGone, noteHelperUp, unattendedSettle } from "../lib/loaderSettle";
+import { clearHelperSend } from "../state/helperSend";
 import { isHelperStopped, noteHelperAnswering } from "../state/helperStopped";
 import { helperSendUnsettled } from "../lib/helperSendGate";
 import { startAutoUpdateLoop } from "../state/helperAutoUpdate";
@@ -654,6 +655,8 @@ function useStatusPolling() {
           newStatus = statusAfterMiss(prev.payloadStatus, misses, { upThreshold: threshold });
           outcome = "miss";
         }
+        // A helper that came up late: the "has not answered yet" its send ended with is over.
+        if (newStatus === "up" && prev.payloadStatus !== "up") clearHelperSend(probedHost);
         // Keep a copy of the helper's own logs every time it arrives at "up" —
         // including the first sighting after the app starts, which the
         // transition log below deliberately skips. A helper that dies soon

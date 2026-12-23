@@ -28,7 +28,8 @@ import { useRemoveConsole } from "../../../lib/useRemoveConsole";
 import { useTr, type Translator } from "../../../state/lang";
 import { useHostRuntime, useConnectionStore } from "../../../state/connection";
 import { useRosterStore, type PS5Profile } from "../../../state/roster";
-import { helperSendFor, useHelperSendStore } from "../../../state/helperSend";
+import type { HelperSendState } from "../../../state/helperSend";
+import { HelperSendStatus, useHelperSend } from "../../../components/HelperSendStatus";
 import { useHelperStopped } from "../../../state/helperStopped";
 import { sendHelperTo } from "../../../state/helperSendRuntime";
 import { useHelperAutoUpdateStore, type AutoUpdateView } from "../../../state/helperAutoUpdate";
@@ -477,6 +478,8 @@ export interface ConsoleCardViewProps {
   tailnetPanel: ReactNode;
   trusted: ReactNode;
   stop: ReactNode;
+  /** The helper send to this console: its step, its failure, or how long it waits. */
+  send?: HelperSendState | null;
   onResend: () => void;
   onWake: () => void;
   onSettings: () => void;
@@ -501,6 +504,9 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
   const asks = p.mesh?.asks ?? [];
   const trustedCount = p.mesh ? p.mesh.devices.filter((d) => !d.blocked).length : null;
   const up = s.helper === "match" || s.helper === "update" || s.helper === "newer";
+  // The button stays while its send runs (it used to vanish), and says how that send goes: the
+  // checklist, which says it otherwise, is hidden on a card that is ready.
+  const sending = s.helper === "sending" && s.ready;
   return (
     <article
       className="rounded-[var(--radius-panel)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] p-4 shadow-[var(--edge-highlight),var(--shadow-1)] sm:p-5"
@@ -615,12 +621,14 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
             {tr("cs_card_invite", undefined, "Invite a device")}
           </Button>
         ) : null}
-        {up || s.helper === "pairing" ? (
+        {up || sending || s.helper === "pairing" ? (
           <Button
             size="sm"
             // An older helper is the one thing on this card that asks for a press (#941).
             variant={s.helper === "update" ? "primary" : "secondary"}
             leftIcon={s.helper === "update" ? <RefreshCw size={13} /> : <Send size={13} />}
+            loading={sending}
+            disabled={sending || !!p.send?.hold}
             onClick={p.onResend}
             data-testid="consoles-resend"
             data-update={s.helper === "update" || undefined}
@@ -640,6 +648,7 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
           {tr("connection_ps5_settings_open", undefined, "Settings for this PS5")}
         </Button>
       </div>
+      {showChecklist(s) || p.send?.needsPairing ? null : <HelperSendStatus host={p.profile.host} send={p.send ?? null} className="mt-2" />}
       {p.wakeError ? (
         <p role="alert" className="mt-2 text-xs text-[var(--color-bad)]">
           {p.wakeError}
@@ -707,7 +716,7 @@ export function ConsoleCard({
   const setNotes = useRosterStore((s) => s.setNotes);
   const updateHost = useRosterStore((s) => s.updateHost);
   const stopped = useHelperStopped(host);
-  const send = useHelperSendStore((st) => helperSendFor(st, host));
+  const send = useHelperSend(host);
   const autoUpdate = useHelperAutoUpdateStore((st) => st.byHost[hostOf(host)]);
   const redeployWhy = useRedeployWhy(host);
   const mesh = useMeshStore((s) => meshFor(s, host));
@@ -817,6 +826,7 @@ export function ConsoleCard({
         tailnetPanel={<TailnetPanel host={host} startTest={testNonce} />}
         trusted={<TrustedDevices host={host} consoleName={profile.name} state={up ? mesh.state : null} />}
         stop={<StopHelperButton host={host} size="sm" />}
+        send={send}
         onResend={() => void resend()}
         onWake={() => void wake.wake()}
         onSettings={() => navigate(ps5SettingsLink(profile.id))}

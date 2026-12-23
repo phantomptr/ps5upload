@@ -8,7 +8,7 @@ import { Button } from "../../../components";
 import { useTr } from "../../../state/lang";
 import { checkConsole, closedPortText, payloadManagerReadyText, type ConsoleCheck } from "../../../lib/consoleCheck";
 import { useConnectionStore } from "../../../state/connection";
-import { helperSendFor, useHelperSendStore } from "../../../state/helperSend";
+import { HelperSendStatus, useHelperSend } from "../../../components/HelperSendStatus";
 import { sendHelperTo } from "../../../state/helperSendRuntime";
 import { clearHelperStopped } from "../../../state/helperStopped";
 import { usePairingStore } from "../../../state/pairing";
@@ -118,7 +118,7 @@ export function SetupChecklist({
   const tr = useTr();
   const target = host.trim();
   const { guard, dialog } = useHelperReplaceGuard();
-  const send = useHelperSendStore((st) => helperSendFor(st, target));
+  const send = useHelperSend(target);
   const openPairing = usePairingStore((s) => s.openFor);
   const [checking, setChecking] = useState(false);
   const [check, setCheck] = useState<ReturnType<typeof checkText> | null>(null);
@@ -166,7 +166,7 @@ export function SetupChecklist({
   const mark2: Mark =
     status.helper === "pairing" || step === "ready"
       ? "done"
-      : send?.state === "fail"
+      : send?.state === "fail" && !send.hold
         ? "fail"
         : reached
           ? "now"
@@ -233,30 +233,15 @@ export function SetupChecklist({
                   variant="primary"
                   leftIcon={<Send size={13} />}
                   loading={busy}
-                  disabled={busy}
+                  disabled={busy || !!send?.hold}
                   onClick={() => void runSend()}
                   data-testid="consoles-send-helper"
                 >
                   {sendButtonLabel(busy, send?.phase ?? null, elapsed, false, tr)}
                 </Button>
               </div>
-              {send?.state === "fail" && send.msg ? (
-                <p role="alert" className="whitespace-pre-line break-words text-xs text-[var(--color-bad)]">
-                  {send.msg}
-                </p>
-              ) : null}
-              {send?.state === "fail" && send.forceable ? (
-                <div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => void sendHelperTo(target, tr, undefined, { force: true })}
-                    data-testid="consoles-send-helper-anyway"
-                  >
-                    {tr("helper_send_anyway", undefined, "Send anyway")}
-                  </Button>
-                </div>
-              ) : null}
+              {/* The busy steps are the button's own words here. */}
+              {send?.state === "fail" ? <HelperSendStatus host={target} send={send} /> : null}
               {isTauriEnv() ? <FirstRunNudge /> : null}
               {/* The one-tap path (bring-up playlist, helper, auto-loader); it sends from this
                   machine, so not in the browser, and it acts on the selected console. */}

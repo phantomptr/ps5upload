@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-import { PairingPanel } from "./PairingDialog";
+import { PairingPanel, resendPairs } from "./PairingDialog";
 
 const noop = () => {};
 const panel = (over: Partial<Parameters<typeof PairingPanel>[0]>) =>
@@ -79,5 +79,21 @@ describe("pairing_dialog_takes_the_code_from_the_console_screen", () => {
 
   it("shows progress while the first answer is pending", () => {
     expect(panel({ view: null })).toContain("Contacting the PS5");
+  });
+});
+
+describe("Resend helper in the pairing dialog", () => {
+  it("shows why the helper did not go, and asks the PS5 again only when one did", () => {
+    const html = panel({ view: { state: "closed" }, onResend: noop, resendStatus: "No loader is running." });
+    expect(html).toContain("No loader is running.");
+    expect(resendPairs("ok", null)).toBe(true);
+    expect(resendPairs("fail", { state: "fail", phase: null, msg: "No loader is running.", startedAtMs: 1 })).toBe(false);
+    // The new helper runs and wants a code: that is what the dialog asks for next.
+    expect(resendPairs("fail", { state: "fail", phase: null, msg: "Pair", startedAtMs: 1, needsPairing: true })).toBe(true);
+  });
+
+  it("waits with the console: no resend while one is held back", () => {
+    const html = panel({ view: { state: "closed" }, onResend: noop, resendHeld: true });
+    expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="pairing-resend-helper"/);
   });
 });

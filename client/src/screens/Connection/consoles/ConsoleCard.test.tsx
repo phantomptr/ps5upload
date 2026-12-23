@@ -126,6 +126,37 @@ describe("Consoles › a console's card", () => {
     expect(autoUpdateNote(tr, undefined)).toBeNull();
   });
 
+  it("a send from a ready card says what happened there: busy, refused, or how long to wait", () => {
+    const base = { phase: null, startedAtMs: 1 };
+    const failed = card(READY, { send: { ...base, state: "fail", msg: "An install is running on the PS5.", forceable: true } });
+    expect(failed).toContain("An install is running on the PS5.");
+    expect(failed).toContain("Send anyway");
+    const held = card(READY, {
+      send: { ...base, state: "fail", msg: "You can send again in 20 s.", forceable: true, hold: { kind: "recent", until: Date.now() + 20_000 } },
+    });
+    expect(held).toContain("You can send again in 20 s.");
+    expect(held).toMatch(/<button[^>]*disabled[^>]*data-testid="consoles-resend"/);
+    // With the checklist on the card, that says it instead: once, not twice.
+    const down = card({ payloadStatus: "down", power: "awake" }, { send: { ...base, state: "fail", msg: "No loader is running." } });
+    expect(down).not.toContain("No loader is running.");
+    // Paired since: the send's "pair first" is old news.
+    expect(card(READY, { send: { ...base, state: "fail", msg: "Pair with your PS5", needsPairing: true } })).not.toContain("Pair with your PS5");
+  });
+
+  it("the button stays while its send runs", () => {
+    const status = cardStatus({
+      host: profile.host,
+      runtime: { ...EMPTY_HOST_RUNTIME, ...READY },
+      tailnet: null,
+      appVersion: "12.1.0",
+      stopped: false,
+      sending: true,
+    });
+    const html = card(READY, { status, send: { state: "busy", phase: "waiting", msg: "Starting the helper…", startedAtMs: 1 } });
+    expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="consoles-resend"/);
+    expect(html).toContain("Starting the helper…");
+  });
+
   it("needs the helper: the checklist shows in the card, and no Invite yet", () => {
     const html = card({ payloadStatus: "down", power: "awake" });
     expect(html).toContain('data-ready="0"');

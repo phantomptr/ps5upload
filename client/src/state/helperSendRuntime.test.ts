@@ -15,7 +15,7 @@ vi.mock("../lib/appVersion", () => ({ getAppVersion: async () => "5.37.1" }));
 
 import { useConnectionStore } from "./connection";
 import { useHelperSendStore } from "./helperSend";
-import { isIpv6Literal, loaderHint, sendHelperAndWait, sendHelperTo, sendNowHold } from "./helperSendRuntime";
+import { isIpv6Literal, loaderHint, sendHelperAndWait, sendHelperTo, sendHoldText, sendNowHold } from "./helperSendRuntime";
 import type { Translator } from "./lang";
 
 const tr = ((_k: string, a?: unknown, b?: string) =>
@@ -272,11 +272,15 @@ describe("a send someone asks for right after another, or right after the consol
     runHelperSend.mockReset();
     useHelperSendStore.setState({ byHost: {} });
     await sendHelperOnce("192.168.0.42", async () => {});
-    expect(sendNowHold("192.168.0.42", tr)).toContain("may still be starting");
+    const hold = sendNowHold("192.168.0.42");
+    expect(hold?.kind).toBe("recent");
+    expect(sendHoldText(tr, hold!)).toContain("may still be starting");
     expect(await sendHelperTo("192.168.0.42", tr)).toBe("fail");
     expect(runHelperSend).not.toHaveBeenCalled();
     const entry = useHelperSendStore.getState().byHost["192.168.0.42"];
     expect(entry?.forceable).toBe(true);
+    // The step counts down to this and the button works again; nothing is sent by itself then.
+    expect(entry?.hold?.until).toBeGreaterThan(Date.now());
     // Send anyway goes.
     runHelperSend.mockResolvedValue("ok");
     expect(await sendHelperTo("192.168.0.42", tr, undefined, { force: true })).toBe("ok");
@@ -289,8 +293,14 @@ describe("a send someone asks for right after another, or right after the consol
     resetLoaderSettle();
     noteConsoleGone("192.168.0.43");
     noteLoader("192.168.0.43", true, 1_000);
-    expect(sendNowHold("192.168.0.43", tr, 2_000)).toContain("just started");
-    expect(sendNowHold("192.168.0.43", tr, 1_000 + 10 * 60_000)).toBeNull();
+    const hold = sendNowHold("192.168.0.43", 2_000);
+    expect(hold?.kind).toBe("started");
+    const vars: Record<string, string | number>[] = [];
+    const seen = ((_k: string, v: Record<string, string | number>, f: string) => (vars.push(v), f)) as unknown as Translator;
+    expect(sendHoldText(seen, hold!, hold!.until - 30_000)).toContain("just started");
+    sendHoldText(seen, hold!, hold!.until - 12_300);
+    expect(vars.map((v) => v.seconds)).toEqual([30, 13]);
+    expect(sendNowHold("192.168.0.43", 1_000 + 10 * 60_000)).toBeNull();
     resetLoaderSettle();
   });
 });

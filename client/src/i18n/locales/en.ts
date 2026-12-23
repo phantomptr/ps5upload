@@ -12390,6 +12390,8 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "ph_rooms_none": "No public room has a free place right now.",
 "ph_rooms_off": "Rooms can't be reached right now. Your own PS5 and room codes may still work.",
 "site_nav": "Pages",
+"helper_send_recent_wait": "A helper was just sent to this PS5 and may still be starting. You can send again in {seconds} s.",
+"helper_send_just_started_wait": "The PS5 just started, and its jailbreak may still be loading: a helper sent now can crash it. You can send it in {seconds} s.",
 };
 
 export default en;
