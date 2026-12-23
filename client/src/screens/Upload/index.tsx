@@ -141,7 +141,7 @@ import { streamPackages } from "./streamPackages";
 import { resolveUploadDest } from "../../lib/uploadDest";
 import { QueuePanel } from "./QueuePanel";
 import { UnfinishedUploads } from "./UnfinishedUploads";
-import { addAllToQueue } from "./queueAdds";
+import { addAllToQueue, showQueueRow } from "./queueAdds";
 import { RunningEngineJobs } from "../../components/RunningEngineJobs";
 import { BottleneckLine, JobLiveNotes, UnsettledLine } from "./Bottleneck";
 import { WhySlowPanel } from "./WhySlow";
@@ -746,6 +746,16 @@ export default function UploadScreen({
     krakenDest.volume === (destinationVolume ?? "/data") &&
     krakenDest.subpath === destinationSubpath.replace(/^\/+|\/+$/g, "");
 
+  const clearPick = () => {
+    resetTransfer(host);
+    reset();
+    // Also dismiss the Override/Resume dialog if it's open —
+    // it refers to a source the user just cleared, and leaving
+    // it visible would let them click Override on a gone source
+    // (beginUpload silently returns when source is null).
+    setPending(null);
+  };
+
   /** Upload now: the item goes into this console's queue, which then starts as every add
    *  does (#536: the whole queue in order, or nothing until Start when "Start the queue when
    *  you add something" is off), so its progress, install, mount and result show on its queue
@@ -754,7 +764,12 @@ export default function UploadScreen({
    *  its own and could not run beside the queue. Add to queue (`start` false) only adds it. */
   const sendNow = (strategy: "overwrite" | "resume", start: boolean) => {
     const id = handleAddToQueue(strategy);
-    if (id && host && start) queueStartAdded(host, [id]);
+    if (!id || !host) return;
+    if (start) queueStartAdded(host, [id]);
+    // It is on the queue now: the form is free for the next thing (left there, it joined the
+    // next list dropped and was sent again), and its row is brought into view.
+    clearPick();
+    showQueueRow(id);
   };
 
   const pickAnotherFolder = (folder: string) => {
@@ -1245,15 +1260,7 @@ export default function UploadScreen({
           transferKind={transferKind}
           preflightBusy={preflightBusy}
           preflightError={preflightError}
-          onClear={() => {
-            resetTransfer(host);
-            reset();
-            // Also dismiss the Override/Resume dialog if it's open —
-            // it refers to a source the user just cleared, and leaving
-            // it visible would let them click Override on a gone source
-            // (beginUpload silently returns when source is null).
-            setPending(null);
-          }}
+          onClear={clearPick}
           onUseWrappedHint={(p) => pickFolder(p)}
           onSetMountAfterUpload={setMountAfterUpload}
           onSetMountReadOnly={setMountReadOnly}

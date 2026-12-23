@@ -5,6 +5,7 @@
 // the batch list and showed nothing, so the click looked dead.
 
 import type { AddQueueItem } from "../../state/uploadQueue";
+import { DRAG_ROW_ATTR } from "./useRowDrag";
 
 /** Adds every item. The ids of the rows added, or null when the queue took none of them (another
  *  tab runs it): the caller then keeps what the person picked and says so. */
@@ -19,4 +20,13 @@ export function addAllToQueue(
     ids.push(id);
   }
   return ids;
+}
+
+/** Brings a row just added into view: the queue sits below the form that was filled in. */
+export function showQueueRow(id: string): void {
+  window.requestAnimationFrame(() =>
+    document
+      .querySelector(`[${DRAG_ROW_ATTR}="${CSS.escape(id)}"]`)
+      ?.scrollIntoView?.({ block: "center", behavior: "smooth" }),
+  );
 }
