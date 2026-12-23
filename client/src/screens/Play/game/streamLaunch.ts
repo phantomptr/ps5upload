@@ -7,8 +7,12 @@ import { safeSetItem } from "../../../lib/safeStorage";
 import type { LaunchTarget } from "../../../lib/useGameLaunch";
 import { useConnectionStore } from "../../../state/connection";
 
-/** How long a woken console has to bring its helper back before the launch gives up. */
+/** How long a woken console has to bring its helper back before the wait says it needs sending. */
 export const HELPER_WAIT_MS = 120_000;
+/** How long the launch waits for the helper in all: the box over the picture says so all along, and
+ *  the game starts when the helper answers. After this it gives up: a game must not start on a
+ *  person who went on to something else. */
+export const HELPER_KEEP_MS = 10 * 60_000;
 
 /** How long a request from another screen may wait for Play to take it. Play takes it as it opens:
  *  one still there after this was never seen, and must not start anything later. */
@@ -39,6 +43,8 @@ export interface StreamLaunch extends LaunchTarget {
   stage: StreamLaunchStage;
   /** Why it stopped (stage "failed"). Worded where it shows, in the language on screen then. */
   error?: StreamLaunchFailure;
+  /** The helper is not coming back by itself (stage "helper", after HELPER_WAIT_MS). */
+  helperLate?: boolean;
   /** When it was asked for. */
   at: number;
   /** Play has it (the stream panel saw it). */
@@ -175,7 +181,7 @@ export function useStreamLaunchRunner(d: RunnerDeps) {
     if (!helperUp) {
       if (pending.stage !== "helper") {
         helperSince.current = Date.now();
-        st.set({ stage: "helper" });
+        st.set({ stage: "helper", helperLate: false });
       }
       return;
     }
@@ -209,15 +215,21 @@ export function useStreamLaunchRunner(d: RunnerDeps) {
     [],
   );
 
-  // Waiting on the helper has an end.
+  // Waiting on the helper: said to need sending after a while, and given up in the end.
   useEffect(() => {
     if (pending?.stage !== "helper") return;
-    const left = HELPER_WAIT_MS - (Date.now() - helperSince.current);
-    const t = window.setTimeout(() => {
-      const p = useStreamLaunch.getState().pending;
-      if (p?.stage === "helper") useStreamLaunch.getState().set({ stage: "failed", error: "no_helper" });
-    }, Math.max(0, left));
-    return () => window.clearTimeout(t);
+    // (Play left and come back to: counted from here.)
+    if (!helperSince.current) helperSince.current = Date.now();
+    const after = (ms: number, p: Partial<StreamLaunch>) =>
+      window.setTimeout(() => {
+        if (useStreamLaunch.getState().pending?.stage === "helper") useStreamLaunch.getState().set(p);
+      }, Math.max(0, ms - (Date.now() - helperSince.current)));
+    const late = after(HELPER_WAIT_MS, { helperLate: true });
+    const end = after(HELPER_KEEP_MS, { stage: "failed", error: "no_helper" });
+    return () => {
+      window.clearTimeout(late);
+      window.clearTimeout(end);
+    };
   }, [pending?.stage]);
 
   // Dismissing a failure (or a new request) starts over.

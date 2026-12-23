@@ -43,6 +43,28 @@
       "vi": "Bắt đầu ở 720p",
       "zh-CN": "以 720p 启动",
       "zh-TW": "以 720p 啟動"
+    },
+    "rp_launch_helper_late": {
+      "ar": "مساعد PS5 لا يعمل. أرسله وسيبدأ {name}.",
+      "bn": "PS5-এর হেল্পার চলছে না। এটি পাঠান, তাহলেই {name} শুরু হবে।",
+      "de": "Der Helfer auf der PS5 läuft nicht. Sende ihn, dann startet {name}.",
+      "es": "El ayudante de la PS5 no está en marcha. Envíalo y {name} se iniciará.",
+      "fa": "دستیار PS5 اجرا نیست. آن را بفرستید تا {name} شروع شود.",
+      "fr": "L'assistant de la PS5 n'est pas lancé. Envoyez-le et {name} démarre.",
+      "hi": "PS5 का हेल्पर नहीं चल रहा है। उसे भेजें और {name} शुरू हो जाएगा।",
+      "hu": "A PS5 segédje nem fut. Küldd el, és a(z) {name} elindul.",
+      "id": "Helper PS5 tidak berjalan. Kirimkan, lalu {name} akan dimulai.",
+      "it": "L'assistente della PS5 non è attivo. Invialo e {name} si avvia.",
+      "ja": "PS5のヘルパーが動作していません。送信すると{name}が始まります。",
+      "ko": "PS5의 헬퍼가 실행 중이 아닙니다. 보내면 {name}이(가) 시작됩니다.",
+      "pl": "Pomocnik PS5 nie działa. Wyślij go, a {name} się uruchomi.",
+      "pt-BR": "O ajudante do PS5 não está em execução. Envie-o e {name} começa.",
+      "ru": "Помощник на PS5 не запущен. Отправьте его, и {name} запустится.",
+      "th": "ตัวช่วยของ PS5 ไม่ได้ทำงานอยู่ ส่งไปแล้ว {name} จะเริ่มเอง",
+      "tr": "PS5'teki yardımcı çalışmıyor. Gönderin, {name} başlasın.",
+      "vi": "Trình trợ giúp trên PS5 không chạy. Hãy gửi nó và {name} sẽ bắt đầu.",
+      "zh-CN": "PS5 上的助手没有运行。发送助手后，{name} 就会启动。",
+      "zh-TW": "PS5 上的助手沒有執行。傳送助手後，{name} 就會啟動。"
     }
   }
 }
