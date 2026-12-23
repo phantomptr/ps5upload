@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { holdConsoleFromEngineQueue, keepEngineQueueHold, retakeEngineQueueHold } from "./engineQueue";
+import { holdConsoleFromEngineQueue, keepEngineQueueHold, moveEngineQueue, retakeEngineQueueHold } from "./engineQueue";
 
 vi.mock("../state/engine", () => ({ getEngineUrl: () => "http://engine" }));
 
@@ -134,6 +134,31 @@ describe("holdConsoleFromEngineQueue", () => {
       expect(waits).toEqual([]);
       release();
       await vi.advanceTimersByTimeAsync(0);
+    }
+  });
+});
+
+describe("moveEngineQueue", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("tells the engine both addresses and says how many items moved", async () => {
+    const fetchMock = vi.fn(async (..._: unknown[]) => answer(200, { moved: ["q-1", "q-2"], console: "192.168.1.9" }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await moveEngineQueue("192.168.1.5", "192.168.1.9")).toBe(2);
+    expect(calls(fetchMock)).toEqual(["/api/queue/moved"]);
+    const sent = fetchMock.mock.calls[0][1] as { body: string };
+    expect(JSON.parse(sent.body)).toEqual({ from: "192.168.1.5", to: "192.168.1.9" });
+  });
+
+  it("an older engine, a refusal or no engine leaves the queue as it was", async () => {
+    for (const reply of [
+      async () => answer(405),
+      async () => answer(404, { code: "not_found" }),
+      async () => answer(409, { code: "not_proved" }),
+      async () => Promise.reject(new Error("offline")),
+    ]) {
+      vi.stubGlobal("fetch", vi.fn(reply));
+      expect(await moveEngineQueue("a", "b")).toBe(0);
     }
   });
 });

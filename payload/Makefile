@@ -213,7 +213,7 @@ SMBD_ELF_C := build/smbd_elf.c
 SMBD_DEPS := $(wildcard $(SMBD_DIR)/*.c $(SMBD_DIR)/*.h) $(SMBD_DIR)/Makefile \
         $(wildcard third_party/libsmb2/lib/*.c third_party/libsmb2/lib/*.h third_party/libsmb2/include/*.h \
                    third_party/libsmb2/include/smb2/*.h) third_party/libsmb2/config.h include/smbd_proto.h include/config.h \
-        src/pkg_info.c include/pkg_info.h
+        src/pkg_info.c include/pkg_info.h src/pkg_parts.c include/pkg_parts.h
 CLIENT_DIR := ../client
 # src/lib too: the page imports lib/format, lib/fanTargets, lib/archiveName, lib/filePermissions,
 # lib/sdkVersionHex, lib/cleanupModel and lib/cleanupText, and an edit there left a stale page.
@@ -272,7 +272,7 @@ SRCS :=src/rp_banner_sdk.c src/rp_banner_sdk_policy.c src/main.c src/life_port.c
         src/webui_http.c src/webui_auth.c src/webui_server.c src/webui_codec.c src/webui_api.c src/console_tasks.c src/console_queue.c src/webui_queue.c \
         src/webui_settings.c src/webui_inputlog.c src/webui_files.c src/webui_cheats_store.c src/webui_tile.c src/webui_strings.c src/webui_offline.c src/files_prefs.c src/files_handoff.c src/install_help.c src/vinput.c src/vinput_ps5.c src/vinput_relay.c src/vinput_wire.c $(VINPUT_ELF_C) src/vpad.c src/mesh.c src/storage_cleanup.c src/cleanup_rules.c src/archive_extract.c src/console_convert.c src/console_convert_wire.c $(CONVERT_ELF_C) \
         src/app_dump.c src/app_dump_core.c src/app_dump_pkg.c src/app_dump_fself.c src/app_dump_self.c src/app_dump_sha256.c $(WEBUI_TILE_ICON_C) $(EXTRACTOR_ELF_C) \
-        src/pkg_info.c src/pkg_name.c src/webui_pkg.c src/install_cancel.c src/install_cancel_ps5.c $(WEBUI_INSTALLER_C) \
+        src/pkg_info.c src/pkg_name.c src/pkg_parts.c src/webui_pkg.c src/install_cancel.c src/install_cancel_ps5.c $(WEBUI_INSTALLER_C) \
         src/leases.c src/lease_guard.c src/lease_runtime.c src/console_events.c src/library_manifest.c \
         src/webui_smb.c src/smb_shares.c src/smb_client.c smb/smbd_json.c smb/smbd_path.c $(SMBD_ELF_C) \
         src/tailnet_node.c src/console_download.c src/dl_inflight.c src/dl_resume.c src/dl_dns.c src/http_download.c src/http1.c src/dl_net.c src/usbnet.c src/usbnet_util.c src/stream_relay.c installer/http_range.c $(USBNET_ELF_C) src/app_api.c src/app_api_server.c src/play_app.c src/play_host.c src/rate_gate.c \

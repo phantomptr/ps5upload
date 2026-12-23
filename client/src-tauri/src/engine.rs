@@ -645,8 +645,15 @@ async fn engine_version_matches(url: &str, client: &reqwest::Client) -> bool {
         Ok(v) => v,
         Err(_) => return false,
     };
-    let actual = body.get("version").and_then(|v| v.as_str()).unwrap_or("");
-    actual == expected
+    is_usable_engine(&body, expected)
+}
+
+/// Whether the engine that gave this `/api/version` answer can serve this app: the same version, and
+/// not in a container (a Docker engine published on this port), which cannot see this computer's
+/// files, so every upload from here would fail.
+fn is_usable_engine(answer: &serde_json::Value, expected: &str) -> bool {
+    answer.get("version").and_then(|v| v.as_str()) == Some(expected)
+        && answer.get("in_container").and_then(|v| v.as_bool()) != Some(true)
 }
 
 /// Cap on the engine.log file before we rotate it to .old. Without
@@ -878,7 +885,7 @@ async fn start_unlocked(app: &AppHandle) -> Result<String> {
                 return Ok(preferred_url);
             }
             log_line(format_args!(
-                "[engine] another version's engine answers on {preferred_url}; this app runs its own",
+                "[engine] an engine this app cannot use (another version, or in Docker) answers on {preferred_url}; this app runs its own",
             ));
         }
 
@@ -1776,6 +1783,23 @@ mod reaper_tests {
             exe: exe.map(PathBuf::from),
             parent_alive,
         }
+    }
+
+    #[test]
+    fn a_docker_engine_on_the_port_is_not_taken_for_the_apps_own() {
+        use serde_json::json;
+        let usable = |v: serde_json::Value| super::is_usable_engine(&v, "13.1.57");
+        assert!(usable(
+            json!({ "version": "13.1.57", "in_container": false })
+        ));
+        assert!(usable(json!({ "version": "13.1.57" })));
+        assert!(!usable(
+            json!({ "version": "13.1.57", "in_container": true })
+        ));
+        assert!(!usable(
+            json!({ "version": "13.1.56", "in_container": false })
+        ));
+        assert!(!usable(json!({})));
     }
 
     #[test]

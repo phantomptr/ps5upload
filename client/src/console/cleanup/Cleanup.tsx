@@ -290,6 +290,7 @@ export function confirmBody(items: CleanupItem[], selected: Set<number>): string
   const totals = selectionTotals(items, selected);
   const parts = [t("cw_cleanup_selected", { count: totals.count, where: selectionLine(t, totals.byDrive) })];
   if (totals.downgrades.length) parts.push(`${t("cw_cleanup_downgrade_title")}: ${t("cw_cleanup_downgrade_body")}`);
+  for (const i of totals.unlistedGames) parts.push(`${i.name || i.title_id || i.path}: ${t("cw_cleanup_state_app_orphan")}`);
   parts.push(t("cw_cleanup_confirm_body"));
   return parts.join("\n\n");
 }

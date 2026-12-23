@@ -16,6 +16,7 @@ export function InstallNameDialog({
   path,
   fileName,
   copied,
+  parts = false,
   message,
   explain = false,
   onClose,
@@ -26,6 +27,8 @@ export function InstallNameDialog({
   fileName: string;
   /** Installed from a copy on internal storage (a package on a drive). */
   copied: boolean;
+  /** A package in parts (#1317): only read, so its name is not offered. */
+  parts?: boolean;
   message?: string;
   /** Opened to change the name: say why when it can't be. */
   explain?: boolean;
@@ -45,8 +48,8 @@ export function InstallNameDialog({
   );
   const state = useSyncExternalStore(flow.subscribe, flow.get, flow.get);
   useEffect(() => {
-    void flow.load(path);
-  }, [flow, path]);
+    if (!parts) void flow.load(path);
+  }, [flow, path, parts]);
   const { names } = state;
   const title = tr("upload_pkg_name_title", undefined, "Name on the PS5");
   const room = nameRoom(state);

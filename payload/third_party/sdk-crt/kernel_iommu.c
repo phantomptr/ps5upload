@@ -62,6 +62,14 @@ iommu_init(void) {
   if(iommu_mmio_kaddr) {
     return 0;
   }
+  /* ps5upload: looked up here, on first use, instead of at every start (see kernel.c). The search
+   * needs the DMAP base to mean anything: without it these writes have no address to go to. */
+  if(!KERNEL_ADDRESS_DMAP_BASE) {
+    return -1;
+  }
+  if(!KERNEL_ADDRESS_IOMMU_SOFTC) {
+    KERNEL_ADDRESS_IOMMU_SOFTC = kernel_find_iommu_softc();
+  }
   if(!KERNEL_ADDRESS_IOMMU_SOFTC) {
     return -1;
   }

@@ -2,6 +2,7 @@
 // Shared by the app's Files screen and the Minion page's Files. Pure: the screens read the
 // packages and queue the installs through their own single-install path.
 import { isInstallPackagePath } from "./pkgDropDedupe";
+import { isFirstOfParts } from "./pkgParts";
 import { splitPkgBytes } from "./splitPkgSize";
 
 export interface ListedEntry {
@@ -18,6 +19,8 @@ export interface BulkPkg {
   name: string;
   /** Bytes with the package's split parts, when the folder has them. */
   size: number;
+  /** The first part of a set: all its parts install as one (#1317). */
+  parts?: true;
 }
 
 /** What a package is, from the package info the app reads (PARAM.SFO CATEGORY). */
@@ -59,7 +62,13 @@ export function planBulkInstall(
     if (e.kind === "dir") skipped.push({ name, reason: "folder" });
     else if (isLaterPart(name, names)) skipped.push({ name, reason: "split_part" });
     else if (!isPackage(name)) skipped.push({ name, reason: "not_pkg" });
-    else pkgs.push({ name, size: splitPkgBytes(name, e.size, entries) });
+    else {
+      pkgs.push({
+        name,
+        size: splitPkgBytes(name, e.size, entries),
+        ...(isFirstOfParts(name, entries) ? { parts: true as const } : {}),
+      });
+    }
   }
   return { pkgs, skipped };
 }

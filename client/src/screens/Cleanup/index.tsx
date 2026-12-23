@@ -25,11 +25,13 @@ import {
 import {
   baseName,
   groupItems,
+  groupOf,
   groupState,
   initialSelection,
   isRemovable,
   itemBytes,
   parentDir,
+  selectedByGroup,
   selectionTotals,
   setGroup,
   toggle,
@@ -164,7 +166,7 @@ function GroupCard({
 }) {
   const tr = useTr();
   const st = groupState(group, selected);
-  const anyRemovable = group.items.some(isRemovable);
+  const anyRemovable = group.items.some(selectedByGroup);
   return (
     <section className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)]" data-testid={`cleanup-group-${group.cat}`}>
       <header className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] px-3 py-2">
@@ -246,7 +248,7 @@ function ConfirmRemove({
           {shown.map((i) => (
             <li key={i.id} className="flex justify-between gap-3">
               <span className="truncate">
-                {itemTitle(i)} <span className="text-xs text-[var(--color-muted)]">· {categoryTitle(tr, i.cat)}</span>
+                {itemTitle(i)} <span className="text-xs text-[var(--color-muted)]">· {categoryTitle(tr, groupOf(i))}</span>
               </span>
               <span className="shrink-0 tabular-nums text-[var(--color-muted)]">{formatBytes(itemBytes(i))}</span>
             </li>
@@ -264,6 +266,11 @@ function ConfirmRemove({
               undefined,
               "These games go back to their base version. Online play may ask for the update again. Saves stay, but a save made with the newer version may not load on the older one. You can install the update again later.",
             )}
+          </Callout>
+        ) : null}
+        {totals.unlistedGames.length > 0 ? (
+          <Callout tone="warn" title={totals.unlistedGames.map(itemTitle).join(", ")}>
+            {tr("cw_cleanup_state_app_orphan")}
           </Callout>
         ) : null}
         <p className="text-[var(--color-muted)]">

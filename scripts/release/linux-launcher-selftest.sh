@@ -14,6 +14,10 @@ set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 launcher="$here/linux-launcher.sh"
 failures=0
+# The launcher makes a folder per start; the ones of this test go with it.
+TMPDIR="$(mktemp -d)"
+export TMPDIR
+trap 'rm -rf "$TMPDIR"' EXIT
 
 check() {
     # check <description> <expected> <actual>
@@ -34,6 +38,8 @@ echo "DMABUF=${WEBKIT_DISABLE_DMABUF_RENDERER:-}"
 echo "COMPOSITING=${WEBKIT_DISABLE_COMPOSITING_MODE:-}"
 echo "LD_PRELOAD=${LD_PRELOAD:-}"
 echo "EXTRACT=${APPIMAGE_EXTRACT_AND_RUN:-}"
+echo "TMP=${TMPDIR:-}"
+echo "WASTMP=${PS5UPLOAD_TMPDIR-unset}"
 echo "ARGS=$*"
 STUB
     chmod +x "$dir/PS5Upload.AppImage"
@@ -64,6 +70,16 @@ out="$(run_launcher)"
 check "DMABUF renderer disabled by default" "1" "$(field "$out" DMABUF)"
 check "AppImage self-extracts (no libfuse2 needed)" "1" "$(field "$out" EXTRACT)"
 
+# --- A second start never shares the first one's unpacked files ------------
+base="$(mktemp -d)"
+one="$(TMPDIR="$base" run_launcher)"
+two="$(TMPDIR="$base" run_launcher)"
+check "two starts unpack into different folders" "different" \
+    "$([ "$(field "$one" TMP)" != "$(field "$two" TMP)" ] && echo different || echo same)"
+check "the folder is inside the user's TMPDIR" "$base" "$(dirname "$(field "$one" TMP)")"
+check "the app is told the user's TMPDIR" "$base" "$(field "$one" WASTMP)"
+rm -rf "$base"
+
 # --- The user's choice always wins ----------------------------------------
 out="$(WEBKIT_DISABLE_DMABUF_RENDERER=0 run_launcher)"
 check "explicit DMABUF=0 is respected" "0" "$(field "$out" DMABUF)"
@@ -91,8 +107,11 @@ check "arguments are forwarded" "--flag value" "$(field "$out" ARGS)"
 # --- The preload is scoped, not blanket -----------------------------------
 # Wayland alone must change nothing: an AMD/Intel Wayland user whose window
 # renders fine today keeps exactly the library resolution they have now.
-out="$(XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-0 run_launcher)"
-check "Wayland without NVIDIA does not preload" "" "$(field "$out" LD_PRELOAD)"
+# Not on a computer that has the NVIDIA driver: there the preload is right.
+if [ ! -e /proc/driver/nvidia/version ] && [ ! -d /sys/module/nvidia ]; then
+    out="$(XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-0 run_launcher)"
+    check "Wayland without NVIDIA does not preload" "" "$(field "$out" LD_PRELOAD)"
+fi
 
 # X11 must never preload, NVIDIA or not.
 out="$(XDG_SESSION_TYPE=x11 PS5UPLOAD_FORCE_WAYLAND_PRELOAD=0 run_launcher)"

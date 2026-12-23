@@ -1196,7 +1196,7 @@ src = src.replace(anchor, anchor + '''    padWebView = webView
     }, "PS5UploadPad")
     // The controller's touchpad while the app holds the pointer (padCaptureUpdate).
     if (android.os.Build.VERSION.SDK_INT >= 26) {
-      webView.setOnCapturedPointerListener { _, event -> mouseEvent(event) || padTouchEvent(event) }
+      webView.setOnCapturedPointerListener { _, event -> mouseEvent(event) || touchpadMouse(event) || padTouchEvent(event) }
     }
     // A real mouse while the page is the PS5's touchpad (client/src/lib/androidMouse.ts).
     webView.addJavascriptInterface(object {
@@ -1561,18 +1561,86 @@ members = '''
     padWebView?.evaluateJavascript("window.__ps5uMouse&&window.__ps5uMouse($body)", null)
   }
 
-  // Not with a touchpad connected: one that is held says where its fingers are, not how far they
-  // moved. It keeps its cursor. A controller's touchpad is not a mouse either.
+  // A touchpad too (a tablet's keyboard cover, #1320): while one is connected Android would leave its
+  // cursor over the game. A held one says where its fingers are, which touchpadMouse turns into
+  // movement. A controller's touchpad is not a mouse.
   private fun mouseCaptureWanted(): Boolean {
     if (!mouseActive || !hasWindowFocus() || padWebView == null) return false
-    var mouse = false
     for (id in android.view.InputDevice.getDeviceIds()) {
       val d = android.view.InputDevice.getDevice(id) ?: continue
       if (d.isVirtual || d.vendorId == sonyVendor) continue
-      if (hasSource(d.sources, android.view.InputDevice.SOURCE_TOUCHPAD)) return false
-      if (hasSource(d.sources, android.view.InputDevice.SOURCE_MOUSE)) mouse = true
+      if (hasSource(d.sources, android.view.InputDevice.SOURCE_TOUCHPAD) ||
+        hasSource(d.sources, android.view.InputDevice.SOURCE_MOUSE)) return true
     }
-    return mouse
+    return false
+  }
+
+  // A held touchpad's fingers as a mouse: one finger moves it, two turn the wheel, a press or a
+  // short tap clicks (two fingers: the right button). Distances are parts of the pad's width, so
+  // every pad moves alike.
+  private var touchpadFingers = 0
+  private var touchpadX = 0f
+  private var touchpadY = 0f
+  private var touchpadMoved = 0f
+  private var touchpadDownAt = 0L
+  private var touchpadMost = 0
+  private var touchpadWheel = 0f
+
+  private fun touchpadMouse(event: android.view.MotionEvent): Boolean {
+    if (!mouseActive || !hasSource(event.source, android.view.InputDevice.SOURCE_TOUCHPAD)) return false
+    if (event.device?.vendorId == sonyVendor) return false
+    val range = event.device?.getMotionRange(android.view.MotionEvent.AXIS_X, event.source)
+    val scale = 1200f / (range?.range?.takeIf { it > 1f } ?: 1200f)
+    // The finger that leaves is still in the event; its place must not count.
+    val leaving = if (event.actionMasked == android.view.MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1
+    var n = 0
+    var x = 0f
+    var y = 0f
+    if (event.actionMasked != android.view.MotionEvent.ACTION_UP && event.actionMasked != android.view.MotionEvent.ACTION_CANCEL) {
+      for (i in 0 until event.pointerCount) {
+        if (i == leaving) continue
+        n++
+        x += event.getX(i) * scale
+        y += event.getY(i) * scale
+      }
+    }
+    if (n > 0) {
+      x /= n
+      y /= n
+    }
+    val held = event.buttonState and 31
+    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+      touchpadDownAt = event.eventTime
+      touchpadMoved = 0f
+      touchpadMost = 0
+      touchpadWheel = 0f
+    }
+    if (n > touchpadMost) touchpadMost = n
+    // Only between two events with the same fingers: one more or less moves their middle.
+    if (n > 0 && n == touchpadFingers) {
+      val dx = x - touchpadX
+      val dy = y - touchpadY
+      touchpadMoved += Math.abs(dx) + Math.abs(dy)
+      if (n == 1) {
+        mouseJs("{dx:$dx,dy:$dy,b:$held,v:0,h:0}")
+      } else {
+        touchpadWheel += dy
+        val notches = (touchpadWheel / 40f).toInt()
+        touchpadWheel -= notches * 40f
+        mouseJs("{dx:0,dy:0,b:$held,v:$notches,h:0}")
+      }
+    } else {
+      mouseJs("{dx:0,dy:0,b:$held,v:0,h:0}")
+    }
+    if (event.actionMasked == android.view.MotionEvent.ACTION_UP && held == 0 &&
+      touchpadMoved < 12f && event.eventTime - touchpadDownAt < 250) {
+      mouseJs("{b:${if (touchpadMost >= 2) 2 else 1}}")
+      padWebView?.postDelayed({ mouseJs("{b:0}") }, 50)
+    }
+    touchpadFingers = n
+    touchpadX = x
+    touchpadY = y
+    return true
   }
 
   private fun mouseEvent(event: android.view.MotionEvent): Boolean {

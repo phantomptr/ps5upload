@@ -6,7 +6,6 @@ import {
   LOADER_SETTLE_MS,
   liveHelperDecision,
   loaderSettled,
-  MAX_LIVE_HELPER_HOLDS,
   MAX_REDEPLOYS_WITHOUT_RECOVERY,
   redeployAction,
 } from "./autoRedeploy";
@@ -34,10 +33,9 @@ describe("autoRedeployDecision", () => {
 });
 
 describe("liveHelperDecision", () => {
-  it("sends only when nothing listens, or after the holds run out", () => {
-    expect(liveHelperDecision({ portsOpen: false, held: 0 })).toBe("send");
-    expect(liveHelperDecision({ portsOpen: true, held: 0 })).toBe("hold");
-    expect(liveHelperDecision({ portsOpen: true, held: MAX_LIVE_HELPER_HOLDS })).toBe("send");
+  it("sends only when nothing listens", () => {
+    expect(liveHelperDecision({ portsOpen: false })).toBe("send");
+    expect(liveHelperDecision({ portsOpen: true })).toBe("hold");
   });
 });
 

@@ -63,6 +63,8 @@
 #define SC_ORPHAN_PATCH_WAIT_MS (30u * 1000u)
 /* ps5upload temp files touched this recently may belong to something running: listed, not ticked. */
 #define SC_RECENT_S (30 * 60)
+/* A game's package app.db has no row for: a G that may be deleted, when picked by itself. */
+#define SC_ORPHAN_STATE "app_orphan"
 /* "Worth a look": a single file at least this big outside game folders. */
 #define SC_BIG_FILE (20ull * 1000ull * 1000ull * 1000ull)
 #define SC_UPLOAD_ROOTS 16
@@ -315,6 +317,18 @@ static int bgft_busy(void) {
            dir_has_entries("/user/bgft/ext1/task");
 }
 
+/* [`bgft_busy`] for the delete of a whole game: a folder of tasks that is there and can't be read is
+ * "can't tell" (-1), never "nothing runs". */
+static int bgft_state(void) {
+    static const char *const dirs[] = { "/user/bgft/task", "/user/bgft/ext0/task", "/user/bgft/ext1/task" };
+    for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
+        DIR *d = opendir(dirs[i]);
+        if (!d && errno != ENOENT) return -1;
+        if (d) closedir(d);
+    }
+    return bgft_busy();
+}
+
 static int pkg_read_fd(void *ctx, uint64_t off, void *buf, size_t n) {
     int fd = *(int *)ctx;
     size_t got = 0;
@@ -378,6 +392,12 @@ static int installed(const char *tid) {
     if (title_row(tid)) return 1;
     if (app_root_of(tid) >= 0) return 1;
     return G.appdb_ok ? 0 : 1;
+}
+
+/* Where Restore to home screen keeps a package aside on drive `r` (title_restore.c). */
+static void restore_dir(size_t r, char *out, size_t cap) {
+    if (r == 0) snprintf(out, cap, "/user/ps5upload/restore");
+    else snprintf(out, cap, "/mnt/ext%d/ps5upload/restore", (int)r - 1);
 }
 
 /* An app folder bigger than this holds something, whatever its files are called. */
@@ -1044,6 +1064,110 @@ out:
     free(hb);
 }
 
+/* ---- G: a game's package app.db has no row for (#1319) ---- */
+
+static int any_process(const char *name) {
+    (void)name;
+    return 1;
+}
+
+/* 1 when something is mounted at or below `path`, 0 when not, -1 when the mounts can't be read. */
+static int mounted_state(const char *path) {
+    struct statfs *m = NULL;
+    int n = mntinfo_snapshot(&m);
+    free(m);
+    return n <= 0 ? -1 : is_mount_point(path);
+}
+
+/* Everything known of <root>/user/app/<tid> now; asked by the scan and again right before the
+ * delete. A failed install leaves its package there at full size, and so does Rebuild Database with
+ * a whole game: the two look the same. */
+static void orphan_facts(const char *path, const char *tid, scr_orphan_t *o) {
+    static const char *const links[] = { "mount.lnk", "mount_img.lnk", "ps5upload.lnk" };
+    char p[SC_PATH];
+    struct stat st;
+    memset(o, 0, sizeof *o);
+    o->in_appdb = content_db_has_title(tid);
+    o->in_appinfo = content_db_appinfo_has_title(tid);
+    snprintf(p, sizeof p, "%s/app.pkg", path);
+    o->has_pkg = is_dir_path(path) && lstat(p, &st) == 0 && S_ISREG(st.st_mode);
+    for (size_t r = 0; r < N_USER_ROOTS; r++) {
+        for (size_t i = 0; i < sizeof links / sizeof links[0]; i++) {
+            snprintf(p, sizeof p, "%s/app/%s/%s", k_user_roots[r], tid, links[i]);
+            if (lstat(p, &st) == 0) o->linked = 1;
+            else if (errno != ENOENT && errno != ENOTDIR && !o->linked) o->linked = -1;
+        }
+        restore_dir(r, p, sizeof p);
+        size_t n = strlen(p);
+        snprintf(p + n, sizeof p - n, "/%s", tid);
+        if (lstat(p, &st) == 0) o->restoring = 1;
+        else if (errno != ENOENT && errno != ENOTDIR && !o->restoring) o->restoring = -1;
+    }
+    o->mounted = mounted_state(path);
+    if (o->mounted == 0) {
+        snprintf(p, sizeof p, "/system_ex/app/%s", tid);
+        o->mounted = mounted_state(p);
+    }
+    o->running = proc_find_pid_by_title_id(tid) > 0 ? 1 : proc_find_pid_matching(any_process) > 0 ? 0 : -1;
+    o->installing = bgft_state();
+    /* The installer writes app.db after the files, so a game just installed has no row for a while. */
+    time_t now = time(NULL), newest = 0;
+    DIR *d = opendir(path);
+    if (d) {
+        struct dirent *e;
+        if (lstat(path, &st) == 0) newest = st.st_mtime;
+        o->quiet = 1;
+        while ((e = readdir(d)) != NULL) {
+            if (strcmp(e->d_name, "..") == 0) continue;
+            if ((size_t)snprintf(p, sizeof p, "%s/%s", path, e->d_name) >= sizeof p || lstat(p, &st) != 0) o->quiet = 0;
+            else if (st.st_mtime > newest) newest = st.st_mtime;
+        }
+        closedir(d);
+        if (newest <= 0 || newest > now || now - newest < SC_RECENT_S) o->quiet = 0;
+    }
+}
+
+static void scan_orphan_games(void) {
+    char dir[96], p[SC_PATH];
+    for (size_t r = 0; r < N_USER_ROOTS && !G.scan_cancel; r++) {
+        struct dirent *e;
+        snprintf(dir, sizeof dir, "%s/app", k_user_roots[r]);
+        DIR *d = G.appdb_ok ? opendir(dir) : NULL;
+        while (d && (e = readdir(d)) != NULL && !G.scan_cancel) {
+            scr_orphan_t o;
+            snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+            if (!scr_orphan_path_allowed(p, e->d_name) || title_row(e->d_name) ||
+                strcmp(e->d_name, WEBUI_TILE_TITLE_ID) == 0)
+                continue;
+            orphan_facts(p, e->d_name, &o);
+            /* An install elsewhere, or a failed one still in the PS5's queue: listed all the same,
+             * and the delete waits (its own check). */
+            o.installing = 0;
+            if (scr_orphan_refusal(&o)) continue;
+            sc_item_t *it = item_new('G', p, e->d_name);
+            if (!it) continue;
+            item_size(it);
+            it->action = 'd';
+            it->def = 0;
+            snprintf(it->state, sizeof it->state, SC_ORPHAN_STATE);
+        }
+        if (d) closedir(d);
+        /* What an unfinished Restore keeps aside: its game's page finishes it or puts it back. */
+        restore_dir(r, dir, sizeof dir);
+        d = opendir(dir);
+        while (d && (e = readdir(d)) != NULL && !G.scan_cancel) {
+            if (!scr_is_title_id(e->d_name)) continue;
+            snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+            if (!is_dir_path(p)) continue;
+            sc_item_t *it = item_new('G', p, e->d_name);
+            if (!it) continue;
+            item_size(it);
+            snprintf(it->state, sizeof it->state, "restore_pending");
+        }
+        if (d) closedir(d);
+    }
+}
+
 /* ---- the scan thread ---- */
 
 static void *scan_main(void *arg) {
@@ -1070,6 +1194,7 @@ static void *scan_main(void *arg) {
     set_phase("leftovers");
     if (!G.scan_cancel) scan_leftovers();
     if (!G.scan_cancel) scan_gone_sources();
+    if (!G.scan_cancel) scan_orphan_games();
     set_phase("duplicates");
     if (!G.scan_cancel) scan_duplicates(roots, nroots);
     {
@@ -1367,6 +1492,7 @@ static void apply_unregister(sc_item_t *it, int idx) {
 
 static void apply_one(sc_item_t *it, int idx) {
     const char *why = NULL;
+    const int orphan = it->cat == 'G' && strcmp(it->state, SC_ORPHAN_STATE) == 0;
     /* checked again now: Kraken Mount may have arrived since the scan */
     if (it->kept || kraken_keeps(it->path, it->is_dir)) {
         finish_item(it, 2, "kraken", 0);
@@ -1380,7 +1506,8 @@ static void apply_one(sc_item_t *it, int idx) {
         apply_unregister(it, idx);
         return;
     }
-    if (!scr_path_allowed(it->cat, it->path, it->title_id)) {
+    if (!(orphan ? scr_orphan_path_allowed(it->path, it->title_id)
+                 : scr_path_allowed(it->cat, it->path, it->title_id))) {
         fprintf(stderr, "[cleanup] refusing %s: not allowed for category %c\n", it->path, it->cat);
         finish_item(it, 3, "path_not_allowed", 0);
         return;
@@ -1394,14 +1521,21 @@ static void apply_one(sc_item_t *it, int idx) {
     else if ((it->cat == 'A' || it->cat == 'B' || it->cat == 'F' || it->cat == 'E') && it->title_id[0] &&
              proc_find_pid_by_title_id(it->title_id) > 0)
         why = "game_running";
-    else if ((it->cat == 'E' && bgft_busy()) || cq_needs_path(it->path))
-        why = "install_running"; /* (or queued since the scan: the queue's install still has to read it) */
+    else if (((it->cat == 'B' || it->cat == 'E' || it->cat == 'F') && bgft_busy()) || cq_needs_path(it->path))
+        /* An install may have started since this run began (its title has no app.db row yet, so what
+         * it writes looks left behind), or was queued since the scan and still has to read it. */
+        why = "install_running";
     else if ((it->cat == 'B' || it->cat == 'E' || it->cat == 'F') && content_db_has_title(it->title_id) != 0)
         why = "game_installed"; /* came back (or app.db cannot say) since the scan */
     else if (((it->cat == 'F' && strcmp(it->state, "appmeta_no_game") == 0) ||
               (it->cat == 'B' && app_root_of(it->title_id) >= 0)) &&
              !app_folder_empty(it->title_id))
         why = "game_installed"; /* its drive is connected again, or something is installing */
+    if (!why && orphan) {
+        scr_orphan_t o;
+        orphan_facts(it->path, it->title_id, &o);
+        why = scr_orphan_refusal(&o);
+    }
     if (why) {
         finish_item(it, 2, why, 0);
         return;

@@ -438,6 +438,9 @@ void Log::add(const char *from, int quick, const char *text, std::uint64_t now, 
         {
             ++last.times;
             last.at_us = now;
+            // our words again on a line from the room's history, which does not say whose it was:
+            // the engine's copy of what we just sent must find it (Guest)
+            last.mine = last.mine || mine;
             if (!mine)
                 ++unread_;
             return;

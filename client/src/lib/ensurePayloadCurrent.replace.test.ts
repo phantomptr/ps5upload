@@ -20,7 +20,6 @@ vi.mock("../api/mesh", () => ({ meshAnnounce: (...a: unknown[]) => announceMock(
 vi.mock("./restoreMainPayload", () => ({ engineSendsHelper: (...a: unknown[]) => restoreMock(...a) }));
 vi.mock("./elfldrGuard", () => ({
   waitForLoader: async () => "healthy",
-  guardElfldr: async () => {},
   STUCK_LOADER_MESSAGE: "",
   LISTENER_LOADER_HINT: "",
 }));
@@ -39,6 +38,7 @@ vi.mock("../state/mesh", () => {
   };
 });
 
+import { useUploadSettingsStore } from "../state/uploadSettings";
 import { ensurePayloadCurrent, lastEnsureOutcome, resetEnsurePayloadState } from "./ensurePayloadCurrent";
 import { sentAgoMs } from "./helperSendGate";
 import { PayloadSendRefused } from "../api/ps5";
@@ -122,10 +122,26 @@ describe("replacing a running helper unasked", () => {
     expect(announceMock.mock.calls[0].slice(0, 2)).toEqual([H, "restart"]);
   });
 
-  it("does not replace, unattended, an older helper that cannot say whether the PS5 is busy", async () => {
-    answers("5.0.0");
-    expect(await ensurePayloadCurrent(H)).toBe("no-push");
-    expect(lastEnsureOutcome(H)?.why).toBe("console-unknown");
+  it("does not replace an older helper for a queue that goes on by itself (#903)", async () => {
+    const idle = { uploads: 0, install: false, extract: false, convert: false, dump: false, input: false, pads: 0, otherDevices: 0, idle: true };
+    for (const busy of [undefined, idle]) {
+      payloadCheckMock.mockResolvedValue({ reachable: true, payloadVersion: "5.0.0", busy });
+      expect(await ensurePayloadCurrent(H)).toBe("no-push");
+      expect(lastEnsureOutcome(H)?.why).toBe("answering");
+    }
+    expect(restoreMock).not.toHaveBeenCalled();
+  });
+
+  it("brings no helper back by itself while Reconnect automatically is off (#903)", async () => {
+    payloadCheckMock.mockResolvedValue({ reachable: false });
+    const before = useUploadSettingsStore.getState().autoRedeployOnWake;
+    useUploadSettingsStore.setState({ autoRedeployOnWake: false });
+    try {
+      expect(await ensurePayloadCurrent(H, undefined, true)).toBe("no-push");
+      expect(lastEnsureOutcome(H)?.why).toBe("setting-off");
+    } finally {
+      useUploadSettingsStore.setState({ autoRedeployOnWake: before });
+    }
     expect(restoreMock).not.toHaveBeenCalled();
   });
 

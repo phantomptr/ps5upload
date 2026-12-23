@@ -478,9 +478,11 @@ export interface ShareRename {
 }
 
 /** The package whose name Install offers to change (#1140): the first fake PS5 package, or PS4 one
- *  (#1170: the package itself says whether its name can change), that is not an update. */
+ *  (#1170: the package itself says whether its name can change). The game's before an update's: an
+ *  update is offered when no game is installed with it (#1318, a backport has a name of its own). */
 export function nameEntry(entries: readonly Entry[]): Entry | null {
-  return entries.find((e) => e.kind === "pkg" && (e.platform === "ps4" || (e.platform === "ps5" && e.fake)) && e.type !== "patch") ?? null;
+  const named = entries.filter((e) => e.kind === "pkg" && (e.platform === "ps4" || (e.platform === "ps5" && e.fake)));
+  return named.find((e) => e.type !== "patch") ?? named[0] ?? null;
 }
 
 /** The confirm before Install (#1073), with Name on the PS5 for a fake PS5 package (#1140): the name is

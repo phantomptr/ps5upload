@@ -131,4 +131,14 @@ if [ -z "${LD_PRELOAD:-}" ]; then
     fi
 fi
 
+# The AppImage unpacks itself into $TMPDIR/appimage_extracted_<checksum> and deletes that folder
+# when it ends. The name is the same at every start, so starting PS5Upload a second time (to bring
+# its window back) deleted the files the running copy still needed. Each start gets a folder of
+# its own; the app puts TMPDIR back for itself (PS5UPLOAD_TMPDIR, empty when it was not set).
+if run_dir=$(mktemp -d "${TMPDIR:-/tmp}/ps5upload-run.XXXXXX" 2>/dev/null); then
+    PS5UPLOAD_TMPDIR="${TMPDIR:-}"
+    TMPDIR="$run_dir"
+    export PS5UPLOAD_TMPDIR TMPDIR
+fi
+
 exec env APPIMAGE_EXTRACT_AND_RUN=1 "$here/PS5Upload.AppImage" "$@"

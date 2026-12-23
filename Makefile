@@ -1305,6 +1305,15 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/installer/jobs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-serve-selftest
 	@echo "✓ a share's package is served to Sony's installer by range, tail first and head again, never cut short by a read that recovers, counted by exact coverage, and ends when done, stalled or unreadable"
+	@echo "Running self-test for a package in parts on the PS5 (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-pkg-parts-selftest $(PAYLOAD_DIR)/tests/pkg_parts_selftest.c \
+		$(PAYLOAD_DIR)/src/pkg_parts.c $(PAYLOAD_DIR)/smb/smbd_partsfs.c $(PAYLOAD_DIR)/smb/smbd_serve.c \
+		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/installer/http_range.c \
+		$(PAYLOAD_DIR)/installer/jobs.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-pkg-parts-selftest tests/pkg-parts-cases.txt
+	@echo "✓ a package in parts is served to Sony's installer as the one file it was; a missing, cut-off or foreign part is named and refused, and one that changes ends the install"
 	@echo "Running disk image metadata self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-image-selftest $(PAYLOAD_DIR)/tests/smbd_image_selftest.c \
@@ -1870,6 +1879,20 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/ptrace_recovery_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ptrace-recovery-selftest
 	@echo "✓ ptrace timeout recovery never resumes injected registers"
+	@echo "Running SDK startup code kernel access self-test (host build, pretend kernel)..."
+	@$(SELFTEST_CC) -O2 -ffreestanding -fno-builtin -fms-extensions -w -pthread -I$(PAYLOAD_DIR)/third_party/sdk-crt \
+		-c -o $(SELFTEST_DIR)/sdk-crt-kernel.o $(PAYLOAD_DIR)/third_party/sdk-crt/kernel.c
+	@$(SELFTEST_CC) -O2 -ffreestanding -fno-builtin -fms-extensions -w -pthread -I$(PAYLOAD_DIR)/third_party/sdk-crt \
+		-c -o $(SELFTEST_DIR)/sdk-crt-iommu.o $(PAYLOAD_DIR)/third_party/sdk-crt/kernel_iommu.c
+	@$(SELFTEST_CC) -O2 -ffreestanding -fno-builtin -fms-extensions -w -pthread -I$(PAYLOAD_DIR)/third_party/sdk-crt \
+		-c -o $(SELFTEST_DIR)/sdk-crt-procio.o $(PAYLOAD_DIR)/third_party/sdk-crt/kernel_procio.c
+	@$(SELFTEST_CC) -O2 -ffreestanding -fno-builtin -fms-extensions -w -pthread -I$(PAYLOAD_DIR)/third_party/sdk-crt \
+		-c -o $(SELFTEST_DIR)/sdk-crt-mdbg.o $(PAYLOAD_DIR)/third_party/sdk-crt/mdbg.c
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -o $(SELFTEST_DIR)/ps5upload-sdk-crt-kernel-selftest \
+		$(PAYLOAD_DIR)/tests/sdk_crt_kernel_selftest.c $(SELFTEST_DIR)/sdk-crt-kernel.o $(SELFTEST_DIR)/sdk-crt-iommu.o \
+		$(SELFTEST_DIR)/sdk-crt-procio.o $(SELFTEST_DIR)/sdk-crt-mdbg.o
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sdk-crt-kernel-selftest
+	@echo "✓ no kernel scan at the start, threads never aim over each other's kernel copy, the credentials always go back"
 	@echo "Running ShellUI launch result self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-shellui-launch-selftest \
 		$(PAYLOAD_DIR)/tests/shellui_launch_selftest.c

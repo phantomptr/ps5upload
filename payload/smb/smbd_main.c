@@ -57,6 +57,7 @@
 #include "smbd_log.h"
 #include "smbd_path.h"
 #include "smbd_proto.h"
+#include "smbd_partsfs.h"
 #include "smbd_serve.h"
 #include "pkg_info.h"
 #include "pkg_name.h"
@@ -66,6 +67,9 @@
 #define REQ_TIMEOUT_S 10
 /* Interactive requests (list, stat, probe…) answer within the helper's wait. */
 #define INTERACTIVE_TIMEOUT_S 8
+/* A drive that does not read for this long ends an install from its parts: well inside the helper's
+ * own stall limit (webui_pkg.c STALL_MS), so the job says why. */
+#define PARTS_RETRY_S 120
 #define LIST_ENTRIES_MAX 100000u
 #define LIST_CACHE_S 120
 
@@ -924,6 +928,58 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     free(info);
 }
 
+/* A package in parts on the PS5 (#1317), served as one file to Sony's installer: {"path": the first
+ * part}. The set is found and checked here again (pkg_parts.h, the helper's own rules), so what is
+ * served is what is on the drive now. The answer is op_serve's, with "parts". */
+static void op_serve_parts(const char *r, size_t n, sj_buf_t *b) {
+    char path[PKG_PARTS_PATH_MAX], why[PKG_PARTS_WHY_MAX], name[SERVE_NAME_MAX], tid[10];
+    const char *cause = "bad_path";
+    pkg_parts_t *set = NULL;
+    pkg_info_t *info = NULL;
+    serve_opts_t so;
+    serve_info_t si;
+    unsigned parts;
+    xfs_t fs;
+    int rc;
+    if (sj_str(r, n, "path", path, sizeof path) == 1 && path[0] == '/') set = pkg_parts_find(path, &cause);
+    if (set && pkg_parts_check(set, why, sizeof why) != 0) cause = why;
+    else if (set && !(info = calloc(1, sizeof *info))) cause = "out_of_memory";
+    else if (set) cause = pkg_info_read(pkg_parts_read, set, pkg_parts_total(set), info);
+    if (cause) {
+        smbd_log("serve parts: %s: %s", path, cause);
+        pkg_parts_free(set);
+        free(info);
+        sj_raw(b, "{");
+        sj_kv_str(b, 0, "error", cause);
+        sj_raw(b, "}");
+        return;
+    }
+    parts = pkg_parts_count(set);
+    snprintf(name, sizeof name, "%s.pkg", lib_title_id_in(info->title_id, tid) ? tid : "package");
+    memset(&so, 0, sizeof so);
+    so.retry_s = PARTS_RETRY_S;
+    partsfs_init(&fs, set); /* the session owns the set from here, also when it does not start */
+    rc = serve_start(&fs, partsfs_close, path, name, "console-parts", &so, &si);
+    if (rc != 0) {
+        free(info);
+        reply_err(b, rc, NULL);
+        return;
+    }
+    smbd_log("serve parts: %s, %u file(s), %llu bytes", path, parts, (unsigned long long)si.size);
+    sj_raw(b, "{");
+    sj_kv_str(b, 0, "session", si.id);
+    sj_fmt(b, ",\"port\":%u,\"size\":%llu,\"parts\":%u", (unsigned)si.port, (unsigned long long)si.size, parts);
+    sj_kv_str(b, 1, "name", name);
+    sj_kv_str(b, 1, "title_id", info->title_id);
+    sj_kv_str(b, 1, "content_id", info->content_id);
+    sj_kv_str(b, 1, "title", info->title);
+    sj_kv_str(b, 1, "version", info->app_ver);
+    sj_kv_str(b, 1, "category", info->category);
+    sj_kv_str(b, 1, "kind", pkg_info_kind(info));
+    sj_raw(b, "}");
+    free(info);
+}
+
 static void handle(const char *r, size_t n, sj_buf_t *b) {
     char key[SMBD_KEY_HEX + 8], op[16], job[40];
     if (sj_str(r, n, "key", key, sizeof key) != 1 || !key_ok(key)) {
@@ -965,6 +1021,8 @@ static void handle(const char *r, size_t n, sj_buf_t *b) {
         op_scan(r, n, b);
     } else if (strcmp(op, "serve") == 0) {
         op_serve(r, n, b);
+    } else if (strcmp(op, "serve_parts") == 0) {
+        op_serve_parts(r, n, b);
     } else if (strcmp(op, "pkg_name") == 0) {
         op_pkg_name(r, n, b);
     } else if (strcmp(op, "serve_status") == 0 || strcmp(op, "serve_stop") == 0) {

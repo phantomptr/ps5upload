@@ -981,6 +981,62 @@ pub fn wayland_preload(
     system_lib.map(str::to_string)
 }
 
+/// The AppImage brings GNOME's settings definitions along, whose default title bar has a close button
+/// only; Ubuntu's own default (minimise, maximise, close) is not among them. GTK draws the title bar
+/// on GNOME with Wayland, so the window could not be minimised or maximised. Asks the desktop itself,
+/// without the AppImage's definitions, and tells GTK. After GTK has started.
+#[cfg(target_os = "linux")]
+pub fn use_desktop_title_buttons() {
+    let Some(appdir) =
+        std::env::var_os("APPDIR").filter(|_| std::env::var_os("APPIMAGE").is_some())
+    else {
+        return;
+    };
+    let mut cmd = std::process::Command::new("gsettings");
+    cmd.args(["get", "org.gnome.desktop.wm.preferences", "button-layout"]);
+    crate::commands::self_install::without_appimage_env(&mut cmd, true);
+    if let Some(dirs) = std::env::var_os("XDG_DATA_DIRS") {
+        let own: Vec<_> = std::env::split_paths(&dirs)
+            .filter(|d| !d.starts_with(&appdir) && !d.as_os_str().is_empty())
+            .collect();
+        match std::env::join_paths(&own) {
+            Ok(v) if !own.is_empty() => cmd.env("XDG_DATA_DIRS", v),
+            _ => cmd.env_remove("XDG_DATA_DIRS"),
+        };
+    }
+    let Ok(out) = cmd.output() else { return };
+    let Some(layout) = title_buttons(&String::from_utf8_lossy(&out.stdout)) else {
+        return;
+    };
+    if let Some(settings) = gtk::Settings::default() {
+        use gtk::prelude::GtkSettingsExt;
+        settings.set_gtk_decoration_layout(Some(&layout));
+    }
+}
+
+/// `gsettings get`'s answer (`':minimize,maximize,close'`) as a button layout; None for anything else.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn title_buttons(answer: &str) -> Option<String> {
+    let v = answer.trim().strip_prefix('\'')?.strip_suffix('\'')?;
+    let known = |c: char| c.is_ascii_lowercase() || matches!(c, ':' | ',' | '-');
+    (v.contains(':') && v.len() < 128 && v.chars().all(known)).then(|| v.to_string())
+}
+
+/// `TMPDIR` as the user has it. The launcher (PS5Upload.sh) gives the AppImage a folder of its own
+/// to unpack into, which is not where the app's own temporary files belong. Before any thread runs.
+#[cfg(target_os = "linux")]
+pub fn restore_tmpdir() {
+    let Some(was) = std::env::var_os("PS5UPLOAD_TMPDIR") else {
+        return;
+    };
+    std::env::remove_var("PS5UPLOAD_TMPDIR");
+    if was.is_empty() {
+        std::env::remove_var("TMPDIR");
+    } else {
+        std::env::set_var("TMPDIR", was);
+    }
+}
+
 /// Restart once with system libraries preloaded (the same process: exec replaces it, so the
 /// AppImage runtime still waits for it): the system's libwayland-client when `wayland_preload`
 /// says so, and the system's libva when `linux_va::libva_preload` does (#996: the AppImage's own
@@ -1113,6 +1169,21 @@ fn nvidia_driver_loaded() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_title_buttons_come_from_a_plain_answer_only() {
+        assert_eq!(
+            super::title_buttons("':minimize,maximize,close'\n").as_deref(),
+            Some(":minimize,maximize,close")
+        );
+        assert_eq!(
+            super::title_buttons("'appmenu:close'").as_deref(),
+            Some("appmenu:close")
+        );
+        assert_eq!(super::title_buttons(""), None);
+        assert_eq!(super::title_buttons("No such schema"), None);
+        assert_eq!(super::title_buttons("'close'"), None);
+    }
 
     #[test]
     fn the_appimage_preloads_the_system_wayland_only_where_it_must() {

@@ -692,6 +692,35 @@ pub(crate) enum Cmd {
     Mapped(Option<(SocketAddr, SocketAddr, &'static str)>),
 }
 
+/// A room open on the router for as long as this lives. It closes when dropped, so a hosting task
+/// that ends early (a panic, the runtime going away) does not leave its port open.
+pub(crate) struct OpenRoom {
+    cmd: mpsc::UnboundedSender<Cmd>,
+    room: String,
+}
+
+impl OpenRoom {
+    pub(crate) fn new(cmd: &mpsc::UnboundedSender<Cmd>, room: String, kind: Kind) -> Self {
+        let _ = cmd.send(Cmd::RoomOpen(room.clone(), kind));
+        Self {
+            cmd: cmd.clone(),
+            room,
+        }
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.room
+    }
+}
+
+impl Drop for OpenRoom {
+    fn drop(&mut self) {
+        let _ = self
+            .cmd
+            .send(Cmd::RoomClose(std::mem::take(&mut self.room)));
+    }
+}
+
 /// The engine's certificate and its fingerprint (one per engine run).
 pub(crate) fn cert() -> Option<&'static (DtlsCert, String)> {
     static C: OnceLock<Option<(DtlsCert, String)>> = OnceLock::new();
@@ -3618,5 +3647,18 @@ mod network_change {
         let both: Vec<_> = d.addrs().map(|a| a.ip()).collect();
         assert_eq!(both, [home, cafe]);
         assert!(d.socks.len() <= 2, "a place that is free is used again");
+    }
+
+    /// A hosting task cut short closes its room: the last step it would have taken never runs.
+    #[tokio::test]
+    async fn a_room_closes_when_the_task_that_hosts_it_is_cut_short() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let host = tokio::spawn(async move {
+            let _room = OpenRoom::new(&tx, "r1".into(), Kind::Join);
+            std::future::pending::<()>().await;
+        });
+        assert!(matches!(rx.recv().await, Some(Cmd::RoomOpen(r, _)) if r == "r1"));
+        host.abort();
+        assert!(matches!(rx.recv().await, Some(Cmd::RoomClose(r)) if r == "r1"));
     }
 }

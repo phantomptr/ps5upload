@@ -126,3 +126,18 @@ export async function retakeEngineQueueHold(host: string): Promise<void> {
     if (waited) hold.turn.onWaiting(false);
   }
 }
+
+/** The console at `from` answers at `to` now: the engine's own queue takes what waits there along
+ *  (`POST /api/queue/moved`), after proving for itself that it is the same console. An older engine
+ *  has no such route, and one that can't prove it changes nothing: the items then wait at the old
+ *  address, as before. Resolves to how many moved. */
+export async function moveEngineQueue(from: string, to: string): Promise<number> {
+  try {
+    const res = await post("/api/queue/moved", { from, to });
+    if (!res.ok) return 0;
+    const body = (await res.json().catch(() => null)) as { moved?: unknown } | null;
+    return Array.isArray(body?.moved) ? body.moved.length : 0;
+  } catch {
+    return 0;
+  }
+}

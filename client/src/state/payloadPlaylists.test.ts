@@ -68,8 +68,8 @@ describe("the playlist runner", () => {
       playlists: [playlist([step("console:/data/elf/ftpsrv.elf"), step("remote://nas-1a2b/elf/hush.elf")])],
     });
     await usePayloadPlaylistsStore.getState().run("p1", HOST, 9021);
-    expect(sendConsolePayload).toHaveBeenCalledWith(HOST, "/data/elf/ftpsrv.elf", 9021);
-    expect(sendPayloadChecked).toHaveBeenCalledWith(HOST, "remote://nas-1a2b/elf/hush.elf", 9021);
+    expect(sendConsolePayload).toHaveBeenCalledWith(HOST, "/data/elf/ftpsrv.elf", 9021, false);
+    expect(sendPayloadChecked).toHaveBeenCalledWith(HOST, "remote://nas-1a2b/elf/hush.elf", 9021, false);
     expect(runStatusForHost(usePayloadPlaylistsStore.getState(), HOST)).toMatchObject({
       kind: "done",
       successCount: 2,
@@ -102,19 +102,20 @@ describe("the playlist runner", () => {
     sendPayloadChecked.mockClear();
     await store.run("p1", HOST, 9021, { auto: auto({ running: ["payload.elf"] }) });
     expect(sendPayloadChecked).toHaveBeenCalledTimes(1);
-    expect(sendPayloadChecked).toHaveBeenCalledWith(HOST, "/elf/ftpsrv.elf", 9021);
+    expect(sendPayloadChecked).toHaveBeenCalledWith(HOST, "/elf/ftpsrv.elf", 9021, true);
 
-    // Run, by a person: everything goes.
+    // Run, by a person: everything goes, and may go through Payload Manager (#903).
     sendPayloadChecked.mockClear();
     await store.run("p1", HOST, 9021);
     expect(sendPayloadChecked).toHaveBeenCalledTimes(2);
+    expect(sendPayloadChecked).toHaveBeenCalledWith(HOST, "/elf/kstuff.elf", 9021, false);
   });
 
   it("an automatic run sends kstuff again after the console restarted", async () => {
     rememberKernelSend(HOST, "kstuff", Date.now() - 2 * 3_600_000);
     usePayloadPlaylistsStore.setState({ playlists: [playlist([step("/elf/kstuff.elf")])] });
     await usePayloadPlaylistsStore.getState().run("p1", HOST, 9021, { auto: auto() });
-    expect(sendPayloadChecked).toHaveBeenCalledWith(HOST, "/elf/kstuff.elf", 9021);
+    expect(sendPayloadChecked).toHaveBeenCalledWith(HOST, "/elf/kstuff.elf", 9021, true);
   });
 
   it("an automatic run skips a payload the process list shows", async () => {
@@ -145,8 +146,8 @@ describe("the playlist runner", () => {
       .getState()
       .run("p1", HOST, 9021, { auto: auto({ running: ["ftpsrv.elf", "payload.elf"] }) });
     expect(sendPayloadChecked.mock.calls).toEqual([
-      [OTHER, "/elf/ftpsrv.elf", 9021],
-      [OTHER, "/elf/kstuff.elf", 9021],
+      [OTHER, "/elf/ftpsrv.elf", 9021, true],
+      [OTHER, "/elf/kstuff.elf", 9021, true],
     ]);
   });
 });

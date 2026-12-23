@@ -30,6 +30,7 @@
 #include "path_policy.h"
 #include "pkg_info.h"
 #include "pkg_name.h"
+#include "pkg_parts.h"
 #include "runtime.h"
 #include "pkg_install_logic.h"
 #include "sigpipe_guard.h"
@@ -187,11 +188,30 @@ static int open_checked(const char *path, char *norm, size_t cap, struct stat *s
     return fd;
 }
 
-static int read_pkg(const char *path, char *norm, size_t cap, pkg_info_t *info, uint64_t *size, int *fd_out,
+/* A cause with a file's name in it ("pkg_part_missing: Game_2.pkg") has to outlive the call that
+ * found it: the callers pass a cause on as a plain string. The last few are kept. */
+static const char *keep_cause(const char *text) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static char kept[16][PKG_PARTS_WHY_MAX];
+    static unsigned next;
+    char *k;
+    pthread_mutex_lock(&mu);
+    k = kept[next++ % 16];
+    snprintf(k, PKG_PARTS_WHY_MAX, "%s", text);
+    pthread_mutex_unlock(&mu);
+    return k;
+}
+
+/* Reads the package at `path`. The first part of a set (#1317, pkg_parts.h) is read as the whole
+ * package, and refused when the set is not whole. *set_out (NULL: not wanted) is the package to read
+ * more of; the caller frees it. */
+static int read_pkg(const char *path, char *norm, size_t cap, pkg_info_t *info, uint64_t *size, pkg_parts_t **set_out,
                     const char **cause) {
     struct stat st;
     int http = 0, fd;
+    unsigned i;
     const char *bad;
+    pkg_parts_t *set;
     if (!pkg_ends_with_ci(path, ".pkg")) {
         *cause = "pkg_not_pkg";
         return 400;
@@ -199,14 +219,50 @@ static int read_pkg(const char *path, char *norm, size_t cap, pkg_info_t *info, 
     fd = open_checked(path, norm, cap, &st, &http, cause);
     if (fd < 0) return http;
     *size = (uint64_t)st.st_size;
-    bad = pkg_info_read(fd_read, &fd, *size, info);
-    if (bad) {
+    if (set_out) *set_out = NULL;
+    /* A link is never a set: it is read as before, as the one file it points at. */
+    set = pkg_parts_find(norm, &bad);
+    if (set) {
+        char *part = malloc(PKG_PARTS_PATH_MAX), *why = malloc(PKG_PARTS_WHY_MAX);
+        int refused = 0;
         close(fd);
+        fd = -1;
+        if (!part || !why) {
+            *cause = "out_of_memory";
+            refused = 500;
+        }
+        /* the same rule for every part as for the file that was named */
+        for (i = 1; i < pkg_parts_count(set) && !refused; i++) {
+            const ava1_data_cfg_t *cfg = ava1_data_cfg();
+            if (pkg_parts_path(set, i, part, PKG_PARTS_PATH_MAX) == 0 && !path_in_protected(part) &&
+                cfg->may_read(part, 0))
+                continue;
+            *cause = "path_not_allowed";
+            refused = 403;
+        }
+        if (!refused && pkg_parts_check(set, why, PKG_PARTS_WHY_MAX) != 0) {
+            *cause = keep_cause(why);
+            refused = 400;
+        }
+        free(part);
+        free(why);
+        if (refused) {
+            pkg_parts_free(set);
+            return refused;
+        }
+        *size = pkg_parts_total(set);
+        bad = pkg_info_read(pkg_parts_read, set, *size, info);
+    } else {
+        bad = pkg_info_read(fd_read, &fd, *size, info);
+    }
+    if (fd >= 0) close(fd);
+    if (bad) {
+        pkg_parts_free(set);
         *cause = bad;
         return strcmp(bad, "pkg_no_memory") == 0 ? 500 : 400;
     }
-    if (fd_out) *fd_out = fd;
-    else close(fd);
+    if (set_out) *set_out = set;
+    else pkg_parts_free(set);
     return 200;
 }
 
@@ -294,11 +350,15 @@ static void put_str(char *out, size_t cap, size_t *at, const char *key, const ch
 int webui_pkg_info_json(const char *path, char *out, size_t cap, const char **cause) {
     char norm[1024];
     pkg_info_t info;
+    pkg_parts_t *set = NULL;
     uint64_t size = 0;
     size_t at = 0;
     int st, k;
-    st = read_pkg(path, norm, sizeof norm, &info, &size, NULL, cause);
+    unsigned parts;
+    st = read_pkg(path, norm, sizeof norm, &info, &size, &set, cause);
     if (st != 200) return st;
+    parts = set ? pkg_parts_count(set) : 1;
+    pkg_parts_free(set);
     if (cap < 64) {
         *cause = "internal";
         return 500;
@@ -315,12 +375,12 @@ int webui_pkg_info_json(const char *path, char *out, size_t cap, const char **ca
     put_str(out, cap, &at, "fw", info.fw, 1);
     k = snprintf(out + at, cap - at,
                  ",\"size\":%llu,\"fake\":%s,\"icon\":%s,\"installed\":%s,\"image_mounted\":%s,\"staged\":%s,"
-                 "\"installing\":%s}",
+                 "\"installing\":%s,\"parts\":%u}",
                  (unsigned long long)size, info.fih && info.fake ? "true" : "false", info.icon_len ? "true" : "false",
                  is_game(&info) && app_installed(info.title_id) ? "true" : "false",
                  is_game(&info) && image_mounted(info.title_id) ? "true" : "false",
                  "false" /* staged: a drive's package installs where it is now (#1073); kept for old pages */,
-                 webui_pkg_installing() ? "true" : "false");
+                 webui_pkg_installing() ? "true" : "false", parts);
     if (k < 0 || (size_t)k >= cap - at) {
         *cause = "internal";
         return 500;
@@ -331,31 +391,40 @@ int webui_pkg_info_json(const char *path, char *out, size_t cap, const char **ca
 int webui_pkg_icon(const char *path, uint8_t **png, size_t *len, const char **cause) {
     char norm[1024];
     pkg_info_t info;
+    pkg_parts_t *set = NULL;
     uint64_t size = 0;
-    int fd = -1, st;
+    int fd = -1, st, rc;
     *png = NULL;
     *len = 0;
-    st = read_pkg(path, norm, sizeof norm, &info, &size, &fd, cause);
+    st = read_pkg(path, norm, sizeof norm, &info, &size, &set, cause);
     if (st != 200) return st;
     if (!info.icon_len) {
-        close(fd);
+        pkg_parts_free(set);
         *cause = "pkg_no_icon";
         return 404;
     }
     *png = malloc(info.icon_len);
     if (!*png) {
-        close(fd);
+        pkg_parts_free(set);
         *cause = "out_of_memory";
         return 500;
     }
-    if (fd_read(&fd, info.icon_off, *png, info.icon_len) != 0) {
-        close(fd);
+    if (set) {
+        rc = pkg_parts_read(set, info.icon_off, *png, info.icon_len);
+    } else {
+        struct stat sb;
+        int http = 0;
+        fd = open_checked(path, norm, sizeof norm, &sb, &http, cause);
+        rc = fd >= 0 ? fd_read(&fd, info.icon_off, *png, info.icon_len) : -1;
+        if (fd >= 0) close(fd);
+    }
+    pkg_parts_free(set);
+    if (rc != 0) {
         free(*png);
         *png = NULL;
         *cause = "read_failed";
         return 500;
     }
-    close(fd);
     *len = info.icon_len;
     return 200;
 }
@@ -396,7 +465,12 @@ static int lock_take(ava1_op_ctx_t *c, const char *title, const char *title_id) 
     return -1;
 }
 
-static void lock_release(void) { (void)mesh_console_lock(0, INSTALL_LOCK, NULL, 0, NULL, 0, NULL, 0); }
+static int g_lock_held; /* 0: the app that asked holds it for this install (parts_of) */
+
+static void lock_release(void) {
+    g_lock_held = 0;
+    (void)mesh_console_lock(0, INSTALL_LOCK, NULL, 0, NULL, 0, NULL, 0);
+}
 
 /* The lock held for the install that runs (one at a time: g_installing), renewed while it runs. */
 static char g_lock_title[128], g_lock_tid[16];
@@ -406,11 +480,12 @@ static int lock_hold(ava1_op_ctx_t *c, const char *title, const char *title_id) 
     snprintf(g_lock_title, sizeof g_lock_title, "%s", title ? title : "");
     snprintf(g_lock_tid, sizeof g_lock_tid, "%s", title_id ? title_id : "");
     g_lock_renewed = now_ms();
-    return lock_take(c, g_lock_title, g_lock_tid);
+    g_lock_held = lock_take(c, g_lock_title, g_lock_tid) == 0;
+    return g_lock_held ? 0 : -1;
 }
 
 static void lock_renew(void) {
-    if (now_ms() - g_lock_renewed < INSTALL_LOCK_RENEW_MS) return;
+    if (!g_lock_held || now_ms() - g_lock_renewed < INSTALL_LOCK_RENEW_MS) return;
     g_lock_renewed = now_ms();
     /* our own lock renews; a device that forced it away keeps it (Sony's install goes on anyway) */
     {
@@ -897,8 +972,9 @@ static void finish_verdict(ava1_op_ctx_t *c, const pkg_info_t *info) {
 
 /* Follows the serve session until Sony has read every byte of the package: exact coverage, never a
  * sum of bytes sent (re-reads would end it early: memory stream-delivery-coverage-not-sum), never
- * the daemon's "accepted". 1 complete, 0 failed (message set), -2 cancelled on the console (#1017). */
-static int watch_stream(ava1_op_ctx_t *c, const char *session, uint64_t total) {
+ * the daemon's "accepted". 1 complete, 0 failed (message set: `lost` when what serves it is gone), -2
+ * cancelled on the console (#1017). */
+static int watch_stream(ava1_op_ctx_t *c, const char *session, uint64_t total, const char *lost) {
     char err[48], state[16];
     uint64_t covered = 0, shown = 0;
     long long last_move = now_ms(), last_answer = now_ms();
@@ -914,7 +990,7 @@ static int watch_stream(ava1_op_ctx_t *c, const char *session, uint64_t total) {
         if (!r) {
             /* the SMB daemon gone (or the session with it): Sony cannot read the rest */
             if (now_ms() - last_answer >= DAEMON_LOST_MS || !strcmp(err, "unknown_job")) {
-                ava1_op_message(c, "pkg_install_stream_failed");
+                ava1_op_message(c, "%s", lost);
                 return 0;
             }
             continue;
@@ -936,7 +1012,7 @@ static int watch_stream(ava1_op_ctx_t *c, const char *session, uint64_t total) {
         }
         if (total && covered >= total) return 1;
         if (strcmp(state, "serving") != 0) {
-            ava1_op_message(c, "pkg_install_stream_failed");
+            ava1_op_message(c, "%s", lost);
             return 0;
         }
         if (now_ms() - last_move >= STALL_MS) {
@@ -985,15 +1061,54 @@ static void name_outcome(ava1_op_ctx_t *c, const char *renamed, const char *kept
     if (kept) fprintf(stderr, "[pkg] the name could not be changed (%s); it installs with its own\n", kept);
 }
 
+/* Room for a game of `size` somewhere Sony may put it: internal storage or an extended drive (the
+ * person's choice in Settings, which is not read here). Only when neither has it is it refused. */
+static int install_room(uint64_t size) {
+    static const char *const at[] = { "/user", "/mnt/ext0", "/mnt/ext1" };
+    struct statvfs sv;
+    unsigned i, seen = 0;
+    for (i = 0; i < sizeof at / sizeof at[0]; i++) {
+        if (statvfs(at[i], &sv) != 0) continue;
+        seen++;
+        if (statvfs_avail_bytes(&sv) >= size + WEBUI_PKG_STAGE_MARGIN) return 1;
+    }
+    return !seen;
+}
+
+/* The job's lease names the game and covers every part, so none is deleted or moved while Sony reads
+ * the set (leases.h). */
+static void note_parts(const char *first, const pkg_parts_t *set, const pkg_info_t *info) {
+    unsigned n = pkg_parts_count(set), i;
+    size_t cap = (size_t)n * PKG_PARTS_PATH_MAX, at = 0;
+    char *list = n <= LEASE_PARTS_MAX ? malloc(cap) : NULL;
+    for (i = 1; list && i < n; i++) {
+        if (pkg_parts_path(set, i, list + at, cap - at - 1) != 0) continue;
+        at += strlen(list + at);
+        list[at++] = '\n';
+    }
+    if (list) list[at] = '\0';
+    lease_runtime_install_info(first, valid_title_id(info->title_id) ? info->title_id : "", info->title);
+    lease_runtime_install_parts(first, list);
+    free(list);
+}
+
 /* The install of a package on a share, served from it to Sony's installer. Anything that fails
  * before Sony has the package ends with "pkg_install_stream_unavailable: <why>": the queue then
  * copies it in and installs that (cq_stream_falls_back). The caller holds g_installing. `rename`
  * (NULL: none): Name on the PS5, made in what Sony reads (the SMB daemon lays the renamed bytes
  * over the share's, smbd_serve.h); when it can't be, the package installs with its own name and
- * the result says why (name_outcome). */
-static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, const char *rename, int rename_all,
-                          int *locked) {
-    char err[64], session[24] = "", name[48] = "", url[160], job[64] = "";
+ * the result says why (name_outcome).
+ *
+ * `set` (NULL: a share): the package in parts on the PS5 (#1317) whose first part is `src`, served
+ * the same way by the same daemon. The parts are only read, whatever happens, and nothing is ever
+ * copied instead: a failure before Sony has it is "pkg_install_parts_unavailable: <why>", one after
+ * is "pkg_install_parts_stopped" (the helper's daemon is gone: rest mode, a crash; or a part or its
+ * drive is). `own_lock` = 0: the app that asked holds the install lock itself, as for all its
+ * installs. */
+static int stream_install(ava1_op_ctx_t *c, const char *src, const pkg_parts_t *set, int replace, const char *rename,
+                          int rename_all, int own_lock, int *locked) {
+    const char *unavailable = set ? "pkg_install_parts_unavailable" : "pkg_install_stream_unavailable";
+    char err[PKG_PARTS_WHY_MAX], session[24] = "", name[48] = "", url[160], job[64] = "";
     char *rep;
     pkg_info_t *info = calloc(1, sizeof *info);
     uint64_t size = 0, port = 0;
@@ -1005,10 +1120,12 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, const 
         return AVA1_ERR_INTERNAL;
     }
     ava1_op_message(c, "pkg_install_stream_opening");
-    rep = webui_smb_serve_start(src, rename, rename_all, err, sizeof err);
+    rep = set ? webui_smb_serve_parts(src, err, sizeof err)
+              : webui_smb_serve_start(src, rename, rename_all, err, sizeof err);
     if (!rep) {
-        if (share_refused(err)) ava1_op_message(c, "%s", !strcmp(err, "not_a_pkg") ? "pkg_bad_header" : err);
-        else ava1_op_message(c, "pkg_install_stream_unavailable: %s", err);
+        if (set && !strncmp(err, "pkg_part_", 9)) ava1_op_message(c, "%s", err); /* changed since it was checked */
+        else if (!set && share_refused(err)) ava1_op_message(c, "%s", !strcmp(err, "not_a_pkg") ? "pkg_bad_header" : err);
+        else ava1_op_message(c, "%s: %s", unavailable, err);
         free(info);
         return AVA1_ERR_IO;
     }
@@ -1038,7 +1155,11 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, const 
     }
     free(rep);
     if (!session[0] || !port || port > 65535 || !size || !name[0]) {
-        ava1_op_message(c, "pkg_install_stream_unavailable: bad_reply");
+        ava1_op_message(c, "%s: bad_reply", unavailable);
+        goto stop;
+    }
+    if (set && size != pkg_parts_total(set)) {
+        ava1_op_message(c, "%s: parts_changed", unavailable);
         goto stop;
     }
     if (install_guard(info, replace, &cause) != 200) {
@@ -1047,15 +1168,16 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, const 
         goto stop;
     }
     /* No staging copy: the console needs room for the installed game only, not twice its size. */
-    if (statvfs("/user", &sv) == 0 && statvfs_avail_bytes(&sv) < size + WEBUI_PKG_STAGE_MARGIN) {
-        ava1_op_message(c, "pkg_install_no_space: %llu", (unsigned long long)(size + WEBUI_PKG_STAGE_MARGIN));
+    if (set ? !install_room(size) : statvfs("/user", &sv) == 0 && statvfs_avail_bytes(&sv) < size + WEBUI_PKG_STAGE_MARGIN) {
+        ava1_op_message(c, "%s: %llu", set ? "pkg_install_parts_no_space" : "pkg_install_no_space",
+                        (unsigned long long)(size + WEBUI_PKG_STAGE_MARGIN));
         goto stop;
     }
-    if (lock_hold(c, info->title, valid_title_id(info->title_id) ? info->title_id : "") != 0) {
+    if (own_lock && lock_hold(c, info->title, valid_title_id(info->title_id) ? info->title_id : "") != 0) {
         status = AVA1_ERR_BUSY;
         goto stop;
     }
-    *locked = 1;
+    *locked = own_lock;
     announce_started(info);
     announced = 1;
     if (ava1_op_cancelled(c)) {
@@ -1066,27 +1188,28 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, int replace, const 
     ava1_op_set_total(c, 0, size);
     ava1_op_message(c, "pkg_install_starting");
     if (ensure_daemon(&cause) != 0) {
-        ava1_op_message(c, "pkg_install_stream_unavailable: %s", cause);
+        ava1_op_message(c, "%s: %s", unavailable, cause);
         goto stop;
     }
     /* Sony refuses a source of 128 bytes or more (memory install-url-length-limit): ~60 here */
     if (snprintf(url, sizeof url, "http://127.0.0.1:%u/%s/%s", (unsigned)port, session, name) >= 128) {
-        ava1_op_message(c, "pkg_install_stream_unavailable: url_too_long");
+        ava1_op_message(c, "%s: url_too_long", unavailable);
         goto stop;
     }
     if (!start_install(c, "url", url, valid_title_id(info->title_id) ? info->title_id : "", job, sizeof job)) {
         /* the daemon busy with an app's install waits (the queue tries again); else copy it in */
         if (strcmp(g_why, "pkg_install_daemon_busy") == 0) status = AVA1_ERR_BUSY;
-        else ava1_op_message(c, "pkg_install_stream_unavailable: %s", g_why);
+        else ava1_op_message(c, "%s: %s", unavailable, g_why);
         goto stop;
     }
     /* From here Sony owns the install: only a cancel on the console stops it (#1017), and the
      * session serves until it is done. */
-    fprintf(stderr, "[pkg] stream install of %s from a share: job %s\n", info->title_id, job);
+    fprintf(stderr, "[pkg] stream install of %s from %s: job %s\n", info->title_id,
+            set ? "its parts" : "a share", job);
     taken_set(info);
     ava1_op_message(c, "pkg_install_installing");
     {
-        int w = watch_stream(c, session, size);
+        int w = watch_stream(c, session, size, set ? "pkg_install_parts_stopped" : "pkg_install_stream_failed");
         if (w != 1) {
             if (w == -2) webui_smb_serve_stop(session); /* the console no longer reads it */
             announce_ended(info, 0);
@@ -1133,7 +1256,8 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     const char *install_path;
     char *rename = NULL;
     int st, status = AVA1_ERR_IO, delivered = 0, took = 0, rc, keep_copy = 0, smb = 0, locked = 0, announced = 0;
-    int cancelled_on_console = 0;
+    int cancelled_on_console = 0, asked_parts;
+    pkg_parts_t *set = NULL;
     (void)arg;
     (void)n;
     /* Before the check: `out` reads both, and with another buffer not allocated they were read
@@ -1145,7 +1269,10 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
         status = AVA1_ERR_INTERNAL;
         goto out;
     }
-    if (!fsj_json_str((const char *)args, "path", src, 1024) || !src[0]) {
+    /* {"parts_of": <first part>} (#1317): an app's install of a package in parts. It is not "path", so
+     * a helper from before this refuses it (pkg_install_missing_path) and never installs one part. */
+    asked_parts = fsj_json_str((const char *)args, "parts_of", src, 1024) && src[0] == '/';
+    if (!asked_parts && (!fsj_json_str((const char *)args, "path", src, 1024) || !src[0])) {
         ava1_op_message(c, "pkg_install_missing_path");
         status = AVA1_ERR_PROTOCOL;
         goto out;
@@ -1158,14 +1285,22 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
     (void)fsj_json_u64((const char *)args, "rename_all", &rename_all);
     smb = !strncmp(src, "smb://", 6);
     if (!smb) {
-        st = read_pkg(src, norm, 1024, &info, &size, NULL, &cause);
+        st = read_pkg(src, norm, 1024, &info, &size, &set, &cause);
         if (st != 200) {
             ava1_op_message(c, "%s", cause);
             status = st == 403 ? AVA1_ERR_PATH : AVA1_ERR_IO;
             goto out;
         }
+        if (set && pkg_parts_count(set) < 2 && !asked_parts) {
+            pkg_parts_free(set); /* one file: installed from its path, as before */
+            set = NULL;
+        }
+        if (asked_parts && !set) {
+            ava1_op_message(c, "not_a_file"); /* a link: never a set */
+            goto out;
+        }
     }
-    if (!smb && remove_after &&!pkg_needs_staging(norm) && !strncmp(norm, WEBUI_PKG_STAGE_DIR "/", sizeof WEBUI_PKG_STAGE_DIR) &&
+    if (!smb && !set && remove_after && !pkg_needs_staging(norm) && !strncmp(norm, WEBUI_PKG_STAGE_DIR "/", sizeof WEBUI_PKG_STAGE_DIR) &&
         !strchr(norm + sizeof WEBUI_PKG_STAGE_DIR, '/')) {
         /* the Library's copy of a package from a share: removed like a staging copy, also when the
          * install is refused (only a file directly in the staging folder, never any other package) */
@@ -1191,8 +1326,14 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
         goto out;
     }
     if (smb) {
-        status = stream_install(c, src, replace != 0, rename && rename[0] ? rename : NULL, rename_all != 0, &locked);
+        status = stream_install(c, src, NULL, replace != 0, rename && rename[0] ? rename : NULL, rename_all != 0, 1,
+                                &locked);
         if (status == AVA1_STATUS_OK) delivered = 1;
+        goto out;
+    }
+    if (set) {
+        note_parts(src, set, &info); /* by the name the guard noted */
+        status = stream_install(c, norm, set, replace != 0, NULL, 0, !asked_parts, &locked);
         goto out;
     }
     /* The queue's own copy of a package from a share, streaming having been impossible (#1140): the
@@ -1290,6 +1431,7 @@ out:
     free(staged);
     free(job);
     free(rename);
+    pkg_parts_free(set);
     return status;
 }
 

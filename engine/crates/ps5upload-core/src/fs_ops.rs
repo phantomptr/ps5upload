@@ -513,6 +513,143 @@ pub fn archive_extract(
     }
 }
 
+/// How an install the helper ran ended: `installed` (its files are on the PS5) or `delivered`
+/// (Sony has every byte, but nothing here can confirm it: an update, an add-on).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PartsInstall {
+    #[serde(default)]
+    pub verdict: String,
+    #[serde(default)]
+    pub title_id: String,
+    #[serde(default)]
+    pub content_id: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+/// The cause when the helper is from before installs from parts.
+pub const PARTS_UNSUPPORTED: &str = "pkg_install_parts_unsupported";
+
+/// Installs the package whose first part is `first` on the PS5 (#1317): the helper serves the set to
+/// Sony's installer as the one file it was, over the PS5's own loopback. The parts are only read.
+/// Progress and the running job go by `op_id`, as for the other long operations.
+///
+/// The set goes as `parts_of`, never `path`: a helper from before this has no such field and refuses
+/// ([`PARTS_UNSUPPORTED`]) instead of installing the first part alone.
+pub fn install_parts(
+    addr: &str,
+    first: &str,
+    replace: bool,
+    op_id: u64,
+    io_timeout: std::time::Duration,
+) -> Result<PartsInstall> {
+    let mut body = serde_json::json!({ "parts_of": first });
+    if replace {
+        body["replace"] = 1.into();
+    }
+    match mgmt::run_op(
+        addr,
+        mgmt::ops::PKG_INSTALL,
+        &format!("PKG_INSTALL({first})"),
+        &serde_json::to_vec(&body).context("serialize pkg_install")?,
+        &mgmt::JobCall {
+            op_id,
+            subject: first,
+            deadline: io_timeout,
+        },
+    ) {
+        Ok(resp) => serde_json::from_slice(&resp).context("decode PKG_INSTALL result"),
+        Err(e) if is_cancel(&e, "pkg_install_cancelled") => bail!("cancelled"),
+        Err(e) if format!("{e:#}").contains("pkg_install_missing_path") => bail!(PARTS_UNSUPPORTED),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod install_parts_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    struct Helper {
+        sent: Mutex<Vec<(u16, serde_json::Value)>>,
+        answer: Result<&'static str, &'static str>,
+    }
+
+    impl mgmt::MgmtTransport for Helper {
+        fn call(
+            &self,
+            _: &str,
+            _: mgmt::Method,
+            _: &str,
+            _: &[u8],
+            _: std::time::Duration,
+        ) -> Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn run_job(
+            &self,
+            _: &str,
+            op: mgmt::JobOp,
+            _: &str,
+            body: &[u8],
+            _: &mgmt::JobCall<'_>,
+        ) -> Result<Option<Vec<u8>>> {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((op.id.into(), serde_json::from_slice(body)?));
+            match self.answer {
+                Ok(r) => Ok(Some(r.as_bytes().to_vec())),
+                Err(cause) => bail!("{cause}"),
+            }
+        }
+    }
+
+    fn run(
+        answer: Result<&'static str, &'static str>,
+        replace: bool,
+    ) -> (Result<PartsInstall>, serde_json::Value) {
+        let h = Arc::new(Helper {
+            sent: Mutex::default(),
+            answer,
+        });
+        let _g = mgmt::scoped_transport(h.clone());
+        let r = install_parts(
+            "192.0.2.1:9120",
+            "/mnt/usb0/G_0.pkg",
+            replace,
+            7,
+            std::time::Duration::from_secs(1),
+        );
+        let (op, body) = h.sent.lock().unwrap()[0].clone();
+        assert_eq!(op, 11);
+        (r, body)
+    }
+
+    #[test]
+    fn a_set_is_never_named_as_a_plain_path() {
+        let (r, body) = run(
+            Ok(r#"{"verdict":"installed","title_id":"PPSA00001"}"#),
+            false,
+        );
+        assert_eq!(r.unwrap().verdict, "installed");
+        assert_eq!(body, serde_json::json!({ "parts_of": "/mnt/usb0/G_0.pkg" }));
+        let (_, body) = run(Ok("{}"), true);
+        assert_eq!(body["replace"], 1);
+    }
+
+    #[test]
+    fn an_older_helper_and_a_refusal_keep_their_words() {
+        let (r, _) = run(Err("PKG_INSTALL: pkg_install_missing_path"), false);
+        assert_eq!(r.unwrap_err().to_string(), PARTS_UNSUPPORTED);
+        let (r, _) = run(Err("pkg_part_missing: G_2.pkg"), false);
+        assert!(r
+            .unwrap_err()
+            .to_string()
+            .contains("pkg_part_missing: G_2.pkg"));
+    }
+}
+
 #[cfg(test)]
 mod extract_top_tests {
     use super::*;
@@ -1291,7 +1428,7 @@ pub fn app_unregister_scoped(
     let body = serde_json::to_vec(&app_unregister_body(title_id, registration_only))
         .context("serialize app_unregister body")?;
     // On FW 13.60 the unregister repeats for two records and can run 10 s or more, and the
-    // helper then waits up to 10 s for the title's folders to go: 60 s deadline.
+    // helper then waits up to 10 s for the title's folders to go, 20 s for a package: 60 s deadline.
     let resp = mgmt::call_with(
         addr,
         m::APP_UNREGISTER,

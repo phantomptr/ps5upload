@@ -49,6 +49,20 @@ pub fn launch_elf(ip: &str, filename: &str, bytes: &[u8]) -> Result<(), String> 
             "nothing that looks like Payload Manager on :{PAYLOAD_MANAGER_PORT} (HTTP {status})"
         ));
     }
+    // For the next report: the two PS5 shutdowns whose logs we have (#903) both followed a launch
+    // this way on a console that had been in rest mode; the same launch on one just started was fine.
+    let seen = match crate::hw::hw_power(ip) {
+        Ok(p) => format!(
+            "on for {} min, {} wake(s) from rest seen by its helper",
+            p.operating_time_minutes, p.wakes
+        ),
+        Err(_) => "no helper answers there".to_string(),
+    };
+    crate::clog!(
+        Info,
+        "payload",
+        "{ip}: launching {filename} through Payload Manager (:{PAYLOAD_MANAGER_PORT}); {seen}"
+    );
     // Payload Manager files an upload under a folder it derives from the name,
     // and its delete clears that folder: "elfldr-ps5upload.elf" went into the
     // user's own "elfldr" folder, and cleaning up deleted their elfldr (found

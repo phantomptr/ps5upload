@@ -1,6 +1,76 @@
 --- a/crt/kernel.c
 +++ b/crt/kernel.c
-@@ -573,11 +573,15 @@
+@@ -139,6 +139,59 @@
+ 
+ 
+ /**
++ * ps5upload: one kernel read or write at a time in this process.
++ *
++ * Every copyin/copyout aims one shared pipe at its kernel address with two system calls and then
++ * moves the data with a third. Two threads at once can aim it over each other, and a write then lands
++ * at the address the other one was reading. Most callers hold the helper's own kernel_rw_lock, but
++ * dlopen() (rtld_sprx.c) reads the kernel from whichever thread calls it. So the lock is here, around
++ * each complete copyin/copyout, and around each look into the process cache. Never nested: nothing
++ * between a take and its give calls copyin, copyout or the cache. Taken inside kernel_rw_lock (this one
++ * is the innermost), never the other way round.
++ *
++ * A plain flag, since this runs before libraries are resolved and before threads exist. The wait is
++ * bounded: a fatal-signal handler may write the kernel (the dumper's pager restore) on top of a
++ * thread it interrupted in here, which will never give the lock back. After about 2 s the caller goes
++ * on without it, as every caller did before there was a lock.
++ **/
++#define KRW_SPINS    2000
++#define KRW_SLEEPS   2000
++#define KRW_SLEEP_NS 1000000
++
++static int krw_busy = 0;
++
++static int
++krw_take(void) {
++  struct {
++    long sec;
++    long nsec;
++  } ts = {0, KRW_SLEEP_NS};
++
++  for(int i=0; i<KRW_SPINS+KRW_SLEEPS; i++) {
++    if(!__atomic_load_n(&krw_busy, __ATOMIC_RELAXED) &&
++       !__atomic_exchange_n(&krw_busy, 1, __ATOMIC_ACQUIRE)) {
++      return 1;
++    }
++    if(i < KRW_SPINS) {
++      __asm__ __volatile__("pause");
++    } else {
++      __crt_syscall(SYS_nanosleep, &ts, 0);
++    }
++  }
++
++  return 0;
++}
++
++
++static void
++krw_give(int taken) {
++  if(taken) {
++    __atomic_store_n(&krw_busy, 0, __ATOMIC_RELEASE);
++  }
++}
++
++
++/**
+  * we need strcmp() before we can resolve symbols.
+  **/
+ static int
+@@ -224,7 +277,8 @@
+ }
+ 
+ 
+-static unsigned long
++/* ps5upload: called by kernel_iommu.c on first use (was static, and run at every start). */
++unsigned long
+ kernel_find_iommu_softc(void) {
+   unsigned long softc;
+   unsigned long kaddr;
+@@ -587,12 +641,16 @@
    KERNEL_ADDRESS_UTOKEN_FLAGS = KERNEL_ADDRESS_SECURITY_FLAGS + 0x8C;
    KERNEL_ADDRESS_PRISON0      = kernel_get_ucred_prison(0);
  
@@ -9,18 +79,175 @@
 -  }
 -  if(!(KERNEL_ADDRESS_IOMMU_SOFTC=kernel_find_iommu_softc())) {
 -    return -ENOSYS;
-+  /* ps5upload: best-effort. Upstream v0.43 returns -ENOSYS here, which stops
-+   * every payload before main() on a firmware where either search comes up
-+   * empty (reported on FW 5.50). Only two fallbacks need these values, and
-+   * both refuse without them: the IOMMU writes (kernel_iommu.c checks for a
-+   * missing softc) and kernel_proc_copyin/out's physical-address path (see
-+   * kernel_procio.c). Below FW 7.00 kernel_set_qaflags() uses no IOMMU. */
+-  }
++  /* ps5upload: best-effort. Upstream v0.43 returns -ENOSYS when this search or the IOMMU softc one
++   * comes up empty, which stops every payload before main() (reported on FW 5.50). Only two fallbacks
++   * need these values, and both refuse without them: the IOMMU writes (kernel_iommu.c) and
++   * kernel_proc_copyin/out's physical-address path (kernel_procio.c).
++   *
++   * The IOMMU softc is not looked for here: that search walks the kernel's data segment 8 bytes at a
++   * time and reads 0x48 behind everything that looks like a pointer, on every start of every payload,
++   * for a value only the qaflags/secflags/targetid/utokflags setters use. kernel_iommu.c looks for it on
++   * their first use. */
 +  KERNEL_ADDRESS_DMAP_BASE = kernel_find_dmap_base();
-+  if(KERNEL_ADDRESS_DMAP_BASE) {
-+    KERNEL_ADDRESS_IOMMU_SOFTC = kernel_find_iommu_softc();
-   }
  
    if(!KERNEL_DLSYM(0x1, __error)) {
+     if(!KERNEL_DLSYM(0x2001, __error)) {
+@@ -636,6 +694,8 @@
+ int
+ kernel_copyin(const void *uaddr, unsigned long kaddr, unsigned long len) {
+   kernel_pipebuf_t buf = {0};
++  int taken;
++  int err = -1;
+ 
+   if(!kaddr || !uaddr || !len) {
+     SET_ERRNO(EINVAL);
+@@ -644,8 +704,9 @@
+ 
+   buf.flags.reserved = 0x40000000;
+ 
++  taken = krw_take();
+   if(kernel_write(pipe_addr, &buf, sizeof(buf))) {
+-    return -1;
++    goto out;
+   }
+ 
+   buf.pbuf.size = 0x40000000;
+@@ -653,20 +714,27 @@
+   buf.pbuf.reserved = 0;
+ 
+   if(kernel_write(pipe_addr + 12, &buf, sizeof(buf))) {
+-    return -1;
++    goto out;
+   }
+ 
+   if(__crt_syscall(SYS_write, rw_pipe[1], uaddr, len) < 0) {
+-    return -1;
++    goto out;
+   }
+ 
+-  return 0;
++  err = 0;
++
++out:
++  krw_give(taken);
++
++  return err;
+ }
+ 
+ 
+ int
+ kernel_copyout(unsigned long kaddr, void *uaddr, unsigned long len) {
+   kernel_pipebuf_t buf = {0};
++  int taken;
++  int err = -1;
+ 
+   if(!kaddr || !uaddr || !len) {
+     SET_ERRNO(EINVAL);
+@@ -676,8 +744,9 @@
+   buf.flags.cnt = 0x40000000;
+   buf.flags.in = 0x40000000;
+ 
++  taken = krw_take();
+   if(kernel_write(pipe_addr, &buf, sizeof(buf))) {
+-    return -1;
++    goto out;
+   }
+ 
+   buf.pbuf.size = 0x40000000;
+@@ -685,14 +754,19 @@
+   buf.pbuf.reserved = 0;
+ 
+   if(kernel_write(pipe_addr + 12, &buf, sizeof(buf))) {
+-    return -1;
++    goto out;
+   }
+ 
+   if(__crt_syscall(SYS_read, rw_pipe[0], uaddr, len) < 0) {
+-    return -1;
++    goto out;
+   }
+ 
+-  return 0;
++  err = 0;
++
++out:
++  krw_give(taken);
++
++  return err;
+ }
+ 
+ int
+@@ -840,16 +914,23 @@
+   unsigned int other_pid = 0;
+   unsigned long addr = 0;
+   unsigned long next = 0;
++  int taken;
+ 
+   if(pid <= 0) {
+     pid = __crt_syscall(SYS_getpid);
+   }
+ 
++  taken = krw_take();
+   for(int i=0; i<PROC_CACHE_SIZE; i++) {
+     if(proc_cache[i].pid == pid) {
+-      return proc_cache[i].addr;
++      addr = proc_cache[i].addr;
++      break;
+     }
+   }
++  krw_give(taken);
++  if(addr) {
++    return addr;
++  }
+ 
+   if(kernel_copyout(KERNEL_ADDRESS_ALLPROC, &addr, sizeof(addr))) {
+     return 0;
+@@ -877,6 +958,7 @@
+     return 0;
+   }
+ 
++  taken = krw_take();
+   proc_cache_counter++;
+   if(proc_cache_counter >= PROC_CACHE_SIZE) {
+     proc_cache_counter = 0;
+@@ -884,6 +966,7 @@
+ 
+   proc_cache[proc_cache_counter].pid = pid;
+   proc_cache[proc_cache_counter].addr = addr;
++  krw_give(taken);
+ 
+   return addr;
+ }
+--- a/crt/kernel_iommu.c
++++ b/crt/kernel_iommu.c
+@@ -62,6 +62,14 @@
+   if(iommu_mmio_kaddr) {
+     return 0;
+   }
++  /* ps5upload: looked up here, on first use, instead of at every start (see kernel.c). The search
++   * needs the DMAP base to mean anything: without it these writes have no address to go to. */
++  if(!KERNEL_ADDRESS_DMAP_BASE) {
++    return -1;
++  }
++  if(!KERNEL_ADDRESS_IOMMU_SOFTC) {
++    KERNEL_ADDRESS_IOMMU_SOFTC = kernel_find_iommu_softc();
++  }
+   if(!KERNEL_ADDRESS_IOMMU_SOFTC) {
+     return -1;
+   }
+--- a/crt/kernel_iommu.h
++++ b/crt/kernel_iommu.h
+@@ -18,5 +18,9 @@
+ #pragma once
+ 
+ 
++/* ps5upload: found on first use, not in __kernel_init() (kernel.c). */
++unsigned long kernel_find_iommu_softc(void);
++
++
+ int kernel_iommu_copyin(const void *uaddr, unsigned long kaddr,
+ 			unsigned long len);
 --- a/crt/kernel_procio.c
 +++ b/crt/kernel_procio.c
 @@ -99,6 +99,11 @@
@@ -47,3 +274,60 @@
    for(unsigned long i=0; i<len; i+=plen) {
      if(kernel_proc_getpaddr(pid, addr + i, &paddr, &plen)) {
        return -1;
+--- a/crt/mdbg.c
++++ b/crt/mdbg.c
+@@ -88,29 +88,26 @@
+     return -1;
+   }
+ 
+-  if(kernel_set_ucred_authid(pid, SCE_AUTHID_COREDUMP)) {
+-    return -1;
+-  }
+-
+-  if(kernel_set_ucred_caps(pid, privcaps)) {
+-    return -1;
++  /* ps5upload: from the first write on, both are always put back, whatever failed in between. */
++  err = -1;
++  if(!kernel_set_ucred_authid(pid, SCE_AUTHID_COREDUMP) &&
++     !kernel_set_ucred_caps(pid, privcaps)) {
++    do {
++      res.len = res.status = 0;
++      if((err=__crt_syscall(SYS_mdbg_call, &cmd, args, &res)) == -1) {
++	break;
++      }
++      args->src += res.len;
++      args->dst += res.len;
++      args->len -= res.len;
++    } while(res.status != 0 && args->len && res.len);
+   }
+ 
+-  do {
+-    res.len = res.status = 0;
+-    if((err=__crt_syscall(SYS_mdbg_call, &cmd, args, &res)) == -1) {
+-      break;
+-    }
+-    args->src += res.len;
+-    args->dst += res.len;
+-    args->len -= res.len;
+-  } while(res.status != 0 && args->len && res.len);
+-
+   if(kernel_set_ucred_authid(pid, authid)) {
+-    return -1;
++    err = -1;
+   }
+   if(kernel_set_ucred_caps(pid, caps)) {
+-    return -1;
++    err = -1;
+   }
+ 
+   return err;
+--- a/crt/syscall.h
++++ b/crt/syscall.h
+@@ -33,6 +33,7 @@
+ #define SYS_setsockopt       105
+ #define SYS_stat             188
+ #define SYS_sysctl           202
++#define SYS_nanosleep        240
+ #define SYS___getcwd         326
+ #define SYS_mmap             477
+ #define SYS_lseek            478

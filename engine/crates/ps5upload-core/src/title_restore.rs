@@ -135,7 +135,7 @@ pub fn valid_title_id(id: &str) -> bool {
 }
 
 /// How long clear may take: Sony's uninstall (FW 13.60 repeats it for two records, 10 s or more),
-/// the helper's wait for the title's folders to go (up to 10 s) and its settle look (3 s).
+/// the helper's wait for the title's folders and package to go (up to 20 s) and its settle look (3 s).
 const CLEAR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 fn call(

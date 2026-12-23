@@ -32,10 +32,12 @@ export function pkgRows(info: PkgInfo): [string, string][] {
   return rows;
 }
 
-/** Whether "Name on the PS5" is offered for `info` (#1140): a fake PS5 package, or a PS4 one (#1170:
- *  the package itself says whether its name can change), that is not an update. */
+/** Whether "Name on the PS5" is offered for `info` (#1140; never one in parts, which are only read): a fake PS5 package, or a PS4 one (#1170).
+ *  An update too (#1318): one that holds a whole game's files, a backport for example, has a name
+ *  of its own, which the PS5 shows once it is installed. Reading the package tells whether it can
+ *  change; an update of only the changes has none, and then no field shows. */
 export function nameOffered(info: PkgInfo | null): boolean {
-  return !!info && (info.platform === "ps4" || (info.platform === "ps5" && info.fake)) && info.kind !== "patch";
+  return !!info && !((info.parts ?? 1) > 1) && (info.platform === "ps4" || (info.platform === "ps5" && info.fake));
 }
 
 /** The preview itself (props only: tests render it). */
@@ -93,6 +95,11 @@ export function PkgDialogView({
             </div>
           ))}
         </dl>
+      ) : null}
+      {info && (info.parts ?? 1) > 1 ? (
+        <p className="cw-dim" data-pkg-parts={info.parts}>
+          {t("cw_pkg_parts_note", { n: info.parts ?? 0 })}
+        </p>
       ) : null}
       {info?.fake ? <p className="cw-dim">{t("cw_pkg_fake_note")}</p> : null}
       {field ? <PkgNameView path={path} field={field} /> : null}

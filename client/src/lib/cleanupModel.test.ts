@@ -80,6 +80,26 @@ describe("cleanup model", () => {
     expect(toggle(new Set([1]), 1).size).toBe(0);
   });
 
+  it("offers a game the PS5 does not list, but only when it is picked by itself (#1319)", () => {
+    const game = item({ id: 20, cat: "G", state: "app_orphan", path: "/user/app/PPSA38500", title_id: "PPSA38500", default: true });
+    const meta = item({ id: 21, cat: "F", state: "appmeta_orphan", default: true });
+    const kept = item({ id: 22, cat: "G", state: "restore_pending", action: "none" });
+    const groups = groupItems([game, meta, kept]);
+    expect(groups.map((g) => [g.cat, g.items.map((i) => i.id).sort()])).toEqual([
+      ["F", [20, 21]],
+      ["G", [22]],
+    ]);
+    expect(isRemovable(game)).toBe(true);
+    expect(isRemovable(kept)).toBe(false);
+    // neither at first, whatever the helper says, nor by "Select all"
+    expect([...initialSelection([game, meta, kept])]).toEqual([21]);
+    expect([...setGroup(groups[0], new Set(), true)]).toEqual([21]);
+    expect(groupState(groups[0], new Set([21]))).toBe("all");
+    // unticking the group leaves the game as the person set it
+    expect([...setGroup(groups[0], new Set([20, 21]), false)]).toEqual([20]);
+    expect(selectionTotals([game, meta], toggle(new Set([21]), 20)).unlistedGames.map((i) => i.id)).toEqual([20]);
+  });
+
   it("names the items an apply removed, skipped and failed", () => {
     const st: CleanupApplyStatus = {
       ok: true,

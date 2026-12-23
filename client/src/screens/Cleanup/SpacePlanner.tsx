@@ -18,6 +18,7 @@ import { driveName } from "../../lib/cleanupText";
 import { formatBytes } from "../../lib/format";
 import {
   driveToken,
+  gamesWithCopy,
   gibText,
   parseSizeGib,
   planSpace,
@@ -419,7 +420,7 @@ export function SpacePlanner({
     // Another console's finished run keeps its result: only this console's own is cleared.
     if (run.host === null || run.host === host) useSpaceRunStore.getState().reset();
     try {
-      const collectionIds = new Set(Object.keys(useCollectionStore.getState().library?.games ?? {}).map((k) => k.toUpperCase()));
+      const collectionIds = gamesWithCopy(useCollectionStore.getState().library?.games);
       const running = new Set([...runningOn(useRunningAppsStore.getState(), host)].map((t) => t.toUpperCase()));
       const slot = libraryForHost(useLibraryStore.getState(), host);
       const addr = transferAddr(host);

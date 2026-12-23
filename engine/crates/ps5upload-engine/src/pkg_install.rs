@@ -2712,13 +2712,42 @@ pub(crate) enum InstalledState {
 
 /// The version is the PS4 form (`01.32`, [`read_installed_app_ver`]).
 pub(crate) fn read_installed_state(mgmt_addr: &str, title_id: &str) -> InstalledState {
-    use ps5upload_core::diagnostics::{appinfo_query, APPINFO_APP_VERSION_KEYS};
-    match appinfo_query(mgmt_addr, title_id, Some(APPINFO_APP_VERSION_KEYS)) {
+    use ps5upload_core::diagnostics::{appinfo_query, APPINFO_VERSION_KEYS};
+    match appinfo_query(mgmt_addr, title_id, Some(APPINFO_VERSION_KEYS)) {
         Err(_) => InstalledState::Unknown,
-        Ok(rows) => rows
-            .app_version()
-            .map_or(InstalledState::Absent, InstalledState::Installed),
+        // The helper answers "appinfo.db unreadable" as a reply with `ok: false` and no rows.
+        Ok(rows) if !rows.ok || rows.error.is_some() => InstalledState::Unknown,
+        // A PS5 title may say only CONTENT_VERSION: installed, with no PS4-form version.
+        Ok(rows) if rows.installed_version().is_some() => {
+            InstalledState::Installed(rows.app_version().unwrap_or_default())
+        }
+        Ok(_) => InstalledState::Absent,
     }
+}
+
+/// Whether the title's base package (`<root>/user/app/<id>/app.pkg`) is on the internal drive or
+/// a connected extended one. `None` when that could not be read, which is never "no".
+pub(crate) fn base_package_on_disk(addr: &str, title_id: &str) -> Option<bool> {
+    let volumes = ps5upload_core::volumes::list_volumes(addr).ok()?.volumes;
+    let roots = std::iter::once(String::new()).chain(
+        volumes
+            .into_iter()
+            .map(|v| v.path)
+            .filter(|p| p.starts_with("/mnt/ext")),
+    );
+    for root in roots {
+        let path = format!("{root}/user/app/{title_id}/app.pkg");
+        if ps5upload_core::fs_ops::fs_exists(addr, &path).ok()? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// For a title whose console record could not be read: whether an install may erase an installed
+/// copy. No only when its drives were read and have no package of it.
+pub(crate) fn may_be_installed(mgmt_addr: &str, title_id: &str) -> bool {
+    base_package_on_disk(mgmt_addr, title_id) != Some(false)
 }
 
 /// What the wait for an installed base game or add-on found.
@@ -7660,5 +7689,110 @@ mod stream_serve_tests {
         assert!(summary.contains("2 refused"), "{summary}");
         assert!(summary.contains("answered 404"), "{summary}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod installed_state_tests {
+    use super::*;
+    use ps5upload_core::mgmt::{m, scoped_transport, Method};
+    use serde_json::{json, Value};
+
+    type Answer = fn(Method, &Value) -> Result<Value, &'static str>;
+    struct Helper(Answer);
+    impl ps5upload_core::mgmt::MgmtTransport for Helper {
+        fn call(
+            &self,
+            _addr: &str,
+            method: Method,
+            label: &str,
+            body: &[u8],
+            _t: std::time::Duration,
+        ) -> anyhow::Result<Option<Vec<u8>>> {
+            let v = serde_json::from_slice(body).unwrap_or_default();
+            match (self.0)(method, &v) {
+                Ok(v) => Ok(Some(v.to_string().into_bytes())),
+                Err(cause) => Err(anyhow::Error::new(ps5upload_core::mgmt::MgmtError {
+                    label: label.into(),
+                    status: 1,
+                    cause: cause.into(),
+                })),
+            }
+        }
+    }
+
+    const ADDR: &str = "192.0.2.10";
+    const ID: &str = "PPSA38500";
+
+    fn state(answer: Answer) -> InstalledState {
+        let _t = scoped_transport(std::sync::Arc::new(Helper(answer)));
+        read_installed_state(ADDR, ID)
+    }
+
+    /// The helper reports an unreadable appinfo.db as a reply (`ok: false`, no rows). Read as "not
+    /// installed", it let a base game's reinstall erase the installed copy without a question.
+    #[test]
+    fn an_unreadable_database_is_never_not_installed() {
+        assert_eq!(
+            state(|_, _| Ok(json!({"ok": false, "error": "appinfo.db unreadable"}))),
+            InstalledState::Unknown
+        );
+        assert_eq!(state(|_, _| Err("busy")), InstalledState::Unknown);
+        assert_eq!(
+            state(|_, _| Ok(json!({"ok": true, "title_id": ID, "rows": []}))),
+            InstalledState::Absent
+        );
+        assert_eq!(
+            state(|_, _| Ok(json!({"ok": true, "rows": [{"key": "APP_VER", "val": "01.05"}]}))),
+            InstalledState::Installed("01.05".into())
+        );
+        // A PS5 title with its own version key only.
+        assert_eq!(
+            state(|_, _| Ok(
+                json!({"ok": true, "rows": [{"key": "CONTENT_VERSION", "val": "01.000.016"}]})
+            )),
+            InstalledState::Installed(String::new())
+        );
+    }
+
+    #[test]
+    fn the_drives_settle_what_the_database_could_not_say() {
+        let on_disk = |answer: Answer| {
+            let _t = scoped_transport(std::sync::Arc::new(Helper(answer)));
+            (base_package_on_disk(ADDR, ID), may_be_installed(ADDR, ID))
+        };
+        fn volumes() -> Value {
+            json!({"volumes": [{"path": "/mnt/ext1", "fs_type": "ufs", "mount_from": "",
+                "total_bytes": 1, "free_bytes": 1, "writable": true, "is_placeholder": false}]})
+        }
+        assert_eq!(
+            on_disk(|m, _| if m == m::FS_VOLUMES {
+                Ok(volumes())
+            } else {
+                Err("fs_stat_failed_errno_2")
+            }),
+            (Some(false), false)
+        );
+        assert_eq!(
+            on_disk(|m, b| {
+                if m == m::FS_VOLUMES {
+                    Ok(volumes())
+                } else if b["path"] == "/mnt/ext1/user/app/PPSA38500/app.pkg" {
+                    Ok(json!({"kind": "file", "size": 1, "mtime": 0, "mode": 0}))
+                } else {
+                    Err("fs_stat_failed_errno_2")
+                }
+            }),
+            (Some(true), true)
+        );
+        assert_eq!(
+            on_disk(|m, _| if m == m::FS_VOLUMES {
+                Ok(volumes())
+            } else {
+                Err("fs_stat_failed_errno_5")
+            }),
+            (None, true)
+        );
+        assert_eq!(on_disk(|_, _| Err("busy")), (None, true));
     }
 }

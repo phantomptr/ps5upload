@@ -1,0 +1,39 @@
+# Packages in parts (#1317): read by the helper's test (payload/tests/pkg_parts_selftest.c) and the
+# engine's (ps5upload-pkg tests/split_cases.rs), so the PS5 and the computer see the same sets.
+#
+#   first part | ok, or the refusal on the PS5 | how many parts (f: a PS5 image) | file=from+length ...
+#
+# The files are cut from a 100000 byte package whose header says 100000 (f: a PS5 image, whose header
+# says less than its length). A "!" ends a file that starts with a package header of its own.
+Game.pkg|ok|4|Game.pkg=0+30000 Game.pkg.0=30000+30000 Game.pkg.1=60000+30000 Game.pkg.2=90000+10000
+Game_0.pkg|ok|4|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_2.pkg=60000+30000 Game_3.pkg=90000+10000
+Game_00.pkg|ok|4|Game_00.pkg=0+30000 Game_01.pkg=30000+30000 Game_2.pkg=60000+30000 Game_003.pkg=90000+10000
+# a lone package, also one that was cut off: nothing says it had parts
+Game.pkg|ok|1|Game.pkg=0+100000
+Game.pkg|ok|1|Game.pkg=0+30000
+Game_0.pkg|ok|1|Game_0.pkg=0+100000
+# another package beside a whole one
+Game_0.pkg|ok|1|Game_0.pkg=0+100000 Game_1.pkg=0+30000!
+# parts of any size that together are the package's own length
+Game.pkg|ok|3|Game.pkg=0+20000 Game.pkg.0=20000+50000 Game.pkg.1=70000+30000
+# the two layouts never mix
+Game_0.pkg|ok|4|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_2.pkg=60000+30000 Game_3.pkg=90000+10000 Game_0.pkg.0=0+30000
+Game_0.pkg|ok|4|Game_0.pkg=0+30000 Game_0.pkg.0=30000+30000 Game_0.pkg.1=60000+30000 Game_0.pkg.2=90000+10000
+# a part is missing
+Game_0.pkg|pkg_part_missing: Game_1.pkg|1|Game_0.pkg=0+30000
+Game_0.pkg|pkg_part_missing: Game_2.pkg|2|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_3.pkg=90000+10000
+Game_0.pkg|pkg_part_missing: Game_2.pkg|2|Game_0.pkg=0+30000 Game_1.pkg=30000+30000
+Game_00.pkg|pkg_part_missing: Game_02.pkg|2|Game_00.pkg=0+30000 Game_01.pkg=30000+30000
+Game.pkg|pkg_part_missing: Game.pkg.0|1|Game.pkg=0+30000 Game.pkg.1=60000+30000 Game.pkg.2=90000+10000
+Game.pkg|pkg_part_missing: Game.pkg.2|3|Game.pkg=0+30000 Game.pkg.0=30000+30000 Game.pkg.1=60000+30000
+# a part was cut off
+Game_0.pkg|pkg_part_size: Game_1.pkg|4|Game_0.pkg=0+30000 Game_1.pkg=30000+29000 Game_2.pkg=60000+30000 Game_3.pkg=90000+10000
+Game_0.pkg|pkg_part_size: Game_0.pkg|3|Game_0.pkg=0+20000 Game_1.pkg=30000+30000 Game_2.pkg=60000+30000
+Game_0.pkg|pkg_part_size: Game_3.pkg|4|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_2.pkg=60000+30000 Game_3.pkg=90000+9000
+Game_0.pkg|pkg_part_size: Game_2.pkg|4|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_2.pkg=60000+0 Game_3.pkg=90000+10000
+# a package of its own where the next part should be
+Game_0.pkg|pkg_part_foreign: Game_2.pkg|2|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_2.pkg=0+30000!
+# a PS5 image: its header alone would not show the missing bytes
+Game_0.pkg|ok|f4|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_2.pkg=60000+30000 Game_3.pkg=90000+10000
+Game_0.pkg|pkg_part_size: Game_1.pkg|f4|Game_0.pkg=0+30000 Game_1.pkg=30000+29000 Game_2.pkg=60000+30000 Game_3.pkg=90000+10000
+Game_0.pkg|pkg_part_missing: Game_2.pkg|f2|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_3.pkg=90000+10000

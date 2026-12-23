@@ -24,6 +24,7 @@ describe("why the helper is not sent by itself", () => {
     expect(redeployWhyText(tr, { kind: "sending" })).toBe("Starting the helper…");
     expect(redeployWhyText(tr, { kind: "answering" })).toContain("can't use it");
     expect(redeployWhyText(tr, { kind: "console-busy" })).toContain("busy");
+    expect(redeployWhyText(tr, { kind: "game-open" })).toContain("once you close it");
     expect(redeployWhyText(tr, { kind: "stale-build" })).toContain("another version");
     expect(redeployWhyText(tr, { kind: "limit", code: "send_budget_spent", retryAt: 30 * 60_000 }, 0)).toContain(
       "about 30 min",

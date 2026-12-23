@@ -1260,6 +1260,12 @@ void runtime_note_exiting(const runtime_state_t *state) {
     close(fd);
 }
 
+int runtime_exiting_note_pid(void) {
+    ownership_rec_t note;
+    int ok = ownership_record_read(EXITING_NOTE_PATH, &note, 0);
+    return ownership_exiting_note_current(&note, ok, runtime_system_boottime_unix()) ? note.pid : -1;
+}
+
 /* Removes the exiting note once it has done its job: torn, of an earlier boot, of this process, or
  * of a process that is gone. One of a process of this boot that still runs stays (the reap left it
  * alone; the late sweep and the next start see it). */
@@ -1277,6 +1283,25 @@ static volatile int g_exit_barrier_held = 0;
 /* Set once main also holds shellui_rpc's lock for the exit: no call into SceShellUI runs, and none
  * can start. Until then the watchdog counts a held ShellUI lock as a call in flight. */
 static volatile int g_exit_rpc_held = 0;
+/* Set once an exiting thread (main in the barrier, or the exit watchdog) holds kernel_rw_lock until
+ * the process is gone. */
+static volatile int g_exit_krw_held = 0;
+
+/* The kernel R/W lock for the exit: innermost (kernel_rw_lock.h), so taken after the Sony lock, never
+ * before. A thread inside a kernel R/W sequence gets 2 s to finish it; the exit goes on either way (a
+ * sequence of ours is never left waiting on this thread). 1: held, by this thread or by the other
+ * exiting one. */
+static int exit_hold_kernel_rw(void) {
+    for (int i = 0; i < 200; i++) {
+        if (g_exit_krw_held) return 1;
+        if (pthread_mutex_trylock(&kernel_rw_lock) == 0) {
+            g_exit_krw_held = 1;
+            return 1;
+        }
+        usleep(10000);
+    }
+    return 0;
+}
 
 /* How long the exit waits for a call into SceShellUI (a game launch: attach, then each injected
  * step waits up to PT_WAIT_TIMEOUT_MS, 10 s, for SceShellUI to stop). Long enough for an attach and
@@ -1307,21 +1332,17 @@ void runtime_exit_barrier(void) {
                     EXIT_SHELLUI_WAIT_MS);
     }
     if (rpc) g_exit_rpc_held = 1;
-    /* The kernel R/W lock is innermost (kernel_rw_lock.h): taken after the Sony lock, never
-     * before. A thread inside a kernel R/W sequence gets 2 s to finish it; the exit goes on either
-     * way (a sequence of ours is never left waiting on this thread). */
-    for (int i = 0; i < 200; i++) {
-        if (pthread_mutex_trylock(&kernel_rw_lock) == 0) {
-            krw = 1;
-            break;
-        }
-        usleep(10000);
-    }
+    krw = exit_hold_kernel_rw();
     start_tracef("EXIT_BARRIER_HELD kernel_rw=%s shellui=%s", krw ? "held" : "busy_going_on",
                  rpc ? "held" : "busy_going_on");
 }
 
-void runtime_sony_wait_clear(void) { (void)unlink(SONY_WAIT_PATH); }
+void runtime_sony_wait_clear_stale(void) {
+    int pid = runtime_sony_wait_pid();
+    int alive = pid > 1 && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
+    if (instance_sony_note_stale(pid, (int)getpid(), alive)) (void)unlink(SONY_WAIT_PATH);
+    else start_tracef("SONY_WAIT_NOTE_KEPT pid=%d", pid);
+}
 
 static void sony_wait_mark(void) {
     char buf[24];
@@ -1344,6 +1365,11 @@ int runtime_sony_wait_pid(void) {
     buf[n] = '\0';
     return atoi(buf);
 }
+
+/* How long this start has waited for prior instances in all (the reap, then the sweep): the sweep may
+ * use only what the reap left of REAP_SONY_CEILING_MS, so a start waits no longer than it did when the
+ * reap alone waited (START_LOCK_MAX_AGE_MS in main.c counts on it). */
+static long long g_prior_waited_ms;
 
 static void reap_prior_instance(runtime_state_t *state);
 
@@ -1463,9 +1489,10 @@ static void reap_prior_instance(runtime_state_t *state) {
             if (elapsed >= grace_ms) {
                 /* An exiting prior whose watchdog is waiting out a Sony call says so (runtime_sony_wait_*):
                  * it will exit by itself within its ceiling, and a kill now is what wedges a console. */
-                if (runtime_sony_wait_pid() == prior && elapsed < REAP_SONY_CEILING_MS) {
+                if (instance_sony_wait_on(runtime_sony_wait_pid(), prior, elapsed, REAP_SONY_CEILING_MS)) {
                     if (!told) {
                         told = 1;
+                        start_tracef("REAP_SONY_WAIT pid=%d", prior);
                         fprintf(stderr,
                                 "[payload2] prior instance pid=%d is exiting but inside a Sony call; waiting for it "
                                 "(up to %d ms)\n",
@@ -1478,6 +1505,8 @@ static void reap_prior_instance(runtime_state_t *state) {
             }
             usleep(100000);
         }
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        g_prior_waited_ms += (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
         if (gone) {
             fprintf(stderr, "[payload2] prior instance pid=%d exited by itself\n", prior);
             start_tracef("REAP_PRIOR_GONE pid=%d", prior);
@@ -1520,6 +1549,23 @@ static void reap_prior_instance(runtime_state_t *state) {
  * started_at/boottime check here would have nothing meaningful to compare
  * against (a live process has no persisted start time to read) and would
  * be pure dead weight. The live snapshot IS the boot-session proof. */
+
+/* An instance the sweep is about to kill, but whose note says it is exiting from inside a Sony call or
+ * a call into SceShellUI: waited for, as the reap does. 1 when it is gone, 0 when it is to be killed. */
+static int sweep_wait_sony(int pid) {
+    int told = 0;
+    while (instance_sony_wait_on(runtime_sony_wait_pid(), pid, g_prior_waited_ms, REAP_SONY_CEILING_MS)) {
+        if (kill((pid_t)pid, 0) != 0) return 1;
+        if (!told) {
+            told = 1;
+            start_tracef("SWEEP_SONY_WAIT pid=%d waited_ms=%lld", pid, g_prior_waited_ms);
+        }
+        usleep(100000);
+        g_prior_waited_ms += 100;
+    }
+    return kill((pid_t)pid, 0) != 0;
+}
+
 int runtime_sweep_our_instances(void) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
     size_t buf_size = 0;
@@ -1577,6 +1623,11 @@ int runtime_sweep_our_instances(void) {
             }
         }
 
+        if (sweep_wait_sony((int)pid)) {
+            fprintf(stderr, "[payload2] sweep: pid=%d name=%s exited by itself\n", (int)pid, name);
+            killed++; /* ended all the same: the caller tries the port again */
+            continue;
+        }
         fprintf(stderr,
                 "[payload2] sweep: SIGKILL pid=%d name=%s (another instance of ours)\n",
                 (int)pid, name);
@@ -1618,7 +1669,7 @@ int runtime_sweep_our_instances(void) {
                 "a PS5 reboot is required to clear it\n",
                 (int)killed_pids[j]);
     }
-    fprintf(stderr, "[payload2] sweep: killed %d instance(s)\n", killed);
+    fprintf(stderr, "[payload2] sweep: ended %d instance(s)\n", killed);
     return killed;
 }
 
@@ -1718,6 +1769,11 @@ static void *runtime_shutdown_watchdog(void *arg) {
             g_watchdog_exit_code);
     /* Not after the wipe below: a line then would make the removed folder again. */
     if (!hu_requested()) start_tracef("EXIT_WATCHDOG code=%d", g_watchdog_exit_code);
+    /* No kernel write of ours half done when the process goes, and none started after this: the
+     * dumper swaps the vnode pager under this lock, so with it held no swap can open between the
+     * restore below and _exit. Waited for at most 2 s, like main's exit barrier. */
+    if (!exit_hold_kernel_rw())
+        fprintf(stderr, "[payload2] shutdown watchdog: a kernel R/W sequence is still running after 2 s; going on\n");
     /* A dump decrypting right now may have the kernel's vnode pager swapped: put it back, or every
      * file mmap on the console keeps going through the self pager after we are gone. */
     app_dump_pager_emergency_restore();

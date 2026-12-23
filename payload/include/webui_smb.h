@@ -77,6 +77,11 @@ int webui_smb_http_status(const char *token);
  * the share is not changed); the reply then has "renamed" (the name served) or "rename_error" (why
  * it is served under its own name). A daemon that has neither does not know renames. */
 char *webui_smb_serve_start(const char *smb_path, const char *rename_name, int rename_all, char *err, size_t err_cap);
+/* The same for a package in parts on the PS5 (#1317, include/pkg_parts.h): `first` is the first
+ * part's path, already allowed and checked by the caller. The reply also has "parts". `err` is then
+ * the daemon's token or pkg_parts_check's sentence token ("pkg_part_missing: <name>"): give it
+ * PKG_PARTS_WHY_MAX. */
+char *webui_smb_serve_parts(const char *first, char *err, size_t err_cap);
 /* The names a package on a share holds (#1140): pkg_name_names_json's object from the daemon (heap;
  * free it; it may be {"error":..,"detail"}), or NULL with a token in err. */
 char *webui_smb_pkg_names(const char *smb_path, char *err, size_t err_cap);

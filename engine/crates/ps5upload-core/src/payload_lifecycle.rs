@@ -854,7 +854,13 @@ fn stream_to_port_within(
             "loader {addr}: waited {:.1} s for the old helper; sending on a new connection",
             started.elapsed().as_secs_f32()
         );
-        stream = connect(retry_refused, "send a payload after the wait")?;
+        stream = connect(retry_refused, "send a payload after the wait").map_err(|e| {
+            SendFailure::LoaderClosed(format!(
+                "The PS5's payload loader (port {port}) stopped answering while the old helper was \
+                 closing, so nothing was sent. Wait a minute, then press Send helper. ({})",
+                e.message()
+            ))
+        })?;
     }
     write_image(&mut stream, image, &addr).map_err(SendFailure::Broke)?;
     // The loader takes EOF as "go execute". The bytes are already in the kernel's buffer, so this
@@ -877,6 +883,10 @@ pub enum SendFailure {
     Refused(String),
     /// The loader was never reached (`connect …`, `cannot resolve …`): nothing was sent.
     Unreached(String),
+    /// The loader is closed while a helper runs, or closed once the old helper had stopped: nothing
+    /// was sent, and nothing goes through Payload Manager instead. Replacing a running helper that
+    /// way took a PS5 Pro down two times out of three (#903).
+    LoaderClosed(String),
     /// The send broke after the connection was up: the console may have some of it, or all.
     Broke(String),
 }
@@ -887,6 +897,7 @@ impl SendFailure {
             SendFailure::Invalid(m)
             | SendFailure::Refused(m)
             | SendFailure::Unreached(m)
+            | SendFailure::LoaderClosed(m)
             | SendFailure::Broke(m) => m,
         }
     }
@@ -933,7 +944,7 @@ pub fn send_payload_image(
     image: &[u8],
     stamp: &mut dyn FnMut(&mut Vec<u8>),
 ) -> Result<SentPayload, String> {
-    send_payload_image_with(host, port, label, image, stamp, Evict::Always)
+    send_payload_image_with(host, port, label, image, stamp, Evict::Always, true)
         .map_err(|e| e.message().to_string())
 }
 
@@ -972,6 +983,8 @@ fn evict_running_helper_with(host: &str, evict: Evict) -> Result<(), String> {
 }
 
 /// [`send_payload_image`] that says how far a failed send got, with the eviction `evict`.
+/// `payload_manager`: a closed loader may be gone around through Payload Manager. Only for a send
+/// a person asked for (#903).
 pub fn send_payload_image_with(
     host: &str,
     port: u16,
@@ -979,6 +992,7 @@ pub fn send_payload_image_with(
     image: &[u8],
     stamp: &mut dyn FnMut(&mut Vec<u8>),
     evict: Evict,
+    payload_manager: bool,
 ) -> Result<SentPayload, SendFailure> {
     let size = image.len() as u64;
     if size > PAYLOAD_FILE_MAX_BYTES {
@@ -1046,11 +1060,13 @@ pub fn send_payload_image_with(
             via_payload_manager: false,
             status: format!("sent {n} bytes to {host}:{port}"),
         }),
-        Err(SendFailure::Unreached(e)) if port == PS5_LOADER_PORT && e.starts_with("connect ") => {
-            // Payload Manager starts the helper without asking the one running to leave (the new
-            // one takes over by itself): the same condition is asked first.
-            if should_evict && evict == Evict::IfIdle {
-                evict_running_helper_with(host, evict).map_err(SendFailure::Refused)?;
+        Err(SendFailure::Unreached(e))
+            if payload_manager && port == PS5_LOADER_PORT && e.starts_with("connect ") =>
+        {
+            // Only onto a console where no helper runs (its port, or the one it keeps open until
+            // its very end): #903.
+            if should_evict && helper_runs(host) {
+                return Err(SendFailure::LoaderClosed(running_helper_kept(&e)));
             }
             let mut v = image.to_vec();
             stamp(&mut v);
@@ -1070,6 +1086,23 @@ pub fn send_payload_image_with(
         }
         Err(e) => Err(e),
     }
+}
+
+/// Whether a helper still runs on `host`: it listens, or its process has not ended yet.
+pub fn helper_runs(host: &str) -> bool {
+    port_is_open(
+        &join_host_port(host, HELPER_PORT),
+        Duration::from_millis(800),
+    ) || has_life_port(host)
+}
+
+/// What a person reads when their send was held back to keep the running helper.
+fn running_helper_kept(why: &str) -> String {
+    format!(
+        "The PS5's payload loader (port 9021) is closed, so the helper that runs now was kept and \
+         nothing was sent: replacing it through Payload Manager has crashed a PS5. Start elfldr in \
+         Payload Manager on the PS5, then send the helper again. ({why})"
+    )
 }
 
 /// Refuse to start ShadowMount+ on a console where Kraken Mount runs: the two must never run
@@ -1512,6 +1545,30 @@ mod tests {
     fn the_silent_gap_stays_inside_the_loaders_deadline() {
         assert!(EVICT_BUDGET + EVICT_GRACE < Duration::from_secs(15));
         assert!(LOADER_IDLE_SAFE < Duration::from_secs(15));
+    }
+
+    /// #903: the loader was gone once the old helper had stopped. That is not "never reached": it
+    /// must not lead to a launch through Payload Manager.
+    #[test]
+    fn a_loader_that_closes_while_the_old_helper_stops_ends_the_send() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let e = stream_to_port_within(
+            "127.0.0.1",
+            port,
+            b"\x7FELF-never-sent",
+            Duration::ZERO,
+            move || {
+                let _held = listener.accept().expect("first connection");
+                std::thread::sleep(Duration::from_millis(60));
+                Ok(())
+            },
+            Duration::from_millis(10),
+        )
+        .unwrap_err();
+        assert!(matches!(e, SendFailure::LoaderClosed(_)), "{e:?}");
+        assert!(!e.past_connect());
+        assert!(e.message().contains("nothing was sent"), "{e}");
     }
 
     /// The app's send path (`stream_to_port`): a long wait before the stream also moves the image

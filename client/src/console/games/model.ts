@@ -353,8 +353,29 @@ export async function loadInstalled(callFn: CallFn = call): Promise<Installed> {
   return { games, incomplete, hiddenKnown: sources.hidden !== null };
 }
 
-/** Whether `titleId` is still installed, by the same rules (the uninstall's follow-up). */
+/** Whether a package install's app.pkg is still in `titleId`'s folder on any drive: it is in no list
+ *  once app.db let the title go, yet takes the game's whole size. A folder that is not there has none. */
+async function packageLeft(titleId: string, callFn: CallFn): Promise<boolean> {
+  if (!TITLE_ID_RE.test(titleId)) return false;
+  for (const root of APP_ROOTS) {
+    try {
+      const r = await callFn<{ entries?: ListEntry[] } | null>("/api/fs/list", {
+        path: `${root}/${titleId}`,
+        offset: 0,
+        limit: LIST_PAGE,
+      });
+      if (Array.isArray(r?.entries) && r.entries.some((e) => e?.name === "app.pkg")) return true;
+    } catch {
+      // not on this drive
+    }
+  }
+  return false;
+}
+
+/** Whether `titleId` is still installed, by the same rules and the helper's (the uninstall's
+ *  follow-up): listed, or its package still on a drive. */
 export async function stillInstalled(titleId: string, callFn: CallFn = call): Promise<boolean> {
+  if (await packageLeft(titleId, callFn)) return true;
   const { sources } = await loadSources(callFn);
   return assemble(sources).some((g) => g.titleId === titleId);
 }

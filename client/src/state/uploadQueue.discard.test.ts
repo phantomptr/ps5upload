@@ -47,6 +47,23 @@ beforeEach(() => {
   useUploadQueueStore.setState({ items: [], runningHosts: {}, running: false });
 });
 
+describe("a console found at a new address", () => {
+  it("takes its rows along, but not the one being sent nor another console's", () => {
+    useUploadQueueStore.setState({
+      items: [
+        row("waiting", { status: "pending", txIdHex: "b".repeat(32) }),
+        row("sending", { status: "running" }),
+        row("other", { addr: "192.168.1.101:9113" }),
+      ],
+    });
+    useUploadQueueStore.getState().followMovedConsole(HOST, "192.168.1.77");
+    const items = useUploadQueueStore.getState().items;
+    expect(items.map((it) => it.addr)).toEqual(["192.168.1.77:9113", `${HOST}:9113`, "192.168.1.101:9113"]);
+    // The same upload: it resumes.
+    expect(items[0].txIdHex).toBe("b".repeat(32));
+  });
+});
+
 describe("what a row leaves on the console goes with it", () => {
   it("on Remove of a row that is not running", () => {
     useUploadQueueStore.setState({ items: [row("a")] });

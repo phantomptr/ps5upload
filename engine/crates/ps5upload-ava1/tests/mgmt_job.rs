@@ -270,6 +270,7 @@ fn the_operation_table_matches_the_schema() {
         (ops::CLEANUP, gen::JOB_OP_CLEANUP),
         (ops::SDK_SCAN, gen::JOB_OP_SDK_SCAN),
         (ops::FFPFSC_UNPACK, gen::JOB_OP_FFPFSC_UNPACK),
+        (ops::PKG_INSTALL, gen::JOB_OP_PKG_INSTALL),
         (ops::ARCHIVE_EXTRACT, gen::JOB_OP_ARCHIVE_EXTRACT),
         (ops::APP_DUMP, gen::JOB_OP_APP_DUMP),
         (ops::CONSOLE_CONVERT, gen::JOB_OP_CONSOLE_CONVERT),

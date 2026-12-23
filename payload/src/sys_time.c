@@ -172,6 +172,14 @@ int sys_time_clocks_now(struct timespec *real, struct timespec *mono, int64_t *o
     return rc;
 }
 
+int sys_time_clocks_peek(struct timespec *real, struct timespec *mono, int64_t *own_step_s) {
+    if (pthread_mutex_trylock(&g_step_mu) != 0) return -1;
+    int rc = read_both(real, mono);
+    if (own_step_s) *own_step_s = rc == 0 ? g_own_step_s : 0;
+    pthread_mutex_unlock(&g_step_mu);
+    return rc;
+}
+
 static int sys_time_set_locked(const sce_datetime_t *dt,
                                uint32_t *out_err_code,
                                int64_t *out_prior_unix,

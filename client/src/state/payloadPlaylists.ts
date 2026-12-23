@@ -474,12 +474,12 @@ export const usePayloadPlaylistsStore = create<PlaylistState>((set, get) => {
           const onConsole = consolePathOf(sendPath);
           if (onConsole) {
             // A payload stored on the PS5 (#900): the engine reads it there and sends it.
-            await sendConsolePayload(stepHost, onConsole, stepPort);
+            await sendConsolePayload(stepHost, onConsole, stepPort, !!opts?.auto);
           } else {
             await ensureShareSaved(sendPath);
             // A step on a saved server is copied here first (the loader sends local bytes), and
             // the copy goes once it is sent.
-            await withLocalCopy(sendPath, (local) => sendPayloadChecked(stepHost, local, stepPort));
+            await withLocalCopy(sendPath, (local) => sendPayloadChecked(stepHost, local, stepPort, !!opts?.auto));
           }
           const patcher = kernelPatcherOf(step);
           if (patcher) rememberKernelSend(keyOf(stepHost), patcher, Date.now());

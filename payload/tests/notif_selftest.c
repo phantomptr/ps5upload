@@ -29,11 +29,9 @@ static int failures = 0;
 /* ---- what notif.c takes from the rest of the helper ---- */
 
 pthread_mutex_t sony_api_lock = PTHREAD_MUTEX_INITIALIZER;
-static int g_toasts;
 static char g_shown[256];
 static void test_show(const char *msg) {
     snprintf(g_shown, sizeof g_shown, "%s", msg);
-    g_toasts++;
 }
 
 /* ---- helpers ---- */

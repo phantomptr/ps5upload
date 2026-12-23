@@ -59,6 +59,7 @@ const FS_OP_ROUTES: &[&str] = &[
     "/api/ps5/fs/unpack",
     "/api/ps5/fs/extract",
     "/api/ps5/dump",
+    "/api/pkg/install-parts",
 ];
 
 /// The route's own way to stop.

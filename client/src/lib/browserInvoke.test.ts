@@ -353,9 +353,9 @@ describe("engine-backed commands the web UI depends on (#300)", () => {
     const calls = captureFetch({ health: "healthy" });
     await browserInvoke("ps5_elfldr_health", { host: "10.0.0.2" });
     expect(calls[0].url).toBe(`${B}/api/ps5/elfldr/health?host=10.0.0.2`);
-    await browserInvoke("ps5_elfldr_ensure", { host: "10.0.0.2" });
+    await browserInvoke("ps5_elfldr_ensure", { host: "10.0.0.2", asked: true });
     expect(calls[1].url).toBe(`${B}/api/ps5/elfldr/ensure`);
-    expect(JSON.parse(String(calls[1].init.body))).toEqual({ host: "10.0.0.2" });
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({ host: "10.0.0.2", asked: true });
   });
 
   it("asks the engine to load a payload that is on the console", async () => {

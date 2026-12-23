@@ -9,6 +9,9 @@
 #include "config.h"
 #include "ava1_app_gen.h"
 #include "takeover_flag.h"
+#include "instance_verdict.h"
+#include "proc_identity.h"
+#include "proc_list.h"
 #include "start_trace.h"
 
 /* How long a new instance waits for the old one to release its ports. The old instance may be
@@ -41,7 +44,8 @@ int runtime_try_takeover(runtime_state_t *state) {
 
     /* A flag left from before this instance (a crash, a reboot) must not be mistaken for a request. */
     takeover_flag_unlink(PS5UPLOAD2_RUNTIME_DIR);
-    runtime_sony_wait_clear();
+    /* Its note stays while the prior instance runs: the reap and the sweep wait on it. */
+    runtime_sony_wait_clear_stale();
 
     state->prior_asked = 0;
     if (!takeover_port_responding((int)AVA1_DEFAULT_PORT)) {
@@ -53,13 +57,21 @@ int runtime_try_takeover(runtime_state_t *state) {
          * The reap then gives it the asked grace. Verified on a Pro (FW 13.60): a 10.0.2 helper left
          * deaf by rest mode read the flag and exited by itself within a second. */
         int prior = state->prior_rec_pid;
+        {
+            char name[64] = {0};
+            state->prior_deaf = instance_prior_is_deaf(
+                state->prior_verdict == PS5UPLOAD2_PRIOR_WEDGED,
+                prior > 1 && prior != (int)getpid() && kill((pid_t)prior, 0) == 0 &&
+                    proc_name_by_pid(prior, name, sizeof name) == 0 && proc_name_is_ours(name),
+                prior, runtime_exiting_note_pid());
+        }
         if (prior > 0 && prior != (int)getpid() && kill((pid_t)prior, 0) == 0 &&
             takeover_flag_write(PS5UPLOAD2_RUNTIME_DIR, state->takeover_nonce) == 0) {
             printf("[payload2] prior instance pid=%d is alive but not serving; asked it to exit\n", prior);
             state->prior_asked = 1;
             state->startup_reason = PS5UPLOAD2_STARTUP_TAKEOVER;
         }
-        start_tracef("TAKEOVER port_free prior_pid=%d asked=%d", prior, state->prior_asked);
+        start_tracef("TAKEOVER port_free prior_pid=%d asked=%d deaf=%d", prior, state->prior_asked, state->prior_deaf);
         return 0;
     }
     {

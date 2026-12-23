@@ -527,16 +527,16 @@ static int rpc_rename(const uint8_t who[32], const char *from, const char *to, c
     return st;
 }
 
-static int rpc_delete(const uint8_t who[32], const char *path, char *cause) {
+static int rpc_run(const uint8_t who[32], int op, const char *field, const char *path, char *cause) {
     uint8_t req[2300], out[512];
     char args[1200];
     ava1_job_run_t q;
     ava1_w_t w;
     size_t ol = 0;
     int st;
-    snprintf(args, sizeof args, "{\"path\":\"%s\"}", path);
+    snprintf(args, sizeof args, "{\"%s\":\"%s\"}", field, path);
     memset(&q, 0, sizeof q);
-    q.op = (uint8_t)AVA1_JOB_OP_DELETE;
+    q.op = (uint8_t)op;
     q.job_id[0] = 9;
     q.args = (const uint8_t *)args;
     q.args_len = (uint32_t)strlen(args);
@@ -548,6 +548,10 @@ static int rpc_delete(const uint8_t who[32], const char *path, char *cause) {
         cause[ol] = 0;
     }
     return st;
+}
+
+static int rpc_delete(const uint8_t who[32], const char *path, char *cause) {
+    return rpc_run(who, AVA1_JOB_OP_DELETE, "path", path, cause);
 }
 
 static int rpc_copy(const uint8_t who[32], const char *src, const char *dest, uint32_t flags, uint8_t jid) {
@@ -617,6 +621,19 @@ static void test_guard(void) {
     CHECK(g_notes == 1);
     g_nimpl = 0;
     CHECK(rpc_delete(PAGE, "/data/games", cause) == -1); /* the upload ended */
+    /* an app installs a package in parts (#1317): its own hold on the install slot does not stop it,
+     * another device's does, and the job is noted under the first part */
+    {
+        lease_owner_t app = owner("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "w1");
+        memcpy(g_online[0], app.device, 65); /* a hold lapses with its device's connection */
+        k[0] = req("slot:install", 0);
+        CHECK(leases_take(k, 1, &app, "Installing", 90, 0, &id, &hit, warn, 4, &nw) == 1);
+        CHECK(rpc_run(KEY_B, AVA1_JOB_OP_PKG_INSTALL, "parts_of", "/mnt/usb0/G_0.pkg", cause) == (int)AVA1_ERR_BUSY);
+        CHECK(rpc_run(KEY_A, AVA1_JOB_OP_PKG_INSTALL, "parts_of", "/mnt/usb0/G_0.pkg", cause) == -1);
+        CHECK(!strcmp(g_note_src, "/mnt/usb0/G_0.pkg"));
+        CHECK(leases_release(id, &app) == 1);
+        memcpy(g_online[0], DEV_A, 65);
+    }
     /* Minion installs a title (console-held): an app unregister of that title and a delete of its
      * package are refused; the same device's engine passes its own explicit lease */
     k[0] = req("slot:install", 0);

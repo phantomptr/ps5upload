@@ -18,5 +18,9 @@ along with this program; see the file COPYING. If not, see
 #pragma once
 
 
+/* ps5upload: found on first use, not in __kernel_init() (kernel.c). */
+unsigned long kernel_find_iommu_softc(void);
+
+
 int kernel_iommu_copyin(const void *uaddr, unsigned long kaddr,
 			unsigned long len);

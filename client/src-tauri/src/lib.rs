@@ -175,6 +175,8 @@ pub fn run() {
     // libva of its own, so GStreamer can open the graphics card's video decoder (#996, linux_va.rs).
     // Before anything else starts.
     #[cfg(target_os = "linux")]
+    linux_gpu::restore_tmpdir();
+    #[cfg(target_os = "linux")]
     linux_gpu::reexec_with_system_libs();
     #[cfg(target_os = "linux")]
     linux_gpu::apply();
@@ -240,6 +242,11 @@ pub fn run() {
             // Before anything can call into core: management calls forward to the sidecar.
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             mgmt_forward::install();
+
+            #[cfg(target_os = "linux")]
+            crash_hook::optional("the desktop's title bar buttons", || {
+                linux_gpu::use_desktop_title_buttons();
+            });
 
             // A package this launch was asked to open (Windows / Linux pass it as an
             // argument; macOS sends RunEvent::Opened below). The page takes it on load.

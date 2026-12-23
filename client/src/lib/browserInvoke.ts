@@ -1005,7 +1005,7 @@ export async function browserInvoke<T>(
       return getJson<T>(`/api/ps5/elfldr/health?host=${encodeURIComponent(String(args["host"] ?? ""))}`);
     }
     case "ps5_elfldr_ensure": {
-      return postJson<T>("/api/ps5/elfldr/ensure", { host: args["host"] });
+      return postJson<T>("/api/ps5/elfldr/ensure", { host: args["host"], asked: args["asked"] === true });
     }
     case "ps5_payload_load_console": {
       return postJson<T>("/api/ps5/payload/load-console", { host: args["host"], path: args["path"] });

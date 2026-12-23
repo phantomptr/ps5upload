@@ -233,6 +233,11 @@ describe("games model", () => {
     expect(await stillInstalled("PPSA01650", helperCalls({ appmeta: ["PPSA01650"] }).fn)).toBe(true);
     // app.db still has the row, but the folders are gone: not listed (the engine's rule).
     expect(await stillInstalled("PPSA01650", helperCalls({ appmeta: [] }).fn)).toBe(false);
+    // #1319: in no list any more, but its package is still on a drive.
+    const left = (names: string[]) => helperCalls({ appmeta: [], appFolders: { "/mnt/ext1/user/app/PPSA01650": names } }).fn;
+    expect(await stillInstalled("PPSA01650", left(["sce_sys", "app.pkg"]))).toBe(true);
+    // A folder registration's leftover folder has no package.
+    expect(await stillInstalled("PPSA01650", left(["sce_sys"]))).toBe(false);
   });
 });
 

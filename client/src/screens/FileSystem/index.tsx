@@ -1,5 +1,6 @@
 import { gameFormatLabel, gameFormatTag } from "../../lib/gameFormatTag";
 import { useOnChange } from "../../lib/useOnChange";
+import { isFirstOfParts } from "../../lib/pkgParts";
 import { splitPkgBytes } from "../../lib/splitPkgSize";
 import { FileProperties } from "./FileProperties";
 import { consoleAddr, hostOf } from "../../lib/addr";
@@ -1157,11 +1158,16 @@ export default function FileSystemScreen() {
   };
 
   // Asked in a dialog that also holds the name the game gets on the PS5 (#1230).
-  const [askInstall, setAskInstall] = useState<{ entry: DirEntry; path: string } | null>(null);
+  const [askInstall, setAskInstall] = useState<{ entry: DirEntry; path: string; parts: boolean } | null>(null);
   const runInstallPkg = async (entry: DirEntry) => {
-    setAskInstall({ entry, path: joinPath(path, entry.name) });
+    setAskInstall({
+      entry,
+      path: joinPath(path, entry.name),
+      // A package in parts installs as one, from where the parts are (#1317).
+      parts: isFirstOfParts(entry.name, entries ?? []),
+    });
   };
-  const installPkg = async (entry: DirEntry, fullPath: string, rename: PkgRename | null) => {
+  const installPkg = async (entry: DirEntry, fullPath: string, rename: PkgRename | null, parts: boolean) => {
     setAskInstall(null);
     setInstallingPkgName(entry.name);
     try {
@@ -1169,6 +1175,7 @@ export default function FileSystemScreen() {
       const r = await installFromConsolePath(fullPath, host, {
         sizeBytes: splitPkgBytes(entry.name, entry.size, entries ?? []),
         rename,
+        parts,
       });
       if (r.ok && r.unverified) {
         // The PS5 took it but it could not be confirmed: say what to check, not "Installed".
@@ -1228,7 +1235,7 @@ export default function FileSystemScreen() {
       { link: queueLinkFor(host, host) },
     );
     const outcomes = await installAllInOrder(ordered, (p) =>
-      installFromConsolePath(joinPath(dir, p.name), host, { sizeBytes: p.size }),
+      installFromConsolePath(joinPath(dir, p.name), host, { sizeBytes: p.size, parts: p.parts }),
     );
     const sum = summarizeOutcomes(outcomes);
     const result = tr(
@@ -3897,8 +3904,15 @@ export default function FileSystemScreen() {
           path={askInstall.path}
           fileName={askInstall.entry.name}
           copied={isRemovablePath(askInstall.path)}
+          parts={askInstall.parts}
           message={
-            isRemovablePath(askInstall.path)
+            askInstall.parts
+              ? tr(
+                  "fs_install_parts_body",
+                  undefined,
+                  "This package is in parts. The PS5 installs them as one package, straight from where they are, so they need no extra space. The parts are only read and are not deleted.",
+                )
+              : isRemovablePath(askInstall.path)
               ? tr(
                   "fs_install_confirm_body_usb",
                   undefined,
@@ -3907,7 +3921,7 @@ export default function FileSystemScreen() {
               : tr("fs_install_confirm_body", undefined, "This installs the package on your PS5 via Sony's installer.")
           }
           onClose={() => setAskInstall(null)}
-          onInstall={(rename) => void installPkg(askInstall.entry, askInstall.path, rename)}
+          onInstall={(rename) => void installPkg(askInstall.entry, askInstall.path, rename, askInstall.parts)}
         />
       )}
       {sendItems && (

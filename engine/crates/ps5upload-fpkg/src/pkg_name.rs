@@ -81,7 +81,7 @@ pub struct NameEntry {
 }
 
 /// Why a package's name can't be changed. `code` is for the app to word: `retail` (signed by
-/// its publisher), `patch` (a delta update, which holds no name of its own to change),
+/// its publisher), `patch` (an update of only the changes that does not read),
 /// `no_name`, or `unsupported` (anything else; `reason` says what).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Refusal {
@@ -923,6 +923,8 @@ struct Ps5 {
     fih_block: Vec<u8>,
     fih: fih::Fih,
     cnt: Cnt,
+    /// Where the container is in the file: the header's `cnt_offset`, or an update's own place.
+    cnt_at: u64,
     /// `param.json` in the container's bytes, when it has one that reads.
     param: Option<(Range<usize>, ParamDoc)>,
     refusal: Option<Refusal>,
@@ -1020,13 +1022,44 @@ fn ps5_holds(cnt: &Cnt) -> std::result::Result<(), String> {
 impl Ps5 {
     /// `None` for an official package, which is refused before its container is read (it need
     /// not be readable at all).
-    fn load(mut file: PkgFile) -> Result<Option<Self>> {
-        let fih_block = file.read_at(0, BLOCK as usize)?;
+    fn load(file: PkgFile) -> Result<Option<Self>> {
+        Self::load_at(file, 0, None)
+    }
+
+    /// An update that holds only what changed (`\x7FLIH`, lih.rs): the updated package's own header
+    /// block and container, whole, at other places, so its name is changed as any other's (#1318).
+    /// Its 64 KiB header may hold something over the container that nobody has described: one with
+    /// anything unknown in it is refused, not guessed at.
+    fn load_update(mut file: PkgFile, at: crate::lih::Places) -> Result<Option<Self>> {
+        let ends_in_zip = si::read(&mut file)?.is_some();
+        let mut p = Self::load_at(file, at.fih_at, Some(at.cnt_at))?;
+        if let Some(p) = p.as_mut().filter(|p| p.refusal.is_none()) {
+            if let Some(byte) = at.unknown_at {
+                p.refusal = Some(Refusal::new(
+                    "unsupported",
+                    format!(
+                        "this update's header holds data this app does not know (at {byte:#x}), \
+                         which may be a checksum of the name"
+                    ),
+                ));
+            } else if at.zip_size != 0 && !ends_in_zip {
+                p.refusal = Some(Refusal::new(
+                    "unsupported",
+                    "the checksums at the end of this update do not read",
+                ));
+            }
+        }
+        Ok(p)
+    }
+
+    fn load_at(mut file: PkgFile, fih_at: u64, cnt_at: Option<u64>) -> Result<Option<Self>> {
+        let fih_block = file.read_at(fih_at, BLOCK as usize)?;
         let fih = fih::parse(&fih_block)?;
         if !fih.is_debug() {
             return Ok(None);
         }
-        let cnt = cnt::read(&mut file, fih.cnt_offset)?;
+        let cnt_at = cnt_at.unwrap_or(fih.cnt_offset);
+        let cnt = cnt::read(&mut file, cnt_at)?;
         let mut refusal = None;
         let mut param = None;
         match cnt.entry(ids::PARAM_JSON) {
@@ -1071,6 +1104,7 @@ impl Ps5 {
             fih_block,
             fih,
             cnt,
+            cnt_at,
             param,
             refusal,
         }))
@@ -1222,7 +1256,7 @@ impl Ps5 {
                 "the renamed container did not come out right ({why}); nothing was changed"
             ));
         }
-        let base = self.fih.cnt_offset;
+        let base = self.cnt_at;
         for (r, old) in regions.iter().zip(&saved) {
             changed(base, r.start, old, &cnt.bytes[r.clone()], &mut plan.patches);
         }
@@ -1772,21 +1806,26 @@ fn load_file(mut file: PkgFile) -> Result<Loaded> {
         return format_err("this is not a PS4 or PS5 package");
     }
     let magic = file.read_at(0, 4)?;
-    if crate::lih::is_lih(&magic) {
-        return Ok(Loaded::Refused(names_of(
-            Platform::Ps5,
-            "",
-            Vec::new(),
-            None,
-            Some(Refusal::new(
-                "patch",
-                "this is an update that holds only what changed (a delta): the name comes \
-                 from the game it updates",
-            )),
-        )));
-    }
+    let update = crate::lih::is_lih(&magic);
+    let places = match update.then(|| crate::lih::places(&mut file)) {
+        Some(Err(e)) => {
+            return Ok(Loaded::Refused(names_of(
+                Platform::Ps5,
+                "",
+                Vec::new(),
+                None,
+                Some(Refusal::new("patch", e.to_string())),
+            )))
+        }
+        Some(Ok(places)) => Some(places),
+        None => None,
+    };
+    let ps5 = |file: PkgFile| match places {
+        Some(at) => Ps5::load_update(file, at),
+        None => Ps5::load(file),
+    };
     match magic.as_slice() {
-        [0x7F, b'F', b'I', b'H'] => Ok(match Ps5::load(file)? {
+        [0x7F, b'F' | b'L', b'I', b'H'] => Ok(match ps5(file)? {
             Some(p) => Loaded::Ps5(Box::new(p)),
             None => Loaded::Refused(names_of(
                 Platform::Ps5,

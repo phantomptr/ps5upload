@@ -27,6 +27,9 @@ pub(crate) struct EngineVersion {
     /// The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for the
     /// "Open the secure version" link and Settings. `null` when it is off.
     pub https: Option<HttpsInfo>,
+    /// It runs in a container (Docker), so it does not see this computer's files: the desktop app
+    /// does not take such an engine on its own port for its own.
+    pub in_container: bool,
     pub version: String,
 }
 
@@ -55,6 +58,7 @@ impl EngineVersion {
                 .map(|a| a.trim().to_string())
                 .filter(|a| !a.is_empty()),
             https: crate::https_serve::info().cloned(),
+            in_container: crate::pkg_install::in_container(),
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
     }
@@ -289,6 +293,7 @@ mod tests {
                 },
                 default_console: default_console.clone(),
                 https: https.clone(),
+                in_container: false,
                 version: "13.1.1".into(),
             };
             // The handler's body before it was typed (lib.rs `engine_version`).
@@ -299,6 +304,7 @@ mod tests {
                     "caps": { "rar": true, "payload_console_path": true },
                     "default_console": default_console,
                     "https": https,
+                    "in_container": false,
                 }),
             );
         }

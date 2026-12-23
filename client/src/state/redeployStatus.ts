@@ -88,6 +88,12 @@ export function redeployWhyText(tr: Translator, why: RedeployWhy | undefined, no
         undefined,
         "The PS5 is busy (an install, a transfer, an extraction or remote controls), and a new helper would stop that. It is sent by itself once that ends.",
       );
+    case "game-open":
+      return tr(
+        "reconnect_why_game_open",
+        undefined,
+        "A game or app is open on the PS5, so the helper isn't sent by itself. It is sent once you close it, or press Send helper now.",
+      );
     case "stale-build":
       return tr(
         "reconnect_why_stale_build",

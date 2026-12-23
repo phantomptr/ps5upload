@@ -132,6 +132,36 @@ int main(void) {
     CHECK(!ptrace_lost_pid_matches(4242, 4343));
     CHECK(!ptrace_lost_pid_matches(4242, 0));
 
+    /* The return slot: below the red zone, and the function entered with rsp 8 past a multiple of 16. */
+    for (uint64_t rsp = 0x7fff0000; rsp < 0x7fff0040; rsp++) {
+        uint64_t slot = pt_call_ret_slot(rsp);
+        CHECK(slot % 16 == 8);
+        CHECK(slot + 8 <= rsp - 128);
+        CHECK(rsp - slot <= 128 + 8 + 15);
+    }
+
+    /* Which stop is the return. */
+    {
+        const uint64_t slot = 0x7ffeff78, inside = 0x801234560;
+        int d = -1;
+        CHECK(pt_call_stop(SIGSEGV, 1, slot, slot, &d) == PT_STOP_RETURNED && d == 0);
+        CHECK(pt_call_stop(SIGBUS, 1, slot, slot, &d) == PT_STOP_RETURNED);
+        CHECK(pt_call_stop(SIGTRAP, -1, slot + 1, slot, &d) == PT_STOP_RETURNED); /* a trap reports the byte after */
+        /* the same thread, somewhere else: a fault is the end of the call, any other signal is not */
+        CHECK(pt_call_stop(SIGSEGV, 1, inside, slot, &d) == PT_STOP_FAULTED && d == 0);
+        CHECK(pt_call_stop(SIGSEGV, 1, slot - 1, slot, &d) == PT_STOP_FAULTED);
+        CHECK(pt_call_stop(SIGUSR1, 1, inside, slot, &d) == PT_STOP_GO_ON && d == SIGUSR1);
+        CHECK(pt_call_stop(SIGCHLD, -1, inside, slot, &d) == PT_STOP_GO_ON && d == SIGCHLD);
+        /* the SIGSTOP left from the attach is not delivered: it would stop the process for good */
+        CHECK(pt_call_stop(SIGSTOP, 1, inside, slot, &d) == PT_STOP_GO_ON && d == 0);
+        /* another thread: never the end of the call; its own fault goes to its own handler */
+        CHECK(pt_call_stop(SIGUSR1, 0, 0, slot, &d) == PT_STOP_GO_ON && d == SIGUSR1);
+        CHECK(pt_call_stop(SIGSEGV, 0, 0, slot, &d) == PT_STOP_GO_ON && d == SIGSEGV);
+        CHECK(pt_call_stop(SIGSTOP, 0, 0, slot, &d) == PT_STOP_GO_ON && d == 0);
+        /* unknown thread, a fault elsewhere: not passed on, the registers are put back */
+        CHECK(pt_call_stop(SIGSEGV, -1, inside, slot, &d) == PT_STOP_FAULTED && d == 0);
+    }
+
     printf("ptrace_recovery_selftest: %s\n",
            failures == 0 ? "ALL PASS" : "FAILED");
     return failures == 0 ? 0 : 1;

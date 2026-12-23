@@ -19,10 +19,12 @@ import {
   isPkg,
   loadPayload,
   payloadErrorText,
+  pkgErrorText,
   startInstall,
   type PkgInfo,
 } from "./pkg";
-import { installBlocker, PkgDialogView, pkgRows } from "./PkgDialog";
+import { failText } from "../queue/QueueList";
+import { installBlocker, nameOffered, PkgDialogView, pkgRows } from "./PkgDialog";
 import type { Entry } from "./useDir";
 
 const entry = (name: string, kind: Entry["kind"] = "file", size = 10): Entry => ({ name, kind, size, mtime: 0 });
@@ -178,6 +180,24 @@ describe("the package preview", () => {
     expect(installBlocker({ ...INFO, image_mounted: true }, false)).toBe(t("cw_pkg_err_image"));
     expect(installBlocker({ ...INFO, installing: true }, false)).toBe(t("cw_pkg_err_busy"));
     expect(installBlocker(INFO, true)).not.toBeNull();
+  });
+
+  it("says a package is in parts, offers no name for it, and names the part that is wrong (#1317)", () => {
+    const view = (info: PkgInfo) =>
+      renderToStaticMarkup(<PkgDialogView name="a_0.pkg" state={{ info }} icon={null} busy={false} onInstall={vi.fn()} onClose={vi.fn()} />);
+    expect(view(INFO)).not.toContain("data-pkg-parts");
+    const set = { ...INFO, parts: 4 };
+    expect(view(set)).toContain(t("cw_pkg_parts_note", { n: 4 }));
+    expect(view(set)).toContain('data-action="pkg-install"');
+    expect(nameOffered({ ...INFO, platform: "ps4" })).toBe(true);
+    expect(nameOffered({ ...set, platform: "ps4" })).toBe(false);
+    // the route's error, a job's message, and the queue's
+    const missing = t("cw_pkg_err_part_missing", { file: "a_2.pkg" });
+    expect(pkgErrorText(new ApiError(400, "pkg_part_missing: a_2.pkg"), noFallback)).toBe(missing);
+    expect(installMessage({ end: "failed", status: status({ state: "failed", message: "pkg_part_missing: a_2.pkg" }) }, "x", noFallback)?.text).toBe(
+      t("cw_pkg_failed", { reason: missing }),
+    );
+    expect(failText("pkg_install_parts_stopped", "install")).toBe(t("cw_pkg_err_parts_stopped"));
   });
 
   it("offers Install, or Reinstall with the warning for an installed game", () => {

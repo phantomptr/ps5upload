@@ -148,6 +148,8 @@ export function RestoreHomeScreenCard({
             ? tr("restore_put_back", { name }, "{name}'s package is back where it was.")
             : r.state === "nothing_pending"
               ? tr("restore_nothing_pending", { name }, "There was nothing left to finish for {name}.")
+              : r.reason === "install_may_be_running"
+                ? tr("cw_cleanup_err_install_running", undefined, "The PS5 is installing something. Try again when it is done.")
               : (restorePendingWhy(r, name) ??
                 tr(
                   "restore_not_yet",

@@ -2771,10 +2771,10 @@ pub async fn ps5_elfldr_health(host: String) -> Result<JsonValue, String> {
 
 /// Swap the console's stock elfldr for the patched build. POST /api/ps5/elfldr/ensure.
 #[tauri::command]
-pub async fn ps5_elfldr_ensure(host: String) -> Result<JsonValue, String> {
+pub async fn ps5_elfldr_ensure(host: String, asked: bool) -> Result<JsonValue, String> {
     let base = engine::url();
     let url = format!("{base}/api/ps5/elfldr/ensure");
-    post_json(&url, &serde_json::json!({ "host": host })).await
+    post_json(&url, &serde_json::json!({ "host": host, "asked": asked })).await
 }
 
 /// Send a payload already on the console to its loader. POST /api/ps5/payload/load-console.

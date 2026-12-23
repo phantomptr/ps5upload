@@ -12,6 +12,8 @@ interface Fake {
   installs: { source?: unknown }[];
   /** What the engine says once the wait is over. */
   end: Record<string, unknown>;
+  /** The engine is still asking, however many polls that takes. */
+  hold?: boolean;
 }
 
 const base = {
@@ -44,6 +46,8 @@ async function fakeEngine(page: Page, fake: Fake, waiting: string) {
   await routeEngine(page, (path, req) => {
     if (path === "/api/version") return { version: "12.6.31", caps: {} };
     if (path === "/api/ps5/status") return { ok: true, version: "12.6.31" };
+    // Without it the app waits its full 30 s for the PS5 before every install.
+    if (path === "/api/ps5/readiness") return { ready: true, detail: "" };
     if (path === "/api/ps5/volumes") return { volumes: [] };
     if (path === "/api/files/upload") {
       const name = /filename="([^"]+)"/.exec(req.postDataBuffer()?.toString("latin1") ?? "")?.[1] ?? "x";
@@ -62,7 +66,7 @@ async function fakeEngine(page: Page, fake: Fake, waiting: string) {
     if (path === "/api/pkg/install/status") {
       fake.polls += 1;
       // Two polls of waiting, then the engine's answer.
-      return fake.polls <= 2 ? { ...base, phase: "install", verdict: null, reason: null, hint: null, waiting } : fake.end;
+      return fake.hold || fake.polls <= 2 ? { ...base, phase: "install", verdict: null, reason: null, hint: null, waiting } : fake.end;
     }
     return {};
   });
@@ -80,13 +84,14 @@ async function streamInstall(page: Page) {
 }
 
 test("a PS5 that cannot reach this computer: the row says why at once and offers Retry via upload", async ({ page }) => {
-  const fake: Fake = { polls: 0, installs: [], end: failed({ stage: "check", cause: "timed_out" }) };
+  const fake: Fake = { polls: 0, installs: [], end: failed({ stage: "check", cause: "timed_out" }), hold: true };
   await fakeEngine(page, fake, "reach_check");
   await streamInstall(page);
 
   // While the engine asks the PS5: what is waited for, not "installing — 0%".
   await expect(page.getByText("Checking that the PS5 can reach this computer…").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/The PS5 is installing the package/)).toHaveCount(0);
+  fake.hold = false;
 
   // Then the reason, in the row.
   const why = page.getByText(/The PS5 can't connect to this computer \(192\.168\.1\.3:19113\), so it can't fetch the package\./);

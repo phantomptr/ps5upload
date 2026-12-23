@@ -19,7 +19,6 @@ vi.mock("../api/ps5", () => ({
 // The loader answers and the elfldr needs nothing (see ensurePayloadCurrent.elfldr.test.ts).
 vi.mock("./elfldrGuard", () => ({
   waitForLoader: async () => "healthy",
-  guardElfldr: async () => {},
   STUCK_LOADER_MESSAGE: "",
   LISTENER_LOADER_HINT: "",
 }));

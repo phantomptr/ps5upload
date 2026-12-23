@@ -3101,7 +3101,12 @@ mod tests {
             assert_eq!(words[0], "bench", "{l}");
             let a = BenchArgs::parse(&words[1..]).unwrap_or_else(|e| panic!("{l}: {e}"));
             if a.scenario == Scenario::Download {
-                check_local_dest(Path::new(a.dest.as_deref().unwrap()), &a.src).unwrap();
+                // The same folder name in a place that is this test's: /tmp/b may be anything here.
+                let dest = Path::new(a.dest.as_deref().unwrap());
+                let dest = std::env::temp_dir()
+                    .join(format!("p5-lab-lines-{}", std::process::id()))
+                    .join(dest.strip_prefix("/tmp/b").unwrap());
+                check_local_dest(&dest, &a.src).unwrap();
             } else {
                 check_console_dest(a.dest.as_deref().unwrap())
                     .unwrap_or_else(|e| panic!("{l}: {e}"));

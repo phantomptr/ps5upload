@@ -5,7 +5,6 @@ import {
   liveHelperDecision,
   LOADER_SETTLE_MS,
   loaderSettled,
-  MAX_LIVE_HELPER_HOLDS,
   MAX_REDEPLOYS_WITHOUT_RECOVERY,
   redeployAction,
   redeployBrakeResets,
@@ -171,20 +170,13 @@ describe("auto-redeploy must not run away on a healthy console", () => {
  */
 describe("a helper whose ports still accept connections", () => {
   it("is left alone", () => {
-    expect(liveHelperDecision({ portsOpen: true, held: 0 })).toBe("hold");
-    expect(
-      liveHelperDecision({ portsOpen: true, held: MAX_LIVE_HELPER_HOLDS - 1 }),
-    ).toBe("hold");
-  });
-
-  it("is replaced once it has stayed unresponsive long enough to be wedged", () => {
-    expect(
-      liveHelperDecision({ portsOpen: true, held: MAX_LIVE_HELPER_HOLDS }),
-    ).toBe("send");
+    // However long it stays unresponsive: a second helper beside a live one can take the console
+    // down (#903), so only a person replaces it.
+    expect(liveHelperDecision({ portsOpen: true })).toBe("hold");
   });
 
   it("does not delay a send when nothing of ours is listening", () => {
-    expect(liveHelperDecision({ portsOpen: false, held: 0 })).toBe("send");
+    expect(liveHelperDecision({ portsOpen: false })).toBe("send");
   });
 });
 

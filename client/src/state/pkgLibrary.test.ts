@@ -1274,6 +1274,20 @@ describe("runPkgInstall — unified endpoint: verdict + Auto-Delete staging", ()
       end();
     });
 
+    it("asks too when the PS5 could not say whether the game is installed", async () => {
+      const end = registerInstallAskHost();
+      mockedStatus.mockResolvedValue(guard("unknown"));
+      const run = runPkgInstall(host, path, null, null, false);
+      await vi.waitFor(() => expect(useInstallAskStore.getState().pending).toHaveLength(1));
+      const ask = useInstallAskStore.getState().pending[0];
+      expect(ask.message).toMatch(/could not check whether/);
+      expect(ask.confirmLabel).toBe("Install anyway");
+      answerInstallAsk(false);
+      expect((await run).errMessage).toMatch(/could not check whether/);
+      expect(mockedInstall).toHaveBeenCalledTimes(1);
+      end();
+    });
+
     it("with no screen to ask on, the answer is no", async () => {
       mockedStatus.mockResolvedValue(guard("game"));
       const out = await runPkgInstall(host, path, null, null, false);

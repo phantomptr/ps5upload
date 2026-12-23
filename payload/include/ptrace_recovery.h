@@ -8,6 +8,9 @@
 #ifndef PS5UPLOAD2_PTRACE_RECOVERY_H
 #define PS5UPLOAD2_PTRACE_RECOVERY_H
 
+#include <signal.h>
+#include <stdint.h>
+
 typedef int (*ptrace_recovery_op)(void *ctx);
 
 typedef enum ptrace_recovery_result {
@@ -69,6 +72,47 @@ ptrace_recover_timed_out_tracee(const ptrace_recovery_ops_t *ops, void *ctx) {
         return PTRACE_RECOVERY_TERMINATED;
     }
     return PTRACE_RECOVERY_FAILED;
+}
+
+/* Where the return slot of an injected call goes, for a thread stopped with stack pointer `rsp`.
+ *
+ * The 128 bytes below rsp belong to the function the thread was stopped in (the ABI's red zone), so
+ * the slot goes below them. And a function is entered with rsp 8 past a multiple of 16: entered at any
+ * other alignment, the first aligned SSE store in it faults. */
+static inline uint64_t pt_call_ret_slot(uint64_t rsp) {
+    return ((rsp - 128u) & ~(uint64_t)15) - 8u;
+}
+
+/* What a stop of the traced process during an injected call means. */
+typedef enum pt_stop {
+    PT_STOP_RETURNED = 0,  /* our thread returned to the slot: rax is the function's answer */
+    PT_STOP_FAULTED = 1,   /* our thread faulted inside the function: there is no answer */
+    PT_STOP_GO_ON = 2,     /* nothing to do with the call: continue, delivering *deliver */
+} pt_stop_t;
+
+/* How far past the slot the reported rip may be and still mean "returned". */
+#define PT_RETURN_SLACK 16u
+
+/* A traced process stops for every signal any of its threads gets, not only for our trap: a runtime
+ * suspending its threads, a SIGSTOP left from the attach. Taking such a stop for the return put the
+ * saved registers back in the middle of the call, with whatever locks the function held.
+ *
+ *   sig           the stop's signal
+ *   same_thread   1: the stopped thread is the one running our call; 0: it is another one; -1: unknown
+ *   rip, slot     where the stopped thread is, and where our call returns to (used unless another
+ *                 thread is known to have stopped)
+ *
+ * SIGSTOP and SIGTRAP are the tracer's own and are never passed on. A fault of our own (or an unknown)
+ * thread is not passed on either: the saved registers are put back instead. */
+static inline pt_stop_t pt_call_stop(int sig, int same_thread, uint64_t rip, uint64_t slot, int *deliver) {
+    int fault = sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGTRAP;
+    *deliver = 0;
+    if (same_thread != 0) {
+        if (fault && rip - slot < PT_RETURN_SLACK) return PT_STOP_RETURNED;
+        if (fault) return PT_STOP_FAULTED;
+    }
+    if (sig != SIGSTOP && sig != SIGTRAP) *deliver = sig;
+    return PT_STOP_GO_ON;
 }
 
 #endif /* PS5UPLOAD2_PTRACE_RECOVERY_H */

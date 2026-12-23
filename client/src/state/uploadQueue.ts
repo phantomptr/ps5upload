@@ -534,6 +534,9 @@ interface QueueState {
   /** Drop every item (or, with `host`, that console's), finished ones included. A running
    *  upload is stopped; a running install stays. */
   clear: (host?: string) => void;
+  /** The console at `from` was found at `to` (proved by its key) and the person switched to it: its
+   *  waiting, stopped and failed rows go to the new address, and an unfinished upload resumes. */
+  followMovedConsole: (from: string, to: string) => void;
   /** Put every failed row (or, with `host`, that console's) back and run it. */
   retryFailed: (host?: string) => void;
   /** Stops a running (stalled) upload and starts it again; it continues from what the console
@@ -1605,6 +1608,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       const bandwidthCap = useUploadSettingsStore.getState().bandwidthCapMbps;
       const fmt = archiveFormat(item.sourcePath);
       const archivePath = await archiveSourceFor(item);
+      // Cancelled or cleared while the archive was still being copied here: its copy goes too.
+      if (!useUploadQueueStore.getState().items.some((it) => it.id === item.id)) releaseArchiveCopy(item.id);
       // "Choose files" (#969): only the chosen entries are unpacked and sent.
       const archiveExcludes = withArchiveChoice(item.excludes, item.archiveOnly);
       if (fmt === "rar") {
@@ -3151,6 +3156,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       if (item.status !== "running") {
         set((s) => ({ items: removeItem(s.items, id) }));
         scheduleSave();
+        releaseArchiveCopy(id);
         void discardUploadLeftovers(item, () => get().items);
         settleSendNow(h);
         return;
@@ -3166,6 +3172,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       get().stopHost(h);
       set((s) => ({ items: removeItem(s.items, id) }));
       scheduleSave();
+      releaseArchiveCopy(id);
       void discardUploadLeftovers(item, () => get().items);
       // Cancelling a row sent now ends that Send now: the row it paused goes back in line.
       const resumed = settleSendNow(h);
@@ -3307,8 +3314,21 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       set({ items: keep, runningHosts: rh, running: anyRunning(rh) });
       scheduleSave();
       for (const it of cleared) {
-        if (!keep.includes(it)) void discardUploadLeftovers(it, () => get().items);
+        if (keep.includes(it)) continue;
+        releaseArchiveCopy(it.id);
+        void discardUploadLeftovers(it, () => get().items);
       }
+    },
+
+    followMovedConsole(from, to) {
+      const [was, now] = [hostOf(from), hostOf(to)];
+      if (!was || !now || was === now) return;
+      set((s) => ({
+        items: s.items.map((it) =>
+          hostOf(it.addr) === was && it.status !== "running" ? { ...it, addr: it.addr.replace(was, now) } : it,
+        ),
+      }));
+      scheduleSave();
     },
 
     retryFailed(host) {

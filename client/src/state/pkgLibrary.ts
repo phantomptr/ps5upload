@@ -18,6 +18,7 @@ import {
   fsMkdir,
   fsCopy,
   fsOpStatus,
+  pkgInstallParts,
   pkgMetadataConsole,
   toastPush,
   consoleReadiness,
@@ -57,6 +58,7 @@ import {
   pushRateSample,
   type RateSample,
 } from "../lib/rollingRate";
+import { partsErrorText } from "../lib/pkgParts";
 import { hostOf, mgmtAddr, transferAddr } from "../lib/addr";
 import { removableMountRoot } from "../lib/mountPaths";
 import { humanizePs5Error } from "../lib/humanizeError";
@@ -279,6 +281,7 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
 
 function reasonGuidance(reason: string | null, replaces?: string | null): string {
   if (reason === "destructive_guard" && replaces === "update") return reapplyUpdateText();
+  if (reason === "destructive_guard" && replaces === "unknown") return maybeInstalledText();
   const g = reason ? REASON_GUIDANCE[reason] : undefined;
   return g ? trStatic(g[0], g[1]) : "";
 }
@@ -307,6 +310,14 @@ function stoppedText(at: NonNullable<InstallStatus["stopped"]>): string {
         "If it stops at the same place again, the package file is the likely cause.",
       );
   return `${how} ${why}`;
+}
+
+/** The PS5 did not say whether the game is installed: neither "it is" nor "it isn't". */
+function maybeInstalledText(): string {
+  return trStatic(
+    "pkg.maybe_installed",
+    "PS5Upload could not check whether this game is already installed. If it is, the PS5 removes that copy first, and if the install then fails, no copy is left.",
+  );
 }
 
 function reapplyUpdateText(): string {
@@ -1205,6 +1216,23 @@ function pkgError(e: unknown): string {
   return humanizePs5Error(e instanceof Error ? e.message : String(e));
 }
 
+/** Why an install from parts on the PS5 failed. `started`: the PS5 was reading the parts already, so
+ *  an error that is not the helper's own answer (it restarted, the PS5 rests) says it stopped. */
+function partsFailText(e: unknown, started: boolean): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  if (raw.includes("pkg_install_parts_unsupported") || /HTTP 40[45]/.test(raw)) {
+    return trStatic("fs_extract_free_old", "The helper on this PS5 is too old for this. Update the helper.");
+  }
+  const reason = /pkg_install_(image_mounted|stalled)/.exec(raw)?.[1] ?? (/pkg_install_(?:daemon_)?busy/.test(raw) ? "busy" : null);
+  if (reason) return reasonGuidance(reason);
+  const known = partsErrorText(raw);
+  if (known) return tx(known.key, known.vars, raw);
+  if (started && !raw.includes("pkg_install_") && raw !== "cancelled") {
+    return trStatic("cw_pkg_err_parts_stopped", raw);
+  }
+  return pkgError(e);
+}
+
 /** Where a stream install gets its bytes. A local `.pkg` is read off this
  *  computer's disk; a `remote://` path is read off a saved server by the engine;
  *  a link is fetched from its origin by the engine (several connections at once).
@@ -1279,6 +1307,8 @@ interface PkgLibraryState {
   ) => Promise<InstallResult>;
   _execExternal: (pkg: ExternalPkg, host: string, hooks?: InstallHooks, rename?: PkgRename) => Promise<InstallResult>;
   _execConsolePath: (path: string, host: string, hooks?: InstallHooks, rename?: PkgRename) => Promise<InstallResult>;
+  /** A package in parts on the PS5, by its first part (#1317). */
+  _execConsoleParts: (path: string, host: string, hooks?: InstallHooks) => Promise<InstallResult>;
   /** Upload a local .pkg to PS5 staging, then install that copy, and say how
    * it went. Convert's "Upload & install": the route that never asks the
    * console to reach this computer over HTTP. `onDest` names the staged row
@@ -1401,7 +1431,7 @@ interface PkgLibraryState {
     path: string,
     host: string,
     /** `sizeBytes`: the file's size from the listing (sizes the queue row). */
-    opts?: { sizeBytes?: number | null; rename?: PkgRename | null },
+    opts?: { sizeBytes?: number | null; rename?: PkgRename | null; /** `path` is the first part of a set (#1317). */ parts?: boolean },
   ) => Promise<{
     ok: boolean;
     message?: string;
@@ -2367,8 +2397,11 @@ function askReinstall(label: string, replaces: string | null | undefined): Promi
         }
       : {
           title: tx("pkg.reinstall_title", { label }, "Reinstall {label}?"),
-          message: reinstallAskText(),
-          confirmLabel: trStatic("pkg.reinstall_confirm", "Reinstall"),
+          message: replaces === "unknown" ? maybeInstalledText() : reinstallAskText(),
+          confirmLabel:
+            replaces === "unknown"
+              ? trStatic("pkglib.baseMissing.installAnyway", "Install anyway")
+              : trStatic("pkg.reinstall_confirm", "Reinstall"),
           destructive: true,
         },
   );
@@ -4426,10 +4459,77 @@ const makePkgLibraryStore = () =>
       if (!host?.trim()) return noHostResult();
       return enqueueInstall({
         host,
-        request: { via: "console-path", path, ...(opts?.rename ? { rename: opts.rename } : {}) },
+        request: {
+          via: "console-path",
+          path,
+          ...(opts?.parts ? { parts: true as const } : opts?.rename ? { rename: opts.rename } : {}),
+        },
         displayName: path.split("/").pop() || path,
         sizeBytes: opts?.sizeBytes ?? null,
       }).done;
+    },
+
+    async _execConsoleParts(path, host, hooks) {
+      const name = path.split("/").pop() || path;
+      if (!host?.trim()) return noHostResult();
+      set({ installing: true, busyNotice: tx("pkg.installing_name", { name }, "Installing {name}…") });
+      let started = false;
+      try {
+        const feed = installSampleFeed(hooks);
+        const run = async (replace: boolean) => {
+          const opId = Math.floor(Math.random() * 0xff_ffff_ffff) + 1;
+          let running = true;
+          void (async () => {
+            while (running) {
+              await sleep(1500);
+              if (!running) return;
+              try {
+                const s = await fsOpStatus(mgmtAddr(host), opId);
+                if (!running || !(s.total_bytes > 0)) continue;
+                started = started || s.bytes_copied > 0;
+                feed({
+                  phase: "install",
+                  installedBytes: s.bytes_copied,
+                  transferBytes: 0,
+                  total: s.total_bytes,
+                  servedRequests: 0,
+                  stalled: false,
+                  acceptedUnverified: false,
+                });
+              } catch {
+                /* not registered yet, or finished */
+              }
+            }
+          })();
+          try {
+            return await pkgInstallParts(mgmtAddr(host), path, opId, replace);
+          } finally {
+            running = false;
+          }
+        };
+        let r: Awaited<ReturnType<typeof run>>;
+        try {
+          r = await run(false);
+        } catch (e) {
+          if (!String(e).includes("pkg_install_already_installed")) throw e;
+          if (!(await askReinstall(name, "game"))) return { ok: false, message: reasonGuidance("destructive_guard") };
+          r = await run(true);
+        }
+        if (r.verdict === "installed") return { ok: true };
+        return {
+          ok: true,
+          unverified: true as const,
+          message: tx(
+            "cw_pkg_done_delivered",
+            { name },
+            "“{name}” was handed to the console's installer. It can take a few more minutes to appear on the home screen.",
+          ),
+        };
+      } catch (e) {
+        return { ok: false, message: partsFailText(e, started) };
+      } finally {
+        endInstall();
+      }
     },
 
     async _execConsolePath(path, host, hooks, rename) {
@@ -4741,6 +4841,7 @@ registerInstallExecutor(async (req, host, hooks) => {
     case "library":
       return store._execLibrary(req.path, host, hooks, req.forceStream);
     case "console-path":
+      if (req.parts) return store._execConsoleParts(req.path, host, hooks);
       return store._execConsolePath(req.path, host, hooks, req.rename);
     case "external":
       return store._execExternal(req.pkg, host, hooks, req.rename);

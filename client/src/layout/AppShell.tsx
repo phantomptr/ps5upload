@@ -47,7 +47,7 @@ import {
 } from "../lib/payloadBlackBox";
 import { startUpdateChecks, useUpdateStore } from "../state/update";
 import { engineApi } from "../api/engine";
-import { payloadCheck, portCheck } from "../api/ps5";
+import { ddpStatus, payloadCheck, portCheck } from "../api/ps5";
 import { keepAwakeTargets, powerFromCheck } from "../lib/consolePower";
 import { sessionNeedsAttention } from "../lib/consoleSession";
 import { installActivityWiring } from "../state/activityWiring";
@@ -93,14 +93,17 @@ import {
   autoRedeployDecision,
   checkShowsLiveHelper,
   helperAnsweredButUnusable,
+  LIVE_HELPER_PATIENCE,
   liveHelperDecision,
+  LOADER_SETTLE_MS,
   MAX_REDEPLOYS_WITHOUT_RECOVERY,
   REDEPLOY_GAVE_UP_RETRY_MS,
   redeployBrakeResets,
+  gameOpen,
   redeployWhyFromOutcome,
   type RedeployAction,
 } from "../lib/autoRedeploy";
-import { noteRedeployWhy } from "../state/redeployStatus";
+import { noteRedeployWhy, useRedeployStatusStore } from "../state/redeployStatus";
 import { bringUpStatusFor, useBringUpStore } from "../state/bringUp";
 import { CommandPalette, openCommandPalette } from "../components/CommandPalette";
 import { AppLogo } from "../components/AppLogo";
@@ -125,7 +128,6 @@ import {
   mgmtAddr,
   hostOf,
   PS5_AVA1_PORT,
-  PAYLOAD_MANAGER_PORT,
 } from "../lib/addr";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { useUploadQueueStore } from "../state/uploadQueue";
@@ -155,9 +157,8 @@ import {
   redeployActionForProfile,
 } from "../state/consoleSettings";
 import { ensurePayloadCurrent, lastEnsureOutcome } from "../lib/ensurePayloadCurrent";
-import { noteConsoleGone, noteHelperUp, unattendedSettle } from "../lib/loaderSettle";
+import { loaderOpenSince, noteConsoleGone, noteHelperUp, unattendedSettle } from "../lib/loaderSettle";
 import { isHelperStopped, noteHelperAnswering } from "../state/helperStopped";
-import { guardElfldr } from "../lib/elfldrGuard";
 import { helperSendUnsettled } from "../lib/helperSendGate";
 import { startAutoUpdateLoop } from "../state/helperAutoUpdate";
 import { installPlayTimeAccumulator } from "../state/playTime";
@@ -258,6 +259,15 @@ async function runAutoLoaderOnce(
   playlistId: string,
   playlistName: string,
 ): Promise<void> {
+  // Payload Manager's own boot list may have started the helper and still be loading the rest
+  // (kstuff, ShadowMount+): sending into that loads a payload twice. As long as for a helper.
+  const loaderSince = loaderOpenSince(host);
+  const settled = loaderSince === undefined ? 0 : loaderSince + LOADER_SETTLE_MS - Date.now();
+  if (settled > 0) {
+    log.info("connection", `auto-loader: ${host} just started, waiting ${Math.round(settled / 1000)}s for its own payloads`);
+    await new Promise((r) => setTimeout(r, settled));
+    if (useConnectionStore.getState().runtimeByHost[key]?.payloadStatus !== "up") return;
+  }
   const before = await consoleBootAndProcesses(host);
   if (autoRunStillLoaded(loadAutoRun(key), before.boot, before.names)) {
     log.info(
@@ -675,26 +685,6 @@ function useStatusPolling() {
           };
           window.setTimeout(captureWhenSettled, BLACK_BOX_SETTLE_MS);
         }
-        // Keep the patched elfldr in place (lib/elfldrGuard.ts) each time the helper is seen
-        // arriving — including a helper already up when the app starts, which never goes
-        // through ensurePayloadCurrent. Settled first, like the capture above, and never while
-        // a transfer runs; guardElfldr itself asks at most every 10 minutes per console.
-        if (newStatus === "up" && prev.payloadStatus !== "up") {
-          const guardHost = probedHost;
-          const whenSettled = () => {
-            const now = useConnectionStore.getState().runtimeByHost[key];
-            if (now?.payloadStatus !== "up") return;
-            if (transferScreenBusy(guardHost)) return;
-            // Swapping elfldr closes the loader for a moment: not under a playlist still sending,
-            // and not while a helper is being sent or is still starting (#1006: "up" is stale then).
-            if (autoLoadersRunning.has(key) || helperSendUnsettled(guardHost)) {
-              window.setTimeout(whenSettled, BLACK_BOX_SETTLE_MS);
-              return;
-            }
-            void guardElfldr(hostOf(guardHost) || guardHost, false);
-          };
-          window.setTimeout(whenSettled, BLACK_BOX_SETTLE_MS);
-        }
         // Log only on an up<->down TRANSITION (not every poll).
         if (
           prev.payloadStatus !== "unknown" &&
@@ -1095,9 +1085,9 @@ function useAutoRedeployDownHelpers() {
         ).some(Boolean);
         if (cancelled) return;
         const held = redeployBook.liveHoldsRef.current[key] ?? 0;
-        if (liveHelperDecision({ portsOpen, held }) === "hold") {
+        if (liveHelperDecision({ portsOpen }) === "hold") {
           redeployBook.liveHoldsRef.current[key] = held + 1;
-          noteRedeployWhy(host, { kind: "alive" });
+          noteRedeployWhy(host, { kind: held < LIVE_HELPER_PATIENCE ? "alive" : "answering" });
           if (held === 0) {
             log.warn(
               "connection",
@@ -1115,10 +1105,9 @@ function useAutoRedeployDownHelpers() {
         // of its chain; a helper pushed into that window lands before the
         // kernel patches it relies on and crashed an FW 11.40 console three
         // times out of three. Wait until :9021 has been open a while.
-        // Payload Manager counts: a send goes through it when :9021 is closed (#344).
-        const loaderOpen =
-          (await portCheck(hostOf(host) || host, PS5_LOADER_PORT).catch(() => false)) ||
-          (await portCheck(hostOf(host) || host, PAYLOAD_MANAGER_PORT).catch(() => false));
+        // Payload Manager does not count: nothing is launched through it unasked (#903). With
+        // :9021 closed the screen says so, and Send helper still works.
+        const loaderOpen = await portCheck(hostOf(host) || host, PS5_LOADER_PORT).catch(() => false);
         if (cancelled) return;
         // Payload Manager starts the helper at boot here: give its boot list time first.
         const settleMs = helperAtBootSettleMs(loadBootRecord(host));
@@ -1138,6 +1127,23 @@ function useAutoRedeployDownHelpers() {
             );
           }
           noteRedeployWhy(host, { kind: "settling", sendAt: settle.sendAt });
+          return;
+        }
+        // ── Never into an open game ─────────────────────────────────────
+        //
+        // Asked here as well as by the engine's gate, so that neither the bring-up's payloads go
+        // nor the loader is checked every 15 s for as long as somebody plays. Not a try: it
+        // counts for neither the brake nor the engine's hourly limit, and the next tick asks again.
+        const said = await ddpStatus(hostOf(host) || host).catch(() => null);
+        if (cancelled) return;
+        if (gameOpen(said)) {
+          if (useRedeployStatusStore.getState().byHost[key]?.kind !== "game-open") {
+            log.info(
+              "connection",
+              `auto-redeploy: ${host} says a game or app is open (${said?.running_app_titleid}) — the helper is sent once it is closed`,
+            );
+          }
+          noteRedeployWhy(host, { kind: "game-open" });
           return;
         }
         noteRedeployWhy(host, { kind: "sending" });

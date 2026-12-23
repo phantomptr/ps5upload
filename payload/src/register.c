@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 #include <ctype.h>
 #include <errno.h>
 #include <unistd.h>
@@ -1622,10 +1623,24 @@ int register_appdb_has_title(const char *title_id) {
     return content_db_has_title(title_id);
 }
 
+/* Whether `title_id`'s package is on the internal drive or an extended one (any /mnt/ext<n>, as the
+ * engine looks: base_package_on_disk). */
+static int package_on_a_drive(const char *title_id) {
+    char path[REG_MAX_PATH];
+    snprintf(path, sizeof(path), "/user/app/%s/app.pkg", title_id);
+    if (path_exists(path)) return 1;
+    for (int i = 0; i < 10; i++) {
+        snprintf(path, sizeof(path), "/mnt/ext%d/user/app/%s/app.pkg", i, title_id);
+        if (path_exists(path)) return 1;
+    }
+    return 0;
+}
+
 /* Whether the PC app's installed list would still show `title_id`, or the home screen still
  * draws it (see unregister_presence_t). `*unverified` is set when app.db could not be read and
- * nothing else showed the title: then it cannot be called gone. */
-static int title_still_present(const char *title_id, int *unverified) {
+ * nothing else showed the title: then it cannot be called gone. With `check_package`, a package
+ * left on a drive counts too, and `*package_left` says so. */
+static int title_still_present(const char *title_id, int check_package, int *package_left, int *unverified) {
     unregister_presence_t p = {0};
     char path[REG_MAX_PATH];
     *unverified = 0;
@@ -1635,6 +1650,8 @@ static int title_still_present(const char *title_id, int *unverified) {
         snprintf(path, sizeof(path), "%s/%s", UNREGISTER_APP_ROOTS[i], title_id);
         if (path_exists(path)) p.app_dir = 1;
     }
+    if (check_package) p.package = package_on_a_drive(title_id);
+    *package_left = p.package;
     if (!p.appmeta_dir) {
         /* Read whatever folders are left: the home screen draws app.db alone (#879). */
         content_db_presence_t db;
@@ -1726,11 +1743,6 @@ folder_rebind_action_t register_rebind_folder_title(const char *title_id, int mo
     pthread_mutex_unlock(&g_folder_bind_mu);
     return a;
 }
-
-/* Sony's uninstall removed every title on the Phat (FW 13.60) before it returned, but a large
- * game took minutes on FW 9.60 (BGFT DeleteTask), so give it a bounded while. */
-#define UNREGISTER_SETTLE_POLLS 20
-#define UNREGISTER_SETTLE_STEP_US (500u * 1000u)
 
 int unregister_title(const char *title_id, const char **err_reason_out,
                      unregister_outcome_t *out) {
@@ -1896,15 +1908,27 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
      * goes too (#476 review). */
     if (ours) remove_our_appmeta(title_id);
     /* Judge by what the PC app would still list; Sony's code alone proves nothing. */
-    out->still_present = title_still_present(title_id, &out->unverified);
-    for (int i = 0; out->still_present && !out->unverified && out->api_called
-                    && out->sony_rc == 0 && i < UNREGISTER_SETTLE_POLLS; i++) {
-        usleep(UNREGISTER_SETTLE_STEP_US);
-        out->still_present = title_still_present(title_id, &out->unverified);
-    }
-    if (out->still_present) {
-        fprintf(stderr, "[register] uninstall %s: still listed after rc=0x%08X\n",
-                title_id, (unsigned)out->sony_rc);
+    {
+        /* Sony's uninstall removed every title on the Phat (FW 13.60) before it returned, but a
+         * large game took minutes on FW 9.60 (BGFT DeleteTask), so give it a bounded while (how
+         * long: unregister_wait_on). No lock is held meanwhile: Sony's and the bind lock were given
+         * back above. */
+        const int check_package = unregister_checks_package(out);
+        int package_left = 0;
+        struct timespec t0, now;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        out->still_present = title_still_present(title_id, check_package, &package_left, &out->unverified);
+        for (int looks = 0;; looks++) {
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            long long waited = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
+            if (!unregister_wait_on(out, package_left, looks, waited)) break;
+            usleep(UNREGISTER_SETTLE_STEP_MS * 1000u);
+            out->still_present = title_still_present(title_id, check_package, &package_left, &out->unverified);
+        }
+        if (out->still_present) {
+            fprintf(stderr, "[register] uninstall %s: %s after rc=0x%08X\n", title_id,
+                    package_left ? "its package is still on a drive" : "still listed", (unsigned)out->sony_rc);
+        }
     }
     return 0;
 }

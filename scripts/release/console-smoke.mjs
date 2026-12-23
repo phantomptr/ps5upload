@@ -220,6 +220,8 @@ function makeFixtures(o, runId) {
     base = { host: os.tmpdir(), engine: os.tmpdir() };
   }
   const hostDir = fs.mkdtempSync(path.join(base.host, `ps5upload-smoke-${runId}-`));
+  // On Linux the engine in the container is another user: mkdtemp's 0700 keeps it out.
+  fs.chmodSync(hostDir, 0o755);
   const engineDir = path.posix.join(base.engine, path.basename(hostDir));
   const files = [];
   const write = (rel, size) => {

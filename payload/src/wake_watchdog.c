@@ -114,6 +114,8 @@ static void *wake_watchdog_thread_fn(void *arg) {
         /* Every poll: is the console going to rest, frozen-and-woken, or settled (power_phase.h)? This
          * also pauses the tailnet node while the network is going away or not back yet. */
         int phase = power_phase_poll(real_elapsed, mono_elapsed);
+        /* After the poll, so the phase already says what these clocks said. */
+        power_phase_note_clocks((int64_t)real1.tv_sec, (int64_t)mono1.tv_sec);
         {
             /* A poll that ran long: say where the time went (the next poll counts it as elapsed). */
             struct timespec after;
@@ -199,13 +201,14 @@ static void *wake_watchdog_thread_fn(void *arg) {
     return NULL;
 }
 
-void start_wake_watchdog(void) {
+int start_wake_watchdog(void) {
     pthread_t t;
+    int rc;
     pthread_attr_t a;
-    if (pthread_attr_init(&a) != 0) return;
+    if (pthread_attr_init(&a) != 0) return -1;
     (void)pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-    if (pthread_create(&t, &a, wake_watchdog_thread_fn, NULL) != 0) {
-        fprintf(stderr, "wake_watchdog: failed to start thread\n");
-    }
+    rc = pthread_create(&t, &a, wake_watchdog_thread_fn, NULL);
+    if (rc != 0) fprintf(stderr, "wake_watchdog: failed to start thread\n");
     pthread_attr_destroy(&a);
+    return rc == 0 ? 0 : -1;
 }

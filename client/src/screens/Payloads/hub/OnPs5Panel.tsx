@@ -40,6 +40,7 @@ import { PmSummary, SmpSummary } from "./summaries";
 import { pmOverview, type PmOverview } from "../../../api/payloadManager";
 import { storedHelper } from "../../../lib/helperAtBoot";
 import { ourElfldrPid } from "../../../lib/elfldrGuard";
+import { LoaderPanel } from "./LoaderPanel";
 import { RUNNING_LINK } from "../payloadTabs";
 import { groupCards, matchDetail, originOf, payloadCount, type ListState, type Origin } from "./pmMerge";
 import { usePmView, usePmViewStore } from "./pmViewStore";
@@ -590,6 +591,8 @@ function OnPs5Body() {
               pmRunning={pmRunning ?? undefined}
               onPmChanged={afterPmChange}
             />
+          ) : originOf(c, listState(c), loaderPid) === "loader" ? (
+            <LoaderPanel host={host} onDone={() => void refreshProcs()} />
           ) : null
         }
       />

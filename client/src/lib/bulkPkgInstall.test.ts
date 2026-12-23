@@ -41,8 +41,8 @@ describe("planBulkInstall", () => {
     ];
     const plan = planBulkInstall(entries.map((e) => e.name), entries);
     expect(plan.pkgs).toEqual([
-      { name: "Big.pkg", size: 175 },
-      { name: "Set_0.pkg", size: 30 },
+      { name: "Big.pkg", size: 175, parts: true },
+      { name: "Set_0.pkg", size: 30, parts: true },
       // No Lone_0.pkg here: it is a package of its own.
       { name: "Lone_1.pkg", size: 3 },
     ]);
@@ -56,7 +56,7 @@ describe("planBulkInstall", () => {
   it("knows a set numbered with leading zeros", () => {
     const entries = [file("Set_00.pkg", 10), file("Set_01.pkg", 20)];
     const plan = planBulkInstall(entries.map((e) => e.name), entries);
-    expect(plan.pkgs).toEqual([{ name: "Set_00.pkg", size: 30 }]);
+    expect(plan.pkgs).toEqual([{ name: "Set_00.pkg", size: 30, parts: true }]);
     expect(plan.skipped).toEqual([{ name: "Set_01.pkg", reason: "split_part" }]);
   });
 

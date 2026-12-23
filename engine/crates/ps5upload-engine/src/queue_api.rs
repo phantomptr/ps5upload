@@ -18,6 +18,9 @@
 //! - A link's token and an archive's password stay in memory: they are not written to disk or
 //!   shown. An item that needs one after a restart comes back `interrupted`.
 //!
+//! A console whose address changed: `POST /api/queue/moved` takes its waiting items along, once the
+//! engine has seen by the console's key that it is the same one.
+//!
 //! A client running its own queue (the app) takes a hold with `POST /api/queue/hold` while it works
 //! on a console. The hold is refused while a queue item runs there, and the queue starts nothing
 //! there while it lasts, so the two take turns.
@@ -59,6 +62,8 @@ const DEFAULT_HOLD_S: u64 = 30;
 const MAX_HOLD_S: u64 = 300;
 const MAX_REPLY_BYTES: usize = 4 * 1024 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a console at a new address has to prove itself.
+const MOVE_PROOF_WAIT: Duration = Duration::from_secs(12);
 
 /// What an item does: one route of the API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,6 +366,28 @@ fn with_secrets(item: &Item) -> Value {
     body
 }
 
+/// Every `ps5://<from>/…` of a request (a game on the console that a conversion reads) names the
+/// console at its new address.
+fn renamed_sources(v: &mut Value, from: &str, addr: &str) {
+    match v {
+        Value::String(s) => {
+            let Some(rest) = s.strip_prefix("ps5://") else {
+                return;
+            };
+            let Some((host, path)) = rest.split_once('/') else {
+                return;
+            };
+            if crate::install::console_id(host).eq_ignore_ascii_case(from) {
+                let to = crate::install::console_id(addr);
+                *s = format!("ps5://{to}/{path}");
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| renamed_sources(v, from, addr)),
+        Value::Object(o) => o.values_mut().for_each(|v| renamed_sources(v, from, addr)),
+        _ => {}
+    }
+}
+
 /// A name for an item that was not given one: the last part of where it goes or comes from.
 fn default_label(kind: ItemKind, body: &Value) -> String {
     let field = |name: &str| body.get(name).and_then(Value::as_str);
@@ -520,6 +547,35 @@ impl Book {
         }
     }
 
+    /// What waits, or can be resumed, on `from` goes to `to` (its address `addr`): their ids, and
+    /// the packages on this computer whose old install sessions name the old address. A running
+    /// item stays, and so does one that is done.
+    fn follow(&mut self, from: &str, to: &str, addr: &str) -> (Vec<String>, Vec<PathBuf>) {
+        // Held as they would be if it failed: at the new address nothing would hold them.
+        let running = self.items.iter().position(|item| {
+            item.console == from && item.status == Status::Running && item.stop_on_failure
+        });
+        if let Some(at) = running {
+            self.hold_later_items(at);
+        }
+        let (mut moved, mut packages) = (Vec::new(), Vec::new());
+        for item in &mut self.items {
+            if item.console != from || matches!(item.status, Status::Running | Status::Done) {
+                continue;
+            }
+            if let Some((_, package)) = install_package_of(item) {
+                packages.push(package);
+            }
+            item.console = to.to_string();
+            renamed_sources(&mut item.request, from, addr);
+            if let Some(map) = item.request.as_object_mut() {
+                map.insert(item.kind.console_field().to_string(), json!(addr));
+            }
+            moved.push(item.id.clone());
+        }
+        (moved, packages)
+    }
+
     /// The oldest finished items of a console go past the limit.
     fn prune(&mut self, console: &str) {
         let finished = self
@@ -601,6 +657,20 @@ async fn helper_answers(addr: String) -> bool {
     )
 }
 
+/// Whether the console answering at the second address is the one this engine met at the first:
+/// proved by the key pinned for it, whatever the caller says.
+type SameConsole =
+    Arc<dyn Fn(String, String) -> BoxFuture<'static, ps5upload_ava1::ConsoleMatch> + Send + Sync>;
+
+async fn proved_by_key(from: String, to: String) -> ps5upload_ava1::ConsoleMatch {
+    tokio::time::timeout(
+        MOVE_PROOF_WAIT,
+        ps5upload_ava1::pool().same_console(&from, &to),
+    )
+    .await
+    .unwrap_or(ps5upload_ava1::ConsoleMatch::Unknown)
+}
+
 struct Inner {
     path: Option<PathBuf>,
     book: Mutex<Book>,
@@ -608,6 +678,7 @@ struct Inner {
     api: OnceLock<Router>,
     installs: OnceLock<PkgInstallStateHandle>,
     probe: Probe,
+    same_console: SameConsole,
     timing: Timing,
     written: Mutex<u64>,
 }
@@ -707,7 +778,12 @@ fn after_restart(book: &mut Book) -> bool {
 }
 
 impl QueueState {
-    fn build(path: Option<PathBuf>, probe: Probe, timing: Timing) -> Self {
+    fn build(
+        path: Option<PathBuf>,
+        probe: Probe,
+        same_console: SameConsole,
+        timing: Timing,
+    ) -> Self {
         let mut book = Book::default();
         if let Some(path) = &path {
             book.items = read_stored(path);
@@ -719,6 +795,7 @@ impl QueueState {
             api: OnceLock::new(),
             installs: OnceLock::new(),
             probe,
+            same_console,
             timing,
             written: Mutex::new(0),
         }));
@@ -737,7 +814,8 @@ impl QueueState {
             ps5upload_core::state_dir::state_dir().map(|dir| dir.join(FILE))
         };
         let probe: Probe = Arc::new(|addr| Box::pin(helper_answers(addr)));
-        Self::build(path, probe, Timing::default())
+        let same_console: SameConsole = Arc::new(|from, to| Box::pin(proved_by_key(from, to)));
+        Self::build(path, probe, same_console, Timing::default())
     }
 
     #[cfg(test)]
@@ -750,7 +828,18 @@ impl QueueState {
             let answers = answers.clone();
             Box::pin(async move { answers.load(std::sync::atomic::Ordering::SeqCst) })
         });
-        Self::build(path, probe, timing)
+        // In the tests a console keeps its address up to the last number; `.3` is another one, and
+        // nobody answers at `.4`.
+        let same_console: SameConsole = Arc::new(|_, to| {
+            Box::pin(async move {
+                match to.split(':').next().and_then(|h| h.rsplit('.').next()) {
+                    Some("3") => ps5upload_ava1::ConsoleMatch::Different,
+                    Some("4") => ps5upload_ava1::ConsoleMatch::Unknown,
+                    _ => ps5upload_ava1::ConsoleMatch::Same,
+                }
+            })
+        });
+        Self::build(path, probe, same_console, timing)
     }
 
     /// Items go through this router instead of the engine's own.
@@ -1860,6 +1949,67 @@ async fn move_handler(
 }
 
 #[derive(Deserialize)]
+struct MovedBody {
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+}
+
+/// POST /api/queue/moved {from, to} — the console at `from` now answers at `to` (a new address from
+/// the router): its items that wait, are paused or can be resumed go to the new address, each with
+/// its request. A running item stays where it is. The engine checks that it is the same console by
+/// its key and changes nothing otherwise: 409 `not_same_console`, or `not_proved` when nothing
+/// answered there or this engine never met the console at `from`. Answers `{moved: [ids], console}`.
+async fn moved_handler(State(queue): State<QueueState>, Json(body): Json<MovedBody>) -> Response {
+    let (Some((old, from)), Some((addr, to))) = (named_console(body.from), named_console(body.to))
+    else {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "missing_console",
+            "from and to are required: the console's old address and its new one",
+        );
+    };
+    if from == to {
+        return Json(json!({ "moved": [], "console": to })).into_response();
+    }
+    match (queue.0.same_console)(old, addr.clone()).await {
+        ps5upload_ava1::ConsoleMatch::Same => {}
+        ps5upload_ava1::ConsoleMatch::Different => {
+            return fail(
+                StatusCode::CONFLICT,
+                "not_same_console",
+                format!("another console answers at {to}: nothing was changed"),
+            );
+        }
+        ps5upload_ava1::ConsoleMatch::Unknown => {
+            return fail(
+                StatusCode::CONFLICT,
+                "not_proved",
+                format!("{to} could not be shown to be the console at {from}: nothing was changed"),
+            );
+        }
+    }
+    let (moved, packages) = queue.book().follow(&from, &to, &addr);
+    // An ended install's session names the old address, where nobody asks for it any more; kept, it
+    // would only hold its package against a rename.
+    if let Some(installs) = queue.0.installs.get() {
+        for package in &packages {
+            crate::pkg_install::release_sessions_of(installs, &from, package);
+        }
+    }
+    if !moved.is_empty() {
+        crate::log_info!("queue: {} item(s) follow {from} to {to}", moved.len());
+        for id in &moved {
+            queue.announce("moved", id);
+        }
+        queue.save().await;
+        queue.kick(&to);
+    }
+    Json(json!({ "moved": moved, "console": to })).into_response()
+}
+
+#[derive(Deserialize)]
 struct HoldBody {
     #[serde(default, alias = "addr", alias = "host")]
     console: Option<String>,
@@ -1941,6 +2091,7 @@ pub fn router<S: Clone + Send + Sync + 'static>(queue: QueueState) -> Router<S> 
         .route("/api/queue", get(list_handler).post(add_handler))
         .route("/api/queue/hold", post(hold_handler))
         .route("/api/queue/release", post(release_handler))
+        .route("/api/queue/moved", post(moved_handler))
         .route("/api/queue/{id}", get(get_handler))
         .route("/api/queue/{id}/pause", post(pause_handler))
         .route("/api/queue/{id}/resume", post(resume_handler))
@@ -1952,6 +2103,18 @@ pub fn router<S: Clone + Send + Sync + 'static>(queue: QueueState) -> Router<S> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_names_its_console_at_the_new_address() {
+        let mut v = json!({"source": "ps5://192.168.1.5/data/homebrew/G",
+            "more": ["ps5://192.168.1.50/data/x", "/data/ps5://192.168.1.5/", "ps5://192.168.1.5"]});
+        renamed_sources(&mut v, "192.168.1.5", "192.168.1.77");
+        assert_eq!(
+            v,
+            json!({"source": "ps5://192.168.1.77/data/homebrew/G",
+                "more": ["ps5://192.168.1.50/data/x", "/data/ps5://192.168.1.5/", "ps5://192.168.1.5"]})
+        );
+    }
 
     #[test]
     fn what_a_link_can_hide_stays_out_of_the_kept_request() {

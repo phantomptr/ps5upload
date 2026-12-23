@@ -331,6 +331,32 @@ fn helper_failure(e: &anyhow::Error) -> Response {
     fail(status, text)
 }
 
+/// Where the PS5 keeps the installs it has queued or running, one entry each.
+const INSTALL_TASKS: [&str; 3] = [
+    "/user/bgft/task",
+    "/user/bgft/ext0/task",
+    "/user/bgft/ext1/task",
+];
+
+/// Whether the PS5 has an install queued or running, or could not say.
+fn install_may_run(mgmt: &str) -> bool {
+    INSTALL_TASKS
+        .iter()
+        .any(|dir| match crate::list_dir_whole(mgmt, dir) {
+            Ok((entries, _)) => entries.iter().any(|e| e.name != "." && e.name != ".."),
+            Err(e) => !ps5upload_core::fs_ops::is_not_found(&format!("{e:#}")),
+        })
+}
+
+/// The finish a person asked for. This engine knows only its own installs: one it does not know
+/// (another app's, or its own before a restart) may still read the copy a finish deletes, and the
+/// console's own list of installs says so. Without `ended` the helper deletes nothing and answers
+/// `waiting`, whatever its version.
+fn finish_asked(mgmt: &str, id: &str, rollback: bool, ended: bool) -> anyhow::Result<RestoreReply> {
+    let ended = ended && (rollback || !install_may_run(mgmt));
+    tr::finish(mgmt, id, rollback, ended)
+}
+
 fn normalized_id(title_id: &str) -> Option<String> {
     let id = title_id.trim().to_ascii_uppercase();
     tr::valid_title_id(&id).then_some(id)
@@ -1105,7 +1131,7 @@ pub async fn finish_handler(
         // A short wait for Sony to finish removing its copy; the page can ask again after.
         Ok(clear_and_put_back(&mgmt, &id, CLEAR_TRIES / 4).await)
     } else {
-        tokio::task::spawn_blocking(move || tr::finish(&mgmt, &i, rollback, ended)).await
+        tokio::task::spawn_blocking(move || finish_asked(&mgmt, &i, rollback, ended)).await
     };
     match answer {
         Ok(Ok(r)) => {
@@ -1134,6 +1160,89 @@ pub async fn finish_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A helper answering each call from `answer` (method, body); every call is noted.
+    struct Helper {
+        answer: fn(
+            ps5upload_core::mgmt::Method,
+            &serde_json::Value,
+        ) -> Result<serde_json::Value, &'static str>,
+        asked: std::sync::Mutex<Vec<(u16, serde_json::Value)>>,
+    }
+    impl ps5upload_core::mgmt::MgmtTransport for Helper {
+        fn call(
+            &self,
+            _addr: &str,
+            method: ps5upload_core::mgmt::Method,
+            label: &str,
+            body: &[u8],
+            _t: std::time::Duration,
+        ) -> anyhow::Result<Option<Vec<u8>>> {
+            let v = serde_json::from_slice(body).unwrap_or_default();
+            let r = (self.answer)(method, &v);
+            self.asked.lock().unwrap().push((method.id, v));
+            match r {
+                Ok(v) => Ok(Some(v.to_string().into_bytes())),
+                Err(cause) => Err(anyhow::Error::new(ps5upload_core::mgmt::MgmtError {
+                    label: label.into(),
+                    status: 404,
+                    cause: cause.into(),
+                })),
+            }
+        }
+    }
+
+    /// #1319's audit: a finish deletes the only good package, so it waits while the PS5 still has
+    /// an install, or can't say.
+    #[test]
+    fn a_finish_deletes_nothing_while_the_ps5_may_still_install() {
+        use ps5upload_core::mgmt::{m, scoped_transport};
+        type Answer = fn(
+            ps5upload_core::mgmt::Method,
+            &serde_json::Value,
+        ) -> Result<serde_json::Value, &'static str>;
+        let ended_sent = |answer: Answer, rollback: bool| {
+            let h = std::sync::Arc::new(Helper {
+                answer,
+                asked: Default::default(),
+            });
+            let _t = scoped_transport(h.clone());
+            finish_asked("192.0.2.10", "PPSA01234", rollback, true).unwrap();
+            let asked = h.asked.lock().unwrap();
+            let (_, body) = asked
+                .iter()
+                .find(|(id, _)| *id == m::APP_RESTORE.id)
+                .unwrap()
+                .clone();
+            body.to_string().contains("ended\":1")
+                || body.to_string().contains("ended\":true")
+                || body.to_string().contains("ended\":\"1")
+        };
+        fn restore(method: ps5upload_core::mgmt::Method) -> Option<serde_json::Value> {
+            (method == m::APP_RESTORE).then(
+                || serde_json::json!({"ok": true, "title_id": "PPSA01234", "state": "waiting"}),
+            )
+        }
+        let none: Answer = |m, _| restore(m).ok_or("fs_list_dir_open_errno_2");
+        assert!(ended_sent(none, false));
+        let idle: Answer = |m, _| {
+            Ok(restore(m).unwrap_or_else(
+                || serde_json::json!({"path": "", "entries": [], "truncated": false}),
+            ))
+        };
+        assert!(ended_sent(idle, false));
+        let installing: Answer = |m, _| {
+            Ok(restore(m).unwrap_or_else(|| {
+                serde_json::json!({"path": "", "truncated": false,
+                    "entries": [{"name": "0000001a", "kind": "dir", "size": 0}]})
+            }))
+        };
+        assert!(!ended_sent(installing, false));
+        let unreadable: Answer = |m, _| restore(m).ok_or("fs_list_dir_open_errno_13");
+        assert!(!ended_sent(unreadable, false));
+        // Putting the package back deletes nothing.
+        assert!(ended_sent(installing, true));
+    }
 
     fn status(phase: Phase, verdict: Option<Verdict>, reason: Option<FailReason>) -> InstallStatus {
         let mut st = InstallStatus::new("j", "192.168.1.2", "");

@@ -190,6 +190,7 @@ impl NotStarted {
 pub(crate) fn start(console: &str) -> Result<(), NotStarted> {
     let opts = SendOpts {
         mode: Some("auto".into()),
+        pressed: true,
         ..Default::default()
     };
     // Nobody can be playing through a helper that is not there, but the guard every helper send

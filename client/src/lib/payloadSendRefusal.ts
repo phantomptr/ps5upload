@@ -30,6 +30,9 @@ export function payloadSendRefusalText(e: unknown): string {
       return translate(lang, "reconnect_why_different_console", undefined);
     case "helper_send_silence":
       return translate(lang, "reconnect_why_silence", undefined);
+    // Only an unattended send (the automatic bring-up) gets this one.
+    case "game_open":
+      return translate(lang, "reconnect_why_game_open", undefined);
     case "helper_version_mismatch":
       return translate(lang, "reconnect_why_stale_build", undefined);
     case "engine_unreachable":
