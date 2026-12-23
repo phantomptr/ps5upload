@@ -1,33 +1,21 @@
 // The code of a screen is loaded when it is first opened, which on a slow computer or phone is a
 // wait after the click. It is fetched a moment earlier instead: when the pointer or the keyboard
 // reaches a link to it, and, once the app has settled, for the screens most people open.
-// The same import() as App.tsx's lazy screens, so nothing is loaded twice.
+// Loaded that way, a screen is on show at once, without the "loading" step (lib/lazyWithReload).
 
-const SCREENS: Record<string, () => Promise<unknown>> = {
-  "/games": () => import("../screens/Games"),
-  "/send": () => import("../screens/Send"),
-  "/files": () => import("../screens/FileSystem"),
-  "/play": () => import("../screens/Play"),
-  "/workshop": () => import("../screens/FpkgConvert"),
-  "/saves": () => import("../screens/Saves"),
-  "/connection": () => import("../screens/Connection"),
-  "/payloads": () => import("../screens/Payloads"),
-  "/cheats": () => import("../screens/Cheats"),
-  "/console": () => import("../screens/Hardware"),
-  "/settings": () => import("../screens/Settings"),
-  "/tasks": () => import("../screens/ActivityLogs"),
-  "/more": () => import("../screens/More"),
-};
+/** Route -> the screen there, as App.tsx has it. */
+type Screens = Record<string, { preload: () => Promise<void> }>;
+let screens: Screens = {};
 /** Opened by most people in most visits. */
 const USUAL = ["/games", "/send", "/files", "/play"];
 
 /** The screen a link goes to, or null for one this file doesn't know (or another site's). */
-export function screenOf(href: string, origin: string): string | null {
+export function screenOf(href: string, origin: string, known: Record<string, unknown> = screens): string | null {
   try {
     const u = new URL(href, origin);
     if (u.origin !== origin) return null;
     const first = `/${u.pathname.split("/")[1] ?? ""}`;
-    return first in SCREENS ? first : null;
+    return Object.prototype.hasOwnProperty.call(known, first) ? first : null;
   } catch {
     return null;
   }
@@ -35,14 +23,15 @@ export function screenOf(href: string, origin: string): string | null {
 
 const asked = new Set<string>();
 function warm(screen: string): Promise<unknown> {
-  if (asked.has(screen)) return Promise.resolve();
+  if (asked.has(screen) || !screens[screen]) return Promise.resolve();
   asked.add(screen);
   // A failed load is told when the screen is opened (lib/lazyWithReload); here it is only early.
-  return SCREENS[screen]().catch(() => asked.delete(screen));
+  return screens[screen].preload().catch(() => asked.delete(screen));
 }
 
 /** Starts it; once, for the app's window. */
-export function startWarmingScreens(): void {
+export function startWarmingScreens(all: Screens): void {
+  screens = all;
   if (typeof document === "undefined") return;
   const reach = (e: Event) => {
     const link = e.target instanceof Element ? e.target.closest("a[href]") : null;

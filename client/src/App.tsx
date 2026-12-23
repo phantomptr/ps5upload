@@ -10,6 +10,7 @@ import { recallRoute, rememberRoute, routeAfterSwitch } from "./lib/consoleRoute
 import { payloadCardLink, RUNNING_LINK } from "./screens/Payloads/payloadTabs";
 
 import { lazyWithReload } from "./lib/lazyWithReload";
+import { startWarmingScreens } from "./lib/warmScreens";
 import AppShell from "./layout/AppShell";
 import { AndroidPipPicture, RemotePlayMini } from "./layout/RemotePlayMini";
 import { ConsoleAsks } from "./screens/Connection/consoles/ConsoleAsks";
@@ -75,6 +76,26 @@ const BugReportScreen = lazyWithReload(() => import("./screens/BugReport"));
 const ThanksScreen = lazyWithReload(() => import("./screens/Thanks"));
 const McpApiScreen = lazyWithReload(() => import("./screens/McpApi"));
 const TvHomeScreen = lazyWithReload(() => import("./screens/Tv"));
+
+startWarmingScreens({
+  "/games": GamesScreen,
+  "/send": SendScreen,
+  "/files": FileSystemScreen,
+  "/play": PlayScreen,
+  "/workshop": WorkshopScreen,
+  "/saves": SavesScreen,
+  "/connection": ConnectionScreen,
+  "/payloads": PayloadsScreen,
+  "/cheats": CheatsScreen,
+  "/console": HardwareScreen,
+  "/accounts": AccountsScreen,
+  "/settings": SettingsScreen,
+  "/tasks": ActivityLogsScreen,
+  "/volumes": VolumesScreen,
+  "/cleanup": CleanupScreen,
+  "/captures": CapturesScreen,
+  "/more": MoreScreen,
+});
 
 /**
  * Suspense fallback. Deliberately minimal — a spinner would

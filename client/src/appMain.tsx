@@ -14,7 +14,6 @@ import "./lib/androidInsets";
 import "./state/lang";
 import "./index.css";
 import "./display-font.css";
-import { startWarmingScreens } from "./lib/warmScreens";
 import {
   installUserConfigMirror,
   hydrateFromUserConfig,
@@ -131,8 +130,6 @@ if (typeof window !== "undefined" && window.visualViewport) {
   };
   window.visualViewport.addEventListener("resize", onResize);
 }
-
-startWarmingScreens();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

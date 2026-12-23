@@ -21,6 +21,7 @@ What's new in ps5upload, written for humans.
 - **Just say it.** Press **Ctrl + K** (**Cmd + K** on a Mac) and write what you want in your own words, like "wake the living room" or "how much space is left". You see what will happen first, and nothing happens before you press the button. It works without any AI, in every language of the app.
 - **Nothing starts by itself on a PS5 that is falling asleep.** For some seconds after rest mode was chosen, a PS5 can still answer. The queue, automations and automatic save backups now wait until it is awake again.
 - **Game pages take on the colours of the game's cover,** and start with one large **Play** button.
+- **Pages open at once.** Opening a page for the first time took a third of a second even on a fast computer, because of a loading step that wasn't needed. It takes about 30 milliseconds now.
 - **Calmer lists.** In **Files** on a computer, the buttons of a row stay faint until you point at it. The queue shows each game's picture.
 - **The app no longer sends the helper by itself after rest mode or a restart (#903).** It tells you that the helper isn't running and gives you a **Send helper** button. You can switch the old way on for a PS5 in **Settings** > **This PS5**. If you had it on, please check it there.
 - **Add a PS5 finds your PS5 before the helper runs,** awake or in rest mode, by its name. If your PS5 gets a new address, **Look for it** finds it again and updates the saved one.
