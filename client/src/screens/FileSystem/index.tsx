@@ -118,6 +118,7 @@ import {
   keysBelongElsewhere,
   nextSort,
   normalizeTypedPath,
+  pathSuggestions,
   sortEntries,
   type SortKey,
   type SortState,
@@ -2616,6 +2617,7 @@ export default function FileSystemScreen() {
     anchor: { left: number; right: number; top: number; bottom: number };
   } | null>(null);
   const [pathDraft, setPathDraft] = useState<string | null>(null);
+  const recentPaths = useRecentPathsStore((s) => s.paths);
 
   const openEntry = (e: DirEntry) => {
     if (e.kind === "dir") setPath(joinPath(path, e.name));
@@ -4723,8 +4725,21 @@ export default function FileSystemScreen() {
                   <ArrowUp size={14} />
                 </button>
                 {pathDraft !== null ? (
+                  <>
+                  <datalist id="fs-path-suggestions">
+                    {pathSuggestions(
+                      recentPaths,
+                      consolePins.pins ?? [],
+                      (volumes ?? []).map((v) => v.path),
+                    )
+                      .filter((p) => p !== path)
+                      .map((p) => (
+                        <option key={p} value={p} />
+                      ))}
+                  </datalist>
                   <input
                     autoFocus
+                    list="fs-path-suggestions"
                     value={pathDraft}
                     onChange={(ev) => setPathDraft(ev.target.value)}
                     onKeyDown={(ev) => {
@@ -4733,6 +4748,15 @@ export default function FileSystemScreen() {
                         if (next) {
                           setPath(next);
                           setPathDraft(null);
+                        } else {
+                          toast({
+                            tone: "warn",
+                            message: tr(
+                              "fs_go_to_path_bad",
+                              undefined,
+                              "That isn't a folder on the PS5. Type it like /data/homebrew.",
+                            ),
+                          });
                         }
                       }
                       if (ev.key === "Escape") setPathDraft(null);
@@ -4745,6 +4769,7 @@ export default function FileSystemScreen() {
                     data-testid="fs-path-input"
                     className="input input-sm min-w-0 flex-1 font-mono text-xs phone:text-sm"
                   />
+                  </>
                 ) : (
                   <>
                     {crumbs(path).map((c, i, arr) => (
