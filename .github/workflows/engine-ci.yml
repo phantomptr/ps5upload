@@ -590,6 +590,8 @@ jobs:
 
       # After the cargo steps: the refresh resolves offline, from the crates they fetched.
       - name: The hub's deploy lock matches the engine's
+        env:
+          HUB_LOCK_ONLINE: "1" # a clean runner has not downloaded every crate the lock names
         run: |
           sh engine/crates/ps5upload-hub/deploy/refresh-lock.sh
           if ! git diff --exit-code -- engine/crates/ps5upload-hub/deploy/Cargo.lock; then
