@@ -145,7 +145,8 @@ import { exportDests, type ExportDest } from "./BackupLayoutChoice";
 import ExportDestDialog from "./ExportDestDialog";
 import { engineIsOnThisDevice } from "../../state/engine";
 import AutoBackupCard, { consoleDriveLabel } from "./AutoBackupCard";
-import OfflineBackups from "./OfflineBackups";
+import OfflineBackups, { BackupRows, type LatestBackup } from "./OfflineBackups";
+import { hasNoSaveHere } from "./missingBackups";
 import ServerBackupCard from "./ServerBackupCard";
 import { PairController, SaveSyncSettings, SyncChip, useSyncPairs, type PairSync } from "./SaveSyncCard";
 import MoveFromPs4 from "./MoveFromPs4";
@@ -201,7 +202,11 @@ export default function SavesScreen() {
   // Restore…: the save whose backups are shown.
   const [restoreOf, setRestoreOf] = useState<SaveEntry | null>(null);
   // The newest backup of each game and user ("Backed up 2 h ago"), and Back up now in flight.
-  const [latest, setLatest] = useState<Map<string, string>>(() => new Map());
+  const [latestList, setLatestList] = useState<LatestBackup[]>([]);
+  const latest = useMemo(
+    () => new Map(latestList.map((b) => [backupKey(b.title_id, b.user_id), b.stamp])),
+    [latestList],
+  );
   const [backingUp, setBackingUp] = useState<Set<string>>(() => new Set());
   // When the list was read: "2 hours ago" is counted from it.
   const [latestAt, setLatestAt] = useState(() => Date.now());
@@ -217,7 +222,7 @@ export default function SavesScreen() {
   const loadLatest = useCallback(async () => {
     try {
       const { latest: list, busy } = await saveBackupApi.latest();
-      setLatest(new Map(list.map((b) => [backupKey(b.title_id, b.user_id), b.stamp])));
+      setLatestList(list);
       setNowSteps(new Map(busy.map((s) => [backupKey(s.title_id, s.user_id), s])));
       setLatestAt(Date.now());
     } catch {
@@ -466,6 +471,11 @@ export default function SavesScreen() {
   const saves = useMemo(
     () => (allSaves ? filterSaves(allSaves, userFilter) : null),
     [allSaves, userFilter],
+  );
+  // Backed up, but with no save here to press Restore… on: a reset or new PS5, a deleted save.
+  const missing = useMemo(
+    () => (allSaves ? latestList.filter((b) => hasNoSaveHere(b, allSaves, users)) : []),
+    [allSaves, latestList, users],
   );
   const owners = useMemo(() => saveOwners(allSaves ?? [], users), [allSaves, users]);
   const ownerName = useCallback((e: SaveEntry) => userName(e.user_id, users), [users]);
@@ -1491,7 +1501,7 @@ export default function SavesScreen() {
           </div>
         )}
 
-        {saves && saves.length === 0 && (
+        {saves && saves.length === 0 && missing.length === 0 && (
           <EmptyState
             icon={Save}
             message={tr(
@@ -2131,6 +2141,39 @@ export default function SavesScreen() {
                   );
                 })}
               </ul>
+            </FoldSection>
+          )}
+          {payloadStatus === "up" && host?.trim() && missing.length > 0 && (
+            <FoldSection
+              id="saves-missing"
+              title={tr("saves_missing_title", { n: missing.length }, "Backed up, not on this PS5 ({n})")}
+              summary={tr("saves_missing_summary", undefined, "Restore any of them to a user here")}
+              // Open when it first shows if this PS5 has no save at all, and it stays open as they
+              // are put back one by one.
+              defaultOpen={!allSaves?.length}
+            >
+              <div data-testid="saves-missing">
+                <p className="text-xs text-[var(--color-muted)]">
+                  {tr(
+                    "saves_missing_hint",
+                    undefined,
+                    "Backups of games with no save on this PS5, such as after a reset. Restore to… puts one into a user's saves. The game must be closed.",
+                  )}
+                </p>
+                <BackupRows
+                  latest={missing}
+                  now={latestAt}
+                  into={{
+                    host: host.trim(),
+                    users,
+                    saves: allSaves ?? [],
+                    onDone: () => {
+                      void refresh();
+                      void loadLatest();
+                    },
+                  }}
+                />
+              </div>
             </FoldSection>
           )}
           {payloadStatus === "up" && host?.trim() && (

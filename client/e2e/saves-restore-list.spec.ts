@@ -15,7 +15,7 @@ interface Mock {
   answer?: (path: string, url: URL, req: Request) => { body: unknown; status?: number } | undefined | Promise<{ body: unknown; status?: number } | undefined>;
 }
 
-async function open(page: Page, mock: Mock) {
+async function open(page: Page, mock: Mock, ready = "save-row") {
   await page.addInitScript((h) => window.localStorage.setItem("ps5upload.host", h), HOST);
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
@@ -59,7 +59,7 @@ async function open(page: Page, mock: Mock) {
     },
   );
   await page.goto("/saves", { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("save-row")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId(ready)).toBeVisible({ timeout: 30_000 });
 }
 
 test("Restore… says the network share isn't answering, not that there is no backup", async ({ page }) => {
@@ -160,4 +160,70 @@ test("Back up now goes to the network share when that is the only place set", as
   await page.getByTestId("save-back-up-now").click();
   await expect.poll(() => now).toBe(1);
   await expect(page.getByTestId("first-backup-folder")).toHaveCount(0);
+});
+
+test("a reset PS5 lists what is backed up and restores it to a user there", async ({ page }) => {
+  const GONE = 0x1abcdef0;
+  const T2 = "PPSA09999";
+  const file = `${T2}_user1abcdef0_2026-12-01_101500.zip`;
+  let restored: unknown = null;
+  await open(
+    page,
+    {
+      answer: (path, url, req) => {
+        if (path === "/api/ps5/saves/list")
+          return {
+            body: {
+              saves: restored
+                ? [{ title_id: T2, user_id: ANN, path: folder(ANN, T2), size: 1, mtime: 1, kind: "ps5" }]
+                : [],
+            },
+          };
+        if (path === "/api/save-backup/latest")
+          return {
+            body: {
+              latest: [
+                { title_id: T2, user_id: GONE, stamp: "2026-12-01_101500" },
+                { title_id: "CUSA00900", user_id: GONE, stamp: "2026-11-01_101500" },
+              ],
+            },
+          };
+        if (path === "/api/save-backup/list")
+          return {
+            body: {
+              backups:
+                url.searchParams.get("title_id") === T2
+                  ? [{ file, title_id: T2, user_id: GONE, stamp: "2026-12-01_101500", size: 5_000_000 }]
+                  : [{ file: "x.zip", title_id: "CUSA00900", user_id: GONE, stamp: "2026-11-01_101500", size: 1 }],
+            },
+          };
+        if (path === "/api/save-backup/restore") {
+          restored = req.postDataJSON();
+          return { body: { ok: true } };
+        }
+        return undefined;
+      },
+    },
+    "saves-missing",
+  );
+  const box = page.getByTestId("saves-missing");
+  await expect(page.getByText("Browse Library")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Backed up, not on this PS5 \(2\)/ })).toBeVisible();
+  // A PS4 save can't be made another user's: said, not offered.
+  await box.getByRole("button", { name: /CUSA00900/ }).click();
+  await expect(box.getByTestId("missing-backup-refused")).toContainText("PS4 save");
+  await expect(box.getByTestId("missing-backup-restore")).toHaveCount(0);
+
+  await box.getByRole("button", { name: /PPSA09999/ }).click();
+  await box.getByTestId("missing-backup-restore").click();
+  await page.getByTestId("copy-user-picker").getByRole("button", { name: /Ann/ }).click();
+  await expect(page.getByTestId("copy-user-confirm")).toContainText("so nothing is replaced");
+  expect(restored).toBeNull();
+  await page.getByTestId("copy-user-replace").click();
+  await expect(page.getByTestId("copy-user-done")).toBeVisible();
+  expect(restored).toEqual({ addr: HOST, title_id: T2, file, save_path: folder(ANN, T2), user_id: ANN });
+  await page.getByTestId("copy-user-done").getByRole("button", { name: "Close" }).click();
+  // It is a save like any other now.
+  await expect(page.getByTestId("save-row")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Backed up, not on this PS5 \(1\)/ })).toBeVisible();
 });
