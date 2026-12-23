@@ -68,7 +68,7 @@
 /* Launch the wake watchdog as a detached thread. Safe to call once
  * from main() after the fan threshold restore block. The thread runs
  * for the lifetime of the payload process. */
-void start_wake_watchdog(void);
+int start_wake_watchdog(void);
 
 /* The fields runtime_apply_ucred_jailbreak writes, as read back. */
 typedef struct {

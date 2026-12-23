@@ -482,7 +482,14 @@ fn ensure_with_waits(
     });
     let mut via_payload_manager = false;
     if let Err(loader_err) = loader_result {
-        match crate::payload_manager::launch_elf(ip, INSTALLER_ELF_NAME, bytes) {
+        // Only when the loader never took a connection: after a send that broke, the first copy
+        // may be starting, and a second one beside it is what the helper's send forbids as well.
+        let launched = if loader_open {
+            Err("it was not sent again because the first copy may be starting".to_string())
+        } else {
+            crate::payload_manager::launch_elf(ip, INSTALLER_ELF_NAME, bytes)
+        };
+        match launched {
             Ok(()) => via_payload_manager = true,
             Err(pm_err) => {
                 return Ensure {
@@ -494,9 +501,11 @@ fn ensure_with_waits(
                     } else {
                         DPI_REASON_LOADER_UNREACHABLE
                     }),
-                    error: Some(format!(
-                        "{loader_err}, and {pm_err} to launch it instead. Load elfldr (or Payload Manager) on the PS5 and retry"
-                    )),
+                    error: Some(if loader_open {
+                        format!("{loader_err}; {pm_err}. Wait a moment and retry")
+                    } else {
+                        format!("{loader_err}, and {pm_err} to launch it instead. Load elfldr (or Payload Manager) on the PS5 and retry")
+                    }),
                 };
             }
         }

@@ -15,7 +15,8 @@
 //!   to replace it (an older helper), never when that helper reports work running, never past
 //!   [`AUTO_SENDS_PER_HOUR`] sends an hour (kept across restarts), never once the console
 //!   restarted twice right after such a send, never with a helper of another version than the
-//!   app's, never to an address that now answers as another console; and the running helper is
+//!   app's, never to an address that now answers as another console, never while the console says
+//!   a game is open; and the running helper is
 //!   asked to leave only if it is idle (`node.shutdown {if_idle:true}`);
 //! - a person's send (`mode: "explicit"`, the default for older callers) is refused only for what
 //!   a person may override, and `force: true` (their "Send anyway") overrides it.
@@ -27,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use ps5upload_core::ddp::DdpStatus;
 use ps5upload_core::payload_lifecycle::{
     self as pl, compare_versions, helper_image_version, Evict, SendFailure, SentPayload,
     PS5_LOADER_PORT,
@@ -74,6 +76,10 @@ pub(crate) struct SendOpts {
     /// (default: this engine's version).
     #[serde(default)]
     pub app_version: Option<String>,
+    /// An unattended send that follows a person's press (PS5Upload Play's Host): it may go through
+    /// Payload Manager when the loader is closed, as an explicit one does. Set by the engine only.
+    #[serde(skip)]
+    pub pressed: bool,
 }
 
 impl SendOpts {
@@ -83,6 +89,12 @@ impl SendOpts {
         } else {
             Mode::Explicit
         }
+    }
+
+    /// Whether this send may go through Payload Manager when the loader is closed. Never one
+    /// nobody asked for: a console went down on that (#903).
+    pub(crate) fn may_use_payload_manager(&self) -> bool {
+        self.mode() == Mode::Explicit || self.pressed
     }
 }
 
@@ -477,15 +489,37 @@ fn console_host(host: &str) -> String {
     crate::install::console_id(host.trim())
 }
 
-/// The console's DDP host id, asked quickly (None in tests or when it does not answer).
-fn host_id_of(host: &str) -> Option<String> {
-    if cfg!(test) {
+/// What the console says about itself (DDP), asked quickly. None when it does not answer (Remote
+/// Play off, a lost packet), and in a test that set no answer.
+#[cfg(not(test))]
+fn discovery(host: &str) -> Option<DdpStatus> {
+    ps5upload_core::ddp::probe(host, Duration::from_millis(800)).ok()
+}
+
+/// Test seam: what each console answers.
+#[cfg(test)]
+fn discovery(host: &str) -> Option<DdpStatus> {
+    tests::discovery_answers().get(host).cloned()
+}
+
+/// A game is open on the console, by its own word: a new helper's start has powered consoles off
+/// with one open (elfldr_guard's `game_running` keeps the loader swap away for the same reason). An
+/// empty or missing title id is "not known", never a reason to hold a send back.
+pub(crate) fn game_refusal(said: &DdpStatus, opts: &SendOpts) -> Option<Refusal> {
+    if opts.mode() != Mode::Auto || opts.pressed {
         return None;
     }
-    ps5upload_core::ddp::probe(host, Duration::from_millis(800))
-        .ok()
-        .map(|s| s.host_id)
-        .filter(|id| !id.is_empty())
+    let id = said.running_app_titleid.trim().to_ascii_uppercase();
+    crate::elfldr_guard::is_game_id(&id).then(|| {
+        Refusal::new(
+            "game_open",
+            format!(
+                "A game or app ({id}) is open on the PS5, so the helper is not sent by itself. It \
+                 is sent once that is closed, or press Send helper."
+            ),
+            false,
+        )
+    })
 }
 
 /// The refusals that need no lock and nothing from the console.
@@ -649,9 +683,29 @@ pub(crate) fn send_helper_on(
             if let Some(r) = status_refusal(&status, mode, opts, image_version.as_deref()) {
                 return Err(GateError::Refused(r));
             }
+        } else if mode == Mode::Auto
+            && loader_port == ps5upload_core::payload_lifecycle::PS5_LOADER_PORT
+            && pl::helper_runs(&console)
+        {
+            // It does not answer, but its process is there: starting, stopping, or sent moments
+            // ago by another device. A second one beside it can take the console down (#903).
+            return Err(GateError::Refused(Refusal::new(
+                "helper_answers",
+                "A helper is running on the PS5 but does not answer, so none is sent over it by \
+                 itself. Press Send helper to replace it.",
+                false,
+            )));
         }
     }
-    let host_id = host_id_of(&console);
+    let said = discovery(&console);
+    if let Some(r) = said.as_ref().and_then(|s| game_refusal(s, opts)) {
+        crate::log_info!(
+            "helper send: {console} (unattended): held back: {}",
+            r.message
+        );
+        return Err(GateError::Refused(r));
+    }
+    let host_id = said.map(|s| s.host_id).filter(|id| !id.is_empty());
     if mode == Mode::Auto {
         let known = book_of(&console).host_id;
         if let (Some(was), Some(now)) = (known.as_deref(), host_id.as_deref()) {
@@ -676,7 +730,15 @@ pub(crate) fn send_helper_on(
     if book_of(&console).nexhen {
         ps5upload_core::nexhen::note_seen_from_record(&console);
     }
-    let sent = pl::send_payload_image_with(&console, loader_port, label, image, stamp, evict);
+    let sent = pl::send_payload_image_with(
+        &console,
+        loader_port,
+        label,
+        image,
+        stamp,
+        evict,
+        opts.may_use_payload_manager(),
+    );
     sync_nexhen_record(&console);
     let went = matches!(&sent, Ok(_) | Err(SendFailure::Broke(_)));
     if went {
@@ -775,6 +837,109 @@ mod tests {
         let mut map = books();
         map.remove(&crate::helper_stop::console_key(host));
         save(&map);
+    }
+
+    /// What [`discovery`] answers per console in these tests.
+    pub(super) fn discovery_answers() -> MutexGuard<'static, HashMap<String, DdpStatus>> {
+        static M: OnceLock<Mutex<HashMap<String, DdpStatus>>> = OnceLock::new();
+        M.get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn running(title: &str) -> DdpStatus {
+        DdpStatus {
+            code: 200,
+            running_app_titleid: title.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_open_game_holds_back_only_what_nobody_asked_for() {
+        for id in ["PPSA01234", "cusa07842", " PPSA01234 "] {
+            let r = game_refusal(&running(id), &auto()).unwrap();
+            assert_eq!(r.code, "game_open", "{id}");
+            assert!(!r.forceable);
+            assert_eq!(r.retry_after_ms, None);
+        }
+        // Not known (empty: both FW 13.60 consoles on their home screen), or not a game.
+        for id in ["", "  ", "NPXS40008", "PPSA0123", "something"] {
+            assert!(game_refusal(&running(id), &auto()).is_none(), "{id:?}");
+        }
+        let pressed = SendOpts {
+            pressed: true,
+            ..auto()
+        };
+        assert!(game_refusal(&running("PPSA01234"), &pressed).is_none());
+        assert!(game_refusal(&running("PPSA01234"), &SendOpts::default()).is_none());
+        // A real reply's field reads into it, and one without the field is "not known".
+        let with = ps5upload_core::ddp::parse_reply(
+            "HTTP/1.1 200 Ok\nhost-id:A0\nrunning-app-titleid:PPSA01234\n",
+        )
+        .unwrap();
+        assert!(game_refusal(&with, &auto()).is_some());
+        let without = ps5upload_core::ddp::parse_reply("HTTP/1.1 200 Ok\nhost-id:A0\n").unwrap();
+        assert!(game_refusal(&without, &auto()).is_none());
+    }
+
+    /// Refused by the gate itself: nothing reaches the loader, and the record (the hourly limit, the
+    /// cooldown, the restarts) stays as it was, however often it is asked. Closed, it goes.
+    #[test]
+    fn a_send_held_back_by_a_game_counts_as_none_and_goes_once_it_is_closed() {
+        let host = "127.0.0.77";
+        let l = std::net::TcpListener::bind((host, 0));
+        let Ok(l) = l else {
+            return; // macOS has only 127.0.0.1 on the loopback
+        };
+        let port = l.local_addr().unwrap().port();
+        let taken = std::thread::spawn(move || {
+            use std::io::Read;
+            let (mut s, _) = l.accept().unwrap();
+            let mut got = Vec::new();
+            s.read_to_end(&mut got).unwrap();
+            got
+        });
+        let installs: PkgInstallStateHandle = Default::default();
+        let send = || {
+            send_helper_on(
+                &installs,
+                host,
+                "ps5upload.elf",
+                b"\x7FELF stand-in",
+                &auto(),
+                &mut |_| {},
+                port,
+            )
+        };
+        discovery_answers().insert(host.into(), running("PPSA01234"));
+        for _ in 0..AUTO_SENDS_PER_HOUR + 2 {
+            match send() {
+                Err(GateError::Refused(r)) => assert_eq!(r.code, "game_open"),
+                other => panic!("{:?}", other.map(|s| s.status)),
+            }
+        }
+        assert_eq!(book_of(host), Book::default());
+        assert!(sent_ago(host).is_none());
+        assert!(ps5upload_core::loader_gate::quiet(host).is_none());
+        discovery_answers().insert(host.into(), running(""));
+        assert!(send().is_ok());
+        assert_eq!(book_of(host).auto_sends.len(), 1);
+        assert_eq!(taken.join().unwrap(), b"\x7FELF stand-in");
+    }
+
+    #[test]
+    fn only_a_send_someone_asked_for_goes_through_payload_manager() {
+        assert!(SendOpts::default().may_use_payload_manager());
+        assert!(!auto().may_use_payload_manager());
+        let pressed = SendOpts {
+            pressed: true,
+            ..auto()
+        };
+        assert!(pressed.may_use_payload_manager());
+        // Not something a client can claim.
+        let o: SendOpts = serde_json::from_str(r#"{"mode":"auto","pressed":true}"#).unwrap();
+        assert!(!o.may_use_payload_manager());
     }
 
     #[test]
@@ -1127,7 +1292,7 @@ mod tests {
         assert!(!during.probed, "{during:?}");
         assert_eq!(during.health, crate::elfldr_guard::Health::Healthy);
         assert_eq!(during.reason, Some("helper_send_settling"));
-        let swap = crate::elfldr_guard::ensure(host).unwrap();
+        let swap = crate::elfldr_guard::ensure(host, true).unwrap();
         assert_eq!(swap.action, "skipped");
         assert_eq!(swap.reason, Some("console_settling"));
         assert!(swap.health.is_none(), "the loader was not probed");
@@ -1142,7 +1307,7 @@ mod tests {
         assert_eq!(q.loader_answered, Some(true));
         let after = crate::elfldr_guard::health_answer(host, port);
         assert!(!after.probed, "{after:?}");
-        let swap = crate::elfldr_guard::ensure(host).unwrap();
+        let swap = crate::elfldr_guard::ensure(host, true).unwrap();
         assert_eq!(swap.reason, Some("console_settling"));
         assert_eq!(loader.connections(), 1, "still only the send itself");
 

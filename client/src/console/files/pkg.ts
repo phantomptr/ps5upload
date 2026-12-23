@@ -7,6 +7,7 @@
  */
 import { formatBytes } from "../../lib/format";
 import { ApiError, call, callBlob } from "../api";
+import { partsErrorText } from "../../lib/pkgParts";
 import { deviceNameText } from "../../lib/consoleLeases";
 import { t } from "../strings";
 import { opCause, opResult, type OpEnd, type OpStatus } from "./opJob";
@@ -36,6 +37,9 @@ export interface PkgInfo {
   staged: boolean;
   /** Another install runs now. */
   installing: boolean;
+  /** How many files the package is in: more than one is a set read as one package (#1317).
+   *  Absent from an older helper. */
+  parts?: number;
 }
 
 /** "x.pkg" (any case). */
@@ -102,6 +106,9 @@ function refusalCode(message: string): string {
 
 /** An install's (or its start's) cause token as a sentence, or null when it has none. */
 export function installCauseText(code: string, message = ""): string | null {
+  // #1317: a package in parts. A route's error is the whole message, a job's cause only its token.
+  const parts = partsErrorText(message || code);
+  if (parts) return t(parts.key, parts.vars);
   if (code === "pkg_install_busy" || code === "pkg_install_daemon_busy") return t("cw_pkg_err_busy");
   // #1073: another device (an app) holds the console's install; `message` is its name when known.
   if (code === "pkg_install_busy_by") {

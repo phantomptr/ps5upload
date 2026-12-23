@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const payloadCheckMock = vi.fn();
 const restoreMock = vi.fn();
 const waitMock = vi.fn();
-const guardMock = vi.fn();
+const swapMock = vi.fn();
 const errorLog = vi.fn();
 
 vi.mock("./tauriEnv", () => ({ isTauriEnv: () => false }));
@@ -17,7 +17,7 @@ vi.mock("../api/ps5", () => ({
 vi.mock("./restoreMainPayload", () => ({ engineSendsHelper: (...a: unknown[]) => restoreMock(...a) }));
 vi.mock("./elfldrGuard", () => ({
   waitForLoader: (...a: unknown[]) => waitMock(...a),
-  guardElfldr: (...a: unknown[]) => guardMock(...a),
+  swapElfldr: (...a: unknown[]) => swapMock(...a),
   STUCK_LOADER_MESSAGE: "elfldr is stuck",
   LISTENER_LOADER_HINT: "",
 }));
@@ -26,8 +26,7 @@ vi.mock("../state/logs", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: (.
 import { ensurePayloadCurrent, resetEnsurePayloadState } from "./ensurePayloadCurrent";
 
 beforeEach(() => {
-  [payloadCheckMock, restoreMock, waitMock, guardMock, errorLog].forEach((m) => m.mockReset());
-  guardMock.mockResolvedValue(undefined);
+  [payloadCheckMock, restoreMock, waitMock, swapMock, errorLog].forEach((m) => m.mockReset());
   resetEnsurePayloadState();
 });
 
@@ -52,20 +51,20 @@ describe("the helper and the console's elfldr", () => {
     expect(errorLog).toHaveBeenCalledWith("payload", expect.stringContaining("elfldr is stuck"));
   });
 
-  it("sends once the loader answers, then has the patched elfldr put in place at once", async () => {
+  it("sends once the loader answers, and leaves the PS5's loader alone (#903)", async () => {
     payloadCheckMock
       .mockResolvedValueOnce({ reachable: false })
       .mockResolvedValue({ reachable: true, payloadVersion: "5.37.1" });
     waitMock.mockResolvedValue("healthy");
     expect(await onFakeClock(() => ensurePayloadCurrent("10.0.0.5", undefined, true))).toBe("pushed");
     expect(restoreMock).toHaveBeenCalledTimes(1);
-    expect(guardMock).toHaveBeenCalledWith("10.0.0.5", true);
+    expect(swapMock).not.toHaveBeenCalled();
   });
 
-  it("checks the elfldr on a helper that is already current, without forcing it", async () => {
+  it("does nothing to the loader of a PS5 whose helper is current", async () => {
     payloadCheckMock.mockResolvedValue({ reachable: true, payloadVersion: "5.37.1" });
     expect(await ensurePayloadCurrent("10.0.0.5")).toBe("current");
-    expect(guardMock).toHaveBeenCalledWith("10.0.0.5", false);
+    expect(swapMock).not.toHaveBeenCalled();
     expect(waitMock).not.toHaveBeenCalled();
   });
 

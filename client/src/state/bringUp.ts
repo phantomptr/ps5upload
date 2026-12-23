@@ -145,7 +145,7 @@ export const useBringUpStore = create<BringUpState>((set, get) => ({
       // ── Phase 2: send the helper and wait for it to answer ───────────────
       phase = "helper";
       put({ kind: "running", host: bare, phase, detail: "" });
-      const failure = await sendHelperAndWait(h, tr, undefined, undefined, opts?.guard);
+      const failure = await sendHelperAndWait(h, tr, undefined, undefined, opts?.guard, opts?.unattended);
       if (failure !== null) throw new Error(failure);
 
       // Run the post-helper auto-loader playlist OURSELVES. We can't rely on

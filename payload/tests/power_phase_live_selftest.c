@@ -4,6 +4,7 @@
  * record what they were asked. Every [power] line goes to stderr; /data does not exist here, so
  * power.log and the stderr.log rotation are skipped. */
 #include "power_phase.h"
+#include "sys_time.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -34,6 +35,20 @@ int hw_fan_pinned_threshold(void) { return 0; }
 static int g_usb_paused;
 void usbnet_set_paused(int paused) { g_usb_paused = paused; }
 
+/* The clocks power_phase_quiet() looks at between two polls (sys_time.h). */
+static long g_real = 1000000, g_mono = 5000;
+static int64_t g_step;
+static int g_clock_busy;
+int sys_time_clocks_peek(struct timespec *real, struct timespec *mono, int64_t *own_step_s) {
+    if (g_clock_busy) return -1;
+    memset(real, 0, sizeof *real);
+    memset(mono, 0, sizeof *mono);
+    real->tv_sec = g_real;
+    mono->tv_sec = g_mono;
+    *own_step_s = g_step;
+    return 0;
+}
+
 /* The console journal (console_events.h): the last event, for the power.woke checks. */
 static char g_ev_kind[32], g_ev_data[128];
 static int g_ev_count;
@@ -53,6 +68,47 @@ int main(void) {
     printf("power_phase_live_selftest\n");
     check(power_phase_poll(5, 5) == PP_NORMAL && !power_phase_quiet(), "a working machine: the probe is healthy");
     check(!g_paused, "tailnet left running");
+
+    /* Between two polls, while the phase still says NORMAL. */
+    g_real += 7200;
+    check(!power_phase_quiet(), "no poll yet: the phase alone decides");
+    power_phase_note_clocks(g_real, g_mono);
+    check(!power_phase_quiet(), "right after a poll: not quiet");
+    g_real += 5, g_mono += 5;
+    check(!power_phase_quiet(), "five ordinary seconds: not quiet");
+    g_real += 3600;
+    check(power_phase_current() == PP_NORMAL && power_phase_quiet(), "woke, the poll has not run yet: quiet already");
+    g_real += 59, g_mono += 59;
+    check(power_phase_quiet(), "no poll for most of a minute: still quiet");
+    g_real += 1, g_mono += 1;
+    check(!power_phase_quiet(), "no poll for the whole settle time (its thread is stuck): the phase decides again");
+    power_phase_note_clocks(g_real, g_mono);
+    check(!power_phase_quiet(), "the next poll starts over");
+    g_mono += 300, g_real += 5;
+    check(power_phase_quiet(), "the monotonic clock ran on in rest: quiet");
+    power_phase_note_clocks(g_real, g_mono);
+    g_real -= 3600;
+    check(!power_phase_quiet(), "the clock set back: not a wake");
+    power_phase_note_clocks(g_real, g_mono);
+    g_real += 5000, g_step = 5000;
+    check(!power_phase_quiet(), "this helper set the clock ahead: not a wake");
+    g_step = 0;
+    check(power_phase_quiet(), "the same step made by nobody we know: a wake, as the poll itself would say");
+    g_clock_busy = 1;
+    check(!power_phase_quiet(), "a clock set is running: never waited for");
+    g_clock_busy = 0;
+    power_phase_note_clocks(g_real, g_mono);
+    g_real += 30, g_mono += 30;
+    check(!power_phase_quiet(), "a throttled poll: not a wake");
+    power_phase_note_clocks(g_real, g_mono);
+
+    /* A start beside a deaf helper: the settle minute, with the network usable and no wake counted. */
+    power_phase_assume_wake(1);
+    check(power_phase_current() == PP_WAKING && power_phase_quiet(), "assumed wake: background work waits");
+    check(power_phase_wakes() == 0 && g_ev_count == 0, "assumed wake: not counted, no event");
+    check(power_phase_poll(5, 5) == PP_WAKING && !g_paused, "assumed wake: the tailnet is not paused");
+    power_phase_assume_wake(0);
+    check(power_phase_current() == PP_NORMAL && !power_phase_quiet(), "taken back: work at once");
 
     power_phase_note_off();
     check(power_phase_current() == PP_GOING_DOWN && power_phase_quiet(), "restart request: going down");

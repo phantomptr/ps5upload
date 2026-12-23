@@ -618,7 +618,29 @@ pub fn mentions_host(text: &str, host: &str) -> bool {
 /// out): the Switch emulator's, and the PlayStation and PlayStation 2 emulators' cards and saved
 /// states.
 pub(crate) fn list_saves(host: &str) -> Result<Vec<SaveEntry>, String> {
-    let v = get(&format!("/api/ps5/saves/list?addr={}", enc(host)))?;
+    saves_of(host, get(&saves_path(host))?)
+}
+
+/// [`list_saves`] for a caller that takes a save not listed for one that is not there: an error
+/// when the console's list was cut short.
+pub(crate) fn list_all_saves(host: &str) -> Result<Vec<SaveEntry>, String> {
+    let v = get(&saves_path(host))?;
+    whole_list(&v)?;
+    saves_of(host, v)
+}
+
+fn saves_path(host: &str) -> String {
+    format!("/api/ps5/saves/list?addr={}", enc(host))
+}
+
+fn whole_list(v: &Value) -> Result<(), String> {
+    if v.get("truncated").and_then(Value::as_bool) == Some(true) {
+        return Err("The PS5 has more saves than it can list at once, so it can't be told which are there. Nothing was changed.".into());
+    }
+    Ok(())
+}
+
+fn saves_of(host: &str, v: Value) -> Result<Vec<SaveEntry>, String> {
     let mut saves: Vec<SaveEntry> =
         serde_json::from_value(v.get("saves").cloned().unwrap_or(Value::Array(vec![])))
             .map_err(|e| format!("saves list: {e}"))?;
@@ -2512,7 +2534,7 @@ pub(crate) fn restore_file(
         .is_some();
     if !emulator {
         let owner = backup_user(zip, title_id).or(from_user);
-        let has_save = list_saves(host)?.iter().any(|e| e.path == save_path);
+        let has_save = list_all_saves(host)?.iter().any(|e| e.path == save_path);
         if must_make_theirs(owner, user_id, emulator, has_save) {
             // The game running or a save open is refused there before anything changes.
             return restore_made_theirs(host, title_id, zip, owner, user_id, beside);
@@ -3536,6 +3558,13 @@ pub async fn post_export(Json(b): Json<ExportBody>) -> Response {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_list_cut_short_does_not_say_a_save_is_not_there() {
+        assert!(whole_list(&json!({"saves": []})).is_ok());
+        assert!(whole_list(&json!({"saves": [], "truncated": false})).is_ok());
+        assert!(whole_list(&json!({"saves": [], "truncated": true})).is_err());
+    }
 
     #[test]
     fn a_planned_backup_is_done_only_when_the_ps5_was_looked_at() {

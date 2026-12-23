@@ -7,10 +7,28 @@ import type { CleanupApplyStatus, CleanupCategory, CleanupItem } from "../api/cl
 /** The order the groups are shown in. */
 export const CATEGORY_ORDER: CleanupCategory[] = ["A", "B", "C", "D", "E", "F", "G"];
 
+/** A game's package on the drive that the PS5's title list does not name (#1319): what a failed
+ *  install left, or a whole game that Restore to home screen can put back. The helper sends it as a
+ *  G, so an older app only lists it. Never ticked by itself, nor by its group's "Select all". */
+export function isUnlistedGame(item: CleanupItem): boolean {
+  return item.state === "app_orphan";
+}
+
+/** The group an item is shown in: a game that can be removed does not belong in "Worth a look",
+ *  which says that nothing in it is removed. */
+export function groupOf(item: CleanupItem): CleanupCategory {
+  return isUnlistedGame(item) ? "F" : item.cat;
+}
+
 /** Can this item be ticked at all (G, anything the helper marks "none" and Kraken Mount's games
  *  are only listed). */
 export function isRemovable(item: CleanupItem): boolean {
-  return item.action !== "none" && item.cat !== "G" && !item.kept;
+  return item.action !== "none" && groupOf(item) !== "G" && !item.kept;
+}
+
+/** What "Select all" of a group ticks. */
+export function selectedByGroup(item: CleanupItem): boolean {
+  return isRemovable(item) && !isUnlistedGame(item);
 }
 
 /** What removing it frees: the space it takes on the drive, or its size when that is unknown. */
@@ -27,14 +45,14 @@ export interface CleanupGroup {
 /** Items grouped by category in CATEGORY_ORDER, largest first; empty groups are left out. */
 export function groupItems(items: CleanupItem[]): CleanupGroup[] {
   return CATEGORY_ORDER.map((cat) => {
-    const its = items.filter((i) => i.cat === cat).sort((a, b) => itemBytes(b) - itemBytes(a));
+    const its = items.filter((i) => groupOf(i) === cat).sort((a, b) => itemBytes(b) - itemBytes(a));
     return { cat, items: its, bytes: its.reduce((n, i) => n + itemBytes(i), 0) };
   }).filter((g) => g.items.length > 0);
 }
 
 /** The items ticked when the list first shows. */
 export function initialSelection(items: CleanupItem[]): Set<number> {
-  return new Set(items.filter((i) => i.default && isRemovable(i)).map((i) => i.id));
+  return new Set(items.filter((i) => i.default && selectedByGroup(i)).map((i) => i.id));
 }
 
 export interface SelectionTotals {
@@ -44,6 +62,8 @@ export interface SelectionTotals {
   byDrive: { drive: string; bytes: number }[];
   /** An update of an installed game is selected: the confirm step warns about the downgrade. */
   downgrades: CleanupItem[];
+  /** A game the PS5's title list does not name is selected: the confirm step says what it may be. */
+  unlistedGames: CleanupItem[];
 }
 
 export function selectionTotals(items: CleanupItem[], selected: ReadonlySet<number>): SelectionTotals {
@@ -51,30 +71,32 @@ export function selectionTotals(items: CleanupItem[], selected: ReadonlySet<numb
   let count = 0;
   let bytes = 0;
   const downgrades: CleanupItem[] = [];
+  const unlistedGames: CleanupItem[] = [];
   for (const i of items) {
     if (!selected.has(i.id) || !isRemovable(i)) continue;
     count++;
     bytes += itemBytes(i);
     per.set(i.drive, (per.get(i.drive) ?? 0) + itemBytes(i));
     if (i.cat === "A") downgrades.push(i);
+    if (isUnlistedGame(i)) unlistedGames.push(i);
   }
   const byDrive = [...per.entries()].map(([drive, b]) => ({ drive, bytes: b })).sort((a, b) => b.bytes - a.bytes);
-  return { count, bytes, byDrive, downgrades };
+  return { count, bytes, byDrive, downgrades, unlistedGames };
 }
 
-/** Select-all state of a group: "all", "some" or "none" of its removable items. */
+/** Select-all state of a group: "all", "some" or "none" of what "Select all" ticks. */
 export function groupState(group: CleanupGroup, selected: ReadonlySet<number>): "all" | "some" | "none" {
-  const rem = group.items.filter(isRemovable);
+  const rem = group.items.filter(selectedByGroup);
   const n = rem.filter((i) => selected.has(i.id)).length;
   if (n === 0) return "none";
   return n === rem.length ? "all" : "some";
 }
 
-/** The selection with every removable item of `group` ticked (on) or unticked. */
+/** The selection with every item of `group` that "Select all" ticks ticked (on) or unticked. */
 export function setGroup(group: CleanupGroup, selected: ReadonlySet<number>, on: boolean): Set<number> {
   const next = new Set(selected);
   for (const i of group.items) {
-    if (!isRemovable(i)) continue;
+    if (!selectedByGroup(i)) continue;
     if (on) next.add(i.id);
     else next.delete(i.id);
   }

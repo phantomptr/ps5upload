@@ -160,13 +160,13 @@ describe("Name on the PS5: what Install does first", () => {
 });
 
 describe("Name on the PS5 in Files' package preview", () => {
-  it("is offered for a fake PS5 package that is not an update", () => {
+  it("is offered for a fake PS5 package, an update too (#1318)", () => {
     expect(nameOffered(INFO)).toBe(true);
-    expect(nameOffered({ ...INFO, kind: "patch" })).toBe(false);
+    expect(nameOffered({ ...INFO, kind: "patch" })).toBe(true);
     expect(nameOffered({ ...INFO, fake: false })).toBe(false);
     // a PS4 package (#1170): reading it tells whether its name can change
     expect(nameOffered({ ...INFO, platform: "ps4", fake: false })).toBe(true);
-    expect(nameOffered({ ...INFO, platform: "ps4", kind: "patch" })).toBe(false);
+    expect(nameOffered({ ...INFO, platform: "ps4", kind: "patch" })).toBe(true);
   });
 
   it("shows the name, the file's and the folder's name to use, and the room", () => {
@@ -280,10 +280,12 @@ describe("Name on the PS5 in the Library's Install confirm", () => {
     const game = lib({ key: "g" });
     const update = lib({ key: "u", type: "patch" });
     expect(nameEntry([game, update])?.key).toBe("g");
-    expect(nameEntry([update])).toBeNull();
+    expect(nameEntry([update, game])?.key).toBe("g");
+    // alone, an update's own name (#1318)
+    expect(nameEntry([update])?.key).toBe(update.key);
     expect(nameEntry([lib({ fake: false })])).toBeNull();
     expect(nameEntry([lib({ fake: false, platform: "ps4" })])).not.toBeNull();
-    expect(nameEntry([lib({ fake: false, platform: "ps4", type: "patch" })])).toBeNull();
+    expect(nameEntry([lib({ fake: false, platform: "ps4", type: "patch" })])).not.toBeNull();
     expect(nameEntry([lib({ kind: "folder" })])).toBeNull();
   });
 

@@ -2173,8 +2173,8 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             .map(|t| package_type_for_verify(&category, t, platform));
     });
 
-    // resolve: what the console has. Could-not-read stays apart from not-installed: it never
-    // refuses an install, and never lets the last resort through either.
+    // resolve: what the console has. Could-not-read stays apart from not-installed: a base game
+    // then waits for a yes (below), and the last resort never runs.
     let installed = match &title_id {
         Some(t) => {
             let (m, t) = (mgmt.clone(), t.clone());
@@ -2182,7 +2182,15 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 &state,
                 &job,
                 tokio::task::spawn_blocking(move || {
-                    crate::pkg_install::read_installed_state(&m, &t)
+                    use crate::pkg_install::{read_installed_state, InstalledState};
+                    match read_installed_state(&m, &t) {
+                        // A database busy for a moment is no reason to stop and ask.
+                        InstalledState::Unknown => {
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                            read_installed_state(&m, &t)
+                        }
+                        known => known,
+                    }
                 }),
             )
             .await
@@ -2209,7 +2217,8 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             return;
         }
     }
-    // The destructive-reinstall guard, for what is known to be installed.
+    // The destructive-reinstall guard: for what is known to be installed, and for a base game
+    // the console could not say anything about.
     let installed_ver = match &installed {
         crate::pkg_install::InstalledState::Installed(v) => Some(v.as_str()),
         _ => None,
@@ -2223,14 +2232,48 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             guard_decision(&category, true, req.options.allow_destructive_reinstall),
             GuardDecision::Refuse
         );
-    if erases_game || (reapplied_update && !req.options.allow_destructive_reinstall) {
+    let may_erase = installed == crate::pkg_install::InstalledState::Unknown
+        && guard_decision(&category, true, req.options.allow_destructive_reinstall)
+            == GuardDecision::Refuse
+        && match &title_id {
+            Some(t) => {
+                let (m, t) = (mgmt.clone(), t.clone());
+                unless_stopped(
+                    &state,
+                    &job,
+                    tokio::task::spawn_blocking(move || {
+                        crate::pkg_install::may_be_installed(&m, &t)
+                    }),
+                )
+                .await
+                .and_then(Result::ok)
+                .unwrap_or(true)
+            }
+            // A package that names no title has nothing to look up.
+            None => false,
+        };
+    if ended_by_stop(&state, &job, &req, started, None).await {
+        return;
+    }
+    if erases_game || may_erase || (reapplied_update && !req.options.allow_destructive_reinstall) {
         state.jobs.update(&job, |s| {
             s.phase = Phase::Failed;
             s.verdict = Some(Verdict::Failed);
             s.reason = Some(FailReason::DestructiveGuard);
-            s.replaces = Some(if erases_game { "game" } else { "update" }.into());
+            s.replaces = Some(
+                if erases_game {
+                    "game"
+                } else if may_erase {
+                    "unknown"
+                } else {
+                    "update"
+                }
+                .into(),
+            );
             s.hint = Some(if erases_game {
                 "this would erase the installed game first; re-run with allow_destructive_reinstall".into()
+            } else if may_erase {
+                "the console could not say whether this game is installed; if it is, this would erase it first; re-run with allow_destructive_reinstall".into()
             } else {
                 "the game already has this update, and applying it again can undo it; re-run with allow_destructive_reinstall".into()
             });

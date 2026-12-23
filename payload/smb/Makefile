@@ -48,11 +48,11 @@ LIBS := -lpthread
 # The network sources: rfs.c picks the backend (SMB, FTP/FTPS, WebDAV, SFTP) for a connection.
 SSH_SRCS := ssh/ssh_buf.c ssh/ssh_crypto.c ssh/ssh_kex.c ssh/ssh_key.c ssh/ssh.c ssh/sftp_wire.c ssh/sftpfs.c
 NET_SRCS := rfs.c nio.c ftp_parse.c ftpfs.c davfs.c dav_xml.c http_auth.c ../src/http1.c $(SSH_SRCS)
-SRCS := smbd_main.c smbd_jobs.c smbd_copy.c smbd_path.c smbd_json.c smbd_smbfs.c smbd_localfs.c smbd_library.c smbd_image.c smbd_serve.c \
-        ../src/pkg_info.c ../src/pkg_name.c ../installer/http_range.c ../installer/jobs.c $(NET_SRCS)
-HEADERS := smbd_copy.h smbd_fs.h smbd_jobs.h smbd_json.h smbd_library.h smbd_image.h smbd_log.h smbd_path.h smbd_serve.h \
+SRCS := smbd_main.c smbd_jobs.c smbd_copy.c smbd_path.c smbd_json.c smbd_smbfs.c smbd_localfs.c smbd_partsfs.c smbd_library.c smbd_image.c smbd_serve.c \
+        ../src/pkg_info.c ../src/pkg_name.c ../src/pkg_parts.c ../installer/http_range.c ../installer/jobs.c $(NET_SRCS)
+HEADERS := smbd_copy.h smbd_fs.h smbd_jobs.h smbd_json.h smbd_library.h smbd_image.h smbd_log.h smbd_partsfs.h smbd_path.h smbd_serve.h \
            rfs.h nio.h ftp_parse.h ftpfs.h davfs.h dav_xml.h http_auth.h ../include/http1.h $(wildcard ssh/*.h) \
-           ../include/smbd_proto.h ../include/config.h ../include/pkg_info.h ../include/pkg_name.h ../installer/http_range.h ../installer/jobs.h
+           ../include/smbd_proto.h ../include/config.h ../include/pkg_info.h ../include/pkg_name.h ../include/pkg_parts.h ../installer/http_range.h ../installer/jobs.h
 
 all: $(ELF)
 

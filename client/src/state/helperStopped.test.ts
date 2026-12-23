@@ -26,7 +26,6 @@ vi.mock("../api/ps5", () => ({
 }));
 vi.mock("../lib/elfldrGuard", () => ({
   waitForLoader: async () => "healthy",
-  guardElfldr: async () => {},
   STUCK_LOADER_MESSAGE: "",
   LISTENER_LOADER_HINT: "",
 }));

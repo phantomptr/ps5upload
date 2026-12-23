@@ -24,7 +24,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 
-use super::rtc::Cmd;
+use super::rtc::{Cmd, OpenRoom};
 use super::Kind;
 
 /// The largest frame either side sends.
@@ -414,8 +414,7 @@ async fn run(shared: Arc<Shared>, wanted: Wanted, mut stop: watch::Receiver<()>)
         return;
     };
     let kind = shared.kind;
-    let mut room = shared.id();
-    let _ = net.cmd.send(Cmd::RoomOpen(room.clone(), kind));
+    let mut room = OpenRoom::new(&net.cmd, shared.id(), kind);
     let mut backoff = BACKOFF_FIRST;
     let mut renames = 0u32;
     loop {
@@ -439,10 +438,9 @@ async fn run(shared: Arc<Shared>, wanted: Wanted, mut stop: watch::Receiver<()>)
             shared.set("reconnecting", None);
         }
         let id = shared.id();
-        if id != room {
-            let _ = net.cmd.send(Cmd::RoomClose(room));
-            room = id;
-            let _ = net.cmd.send(Cmd::RoomOpen(room.clone(), kind));
+        if id != room.id() {
+            // The new one first: the port stays open in between.
+            room = OpenRoom::new(&net.cmd, id, kind);
         }
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
@@ -450,7 +448,7 @@ async fn run(shared: Arc<Shared>, wanted: Wanted, mut stop: watch::Receiver<()>)
         }
     }
     shared.set("closed", None);
-    let _ = net.cmd.send(Cmd::RoomClose(room));
+    drop(room);
     crate::log_at!(Debug, "together", "join: internet room closed");
 }
 

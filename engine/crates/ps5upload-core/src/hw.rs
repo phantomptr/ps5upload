@@ -204,6 +204,9 @@ pub struct HwPower {
     /// rest, 2 the minute after a wake (payload power_phase.h). 0 from a helper that doesn't say.
     #[serde(default)]
     pub power_phase: u8,
+    /// Wakes from rest mode the helper has lived through; 0 from a helper that doesn't say.
+    #[serde(default)]
+    pub wakes: u32,
 }
 
 fn default_loadavg_unavailable() -> f32 {
@@ -541,6 +544,7 @@ pub fn hw_power(addr: &str) -> Result<HwPower> {
         load_avg_5m: la("load_avg_5m_centi"),
         load_avg_15m: la("load_avg_15m_centi"),
         power_phase: get("power_phase").and_then(|v| v.parse().ok()).unwrap_or(0),
+        wakes: get("wakes").and_then(|v| v.parse().ok()).unwrap_or(0),
     })
 }
 

@@ -113,6 +113,9 @@ typedef struct {
     int appdb_known; /* app.db answered */
     int appdb_row;   /* app.db has a row for the title */
     int appdb_icon_visible; /* app.db has a visible icon row: a home-screen tile */
+    int package;     /* a package install's app.pkg is still on a drive (#1319): in no list, yet
+                      * the game's whole size. Never set for our own or ShadowMount+'s
+                      * registrations, which have none. */
 } unregister_presence_t;
 
 static const char *const UNREGISTER_APP_ROOTS[] = {
@@ -131,7 +134,26 @@ static inline int unregister_still_listed(const unregister_presence_t *p) {
  * screen. The home screen draws app.db's visible icon rows whatever folders are left, so a row
  * without an app folder (folders deleted by hand, #879) is still a game the user sees. */
 static inline int unregister_still_present(const unregister_presence_t *p) {
-    return unregister_still_listed(p) || (p->appdb_known && p->appdb_icon_visible);
+    return unregister_still_listed(p) || (p->appdb_known && p->appdb_icon_visible) || p->package;
+}
+
+/* Whether this uninstall is judged by the package too: the console's own install only. */
+static inline int unregister_checks_package(const unregister_outcome_t *o) { return !o->ours && !o->smp; }
+
+/* How long the title is given to go after Sony accepted: UNREGISTER_SETTLE_POLLS looks half a
+ * second apart, and while its package is still on a drive up to UNREGISTER_PACKAGE_WAIT_MS in
+ * all. The engine gives the whole call 60 s and the PS5's own page 90 s; the engine's own wait for
+ * the package starts only when this one ended with it gone. */
+#define UNREGISTER_SETTLE_POLLS 20
+#define UNREGISTER_SETTLE_STEP_MS 500
+#define UNREGISTER_PACKAGE_WAIT_MS 20000
+
+/* Whether to look again. `looks`: how many looks after the first were made; `waited_ms`: since then. */
+static inline int unregister_wait_on(const unregister_outcome_t *o, int package_left, int looks,
+                                     long long waited_ms) {
+    if (!o->still_present || o->unverified || !o->api_called || o->sony_rc != 0) return 0;
+    if (package_left) return waited_ms < UNREGISTER_PACKAGE_WAIT_MS;
+    return looks < UNREGISTER_SETTLE_POLLS && waited_ms < UNREGISTER_PACKAGE_WAIT_MS;
 }
 
 /* Nothing is listed, but app.db did not answer: the home screen could not be checked. */

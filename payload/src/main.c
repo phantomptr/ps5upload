@@ -23,6 +23,7 @@
 #include "hw_guard.h"
 #include "fw_spoof.h"
 #include "rp_banner.h"
+#include "power_phase.h"
 #include "kernel_rw_lock.h"
 #include "proc_list.h"
 #include "hw_info.h"
@@ -563,6 +564,67 @@ static void start_ava1_cb(void *ctx) {
     g_ava1_start_rc = ava1_rc;
 }
 
+/* Puts the user's saved fan threshold back. */
+static void restore_fan(void) {
+    int reapply_sec = hw_fan_load_reapply_interval();
+    int persisted = hw_fan_load_persisted();
+    if (persisted >= HW_FAN_THRESHOLD_MIN && persisted <= HW_FAN_THRESHOLD_MAX) {
+        const char *err = NULL;
+        start_tracef("FAN_RESTORE_BEGIN threshold=%d", persisted); /* an ioctl */
+        if (hw_fan_set_threshold((uint8_t)persisted, &err) == 0) {
+            startup_trace("FAN_RESTORED");
+            printf("fan: restored persisted threshold %d°C (reapply=%ds)\n",
+                   persisted, reapply_sec);
+        } else {
+            startup_trace("FAN_RESTORE_FAILED");
+            /* Non-fatal — the watcher is still armed via the pin,
+             * and the next desktop fan-set will retry the ioctl. */
+        }
+    }
+}
+
+/* Every start with the tile on: the tile thread registers PSUP00001 again whenever app.db does not
+ * list it, and logs "webui tile: ensure ok/FAILED"; a failure reaches the page and the PC as
+ * tile_failed + tile_error. */
+static void start_tile_add(void) {
+    fprintf(stderr, "webui: tile on: checking that %s is on the home screen\n", WEBUI_TILE_TITLE_ID);
+    webui_tile_request(1, WEBUI_PORT);
+}
+
+/* A start right after a wake (prior_deaf): the fan ioctl and the tile, once the console has settled. */
+static void *after_settle_main(void *arg) {
+    webui_settings_t ws;
+    webui_startup_t plan;
+    (void)arg;
+    proc_name_set_self(PS5UPLOAD2_PROC_NAME);
+    while (power_phase_quiet()) {
+        if (g_state && *(volatile int *)&g_state->shutdown_requested) return NULL;
+        sleep(1);
+    }
+    if (g_state && *(volatile int *)&g_state->shutdown_requested) return NULL;
+    startup_trace("SETTLED");
+    /* Not over a threshold the user set meanwhile. */
+    if (hw_fan_pinned_threshold() == 0) restore_fan();
+    /* The settings as they are now: the tile may have been turned on or off in this minute. */
+    (void)webui_settings_load(WEBUI_SETTINGS_PATH, &ws);
+    plan = webui_startup_plan(&ws);
+    if (plan.tile_sweep) webui_tile_sweep_request();
+    if (plan.tile_add) start_tile_add();
+    return NULL;
+}
+
+static int start_after_settle(void) {
+    pthread_t t;
+    pthread_attr_t attr;
+    int rc;
+    if (pthread_attr_init(&attr) != 0) return -1;
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 256u * 1024u);
+    rc = pthread_create(&t, &attr, after_settle_main, NULL);
+    pthread_attr_destroy(&attr);
+    return rc == 0 ? 0 : -1;
+}
+
 int main(void) {
     /* Name ourselves BEFORE anything else can observe us.
      *
@@ -824,6 +886,14 @@ int main(void) {
         return 1;
     }
     startup_trace("WRITE_OWNERSHIP_DONE");
+    /* The helper before this one was alive but deaf: the console has most likely just woken from rest,
+     * and this process cannot see that by its own clocks. Everything that asks power_phase_quiet()
+     * (fan, cheats, icons, folder binds, the tile) then waits the settle minute, as it would in a
+     * helper that lived through the wake. Any other start works at once, as always. */
+    if (state.prior_deaf) {
+        power_phase_assume_wake(1);
+        startup_trace("PRIOR_DEAF_SETTLE_FIRST");
+    }
     /* Open until this process is gone; the app waits for it before sending a new helper (#903). */
     life_port_start();
     runtime_start_watchers();
@@ -840,27 +910,12 @@ int main(void) {
      * failure can never block the payload from coming up — worst case
      * the threshold stays at firmware default and the desktop's next
      * fan-set command re-pins it. */
-    {
-        /* Restore persisted reapply interval before the watcher starts
-         * so it uses the user's saved value from the first tick. */
-        int reapply_sec = hw_fan_load_reapply_interval();
-        hw_fan_set_reapply_interval(reapply_sec);
-
-        int persisted = hw_fan_load_persisted();
-        if (persisted >= HW_FAN_THRESHOLD_MIN && persisted <= HW_FAN_THRESHOLD_MAX) {
-            const char *err = NULL;
-            start_tracef("FAN_RESTORE_BEGIN threshold=%d", persisted); /* an ioctl */
-            if (hw_fan_set_threshold((uint8_t)persisted, &err) == 0) {
-                startup_trace("FAN_RESTORED");
-                printf("fan: restored persisted threshold %d°C (reapply=%ds)\n",
-                       persisted, reapply_sec);
-            } else {
-                startup_trace("FAN_RESTORE_FAILED");
-                /* Non-fatal — the watcher is still armed via the pin,
-                 * and the next desktop fan-set will retry the ioctl. */
-            }
-        }
-    }
+    /* Restore persisted reapply interval before the watcher starts
+     * so it uses the user's saved value from the first tick. */
+    hw_fan_set_reapply_interval(hw_fan_load_reapply_interval());
+    const int settle_first = state.prior_deaf;
+    if (!settle_first) restore_fan();
+    else startup_trace("FAN_RESTORE_WAITS_FOR_SETTLE"); /* start_after_settle, below */
 
     /* Start the rest-mode wake watchdog. After a clock jump it reads the
      * ucred back and, only if it really changed, re-applies the elevation
@@ -869,7 +924,8 @@ int main(void) {
      *
      * The thread is detached and self-contained — runs for the payload
      * lifetime with negligible overhead (one sleep(5) per cycle). */
-    start_wake_watchdog();
+    if (start_wake_watchdog() != 0 && state.prior_deaf)
+        power_phase_assume_wake(0); /* nothing would end the settle time */
     startup_trace("WAKE_WATCHDOG_STARTED");
     /* Icons hidden through ps5upload stay hidden when the system shows them on launch (#450). */
     icon_keeper_start();
@@ -909,9 +965,16 @@ int main(void) {
     }
     if (!ava1_up) {
         /* Nothing is serving: a helper that idles with no port is worse than none (the app would wait on it).
-         * Leave, and take our ownership record with us so the next instance does not read it as live. The
-         * start lock is still held here, so the record is this helper's own, never a newer starter's. */
+         * Leave the way a helper that served leaves: the cheats, fan, icon, wake and overlay threads run
+         * already, and the exit must not cut one in a Sony call or a kernel write. The exit watchdog
+         * bounds it. No exiting note: that file may hold the one of the helper that keeps the port.
+         * Our ownership record goes last, so until then the next instance finds this process; the start
+         * lock is still held here, so the record is this helper's own, never a newer starter's. */
+        runtime_arm_shutdown_watchdog(&state, 1);
+        fakelib_overlay_stop();
+        runtime_exit_barrier();
         (void)runtime_clear_ownership(&state);
+        startup_trace("EXIT_NOT_SERVING");
         return 1;
     }
     /* Serving: say so for a helper sent at the same moment (start_dedupe.h), before it may go. */
@@ -963,22 +1026,20 @@ int main(void) {
             ws.tile = 0;
             plan = webui_startup_plan(&ws);
         }
+        /* Right after a wake the fan and the tile wait for the console to settle (after_settle_main). */
+        int later = settle_first && start_after_settle() == 0;
+        if (settle_first && !later) restore_fan(); /* no thread to do it later */
+        if (later) startup_trace("TILE_WAITS_FOR_SETTLE");
         /* Tile not wanted: whatever is left of it goes, and a greyed-out icon the console kept (#480)
          * is uninstalled again or hidden; this also fixes a console already showing one. */
-        if (plan.tile_sweep) webui_tile_sweep_request();
+        if (plan.tile_sweep && !later) webui_tile_sweep_request();
         if (plan.serve) (void)webui_api_server_start();
         else fprintf(stderr, "webui: PS5Upload Minion is off (%s enabled:false); the page is not served\n",
                      WEBUI_SETTINGS_PATH);
         /* The page's queue (#982) goes on whether or not the page is served. */
         webui_queue_start();
         startup_trace("WEBUI_STARTED");
-        /* Every start with the tile on: the tile thread registers PSUP00001 again whenever app.db
-         * does not list it, and logs "webui tile: ensure ok/FAILED"; a failure reaches the page and
-         * the PC as tile_failed + tile_error. */
-        if (plan.tile_add) {
-            fprintf(stderr, "webui: tile on: checking that %s is on the home screen\n", WEBUI_TILE_TITLE_ID);
-            webui_tile_request(1, WEBUI_PORT);
-        }
+        if (plan.tile_add && !later) start_tile_add();
     }
     /* Registered folder games: their binds at /system_ex/app/<id> are gone after a restart of the
      * PS5, and nothing else puts them back unless a mount payload runs (#1084, folder_rebind.h).
@@ -1010,16 +1071,16 @@ int main(void) {
     /* Before the AVA1 server stops (which cancels running operations): a download stopped by
      * this keeps its pieces to be continued by the next helper. */
     console_download_stopping();
-    /* Say who is leaving before anything else: the record of this instance goes away at the end of
-     * the stop, and a helper started meanwhile (the app stops this one first, then sends the new
-     * one) must still find this process and wait for it to be gone (runtime_reap_prior_instance). */
-    runtime_note_exiting(&state);
-
     /* Arm a watchdog so that, however we shut down from here, the process cannot hang forever (e.g. on
      * an uninterruptible Sony API). A lingering process is exactly what the next resend would duplicate.
      * Healthy shutdown exits via the return below long before this fires. Armed FIRST: everything
      * after it (a file write, a thread join) can hang too. */
     runtime_arm_shutdown_watchdog(&state, rc == 0 ? 0 : 1);
+    /* Say who is leaving before the rest of the stop: the record of this instance goes away at the end
+     * of it, and a helper started meanwhile (the app stops this one first, then sends the new one) must
+     * still find this process and wait for it to be gone (runtime_reap_prior_instance). A file write
+     * with an fsync, so after the watchdog. */
+    runtime_note_exiting(&state);
     startup_trace("STOP_WATCHDOG_ARMED");
     /* Leave the tailnet first: the next instance wants the same UDP port (41641). */
     tailnet_node_shutdown();

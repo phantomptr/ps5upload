@@ -11,7 +11,12 @@ default_console: string | null,
  * The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for the
  * "Open the secure version" link and Settings. `null` when it is off.
  */
-https: HttpsInfo | null, version: string, };
+https: HttpsInfo | null, 
+/**
+ * It runs in a container (Docker), so it does not see this computer's files: the desktop app
+ * does not take such an engine on its own port for its own.
+ */
+in_container: boolean, version: string, };
 
 export type EngineCaps = { 
 /**

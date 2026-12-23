@@ -50,6 +50,11 @@ void lease_runtime_console_release(uint64_t id);
  * lease gets the title too, and the label "Installing <name>". */
 void lease_runtime_install_info(const char *path, const char *title_id, const char *name);
 
+/* The other files that install reads (#1317, a package in parts): their paths, one per line, NULL
+ * when there are more than LEASE_PARTS_MAX. Each is held for reading; NULL holds their folder. */
+#define LEASE_PARTS_MAX 12
+void lease_runtime_install_parts(const char *path, const char *paths);
+
 /* The page's routes: /api/leases, /api/leases/check {keys, client}, /api/events {since, boot,
  * wait_ms}: their JSON replies. */
 int lease_runtime_list_json(char *out, size_t cap);

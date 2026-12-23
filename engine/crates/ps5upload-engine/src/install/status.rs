@@ -155,8 +155,9 @@ pub struct InstallStatus {
     #[serde(default)]
     pub retry_with_stream: bool,
     /// With `FailReason::DestructiveGuard`: what the install would replace, so the client can ask
-    /// in the right words: "game" (Sony removes it first) or "update" (one already applied, which
-    /// re-applying can undo).
+    /// in the right words: "game" (Sony removes it first), "update" (one already applied, which
+    /// re-applying can undo) or "unknown" (a base game, and the console could not say whether it
+    /// is installed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
     /// The package's type as the engine came to know it (`PS4DP`, `PS5GD`…), for a check the

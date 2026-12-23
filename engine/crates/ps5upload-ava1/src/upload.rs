@@ -1766,10 +1766,21 @@ fn merge_results(parts: Vec<TransferResult>) -> TransferResult {
             "skipped_files",
             "skipped_bytes",
             "files_sent",
+            "resumed_bytes",
+            "rechecked_bytes",
         ] {
+            if !ack.contains_key(k) && !other.contains_key(k) {
+                continue;
+            }
             let sum = ack.get(k).and_then(|v| v.as_u64()).unwrap_or(0)
                 + other.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
             ack.insert(k.into(), sum.into());
+        }
+        // "Not confirmed saved" from any part is true of the whole.
+        if !ack.get("warning").is_some_and(|w| !w.is_null()) {
+            if let Some(w) = other.get("warning").filter(|w| !w.is_null()) {
+                ack.insert("warning".into(), w.clone());
+            }
         }
         let lanes = ack
             .get("max_lanes")

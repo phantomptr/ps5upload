@@ -141,7 +141,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "cleanup_scan_status",
             title: "Follow a clean-up scan",
-            description: "How a clean-up scan stands, and the items it found, each with its id, \
+            description: "How a clean-up scan stands, and the items it found (one with state \
+                          app_orphan may be a whole game that Restore can put back: ask about \
+                          it by itself), each with its id, \
                           size and what it is.",
             kind: Kind::Read,
             schema: object(

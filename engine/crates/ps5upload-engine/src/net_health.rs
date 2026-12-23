@@ -60,17 +60,13 @@ pub(crate) fn loader_port_check(open: Result<(), String>) -> HealthCheck {
 pub(crate) enum InstallerState {
     /// Already running, with its version.
     Running(String),
-    /// Not running; the scan started it, and it answered with this state.
-    Started,
-    /// Not running, and starting it failed for this reason.
-    CouldNotStart(String),
-    /// Not running, and the scan did not try (the helper is not up, so nothing can install).
-    NotTried,
+    /// Not running. The next install starts it.
+    Idle,
 }
 
-/// ps5upload's installer on the console. Every install needs it, so a scan that finds it
-/// missing starts it rather than leaving that to the first install, where a failure to
-/// start looks like a failed install.
+/// ps5upload's installer on the console. A scan only looks: Home runs one by itself, and it used to
+/// send the installer to the console when it was missing, through Payload Manager when the loader was
+/// closed (#903). An install starts it, and says why when it can't.
 pub(crate) fn installer_check(state: InstallerState) -> HealthCheck {
     const TITLE: &str = "Package installer on the PS5 (port 9115)";
     match state {
@@ -80,26 +76,11 @@ pub(crate) fn installer_check(state: InstallerState) -> HealthCheck {
             CheckStatus::Pass,
             format!("Running, version {version}."),
         ),
-        InstallerState::Started => check(
-            "installer_running",
-            TITLE,
-            CheckStatus::Pass,
-            "It was not running, so it was started just now. Installs are ready.",
-        ),
-        InstallerState::CouldNotStart(why) => check(
-            "installer_running",
-            TITLE,
-            CheckStatus::Fail,
-            format!("It is not running and could not be started: {why}."),
-        )
-        .with_remedy(
-            "Installs will fail until it starts. It is sent through the PS5's ELF loader (port              9021) or Payload Manager (port 8084), so one of them must be running: load your              jailbreak's loader (elfldr) again, then press Scan again. kstuff must be loaded too.",
-        ),
-        InstallerState::NotTried => check(
+        InstallerState::Idle => check(
             "installer_running",
             TITLE,
             CheckStatus::Skip,
-            "Not running. It is started as soon as the helper is connected.",
+            "Not running right now. The next install starts it.",
         ),
     }
 }
@@ -374,26 +355,7 @@ pub(crate) fn network_checks(addr: &str, helper_up: bool) -> Vec<HealthCheck> {
         .and_then(|()| ps5upload_core::installer_client::hello(&host).map(|h| h.version));
     out.push(installer_check(match running {
         Ok(version) => InstallerState::Running(version),
-        Err(_) if !helper_up => InstallerState::NotTried,
-        Err(_) => {
-            let elf =
-                crate::bundled_payload::image_bytes(crate::bundled_payload::Image::Installer).ok();
-            // Everything sent to a console's loader holds this lock: it serves one connection at
-            // a time, and a scan during an elfldr swap or an install start failed one of them.
-            let lock = crate::elfldr_guard::loader_lock(&host);
-            let _loader = lock.lock().unwrap_or_else(|e| e.into_inner());
-            // protect_running: a daemon that is serving an install is never replaced here.
-            let e = ps5upload_core::installer_client::ensure(&host, elf.as_deref(), true);
-            if e.listening {
-                InstallerState::Started
-            } else {
-                InstallerState::CouldNotStart(
-                    e.error
-                        .or(e.reason.map(str::to_string))
-                        .unwrap_or_else(|| "no reason given".into()),
-                )
-            }
-        }
+        Err(_) => InstallerState::Idle,
     }));
 
     let dir = ps5upload_core::state_dir::state_dir();
@@ -478,25 +440,13 @@ mod tests {
     }
 
     #[test]
-    fn an_installer_that_could_not_be_started_fails_and_says_why() {
+    fn a_missing_installer_is_no_failure_and_is_left_to_the_next_install() {
         let up = installer_check(InstallerState::Running("1.3.9".into()));
         assert_eq!(up.status, CheckStatus::Pass);
         assert!(up.detail.contains("1.3.9"));
-        assert_eq!(
-            installer_check(InstallerState::Started).status,
-            CheckStatus::Pass
-        );
-        let bad = installer_check(InstallerState::CouldNotStart(
-            "nothing answered on the ELF loader port :9021".into(),
-        ));
-        assert_eq!(bad.status, CheckStatus::Fail);
-        assert!(bad.detail.contains(":9021"));
-        assert!(bad.remedy.contains("elfldr"));
-        // Without the helper nothing can install, so the scan does not send anything.
-        assert_eq!(
-            installer_check(InstallerState::NotTried).status,
-            CheckStatus::Skip
-        );
+        let idle = installer_check(InstallerState::Idle);
+        assert_eq!(idle.status, CheckStatus::Skip);
+        assert!(idle.detail.contains("next install"));
     }
 
     #[test]

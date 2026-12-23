@@ -23,6 +23,7 @@
 #include "hw_info.h"
 #include "kernel_rw_lock.h"
 #include "sony_api_lock.h"
+#include "sys_time.h"
 #include "tailnet_node.h"
 #include "usbnet.h"
 
@@ -309,7 +310,42 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
     return phase;
 }
 
-int power_phase_quiet(void) { return atomic_load(&g_phase) != PP_NORMAL; }
+/* The clocks of the last poll, for power_phase_quiet() (pp_gap_holds), and the monotonic second it
+ * first saw them apart since (0: not). */
+static atomic_llong g_mark_real_s, g_mark_mono_s, g_gap_seen_s;
+static atomic_int g_marked;
+
+void power_phase_note_clocks(int64_t real, int64_t mono) {
+    atomic_store(&g_mark_real_s, (long long)real);
+    atomic_store(&g_mark_mono_s, (long long)mono);
+    atomic_store(&g_gap_seen_s, 0);
+    atomic_store(&g_marked, 1);
+}
+
+void power_phase_assume_wake(int on) {
+    pthread_mutex_lock(&g_mu);
+    if (on) pp_assume_wake(&g_pp, mono_s());
+    else pp_init(&g_pp);
+    atomic_store(&g_phase, g_pp.phase);
+    log_transition_locked(on ? "started beside a helper that is alive but deaf: taken for a wake from rest"
+                             : "settle time dropped: no wake watchdog", 0, 0);
+    pthread_mutex_unlock(&g_mu);
+}
+
+static int gap_quiet(void) {
+    struct timespec real, mono;
+    int64_t own_step = 0;
+    if (!atomic_load(&g_marked)) return 0;
+    if (sys_time_clocks_peek(&real, &mono, &own_step) != 0) return 0;
+    int64_t re = (int64_t)real.tv_sec - (int64_t)atomic_load(&g_mark_real_s) - own_step;
+    int64_t me = (int64_t)mono.tv_sec - (int64_t)atomic_load(&g_mark_mono_s);
+    if (!pp_clocks_say_frozen(re, me)) return 0;
+    long long now = (long long)mono.tv_sec, none = 0;
+    if (atomic_compare_exchange_strong(&g_gap_seen_s, &none, now)) none = now;
+    return pp_gap_holds(re, me, (int64_t)(now - none));
+}
+
+int power_phase_quiet(void) { return atomic_load(&g_phase) != PP_NORMAL || gap_quiet(); }
 
 int power_phase_current(void) { return atomic_load(&g_phase); }
 

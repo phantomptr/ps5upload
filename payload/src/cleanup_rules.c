@@ -400,6 +400,24 @@ int scr_path_allowed(char cat, const char *path, const char *tid) {
     }
 }
 
+int scr_orphan_path_allowed(const char *path, const char *tid) {
+    static const char *const roots[] = { "/user/app/", "/mnt/ext0/user/app/", "/mnt/ext1/user/app/" };
+    const char *r;
+    if (!path || !scr_is_title_id(tid) || scr_is_system_title(tid)) return 0;
+    for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++)
+        if ((r = after(path, roots[i])) && strcmp(r, tid) == 0) return 1;
+    return 0;
+}
+
+const char *scr_orphan_refusal(const scr_orphan_t *o) {
+    if (o->in_appdb != 0 || o->in_appinfo != 0) return "game_installed";
+    if (o->running != 0) return "game_running";
+    if (o->installing != 0) return "install_running";
+    if (o->mounted != 0 || o->restoring != 0) return "in_use";
+    if (o->has_pkg != 1 || o->linked != 0 || o->quiet != 1) return "changed";
+    return NULL;
+}
+
 /* ---- Kraken Mount's scan roots ---- */
 
 /* `path` with /user/data written as /data and trailing slashes dropped, into `out`. 0 when it is not

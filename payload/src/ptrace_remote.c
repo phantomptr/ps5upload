@@ -23,6 +23,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <sys/ptrace.h>
@@ -86,9 +87,9 @@ static void mark_tracee_lost(pid_t pid) {
  * errno set to ETIMEDOUT on timeout so callers can tell the two apart).
  * Polls with WNOHANG rather than blocking so we can give up.
  */
-static int pt_waitpid_bounded(pid_t pid, int *status) {
+static int pt_waitpid_for(pid_t pid, int *status, int limit_ms) {
     int elapsed_us = 0;
-    const int limit_us = PT_WAIT_TIMEOUT_MS * 1000;
+    const int limit_us = limit_ms * 1000;
 
     for (;;) {
         int st = 0;
@@ -109,6 +110,16 @@ static int pt_waitpid_bounded(pid_t pid, int *status) {
         usleep(PT_WAIT_POLL_US);
         elapsed_us += PT_WAIT_POLL_US;
     }
+}
+
+static int pt_waitpid_bounded(pid_t pid, int *status) {
+    return pt_waitpid_for(pid, status, PT_WAIT_TIMEOUT_MS);
+}
+
+static long long pt_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static int sys_ptrace(int request, pid_t pid, caddr_t addr, int data) {
@@ -174,6 +185,30 @@ static int sys_ptrace(int request, pid_t pid, caddr_t addr, int data) {
     return ret;
 }
 
+/* The thread pt_call injected its call into, 0 when unknown or no call runs. The register requests
+ * name a process and act on the thread that stopped last, which after a signal to another thread is
+ * not this one. Serialized like g_pt_call_dispatched below. */
+static int g_call_lwp = 0;
+
+/* The thread that stopped last, 0 when the kernel does not say. Only the first three ints of struct
+ * ptrace_lwpinfo are asked for: the rest differs between kernels. */
+static int stopped_lwp(pid_t pid) {
+    int head[3] = {0, 0, 0}; /* pl_lwpid, pl_event, pl_flags */
+    if (sys_ptrace(PT_LWPINFO, pid, (caddr_t)head, (int)sizeof head) != 0) return 0;
+    return head[0] > 0 ? head[0] : 0;
+}
+
+/* Puts the saved registers back into the thread they came from. When another one stopped last it is
+ * named by its own id; if the kernel refuses that, this fails (the caller then ends the tracee)
+ * rather than write one thread's registers into another. */
+static int put_back_regs(pid_t pid, const struct reg *saved_regs) {
+    if (g_call_lwp > 0) {
+        int now = stopped_lwp(pid);
+        if (now > 0 && now != g_call_lwp) return pt_setregs((pid_t)g_call_lwp, saved_regs) == 0 ? 0 : -1;
+    }
+    return pt_setregs(pid, saved_regs) == 0 ? 0 : -1;
+}
+
 typedef struct timeout_recovery_ctx {
     pid_t pid;
     const struct reg *saved_regs;
@@ -194,7 +229,7 @@ static int recovery_wait_stopped(void *opaque) {
 static int recovery_restore_registers(void *opaque) {
     timeout_recovery_ctx_t *ctx = (timeout_recovery_ctx_t *)opaque;
     if (!ctx->saved_regs) return 0;
-    return pt_setregs(ctx->pid, ctx->saved_regs) == 0 ? 0 : -1;
+    return put_back_regs(ctx->pid, ctx->saved_regs);
 }
 
 static int recovery_terminate(void *opaque) {
@@ -239,7 +274,7 @@ static int recover_after_remote_timeout(pid_t pid, const struct reg *saved_regs)
 /* The target is already stopped. Register restore must succeed before detach;
  * otherwise kill it so it cannot resume at the injected instruction/stack. */
 static int restore_stopped_or_terminate(pid_t pid, const struct reg *saved_regs) {
-    if (pt_setregs(pid, saved_regs) == 0) return 0;
+    if (put_back_regs(pid, saved_regs) == 0) return 0;
     timeout_recovery_ctx_t ctx = { pid, saved_regs };
     (void)recovery_terminate(&ctx);
     mark_tracee_lost(pid);
@@ -370,17 +405,17 @@ int pt_copyout(pid_t pid, intptr_t addr, void *buf, size_t len) {
  * at full native speed and only stops when the function's `ret`
  * lands on our trap address.
  *
- * Trap location and signal: we point the saved-return at a stack
- * address `bak_rsp - 8`. After the function's ret, rip = that
+ * Trap location and signal: we point the saved-return at its own
+ * stack slot (pt_call_ret_slot: below the red zone, aligned as a
+ * call would leave it). After the function's ret, rip = that
  * address. PS5 stack mappings are not executable, so the CPU
  * fetches from a non-X page and the kernel raises a fault (the
  * function has already returned at that point, so rax is set).
  * waitpid catches the resulting stopped state and we read rax.
- * We treat any stopped state as success — rax holds the function
- * return value regardless of which trap fired. The ret_target
- * memory at bak_rsp-8 is below the function's pre-call rsp;
- * writing it doesn't disturb anything live, and after we restore
- * regs to bak_reg the slot becomes "below rsp" again. */
+ * Only that stop is the return (pt_call_stop): a stop for any other
+ * signal is passed on and the call runs on, within the same one
+ * PT_WAIT_TIMEOUT_MS. After we restore regs to bak_reg the slot
+ * is "below rsp" again. */
 /* Plain static (not __thread): the SDK's emutls implementation
  * prevents the binary from loading on PS5 firmware (rtld lib_init
  * fails when emutls symbols are present, even before main runs).
@@ -466,13 +501,17 @@ long pt_call(pid_t pid, intptr_t addr, ...) {
     jmp_reg.r_r9  = va_arg(ap, uint64_t);
     va_end(ap);
 
+    /* Which thread this is, so a stop of another one is not taken for this call's. */
+    g_call_lwp = stopped_lwp(pid);
+
     /* Stack ret-slot. Setting jmp_reg.r_rsp = ret_slot makes the
      * callee see a normal "8-byte saved-return area immediately
      * above me" view. Its `ret` will pop our value into rip. */
-    intptr_t ret_slot = (intptr_t)bak_reg.r_rsp - 8;
+    intptr_t ret_slot = (intptr_t)pt_call_ret_slot((uint64_t)bak_reg.r_rsp);
     uint64_t ret_target = (uint64_t)ret_slot;
     if (pt_copyin(pid, &ret_target, ret_slot,
                   sizeof(ret_target)) != 0) {
+        g_call_lwp = 0;
         return -1;
     }
     jmp_reg.r_rsp = ret_slot;
@@ -484,12 +523,14 @@ long pt_call(pid_t pid, intptr_t addr, ...) {
          * restore bak_reg before returning. */
         (void)restore_stopped_or_terminate(pid, &bak_reg);
         inflight_regs_clear();
+        g_call_lwp = 0;
         return -1;
     }
 
     if (pt_continue(pid, 0) != 0) {
         (void)restore_stopped_or_terminate(pid, &bak_reg);
         inflight_regs_clear();
+        g_call_lwp = 0;
         return -1;
     }
     /* Past this point the remote function call has been dispatched
@@ -498,33 +539,59 @@ long pt_call(pid_t pid, intptr_t addr, ...) {
      * that races our waitpid), the call itself ran. */
     g_pt_call_dispatched = 1;
     int wstatus = 0;
-    /* Bounded. This is the riskiest of the three waits: the remote
-     * function is already running inside ShellUI, so if it blocks or
+    long rax = -1;
+    const long long deadline = pt_mono_ms() + PT_WAIT_TIMEOUT_MS;
+    /* Bounded, all stops together. This is the riskiest of the waits: the
+     * remote function is already running inside ShellUI, so if it blocks or
      * never traps back (a mis-resolved address on an untested firmware
      * is the obvious way), a blocking waitpid() would hold ShellUI
      * stopped forever — i.e. freeze the console. On timeout we restore
      * the saved registers and unwind so the RPC layer's detach runs and
      * ShellUI resumes, even though the call's outcome is unknown. */
-    if (pt_waitpid_bounded(pid, &wstatus) < 0) {
-        int saved_errno = errno;
-        if (saved_errno == ETIMEDOUT) g_pt_call_timed_out = 1;
-        (void)recover_after_remote_timeout(pid, &bak_reg);
-        inflight_regs_clear();
-        errno = saved_errno;
-        return -1;
-    }
-    if (!WIFSTOPPED(wstatus)) {
-        /* Exited/signalled targets have no registers to restore and must not be
-         * detached using a potentially-reused cached pid. */
-        mark_tracee_lost(pid);
-        inflight_regs_clear();
-        return -1;
+    for (;;) {
+        const long long left = deadline - pt_mono_ms();
+        int sig, lwp, same = -1, deliver = 0;
+        uint64_t rip = 0;
+        if (left <= 0) errno = ETIMEDOUT;
+        if (left <= 0 || pt_waitpid_for(pid, &wstatus, (int)left) < 0) {
+            int saved_errno = errno;
+            if (saved_errno == ETIMEDOUT) g_pt_call_timed_out = 1;
+            (void)recover_after_remote_timeout(pid, &bak_reg);
+            inflight_regs_clear();
+            g_call_lwp = 0;
+            errno = saved_errno;
+            return -1;
+        }
+        if (!WIFSTOPPED(wstatus)) {
+            /* Exited/signalled targets have no registers to restore and must not be
+             * detached using a potentially-reused cached pid. */
+            mark_tracee_lost(pid);
+            inflight_regs_clear();
+            g_call_lwp = 0;
+            return -1;
+        }
+        sig = WSTOPSIG(wstatus);
+        lwp = g_call_lwp > 0 ? stopped_lwp(pid) : 0;
+        if (lwp > 0) same = lwp == g_call_lwp;
+        if (same != 0) {
+            if (pt_getregs(pid, &jmp_reg) != 0) break; /* cannot tell: put the registers back */
+            rip = (uint64_t)jmp_reg.r_rip;
+        }
+        pt_stop_t what = pt_call_stop(sig, same, rip, ret_target, &deliver);
+        if (what == PT_STOP_RETURNED) {
+            rax = jmp_reg.r_rax;
+            break;
+        }
+        if (what == PT_STOP_FAULTED) {
+            fprintf(stderr, "[ptrace_remote] the remote call faulted (signal %d) before it returned\n", sig);
+            break;
+        }
+        if (pt_continue(pid, deliver) != 0) break; /* still stopped */
     }
 
-    long rax = -1;
-    if (pt_getregs(pid, &jmp_reg) == 0) rax = jmp_reg.r_rax;
     int restored = restore_stopped_or_terminate(pid, &bak_reg);
     inflight_regs_clear();
+    g_call_lwp = 0;
     if (restored != 0) return -1;
     return rax;
 }

@@ -3,7 +3,7 @@
 //! elfldr serves one connection at a time, and the stock build waits on a silent client
 //! forever: after a dropped link or a sleep mid-send it stays in the process list but never
 //! answers on :9021 again (users had to load elfldr again). ps5upload carries a patched build
-//! (third_party/elfldr) and, once the helper is up, swaps it in for the console's stock one.
+//! (third_party/elfldr), which a person can put in place of the console's stock one.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -235,12 +235,13 @@ pub fn silent_client_check(
 
 /// After [`decide`] said `Upgrade`: whether the swap is still needed, given what the running
 /// loader did with a silent connection. One that already drops it is kept (#1027: a patched
-/// build that Payload Manager starts at boot was replaced after every boot); anything else is
-/// swapped as before.
+/// build that Payload Manager starts at boot was replaced after every boot). One that could not be told
+/// apart is kept too: a loader that works is not killed on a guess.
 pub fn upgrade_after_check(check: SilentClient) -> Decision {
     match check {
         SilentClient::Dropped(_) => Decision::Skip("already patched"),
-        SilentClient::Kept | SilentClient::Unclear => Decision::Upgrade,
+        SilentClient::Kept => Decision::Upgrade,
+        SilentClient::Unclear => Decision::Skip("could not tell"),
     }
 }
 
@@ -248,7 +249,7 @@ pub fn upgrade_after_check(check: SilentClient) -> Decision {
 fn decision_words(d: Decision) -> String {
     match d {
         Decision::Upgrade => "check whether it is already the patched build".into(),
-        Decision::Recover(why) => format!("recover it ({why})"),
+        Decision::Recover(why) => format!("leave it ({why})"),
         Decision::Skip("current") => "keep it (this app put it there this boot)".into(),
         Decision::Skip(why) => format!("leave it ({why})"),
     }
@@ -257,9 +258,8 @@ fn decision_words(d: Decision) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Upgrade,
-    /// elfldr is running but not answering, so it can't take the send that
-    /// would replace it. Launch the patched build some other way (Payload
-    /// Manager), which kills the wedged one by name and takes :9021.
+    /// elfldr is running but not answering, so it can't take the send that would replace it.
+    /// Reported and left alone: starting another one another way is a person's call (#903).
     Recover(&'static str),
     Skip(&'static str),
 }
@@ -445,15 +445,19 @@ fn game_running(processes: &[ps5upload_core::process_mgr::ProcessInfo]) -> Optio
     processes
         .iter()
         .map(|p| (p, p.title_id.to_ascii_uppercase()))
-        .find(|(p, id)| {
-            p.kind == "app" && crate::looks_like_title_id(id) && !id.starts_with("NPXS")
-        })
+        .find(|(p, id)| p.kind == "app" && is_game_id(id))
         .map(|(_, id)| id)
+}
+
+/// Whether `id` (upper case) is a game's or an app's title id, not one of the system's own (NPXS:
+/// the browser, the store).
+pub(crate) fn is_game_id(id: &str) -> bool {
+    crate::looks_like_title_id(id) && !id.starts_with("NPXS")
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Outcome {
-    /// `upgraded`, `recovered`, `current` or `skipped`.
+    /// `upgraded`, `current` or `skipped`.
     pub action: &'static str,
     /// What the loader probe saw; absent when it was not probed (the console was settling).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -487,8 +491,36 @@ fn may_run_on(firmware: Option<ps5upload_fpkg::package_limit::Firmware>) -> bool
     firmware.is_none_or(|f| f < ps5upload_fpkg::package_limit::Firmware::new(14, 0))
 }
 
-/// Make sure `host` runs the patched elfldr. Needs the helper up (it reads the process list).
-pub fn ensure(host: &str) -> Result<Outcome, String> {
+/// Why the swap must not go now, asked once more right before it. A console that does not answer
+/// counts as a reason.
+fn changed_meanwhile(host: &str, mgmt: &str, before: &[i32]) -> Option<&'static str> {
+    if crate::helper_stop::is_busy(host) {
+        return Some("work started on it meanwhile");
+    }
+    if unsettled_phase(mgmt).is_some() {
+        return Some("it is going to rest or has just woken");
+    }
+    match elfldr_pids(mgmt) {
+        Err(_) => Some("it stopped answering"),
+        Ok((_, Some(_))) => Some("a game was opened meanwhile"),
+        Ok((now, None)) if now != before => Some("its loader changed meanwhile"),
+        Ok(_) => None,
+    }
+}
+
+/// Puts the patched elfldr on `host` in place of the standard one. Needs the helper up (it reads the
+/// process list). Only when a person `asked`: the app did this by itself after every helper start, and
+/// swapping the console's loader unasked took payloads down with it, landed in installs, and was the
+/// last thing before a PS5 Pro went silent (#903, #1312). An older app still calls without asking.
+pub fn ensure(host: &str, asked: bool) -> Result<Outcome, String> {
+    if !asked {
+        return Ok(Outcome {
+            action: "skipped",
+            health: None,
+            reason: Some("not_asked"),
+            pid: None,
+        });
+    }
     let mgmt = crate::console_addr(host);
     // One spelling per console for the loader lock, the probe and what is remembered of it.
     let host = &crate::install::console_id(host);
@@ -593,10 +625,18 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
                 PATCHED_READ_DEADLINE.as_secs()
             ),
             SilentClient::Unclear => crate::log_info!(
-                "elfldr on {host}: could not tell whether pid {running} is the patched build: replacing it with the patched build"
+                "elfldr on {host}: could not tell whether pid {running} is the patched build: left as it is"
             ),
         }
         if let Decision::Skip(_) = decision {
+            if check == SilentClient::Unclear {
+                return Ok(Outcome {
+                    action: "skipped",
+                    health: Some(health),
+                    reason: Some("could_not_tell"),
+                    pid: Some(running),
+                });
+            }
             // As much ours as one this app sent: not checked again this boot.
             record_installed(host, &mgmt, running);
             return Ok(Outcome {
@@ -618,50 +658,26 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
             reason: Some(reason),
             pid: before.first().copied(),
         }),
-        Decision::Recover(reason) => {
-            // A wedged elfldr (#344: the stock v0.26 that itsPLK's Payload
-            // Manager carries) left :9021 dead, and with it every helper
-            // redeploy — the user could not reconnect. Payload Manager
-            // (:8084) can launch our patched elfldr instead. Without it, report
-            // the skip as before.
-            let bytes = image_bytes(Image::Elfldr)?;
-            if let Err(e) =
-                ps5upload_core::payload_manager::launch_elf(host, "ps5upload-elfldr.elf", &bytes)
-            {
-                crate::log_info!("elfldr on {host} is {reason}; no recovery route: {e}");
+        // A loader that does not answer can't take the send that would replace it. It used to be
+        // started again through Payload Manager here; a PS5 Pro went down right after that (#903).
+        Decision::Recover(reason) => Ok(Outcome {
+            action: "skipped",
+            health: Some(health),
+            reason: Some(reason),
+            pid: before.first().copied(),
+        }),
+        Decision::Upgrade => {
+            // The checks above are up to half a minute old by now: a game may have been opened, the
+            // PS5 may be going to rest, work may have started.
+            if let Some(why) = changed_meanwhile(host, &mgmt, &before) {
+                crate::log_info!("elfldr on {host}: left as it is, {why}");
                 return Ok(Outcome {
                     action: "skipped",
                     health: Some(health),
-                    reason: Some(reason),
+                    reason: Some("console_settling"),
                     pid: before.first().copied(),
                 });
             }
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(500));
-                let now = elfldr_pids(&mgmt).unwrap_or_default().0;
-                let answering = probe_own_restart(
-                    host,
-                    LOADER_PORT,
-                    Duration::from_secs(2),
-                    Duration::from_secs(3),
-                );
-                if let Some(pid) = took_over(&before, &now, answering) {
-                    ps5upload_core::payload_manager::forget(host, "ps5upload-elfldr.elf");
-                    record_installed(host, &mgmt, pid);
-                    crate::log_info!("elfldr on {host} was {reason}; recovered through Payload Manager (pid {pid})");
-                    return Ok(Outcome {
-                        action: "recovered",
-                        health: Some(answering),
-                        reason: None,
-                        pid: Some(pid),
-                    });
-                }
-            }
-            ps5upload_core::payload_manager::forget(host, "ps5upload-elfldr.elf");
-            Err("launched the patched elfldr through Payload Manager, but it was not answering on :9021 within 20 s".into())
-        }
-        Decision::Upgrade => {
             let bytes = image_bytes(Image::Elfldr)?;
             pl::send_elf_to_loader(host, LOADER_PORT, &bytes, LoaderImage::Companion)?;
             // The new elfldr kills the old one by name and takes the port; wait until it answers.
@@ -696,6 +712,13 @@ pub fn ensure(host: &str) -> Result<Outcome, String> {
 
 #[cfg(test)]
 mod tests {
+    /// Nothing is asked of the console, and nothing is sent to it, unless a person chose the swap.
+    #[test]
+    fn an_unasked_swap_does_nothing() {
+        let out = super::ensure("no-such-console.invalid", false).unwrap();
+        assert_eq!((out.action, out.reason), ("skipped", Some("not_asked")));
+    }
+
     #[test]
     fn a_ps5_on_14_keeps_its_own_loader() {
         use super::may_run_on;
@@ -925,7 +948,7 @@ mod tests {
             Duration::from_millis(200),
         );
         assert_eq!(check, SilentClient::Unclear);
-        assert_eq!(upgrade_after_check(check), Decision::Upgrade);
+        assert_eq!(upgrade_after_check(check), Decision::Skip("could not tell"));
         // An answer long before the deadline is not the patched build's.
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -942,7 +965,7 @@ mod tests {
         );
         h.join().unwrap();
         assert_eq!(check, SilentClient::Unclear);
-        assert_eq!(upgrade_after_check(check), Decision::Upgrade);
+        assert_eq!(upgrade_after_check(check), Decision::Skip("could not tell"));
     }
 
     #[test]

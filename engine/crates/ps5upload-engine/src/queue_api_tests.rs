@@ -1264,3 +1264,100 @@ async fn a_route_with_its_own_cache_rule_keeps_it() {
     assert_eq!(cache_of("/api/picture").await, None);
     assert_eq!(cache_of("/page").await, None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_consoles_items_follow_it_and_a_running_one_stays() {
+    let fake = Fake::default();
+    let path = scratch("moved");
+    let engine = engine_on(Some(path.clone()), Some(&fake));
+    let (from, to) = ("127.0.31.1", "127.0.31.2");
+    let running = engine.add_upload(from, "a.bin").await;
+    engine.wait_status(&running, "running").await;
+    let waiting = engine.add_upload(from, "b.bin").await;
+    let (status, install) = engine
+        .post(
+            "/api/queue",
+            json!({"console": from, "kind": "install",
+                "request": {"source": {"console_path": "/data/c.pkg"}}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{install}");
+    let install = install["id"].as_str().unwrap().to_string();
+    engine
+        .post(&format!("/api/queue/{install}/pause"), json!({}))
+        .await;
+    let other = engine.add_upload("127.0.31.9", "d.bin").await;
+    engine.wait_status(&other, "running").await;
+
+    // Another console, or one that proves nothing: refused, and nothing is touched.
+    for (to, code) in [
+        ("127.0.31.3", "not_same_console"),
+        ("127.0.31.4", "not_proved"),
+    ] {
+        let (status, no) = engine
+            .post("/api/queue/moved", json!({"from": from, "to": to}))
+            .await;
+        assert_eq!((status, &no["code"]), (StatusCode::CONFLICT, &json!(code)));
+        assert_eq!(engine.item(&waiting).await["console"], from);
+    }
+    let (status, _) = engine.post("/api/queue/moved", json!({"to": to})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, done_) = engine
+        .post("/api/queue/moved", json!({"from": from, "to": to}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done_}");
+    assert_eq!(done_["moved"], json!([waiting, install]));
+    // It runs at the new address, under its own transfer id.
+    engine.wait_status(&waiting, "running").await;
+    wait_started(&fake, 3).await;
+    let (route, body) = fake.started().last().unwrap().clone();
+    assert_eq!(route, "/api/transfer/file");
+    assert!(body["addr"].as_str().unwrap().starts_with(to), "{body}");
+    let paused = engine.item(&install).await;
+    assert_eq!(
+        (&paused["status"], &paused["console"]),
+        (&json!("paused"), &json!(to))
+    );
+    assert!(paused["request"]["ps5_addr"]
+        .as_str()
+        .unwrap()
+        .starts_with(to));
+    assert_eq!(engine.item(&running).await["console"], from);
+    assert_eq!(engine.item(&other).await["console"], "127.0.31.9");
+    let kept = std::fs::read_to_string(&path).unwrap();
+    assert!(kept.contains(to), "written down");
+    // Asked again: nothing left to move.
+    let (_, again) = engine
+        .post("/api/queue/moved", json!({"from": from, "to": to}))
+        .await;
+    assert_eq!(again["moved"], json!([]));
+}
+
+/// What waits behind a running item that must not fail is held, as it would be at the old address.
+#[tokio::test(flavor = "multi_thread")]
+async fn items_behind_one_that_must_not_fail_are_held_when_they_follow() {
+    let fake = Fake::default();
+    let engine = engine_on(None, Some(&fake));
+    let (from, to) = ("127.0.32.1", "127.0.32.2");
+    let (_, first) = engine
+        .post(
+            "/api/queue",
+            json!({"console": from, "kind": "upload_file", "stop_on_failure": true,
+                "request": {"src": "/tmp/a", "dest": "/data/a"}}),
+        )
+        .await;
+    engine
+        .wait_status(first["id"].as_str().unwrap(), "running")
+        .await;
+    let next = engine.add_upload(from, "b.bin").await;
+    engine
+        .post("/api/queue/moved", json!({"from": from, "to": to}))
+        .await;
+    let next = engine.item(&next).await;
+    assert_eq!(
+        (&next["status"], &next["code"]),
+        (&json!("paused"), &json!("held_after_failure"))
+    );
+    assert_eq!(next["console"], to);
+}

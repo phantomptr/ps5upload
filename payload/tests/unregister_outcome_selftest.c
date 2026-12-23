@@ -122,6 +122,43 @@ int main(void) {
     p = (unregister_presence_t){.appmeta_dir = 1, .appdb_known = 0};
     assert(!unregister_presence_unverified(&p)); /* listed: known to be there */
 
+    /* #1319: nothing listed, but the package is still on a drive: not gone, and known to be there
+     * even when app.db did not answer. */
+    p = (unregister_presence_t){.appdb_known = 1, .package = 1};
+    assert(!unregister_still_listed(&p));
+    assert(unregister_still_present(&p));
+    p = (unregister_presence_t){.package = 1};
+    assert(unregister_still_present(&p) && !unregister_presence_unverified(&p));
+    {
+        /* Judged by it: the console's own install only. */
+        unregister_outcome_t pkg = {.api_called = 1, .still_present = 1};
+        unregister_outcome_t folder = {.ours = 1, .api_called = 1, .still_present = 1};
+        unregister_outcome_t image = {.smp = 1, .api_called = 1, .still_present = 1};
+        assert(unregister_checks_package(&pkg));
+        assert(!unregister_checks_package(&folder) && !unregister_checks_package(&image));
+        assert(unregister_verdict(&pkg) == UNREGISTER_STILL_PRESENT);
+
+        /* The wait: ten seconds of looks as before, twenty while the package is there, never more. */
+        assert(unregister_wait_on(&folder, 0, 19, 9500) && !unregister_wait_on(&folder, 0, 20, 10000));
+        assert(unregister_wait_on(&pkg, 1, 20, 10000) && unregister_wait_on(&pkg, 1, 39, 19999));
+        assert(!unregister_wait_on(&pkg, 1, 5, 20000)); /* looks that were slow themselves */
+        assert(!unregister_wait_on(&pkg, 0, 5, 20000));
+        /* Gone, unchecked, refused or never asked: nothing to wait for. */
+        unregister_outcome_t o = pkg;
+        o.still_present = 0;
+        assert(!unregister_wait_on(&o, 0, 0, 0));
+        o = pkg;
+        o.unverified = 1;
+        assert(!unregister_wait_on(&o, 0, 0, 0));
+        o = pkg;
+        o.sony_rc = 0x80B21B02u;
+        assert(!unregister_wait_on(&o, 1, 0, 0));
+        o = pkg;
+        o.api_called = 0;
+        assert(!unregister_wait_on(&o, 1, 0, 0));
+        assert(unregister_verdict(&o) == UNREGISTER_UNAVAILABLE);
+    }
+
     /* An unchecked result: an ACK that older engines read as "still there", and says why. */
     {
         unregister_outcome_t unchecked = {.api_called = 1, .sony_rc = 0, .still_present = 1,

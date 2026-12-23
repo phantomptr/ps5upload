@@ -1002,6 +1002,29 @@ done:
     return r;
 }
 
+char *webui_smb_serve_parts(const char *first, char *err, size_t err_cap) {
+    sj_buf_t req;
+    char *r = NULL, tok[48] = "";
+    int rc;
+    err[0] = '\0';
+    sj_init(&req, 0);
+    sj_raw(&req, "\"op\":\"serve_parts\"");
+    sj_kv_str(&req, 1, "path", first);
+    rc = req.err || !req.buf ? -1 : smbc_request(req.buf, req.len, 45000, 1, &r, tok, sizeof tok);
+    sj_free(&req);
+    if (rc != 0) {
+        snprintf(err, err_cap, "%s", tok[0] ? tok : "smb_daemon_unavailable");
+        return NULL;
+    }
+    if (sj_str(r, strlen(r), "error", err, err_cap) == 1) {
+        if (!strcmp(err, "key")) snprintf(err, err_cap, "smb_daemon_unavailable");
+        free(r);
+        r = NULL;
+    }
+    fprintf(stderr, "[pkg] serve parts of %s: %s\n", first, r ? "serving" : err);
+    return r;
+}
+
 char *webui_smb_serve_status(const char *session, char *err, size_t err_cap) {
     char fields[96], *r = NULL, tok[48];
     err[0] = '\0';

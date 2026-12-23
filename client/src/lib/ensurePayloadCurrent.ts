@@ -12,7 +12,7 @@ import { hostOf, PAYLOAD_MANAGER_PORT, PS5_AVA1_PORT, PS5_LOADER_PORT } from "./
 import { getAppVersion } from "./appVersion";
 import { isTauriEnv } from "./tauriEnv";
 import { engineSendsHelper } from "./restoreMainPayload";
-import { guardElfldr, LISTENER_LOADER_HINT, STUCK_LOADER_MESSAGE, waitForLoader } from "./elfldrGuard";
+import { LISTENER_LOADER_HINT, STUCK_LOADER_MESSAGE, waitForLoader } from "./elfldrGuard";
 import {
   consoleKey,
   noteSentAnyway,
@@ -28,6 +28,7 @@ import { STATUS_SLOW_REASON } from "./statusSchedule";
 import { justStarted, noteConsoleGone, noteHelperUp, noteLoader, resetLoaderSettle, unattendedSettle } from "./loaderSettle";
 import { helperAtBootSettleMs, loadBootRecord } from "./helperAtBoot";
 import { safeGetItem, safeSetItem } from "./safeStorage";
+import { consoleSettingFor } from "../state/consoleSettings";
 import { log } from "../state/logs";
 import { clearHelperStopped, isHelperStopped } from "../state/helperStopped";
 import { silenceHeld } from "../state/helperSilence";
@@ -208,11 +209,13 @@ async function probePort(host: string, port: number): Promise<boolean | null> {
   }
 }
 
-/** Whether something can take a helper: the loader, or Payload Manager. null when not known. */
-async function loaderAnswers(host: string): Promise<boolean | null> {
+/** Whether something can take a helper: the loader, or, for a send someone asked for, Payload
+ *  Manager. Nothing goes through Payload Manager unasked: a PS5 went down on that (#903). null when
+ *  not known. */
+async function loaderAnswers(host: string, asked: boolean): Promise<boolean | null> {
   const loader = await probePort(host, PS5_LOADER_PORT);
   if (loader === null) return null;
-  if (loader) return true;
+  if (loader || !asked) return loader;
   return (await probePort(host, PAYLOAD_MANAGER_PORT)) === true;
 }
 
@@ -329,9 +332,7 @@ async function ensurePayloadCurrentOnce(
     if (cmp === 0) {
       // The helper is current, whatever `force` says: transfers and management share its one
       // port, so one that answers is not replaced mid-run. The install daemon is not pre-armed
-      // here (the engine brings it up per install); keep the patched elfldr in place, in the
-      // background (see lib/elfldrGuard.ts).
-      void guardElfldr(host, false);
+      // here (the engine brings it up per install).
       record(host, { result: "current" });
       return "current";
     }
@@ -339,6 +340,15 @@ async function ensurePayloadCurrentOnce(
     if (cmp === null && mode === "auto") {
       return hold("version-unknown", `its version "${running ?? ""}" does not read as one`);
     }
+  }
+  // Unattended, a running helper is only replaced by the automatic update, which has its own
+  // setting and checks; a queue that goes on by itself works with the one that is there (#903).
+  if (helperAnswers && mode === "auto" && !options.consoleChecked) {
+    return hold("answering", `it runs v${running ?? "?"}; only Send helper or the automatic update replaces it`);
+  }
+  // And one that is gone comes back by itself only where Reconnect automatically is on.
+  if (!helperAnswers && mode === "auto" && !options.consoleChecked && !consoleSettingFor(host, "auto_redeploy_on_wake")) {
+    return hold("setting-off", "Reconnect automatically is off for this PS5");
   }
   // Replacing a helper that answers, or whose port still takes connections, restarts it for
   // every device on the console, and nobody here asked: only the Send helper buttons ask
@@ -371,11 +381,11 @@ async function ensurePayloadCurrentOnce(
   // landing in that gap crashed an FW 11.40 console every time. Unattended sends wait for it;
   // starting an upload waits too (the person did not ask for a helper send in particular).
   const settleMs = helperAtBootSettleMs(loadBootRecord(host));
-  const loaderOpen = await loaderAnswers(host);
+  const loaderOpen = await loaderAnswers(host, mode !== "auto");
   if (loaderOpen !== null) {
     if (mode === "auto") {
       const s = unattendedSettle(host, loaderOpen, settleMs);
-      if (s.state === "closed") return hold("loader-closed", "nothing answers on its loader or Payload Manager");
+      if (s.state === "closed") return hold("loader-closed", "nothing answers on its loader (port 9021)");
       if (s.state === "settle") {
         return hold(
           "settling",
@@ -515,8 +525,6 @@ async function waitForNewHelper(
           : !!probe.payloadVersion && compareVersions(probe.payloadVersion, want) === 0);
       if (fresh && probe.payloadVersion && compareVersions(probe.payloadVersion, want) === 0) {
         noteHelperUp(host);
-        // A fresh helper usually means a reboot or a wake, which brings the stock elfldr back.
-        void guardElfldr(host, true);
         // The send replaced the helper in memory only. Without this, an autoloader's old copy
         // comes back at every boot and the reconnect loop or the next queue sends again.
         void updateHelperCopiesAfterSend(host, staticTranslator).catch(() => {});

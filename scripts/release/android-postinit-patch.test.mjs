@@ -84,7 +84,7 @@ test("a PlayStation controller's touchpad goes to the page as the touchpad (#109
     const kt = readFileSync(activity, "utf8");
     // Its press and fingers, from every path Android delivers them on, before the WebView.
     assert.equal(count(kt, "if (padTouchEvent(event)) return true"), 2, "touch and generic motion");
-    assert.match(kt, /webView\.setOnCapturedPointerListener \{ _, event -> mouseEvent\(event\) \|\| padTouchEvent\(event\) \}/);
+    assert.match(kt, /webView\.setOnCapturedPointerListener \{ _, event -> mouseEvent\(event\) \|\| touchpadMouse\(event\) \|\| padTouchEvent\(event\) \}/);
     assert.match(kt, /device\.vendorId != sonyVendor/);
     assert.match(kt, /private val sonyVendor = 0x054c/);
     for (const src of ["SOURCE_TOUCHPAD", "SOURCE_MOUSE", "SOURCE_MOUSE_RELATIVE", "SOURCE_TOUCH_NAVIGATION"]) {
@@ -134,6 +134,9 @@ test("a real mouse goes to the page while it is the PS5's touchpad (#1200)", () 
     assert.ok(kt.includes('}, "PS5UploadMouse")'));
     assert.ok(kt.includes("window.__ps5uMouse&&window.__ps5uMouse($body)"));
     assert.ok(kt.includes("if (mouseCaptureWanted() || padCaptureWanted()) {"));
+    // A keyboard cover's touchpad is held and read as a mouse too (#1320).
+    assert.ok(kt.includes("private fun touchpadMouse(event: android.view.MotionEvent): Boolean {"));
+    assert.ok(!kt.includes("hasSource(d.sources, android.view.InputDevice.SOURCE_TOUCHPAD)) return false"));
     assert.match(kt, /if \(d\.isVirtual \|\| d\.vendorId == sonyVendor\) continue/, "a controller's touchpad is not a mouse");
     assert.match(kt, /if \(!mouseActive \|\| !hasSource\(event\.source, android\.view\.InputDevice\.SOURCE_MOUSE_RELATIVE\)\) return false/);
     assert.match(kt, /for \(i in 0 until event\.historySize\)/, "every move in a batch counts");

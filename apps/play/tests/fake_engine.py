@@ -837,6 +837,13 @@ def discovery(port):
                 s.sendto(body, peer)
 
 
+def no_delay(*socks):
+    """As the real engine and the app do: without it Linux holds a small frame back until the one
+    before it is acknowledged, and that wait is measured as the way's jitter."""
+    for s in socks:
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+
 def proxy(listen, target, delay_ms, hole_after, hole_until):
     """A way to the engine with its own round trip: each chunk waits delay_ms/2 each way; between
     hole_after and hole_until seconds (from the start) nothing goes through at all (a black hole:
@@ -888,6 +895,7 @@ def proxy(listen, target, delay_ms, hole_after, hole_until):
         except OSError:
             c.close()
             continue
+        no_delay(c, e)
         threading.Thread(target=pump, args=(c, e), daemon=True).start()
         threading.Thread(target=pump, args=(e, c), daemon=True).start()
 
@@ -957,6 +965,7 @@ def main():
     while time.monotonic() < end:
         try:
             c, _ = srv.accept()
+            no_delay(c)
         except socket.timeout:
             with lock:
                 # whole or not at all: the test may stop this process at any moment

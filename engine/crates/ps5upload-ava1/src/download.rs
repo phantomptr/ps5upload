@@ -508,6 +508,11 @@ impl Sink for CheckedSink {
     fn read_at(&self, id: u32, off: u64, buf: &mut [u8]) -> io::Result<usize> {
         self.inner.read_at(id, off, buf)
     }
+    /// Files finished before a dropped connection and deleted since are fetched again; the trait's
+    /// default says none are missing, and the download ended as done without them.
+    fn missing(&self, done: &std::collections::BTreeSet<u32>) -> Vec<u32> {
+        self.inner.missing(done)
+    }
     fn commit(&self, id: u32) -> io::Result<()> {
         self.inner.commit(id)
     }
@@ -517,6 +522,11 @@ impl Sink for CheckedSink {
     // its finish found the folder there and failed as "appeared during the download".
     fn sync_committed(&self, ids: &[u32]) -> io::Result<()> {
         self.inner.sync_committed(ids)
+    }
+    /// A changed listing starts the job over: what the earlier run staged goes, or the final
+    /// rename would deliver files the console no longer has (ava1 1.0.22).
+    fn discard_staged(&self) -> io::Result<()> {
+        self.inner.discard_staged()
     }
     fn resume_staged(&self, journaled: bool, all_done: bool) {
         self.inner.resume_staged(journaled, all_done)
@@ -875,6 +885,9 @@ fn terminal(e: SendError) -> anyhow::Error {
 /// `JobOpen` and the job record agree); a later attempt exists only because the archive
 /// was started over, and hashes the id with the attempt so it gets a journal of its own.
 /// A resumed connection is the SAME attempt and keeps the id.
+/// Drops in a row after which an archive that restarts at each one, and never gets further, ends.
+const MAX_DROP_RESTARTS: u32 = 10;
+
 fn attempt_id(job_id: [u8; 16], attempt: u32) -> [u8; 16] {
     if attempt == 0 {
         return job_id;
@@ -932,6 +945,7 @@ fn run(
         let (mut base_bytes, mut base_files) = (0u64, 0u64);
         let mut attempt = 0u32;
         let mut retry_restarts = 0u32;
+        let (mut best_attempt, mut drop_restarts) = (0u64, 0u32);
         let mut busy = 0u32;
         let mut fd_waits = 0u32;
         let (mut last_at, mut last_work) = (Instant::now(), 0u64);
@@ -1027,6 +1041,23 @@ fn run(
                 pool.forget_if(console, &session).await;
                 if rearm(&mut backoff, started, work_before, durable) {
                     busy = 0;
+                }
+            }
+            // An archive that starts over at every drop spends bytes without getting further, which
+            // the stall limit above takes for progress: only an attempt that got further than all
+            // the ones before it counts.
+            if fresh_per_attempt && dropped {
+                if durable > best_attempt {
+                    (best_attempt, drop_restarts) = (durable, 0);
+                } else {
+                    drop_restarts += 1;
+                    if drop_restarts > MAX_DROP_RESTARTS {
+                        return Err(SessionGate::stalled(
+                            pool,
+                            console,
+                            format!("the archive started over {drop_restarts} times without getting further: {why}"),
+                        ));
+                    }
                 }
             }
             if fresh_per_attempt || !dropped {
@@ -1154,40 +1185,32 @@ pub fn to_local_with_in(
         counters,
         cancel,
     );
-    if let Err(e) = &r {
-        cleanup_after_failure(e, &job_dir, &part, &target_dir, single, escape_names);
+    if r.is_err() {
+        cleanup_after_failure(&job_dir, &part, &target_dir, single, escape_names);
     }
     r
 }
 
-/// What a failed download leaves behind. A cancel, a refusal or a bad manifest is final:
-/// nothing will resume the job, so neither the journal nor the staged bytes may outlive it.
-/// A local I/O failure (a full disk, a descriptor shortage that outlasted the waits) is
-/// recoverable once the cause is gone, and the next run of the same job resumes from the
-/// journal and the staged tree, so both stay.
+/// What a failed download leaves behind: nothing. Every download has an id of its own, so no later
+/// one resumes it, whatever ended it. A full disk used to keep the journal and the staged bytes "for
+/// the next run": they stayed on that full disk until someone found them.
 ///
 /// A folder downloaded into a folder that already exists is not staged: each large file is written
 /// as `<name>.ava-part` beside its final place, inside that folder. Those part files belong to the
 /// job too; the journal's saved manifest names them (and only them: a `.ava-part` the job does not
 /// own is left alone), so they go with the journal (review 009 #5).
 fn cleanup_after_failure(
-    e: &anyhow::Error,
     job_dir: &Path,
     part: &Path,
     target: &Path,
     single: bool,
     escape_names: bool,
 ) {
-    let recoverable = e
-        .downcast_ref::<UploadFailure>()
-        .is_some_and(|f| f.reason == "ava1_local_io");
-    if !recoverable {
-        if !single {
-            remove_part_files(job_dir, target, escape_names);
-        }
-        let _ = std::fs::remove_dir_all(job_dir);
-        remove_path(part);
+    if !single {
+        remove_part_files(job_dir, target, escape_names);
     }
+    let _ = std::fs::remove_dir_all(job_dir);
+    remove_path(part);
 }
 
 /// Removes the in-place `<file>.ava-part` of every file the job's saved manifest lists, under
@@ -2333,8 +2356,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// A finished file deleted while the connection was down is named, so it is fetched again.
     #[test]
-    fn a_recoverable_local_failure_keeps_its_journal_and_staging() {
+    fn a_finished_file_that_was_deleted_meanwhile_is_missing() {
+        let d = crate::test_tmp::temp_path(format!("p5a-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let target = d.join("Game");
+        let sink = CheckedSink {
+            inner: LocalSink::new(target.clone(), false),
+            root: target.clone(),
+            single: false,
+            escape_names: false,
+            landed: Mutex::new(None),
+        };
+        let file = |path: &str| manifest::Entry {
+            kind: gen::ENTRY_FILE,
+            mode: 0o644,
+            size: 3,
+            mtime: 0,
+            path: path.into(),
+            root: None,
+        };
+        let m = Manifest {
+            entries: vec![file("a.bin"), file("b.bin")],
+        };
+        sink.prepare(&m).unwrap();
+        for id in [0, 1] {
+            sink.write_whole(id, b"abc").unwrap();
+            sink.sync(&[id]).unwrap();
+            sink.commit(id).unwrap();
+        }
+        let done = std::collections::BTreeSet::from([0, 1]);
+        assert!(sink.missing(&done).is_empty());
+        std::fs::remove_file(d.join("Game.ava-part").join("b.bin")).unwrap();
+        assert_eq!(sink.missing(&done), vec![1]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_download_leaves_no_journal_and_no_staging() {
         let d = crate::test_tmp::temp_path(format!("p5a-keep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let (job, part) = (d.join("job"), d.join("Game.ava-part"));
@@ -2343,22 +2404,9 @@ mod tests {
             std::fs::write(job.join("journal"), b"x").unwrap();
             std::fs::create_dir_all(&part).unwrap();
         };
-        let local_io = terminal(SendError::Source(io::Error::other("disk full")));
         fill();
-        cleanup_after_failure(&local_io, &job, &part, &d, false, false);
-        assert!(job.exists() && part.exists(), "resume lost its work");
-        for e in [
-            anyhow!("transfer_cancelled"),
-            terminal(SendError::Source(invalid("bad name"))),
-            terminal(SendError::Refused {
-                status: gen::ERR_PATH,
-                message: "no".into(),
-            }),
-        ] {
-            fill();
-            cleanup_after_failure(&e, &job, &part, &d, false, false);
-            assert!(!job.exists() && !part.exists(), "a final failure left work");
-        }
+        cleanup_after_failure(&job, &part, &d, false, false);
+        assert!(!job.exists() && !part.exists(), "a failure left work");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2462,6 +2510,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// A folder that changed on the console between two tries of its download starts over: a file
+    /// the first try staged and the console no longer has must not arrive with the rest.
+    #[test]
+    fn a_download_that_starts_over_leaves_nothing_of_the_earlier_try() {
+        let d = crate::test_tmp::temp_path(format!("p5a-restage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let target = d.join("Game");
+        let sink = || CheckedSink {
+            inner: LocalSink::new(target.clone(), false),
+            root: target.clone(),
+            single: false,
+            escape_names: false,
+            landed: Mutex::new(None),
+        };
+        let of = |path: &str| Manifest {
+            entries: vec![manifest::Entry {
+                kind: gen::ENTRY_FILE,
+                mode: 0o644,
+                size: 3,
+                mtime: 0,
+                path: path.into(),
+                root: None,
+            }],
+        };
+        let first = sink();
+        first.prepare(&of("gone.bin")).unwrap();
+        first.write_whole(0, b"old").unwrap();
+        first.sync(&[0]).unwrap();
+        first.commit(0).unwrap();
+        drop(first);
+
+        let again = sink();
+        again.discard_staged().unwrap();
+        again.prepare(&of("new.bin")).unwrap();
+        again.write_whole(0, b"new").unwrap();
+        again.sync(&[0]).unwrap();
+        again.commit(0).unwrap();
+        again.finish().unwrap();
+        assert_eq!(std::fs::read(target.join("new.bin")).unwrap(), b"new");
+        assert!(!target.join("gone.bin").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// A console folder holding both `X` and `X.ava-part`, downloaded into a folder that already
     /// exists: `X` is written as `X.ava-part` until it is complete, so the two were one file and
     /// one of them ended with the other's bytes. Refused before anything is written, and the
@@ -2519,8 +2611,7 @@ mod tests {
         std::fs::write(target.join("a/X.ava-part"), b"real").unwrap();
         std::fs::write(target.join("a/Y.ava-part"), b"p").unwrap();
         let part = d.join("Game.ava-part");
-        let refused = terminal(SendError::Source(invalid("clash")));
-        cleanup_after_failure(&refused, &job, &part, &target, false, false);
+        cleanup_after_failure(&job, &part, &target, false, false);
         assert_eq!(std::fs::read(target.join("a/X.ava-part")).unwrap(), b"real");
         assert!(
             !target.join("a/Y.ava-part").exists(),
@@ -2583,7 +2674,6 @@ mod tests {
         std::fs::write(d.join("x.ava-part"), b"not the job's").unwrap();
         std::fs::write(d.join("in").join("x.ava-part"), b"not the job's").unwrap();
         cleanup_after_failure(
-            &anyhow!("transfer_cancelled"),
             &job,
             &d.join("in").join("Game.ava-part"),
             &target,
@@ -2623,20 +2713,7 @@ mod tests {
         std::fs::write(target.join("big.bin"), b"old").unwrap();
         std::fs::write(target.join("other.ava-part"), b"mine").unwrap();
         let part = d.join("Game.ava-part"); // staging: absent, the folder existed
-        let local_io = terminal(SendError::Source(io::Error::other("disk full")));
-        cleanup_after_failure(&local_io, &job, &part, &target, false, false);
-        assert!(
-            target.join("big.bin.ava-part").exists(),
-            "a recoverable failure keeps its work"
-        );
-        cleanup_after_failure(
-            &anyhow!("transfer_cancelled"),
-            &job,
-            &part,
-            &target,
-            false,
-            false,
-        );
+        cleanup_after_failure(&job, &part, &target, false, false);
         assert!(!target.join("big.bin.ava-part").exists());
         assert!(!target.join("sub/big2.bin.ava-part").exists());
         assert!(!job.exists());

@@ -10,6 +10,7 @@ import {
   checkShowsLiveHelper,
   helperAnsweredButUnusable,
   LOADER_SETTLE_MS,
+  gameOpen,
   redeployWhyFromOutcome,
 } from "./autoRedeploy";
 import { replaceHold } from "./ensurePayloadCurrent";
@@ -157,10 +158,29 @@ describe("why an unattended send held back, on the screen", () => {
     [{ why: "answering" }, { kind: "answering" }],
     [{ why: "settling", retryAt: 90_000 }, { kind: "settling", sendAt: 90_000 }],
     [{ why: "loader-closed" }, { kind: "loader-closed" }],
+    [{ why: "game_open" }, { kind: "game-open" }],
     [{ why: "recent" }, null],
     [null, null],
   ] as const)("%j", (o, want) => {
     expect(redeployWhyFromOutcome(o)).toEqual(want);
+  });
+});
+
+describe("a game or app open on the console", () => {
+  it.each([
+    ["PPSA01234", true],
+    [" cusa07842 ", true],
+    ["NPXS40008", false],
+    ["", false],
+    ["PPSA0123", false],
+    [undefined, false],
+    [null, false],
+  ] as const)("%j: %s", (running_app_titleid, want) => {
+    expect(gameOpen({ running_app_titleid })).toBe(want);
+  });
+
+  it("no answer at all is not known, and never holds a send back", () => {
+    expect(gameOpen(null)).toBe(false);
   });
 });
 

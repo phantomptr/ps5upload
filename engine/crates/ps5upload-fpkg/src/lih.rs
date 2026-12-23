@@ -63,6 +63,51 @@ pub fn is_patch(path: &Path) -> bool {
     read && is_lih(&magic)
 }
 
+/// Where a patch package keeps the two regions a rename reads and writes, in the file.
+pub(crate) struct Places {
+    pub fih_at: u64,
+    pub cnt_at: u64,
+    /// The first byte of the 64 KiB header, past the fields this app knows, that is not zero. What
+    /// sits there is unknown and may cover the container (a digest, a signature).
+    pub unknown_at: Option<u64>,
+    /// The size of the ZIP the header names; 0 when there is none.
+    pub zip_size: u64,
+}
+
+/// Where the header fields this app knows end (the ZIP's `{offset, size}` is the last).
+const HEADER_KNOWN: usize = 0x50;
+
+/// [`Places`] of `file`, from its header alone (no block is read or hashed).
+pub(crate) fn places(file: &mut PkgFile) -> Result<Places> {
+    if file.len() < BLOCK {
+        return Err(bad("the update package is cut short inside its header"));
+    }
+    let head = file.read_at(0, BLOCK as usize)?;
+    if !is_lih(&head) || le64(&head, 0x18) != file.len() {
+        return Err(bad(
+            "the update package is incomplete; copy or download it again",
+        ));
+    }
+    let pair = |at: usize| (le64(&head, at), le64(&head, at + 8));
+    let (fih_at, fih_len) = pair(0x20);
+    let (cnt_at, cnt_size) = pair(0x30);
+    let inside = |at: u64, size: u64| {
+        at >= BLOCK && at.checked_add(size).is_some_and(|end| end <= file.len())
+    };
+    if fih_len != BLOCK || !inside(fih_at, fih_len) || cnt_size == 0 || !inside(cnt_at, cnt_size) {
+        return Err(bad("the update package's layout is not one this app knows"));
+    }
+    Ok(Places {
+        fih_at,
+        cnt_at,
+        unknown_at: head[HEADER_KNOWN..]
+            .iter()
+            .position(|b| *b != 0)
+            .map(|i| (HEADER_KNOWN + i) as u64),
+        zip_size: le64(&head, 0x48),
+    })
+}
+
 /// The error a read of bytes only the base game holds carries, so it is told from damage by
 /// its type and not by its words (a package's own file names end up in error text).
 #[derive(Debug)]

@@ -184,6 +184,40 @@ int main(void) {
     CHECK(!scr_path_allowed('F', "/user/appmeta", "CUSA00001"));
     CHECK(!scr_path_allowed('F', "/user/home/CUSA00001", "CUSA00001"));
 
+    /* app_orphan (#1319): exactly a title's app folder, on the three drives that have one */
+    CHECK(scr_orphan_path_allowed("/user/app/PPSA38500", "PPSA38500"));
+    CHECK(scr_orphan_path_allowed("/mnt/ext0/user/app/PPSA38500", "PPSA38500"));
+    CHECK(scr_orphan_path_allowed("/mnt/ext1/user/app/PPSA38500", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/mnt/ext2/user/app/PPSA38500", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/mnt/usb0/user/app/PPSA38500", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/user/app/PPSA38500/app.pkg", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/user/app/PPSA38500/", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/user/app/PPSA38500/../PPSA00001", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/user/app/PPSA00001", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/user/app", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/user/patch/PPSA38500", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/system_ex/app/PPSA38500", "PPSA38500"));
+    CHECK(!scr_orphan_path_allowed("/user/app/NPXS40140", "NPXS40140"));
+    CHECK(!scr_orphan_path_allowed("/user/app/external", "external"));
+    CHECK(!scr_orphan_path_allowed(NULL, "PPSA38500") && !scr_orphan_path_allowed("/user/app/PPSA38500", NULL));
+    CHECK(!scr_path_allowed('F', "/user/app/PPSA38500", "PPSA38500"));
+    {
+        const scr_orphan_t ok = { .has_pkg = 1, .quiet = 1 };
+        CHECK(scr_orphan_refusal(&ok) == NULL);
+        /* one fact the other way, or unknown, refuses */
+#define REFUSES(field, v, why) do { scr_orphan_t o = ok; o.field = (v); \
+        CHECK(scr_orphan_refusal(&o) && !strcmp(scr_orphan_refusal(&o), why)); } while (0)
+        REFUSES(in_appdb, 1, "game_installed"); REFUSES(in_appdb, -1, "game_installed");
+        REFUSES(in_appinfo, 1, "game_installed"); REFUSES(in_appinfo, -1, "game_installed");
+        REFUSES(running, 1, "game_running"); REFUSES(running, -1, "game_running");
+        REFUSES(installing, 1, "install_running"); REFUSES(installing, -1, "install_running");
+        REFUSES(mounted, 1, "in_use"); REFUSES(mounted, -1, "in_use");
+        REFUSES(restoring, 1, "in_use"); REFUSES(restoring, -1, "in_use");
+        REFUSES(linked, 1, "changed"); REFUSES(linked, -1, "changed");
+        REFUSES(has_pkg, 0, "changed"); REFUSES(quiet, 0, "changed");
+#undef REFUSES
+    }
+
     /* G and anything unknown: never */
     CHECK(!scr_path_allowed('G', "/data/homebrew/PPSA03671-app", "PPSA03671"));
     CHECK(!scr_path_allowed('Z', "/data/x.pkg", ""));

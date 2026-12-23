@@ -88,29 +88,26 @@ mdbg_memop(int memop, mdbg_memop_args_t *args) {
     return -1;
   }
 
-  if(kernel_set_ucred_authid(pid, SCE_AUTHID_COREDUMP)) {
-    return -1;
+  /* ps5upload: from the first write on, both are always put back, whatever failed in between. */
+  err = -1;
+  if(!kernel_set_ucred_authid(pid, SCE_AUTHID_COREDUMP) &&
+     !kernel_set_ucred_caps(pid, privcaps)) {
+    do {
+      res.len = res.status = 0;
+      if((err=__crt_syscall(SYS_mdbg_call, &cmd, args, &res)) == -1) {
+	break;
+      }
+      args->src += res.len;
+      args->dst += res.len;
+      args->len -= res.len;
+    } while(res.status != 0 && args->len && res.len);
   }
-
-  if(kernel_set_ucred_caps(pid, privcaps)) {
-    return -1;
-  }
-
-  do {
-    res.len = res.status = 0;
-    if((err=__crt_syscall(SYS_mdbg_call, &cmd, args, &res)) == -1) {
-      break;
-    }
-    args->src += res.len;
-    args->dst += res.len;
-    args->len -= res.len;
-  } while(res.status != 0 && args->len && res.len);
 
   if(kernel_set_ucred_authid(pid, authid)) {
-    return -1;
+    err = -1;
   }
   if(kernel_set_ucred_caps(pid, caps)) {
-    return -1;
+    err = -1;
   }
 
   return err;

@@ -117,6 +117,9 @@ int main(void) {
         step = 99;
         CHECK(sys_time_clocks_now(&r, &m, &step) == 0 && step == 0);
         CHECK(sys_time_clocks_now(&r, &m, NULL) == 0);
+        /* the look between two of its reads: the same clocks, nothing taken */
+        step = 99;
+        CHECK(sys_time_clocks_peek(&r, &m, &step) == 0 && step == 0 && r.tv_sec > 0);
     }
 
     if (failures) {

@@ -228,6 +228,27 @@ static inline int pp_on_wake(pp_state *s, int64_t now_s) {
     return 1;
 }
 
+/* A helper that starts right after a wake it did not see itself (the helper before it is alive but
+ * deaf, the state a rest leaves it in): the settle minute, without counting a wake (nobody has a
+ * listener to rebind yet) and with the network taken as usable (this process has fresh sockets). */
+static inline void pp_assume_wake(pp_state *s, int64_t now_s) {
+    s->phase = PP_WAKING;
+    s->why = PP_WHY_NONE;
+    s->wake_s = now_s;
+    s->ok_streak = PP_OK_PROBES;
+}
+
+/* Between two polls: does background work wait, though the phase still says NORMAL? The poll runs
+ * every 5 s, so for up to that long after a wake the phase is the one from before the rest, and a
+ * thread that wakes first would touch the fan controller or the kernel while the console resumes.
+ * The movement since the last poll is judged by the poll's own rule (pp_classify_clocks), so this
+ * never says "wake" where the poll about to run would not. gap_s: how long ago (monotonic) such a
+ * movement was first seen. A poll always comes within seconds; if none does (its thread is stuck),
+ * the hold ends after the settle time and the phase alone decides again. */
+static inline int pp_gap_holds(int64_t real_elapsed_s, int64_t mono_elapsed_s, int64_t gap_s) {
+    return pp_clocks_say_frozen(real_elapsed_s, mono_elapsed_s) && gap_s < PP_SETTLE_S;
+}
+
 /* Time passing with no new signal. 1 when the phase changed (back to NORMAL). */
 static inline int pp_on_tick(pp_state *s, int64_t now_s) {
     if (s->ok_streak < PP_OK_PROBES) return 0;
@@ -300,7 +321,14 @@ void power_phase_note_off(void);
  * emits the console event power.woke {"rest_s","sure","wakes"}), pauses/resumes the tailnet node, rotates
  * stderr.log when it grew too big, and logs transitions. Returns the phase after the update. */
 int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s);
-/* 1 while fan and kernel work should wait (any phase but NORMAL). Lock-free, any thread. */
+/* The clocks the last poll was made with (the ones read before it), given after it: from here
+ * power_phase_quiet() notices a wake by itself until the next poll. */
+void power_phase_note_clocks(int64_t real_s, int64_t mono_s);
+/* on = 1, once at start-up: hold background work for the settle minute (pp_assume_wake). on = 0: take
+ * that back, when no wake watchdog runs to end it. */
+void power_phase_assume_wake(int on);
+/* 1 while fan and kernel work should wait: any phase but NORMAL, or the clocks since the last poll
+ * say the console rested and that poll has not run yet (pp_gap_holds). Never waits, any thread. */
 int power_phase_quiet(void);
 /* Current phase (PP_*), lock-free. */
 int power_phase_current(void);

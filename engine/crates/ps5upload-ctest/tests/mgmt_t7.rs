@@ -407,19 +407,6 @@ async fn an_error_frame_becomes_its_token_and_the_last_frame_of_a_multi_frame_ha
 
 // ---- Sony serialisation ----
 
-/// A call's status, asked again while the server says busy: it sends a reply before it frees that
-/// call's place among the 8 (ava1_server.c, rpc_worker), so the next call can arrive in between.
-async fn status_once_free(s: &Session, m: u16) -> u16 {
-    for _ in 0..200 {
-        let status = s.rpc(m, &[]).await.unwrap().status;
-        if status != gen::ERR_BUSY {
-            return status;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    gen::ERR_BUSY
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_registry_and_user_service_calls_never_overlap() {
     let (_g, s) = rig("serial").await;
@@ -452,7 +439,9 @@ async fn concurrent_registry_and_user_service_calls_never_overlap() {
     for i in 0..8 {
         let s = s.clone();
         let m = reg[i % reg.len()];
-        tasks.push(tokio::spawn(async move { status_once_free(&s, m).await }));
+        tasks.push(tokio::spawn(
+            async move { s.rpc(m, &[]).await.unwrap().status },
+        ));
     }
     for t in tasks {
         assert_eq!(t.await.unwrap(), gen::STATUS_OK);
@@ -470,7 +459,7 @@ async fn concurrent_registry_and_user_service_calls_never_overlap() {
             let s = s.clone();
             tasks.push(tokio::spawn(async move {
                 let _ = round;
-                status_once_free(&s, m).await
+                s.rpc(m, &[]).await.unwrap().status
             }));
             if tasks.len() % 8 == 0 {
                 // keep within the in-flight limit: drain a batch

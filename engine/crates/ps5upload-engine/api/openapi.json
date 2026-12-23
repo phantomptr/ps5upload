@@ -4529,6 +4529,25 @@
         ],
         "type": "object"
       },
+      "ElfldrSwap": {
+        "properties": {
+          "asked": {
+            "description": "A person chose this. Without it nothing is swapped (`skipped`, reason `not_asked`).",
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "addr"
+            ]
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object"
+      },
       "Emulator": {
         "description": "A homebrew emulator in a game's fakelib, which a removal keeps.",
         "properties": {
@@ -4691,6 +4710,10 @@
             ],
             "description": "The web UI over HTTPS (https_serve.rs): its port and the certificate's SHA-256, for the\n\"Open the secure version\" link and Settings. `null` when it is off."
           },
+          "in_container": {
+            "description": "It runs in a container (Docker), so it does not see this computer's files: the desktop app\ndoes not take such an engine on its own port for its own.",
+            "type": "boolean"
+          },
           "version": {
             "type": "string"
           }
@@ -4699,6 +4722,7 @@
           "caps",
           "default_console",
           "https",
+          "in_container",
           "version"
         ],
         "type": "object"
@@ -7225,21 +7249,6 @@
         ],
         "type": "object"
       },
-      "HostQuery": {
-        "properties": {
-          "host": {
-            "type": "string",
-            "x-aliases": [
-              "console",
-              "addr"
-            ]
-          }
-        },
-        "required": [
-          "host"
-        ],
-        "type": "object"
-      },
       "HostUserBody": {
         "properties": {
           "addr": {
@@ -7526,6 +7535,11 @@
             "description": "Where the console is in a rest/wake cycle, as the helper sees it: 0 normal, 1 going to\nrest, 2 the minute after a wake (payload power_phase.h). 0 from a helper that doesn't say.",
             "minimum": 0,
             "type": "integer"
+          },
+          "wakes": {
+            "description": "Wakes from rest mode the helper has lived through; 0 from a helper that doesn't say.",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -7538,7 +7552,8 @@
           "load_avg_1m",
           "load_avg_5m",
           "load_avg_15m",
-          "power_phase"
+          "power_phase",
+          "wakes"
         ],
         "type": "object"
       },
@@ -8561,6 +8576,36 @@
         },
         "type": "object"
       },
+      "InstallPartsReq": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "op_id": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "The first part on the PS5: `Game_0.pkg`, or the `Game.pkg` that `Game.pkg.0` follows.",
+            "type": "string"
+          },
+          "replace": {
+            "description": "Install over the game when it is installed already (the PS5 removes that copy first).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "InstallPreflightResponse": {
         "description": "What the console already has, for the package the user is about to install.\n\nThe engine's own artifact matching is the answer to \"is this installed?\"\ndeliberately lives HERE rather than in the client: the client used to compare\nfingerprints itself and disagreed with the engine, so a PS5 FPKG could be\nreported as not-installed in the UI while the engine's own completion check\nconsidered it installed (Sony writes a debug package's *inner* image as\n`app.pkg`, so its size and hash can never equal the outer container's).",
         "properties": {
@@ -8849,7 +8894,7 @@
             ]
           },
           "replaces": {
-            "description": "With `FailReason::DestructiveGuard`: what the install would replace, so the client can ask\nin the right words: \"game\" (Sony removes it first) or \"update\" (one already applied, which\nre-applying can undo).",
+            "description": "With `FailReason::DestructiveGuard`: what the install would replace, so the client can ask\nin the right words: \"game\" (Sony removes it first), \"update\" (one already applied, which\nre-applying can undo) or \"unknown\" (a base game, and the console could not say whether it\nis installed).",
             "type": [
               "string",
               "null"
@@ -11458,30 +11503,6 @@
         },
         "required": [
           "position"
-        ],
-        "type": "object"
-      },
-      "MovedBody": {
-        "properties": {
-          "addr": {
-            "description": "The console's new address (`addr_new`).",
-            "type": "string"
-          },
-          "console_old": {
-            "description": "The address the app paired at (the `moved` event's `addr_old`); optional.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "ok": {
-            "description": "true: it is the same console; false: it is not (the app is told `other_console`).",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "addr",
-          "ok"
         ],
         "type": "object"
       },
@@ -14479,7 +14500,7 @@
         "type": "object"
       },
       "Refusal": {
-        "description": "Why a package's name can't be changed. `code` is for the app to word: `retail` (signed by\nits publisher), `patch` (a delta update, which holds no name of its own to change),\n`no_name`, or `unsupported` (anything else; `reason` says what).",
+        "description": "Why a package's name can't be changed. `code` is for the app to word: `retail` (signed by\nits publisher), `patch` (an update of only the changes that does not read),\n`no_name`, or `unsupported` (anything else; `reason` says what).",
         "properties": {
           "code": {
             "type": "string"
@@ -21247,7 +21268,7 @@
       "engine.elfldr_guard.Outcome": {
         "properties": {
           "action": {
-            "description": "`upgraded`, `recovered`, `current` or `skipped`.",
+            "description": "`upgraded`, `current` or `skipped`.",
             "type": "string"
           },
           "health": {
@@ -21732,6 +21753,30 @@
         ],
         "type": "object"
       },
+      "engine.play_app.MovedBody": {
+        "properties": {
+          "addr": {
+            "description": "The console's new address (`addr_new`).",
+            "type": "string"
+          },
+          "console_old": {
+            "description": "The address the app paired at (the `moved` event's `addr_old`); optional.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "description": "true: it is the same console; false: it is not (the app is told `other_console`).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "addr",
+          "ok"
+        ],
+        "type": "object"
+      },
       "engine.pldmgr_api.DeleteReq": {
         "properties": {
           "filename": {
@@ -21843,6 +21888,23 @@
         "required": [
           "kind"
         ],
+        "type": "object"
+      },
+      "engine.queue_api.MovedBody": {
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "engine.remote.api.InspectBody": {
@@ -38021,6 +38083,102 @@
         }
       }
     },
+    "/api/pkg/install-parts": {
+      "post": {
+        "description": "POST /api/pkg/install-parts `{addr, path, replace?, op_id}`: install a package that is on the PS5\nin parts, without joining them first (#1317). The helper serves the set to the PS5's installer as\none file, on the PS5 itself; the parts are only read and are never deleted. Answers when the\ninstall ends: 200 `{ok, verdict, title_id, content_id, kind}` (`verdict`: `installed`, or\n`delivered` for an update or add-on, which can't be confirmed). Progress goes through\n`op-status` with the same `op_id`; once the PS5 has taken the install it can only be cancelled\non the PS5. 409 `pkg_install_already_installed` (ask, then send `replace`); 501\n`pkg_install_parts_unsupported` (update the helper); 502 with the helper's cause otherwise:\n`pkg_part_missing: <file>`, `pkg_part_size: <file>`, `pkg_part_foreign: <file>`,\n`pkg_install_parts_stopped` (the helper stopped or a part went away part way), ...",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallPartsReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "content_id": {},
+                    "kind": {},
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "title_id": {},
+                    "verdict": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not implemented"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Install a package that is on the PS5 in parts, without joining them first (#1317)",
+        "tags": [
+          "install"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/pkg/install/history": {
       "get": {
         "parameters": [
@@ -39507,7 +39665,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MovedBody"
+                "$ref": "#/components/schemas/engine.play_app.MovedBody"
               }
             }
           },
@@ -46208,12 +46366,12 @@
     },
     "/api/ps5/elfldr/ensure": {
       "post": {
-        "description": "POST /api/ps5/elfldr/ensure {host} — swap the console's stock elfldr for the patched one\n(see `elfldr_guard`). One that already drops a silent connection is the patched build and is\nkept (`current`, reason `already_patched`); telling them apart takes about 15 s. Needs the\nhelper up.",
+        "description": "POST /api/ps5/elfldr/ensure {host, asked} — put the patched elfldr in place of the console's\nstock one (see `elfldr_guard`), when a person asked for it (`asked: true`). One that already drops\na silent connection is the patched build and is kept (`current`, reason `already_patched`);\ntelling them apart takes about 15 s. Needs the helper up.",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/HostQuery"
+                "$ref": "#/components/schemas/ElfldrSwap"
               }
             }
           },
@@ -46247,7 +46405,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Swap the console's stock elfldr for the patched one (see `elfldr_guard`)",
+        "summary": "Put the patched elfldr in place of the console's stock one (see `elfldr_guard`), when a person asked for it (`asked: true`)",
         "tags": [
           "consoles"
         ],
@@ -60065,6 +60223,73 @@
             "name": "console",
             "required": false
           },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/queue/moved": {
+      "post": {
+        "description": "POST /api/queue/moved {from, to} — the console at `from` now answers at `to` (a new address from\nthe router): its items that wait, are paused or can be resumed go to the new address, each with\nits request. A running item stays where it is. The engine checks that it is the same console by\nits key and changes nothing otherwise: 409 `not_same_console`, or `not_proved` when nothing\nanswered there or this engine never met the console at `from`. Answers `{moved: [ids], console}`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.queue_api.MovedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "console": {},
+                        "moved": {
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "console": {},
+                        "moved": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "queue"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
           "response_schema": "literal"
         }
       }

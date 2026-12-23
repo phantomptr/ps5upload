@@ -262,6 +262,9 @@ curl -s 'http://127.0.0.1:19113/api/queue?console=192.168.1.100'
 - **Your own work on a console.** `POST /api/queue/hold {console, holder, ttl_s?}` keeps the queue from
   starting anything there until `POST /api/queue/release` or the hold lapses (30 seconds unless you
   say, 300 at most). It answers `409 queue_running` while an item runs; wait and ask again.
+- **A console at a new address.** `POST /api/queue/moved {from, to}` takes a console's waiting, paused and
+  resumable items to its new address; a running one stays. The engine checks the console's key itself and
+  answers `409 not_same_console` or `409 not_proved` when it can't show it is the same one.
 - **Events.** Changes arrive on `/api/events` as `event: queue`.
 
 Known gaps:

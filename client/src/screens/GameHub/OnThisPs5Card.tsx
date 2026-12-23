@@ -34,6 +34,7 @@ import { mgmtAddr, transferAddr } from "../../lib/addr";
 import { isBackportEligible } from "../../lib/backport";
 import { krakenGameFor, krakenTitleIds } from "../../lib/mounter";
 import { isSmpMountSource } from "../../lib/mountPaths";
+import { gamesWithCopy } from "../../lib/spacePlan";
 import { humanizePs5Error, humanizeUninstallError } from "../../lib/humanizeError";
 import { useStaleHostGuard } from "../../lib/staleHostGuard";
 import { audit } from "../../state/auditLog";
@@ -62,7 +63,7 @@ import { asksAboutSource, uninstallChoices } from "./uninstallChoice";
  *  this computer (once read) has no copy of it to install again. */
 function noCopyWarning(t: InstalledTitle, tr: ReturnType<typeof useTr>): string {
   const library = useCollectionStore.getState().library;
-  if (!library?.games || library.games[t.titleId.toUpperCase()]) return "";
+  if (!library?.games || gamesWithCopy(library.games).has(t.titleId.toUpperCase())) return "";
   return (
     " " +
     tr(

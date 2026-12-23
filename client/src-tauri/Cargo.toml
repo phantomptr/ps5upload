@@ -1,6 +1,6 @@
 [package]
 name = "ps5upload-desktop"
-version = "13.1.55"
+version = "13.1.56"
 description = "The all-in-one PS5 companion app."
 license = "GPL-3.0-or-later"
 edition = "2021"
@@ -17,7 +17,7 @@ blake3 = "1"
 
 [dependencies]
 # Same version as engine/Cargo.toml (the third_party/ava1 submodule's tag).
-ava1 = "=1.0.20"
+ava1 = "=1.0.23"
 # Tauri core + the native file dialogs. File reads/writes go through our
 # own commands (see commands/save_text_file.rs), and links open through
 # tauri-plugin-opener below.
@@ -179,6 +179,9 @@ webkit2gtk-sys = "3"
 # Linux: reload the page when the window's web process dies (linux_webview.rs). Already in the
 # tree through wry (which turns on v2_40); v2_20 is the signal's own minimum.
 webkit2gtk = { version = "3", features = ["v2_20"] }
+# Linux: the title bar's buttons as the desktop has them, in the AppImage (linux_gpu.rs). Already in
+# the tree through tauri.
+gtk = "0.19"
 
 [dev-dependencies]
 # Matches the asset protocol's scope patterns the way Tauri does (asset_scope_tests in lib.rs).

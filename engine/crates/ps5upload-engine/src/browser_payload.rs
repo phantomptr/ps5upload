@@ -15,8 +15,8 @@ use axum::{
     Json, Router,
 };
 use ps5upload_core::payload_lifecycle::{
-    image_is_helper, is_payload_file_name, is_ps5upload_payload, send_payload_file,
-    send_payload_image, SentPayload, PS5_LOADER_PORT,
+    self as pl, image_is_helper, is_payload_file_name, is_ps5upload_payload, send_payload_file,
+    SentPayload, PS5_LOADER_PORT,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -58,6 +58,7 @@ impl Target {
             force: self.force.unwrap_or(false),
             replace: self.replace.unwrap_or(false),
             app_version: self.app_version.clone(),
+            pressed: false,
         }
     }
 }
@@ -337,6 +338,40 @@ fn bad_request(message: &str) -> Response {
     (StatusCode::BAD_REQUEST, Json(json!({ "error": message }))).into_response()
 }
 
+/// Another payload to the loader. `asked`: a person's send, which may go through Payload Manager
+/// when the loader is closed. An unattended playlist's may not (#903).
+fn send_companion(
+    host: &str,
+    port: u16,
+    label: &str,
+    image: &[u8],
+    asked: bool,
+) -> Result<SentPayload, String> {
+    pl::send_payload_image_with(
+        host,
+        port,
+        label,
+        image,
+        &mut stamp_helper,
+        pl::Evict::Always,
+        asked,
+    )
+    .map_err(|e| e.message().to_string())
+}
+
+fn send_companion_file(
+    host: &str,
+    path: &str,
+    port: u16,
+    asked: bool,
+) -> Result<SentPayload, String> {
+    if asked {
+        return send_payload_file(host, path, port, &mut stamp_helper);
+    }
+    let image = read_payload_file(path)?;
+    send_companion(host, port, path, &image, false)
+}
+
 fn stamp_helper(bytes: &mut Vec<u8>) {
     *bytes = crate::ava1_api::stamped_helper(bytes);
 }
@@ -407,6 +442,7 @@ async fn send(
         return send_json(installs, &bytes, confirmed).await;
     }
     let opts = target.opts();
+    let asked = opts.may_use_payload_manager();
     let host = target.host.unwrap_or_default().trim().to_string();
     let port = target.port.unwrap_or(PS5_LOADER_PORT);
     if host.is_empty() || port == 0 || !bytes.starts_with(b"\x7fELF") {
@@ -435,7 +471,7 @@ async fn send(
             return Err(m);
         }
         with_loader_lock(&host, port, || {
-            send_payload_image(&host, port, UPLOAD_LABEL, &bytes, &mut stamp_helper)
+            send_companion(&host, port, UPLOAD_LABEL, &bytes, asked)
         })
     })
     .await
@@ -455,6 +491,7 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
         return bad_request("host and a valid port are required");
     }
     let opts = req.opts.clone();
+    let asked = opts.may_use_payload_manager();
     // This engine's own helper: alone, or in place of a copy that cannot be read.
     if req.bundled && port == PS5_LOADER_PORT {
         let given = req.path.clone();
@@ -475,7 +512,7 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
         if req.path.is_some() || req.payload_id.is_some() {
             return bad_request("give one of path, payload_id or console_path");
         }
-        return send_console_file(installs, host, port, on_console.to_string()).await;
+        return send_console_file(installs, host, port, on_console.to_string(), asked).await;
     }
     let path = match (req.path, req.payload_id) {
         (Some(path), None) => {
@@ -531,7 +568,7 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
             return Err(m);
         }
         with_loader_lock(&host, port, || {
-            send_payload_file(&host, &path, port, &mut stamp_helper)
+            send_companion_file(&host, &path, port, asked)
         })
     })
     .await
@@ -561,6 +598,7 @@ async fn send_console_file(
     host: String,
     port: u16,
     path: String,
+    asked: bool,
 ) -> Response {
     if !path.starts_with('/') || !crate::console_payload::is_payload_name(&path) {
         return bad_request("console_path must be a .elf or .bin file on the PS5");
@@ -582,7 +620,7 @@ async fn send_console_file(
             return Err(console_file_problem(&path, code));
         }
         with_loader_lock(&host, port, || {
-            send_payload_image(&host, port, &path, &bytes, &mut stamp_helper)
+            send_companion(&host, port, &path, &bytes, asked)
         })
     })
     .await

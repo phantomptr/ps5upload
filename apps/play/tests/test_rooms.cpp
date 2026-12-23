@@ -662,6 +662,11 @@ void test_chat()
     CHECK(e.at(1).id == 2 && !std::strcmp(e.at(1).text, "hi"));
     const chat::Line *recent[3];
     CHECK(e.recent(recent, 3, 20000000) == 0); // history is not news over the game
+    // back in the room, the same words again: counted on the history's line, which is ours now
+    chat::Log again;
+    chat::parse_history(h, std::strlen(h), again, 20000000);
+    again.add("Mia", 0, "hi", 21000000, true);
+    CHECK(again.size() == 2 && again.at(1).mine && again.at(1).times == 2);
     const char *x = R"({"chat":{"id":2,"sid":3,"from":"Mia","text":"hi","x":3}})";
     CHECK(chat::parse(x, std::strlen(x), in) && in.id == 2 && in.x == 3 && in.sid == 3);
     e.add_line(in, 21000000, false);

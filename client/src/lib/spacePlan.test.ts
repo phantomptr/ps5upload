@@ -4,6 +4,7 @@ import {
   ageBand,
   buildCandidates,
   driveToken,
+  gamesWithCopy,
   gibText,
   parseSizeGib,
   parseSpacePlanQuery,
@@ -391,5 +392,13 @@ describe("buildCandidates", () => {
     ]);
     const p = planSpace(input({ candidates: c, neededBytes: 200 * GB }));
     expect(p.steps.map((s) => s.candidate.id)).toEqual(["uninstall:PPSA1"]);
+  });
+});
+
+describe("gamesWithCopy", () => {
+  it("counts a full copy only, never an update or add-on kept alone", () => {
+    const games = { ppsa00001: { copies: 1 }, PPSA00002: { copies: 0 }, PPSA00003: { copies: 2 } };
+    expect([...gamesWithCopy(games)]).toEqual(["PPSA00001", "PPSA00003"]);
+    expect(gamesWithCopy(undefined).size).toBe(0);
   });
 });

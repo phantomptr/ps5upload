@@ -26,6 +26,25 @@ type Win = { PS5UploadMouse?: MouseBridge; __ps5uMouse?: (m: NativeMouse) => voi
 /** WheelEvent pixels in a notch (kbmInput.ts wheelNotches). */
 const NOTCH_PX = 100;
 
+/** The Android app can hold the mouse for the page. */
+export function hasAndroidMouse(): boolean {
+  return typeof window !== "undefined" && !!(window as unknown as Win).PS5UploadMouse;
+}
+
+/** The held mouse as the events a captured mouse gives in a browser, on `el`: what plays with a
+ *  captured mouse (native keyboard & mouse, mouse aim) then needs to know nothing of Android. */
+export function mouseEventsOn(el: Element): { sink: MouseSink; key: (code: string, down: boolean) => void } {
+  const common = { bubbles: true, cancelable: true };
+  return {
+    sink: {
+      move: (dx, dy) => el.dispatchEvent(new MouseEvent("mousemove", { ...common, movementX: dx, movementY: dy })),
+      button: (button, down) => el.dispatchEvent(new MouseEvent(down ? "mousedown" : "mouseup", { ...common, button })),
+      scroll: (deltaY, deltaX) => el.dispatchEvent(new WheelEvent("wheel", { ...common, deltaY, deltaX })),
+    },
+    key: (code, down) => el.dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", { ...common, code, key: code })),
+  };
+}
+
 /** The app's mouse goes to `sink` (and Esc to `key`) until the returned stop. */
 export function takeAndroidMouse(sink: MouseSink, key: (code: string, down: boolean) => void): { letGo: () => void; stop: () => void } {
   const none = { letGo: () => {}, stop: () => {} };

@@ -125,6 +125,11 @@ describe("console Clean up", () => {
     expect(body).toContain(t("cw_cleanup_confirm_body"));
   });
 
+  it("says what a game the PS5 does not list may be, before it is deleted", () => {
+    const game = item({ id: 9, cat: "G", state: "app_orphan", title_id: "PPSA38500" });
+    expect(confirmBody([game], new Set([9]))).toContain(`PPSA38500: ${t("cw_cleanup_state_app_orphan")}`);
+  });
+
   it("says why a refusal happened", () => {
     expect(cleanupErrorText(new ApiError(409, "install_running"))).toBe(t("cw_cleanup_err_install_running"));
     expect(cleanupErrorText(new ApiError(404, "not_found"))).toBe(t("cw_cleanup_err_unsupported"));

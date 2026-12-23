@@ -164,6 +164,11 @@ pub trait Console {
     }
     /// Copies the files `names` of the save folder `from` over those of `folder`, on the console;
     /// the console's own backup copy of each image replaced is removed.
+    /// Whether the save folder `folder` is there and has anything in it: None when it is not
+    /// there, an error when that could not be read.
+    fn folder_filled(&self, _folder: &str) -> Result<Option<bool>, String> {
+        Ok(None)
+    }
     fn copy_over(&self, from: &str, names: &[String], folder: &str) -> Result<(), String>;
     /// Adds the files of `src` to the save folder `folder` (made if missing), over any of the
     /// same name and leaving the rest; the console's own backup copy of each image put is removed.
@@ -1375,6 +1380,17 @@ fn restore_owned(
     let folder = to
         .map(|t| t.path.clone())
         .unwrap_or_else(|| save_folder_of(to_user, title_id));
+    // Not listed is not proof of "no save": the console leaves out a folder it could not read.
+    // What is there is never written over without a backup, and only a folder made here goes
+    // again when this fails.
+    let made_folder = to.is_none()
+        && match c.folder_filled(&folder)? {
+            None => true,
+            Some(false) => false,
+            Some(true) => {
+                return Err(format!("{folder} already holds a save that the PS5 did not list. Nothing was changed. Try again in a moment.").into())
+            }
+        };
     let theirs = match to {
         Some(to) => Some(
             c.back_up(to, BEFORE_COPY_TAG)
@@ -1412,7 +1428,7 @@ fn restore_owned(
                 (Err(then), _) => format!("{why}. {then}"),
             }
         }
-        None => match c.take_away(&folder, images, true) {
+        None => match c.take_away(&folder, images, made_folder) {
             Ok(()) => format!("{why}. Nothing was left in that user's saves."),
             Err(then) => format!("{why}. {then}"),
         },
@@ -1468,7 +1484,7 @@ impl Console for Live<'_> {
         Some(self.host)
     }
     fn saves(&self) -> Result<Vec<SaveEntry>, String> {
-        local::list_saves(self.host)
+        local::list_all_saves(self.host)
     }
     fn running(&self, title_id: &str) -> Result<bool, String> {
         local::title_running(self.host, title_id)
@@ -1622,6 +1638,17 @@ impl Console for Live<'_> {
                 .iter()
                 .any(|e| e.get("name").and_then(Value::as_str) == Some("savedata.db"))
         }))
+    }
+    fn folder_filled(&self, folder: &str) -> Result<Option<bool>, String> {
+        match local::folder_entries(self.host, folder) {
+            Ok(entries) => Ok(Some(entries.iter().any(|e| {
+                e.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n != "." && n != "..")
+            }))),
+            Err(e) if ps5upload_core::fs_ops::is_not_found(&e) => Ok(None),
+            Err(e) => Err(format!("could not read {folder}: {e}")),
+        }
     }
     fn copy_over(&self, from: &str, names: &[String], folder: &str) -> Result<(), String> {
         for name in names {
@@ -2424,6 +2451,8 @@ mod tests {
         no_database: bool,
         /// Making this image theirs fails.
         fail_owner: Option<String>,
+        /// The target folder is there though no save is listed: whether it holds anything.
+        unlisted: Option<bool>,
         /// Taking the added images away fails.
         fail_take: bool,
         /// Image (name) → its size; not listed: unknown.
@@ -2459,6 +2488,7 @@ mod tests {
                 owner: false,
                 no_database: false,
                 fail_owner: None,
+                unlisted: None,
                 fail_take: false,
                 sizes: BTreeMap::new(),
                 sys: 0,
@@ -2620,6 +2650,9 @@ mod tests {
             assert!(!src.join("sdimg_sce_bu_STARBOARD").exists());
             self.log(format!("put_added {folder}"));
             Ok(())
+        }
+        fn folder_filled(&self, _: &str) -> Result<Option<bool>, String> {
+            Ok(self.unlisted)
         }
         fn make_owner(&self, image: &str) -> Result<(), String> {
             self.log(format!("owner {image}"));
@@ -3462,6 +3495,33 @@ mod tests {
                 format!("owner {}/{STAR}", folder(B)),
                 format!("owner {}/{MAIN}", folder(B)),
             ]
+        );
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// The console's list can leave a save out. One that is there anyway is never written over
+    /// without a backup, and a folder that was there before never goes when a restore fails.
+    #[test]
+    fn a_folder_the_list_left_out_is_not_written_over_nor_deleted() {
+        let tmp = make_temp_dir("restoretest").unwrap();
+        let zip = backup_zip(&tmp, &[MAIN, STAR]);
+        let file = zip.file_name().unwrap().to_string_lossy().into_owned();
+        let with = |holds| Fake {
+            saves: vec![entry(A, "ps5")],
+            owner: true,
+            fail_owner: Some(MAIN.into()),
+            unlisted: Some(holds),
+            ..Fake::both(&[MAIN, STAR])
+        };
+        let c = with(true);
+        let e = restore_to_user(&c, T, &file, &zip, B).unwrap_err().msg;
+        assert!(e.contains("Nothing was changed"), "{e}");
+        assert!(c.calls().is_empty(), "{:?}", c.calls());
+        let c = with(false);
+        assert!(restore_to_user(&c, T, &file, &zip, B).is_err());
+        assert_eq!(
+            c.calls().last().unwrap(),
+            &format!("take_away {} {STAR},{MAIN} false", folder(B))
         );
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }

@@ -409,6 +409,7 @@ job_ops! {
     (CLEANUP, 8, "CLEANUP", "cleanup"),
     (SDK_SCAN, 9, "SDK_SCAN", "sdk_scan"),
     (FFPFSC_UNPACK, 10, "FFPFSC_UNPACK", "fs_unpack"),
+    (PKG_INSTALL, 11, "PKG_INSTALL", "pkg_install"),
     (ARCHIVE_EXTRACT, 12, "ARCHIVE_EXTRACT", "fs_extract"),
     (APP_DUMP, 13, "APP_DUMP", "app_dump"),
     (CONSOLE_CONVERT, 14, "CONSOLE_CONVERT", "console_convert"),

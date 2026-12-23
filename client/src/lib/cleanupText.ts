@@ -115,6 +115,10 @@ export function stateText(t: CleanupT, item: CleanupItem): string {
       return t("cw_cleanup_state_large_file");
     case "addcont_orphan":
       return t("cw_cleanup_state_addcont_orphan");
+    case "app_orphan":
+      return t("cw_cleanup_state_app_orphan");
+    case "restore_pending":
+      return t("cw_cleanup_state_restore_pending");
     default:
       return item.state;
   }

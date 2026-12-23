@@ -5,12 +5,21 @@ The startup code (`crt/`) of [ps5-payload-sdk](https://github.com/ps5-payload-de
 GPLv3 (see `LICENSE`), built by `payload/sdk-crt.mk` and linked into the helper, the installer
 daemon and the patched elfldr in place of the SDK's own `crt1.o`.
 
-One change, in `ps5upload.patch`: `__kernel_init` no longer returns `-ENOSYS` when the DMAP base
-or the IOMMU softc search (added upstream in 4b86c73a) comes up empty. That return stopped every
-payload before `main()` on FW 5.50, where 5.x builds (SDK v0.42, without the searches) ran.
-Only two fallbacks use those values, and both refuse without them: the IOMMU write helpers
-(which check for a missing softc themselves) and the physical-address path of
-`kernel_proc_copyin`/`kernel_proc_copyout` (a guard added in `kernel_procio.c`).
+Our changes, all in `ps5upload.patch`:
+
+1. **A failed search does not stop the payload.** `__kernel_init` no longer returns `-ENOSYS` when
+   the DMAP base or the IOMMU softc search (added upstream in 4b86c73a) comes up empty. That return
+   stopped every payload before `main()` on FW 5.50, where 5.x builds (SDK v0.42, without the
+   searches) ran. Only two fallbacks use those values, and both refuse without them: the IOMMU write
+   helpers and the physical-address path of `kernel_proc_copyin`/`kernel_proc_copyout` (a guard added
+   in `kernel_procio.c`).
+2. **The IOMMU softc is looked for on first use, not at every start** (`kernel_iommu.c`). The search
+   walks the kernel's data segment and reads behind everything there that looks like a pointer. Only
+   the qaflags/secflags/targetid/utokflags setters need the answer, and the helper calls none.
+3. **One kernel read or write at a time** (`kernel.c`, `krw_take`/`krw_give`). Each complete
+   `kernel_copyin`/`kernel_copyout`, and each look into the process cache, holds a small lock. A
+   waiter takes it over only from a holder that is stuck (the same one for about 2 s). They all aim one shared pipe, and `dlopen()` reads the kernel from any thread.
+4. **`mdbg_memop` always puts the credentials back** once it started to change them (`mdbg.c`).
 
 `scripts/update-ps5-sdk.sh` does this check on every SDK bump: it re-vendors `crt/` and
 re-applies the patch when upstream changed it, and stops if the patch no longer applies.

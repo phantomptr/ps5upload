@@ -18,13 +18,11 @@ static int failures = 0;
 
 static pthread_mutex_t g_gate = PTHREAD_MUTEX_INITIALIZER;
 static int g_value;
-static int g_reads;
 static int g_spawns;
 static int g_refuse_spawn;
 
 static void read_value(void *out) {
     pthread_mutex_lock(&g_gate); /* held by the test: a read that does not come back */
-    g_reads++;
     *(int *)out = g_value;
     pthread_mutex_unlock(&g_gate);
 }

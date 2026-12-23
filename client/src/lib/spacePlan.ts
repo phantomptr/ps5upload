@@ -382,7 +382,7 @@ export interface CandidateInput {
    *  ShadowMount+ image names. Moving one would break the game, so it is never offered. */
   inUse: { paths: Set<string>; imageNames: Set<string> };
   installed: InstalledSource[];
-  /** Title ids (upper case) the Collection on this computer has a copy of. */
+  /** Title ids (upper case) the Collection on this computer has a copy of (`gamesWithCopy`). */
   collectionIds: Set<string>;
   /** Title ids (upper case) running now: never moved or uninstalled under the player. */
   running: Set<string>;
@@ -399,6 +399,16 @@ const GAME_IMAGES = new Set(["exfat", "ffpkg", "ffpfsc"]);
 export function leafName(path: string): string {
   const leaf = path.split("/").pop() ?? "";
   return leaf.replace(/\.[^.]+$/, "");
+}
+
+/** The games a Collection can install again: those it has a full copy of. An entry made of an
+ *  update or an add-on alone is no copy. */
+export function gamesWithCopy(games: Record<string, { copies: number }> | null | undefined): Set<string> {
+  return new Set(
+    Object.entries(games ?? {})
+      .filter(([, g]) => g.copies > 0)
+      .map(([id]) => id.toUpperCase()),
+  );
 }
 
 /** Everything that could free room on `target`, before ranking. */

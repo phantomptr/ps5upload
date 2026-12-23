@@ -141,4 +141,8 @@ int sys_time_set(const sce_datetime_t *dt,
  * never read as the console waking from rest (power_phase.h). */
 int sys_time_clocks_now(struct timespec *real, struct timespec *mono, int64_t *own_step_s);
 
+/* The same reading without taking the step: the wake watchdog's next sys_time_clocks_now still
+ * reports it. Never waits: -1 also while a clock set is running (it can sit in a Sony call). */
+int sys_time_clocks_peek(struct timespec *real, struct timespec *mono, int64_t *own_step_s);
+
 #endif /* PS5UPLOAD2_SYS_TIME_H */

@@ -135,6 +135,30 @@ int main(void) {
         check(instance_sweep_is_older(100, 50, 0, 60) == 0, "our own start unknown: never killed");
     }
 
+    /* The note of a helper exiting from inside a Sony call: it outlives the next helper's start, and
+     * whoever would kill that helper waits, up to the ceiling. */
+    {
+        check(!instance_sony_note_stale(120, 300, 1), "the note's process still runs: the note stays");
+        check(instance_sony_note_stale(120, 300, 0), "its process is gone: the note goes");
+        check(instance_sony_note_stale(300, 300, 1), "our own recycled pid: the note goes");
+        check(instance_sony_note_stale(-1, 300, 0) && instance_sony_note_stale(1, 300, 1), "no usable pid: the note goes");
+
+        check(instance_sony_wait_on(120, 120, 15000, 65000), "past the ordinary grace, named in the note: wait on");
+        check(!instance_sony_wait_on(120, 120, 65000, 65000), "at the ceiling: no longer");
+        check(!instance_sony_wait_on(121, 120, 0, 65000), "the note names another process: no wait");
+        check(!instance_sony_wait_on(-1, 120, 0, 65000) && !instance_sony_wait_on(-1, -1, 0, 65000), "no note: no wait");
+    }
+
+    /* A start beside a deaf helper is taken for a start after a wake; nothing else is. */
+    {
+        check(instance_prior_is_deaf(1, 1, 120, -1), "alive, ours, of this boot, serving nothing: deaf");
+        check(instance_prior_is_deaf(1, 1, 120, 90), "an exiting note of another one: still deaf");
+        check(!instance_prior_is_deaf(1, 1, 120, 120), "it said it is leaving: an ordinary replacement");
+        check(!instance_prior_is_deaf(0, 1, 120, -1), "a record from before this boot: a normal start");
+        check(!instance_prior_is_deaf(1, 0, 120, -1), "the pid is somebody else's now: a normal start");
+        check(!instance_prior_is_deaf(1, 1, 0, -1), "no record at all: a normal start");
+    }
+
     printf("\ninstance_verdict_selftest: %s\n",
            failures == 0 ? "ALL PASS" : "FAILED");
     return failures == 0 ? 0 : 1;

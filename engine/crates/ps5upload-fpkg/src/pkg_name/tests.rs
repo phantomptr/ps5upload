@@ -381,6 +381,95 @@ fn what_is_not_a_package_and_a_delta_update_are_told_apart() {
     assert!(plan(&p, "Anything", false).is_err());
 }
 
+/// `pkg` as the update of only its changes that Sony's tools make of it: a 64 KiB header, the header
+/// block, some of the image's blocks, the container, and `zip` (#1318).
+fn update_of(pkg: &[u8], container_end: usize, zip: &[u8]) -> Vec<u8> {
+    let b = BLOCK as usize;
+    let at = |o: usize| u64::from_le_bytes(pkg[o..o + 8].try_into().unwrap()) as usize;
+    let (pfs, cnt) = (at(0x10), at(0x58));
+    let mut out = vec![0u8; b];
+    out.extend_from_slice(&pkg[..b]);
+    out.extend_from_slice(&pkg[pfs..pfs + b]);
+    let cnt_at = out.len();
+    out.extend_from_slice(&pkg[cnt..container_end]);
+    let zip_at = out.len();
+    out.extend_from_slice(zip);
+    let len = out.len();
+    out[..4].copy_from_slice(crate::lih::MAGIC);
+    let zip_pair = if zip.is_empty() {
+        (0, 0)
+    } else {
+        (zip_at, zip.len())
+    };
+    for (o, v) in [
+        (0x18, len),
+        (0x20, b),
+        (0x28, b),
+        (0x30, cnt_at),
+        (0x38, container_end - cnt),
+        (0x40, zip_pair.0),
+        (0x48, zip_pair.1),
+    ] {
+        out[o..o + 8].copy_from_slice(&(v as u64).to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn an_update_of_only_the_changes_is_renamed_like_the_package_it_makes() {
+    let dir = TempDir::new("update");
+    let path = ps5_package(dir.path(), &pretty_param());
+    let whole = std::fs::read(&path).unwrap();
+    let zip_start = crate::si::read(&mut PkgFile::open(&path).unwrap())
+        .unwrap()
+        .map_or(whole.len() as u64, |z| z.zip_start) as usize;
+    let cnt = u64::from_le_bytes(whole[0x58..0x60].try_into().unwrap()) as usize;
+    let upd = dir.path().join("update.pkg");
+    let before = update_of(&whole, zip_start, &[]);
+    std::fs::write(&upd, &before).unwrap();
+
+    let names = read(&upd).unwrap();
+    assert_eq!(names.refusal, None);
+    assert_eq!(names.name, read(&path).unwrap().name);
+    let p = plan(&upd, "Short", true).unwrap();
+    assert!(!p.patches.is_empty());
+    apply(&upd, &p);
+    check(&upd, &p).unwrap();
+    assert_eq!(read(&upd).unwrap().name, "Short");
+    let after = std::fs::read(&upd).unwrap();
+    only_the_patches_changed(&before, &after, &p);
+
+    // Its container is the one the whole package gets.
+    let q = plan(&path, "Short", true).unwrap();
+    apply(&path, &q);
+    let renamed = std::fs::read(&path).unwrap();
+    let at = 3 * BLOCK as usize;
+    assert!(after[at..] == renamed[cnt..zip_start]);
+}
+
+#[test]
+fn an_update_with_anything_unknown_is_refused_and_left_as_it_is() {
+    let dir = TempDir::new("update-unknown");
+    let path = ps5_package(dir.path(), &pretty_param());
+    let whole = std::fs::read(&path).unwrap();
+    let zip_start = crate::si::read(&mut PkgFile::open(&path).unwrap())
+        .unwrap()
+        .expect("the package ends in a ZIP")
+        .zip_start as usize;
+    let upd = dir.path().join("update.pkg");
+    // A byte in the header that nobody has described.
+    let mut odd = update_of(&whole, zip_start, &[]);
+    odd[0x200] = 7;
+    std::fs::write(&upd, &odd).unwrap();
+    let r = read(&upd).unwrap().refusal.expect("refused");
+    assert_eq!(r.code, "unsupported");
+    assert!(r.reason.contains("0x200"), "{}", r.reason);
+    assert!(plan(&upd, "Short", true).is_err());
+    // Block checksums that are not this file's.
+    std::fs::write(&upd, update_of(&whole, zip_start, &whole[zip_start..])).unwrap();
+    assert!(plan(&upd, "Short", true).is_err());
+}
+
 // ─── PS4 ────────────────────────────────────────────────────────────────────────────────
 
 /// A PS4 fake package written by this crate from the synthetic fixture's game, so every

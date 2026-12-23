@@ -4,7 +4,7 @@
 # two kernel searches it added comes up empty (see third_party/sdk-crt/
 # ps5upload.patch): reported on FW 5.50, where 6.x helpers never started while
 # 5.x (built on v0.42) did. The same sources, with those searches made
-# best-effort, are built here and linked into every payload with -nostartfiles.
+# best-effort (and our other changes, see the README there), are built here and linked into every payload with -nostartfiles.
 #
 # Include after prospero.mk. Link with:  $(CC) ... -nostartfiles $(SDK_CRT1) ...
 

@@ -8,7 +8,10 @@
  *   D  ps5upload temporary files       <drive>/ps5upload/{pkg_temp,tests}/<name>, /mnt/ps5upload/.unpack/<name>
  *   E  console download file           /user/download/<TID>/download0.dat (title not installed)
  *   F  leftovers of a removed game     <root>/user/appmeta/<TID>, /user/playgo/{app,patch,addcont}/<content id>
- *   G  worth a look                    listed only, never removed here
+ *   G  worth a look                    listed only, never removed here, but for one state:
+ *      "app_orphan"                    <root>/user/app/<TID>, a game's package app.db has no row for
+ *      (#1319). It may be a whole game, so it is a delete only when picked by itself. It is a G so
+ *      that an app from before it lists it and never offers to remove it.
  * <root> is /user, /mnt/ext0/user or /mnt/ext1/user. */
 #ifndef PS5UPLOAD_CLEANUP_RULES_H
 #define PS5UPLOAD_CLEANUP_RULES_H
@@ -63,6 +66,25 @@ const char *scr_drive_of(const char *path);
  * name item ids, never paths, and an item whose path fails this is refused). 1 allowed, 0 not.
  * `tid` is the item's title id (A/B/E/F: the path must carry it). */
 int scr_path_allowed(char cat, const char *path, const char *tid);
+
+/* Whether `path` is the one shape an "app_orphan" item has: <root>/user/app/<tid>, nothing below it. */
+int scr_orphan_path_allowed(const char *path, const char *tid);
+
+/* What is known of a title's app folder that app.db may not know. Tri-state fields: 1 yes, 0 no,
+ * -1 could not be read. */
+typedef struct {
+    int in_appdb;   /* app.db has the title */
+    int in_appinfo; /* appinfo.db has it: Settings > Storage can still remove it */
+    int has_pkg;    /* an app.pkg file is in the folder */
+    int linked;     /* a folder or image registration's link file is in an app folder of the title */
+    int mounted;    /* something is mounted in the folder, or as the title */
+    int restoring;  /* a Restore to home screen of it is not finished */
+    int running;
+    int installing; /* the console has an install queued or running */
+    int quiet;      /* nothing in the folder changed for a while (an install writes app.db last) */
+} scr_orphan_t;
+/* NULL when the folder may be deleted, else the refusal's reason token. Anything not known refuses. */
+const char *scr_orphan_refusal(const scr_orphan_t *o);
 
 /* 1 when a path component of `path` is "..", "." or empty (a doubled slash). */
 int scr_path_has_dot_parts(const char *path);

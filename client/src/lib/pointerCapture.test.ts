@@ -244,3 +244,45 @@ describe("captureDelta", () => {
     expect(captureDelta({ movementX: 0, movementY: 0, screenX: 104, screenY: 99 })).toEqual([0, 0]);
   });
 });
+
+describe("the Android app, whose WebView never grants a lock (#1320)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("holds the tablet's mouse itself, passes its movement on, and gives it back", async () => {
+    vi.useFakeTimers();
+    class Ev {
+      constructor(
+        readonly type: string,
+        readonly init: Record<string, unknown>,
+      ) {}
+    }
+    for (const n of ["MouseEvent", "WheelEvent", "KeyboardEvent"]) vi.stubGlobal(n, Ev);
+    const setActive = vi.fn();
+    const w = Object.assign(win, { PS5UploadMouse: { setActive } }) as typeof win & {
+      __ps5uMouse?: (m: { dx?: number; dy?: number; b?: number }) => void;
+    };
+    vi.stubGlobal("window", w);
+    _resetCaptureForTest();
+    const seen: Ev[] = [];
+    const el = Object.assign(stage("never"), { dispatchEvent: (e: Ev) => seen.push(e) });
+    requestCapture(el as unknown as HTMLElement);
+    await vi.advanceTimersByTimeAsync(LOCK_WAIT_MS);
+    await _grabSettled();
+    expect(captureState().kind).toBe("grab");
+    expect(setActive.mock.calls).toEqual([[true]]);
+    w.__ps5uMouse!({ dx: 4, dy: -3, b: 1 });
+    expect(seen.map((e) => [e.type, e.init.movementX, e.init.movementY, e.init.button])).toEqual([
+      ["mousemove", 4, -3, undefined],
+      ["mousedown", undefined, undefined, 0],
+    ]);
+    releaseCapture();
+    await _grabSettled();
+    expect(captureState().kind).toBe("none");
+    // The button held is let go, and the tablet has its cursor again.
+    expect(seen[seen.length - 1]?.type).toBe("mouseup");
+    expect(setActive.mock.calls).toEqual([[true], [false]]);
+  });
+});

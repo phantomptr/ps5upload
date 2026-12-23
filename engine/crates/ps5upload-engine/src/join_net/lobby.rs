@@ -40,7 +40,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 
-use super::rtc::Cmd;
+use super::rtc::{Cmd, OpenRoom};
 use super::Kind;
 use crate::join_room::{self as jr, Listed, Visibility};
 
@@ -246,7 +246,7 @@ async fn run(
         crate::join::room_api::set_listed(Listed::Not("hub".into()));
         return;
     };
-    let _ = net.cmd.send(Cmd::RoomOpen(id.clone(), Kind::Join));
+    let room = OpenRoom::new(&net.cmd, id.clone(), Kind::Join);
     let mut backoff = Duration::from_secs(1);
     loop {
         let end = match super::hub::connect(&url).await {
@@ -271,7 +271,7 @@ async fn run(
             r = stop.changed() => if r.is_err() { break },
         }
     }
-    let _ = net.cmd.send(Cmd::RoomClose(id));
+    drop(room);
     crate::log_at!(Debug, "together", "room: lobby closed");
 }
 

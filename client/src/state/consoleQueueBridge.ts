@@ -13,7 +13,7 @@ export type InstallRequest =
   /** A package already staged in the library on the PS5. */
   | { via: "library"; path: string; forceStream?: boolean }
   /** Any package path on the PS5 (File System). */
-  | { via: "console-path"; path: string; rename?: PkgRename }
+  | { via: "console-path"; path: string; rename?: PkgRename; /** The first part of a set (#1317). */ parts?: true }
   /** A package found on an external drive (External Packages). */
   | { via: "external"; pkg: ExternalPkg; rename?: PkgRename }
   /** A file on this computer or on a saved server, streamed to the PS5. */

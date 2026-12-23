@@ -3353,6 +3353,96 @@ async fn ps5_fs_extract(
     }
 }
 
+#[derive(Deserialize)]
+struct InstallPartsReq {
+    #[serde(alias = "console", alias = "host")]
+    addr: Option<String>,
+    /// The first part on the PS5: `Game_0.pkg`, or the `Game.pkg` that `Game.pkg.0` follows.
+    path: String,
+    /// Install over the game when it is installed already (the PS5 removes that copy first).
+    #[serde(default)]
+    replace: bool,
+    #[serde(default)]
+    op_id: u64,
+}
+
+/// POST /api/pkg/install-parts `{addr, path, replace?, op_id}`: install a package that is on the PS5
+/// in parts, without joining them first (#1317). The helper serves the set to the PS5's installer as
+/// one file, on the PS5 itself; the parts are only read and are never deleted. Answers when the
+/// install ends: 200 `{ok, verdict, title_id, content_id, kind}` (`verdict`: `installed`, or
+/// `delivered` for an update or add-on, which can't be confirmed). Progress goes through
+/// `op-status` with the same `op_id`; once the PS5 has taken the install it can only be cancelled
+/// on the PS5. 409 `pkg_install_already_installed` (ask, then send `replace`); 501
+/// `pkg_install_parts_unsupported` (update the helper); 502 with the helper's cause otherwise:
+/// `pkg_part_missing: <file>`, `pkg_part_size: <file>`, `pkg_part_foreign: <file>`,
+/// `pkg_install_parts_stopped` (the helper stopped or a part went away part way), ...
+async fn pkg_install_parts(
+    State(_state): State<AppState>,
+    Json(req): Json<InstallPartsReq>,
+) -> impl IntoResponse {
+    // Installs only on the console the request names, never the default one.
+    let Some(addr) = required_console_addr(req.addr) else {
+        return missing_console_addr();
+    };
+    // Counted busy from here, before any await: a stop or removal of the helper would end the install.
+    let Some(busy) = helper_stop::try_enter(&addr) else {
+        return helper_stop::stopping_refusal();
+    };
+    let (path, replace, op_id) = (req.path, req.replace, req.op_id);
+    crate::log_at!(
+        Info,
+        "install",
+        "install_parts: addr={addr} path={path} replace={replace} op_id={op_id}"
+    );
+    let path_for_log = path.clone();
+    let started = std::time::Instant::now();
+    // Hundreds of GB off a slow drive: followed, not timed out.
+    let deadline = std::time::Duration::from_secs(24 * 60 * 60);
+    match tokio::task::spawn_blocking(move || {
+        let _busy = busy;
+        ps5upload_core::fs_ops::install_parts(&addr, &path, replace, op_id, deadline)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r)
+    {
+        Ok(done) => {
+            crate::log_at!(
+                Info,
+                "install",
+                "install_parts ok: {path_for_log} {} ({}) in {} s",
+                done.verdict,
+                done.title_id,
+                started.elapsed().as_secs()
+            );
+            Json(serde_json::json!({
+                "ok": true,
+                "verdict": done.verdict,
+                "title_id": done.title_id,
+                "content_id": done.content_id,
+                "kind": done.kind,
+            }))
+            .into_response()
+        }
+        Err(e) => {
+            let text = format!("{e:#}");
+            crate::log_at!(
+                Warn,
+                "install",
+                "install_parts failed: {path_for_log}: {text}"
+            );
+            let status = if text == "cancelled" || text.contains("pkg_install_already_installed") {
+                StatusCode::CONFLICT
+            } else if text == ps5upload_core::fs_ops::PARTS_UNSUPPORTED {
+                StatusCode::NOT_IMPLEMENTED
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            json_err(status, text).into_response()
+        }
+    }
+}
+
 async fn ps5_fs_move(
     State(_state): State<AppState>,
     Json(req): Json<FsMoveReq>,
@@ -3844,6 +3934,29 @@ fn delete_uninstalled_source(
     out
 }
 
+/// How long an uninstall may still be deleting the game's package before it is reported as still
+/// there.
+const PACKAGE_GONE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the game's package is still on a drive `wait` after an uninstall the helper called done
+/// (#1319): the helper asks what the lists show, and a package with no app.db row is in none of
+/// them, yet takes the game's whole size. `on_disk`: None when the drives could not be read, which
+/// changes nothing.
+fn package_outlives_uninstall(
+    wait: std::time::Duration,
+    on_disk: impl Fn() -> Option<bool>,
+) -> bool {
+    let until = std::time::Instant::now() + wait;
+    while on_disk() == Some(true) {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(std::time::Duration::from_secs(1)));
+    }
+    false
+}
+
 async fn ps5_app_unregister(
     State(_state): State<AppState>,
     Json(req): Json<AppUnregisterReq>,
@@ -3911,7 +4024,12 @@ async fn ps5_app_unregister(
     match tokio::task::spawn_blocking(move || {
         let _busy = busy;
         icon_cache::invalidate_console(&addr);
-        let outcome = app_unregister_scoped(&addr, &title_id, registration_only)?;
+        let mut outcome = app_unregister_scoped(&addr, &title_id, registration_only)?;
+        if !registration_only && !outcome.sony_refused() && outcome.still_present == Some(false) {
+            outcome.still_present = Some(package_outlives_uninstall(PACKAGE_GONE_WAIT, || {
+                pkg_install::base_package_on_disk(&addr, &title_id)
+            }));
+        }
         let deleted = source.as_ref().map(|src| {
             (
                 src.path.clone(),
@@ -4708,12 +4826,21 @@ async fn ps5_elfldr_health(Query(q): Query<HostQuery>) -> impl IntoResponse {
     }
 }
 
-/// POST /api/ps5/elfldr/ensure {host} — swap the console's stock elfldr for the patched one
-/// (see `elfldr_guard`). One that already drops a silent connection is the patched build and is
-/// kept (`current`, reason `already_patched`); telling them apart takes about 15 s. Needs the
-/// helper up.
-async fn ps5_elfldr_ensure(Json(q): Json<HostQuery>) -> impl IntoResponse {
-    let r = tokio::task::spawn_blocking(move || elfldr_guard::ensure(q.host.trim())).await;
+#[derive(Debug, serde::Deserialize)]
+struct ElfldrSwap {
+    #[serde(alias = "console", alias = "addr")]
+    host: String,
+    /// A person chose this. Without it nothing is swapped (`skipped`, reason `not_asked`).
+    #[serde(default)]
+    asked: bool,
+}
+
+/// POST /api/ps5/elfldr/ensure {host, asked} — put the patched elfldr in place of the console's
+/// stock one (see `elfldr_guard`), when a person asked for it (`asked: true`). One that already drops
+/// a silent connection is the patched build and is kept (`current`, reason `already_patched`);
+/// telling them apart takes about 15 s. Needs the helper up.
+async fn ps5_elfldr_ensure(Json(q): Json<ElfldrSwap>) -> impl IntoResponse {
+    let r = tokio::task::spawn_blocking(move || elfldr_guard::ensure(q.host.trim(), q.asked)).await;
     match r {
         Ok(Ok(outcome)) => (StatusCode::OK, Json(outcome)).into_response(),
         Ok(Err(e)) => json_err(StatusCode::BAD_GATEWAY, e).into_response(),
@@ -15036,6 +15163,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/fs/move", post(ps5_fs_move))
         .route("/api/ps5/fs/unpack", post(ps5_fs_unpack))
         .route("/api/ps5/fs/extract", post(ps5_fs_extract))
+        .route("/api/pkg/install-parts", post(pkg_install_parts))
         .route("/api/ps5/fs/download-url", post(console_download::handler))
         .route("/api/ps5/fs/get", get(console_file_get::handler))
         .route("/api/ps5/dump", post(app_dump_api::dump))
@@ -18717,5 +18845,37 @@ mod icon_unreachable_tests {
             icon_cache::get(&addr, "app", "PPSA99901"),
             icon_cache::Cached::Unknown
         ));
+    }
+}
+
+#[cfg(test)]
+mod uninstall_leaves_no_package_tests {
+    use super::package_outlives_uninstall;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    #[test]
+    fn a_package_still_there_after_the_wait_is_not_an_uninstall() {
+        assert!(package_outlives_uninstall(
+            Duration::from_millis(20),
+            || Some(true)
+        ));
+        assert!(!package_outlives_uninstall(
+            Duration::from_secs(5),
+            || Some(false)
+        ));
+        // Drives that can't be read say nothing against what the helper found.
+        assert!(!package_outlives_uninstall(Duration::from_secs(5), || None));
+    }
+
+    #[test]
+    fn a_package_still_being_deleted_is_waited_for() {
+        let looks = Cell::new(0);
+        let gone = !package_outlives_uninstall(Duration::from_secs(30), || {
+            looks.set(looks.get() + 1);
+            Some(looks.get() < 2)
+        });
+        assert!(gone);
+        assert_eq!(looks.get(), 2);
     }
 }

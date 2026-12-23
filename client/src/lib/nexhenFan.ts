@@ -4,11 +4,12 @@
  * back every few seconds. With ours set too, the two keep overwriting each other, so the fan card
  * says so when nexHEN runs with a target.
  */
-import { fsReadPreview } from "../api/ps5";
+import { fsReadPreview, processList } from "../api/ps5";
 
 export const NEXHEN_CONFIG = "/data/nexHEN/config.ini";
-/** Written by nexHEN's daemon once it is up; /system_tmp is cleared at every boot. */
-export const NEXHEN_READY = "/system_tmp/nexHEN/daemon_ready";
+/** nexHEN's background process as the console lists it. Its own "ready" file is in /system_tmp,
+ *  which the helper does not read. */
+export const NEXHEN_PROCESS = "nexHEN Daemon";
 
 /** nexHEN's fan target in °C from its config.ini text: the `fan.target` key of `[general]`,
  *  `null` when it is missing, not a number or 0 (0 leaves the fan to the console). */
@@ -37,16 +38,12 @@ function decodeB64Utf8(b64: string): string {
   return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 }
 
-/** nexHEN's fan target on the console behind `addr` (the helper's address) when nexHEN has
- *  started since the console booted and holds one; `null` otherwise or when it cannot be read.
- *  Two small reads through the helper. */
+/** nexHEN's fan target on the console behind `addr` (the helper's address) when nexHEN runs
+ *  and holds one; `null` otherwise or when it cannot be read. Two small asks of the helper. */
 export async function readNexhenFanTarget(addr: string): Promise<number | null> {
   try {
-    await fsReadPreview(addr, NEXHEN_READY, 16);
-  } catch {
-    return null; // not running since the last boot (or no helper to ask)
-  }
-  try {
+    const running = await processList(addr);
+    if (!running.processes.some((p) => p.name === NEXHEN_PROCESS)) return null;
     const r = await fsReadPreview(addr, NEXHEN_CONFIG, 64 * 1024);
     return nexhenFanTarget(decodeB64Utf8(r.base64));
   } catch {

@@ -4,10 +4,12 @@ import { ArrowRightLeft } from "lucide-react";
 
 import { Button } from "../components";
 import { sameConsole } from "../api/ava1";
+import { moveEngineQueue } from "../api/engineQueue";
 import { discoverPs5 } from "../api/ps5";
 import { useConnectionStore } from "../state/connection";
 import { useTr } from "../state/lang";
 import { selectConsoleByAddress, useRosterStore } from "../state/roster";
+import { useUploadQueueStore } from "../state/uploadQueue";
 import { hostOf } from "../lib/addr";
 import { findMovedConsole, shouldLook } from "../lib/movedConsole";
 import { isTauriEnv } from "../lib/tauriEnv";
@@ -86,6 +88,11 @@ export default function MovedConsoleBanner() {
       activeHost={host}
       onSwitch={(to) => {
         useMovedConsoleStore.setState({ offer: null });
+        // The address before the switch: the rows still name it.
+        if (offer) {
+          useUploadQueueStore.getState().followMovedConsole(offer.from, to);
+          void moveEngineQueue(hostOf(offer.from), hostOf(to));
+        }
         selectConsoleByAddress(to);
       }}
       onDismiss={() => useMovedConsoleStore.setState({ offer: null })}

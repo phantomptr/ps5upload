@@ -131,6 +131,34 @@ static inline int instance_sweep_is_older(uint64_t their_start, int their_pid, u
     return their_pid < my_pid;
 }
 
+/*
+ * The "waiting out a Sony call" note (<runtime dir>/exit_sony_wait): an exiting helper that is still
+ * inside a Sony call, or inside a call into SceShellUI, leaves its pid there, once. Killing it then
+ * wedges the console or takes SceShellUI down with it, so whoever would kill it waits instead.
+ *
+ * Only a note whose process is gone may be removed. The next helper used to remove the note at every
+ * start, before its reap looked for it: the helper it was to protect was then killed mid-call after
+ * the ordinary grace.
+ */
+static inline int instance_sony_note_stale(int note_pid, int my_pid, int note_pid_alive) {
+    return note_pid <= 1 || note_pid == my_pid || !note_pid_alive;
+}
+
+/* Wait on for `pid` instead of killing it: the note names it, and the time all waits on this account
+ * have taken so far is under the ceiling. */
+static inline int instance_sony_wait_on(int note_pid, int pid, long long waited_ms, long long ceiling_ms) {
+    return pid > 1 && note_pid == pid && waited_ms < ceiling_ms;
+}
+
+/* The recorded prior is a helper of ours from this boot, alive, that serves nothing, and it did not
+ * say it is leaving (its exiting note): a helper left deaf by a rest of the console. Then the console
+ * has most likely just woken, and this helper's hardware and kernel work waits for it to settle
+ * (power_phase.h). One that is stopping because the app asked it to has closed its port as well: its
+ * note tells the two apart. */
+static inline int instance_prior_is_deaf(int alive_this_boot, int name_is_ours, int prior_pid, int exiting_note_pid) {
+    return alive_this_boot && name_is_ours && prior_pid > 1 && exiting_note_pid != prior_pid;
+}
+
 /* For the log, before the prior instance was asked to hand over. A helper that is running looks
  * "wedged" until then (instance_verdict_after_takeover), and on a normal swap it is not. */
 static inline const char *

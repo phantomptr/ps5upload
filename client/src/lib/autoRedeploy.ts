@@ -144,7 +144,7 @@ export type RedeployWhy =
   | { kind: "setting-off" }
   /** A transfer to this console is running: never sent over it. */
   | { kind: "busy" }
-  /** Nothing listens on the loader (:9021) or Payload Manager: nothing can take a helper. */
+  /** Nothing listens on the loader (:9021): nothing is sent unasked. */
   | { kind: "loader-closed" }
   /** The loader just appeared (a console still booting): sent once it has been up `settleMs`. */
   | { kind: "settling"; sendAt: number }
@@ -163,8 +163,18 @@ export type RedeployWhy =
   | { kind: "limit"; code: string; retryAt: number | null }
   /** The PS5 is busy with work a restart would stop: sent once that ends. */
   | { kind: "console-busy" }
+  /** A game or app is open on the PS5: sent once it is closed. */
+  | { kind: "game-open" }
   /** This app carries a helper of another version than itself: never sent by itself. */
   | { kind: "stale-build" };
+
+/** Whether the console says a game or app is open (`running-app-titleid` of its discovery answer).
+ *  The engine's rule (elfldr_guard `is_game_id`): a title id, and not one of the system's own.
+ *  Empty, missing or anything else is "not known": it never holds a send back. */
+export function gameOpen(said: { running_app_titleid?: string | null } | null | undefined): boolean {
+  const id = (said?.running_app_titleid ?? "").trim().toUpperCase();
+  return /^[A-Z]{4}\d{5}$/.test(id) && !id.startsWith("NPXS");
+}
 
 /** What the reconnect loop's screen says when the send itself held back (lib/ensurePayloadCurrent's
  *  `lastEnsureOutcome`: its own reasons, or the engine's refusal codes). null: nothing to add. */
@@ -185,6 +195,8 @@ export function redeployWhyFromOutcome(
     case "helper_busy":
     case "pkg_install_busy":
       return { kind: "busy" };
+    case "game_open":
+      return { kind: "game-open" };
     case "stale-build":
     case "helper_version_mismatch":
       return { kind: "stale-build" };
@@ -200,32 +212,23 @@ export function redeployWhyFromOutcome(
   }
 }
 
-/** How many redeploy ticks (15 s each) a helper that still accepts
- *  connections is left alone before the loop may replace it anyway.
- *
- *  A failed STATUS is not a dead helper. A FW 12.70 report caught the helper port
- *  accepting connections while STATUS failed, and its helper reported
- *  "prior_instance": "replaced" — started over a predecessor that was still
- *  running. A process that still owns our ports is alive, and a push replaces
- *  it, which drops the connection again. A minute still lets a genuinely
- *  wedged helper be replaced. */
-export const MAX_LIVE_HELPER_HOLDS = 4;
+/** How many redeploy ticks (15 s each) the screen says a helper that takes connections but does not
+ *  answer may still recover, before it says to press Send helper. */
+export const LIVE_HELPER_PATIENCE = 4;
 
 /**
- * Whether to push a helper at a console that failed its status probe, given
- * whether our own ports still accept connections there.
+ * Whether to push a helper at a console that failed its status probe, given whether our own port
+ * still accepts connections there.
  *
- * - `send` — nothing of ours is listening: the helper is gone.
- * - `hold` — a helper process is still there; leave it (and count the hold).
+ * A failed STATUS is not a dead helper: a process that owns our port is alive, and starting a
+ * second one beside it can take the console down (#903). It used to be replaced after a minute;
+ * now only a person replaces it.
  */
 export function liveHelperDecision(input: {
   /** :9120 (the helper's AVA1 port) accepted a TCP connection just now. */
   portsOpen: boolean;
-  /** Consecutive holds for this console so far. */
-  held: number;
 }): "send" | "hold" {
-  if (!input.portsOpen) return "send";
-  return input.held < MAX_LIVE_HELPER_HOLDS ? "hold" : "send";
+  return input.portsOpen ? "hold" : "send";
 }
 
 /** How long the loader (:9021) must have been answering before the loop pushes a helper

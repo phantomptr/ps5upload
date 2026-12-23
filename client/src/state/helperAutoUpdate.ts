@@ -12,7 +12,7 @@ import { create } from "zustand";
 
 import { fetchConsoleTasks } from "../api/consoleTasks";
 import { cheatsStatus, payloadCheck, portCheck, savesOpen } from "../api/ps5";
-import { consoleAddr, hostOf, PAYLOAD_MANAGER_PORT, PS5_LOADER_PORT, transferAddr } from "../lib/addr";
+import { consoleAddr, hostOf, PS5_LOADER_PORT, transferAddr } from "../lib/addr";
 import { getAppVersion } from "../lib/appVersion";
 import { ensurePayloadCurrent } from "../lib/ensurePayloadCurrent";
 import { sendInFlight, sentAgoMs } from "../lib/helperSendGate";
@@ -210,9 +210,8 @@ export async function checkConsole(host: string): Promise<ConsoleCheck> {
     cheatsStatus(transferAddr(host))
       .then((c): Known => (c.enabled && c.game_running ? "busy" : "idle"))
       .catch((): Known => "unknown"),
-    (async () =>
-      (await portCheck(bare, PS5_LOADER_PORT).catch(() => false)) ||
-      (await portCheck(bare, PAYLOAD_MANAGER_PORT).catch(() => false)))(),
+    // Not Payload Manager: a running helper is never replaced through it (#903).
+    portCheck(bare, PS5_LOADER_PORT).catch(() => false),
   ]);
   return {
     reachable,

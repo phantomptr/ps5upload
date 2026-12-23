@@ -149,7 +149,7 @@ export async function sendHelperTo(
   /** The version of the helper this send replaces, when the caller already cleared it from the
    *  store; by default the store's. Until the new helper answers, that one may still answer. */
   replacing?: string | null,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; unattended?: boolean } = {},
 ): Promise<HelperSendResult> {
   const target = host.trim();
   // "Send anyway" pressed on this step skips its own holds too; a confirmation in the replace
@@ -176,7 +176,9 @@ export async function sendHelperTo(
   let instanceBefore: number | null = null;
   let unstamped = false;
   const sendOpts: HelperSendOptions = {
-    mode: "explicit",
+    // The automatic bring-up is not a person's press: the engine's limits after restarts, the hold
+    // after a console went silent and the loader-only rule all apply to it (#903).
+    mode: opts.unattended ? "auto" : "explicit",
     force,
     ...(app ? { appVersion: app } : {}),
   };
@@ -206,7 +208,7 @@ export async function sendHelperTo(
               await engineSendsHelper(ip, sendOpts).catch(withLoaderHint(ip));
             }
           },
-          { mode: "explicit" },
+          { mode: opts.unattended ? "auto" : "explicit" },
         );
       },
       check: payloadCheck,
@@ -317,6 +319,7 @@ export async function sendHelperAndWait(
     payloadVersion?: string | null;
   }> = payloadCheck,
   guard?: (host: string) => Promise<boolean>,
+  unattended = false,
 ): Promise<string | null> {
   const target = host.trim();
   // A send already under way is joined below, whatever the helper it replaces says now.
@@ -339,7 +342,7 @@ export async function sendHelperAndWait(
       );
     }
   }
-  const result = await sendHelperTo(target, tr);
+  const result = await sendHelperTo(target, tr, undefined, { unattended });
   const entry = () => helperSendFor(useHelperSendStore.getState(), target);
   if (result === "busy") {
     while (entry()?.state === "busy") await sleep(500);

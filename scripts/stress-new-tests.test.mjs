@@ -108,6 +108,10 @@ test("the Makefile's commands for one self-test: builds, runs, and what they nee
   ]);
   assert.deepEqual(relay.preps, ["mkdir -p /w/payload/build/selftests/ps5upload-cdb"], "no library for a build that links none");
 
+  // an object the build links is compiled again, or the test runs against an older one
+  const objs = ["cc -O2 -c -o /w/b/k.o p/kernel.c", "cc -O2 -c -o /w/b/other.o p/other.c", "cc -O2 -o /w/b/t payload/tests/k_selftest.c /w/b/k.o", "/w/b/t"];
+  assert.deepEqual(selftestCommands(objs, "payload/tests/k_selftest.c").preps, ["cc -O2 -c -o /w/b/k.o p/kernel.c"]);
+
   const usb = selftestCommands(cmds, "payload/tests/usbnet_tcp_selftest.c");
   assert.equal(usb.runs.length, 2, "both modes, and not the echo naming the binary");
 

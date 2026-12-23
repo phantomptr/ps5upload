@@ -715,6 +715,8 @@ export async function sendPayloadChecked(
   ip: string,
   elfPath: string,
   port?: number,
+  /** An unattended playlist's step: never through Payload Manager (#903). */
+  unattended = false,
 ): Promise<{ viaPayloadManager: boolean }> {
   // The web UI's send is made by the engine, which does this check itself. The question below
   // only exists in the desktop app: asked from a browser it failed every catalogue send with
@@ -727,7 +729,7 @@ export async function sendPayloadChecked(
     });
     if (check?.ok === false) throw new PayloadSendRefused(check.status ?? "loader_busy");
   }
-  const sent = await sendPayload(ip, elfPath, port);
+  const sent = await sendPayload(ip, elfPath, port, unattended ? { mode: "auto" } : {});
   // A kernel patcher (kstuff) sent by hand counts too: the auto-run playlist does not send it
   // again in this console boot (lib/autoLoaderGuard).
   const patcher = kernelPatcherOf({ path: elfPath });
@@ -761,11 +763,12 @@ export async function sendConsolePayload(
   host: string,
   path: string,
   port?: number,
+  unattended = false,
 ): Promise<{ viaPayloadManager: boolean }> {
   const res = await engineFetch(`${getEngineUrl()}/api/payload/send`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ host, port: port ?? null, console_path: path }),
+    body: JSON.stringify({ host, port: port ?? null, console_path: path, ...(unattended ? { mode: "auto" } : {}) }),
     timeoutMs: 120_000,
   });
   const body = (await res.json().catch(() => ({}))) as {
@@ -1537,6 +1540,27 @@ export async function fsUnpack(
     size?: number;
   };
   return { path: body.path ?? "", size: body.size ?? 0 };
+}
+
+/** Install the package on the PS5 whose first part is `path` (#1317), without joining it: the
+ *  helper hands the parts to the PS5's installer as one file and never changes them. Resolves when
+ *  the install ends; follow it with `fsOpStatus(addr, opId)`. `verdict`: `installed`, or
+ *  `delivered` when nothing can confirm it (an update, an add-on). Throws the helper's cause
+ *  (`pkg_part_missing: <file>`, `pkg_install_already_installed`, `pkg_install_parts_stopped`, …),
+ *  or `pkg_install_parts_unsupported` from a helper that is too old. */
+export async function pkgInstallParts(
+  transferAddr: string,
+  path: string,
+  opId: number,
+  replace = false,
+): Promise<{ verdict: string; titleId: string }> {
+  const body: Record<string, unknown> = { addr: toMgmtAddr(transferAddr), path, op_id: opId };
+  if (replace) body.replace = true;
+  const r = await fsLongOp("/api/pkg/install-parts", body);
+  return {
+    verdict: typeof r.verdict === "string" ? r.verdict : "",
+    titleId: typeof r.title_id === "string" ? r.title_id : "",
+  };
 }
 
 /** Options of {@link fsExtract}. `merge`: write into `dest` although it exists (files already
@@ -6033,14 +6057,15 @@ export async function elfldrHealth(host: string): Promise<"healthy" | "stuck" | 
   return r.health;
 }
 
-/** Have the engine swap the console's stock elfldr for its patched build (needs the helper up). */
+/** Have the engine put its patched elfldr in place of the console's stock one, because the person
+ *  chose it (needs the helper up). Never call it unasked (#903). */
 export function elfldrEnsure(host: string): Promise<{
   action: "upgraded" | "current" | "skipped";
   health: "healthy" | "stuck" | "absent";
   reason: string | null;
   pid: number | null;
 }> {
-  return invoke("ps5_elfldr_ensure", { host });
+  return invoke("ps5_elfldr_ensure", { host, asked: true });
 }
 
 /** What a restart of the helper would stop on the console (payload helper_busy.h). */
@@ -7010,7 +7035,8 @@ export interface InstallStatus {
   /** The PS5 refused a package from its own storage and the engine can safely send it through
    *  Stream: offer "Retry with Stream". Absent from an older engine. */
   retry_with_stream?: boolean;
-  /** With `reason: "destructive_guard"`: what the install would replace, "game" or "update". */
+  /** With `reason: "destructive_guard"`: what the install would replace: "game", "update", or
+   *  "unknown" when the PS5 could not say whether the game is installed. */
   replaces?: string | null;
   /** What the engine took the package to be (`PS4DP`, `PS5GD`…). */
   package_type?: string | null;

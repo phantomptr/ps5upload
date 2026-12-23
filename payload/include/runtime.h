@@ -25,6 +25,9 @@ typedef struct {
     /* Set by runtime_try_takeover: a prior instance was serving AVA1 and was asked to hand over.
      * Clear: nothing answered, so no prior was asked to exit and none will go by itself. */
     int prior_asked;
+    /* Set by runtime_try_takeover: the prior instance is alive but serves nothing and is not
+     * leaving (instance_prior_is_deaf): the console has most likely just woken from rest. */
+    int prior_deaf;
     uint64_t started_at_unix;
     /* The prior instance's ownership record as read at startup, before the takeover made it
      * unlink the file. The reap backs a fresh (possibly lost) read with it (review 010). */
@@ -83,7 +86,8 @@ void runtime_classify_prior_instance(runtime_state_t *state);
 int runtime_sweep_our_instances(void);
 /* An exiting instance whose exit watchdog waits out a Sony call notes its pid for the next
  * instance's reap (which then waits instead of killing it mid-call). */
-void runtime_sony_wait_clear(void);
+/* Removes the note when its process is gone (never one of a process that still runs). */
+void runtime_sony_wait_clear_stale(void);
 int runtime_sony_wait_pid(void);
 /* Arm a detached watchdog that force-`_exit()`s the process if the graceful
  * shutdown wedges, so a stuck shutdown can't leave an orphan. Call once when
@@ -103,6 +107,8 @@ void runtime_arm_shutdown_watchdog(const runtime_state_t *state, int exit_code);
  * before it started its own Sony calls and mounts (#903). The next instance's reap reads it when
  * the ownership record is gone. */
 void runtime_note_exiting(const runtime_state_t *state);
+/* The pid in that note, -1 when there is none of this boot. */
+int runtime_exiting_note_pid(void);
 /* The exit barrier (#903): takes sony_api_lock and keeps it until the process is gone, so the
  * exit cuts no Sony call any other thread of ours is making (a call still running is waited for;
  * the exit watchdog bounds the wait), then takes the kernel R/W lock for at most 2 s. Main calls

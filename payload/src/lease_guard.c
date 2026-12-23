@@ -263,7 +263,11 @@ int lease_guard_rpc(uint16_t method, const uint8_t *body, uint32_t n, const uint
         ava1_job_run_t q;
         if (ava1_job_run_decode(body, n, &q) != 0) return -1;
         if (q.op != AVA1_JOB_OP_DELETE && q.op != AVA1_JOB_OP_PKG_INSTALL) return -1;
-        if (webui_json_str((const char *)q.args, q.args_len, "path", a, sizeof a) != 1) return -1;
+        /* "parts_of": the first part of a package in parts (#1317), named before "path" as the op does */
+        if ((q.op != AVA1_JOB_OP_PKG_INSTALL ||
+             webui_json_str((const char *)q.args, q.args_len, "parts_of", a, sizeof a) != 1) &&
+            webui_json_str((const char *)q.args, q.args_len, "path", a, sizeof a) != 1)
+            return -1;
         op = q.op == AVA1_JOB_OP_DELETE ? LEASE_OP_DELETE : LEASE_OP_INSTALL;
         memcpy(job, q.job_id, 16);
         has_job = 1;

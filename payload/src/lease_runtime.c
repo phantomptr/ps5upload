@@ -210,6 +210,7 @@ static struct {
     char path[AVA1_MAX_PATH + 1];
     char title[16];
     char name[96];
+    char *parts; /* heap: more files it reads, one per line; "" = their folder; NULL = none */
 } g_inst[4];
 
 void lease_runtime_install_info(const char *path, const char *title_id, const char *name) {
@@ -221,9 +222,54 @@ void lease_runtime_install_info(const char *path, const char *title_id, const ch
     snprintf(g_inst[i].path, sizeof g_inst[i].path, "%s", path);
     snprintf(g_inst[i].title, sizeof g_inst[i].title, "%s", title_id ? title_id : "");
     snprintf(g_inst[i].name, sizeof g_inst[i].name, "%s", name ? name : "");
+    free(g_inst[i].parts);
+    g_inst[i].parts = NULL;
     pthread_mutex_unlock(&g_note_mu);
     lease_runtime_tick_soon();
     leases_refresh();
+}
+
+void lease_runtime_install_parts(const char *path, const char *paths) {
+    int i;
+    char *copy = strdup(paths ? paths : "");
+    if (!path || !copy) {
+        free(copy);
+        return;
+    }
+    pthread_mutex_lock(&g_note_mu);
+    for (i = 0; i < 4 && copy; i++)
+        if (!strcmp(g_inst[i].path, path)) {
+            free(g_inst[i].parts);
+            g_inst[i].parts = copy;
+            copy = NULL;
+        }
+    pthread_mutex_unlock(&g_note_mu);
+    free(copy);
+    lease_runtime_tick_soon();
+    leases_refresh();
+}
+
+static int add_impl(lease_implicit_t *out, int *n, int max, const char *key, int mode, const char *dev,
+                    const char *surface, const char *job, const char *label);
+
+/* Under g_note_mu. The keys of the other files the install of `path` reads. */
+static void inst_parts(lease_implicit_t *out, int *n, int max, const char *path, const char *device,
+                       const char *surface, const char *job, const char *label) {
+    char key[LEASE_KEY_MAX];
+    const char *p, *e;
+    int i;
+    for (i = 0; i < 4; i++)
+        if (g_inst[i].path[0] && !strcmp(g_inst[i].path, path)) break;
+    if (i == 4 || !g_inst[i].parts) return;
+    if (!g_inst[i].parts[0]) {
+        snprintf(key, sizeof key, "path:%.*s", (int)(strrchr(path, '/') - path), path);
+        add_impl(out, n, max, key, LEASE_READ, device, surface, job, label);
+        return;
+    }
+    for (p = g_inst[i].parts; (e = strchr(p, '\n')) != NULL; p = e + 1) {
+        snprintf(key, sizeof key, "path:%.*s", (int)(e - p), p);
+        add_impl(out, n, max, key, LEASE_READ, device, surface, job, label);
+    }
 }
 
 /* Under g_note_mu. */
@@ -472,6 +518,7 @@ static int hook_implicit(lease_implicit_t *out, int max) {
                 add_impl(out, &n, max, "slot:install", LEASE_EXCLUSIVE, t->device, surface, job, label);
                 snprintf(key, sizeof key, "path:%s", t->src);
                 add_impl(out, &n, max, key, LEASE_READ, t->device, surface, job, label);
+                inst_parts(out, &n, max, t->src, t->device, surface, job, label);
                 if (tid[0]) {
                     snprintf(key, sizeof key, "title:%s", tid);
                     add_impl(out, &n, max, key, LEASE_EXCLUSIVE, t->device, surface, job, label);

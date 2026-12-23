@@ -295,6 +295,11 @@ pub trait Env {
     /// What the one-time first copy of `src` (on `from`) to `to`, a user with no save of the game,
     /// would refuse, changing nothing (`save_copy::first_copy_check`).
     fn first_check(&self, from: &SyncSide, to: &SyncSide, src: &SaveEntry) -> Result<(), String>;
+    /// Whether copying `src` off `host` leaves its files as they are. False for a helper that
+    /// writes a save back when it closes: its fingerprint then changes with every copy.
+    fn copy_leaves_source(&self, _host: &str, _src: &SaveEntry) -> bool {
+        true
+    }
     /// Backs up `entry` on `side` (a conflict: both saves are kept); the backup's file name.
     fn keep(&self, side: &SyncSide, entry: &SaveEntry) -> Result<String, String>;
     /// Wakes `host` from rest (only when the user turned that on for the pair).
@@ -369,6 +374,11 @@ impl Env for Live {
             return Err("Only a PS5 save can be made another user's.".into());
         }
         crate::save_copy::first_copy_check(&crate::save_copy::Live::new(&to.host), to.user_id)
+    }
+    fn copy_leaves_source(&self, host: &str, src: &SaveEntry) -> bool {
+        // The helpers that can open a save read-only say so in every answer (#1186).
+        src.kind != "ps5"
+            || ps5upload_core::saves::save_open(host, "").is_ok_and(|o| o.read_only.is_some())
     }
     fn keep(&self, side: &SyncSide, entry: &SaveEntry) -> Result<String, String> {
         use crate::save_copy::Console as _;
@@ -830,6 +840,13 @@ fn apply_as(
         let src = src_saves
             .get(key)
             .ok_or_else(|| "That save is no longer there.".to_string())?;
+        // What the copy starts from. The game can be started and save while the copy runs: that
+        // save is not on the other side, so it must not become the point both are in step at.
+        let before = if env.copy_leaves_source(&from.host, src) {
+            Some(env.fingerprint(&from.host, src)?)
+        } else {
+            None
+        };
         env.copy(from, to, src, dst_saves.get(key))?;
         // Both sides again: the copy rewrote the target, and opening the source can touch it.
         let a_now = items_of(&env.saves(&pair.a.host)?, pair.a.user_id);
@@ -840,16 +857,31 @@ fn apply_as(
         };
         let fa = env.fingerprint(&pair.a.host, ea)?;
         let fb = env.fingerprint(&pair.b.host, eb)?;
-        Ok((fa, fb, ea.size, eb.size))
+        let (mut synced_a, mut synced_b) = (fa.clone(), fb.clone());
+        if let Some(before) = before {
+            let synced = if src_c == 'a' {
+                &mut synced_a
+            } else {
+                &mut synced_b
+            };
+            if *synced != before {
+                crate::log_warn!(
+                    "save sync: {key} on {} changed while it was copied: it stays the newer one",
+                    from.host
+                );
+                *synced = before;
+            }
+        }
+        Ok((fa, fb, ea.size, eb.size, synced_a, synced_b))
     })();
     let slot = state.items.entry(item_key(&pair.id, key)).or_default();
     match result {
-        Ok((fa, fb, sa, sb)) => {
+        Ok((fa, fb, sa, sb, synced_a, synced_b)) => {
             slot.a = Some(observe(slot.a.as_ref(), &fa, sa, now));
             slot.b = Some(observe(slot.b.as_ref(), &fb, sb, now));
             slot.synced = Some(SyncRecord {
-                a: fa,
-                b: fb,
+                a: synced_a,
+                b: synced_b,
                 at_ms: now,
             });
             slot.last_error = None;
@@ -1592,6 +1624,10 @@ pub(crate) mod tests {
         pub(crate) fail_copy: Option<String>,
         /// A wake sent to it brings it back.
         pub(crate) wakes_up: bool,
+        /// The game there saves while a copy off it runs.
+        pub(crate) saves_during_copy: bool,
+        /// Its helper rewrites a save it only reads.
+        pub(crate) old_helper: bool,
         /// What a first copy to this console is refused with (an old helper, a user with no
         /// saved data there).
         pub(crate) refuse_first: Option<String>,
@@ -1684,9 +1720,21 @@ pub(crate) mod tests {
                     p
                 }
             };
+            let touched = {
+                let c = self.consoles.borrow();
+                c[&from.host].saves_during_copy || c[&from.host].old_helper
+            };
+            if touched {
+                self.with(&from.host, |c| {
+                    *c.version.entry(src.path.clone()).or_default() += 1
+                });
+            }
             // The console rewrites the target: a new fingerprint there.
             self.with(&to.host, |c| *c.version.entry(path).or_default() += 10);
             Ok(())
+        }
+        fn copy_leaves_source(&self, host: &str, _: &SaveEntry) -> bool {
+            !self.consoles.borrow()[host].old_helper
         }
         fn first_check(
             &self,
@@ -1871,6 +1919,49 @@ pub(crate) mod tests {
             &never,
         )
         .unwrap();
+        assert_eq!(
+            status_of(&f, &p, &mut st, "PPSA01234").status,
+            SyncStatus::InStep
+        );
+    }
+
+    /// The game was started on the source and saved while the copy ran: that save is on one side
+    /// only, so the source stays the newer one, and a later save on the other side is a conflict,
+    /// not a silent overwrite.
+    #[test]
+    fn a_save_made_during_the_copy_is_not_called_in_step() {
+        let f = fake(&["PPSA01234"], &["PPSA01234"]);
+        f.with("10.0.0.1", |c| c.saves_during_copy = true);
+        let p = pair();
+        let mut st = State::default();
+        apply(&f, &p, &mut st, "PPSA01234", SyncDirection::AToB, 1, &never).unwrap();
+        assert_eq!(
+            status_of(&f, &p, &mut st, "PPSA01234").status,
+            SyncStatus::ANewer
+        );
+        f.write("10.0.0.2", "PPSA01234");
+        assert_eq!(
+            status_of(&f, &p, &mut st, "PPSA01234").status,
+            SyncStatus::BothChanged
+        );
+        // The next copy, with nothing saved meanwhile, puts them in step.
+        f.with("10.0.0.1", |c| c.saves_during_copy = false);
+        apply(&f, &p, &mut st, "PPSA01234", SyncDirection::AToB, 2, &never).unwrap();
+        assert_eq!(
+            status_of(&f, &p, &mut st, "PPSA01234").status,
+            SyncStatus::InStep
+        );
+    }
+
+    /// An older helper writes a save back when it closes, though it was only read: that is no new
+    /// save, and must not send the same copy again at every look.
+    #[test]
+    fn an_older_helper_rewriting_the_source_is_still_in_step() {
+        let f = fake(&["PPSA01234"], &["PPSA01234"]);
+        f.with("10.0.0.1", |c| c.old_helper = true);
+        let p = pair();
+        let mut st = State::default();
+        apply(&f, &p, &mut st, "PPSA01234", SyncDirection::AToB, 1, &never).unwrap();
         assert_eq!(
             status_of(&f, &p, &mut st, "PPSA01234").status,
             SyncStatus::InStep

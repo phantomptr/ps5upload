@@ -246,8 +246,9 @@ for (const width of [1280, 390]) {
       await fits(page, offer, page.getByTestId("receive-accept"));
       await shot(page, `receive-offer-${width}-${theme}`);
 
-      state.rx = rx("receiving", { accepted: ["i1", "i2"], bytes_done: 92_000_000, bytes_total: 183_200_000, path: "internet" });
+      // The click first: once a poll says "receiving", the button is gone.
       await page.getByTestId("receive-accept").click();
+      state.rx = rx("receiving", { accepted: ["i1", "i2"], bytes_done: 92_000_000, bytes_total: 183_200_000, path: "internet" });
       await expect(page.getByTestId("receive-progress-text")).toContainText("Receiving", { timeout: 10_000 });
       await fits(page, page.getByTestId("receive-progress"), page.getByTestId("receive-cancel"));
       await shot(page, `receive-progress-${width}-${theme}`);

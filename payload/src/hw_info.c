@@ -1175,7 +1175,8 @@ int hw_power_get_text(char *out, size_t out_cap, size_t *out_written,
         "load_avg_1m_centi=%ld\n"
         "load_avg_5m_centi=%ld\n"
         "load_avg_15m_centi=%ld\n"
-        "power_phase=%d\n",
+        "power_phase=%d\n"
+        "wakes=%u\n",
         (unsigned long long)uptime_sec,
         (unsigned long long)hours,
         (unsigned long long)minutes,
@@ -1184,7 +1185,9 @@ int hw_power_get_text(char *out, size_t out_cap, size_t *out_written,
         /* Where the console is in a rest/wake cycle (power_phase.h: 0 normal, 1 going down, 2 the
          * minute after a wake): the engine holds work that kills or starts processes (the elfldr
          * swap) until it is 0. */
-        power_phase_current());
+        power_phase_current(),
+        /* wakes from rest this helper has lived through */
+        power_phase_wakes());
     if (n < 0 || (size_t)n >= out_cap) {
         if (err_reason_out) *err_reason_out = "hw_power_format_failed";
         return -1;
