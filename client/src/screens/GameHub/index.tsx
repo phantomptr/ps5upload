@@ -31,6 +31,8 @@ import {
   Shield,
   CircleDot,
   Share2,
+  MonitorPlay,
+  Play,
 } from "lucide-react";
 import { SharePanel } from "../Share/SharePanel";
 
@@ -376,6 +378,23 @@ export default function GameHubScreen() {
     );
   }
 
+  const playBlocked = notOnHomeScreen
+                  ? tr(
+                      "restore_play_blocked",
+                      undefined,
+                      "Not on the PS5's home screen: restore it first (below)",
+                    )
+                  : disc && smp.absent
+                    ? tr(
+                        "installed_play_needs_smp",
+                        undefined,
+                        "Needs ShadowMount+ running to mount and launch",
+                      )
+                    : undefined;
+  // The page's one large button: Play streams it here, Launch on PS5 while Play isn't set up.
+  const mainPlay =
+    !connectedEntry?.installed || playBlocked || (running && !canStream) ? null : canStream ? "stream" : "launch";
+
   // Any cover the engine knows lights the page; the framed picture is the PS5's own icon for a game
   // that is only installed.
   const cover = gv.view?.cover;
@@ -499,6 +518,31 @@ export default function GameHubScreen() {
                 {tr("share_button", undefined, "Share")}
               </button>
             </div>
+            {/* What most people open this page for, first. Not when it can't start here now: the
+                console's row below says why, and what to do. */}
+            {mainPlay && (
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <Button
+                  size="lg"
+                  variant="primary"
+                  leftIcon={
+                    launching ? <Spinner size={16} /> : mainPlay === "stream" ? <MonitorPlay size={17} /> : <Play size={16} />
+                  }
+                  disabled={launching}
+                  onClick={mainPlay === "stream" ? handlePlayStream : () => void handleLaunch()}
+                  data-testid={mainPlay === "stream" ? "game-play-stream" : "game-launch"}
+                >
+                  {launching
+                    ? tr("game_hub_launching", undefined, "Starting…")
+                    : mainPlay === "stream"
+                      ? tr("game_play_here", undefined, "Play")
+                      : tr("game_launch_on_ps5", undefined, "Launch on PS5")}
+                </Button>
+                {profiles.length > 1 && (
+                  <span className="text-sm text-[var(--color-muted)]">{names[connectedHost] ?? connectedHost}</span>
+                )}
+              </div>
+            )}
             <PlayedLine
               seconds={playSeconds}
               lastSeenMs={lastSeenMs}
@@ -568,6 +612,7 @@ export default function GameHubScreen() {
               refresh={gv.refresh}
               onPlay={() => void handleLaunch()}
               onPlayStream={canStream ? handlePlayStream : undefined}
+              playAbove={mainPlay}
               launching={launching}
               running={running}
               onStop={() => void handleStop()}
@@ -578,21 +623,7 @@ export default function GameHubScreen() {
                 setSendPick(null);
                 setSendHost(h);
               }}
-              playBlocked={
-                notOnHomeScreen
-                  ? tr(
-                      "restore_play_blocked",
-                      undefined,
-                      "Not on the PS5's home screen: restore it first (below)",
-                    )
-                  : disc && smp.absent
-                    ? tr(
-                        "installed_play_needs_smp",
-                        undefined,
-                        "Needs ShadowMount+ running to mount and launch",
-                      )
-                    : undefined
-              }
+              playBlocked={playBlocked}
             />
             {connectedHost && title_id && (
               <SectionErrorBoundary logName="restore card" resetKey={`${connectedHost}/${title_id}`}>

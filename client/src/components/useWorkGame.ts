@@ -5,7 +5,7 @@ import { collectionGames, loadCollection, useCollectionStore } from "../state/co
 import type { Task } from "../state/tasks";
 
 /** The Collection's game a job is about, when it has a picture to show. */
-export function useWorkGame(task: Pick<Task, "label" | "detail" | "payload"> | null) {
+export function useWorkGame(task: Pick<Task, "label" | "detail"> | null) {
   const library = useCollectionStore((s) => s.library);
   useEffect(() => {
     if (!useCollectionStore.getState().library) void loadCollection();

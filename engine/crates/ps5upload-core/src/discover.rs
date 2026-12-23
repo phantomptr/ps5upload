@@ -239,7 +239,9 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
             .then(|| s.spawn(|| crate::ddp::find_all(budget.min(crate::ddp::FIND_WAIT))));
         let heard = browse_mdns(budget);
         (
-            asked.map(|h| h.join().unwrap_or_default()).unwrap_or_default(),
+            asked
+                .map(|h| h.join().unwrap_or_default())
+                .unwrap_or_default(),
             heard,
         )
     });
@@ -718,7 +720,10 @@ mod tests {
         merge_asked(
             &mut rows,
             vec![
-                (Ipv4Addr::new(192, 168, 1, 20), said(200, "Living Room", "AA")),
+                (
+                    Ipv4Addr::new(192, 168, 1, 20),
+                    said(200, "Living Room", "AA"),
+                ),
                 (Ipv4Addr::new(192, 168, 1, 30), said(200, "PS5-123", "BB")),
                 (Ipv4Addr::new(192, 168, 1, 40), said(620, "", "CC")),
             ],

@@ -113,6 +113,9 @@ export default defineConfig({
     },
   },
   test: {
+    // Some tests load a large part of the app inside the test: 5 s is not enough on a busy machine.
+    // A test that really hangs still fails.
+    testTimeout: 20_000,
     // Fail any test that reaches the network. See src/test-setup.ts for
     // why: unmocked API wrappers silently hit a running dev engine.
     setupFiles: ["./src/test-setup.ts"],

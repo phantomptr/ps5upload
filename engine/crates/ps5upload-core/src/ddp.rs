@@ -801,7 +801,11 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
                 SocketAddr::from(([192, 0, 2, 255], DDP_PORT)),
             ),
         ];
-        let got = find_at(&ways, Duration::from_millis(900), Duration::from_millis(100));
+        let got = find_at(
+            &ways,
+            Duration::from_millis(900),
+            Duration::from_millis(100),
+        );
         assert_eq!(got.len(), 1, "asked three times, listed once: {got:?}");
         assert_eq!(got[0].0, lo);
         assert_eq!(got[0].1.host_id, "A0B1C2D3E4F5");

@@ -8149,10 +8149,7 @@ fn status_failure_body(
     }
     let loader = e
         .downcast_ref::<ps5upload_core::mgmt::MgmtError>()
-        .and_then(|m| {
-            m.cause
-                .strip_prefix(ps5upload_core::mgmt::HELPER_NOT_AVA1)
-        })
+        .and_then(|m| m.cause.strip_prefix(ps5upload_core::mgmt::HELPER_NOT_AVA1))
         .and_then(|rest| rest.strip_prefix(": "))
         .and_then(ps5upload_ava1::console::loader_word);
     if let Some(l) = loader {

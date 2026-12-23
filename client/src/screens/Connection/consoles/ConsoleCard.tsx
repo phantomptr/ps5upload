@@ -9,7 +9,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Cloud,
   Globe,
   Home as HomeIcon,
   Pencil,
@@ -35,6 +34,7 @@ import { sendHelperTo } from "../../../state/helperSendRuntime";
 import { useHelperAutoUpdateStore, type AutoUpdateView } from "../../../state/helperAutoUpdate";
 import { redeployWhyText, useRedeployWhy } from "../../../state/redeployStatus";
 import { meshFor, pollMesh, useMeshStore } from "../../../state/mesh";
+import { ConsoleAvatar } from "../../../layout/ConsoleAvatar";
 import { consoleOnTailnet } from "../../../state/useTailnet";
 import { useConsoleWake } from "../../../lib/useConsoleWake";
 import { cleanConsoleAddress, consoleAddr, hostOf } from "../../../lib/addr";
@@ -165,12 +165,6 @@ export function autoUpdateNote(tr: Translator, view: AutoUpdateView | undefined)
       // Settling, a send moments ago, another device restarting it, a probe that did not answer.
       return tr("helper_auto_wait_soon", undefined, "This app updates the helper by itself in a moment.");
   }
-}
-
-function dotClass(s: CardStatus): string {
-  if (s.power === "online") return s.ready ? "bg-[var(--color-good)]" : "bg-[var(--color-warn)]";
-  if (s.power === "rest") return "bg-[var(--color-accent-bright)]";
-  return "bg-[var(--color-muted)] opacity-60";
 }
 
 // ---- the ways to reach it ----
@@ -405,29 +399,6 @@ function TailscaleRow({
   );
 }
 
-function InternetRow() {
-  const tr = useTr();
-  return (
-    <ReachRow
-      icon={<Cloud size={15} />}
-      label={tr("cs_reach_internet", undefined, "Internet")}
-      testId="consoles-reach-internet"
-      muted
-      value={<span className="text-[var(--color-muted)]">{tr("cs_reach_internet_value", undefined, "Not set up yet. Coming in a later version")}</span>}
-      note={tr(
-        "cs_reach_internet_note",
-        undefined,
-        "Without Tailscale: a PS5Upload left running at home would pass the connection on.",
-      )}
-      control={
-        <Button size="sm" variant="ghost" disabled aria-disabled>
-          {tr("cs_reach_internet_soon", undefined, "Later")}
-        </Button>
-      }
-    />
-  );
-}
-
 // ---- the card ----
 
 export interface ConsoleCardViewProps {
@@ -493,9 +464,9 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
       data-ready={s.ready ? "1" : "0"}
     >
       <header className="flex items-start gap-3">
-        <span className={`mt-2 h-2.5 w-2.5 shrink-0 rounded-full ${dotClass(s)}`} aria-hidden />
+        <ConsoleAvatar host={p.profile.host} name={p.profile.name} size={48} />
         <div className="min-w-0 flex-1">
-          <h2 id={`console-${p.profile.id}-name`} className="truncate text-base font-semibold">
+          <h2 id={`console-${p.profile.id}-name`} className="truncate font-display text-lg font-semibold tracking-[-0.02em]">
             {p.profile.name}
           </h2>
           <p className="mt-0.5 break-words text-sm text-[var(--color-muted)]" data-testid="console-card-status">
@@ -581,7 +552,6 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
             onTest={p.onTsTest}
             panel={p.tailnetPanel}
           />
-          <InternetRow />
           {p.wakeRow}
           {p.restartRow}
         </ul>

@@ -84,7 +84,7 @@ const READY = {
 };
 
 describe("Consoles › a console's card", () => {
-  it("ready: status at a glance, the three ways to reach it, Invite, and no checklist", () => {
+  it("ready: status at a glance, the ways to reach it, Invite, and no checklist", () => {
     const html = card(READY);
     expect(html).toContain('data-ready="1"');
     expect(html).toContain("Online · Home network 192.168.1.100");
@@ -93,7 +93,7 @@ describe("Consoles › a console's card", () => {
     expect(html).toContain("Home network");
     expect(html).toContain("Always tried first.");
     expect(html).toContain("Tailscale");
-    expect(html).toContain("Not set up yet. Coming in a later version");
+    expect(html).not.toContain("later version");
     expect(html).toContain("Invite a device");
     expect(html).toContain("Resend helper");
     expect(html).toContain('data-testid="stop-slot"');

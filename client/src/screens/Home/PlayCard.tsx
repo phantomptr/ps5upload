@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router";
-import { MonitorPlay, Play as PlayIcon, X } from "lucide-react";
+import { MonitorPlay, Play as PlayIcon, ScreenShare, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "../../components";
@@ -140,6 +140,14 @@ export function PlayCard() {
               </span>
             </button>
           )}
+          <Button
+            variant="ghost"
+            leftIcon={<ScreenShare size={15} />}
+            onClick={() => navigate("/play?share=1")}
+            data-testid="home-share-screen"
+          >
+            {tr("share_screen", undefined, "Share your screen")}
+          </Button>
         </div>
       ) : (
         <div className="mt-4 space-y-2">

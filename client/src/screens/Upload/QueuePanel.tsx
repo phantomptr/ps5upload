@@ -1,3 +1,5 @@
+import { useWorkGame } from "../../components/useWorkGame";
+import { COVER_THUMB_PX, CollectionCover } from "../Collection/CollectionCover";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -1258,6 +1260,9 @@ export function QueueRow({
   const titleId = icon.titleId;
   const titleInfo = useTitleInfo(titleId);
   const platform = platformForTitleId(titleId);
+  // The Collection's own cover, for a row that carries no picture itself (a folder, an image).
+  const byName = useWorkGame({ label: item.displayName, detail: item.sourcePath });
+  const workGame = icon.sourceSrc || titleId ? null : byName;
   const hasGameArt =
     item.sourceKind === "pkg" ||
     item.sourceKind === "game-folder" ||
@@ -1362,7 +1367,15 @@ export function QueueRow({
         ) : (
           <StatusIcon status={item.status} />
         )}
-        {hasGameArt && (
+        {workGame ? (
+          <span
+            className={`overflow-hidden rounded-lg ${isActive ? "h-11 w-11 shrink-0" : "hidden h-8 w-8 shrink-0 sm:block"}`}
+            aria-hidden
+            data-testid="queue-art"
+          >
+            <CollectionCover game={workGame} size={COVER_THUMB_PX} />
+          </span>
+        ) : hasGameArt && (
           // A phone gives the title the room a small cover would take; the
           // running row keeps its cover — it is the one being watched.
           <div className={isActive ? "shrink-0" : "hidden shrink-0 sm:block"}>
