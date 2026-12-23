@@ -164,3 +164,18 @@ test.describe("phone", () => {
     expect(await wider()).toBeLessThanOrEqual(0);
   });
 });
+
+test.describe("a tablet", () => {
+  test.use({ viewport: { width: 1024, height: 768 }, hasTouch: true });
+
+  test("a long press opens a row's menu and does not switch", async ({ page }) => {
+    await open(page, [A, B]);
+    const row = page.locator(`[data-console-tab="${B.id}"]:visible`);
+    const box = (await row.boundingBox())!;
+    const at = { pointerId: 7, pointerType: "touch", clientX: box.x + 60, clientY: box.y + box.height / 2, bubbles: true };
+    await row.dispatchEvent("pointerdown", at);
+    await expect(page.getByTestId("console-menu")).toBeVisible();
+    await row.dispatchEvent("pointerup", at);
+    await expect(page.locator(`[data-console-id="${A.id}"]:visible`)).toHaveAttribute("aria-current", "true");
+  });
+});

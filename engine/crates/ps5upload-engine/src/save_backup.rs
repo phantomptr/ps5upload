@@ -1455,7 +1455,7 @@ pub(crate) fn run_planned(host: &str) -> Planned {
     if settings().dir.trim().is_empty() {
         return Planned::Failed("Choose a folder in Saves › Automatic backups first.".into());
     }
-    if console_busy(host) {
+    if console_busy(host) || crate::falls_asleep::resting(host) {
         return Planned::Later;
     }
     let last = || runs::global().last(Which::Local);
@@ -1595,6 +1595,11 @@ fn local_run(
                     if only.is_some() {
                         run.unreached(host, BUSY);
                     }
+                    continue;
+                }
+                // Its helper can answer for a while after it was sent to rest.
+                if crate::falls_asleep::resting(host) {
+                    looked.push((host.clone(), "on the list, resting (left for later)".into()));
                     continue;
                 }
                 // A console that does not answer (off, asleep, no helper) is simply not due now.

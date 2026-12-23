@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { phrases, plain, understand, type AskWords, type Named } from "./understand";
+import cases from "./cases.json";
+import { ABOUT_A_GAME, ASK_KINDS, phrases, plain, understand, type AskWords, type Named } from "./understand";
 
 const w = (o: Record<string, string>): AskWords => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, phrases(v)]));
 const EN = w({
@@ -95,5 +96,31 @@ describe("what a sentence asks for", () => {
     const t = performance.now();
     understand("install some long game name number 3999 on the living room", [EN, DE], CONSOLES, many);
     expect(performance.now() - t).toBeLessThan(400);
+  });
+});
+
+describe("the words of every language", () => {
+  const locales = import.meta.glob<{ default: Record<string, string> }>("../../i18n/locales/*.ts", { eager: true });
+  const wordsOf = (lang: string): AskWords => {
+    const t = locales[`../../i18n/locales/${lang}.ts`].default;
+    return Object.fromEntries(ASK_KINDS.map((k) => [k, phrases(t[`ask_words_${k}`])]));
+  };
+  const named = [{ id: "pro", names: ["Pro"] }];
+  const games = [{ id: "neon", names: ["Neon Drift"] }];
+  for (const [lang, list] of Object.entries(cases as unknown as Record<string, [string, string][]>))
+    it(`${lang}: ${list.length} sentences lead to their task, console and game`, () => {
+      const words = [wordsOf(lang), wordsOf("en")];
+      for (const [sentence, kind] of list) {
+        const first = understand(sentence, words, named, games)[0];
+        expect(first?.kind, sentence).toBe(kind);
+        if (sentence.includes("Pro")) expect(first.console, sentence).toBe("pro");
+        if (sentence.includes("Neon Drift") && ABOUT_A_GAME.has(first.kind)) expect(first.games, sentence).toEqual(["neon"]);
+      }
+    });
+  it("en: what was mistaken before", () => {
+    const first = (s: string) => understand(s, [wordsOf("en")], named, games)[0]?.kind;
+    expect(first("wake the Pro from rest mode")).toBe("wake");
+    expect(first("is the install done?")).toBe("progress");
+    expect(first("what's running on the Pro")).toBe("running");
   });
 });

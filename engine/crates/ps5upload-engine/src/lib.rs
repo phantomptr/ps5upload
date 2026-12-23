@@ -71,6 +71,7 @@ mod engine_update;
 mod event_bus;
 mod event_journal;
 mod fakelibs_api;
+mod falls_asleep;
 mod fan_boost;
 mod ffmpeg_tool;
 mod folder_build;
@@ -5711,6 +5712,10 @@ async fn ps5_power_control(
             return r;
         }
     }
+    if matches!(action, PowerAction::Standby) {
+        // Before it is asked: its helper may answer on while it goes down.
+        falls_asleep::sent_to_rest(&addr);
+    }
     let r: Result<SystemControlAck, anyhow::Error> =
         tokio::task::spawn_blocking(move || system_control(&addr, action))
             .await
@@ -5776,6 +5781,7 @@ struct PowerWakeLoginReq {
 /// boot before signing in.
 async fn ps5_power_wake_login(Json(mut req): Json<PowerWakeLoginReq>) -> impl IntoResponse {
     req.host = consoles_api::resolve(&req.host);
+    falls_asleep::woken(&req.host);
     if req.regist_key.trim().is_empty() && req.rp_key.trim().is_empty() {
         match consoles_api::rp_keys_for(&req.host, req.user.as_deref()) {
             Ok((regist_key, rp_key)) => {
@@ -5852,6 +5858,7 @@ async fn ps5_power_wake_login(Json(mut req): Json<PowerWakeLoginReq>) -> impl In
 
 async fn ps5_power_wake(Json(req): Json<PowerWakeReq>) -> impl IntoResponse {
     let host = consoles_api::resolve(&req.host);
+    falls_asleep::woken(&host);
     let from_request = !req.credential.trim().is_empty();
     let cred = if from_request {
         req.credential.clone()

@@ -18,6 +18,9 @@ What's new in ps5upload, written for humans.
 - **See what is running, with its game.** While something uploads or installs, Home starts with it: the game's picture, how far it is and how long it still takes. The activity list shows the pictures too.
 - **More backports can be renamed (#1318).** **Name on the PS5** now also works for a backport whose checksums cover the whole game.
 - **Files: downloading the PS5's own files works (#1327).** PS5Upload asks once instead of saying it is not allowed. Copying them changes nothing on the PS5.
+- **Just say it.** Press **Ctrl + K** (**Cmd + K** on a Mac) and write what you want in your own words, like "wake the living room" or "how much space is left". You see what will happen first, and nothing happens before you press the button. It works without any AI, in every language of the app.
+- **Nothing starts by itself on a PS5 that is falling asleep.** For some seconds after rest mode was chosen, a PS5 can still answer. The queue, automations and automatic save backups now wait until it is awake again.
+- **Game pages take on the colours of the game's cover.**
 - **Waking a PS5 counts once.** The PS5's log could show one wake from rest mode as two.
 - **Website: a new look.** A small racing game runs live on a TV, a laptop and a phone at the top of the page, and you can steer it. The menu fits on small laptops, phones have one too, and the feature list has eight newer features.
 - **AI apps that refuse by themselves (#1315).** Some AI apps answer "no" at once without showing you the question. PS5Upload now says so, instead of "the user said no", and the log shows what the app sent back.

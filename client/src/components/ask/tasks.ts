@@ -97,7 +97,7 @@ export function taskFor(kind: AskKind, a: AskAbout): AskTask | null {
     case "rest":
       return {
         title: tr("ask_rest", { name }, "Put {name} in rest mode"),
-        body: tr("ask_rest_body", undefined, "What is uploading or installing stops, and goes on later."),
+        body: tr("ask_rest_body", undefined, "Uploads wait until it is awake again."),
         go: tr("power_action_standby", undefined, "Rest mode"),
         run: async () => {
           await powerStandby(host);

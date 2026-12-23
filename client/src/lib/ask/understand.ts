@@ -63,6 +63,11 @@ export function phrases(list: string): string[] {
 
 const ROMAN: Record<string, string> = { ii: "2", iii: "3", iv: "4", vi: "6", vii: "7", viii: "8", ix: "9", xi: "11", xii: "12", xiii: "13", xiv: "14", xv: "15", xvi: "16" };
 
+const SPACED = "[\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}]";
+const JOINED = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}\\p{Script=Hangul}]";
+/** Where a name meets letters of another script with no space: Pro|を, 唤醒|Pro, Pro|에. */
+const SEAM = new RegExp(`(?<=${SPACED})(?=${JOINED})|(?<=${JOINED})(?=${SPACED})`, "gu");
+
 /** Lower case, no accents, no signs; Roman numbers as digits ("Final Fantasy VII" is found by 7). */
 export function plain(s: string): string {
   return s
@@ -72,8 +77,10 @@ export function plain(s: string): string {
     .replace(/[\u0300-\u036f\u064b-\u0652]/g, "")
     .replace(/ı/g, "i")
     .replace(/ß/g, "ss")
-    .replace(/['’`]/g, "")
     .normalize("NFC")
+    // "Pro'yu", "what's": the word stands alone, its ending is a word of its own.
+    .replace(/['’`]/g, " ")
+    .replace(SEAM, " ")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim()
     .split(" ")
@@ -96,7 +103,11 @@ function same(word: string, want: string): boolean {
 /** The words of `text` that `phrase` uses, or null when it is not in there. */
 function find(text: string, words: string[], phrase: string): Set<number> | null {
   if (UNSPACED.test(phrase)) {
-    const at = text.replace(/ /g, "").indexOf(phrase.replace(/ /g, ""));
+    const said = text.replace(/ /g, "");
+    const want = phrase.replace(/ /g, "");
+    let at = said.indexOf(want);
+    // Thai writes some vowels before the letter they belong to: ปิด (close) is not in เปิด (open).
+    while (at > 0 && /[เแโใไ]/.test(said[at - 1]) && /\p{Script=Thai}/u.test(want[0])) at = said.indexOf(want, at + 1);
     return at < 0 ? null : new Set();
   }
   const used = new Set<number>();

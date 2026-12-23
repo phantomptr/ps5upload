@@ -728,13 +728,7 @@ export function useConsoleLabel(addr: string): string {
  * console gives every attribution surface (tab strip, activity rows,
  * status dots) a second, pre-attentive identity channel.
  *
- * Assignment is by roster position, so the first console is always
- * blue, the second violet, etc. Position is stable in practice (the
- * roster is append-ordered and removals are rare); deriving from the
- * profile id hash instead would survive removals but risks two
- * consoles landing on the SAME color, which defeats the purpose for
- * the 2-console case this exists for. Colors are oklch-ish mid-tones
- * that read on all three themes.
+ * Mid-tones that read on every theme.
  */
 const CONSOLE_ACCENTS = [
   "#3b82f6", // blue
@@ -747,6 +741,25 @@ const CONSOLE_ACCENTS = [
   "#84cc16", // lime
 ];
 
+/** Each console's colour, by roster id. It goes with the console, not with its place in the list:
+ *  moving one must not swap the colours people know them by. No two have the same one while there
+ *  are colours left, and every device with the same list gives the same ones. */
+function consoleAccents(profiles: readonly PS5Profile[]): Record<string, string> {
+  const n = CONSOLE_ACCENTS.length;
+  const taken = new Set<number>();
+  const out: Record<string, string> = {};
+  for (const id of profiles.map((p) => p.id).sort()) {
+    if (taken.size === n) taken.clear();
+    let at = 0;
+    for (const ch of id) at = (at * 31 + ch.codePointAt(0)!) >>> 0;
+    at %= n;
+    while (taken.has(at)) at = (at + 1) % n;
+    taken.add(at);
+    out[id] = CONSOLE_ACCENTS[at];
+  }
+  return out;
+}
+
 /** Pure: the accent color for a host/addr, or null when the host isn't
  *  in the roster. Port-tolerant like `profileNameForHost`. */
 export function profileAccentForHost(
@@ -754,10 +767,8 @@ export function profileAccentForHost(
   profiles: PS5Profile[],
 ): string | null {
   const bare = hostOf(host);
-  if (!bare) return null;
-  const idx = profiles.findIndex((p) => hostOf(p.host) === bare);
-  if (idx < 0) return null;
-  return CONSOLE_ACCENTS[idx % CONSOLE_ACCENTS.length];
+  const p = bare ? profiles.find((x) => hostOf(x.host) === bare) : undefined;
+  return p ? consoleAccents(profiles)[p.id] : null;
 }
 
 /**

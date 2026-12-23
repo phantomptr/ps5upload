@@ -1393,6 +1393,13 @@ pub fn tick() {
             }
         }
     }
+    // A game that closed because its PS5 goes to rest: its backup waits until the PS5 is back.
+    let mut asleep: BTreeMap<String, bool> = BTreeMap::new();
+    work.retain(|(host, _)| {
+        !*asleep
+            .entry(host.clone())
+            .or_insert_with(|| crate::falls_asleep::resting(host))
+    });
     if work.is_empty() {
         if checked {
             lock().state.status.last_check_at = now;

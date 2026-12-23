@@ -4,6 +4,7 @@ import {
   CONSOLE_NAME_MAX,
   addConsoleByAddress,
   consoleName,
+  profileAccentForHost,
   addressChoiceNeeded,
   profileNameForAddr,
   profileNameForHost,
@@ -272,5 +273,20 @@ describe("renaming a console (#1061)", () => {
     seed();
     useRosterStore.getState().rename("b", "Study");
     expect(profileNameForAddr("192.168.1.20:9113", useRosterStore.getState().profiles)).toBe("Study");
+  });
+});
+
+describe("a console's colour", () => {
+  const list = ["a", "b", "c", "d"].map((id, i) => profile({ id: `console-${id}`, host: `192.168.1.${10 + i}` }));
+  const colours = (l: PS5Profile[]) => Object.fromEntries(l.map((p) => [p.id, profileAccentForHost(p.host, l)]));
+  it("stays with it when the order changes, or its address does", () => {
+    const before = colours(list);
+    expect(colours([...list].reverse())).toEqual(before);
+    const moved = list.map((p) => (p.id === "console-b" ? { ...p, host: "10.0.0.9" } : p));
+    expect(colours(moved)).toEqual(before);
+  });
+  it("is nobody else's", () => {
+    expect(new Set(Object.values(colours(list))).size).toBe(4);
+    expect(profileAccentForHost("10.9.9.9", list)).toBeNull();
   });
 });
