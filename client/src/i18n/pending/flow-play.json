@@ -1,0 +1,48 @@
+{
+  "app": {
+    "pt_slow_720_body": {
+      "ar": "دقة 720p أكثر سلاسة للجميع. تُعاد الصورة خلال بضع ثوانٍ ويحتفظ الجميع بأماكنهم.",
+      "bn": "720p সবার জন্য বেশি মসৃণ। ছবি কয়েক সেকেন্ডের জন্য আবার শুরু হয় এবং সবাই নিজের জায়গা ধরে রাখে।",
+      "de": "720p läuft für alle flüssiger. Das Bild startet für ein paar Sekunden neu und alle behalten ihren Platz.",
+      "es": "720p va más fluido para todos. La imagen se reinicia unos segundos y todos conservan su sitio.",
+      "fa": "720p برای همه روان‌تر است. تصویر چند ثانیه از نو شروع می‌شود و همه جای خود را نگه می‌دارند.",
+      "fr": "Le 720p est plus fluide pour tout le monde. L'image redémarre quelques secondes et chacun garde sa place.",
+      "hi": "720p सबके लिए ज़्यादा स्मूद है। तस्वीर कुछ सेकंड के लिए फिर से शुरू होती है और सबकी जगह बनी रहती है।",
+      "hu": "A 720p mindenkinek simább. A kép pár másodpercre újraindul, és mindenki megtartja a helyét.",
+      "id": "720p lebih lancar untuk semua orang. Gambar dimulai ulang selama beberapa detik dan semua orang tetap di tempatnya.",
+      "it": "A 720p è più fluido per tutti. L'immagine riparte per qualche secondo e tutti mantengono il posto.",
+      "ja": "720pのほうが全員にとって滑らかです。映像は数秒間再開処理に入りますが、全員の席はそのままです。",
+      "ko": "720p가 모두에게 더 부드럽습니다. 화면이 몇 초 동안 다시 시작되며 모두 자리를 유지합니다.",
+      "pl": "720p działa płynniej dla wszystkich. Obraz uruchomi się ponownie na kilka sekund, a każdy zachowa swoje miejsce.",
+      "pt-BR": "Em 720p fica mais fluido para todos. A imagem reinicia por alguns segundos e todos mantêm o lugar.",
+      "ru": "720p идёт плавнее у всех. Картинка перезапустится на несколько секунд, и все сохранят свои места.",
+      "th": "720p ลื่นกว่าสำหรับทุกคน ภาพจะเริ่มใหม่ไม่กี่วินาทีและทุกคนยังอยู่ที่เดิม",
+      "tr": "720p herkes için daha akıcıdır. Görüntü birkaç saniyeliğine yeniden başlar ve herkes yerini korur.",
+      "vi": "720p mượt hơn cho mọi người. Hình ảnh khởi động lại trong vài giây và ai cũng giữ nguyên chỗ.",
+      "zh-CN": "720p 对所有人都更流畅。画面会重新启动几秒钟，每个人都保留自己的位置。",
+      "zh-TW": "720p 對所有人都更流暢。畫面會重新啟動幾秒鐘，每個人都保留自己的位置。"
+    },
+    "rp_err_start_720": {
+      "ar": "ابدأ بدقة 720p",
+      "bn": "720p-এ শুরু করুন",
+      "de": "Mit 720p starten",
+      "es": "Iniciar a 720p",
+      "fa": "شروع با 720p",
+      "fr": "Démarrer en 720p",
+      "hi": "720p पर शुरू करें",
+      "hu": "Indítás 720p-ben",
+      "id": "Mulai di 720p",
+      "it": "Avvia a 720p",
+      "ja": "720pで開始",
+      "ko": "720p로 시작",
+      "pl": "Uruchom w 720p",
+      "pt-BR": "Iniciar em 720p",
+      "ru": "Запустить в 720p",
+      "th": "เริ่มที่ 720p",
+      "tr": "720p olarak başlat",
+      "vi": "Bắt đầu ở 720p",
+      "zh-CN": "以 720p 启动",
+      "zh-TW": "以 720p 啟動"
+    }
+  }
+}

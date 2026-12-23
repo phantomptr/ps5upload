@@ -7,7 +7,7 @@ import { SendHelperButton } from "../../components/SendHelperButton";
 import { formatCode, playerColor } from "../../lib/joinProtocol";
 import { useTr } from "../../state/lang";
 import { RP_BITRATES, useRemotePlayStore } from "../../state/remotePlay";
-import { useRpQualityStore } from "../../state/rpQuality";
+import { above720, useRpQualityStore } from "../../state/rpQuality";
 import { PictureHereToggle, PlayOnTvNote } from "./PictureHere";
 import { FriendsPs5s } from "./FriendsPs5s";
 import { QrCode } from "./PhonePads";
@@ -687,6 +687,9 @@ export function PlayTogetherPanel({
   const lower = lowerForAll(state.guests, RP_BITRATES);
   const [lowerSeen, setLowerSeen] = useState<Set<number>>(() => new Set());
   const hasStream = useRemotePlayStore((s) => !!s.stream);
+  // A slow friend: 720p in one press, for this session (Settings keep what the host chose).
+  const can720 = useRemotePlayStore((s) => !!s.stream && above720(s));
+  const switching = useRpQualityStore((s) => !!s.switching);
   const lowerOffer = lower && !lowerSeen.has(lower.guest.id) ? lower : null;
   // The system share sheet (Messages, WhatsApp…), where the device has one: phones mostly.
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -1209,7 +1212,36 @@ export function PlayTogetherPanel({
         </div>
       )}
 
-      {slow && !lowerOffer && (
+      {slow && !lowerOffer && can720 && (
+        <div data-testid="pt-slow">
+          <Callout
+            tone="warn"
+            title={tr(
+              "pt_slow",
+              { name: friendName(tr, slow.name), ms: Math.round(slow.rttMs ?? 0) },
+              `${friendName(tr, slow.name)}'s connection is slow (${Math.round(slow.rttMs ?? 0)} ms).`,
+            )}
+            action={
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={switching}
+                onClick={() => void useRpQualityStore.getState().switchTo720()}
+                data-testid="pt-slow-720"
+              >
+                {tr("rp_busy_net_switch", undefined, "Switch to 720p")}
+              </Button>
+            }
+          >
+            {tr(
+              "pt_slow_720_body",
+              undefined,
+              "720p is smoother for everyone. The picture restarts for a few seconds and everyone keeps their place.",
+            )}
+          </Callout>
+        </div>
+      )}
+      {slow && !lowerOffer && !can720 && (
         <div data-testid="pt-slow">
           <Callout
             tone="warn"

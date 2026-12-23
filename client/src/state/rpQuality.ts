@@ -15,6 +15,11 @@ export function wasOffered(s: RemotePlayStream): boolean {
  *  the wait itself ("held") after about 5 minutes, so this is only the backstop. */
 export const SWITCH_FOR_MS = 7 * 60_000;
 
+/** 720p can be offered as the lower picture: what this app streams (or asked for last) is larger. */
+export function above720(s: { sessionQuality?: SessionQuality | null; prefs: { res: string } }): boolean {
+  return (s.sessionQuality?.res ?? s.prefs.res) !== "1280x720";
+}
+
 /** What is under way: `quality`, a switch to 720p; `restart`, Play again with other settings;
  *  `wait`, a plain Start waiting for the PS5 to free its last session. */
 export type SwitchKind = "quality" | "restart" | "wait";

@@ -149,6 +149,8 @@ test("the host invites, allows a friend, sees their delay and removes them", asy
   await expect(card.getByTestId("pt-player-status")).toHaveText("Playing");
   await expect(card.getByTestId("pt-player-delay")).toHaveAttribute("data-tone", "slow");
   await expect(panel.getByTestId("pt-slow")).toContainText("Ben's connection is slow (180 ms)");
+  // …with the fix in it, not a setting to go and find.
+  await expect(panel.getByTestId("pt-slow-720")).toHaveText("Switch to 720p");
 
   // Stopping Play with a friend in asks first; No keeps playing.
   await page.getByTestId("rp-toolbar").hover();

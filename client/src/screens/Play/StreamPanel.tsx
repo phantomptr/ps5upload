@@ -190,7 +190,7 @@ import { RpPasscodeBox } from "./RpPasscodeBox";
 import { pressClosedSettings, SETTINGS_OPENER, SettingsDrawer } from "./SettingsDrawer";
 import { CaptureVideo } from "./CaptureVideo";
 import { beforeRemotePlay, useRpBlockers } from "../../state/rpBlockers";
-import { useRpQualityStore } from "../../state/rpQuality";
+import { above720, useRpQualityStore } from "../../state/rpQuality";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -523,6 +523,7 @@ export function StreamPanel({
   const blockersHolding = useRpBlockers((s) => !!(s.held || s.waiting || s.pausing));
   const slotWait = useRpQualityStore((s) => !!s.switching);
   const startHeld = blockersChecking || slotWait;
+  const lastQuality = useRemotePlayStore((s) => s.lastQuality);
   const stats = useRemotePlayStore((s) => s.stats);
   const light = useRemotePlayStore((s) => s.light);
   const prefs = useRemotePlayStore((s) => s.prefs);
@@ -2296,6 +2297,17 @@ export function StreamPanel({
                 data-testid={errorHere.code === "keys" ? "rp-err-pair-again" : "rp-err-pairing-unknown"}
               >
                 {tr("rp_err_pairing_unknown_action", undefined, "Pair again")}
+              </Button>
+            ) : errorHere.code === "video_refused" && above720({ sessionQuality: lastQuality, prefs }) ? (
+              // For this session only: Settings keep the picture the person chose.
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={startHeld}
+                onClick={() => void start(false, undefined, { ...(lastQuality ?? {}), res: "1280x720" })}
+                data-testid="rp-err-start-720"
+              >
+                {tr("rp_err_start_720", undefined, "Start at 720p")}
               </Button>
             ) : sameUserEndMessage(tr, errorHere) ? (
               <SameUserEndAction />
