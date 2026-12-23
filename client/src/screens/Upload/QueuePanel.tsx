@@ -1600,9 +1600,9 @@ export function QueueRow({
             </span>
             {" · "}
             {tr(
-              "queue_waiting_for_wake_body",
+              "queue_waiting_for_wake_body2",
               undefined,
-              "The PS5 is in rest mode. This upload carries on by itself once the helper is back.",
+              "The PS5 is in rest mode. This carries on by itself once the helper is back.",
             )}
           </span>
         </div>

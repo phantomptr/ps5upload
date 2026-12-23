@@ -60,6 +60,7 @@ import {
 } from "../../state/transfer";
 import { useConnectionStore } from "../../state/connection";
 import { redeployWhyText, useRedeployWhy } from "../../state/redeployStatus";
+import { useConsoleWake } from "../../lib/useConsoleWake";
 import { log } from "../../state/logs";
 import { hostOf } from "../../lib/addr";
 import { Modal } from "../../components/Modal";
@@ -4681,6 +4682,7 @@ function PayloadReadinessBanner() {
   const helperTooOld = useConnectionStore((s) => s.helperTooOld);
   const host = useConnectionStore((s) => s.host);
   const redeployWhy = useRedeployWhy(host);
+  const wake = useConsoleWake(host);
   const navigate = useNavigate();
   if (status === "up") return null;
   // Asleep is not a fault: say so calmly, and that queued uploads wait for the wake.
@@ -4702,12 +4704,27 @@ function PayloadReadinessBanner() {
           </div>
           <div className="mt-0.5 text-[var(--color-muted)]">
             {tr(
-              "upload_rest_detail",
+              "upload_rest_detail2",
               undefined,
-              "Uploads wait for it to wake and carry on by themselves once the helper is back.",
+              "Uploads and installs wait for it to wake and carry on by themselves once the helper is back.",
             )}
           </div>
+          {wake.error && <div className="mt-1 text-xs text-[var(--color-bad)]">{wake.error}</div>}
         </div>
+        {wake.canWake && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="ms-auto shrink-0"
+            loading={wake.busy}
+            onClick={() => void wake.wake()}
+            data-testid="upload-rest-wake"
+          >
+            {wake.canSignIn
+              ? tr("power_action_wake_signin", undefined, "Wake & sign in")
+              : tr("power_action_wake", undefined, "Wake")}
+          </Button>
+        )}
       </div>
     );
   }

@@ -2332,14 +2332,18 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
   const hostAsleep = (addr: string) =>
     useConnectionStore.getState().runtimeByHost[hostOf(addr) || "_"]?.power === "rest";
 
-  /** Park an upload until its console wakes: pending, marked, nothing counted as a failure.
-   *  `why` (the failure that met the sleep, if any) is only logged. */
+  /** Park an upload, or an install that never reached the engine, until its console wakes:
+   *  pending, marked, nothing counted as a failure. `why` (the failure that met the sleep, if
+   *  any) is only logged; without one the row had not started. */
   const parkForWake = (item: QueueItem, why?: string | null) => {
     set((s) => ({
       items: patchItem(s.items, item.id, {
         status: "pending",
         waitingForWake: true,
-        interrupted: true,
+        interrupted: !!item.interrupted || (!!why && item.sourceKind !== "install"),
+        installPhase: null,
+        installPct: null,
+        installNote: null,
         live: undefined,
         bytesPerSec: 0,
         stalledForMs: null,
@@ -2411,10 +2415,10 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       await retakeEngineQueueHold(nh);
       if (!isLive()) return;
 
-      // The console is in rest mode: this upload waits for the wake instead of failing on
-      // a console that cannot answer (it resumes on the helper-up edge after it).
+      // The console is in rest mode: this row waits for the wake instead of failing on a
+      // console that cannot answer (it resumes on the helper-up edge after it). An install too:
+      // it has not been started, so nothing runs twice.
       if (
-        next.sourceKind !== "install" &&
         !next.attachJobId &&
         useUploadSettingsStore.getState().autoResume &&
         hostAsleep(next.addr)
@@ -2566,6 +2570,18 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
             shouldParkForWake(e, reason, message, hostAsleep(next.addr))
           ) {
             parkForWake(next, detail ?? message);
+            break drain;
+          }
+          // An install that fell asleep before the engine had a job for it was never handed to the
+          // PS5: it waits as well. One the engine has started never does (see above).
+          if (
+            next.sourceKind === "install" &&
+            autoResume &&
+            !current?.installJobId &&
+            !(e instanceof InstallItemError && e.result.noSpace) &&
+            hostAsleep(next.addr)
+          ) {
+            parkForWake(next, message);
             break drain;
           }
           const canRecover =
