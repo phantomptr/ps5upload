@@ -77,7 +77,7 @@ import { useRosterStore } from "../../state/roster";
 import { useGameView } from "./useGameView";
 import { installedAddons } from "./installedAddons";
 import { GamePackages } from "./GamePackages";
-import { CollectionCover } from "../Collection/CollectionCover";
+import { COVER_THUMB_PX, CollectionCover } from "../Collection/CollectionCover";
 import { CoverFrame, PlatformTag } from "../../components/GameIconFrame";
 import { ConsolesCard } from "./ConsolesCard";
 import { DrivesCard } from "./DrivesCard";
@@ -373,6 +373,20 @@ export default function GameHubScreen() {
     );
   }
 
+  // Any cover the engine knows lights the page; the framed picture is the PS5's own icon for a game
+  // that is only installed.
+  const cover = gv.view?.cover;
+  const knownCover = gv.view &&
+    cover && {
+      game_id: gv.view.title_id,
+      title: game.name,
+      local_cover: cover.startsWith("/api/collection/") ? "cover" : undefined,
+      cover_stamp: /[?&]v=([^&]+)/.exec(cover)?.[1],
+      cover_url: cover.startsWith("http") ? cover : undefined,
+      locations: gv.view.copies,
+    };
+  const collectionCover = game.source === "collection" ? knownCover : null;
+
   return (
     <div className="app-page">
       {launcher.dialogs}
@@ -393,8 +407,8 @@ export default function GameHubScreen() {
           onClose={() => setSharing(false)}
         />
       )}
-      {/* Hero: the framed cover beside a big title and the facts as chips, on
-          one glass panel (the reference's greeting panel, laid sideways). */}
+      {/* Hero: the framed cover beside a big title and the facts as chips, on a panel lit by the
+          cover's own colours. */}
       <div className="mb-4">
         <button
           type="button"
@@ -406,11 +420,14 @@ export default function GameHubScreen() {
           {tr("game_hub_back_games", undefined, "Back")}
         </button>
       </div>
-      <header className="glass relative mb-6 overflow-hidden rounded-[var(--radius-panel)] p-5 sm:p-7">
-        <div
-          aria-hidden
-          className="dot-texture pointer-events-none absolute -right-10 -top-10 h-64 w-96"
-        />
+      <header className="surface-panel play-stage mb-6 p-5 sm:p-7">
+        <div className="play-stage-light is-strong" aria-hidden data-testid="game-light">
+          {knownCover ? (
+            <CollectionCover game={knownCover} size={COVER_THUMB_PX} />
+          ) : (
+            <GameIcon host={host ?? ""} titleId={game.titleId} gamePath={game.path} alt="" size={120} rounded="" fill />
+          )}
+        </div>
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-7">
           <CoverFrame
             className="w-36 shrink-0 sm:w-44"
@@ -422,24 +439,10 @@ export default function GameHubScreen() {
               ) : null
             }
           >
-            {game.source === "collection" && gv.view?.cover ? (
+            {collectionCover ? (
               // The Collection's cover, with the same fallbacks as its cards (the IPC when the
               // window's own load is refused, then the initials): never a broken image.
-              <CollectionCover
-                className="h-full"
-                game={{
-                  game_id: gv.view.title_id,
-                  title: game.name,
-                  local_cover: gv.view.cover.startsWith("/api/collection/")
-                    ? "cover"
-                    : undefined,
-                  cover_stamp: /[?&]v=([^&]+)/.exec(gv.view.cover)?.[1],
-                  cover_url: gv.view.cover.startsWith("http")
-                    ? gv.view.cover
-                    : undefined,
-                  locations: gv.view.copies,
-                }}
-              />
+              <CollectionCover className="h-full" game={collectionCover} />
             ) : (
               <GameIcon
                 host={host ?? ""}
@@ -454,7 +457,7 @@ export default function GameHubScreen() {
           </CoverFrame>
 
           <div className="min-w-0 flex-1">
-            <h1 className="text-[1.875rem] leading-[1.08] font-bold tracking-[-0.035em] [overflow-wrap:anywhere] sm:text-[2.75rem]">
+            <h1 className="font-display text-[1.5rem] leading-[1.2] font-semibold tracking-[-0.02em] [overflow-wrap:anywhere] sm:text-[2.1rem]">
               {game.name}
             </h1>
             <div className="mt-4 flex flex-wrap items-center gap-2">

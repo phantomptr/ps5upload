@@ -609,6 +609,16 @@ async function fakeConsole(
         if (path === "/api/tailnet") return json(TS_APP);
         if (path === "/api/tailnet/via") return json({ via: "direct", latency_ms: 18.4 });
       }
+      // One game's page: this PS5 has it, and its cover is the library's.
+      const gameId = /^\/api\/games\/((?:PPSA|CUSA)9\d{4})$/.exec(path)?.[1];
+      const theGame = gameId && GAMES.find(([id]) => id === gameId);
+      if (theGame) {
+        const [id, title, platform, , version] = theGame;
+        return json({
+          title_id: id, title, platform, cover: `/api/collection/games/${id}/cover?v=1`, copies: [],
+          consoles: [{ host: HOST, read_at: Math.floor(Date.now() / 1000) - 240, installed: true, version, dlc_missing: [] }],
+        });
+      }
       switch (path) {
         case "/api/version":
           return json({ version: VERSION, caps: {} });
@@ -1057,6 +1067,12 @@ for (const lang of LANGS) {
         await expect(page.getByTestId("ask-wake")).toBeVisible();
         await page.waitForTimeout(500);
         await shot(page, "ask", theme);
+        await page.keyboard.press("Escape");
+        await page.goto("/games", { waitUntil: "domcontentloaded" });
+        await page.getByText("Ember Knights", { exact: true }).first().click();
+        await expect(page.getByTestId("game-light")).toBeAttached({ timeout: 20_000 });
+        await page.waitForTimeout(1200);
+        await shot(page, "game", theme);
       });
     });
 

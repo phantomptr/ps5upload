@@ -514,6 +514,13 @@ body {
 :root:is([data-theme="light"], [data-theme="peach"]) .play-stage-light {
   opacity: 0.16;
 }
+/* A page about one game: more of its colour. The text there is large or on solid chips. */
+.play-stage-light.is-strong {
+  opacity: 0.24;
+}
+:root:is([data-theme="light"], [data-theme="peach"]) .play-stage-light.is-strong {
+  opacity: 0.26;
+}
 .play-stage-art {
   inset-block: 0;
   inset-inline-end: 0;
