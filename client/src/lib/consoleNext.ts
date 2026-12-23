@@ -35,7 +35,7 @@ export type ConsoleState =
   | "ready";
 
 /** The one thing to press for a state; null when there is nothing this app can do. */
-export type ConsoleAction = "add" | "wake" | "send" | "pair" | null;
+export type ConsoleAction = "add" | "wake" | "find" | "send" | "pair" | null;
 
 export interface ConsoleNextInput {
   host: string;
@@ -133,11 +133,12 @@ function actionFor(state: ConsoleState, canWake: boolean): ConsoleAction {
   switch (state) {
     case "none":
       return "add";
-    // A sleeping PS5 can look like one that is not answering (lib/wakeState), so Wake is offered
-    // for both.
     case "rest":
-    case "away":
       return canWake ? "wake" : null;
+    // A sleeping PS5 can look like one that is not answering (lib/wakeState), so Wake comes first
+    // here too; looking for it is offered beside it.
+    case "away":
+      return canWake ? "wake" : "find";
     case "too-old":
     case "stopped":
     case "no-helper":
@@ -208,10 +209,10 @@ export function consoleNext(i: ConsoleNextInput, tr: Translator): ConsoleNext {
       return say(
         tr("gate_not_answering_title", undefined, "Your PS5 isn't answering"),
         tr(
-          "gate_not_answering_body",
+          "console_next_away",
           // The console's own menu path, as the wake setup already translates it.
           { path: tr("power_wake_req_restmode_path", undefined, REST_MODE_NETWORK_SETTING_PATH) },
-          "It is off, on another network, or in rest mode with its network features off. To reach it while it rests, turn them on in {path}.",
+          "It is off, on another network, its address changed, or it is in rest mode with its network features off. To reach it while it rests, turn them on in {path}.",
         ),
       );
     case "too-old": {

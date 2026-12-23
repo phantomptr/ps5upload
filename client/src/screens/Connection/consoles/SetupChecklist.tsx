@@ -8,6 +8,7 @@ import { Button } from "../../../components";
 import { useTr } from "../../../state/lang";
 import { checkConsole, closedPortText, payloadManagerReadyText, type ConsoleCheck } from "../../../lib/consoleCheck";
 import { useConnectionStore } from "../../../state/connection";
+import { LookForConsole } from "../../../components/LookForConsole";
 import { HelperSendStatus, useHelperSend } from "../../../components/HelperSendStatus";
 import { sendHelperTo } from "../../../state/helperSendRuntime";
 import { clearHelperStopped } from "../../../state/helperStopped";
@@ -226,6 +227,7 @@ export function SetupChecklist({
                 <Button size="sm" variant="secondary" loading={checking} onClick={() => void runCheck()} data-testid="consoles-check">
                   {tr("connection_check", undefined, "Check")}
                 </Button>
+                {status.power === "offline" ? <LookForConsole host={target} size="sm" /> : null}
               </div>
             </>
           ) : null}

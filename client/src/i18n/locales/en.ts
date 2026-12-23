@@ -12414,6 +12414,11 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "upload_reconnect_after_rest_hint": "On: when this PS5's helper is gone (rest mode, a restart, a crash), the app keeps trying to send it again by itself, so the helper, this PS5's fan threshold and your uploads come back without a press. Never into an open game or over a running transfer. Off: the app sends nothing by itself. It says the helper isn't running, with a Send helper button. Off by default.",
 "auto_bringup_hint_ps5_v2": "When this PS5's loader (elfldr, port 9021) is up and the helper isn't running, the app runs Quick bring-up by itself: this PS5's bring-up playlist if you set one, then the helper, then your auto-loader playlist. Once each time this PS5 starts; after rest mode the helper is sent again only if you switch that on under Rest mode. It waits about 90 seconds after the loader appears, so the console's own autoloader can finish first. Off by default.",
 "helper_gone_notice": "The PS5 is back on, but its helper isn't running. Send it when you want to use the PS5 here.",
+"console_next_away": "It is off, on another network, its address changed, or it is in rest mode with its network features off. To reach it while it rests, turn them on in {path}.",
+"look_for_console": "Look for it",
+"look_for_console_busy": "Looking…",
+"look_for_console_found": "Found it at a new address: switch to it at the top.",
+"look_for_console_none": "Not found on this network. Check that the PS5 is on, and on the same network as this device.",
 };
 
 export default en;

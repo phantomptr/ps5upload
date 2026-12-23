@@ -47,6 +47,8 @@ describe("what a console needs next", () => {
     expect(action({ power: "rest", canWake: true })).toBe("wake");
     expect(action({ power: "rest" })).toBeNull();
     expect(action({ power: "unreachable", canWake: true })).toBe("wake");
+    expect(action({ power: "unreachable" })).toBe("find");
+    expect(consoleNext(at({ power: "unreachable" }), tr).next).toContain("its address changed");
     expect(action({ power: "awake" })).toBe("send");
     expect(action({ power: "awake", stopped: true })).toBe("send");
     expect(action({ payloadStatus: "up", session: "needs_pairing" })).toBe("pair");

@@ -58,6 +58,9 @@ describe("what a console screen says while its console cannot be used", () => {
     expect(html).toContain("Features Available in Rest Mode");
     expect(html).toContain(">Wake<");
     expect(html).toContain("Open Connection");
+    // And its address may have changed: with or without Wake, it can be looked for from here.
+    expect(html).toContain("Look for it");
+    expect(view({ payloadStatus: "down", power: "unreachable" })).toContain("Look for it");
   });
 
   it("not let in yet: says so with Pair, instead of opening the screen as if it worked", () => {

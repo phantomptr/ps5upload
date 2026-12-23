@@ -7,10 +7,11 @@ import { useConnectionStore } from "../state/connection";
 import { useTr } from "../state/lang";
 import { usePairingStore } from "../state/pairing";
 import { Button } from "./Button";
+import { LookForConsole } from "./LookForConsole";
 import { SendHelperButton } from "./SendHelperButton";
 
-/** The button for what the selected console needs next (lib/consoleNext): Add, Wake, Send helper
- *  or Pair. Nothing when there is nothing to press. */
+/** The button for what the selected console needs next (lib/consoleNext): Add, Wake, Look for
+ *  it, Send helper or Pair. Nothing when there is nothing to press. */
 export function ConsoleNextAction({ next, wide = false }: { next: ConsoleNext; wide?: boolean }) {
   const tr = useTr();
   const navigate = useNavigate();
@@ -25,7 +26,15 @@ export function ConsoleNextAction({ next, wide = false }: { next: ConsoleNext; w
         </Button>
       );
     case "wake":
-      return <WakeButton host={host} wide={wide} />;
+      if (next.state !== "away") return <WakeButton host={host} wide={wide} />;
+      return (
+        <div className={`flex flex-wrap items-start justify-center gap-2 ${wide ? "w-full" : ""}`}>
+          <WakeButton host={host} wide={wide} />
+          <LookForConsole host={host} wide={wide} />
+        </div>
+      );
+    case "find":
+      return <LookForConsole host={host} variant="primary" wide={wide} />;
     case "send":
       return <SendHelperButton wide={wide} />;
     case "pair":
