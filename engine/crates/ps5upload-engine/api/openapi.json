@@ -61647,7 +61647,7 @@
     },
     "/api/save-backup": {
       "get": {
-        "description": "`GET /api/save-backup` — `{settings, status}`.",
+        "description": "`GET /api/save-backup` — `{settings, status, suggested_dir}` (`suggested_dir`: the folder to\noffer while none is chosen; \"\" for none).",
         "responses": {
           "200": {
             "content": {
