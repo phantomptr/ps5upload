@@ -101,6 +101,7 @@ import { answerInstallAsk, registerInstallAskHost, useInstallAskStore } from "./
 import { useToastStore } from "./toasts";
 import { useLogsStore } from "./logs";
 import { usePkgStorageStore } from "../lib/pkgStorage";
+import { installNeedBytes } from "../lib/installSpace";
 import {
   listVolumes,
   fsMkdir,
@@ -760,6 +761,8 @@ describe("withSpaceCause (0x80B21104 with a full install drive)", () => {
     expect(o.errMessage).not.toMatch(/Internal storage/);
     expect(o.errMessage).toMatch(/Installation location/);
     expect(o.installed).toBe(false);
+    // The row's Make room opens on the drive that is short.
+    expect(o.room).toEqual({ neededBytes: installNeedBytes(216 * GB), drive: "/mnt/ext1" });
   });
 
   it("keeps the message when every install drive has room", async () => {

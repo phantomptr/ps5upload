@@ -149,6 +149,46 @@ describe("Queue panel", () => {
     expect(row(folderRow)).not.toContain('data-testid="queue-convert-first"');
   });
 
+  it("a row that failed for lack of room leads with Make room, and an upload can go to another drive", () => {
+    const failedRow = (over: Record<string, unknown>) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <QueueRow
+            item={item({
+              id: "s",
+              sourceKind: "file",
+              sourcePath: "/g/big.bin",
+              displayName: "big.bin",
+              resolvedDest: "/data/homebrew/big.bin",
+              addr: "10.0.0.2:9113",
+              status: "failed",
+              error: "no room",
+              ...over,
+            })}
+            onMoveUp={noop}
+            onMoveDown={noop}
+            onRemove={noop}
+            onCancel={noop}
+            onRetry={noop}
+            onRetryViaUpload={noop}
+          />
+        </MemoryRouter>,
+      );
+    const full = failedRow({ errorReason: "preflight_insufficient_space" });
+    expect(full).toContain('data-testid="queue-make-room"');
+    expect(full).toContain("Use another drive");
+    expect(full).toContain("Retry");
+    // Inside a game image, freeing the drive does not help.
+    expect(failedRow({ errorReason: "preflight_insufficient_space_image" })).not.toContain("queue-make-room");
+    const install = failedRow({
+      sourceKind: "install",
+      install: { via: "library", path: "/p.pkg" },
+      noSpace: { neededBytes: 1, drive: "internal" },
+    });
+    expect(install).toContain('data-testid="queue-make-room"');
+    expect(install).not.toContain("Use another drive");
+  });
+
   it("offers Pause on a sending upload, not once its pkg is installing", () => {
     const pkg = (over: Record<string, unknown>) =>
       item({

@@ -102,12 +102,14 @@ import { RarPasswordPrompt } from "./RarPasswordPrompt";
 import { rarPasswordProblem } from "../../lib/rarPassword";
 import { partialUploadPath } from "../../lib/partialUpload";
 import { offersConflictActions } from "../../lib/destinationConflict";
+import { mayGoElsewhere, roomNeededFor, type RoomNeeded } from "../../lib/rowSpace";
+import { spacePlanLink } from "../../lib/spacePlan";
 import { UploadElsewhereDialog } from "./UploadElsewhereDialog";
 import { isStreamUnreachableError } from "../../lib/networkFix";
 import { streamInstallFailHelp } from "../../lib/streamInstallHint";
 import { convertFirstState, type WorkshopHandOver } from "../../lib/convertFirst";
 import { progressFigures, resumedShown } from "../../lib/resumedProgress";
-import { useInRouterContext, useNavigate } from "react-router";
+import { useInRouterContext, useLocation, useNavigate } from "react-router";
 import { NetworkFixActions } from "../InstallPackage/NetworkFixActions";
 import { archiveChoosable } from "../../lib/archiveChoice";
 import { ArchiveChooseCard, ArchiveChoiceText } from "./ArchiveChooseCard";
@@ -1754,6 +1756,12 @@ export function QueueRow({
               ? { id: item.id, addr: item.addr, dest: item.resolvedDest }
               : undefined
           }
+          // No room: Retry alone fails the same way until something is freed or it goes elsewhere.
+          room={roomNeededFor(item) ?? undefined}
+          elsewhere={
+            mayGoElsewhere(item) ? { id: item.id, addr: item.addr, dest: item.resolvedDest } : undefined
+          }
+          name={rowName}
           // An install has its own retry choices below; an upload re-runs from here.
           onRetry={
             isInstall
@@ -2275,7 +2283,6 @@ export function DestinationConflictActions({
   const { confirm, dialog } = useConfirm();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
   const replace = async () => {
     const ok = await confirm({
       title: tr("queue_conflict_replace_title", undefined, "Replace it on the PS5?"),
@@ -2317,17 +2324,65 @@ export function DestinationConflictActions({
         >
           {tr("queue_conflict_replace", undefined, "Replace")}
         </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          leftIcon={<FolderInput size={12} />}
+        <UploadElsewhereButton
+          id={id}
+          addr={addr}
+          dest={dest}
           disabled={busy}
-          onClick={() => setPicking(true)}
-          data-testid="queue-conflict-elsewhere"
-        >
-          {tr("queue_conflict_elsewhere", undefined, "Upload somewhere else")}
-        </Button>
+          label={tr("queue_conflict_elsewhere", undefined, "Upload somewhere else")}
+        />
       </div>
+      {failed && <p className="text-xs text-[var(--color-bad)]">{failed}</p>}
+    </div>
+  );
+}
+
+/** Opens Clean up's planner with this row's size and drive filled in, and a way back here. */
+function MakeRoomButton({ room, name }: { room: RoomNeeded; name: string }) {
+  const tr = useTr();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  return (
+    <Button
+      variant="primary"
+      size="sm"
+      onClick={() => navigate(spacePlanLink({ ...room, retry: { kind: "back", to: pathname, label: name } }))}
+      data-testid="queue-make-room"
+    >
+      {tr("cleanup_plan_open", undefined, "Make room")}
+    </Button>
+  );
+}
+
+/** Picks another folder on the PS5 for a failed upload, and sends it there. */
+function UploadElsewhereButton({
+  id,
+  addr,
+  dest,
+  label,
+  disabled,
+}: {
+  id: string;
+  addr: string;
+  dest: string;
+  label: string;
+  disabled?: boolean;
+}) {
+  const tr = useTr();
+  const [picking, setPicking] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <>
+      <Button
+        variant="secondary"
+        size="sm"
+        leftIcon={<FolderInput size={12} />}
+        disabled={disabled}
+        onClick={() => setPicking(true)}
+        data-testid="queue-conflict-elsewhere"
+      >
+        {label}
+      </Button>
       {failed && <p className="text-xs text-[var(--color-bad)]">{failed}</p>}
       {picking && (
         <UploadElsewhereDialog
@@ -2350,7 +2405,7 @@ export function DestinationConflictActions({
           }}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -2360,14 +2415,34 @@ function FailedRowErrorCard({
   detail,
   onRetry,
   conflict,
+  room,
+  elsewhere,
+  name,
 }: {
   rawError: string;
   reason: string | null;
   detail: string | null;
   onRetry?: () => void;
   conflict?: { id: string; addr: string; dest: string };
+  /** It failed for lack of room: offers Make room. */
+  room?: RoomNeeded;
+  /** An upload that can go to another folder instead. */
+  elsewhere?: { id: string; addr: string; dest: string };
+  /** The row's name, for the way back from the planner. */
+  name: string;
 }) {
   const tr = useTr();
+  const inRouter = useInRouterContext();
+  const retry = onRetry && (
+    <Button
+      variant="secondary"
+      size="sm"
+      leftIcon={<RotateCcw size={12} />}
+      onClick={onRetry}
+    >
+      {tr("queue_retry_item", undefined, "Retry")}
+    </Button>
+  );
   // Names Replace / Upload somewhere else only where those buttons are shown.
   const humanized = humanizeJobErrorReason(reason ?? undefined, { conflictActions: !!conflict });
   // Without a reason code the raw error is still said for a person first.
@@ -2381,15 +2456,19 @@ function FailedRowErrorCard({
         action={
           conflict ? (
             <DestinationConflictActions {...conflict} />
-          ) : onRetry && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<RotateCcw size={12} />}
-              onClick={onRetry}
-            >
-              {tr("queue_retry_item", undefined, "Retry")}
-            </Button>
+          ) : room ? (
+            <>
+              {inRouter && <MakeRoomButton room={room} name={name} />}
+              {elsewhere && (
+                <UploadElsewhereButton
+                  {...elsewhere}
+                  label={tr("queue_space_elsewhere", undefined, "Use another drive")}
+                />
+              )}
+              {retry}
+            </>
+          ) : (
+            retry
           )
         }
         detail={

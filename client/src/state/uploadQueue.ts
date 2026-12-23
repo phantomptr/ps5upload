@@ -124,6 +124,7 @@ import {
 } from "./consoleQueueBridge";
 import { takeMeshLock } from "./mesh";
 import { useToastStore } from "./toasts";
+import { mayGoElsewhere, type RoomNeeded } from "../lib/rowSpace";
 import { trStatic } from "../lib/trStatic";
 import { fpkg } from "../api/fpkg";
 import { ensurePayloadCurrent } from "../lib/ensurePayloadCurrent";
@@ -286,6 +287,9 @@ export interface QueueItem {
   /** Install-only: the failure is the PS5 not reaching this computer for a stream (said by the
    *  engine, so true whatever language `error` is in): the row offers the firewall fix. */
   streamUnreachable?: boolean;
+  /** The install failed, or was not started, for lack of room on the PS5: the row offers to make
+   *  room. (An upload that ran out of room says so in `errorReason`.) */
+  noSpace?: RoomNeeded | null;
   /** Pkg-only: run the installer once the .pkg upload commits (default on —
    *  staging a pkg exists to install it). Mirrors installSettings, captured at
    *  add time so toggling the default mid-queue doesn't disturb queued rows. */
@@ -561,8 +565,9 @@ interface QueueState {
    *  is there and runs the row again. A folder whose files all arrived is moved into place and
    *  checked rather than sent again. Throws with the console's reason when the delete fails. */
   replaceDestination: (id: string) => Promise<void>;
-  /** The same row, sent into `folder` on the PS5 instead (under the name it had). What the
-   *  failed attempt left in the old place is removed. False when the row is not such a row. */
+  /** A row whose destination is taken or whose drive is full (`mayGoElsewhere`), sent into
+   *  `folder` on the PS5 instead (under the name it had). What the failed attempt left in the old
+   *  place is removed. False when the row is not such a row. */
   uploadElsewhere: (id: string, folder: string) => boolean;
   /** Re-drive one console's uploads that FAILED on a recoverable
    *  (connection-class) error, then restart that console's drain loop.
@@ -777,6 +782,16 @@ export function installKey(r: InstallRequest): string {
 class InstallItemError extends Error {
   constructor(readonly result: InstallResult) {
     super(result.message || "The install didn't complete.");
+  }
+}
+
+/** A package uploaded, then not installed for lack of room. */
+class PkgNoSpaceError extends PostUploadStepError {
+  constructor(
+    message: string,
+    readonly room: RoomNeeded,
+  ) {
+    super(message);
   }
 }
 
@@ -2109,9 +2124,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
               // the auto-recovery loop must not re-run this item — that would
               // re-upload the whole package (a user watched a 5.93 GiB update
               // restart itself six seconds after an install error, unasked).
-              throw new PostUploadStepError(
-                r.errMessage || trStatic("pkg.rejected", "The install was rejected."),
-              );
+              const why = r.errMessage || trStatic("pkg.rejected", "The install was rejected.");
+              throw r.room ? new PkgNoSpaceError(why, r.room) : new PostUploadStepError(why);
             }
           } catch (e) {
             // Whatever went wrong here (a rival install, a refused start, the engine gone), the
@@ -2368,6 +2382,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           installPct: null,
           installProgress: null,
           installNote: null,
+          noSpace: null,
           startedAt,
           // Reset live counters so a previously-failed-then-retried
           // item starts the bar + speed readout from zero instead
@@ -2521,6 +2536,12 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 ...(isInstall && e instanceof InstallItemError && e.result.streamUnreachable
                   ? { streamUnreachable: true }
                   : {}),
+                noSpace:
+                  (e instanceof InstallItemError
+                    ? e.result.noSpace
+                    : e instanceof PkgNoSpaceError
+                      ? e.room
+                      : null) ?? null,
               }),
             }));
             scheduleSave();
@@ -3428,7 +3449,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
 
     uploadElsewhere(id, folder) {
       const item = get().items.find((candidate) => candidate.id === id);
-      if (!item || !offersConflictActions(item) || !folder.trim() || replacingRows.has(id)) return false;
+      if (!item || !mayGoElsewhere(item) || !folder.trim() || replacingRows.has(id)) return false;
       const resolvedDest = destInFolder(item.resolvedDest, folder);
       if (resolvedDest === item.resolvedDest) return false;
       set((s) => ({

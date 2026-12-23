@@ -6383,6 +6383,7 @@ queue_partial_kept: "What was sent is kept on the PS5 as {path}, so Retry contin
 queue_partial_delete: "Delete partial file",
 queue_conflict_replace: "Replace",
 queue_conflict_elsewhere: "Upload somewhere else",
+queue_space_elsewhere: "Use another drive",
 queue_conflict_elsewhere_stale: "This item already started again; check it in the queue.",
 queue_conflict_replace_title: "Replace it on the PS5?",
 queue_conflict_replace_body: "Replace {path} on the PS5? The copy there is deleted.",

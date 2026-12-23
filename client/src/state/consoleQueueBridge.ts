@@ -5,6 +5,7 @@
 import type { PkgRename } from "../api/pkgName";
 import type { ExternalPkg } from "../api/ps5";
 import { hostOf } from "../lib/addr";
+import type { RoomNeeded } from "../lib/rowSpace";
 import type { LinkInstallMode } from "./linkInstallPrefs";
 import type { AddQueueItem } from "./uploadQueue";
 
@@ -33,6 +34,8 @@ export interface InstallResult {
   stagedFallbackRecommended?: boolean;
   /** The PS5 could not reach this computer to fetch the package: the row offers the firewall fix. */
   streamUnreachable?: boolean;
+  /** There was too little room for it: how much, on which drive (lib/rowSpace). */
+  noSpace?: RoomNeeded;
 }
 
 /** The numbers behind an install's percentage, so the queue row can show

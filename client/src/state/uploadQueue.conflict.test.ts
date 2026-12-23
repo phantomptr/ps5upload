@@ -165,6 +165,12 @@ describe("Upload somewhere else", () => {
     expect(startHost).toHaveBeenCalledWith(HOST, { onlyIds: ["r"] });
   });
 
+  it("takes a row whose drive is full to another one", () => {
+    useUploadQueueStore.setState({ items: [row({ errorReason: "preflight_insufficient_space" })] });
+    expect(useUploadQueueStore.getState().uploadElsewhere("r", "/mnt/ext1/homebrew")).toBe(true);
+    expect(item()).toMatchObject({ status: "pending", resolvedDest: "/mnt/ext1/homebrew/Game" });
+  });
+
   it("refuses the folder it is already in", () => {
     useUploadQueueStore.setState({ items: [row()] });
     expect(useUploadQueueStore.getState().uploadElsewhere("r", "/data/homebrew")).toBe(false);

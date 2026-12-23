@@ -39,14 +39,17 @@ import { formatBytes } from "../lib/format";
 import {
   appSizeHintText,
   installDrives,
+  installNeedBytes,
   installSpaceFailureText,
   installSpaceWarningText,
+  shortInstallDrives,
   spaceNeedsAsking,
   SONY_NO_SPACE,
   SPACE_SUSPECT_CODES,
   spaceCheckLogLine,
   type InstallDrive,
 } from "../lib/installSpace";
+import type { RoomNeeded } from "../lib/rowSpace";
 import { spacePlanLink } from "../lib/spacePlan";
 import {
   startLinkDownload,
@@ -586,7 +589,17 @@ export async function withSpaceCause(
   if (!(st.metrics.total_bytes > 0) && (st.code >>> 0) !== SONY_NO_SPACE) return outcome;
   const drives = await readInstallDrives(host);
   const text = installSpaceFailureText(st.code, drives ?? [], st.metrics.total_bytes);
-  return text ? { ...outcome, errMessage: text } : outcome;
+  return text
+    ? { ...outcome, errMessage: text, room: roomForInstall(st.metrics.total_bytes, drives) }
+    : outcome;
+}
+
+/** What to free for a package that didn't fit, on a drive that is short of it (which drive the PS5
+ *  installs to is not known): internal storage unless only another one is short. */
+function roomForInstall(pkgBytes: number, drives?: readonly InstallDrive[] | null): RoomNeeded {
+  const short = shortInstallDrives(drives ?? [], pkgBytes);
+  const other = short.some((d) => d.kind === "internal") ? undefined : short[0];
+  return { neededBytes: pkgBytes > 0 ? installNeedBytes(pkgBytes) : 0, drive: other?.path ?? "internal" };
 }
 
 export type PkgStatus = "idle" | "queued" | "uploading" | "installing";
@@ -1564,6 +1577,8 @@ export interface PkgInstallOutcome {
   streamUnreachable?: boolean;
   /** It never started: it looked too big and nobody said to go on. */
   noSpace?: boolean;
+  /** Not installed for lack of room: what to free, for the row's Make room button. */
+  room?: RoomNeeded;
   /** The person stopped it. Not a failure to report. */
   stopped?: boolean;
 }
@@ -2578,7 +2593,7 @@ export async function runPkgInstall(
       const warning = await declinedForSpace(host, name, expected.size);
       if (warning) {
         useTaskStore.getState().finishTask(taskId, "cancelled", { detail: warning });
-        return { installed: false, mayNotLaunch: false, errMessage: warning, noSpace: true };
+        return { installed: false, mayNotLaunch: false, errMessage: warning, noSpace: true, room: roomForInstall(expected.size) };
       }
     }
 
@@ -3311,6 +3326,7 @@ const makePkgLibraryStore = () =>
           stagedRefused,
           netDiag,
           noSpace,
+          room,
           stopped,
         } = await runPkgInstall(
           host,
@@ -3372,7 +3388,7 @@ const makePkgLibraryStore = () =>
               retry: { kind: "pkg", path, label },
             }),
           });
-          outcome = { ok: false, message: mainErr };
+          outcome = { ok: false, message: mainErr, ...(room ? { noSpace: room } : {}) };
           return outcome;
         }
 
@@ -3398,7 +3414,7 @@ const makePkgLibraryStore = () =>
           );
           outcome = { ok: true, unverified: true as const, message: mainErr };
         } else {
-          outcome = { ok: false, message: mainErr || installRejectedText() };
+          outcome = { ok: false, message: mainErr || installRejectedText(), ...(room ? { noSpace: room } : {}) };
           // Failed verdict → the pkg was KEPT on the PS5 (never deleted on a
           // non-confirmed install), so re-running the install is the natural
           // next step. The engine resolves the install synchronously, so there
@@ -4077,7 +4093,8 @@ const makePkgLibraryStore = () =>
 
         // Too big for any drive? The size is an estimate, so the person decides.
         const spaceWarning = await declinedForSpace(host, label, totalBytes, 0, head.app_size_gib);
-        if (spaceWarning) return finishStreamTask({ ok: false, message: spaceWarning });
+        if (spaceWarning)
+          return finishStreamTask({ ok: false, message: spaceWarning, noSpace: roomForInstall(totalBytes) });
 
         // 2. One call to the unified install endpoint. The engine creates the
         //    pkg-host serving session, hands the URL to the daemon, and verifies
@@ -4216,6 +4233,7 @@ const makePkgLibraryStore = () =>
           ok: false,
           stagedFallbackRecommended: true,
           ...(outcome.streamUnreachable ? { streamUnreachable: true } : {}),
+          ...(outcome.room ? { noSpace: outcome.room } : {}),
           message: outcome.errMessage || trStatic("pkg.not_complete", "The install didn't complete."),
         });
       } catch (e) {
@@ -4325,7 +4343,7 @@ const makePkgLibraryStore = () =>
       try {
         // The copy lands on internal storage first, then the install on the PS5's install drive.
         const spaceWarning = await declinedForSpace(host, label, pkg.size ?? 0, pkg.size ?? 0);
-        if (spaceWarning) return { ok: false, message: spaceWarning };
+        if (spaceWarning) return { ok: false, message: spaceWarning, noSpace: roomForInstall(pkg.size ?? 0) };
         // Copy USB → internal, then install from there. We do NOT install
         // directly from the USB path: handing Sony's installer a `/mnt/usb…`
         // package registers it as a BGFT *download task* that streams the pkg off
@@ -4570,7 +4588,7 @@ const makePkgLibraryStore = () =>
         // In-place install of a pkg the user pointed at on the console's disk
         // (e.g. from the File System browser). It's THEIR file at THEIR path, not
         // a staging copy we made — never delete it. deleteStaging: false.
-        const { installed, mayNotLaunch, unverified, errMessage } = await runPkgInstall(
+        const { installed, mayNotLaunch, unverified, errMessage, room } = await runPkgInstall(
           host,
           path,
           null,
@@ -4588,6 +4606,7 @@ const makePkgLibraryStore = () =>
           : {
               ok: false,
               message: errMessage || installRejectedText(),
+              ...(room ? { noSpace: room } : {}),
             };
       } catch (e) {
         return { ok: false, message: pkgError(e) };
