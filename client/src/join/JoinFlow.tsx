@@ -398,7 +398,7 @@ export function JoinFlow({
             {tr("rooms_watch_ask", undefined, "Ask to watch")}
           </button>
         )}
-        {linked && <OtherWays appLink={joinAppLink(location.href)} app={app} onPs5={toPs5} />}
+        {linked && <OtherWays appLink={typeof location === "undefined" ? "" : joinAppLink(location.href)} app={app} onPs5={toPs5} />}
         {/* A room is picked from the website's Rooms list: Cancel goes back to it. */}
         {room && (
           <button
