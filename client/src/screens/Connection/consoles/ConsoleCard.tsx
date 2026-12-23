@@ -28,7 +28,8 @@ import { useRemoveConsole } from "../../../lib/useRemoveConsole";
 import { useTr, type Translator } from "../../../state/lang";
 import { useHostRuntime, useConnectionStore } from "../../../state/connection";
 import { useRosterStore, type PS5Profile } from "../../../state/roster";
-import { helperSendFor, useHelperSendStore } from "../../../state/helperSend";
+import type { HelperSendState } from "../../../state/helperSend";
+import { HelperSendStatus, useHelperSend } from "../../../components/HelperSendStatus";
 import { useHelperStopped } from "../../../state/helperStopped";
 import { sendHelperTo } from "../../../state/helperSendRuntime";
 import { useHelperAutoUpdateStore, type AutoUpdateView } from "../../../state/helperAutoUpdate";
@@ -37,6 +38,7 @@ import { meshFor, pollMesh, useMeshStore } from "../../../state/mesh";
 import { consoleOnTailnet } from "../../../state/useTailnet";
 import { useConsoleWake } from "../../../lib/useConsoleWake";
 import { cleanConsoleAddress, consoleAddr, hostOf } from "../../../lib/addr";
+import { consoleStateLabel } from "../../../lib/consoleNext";
 import { ps5SettingsLink } from "../../Settings/settingsTabs";
 import {
   allowList,
@@ -53,7 +55,10 @@ import { useHelperReplaceGuard } from "../useHelperReplaceGuard";
 import { OnPausedSwitch } from "../TailnetBits";
 import TailnetPanel from "../TailnetPanel";
 import { cardStatus, isTailnetIp, showChecklist, type CardStatus } from "./model";
+import { AfterRestartRow } from "./AfterRestartRow";
+import { ReachRow } from "./ReachRow";
 import { SetupChecklist } from "./SetupChecklist";
+import { WakeRow } from "./WakeRow";
 import { ElfldrFirstCallout } from "./setupBits";
 import { TrustedDevices, AskRows } from "./TrustedDevices";
 import { InviteSheet } from "./InviteSheet";
@@ -64,9 +69,9 @@ import { consoleBusy } from "../../../lib/usePoll";
 // ---- words ----
 
 export function statusLine(tr: Translator, s: CardStatus): string {
-  if (s.power === "rest") return tr("cs_card_rest", undefined, "In rest mode");
-  if (s.power === "offline") return tr("cs_card_offline", undefined, "Not reachable");
-  if (s.power === "unknown") return tr("cs_card_checking", undefined, "Checking…");
+  if (s.power === "rest") return consoleStateLabel("rest", tr);
+  if (s.power === "offline") return consoleStateLabel("away", tr);
+  if (s.power === "unknown") return consoleStateLabel("checking", tr);
   if (s.path.kind === "tailscale") {
     return s.path.via === "direct"
       ? tr("cs_card_via_tailscale_direct", { ip: s.path.addr }, "Online · Tailscale {ip}, direct")
@@ -88,12 +93,18 @@ function helperChip(tr: Translator, s: CardStatus): { text: string; tone: "good"
       return { text: tr("cs_card_helper_newer", { v }, "Helper {v} · newer than this app"), tone: "neutral" };
     case "sending":
       return { text: tr("cs_card_helper_sending", undefined, "Sending the helper…"), tone: "accent" };
+    case "starting":
+      return { text: consoleStateLabel("helper-starting", tr), tone: "accent" };
     case "pairing":
-      return { text: tr("cs_card_helper_pairing", undefined, "Helper runs · waiting to let this device in"), tone: "warn" };
+      return { text: consoleStateLabel("pairing", tr), tone: "warn" };
     case "stopped":
-      return { text: tr("cs_card_helper_stopped", undefined, "Helper stopped by you"), tone: "neutral" };
+      return { text: consoleStateLabel("stopped", tr), tone: "neutral" };
     case "missing":
-      return { text: tr("cs_card_helper_missing", undefined, "Helper not running"), tone: "warn" };
+      return {
+        text: consoleStateLabel("no-helper", tr),
+        // A sleeping or absent PS5 has no helper either: that is not one more fault.
+        tone: s.power === "online" ? "warn" : "neutral",
+      };
     case "old":
       return {
         text: tr("cs_card_helper_old", undefined, "An older helper is running · send the helper to replace it"),
@@ -163,43 +174,6 @@ function dotClass(s: CardStatus): string {
 }
 
 // ---- the ways to reach it ----
-
-function ReachRow({
-  icon,
-  label,
-  value,
-  note,
-  control,
-  muted = false,
-  children,
-  testId,
-}: {
-  icon: ReactNode;
-  label: string;
-  value?: ReactNode;
-  note?: ReactNode;
-  control?: ReactNode;
-  muted?: boolean;
-  children?: ReactNode;
-  testId: string;
-}) {
-  return (
-    <li className={`py-2.5 ${muted ? "opacity-70" : ""}`} data-testid={testId}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--color-surface-3)] text-[var(--color-muted)]" aria-hidden>
-          {icon}
-        </span>
-        <div className="min-w-0 flex-1 basis-40">
-          <div className="text-xs font-medium text-[var(--color-muted)]">{label}</div>
-          {value ? <div className="min-w-0 break-words text-sm">{value}</div> : null}
-        </div>
-        {control ? <div className="flex shrink-0 flex-wrap items-center gap-2">{control}</div> : null}
-      </div>
-      {note ? <div className="mt-1 ps-11 text-xs text-[var(--color-muted)]">{note}</div> : null}
-      {children ? <div className="mt-2 ps-0 sm:ps-11">{children}</div> : null}
-    </li>
-  );
-}
 
 /** The home address, editable in place. Always tried first. */
 function HomeAddress({
@@ -476,7 +450,13 @@ export interface ConsoleCardViewProps {
   checklist: ReactNode;
   tailnetPanel: ReactNode;
   trusted: ReactNode;
+  /** Waking it from rest mode: whether it is set up, and the set-up itself. */
+  wakeRow?: ReactNode;
+  /** What brings the helper back after a restart. */
+  restartRow?: ReactNode;
   stop: ReactNode;
+  /** The helper send to this console: its step, its failure, or how long it waits. */
+  send?: HelperSendState | null;
   onResend: () => void;
   onWake: () => void;
   onSettings: () => void;
@@ -501,6 +481,9 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
   const asks = p.mesh?.asks ?? [];
   const trustedCount = p.mesh ? p.mesh.devices.filter((d) => !d.blocked).length : null;
   const up = s.helper === "match" || s.helper === "update" || s.helper === "newer";
+  // The button stays while its send runs (it used to vanish), and says how that send goes: the
+  // checklist, which says it otherwise, is hidden on a card that is ready.
+  const sending = s.helper === "sending" && s.ready;
   return (
     <article
       className="rounded-[var(--radius-panel)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] p-4 shadow-[var(--edge-highlight),var(--shadow-1)] sm:p-5"
@@ -599,6 +582,8 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
             panel={p.tailnetPanel}
           />
           <InternetRow />
+          {p.wakeRow}
+          {p.restartRow}
         </ul>
       </section>
 
@@ -615,12 +600,14 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
             {tr("cs_card_invite", undefined, "Invite a device")}
           </Button>
         ) : null}
-        {up || s.helper === "pairing" ? (
+        {up || sending || s.helper === "pairing" ? (
           <Button
             size="sm"
             // An older helper is the one thing on this card that asks for a press (#941).
             variant={s.helper === "update" ? "primary" : "secondary"}
             leftIcon={s.helper === "update" ? <RefreshCw size={13} /> : <Send size={13} />}
+            loading={sending}
+            disabled={sending || !!p.send?.hold}
             onClick={p.onResend}
             data-testid="consoles-resend"
             data-update={s.helper === "update" || undefined}
@@ -640,6 +627,12 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
           {tr("connection_ps5_settings_open", undefined, "Settings for this PS5")}
         </Button>
       </div>
+      {showChecklist(s) || p.send?.needsPairing ? null : <HelperSendStatus host={p.profile.host} send={p.send ?? null} className="mt-2" />}
+      {s.power === "rest" && !p.canWake ? (
+        <p className="mt-2 text-xs text-[var(--color-muted)]" data-testid="console-card-wake-missing">
+          {tr("cs_card_wake_not_set_up", undefined, "Wake it with the controller. Once it is on, you can set up Wake here.")}
+        </p>
+      ) : null}
       {p.wakeError ? (
         <p role="alert" className="mt-2 text-xs text-[var(--color-bad)]">
           {p.wakeError}
@@ -707,7 +700,7 @@ export function ConsoleCard({
   const setNotes = useRosterStore((s) => s.setNotes);
   const updateHost = useRosterStore((s) => s.updateHost);
   const stopped = useHelperStopped(host);
-  const send = useHelperSendStore((st) => helperSendFor(st, host));
+  const send = useHelperSend(host);
   const autoUpdate = useHelperAutoUpdateStore((st) => st.byHost[hostOf(host)]);
   const redeployWhy = useRedeployWhy(host);
   const mesh = useMeshStore((s) => meshFor(s, host));
@@ -816,7 +809,10 @@ export function ConsoleCard({
         }
         tailnetPanel={<TailnetPanel host={host} startTest={testNonce} />}
         trusted={<TrustedDevices host={host} consoleName={profile.name} state={up ? mesh.state : null} />}
+        wakeRow={<WakeRow host={host} power={status.power} />}
+        restartRow={<AfterRestartRow host={host} />}
         stop={<StopHelperButton host={host} size="sm" />}
+        send={send}
         onResend={() => void resend()}
         onWake={() => void wake.wake()}
         onSettings={() => navigate(ps5SettingsLink(profile.id))}

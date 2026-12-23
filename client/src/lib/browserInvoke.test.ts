@@ -682,8 +682,8 @@ describe("Payload Library and console tools in the web UI", () => {
     expect(asked()).toMatchObject({ url: "/api/discover", body: { timeout_ms: 4000 } });
     fetchMock.mockReset();
     answer({ ok: true, candidates: [] });
-    await browserInvoke("discover_ps5", { timeoutSecs: null });
-    expect(asked().body).toEqual({});
+    await browserInvoke("discover_ps5", { timeoutSecs: null, askConsoles: true });
+    expect(asked().body).toEqual({ ask_consoles: true });
   });
 });
 
@@ -846,6 +846,13 @@ describe("payload_check passes the status failure's reason and power through", (
     expect(statusFailureFields('{"reason":5,"power":null}')).toEqual({});
     expect(statusFailureFields("null")).toEqual({});
     expect(statusFailureFields("")).toEqual({});
+  });
+
+  it("passes on what the engine knew of the loader", () => {
+    expect(statusFailureFields('{"reason":"helper_not_ava1","loader":"up"}')).toEqual({ reason: "helper_not_ava1", loader: "up" });
+    expect(statusFailureFields('{"loader":1}')).toEqual({});
+    // One runs and answered in some way: nothing may replace it unasked, so this has to arrive.
+    expect(statusFailureFields('{"reason":"helper_too_new","helper_alive":true}')).toEqual({ reason: "helper_too_new", helper_alive: true });
   });
 
   it("passes helper_too_old through only when it is true (#877)", () => {

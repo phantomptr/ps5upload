@@ -275,7 +275,7 @@ export type RedeployAction = "bring-up" | "helper" | "none";
 export function redeployAction(input: {
   /** Settings → Bring up automatically (default off). */
   autoBringUp: boolean;
-  /** Settings → Reconnect automatically after rest mode / network drops (default on). */
+  /** Settings → Reconnect automatically after rest mode / network drops (default off). */
   autoRedeploy: boolean;
   /** The helper read up on this console since it was last seen switched off (or since the
    *  app started). */

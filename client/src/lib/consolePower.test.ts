@@ -70,7 +70,7 @@ describe("status light", () => {
     const tr = ((_k: string, _v: unknown, fb: string) => fb) as never;
     expect(consoleLightLabel("rest", tr)).toBe("In rest mode");
     expect(consoleLightLabel("unreachable", tr)).toBe("Not answering");
-    expect(consoleLightLabel("down", tr)).toBe("Not connected");
+    expect(consoleLightLabel("down", tr)).toBe("Helper not running");
     expect(consoleLightLabel("up", tr)).toBe("Connected");
   });
 });

@@ -21,6 +21,10 @@ What's new in ps5upload, written for humans.
 - **Just say it.** Press **Ctrl + K** (**Cmd + K** on a Mac) and write what you want in your own words, like "wake the living room" or "how much space is left". You see what will happen first, and nothing happens before you press the button. It works without any AI, in every language of the app.
 - **Nothing starts by itself on a PS5 that is falling asleep.** For some seconds after rest mode was chosen, a PS5 can still answer. The queue, automations and automatic save backups now wait until it is awake again.
 - **Game pages take on the colours of the game's cover.**
+- **The app no longer sends the helper by itself after rest mode or a restart (#903).** It tells you that the helper isn't running and gives you a **Send helper** button. You can switch the old way on for a PS5 in **Settings** > **This PS5**. If you had it on, please check it there.
+- **Add a PS5 finds your PS5 before the helper runs,** awake or in rest mode, by its name. If your PS5 gets a new address, **Look for it** finds it again and updates the saved one.
+- **One clear next step.** Every screen now says the same about your PS5, with one button for what it needs. When the helper can't be sent, the app says why, and how long to wait.
+- **Easier setup.** The setup wizard checks your PS5 by itself, downloads kstuff and ShadowMount+ for you and remembers your files. **Wake** is set up on the PS5's card in **Connection**, which also says what starts the helper after a restart.
 - **Save backups are there when you need them.** After a reset or on a new PS5, **Save Data** lists what you have backed up and restores it to a user there. **Restore…** says when your network share isn't answering, instead of "No backups yet". A game's page shows its backups with the PS5 off too.
 - **Your first backup takes one press.** **Back up now** suggests a folder and then makes the backup. A network share alone is enough too.
 - **Games shows what was on your PS5 while it is off.** When no game matches, it says which filters are on and clears them with one press.

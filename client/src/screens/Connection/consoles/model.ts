@@ -4,13 +4,15 @@
 
 import type { HostRuntime } from "../../../state/connection";
 import type { ConsoleOnTailnet } from "../../../state/useTailnet";
-import type { DiscoveredHost } from "../../../api/ps5";
+import type { DiscoveredHost, LoaderState } from "../../../api/ps5";
 import { foundKind, type FoundConsole } from "../../../api/tailnet";
 import type { MeshDevice } from "../../../api/mesh";
 import { compareVersions } from "../../../lib/semver";
 import { parsePS5Firmware } from "../../../lib/ps5Firmware";
 import { consoleAddr, hostOf } from "../../../lib/addr";
+import { consoleStateOf } from "../../../lib/consoleNext";
 import { showsHelperTooOld } from "../../../lib/helperTooOld";
+import type { SameVerdict } from "../../../lib/movedConsole";
 
 // ---- one console's card ----
 
@@ -30,6 +32,8 @@ export type HelperState =
   | "update"
   | "newer"
   | "sending"
+  /** Sent moments ago, not answering yet. */
+  | "starting"
   | "pairing"
   | "stopped"
   | "missing"
@@ -48,6 +52,8 @@ export interface CardStatus {
   firmware: string | null;
   /** Kernel read/write for installs; null when the helper has not said. */
   kernelRw: boolean | null;
+  /** What the last check knew of the payload loader, while the helper is not running. */
+  loader: LoaderState | null;
   step: SetupStep;
   /** Ready for uploads: the helper answers and this device is let in. */
   ready: boolean;
@@ -72,15 +78,18 @@ export function cardStatus(i: CardInput): CardStatus {
   const host = i.host.trim();
   const up = rt.payloadStatus === "up";
   const pairing = rt.session === "needs_pairing";
-  const power: CardPower = !host
-    ? "unknown"
-    : rt.power === "rest"
+  // The same reading as Home, the sidebar and the other screens (lib/consoleNext).
+  const state = consoleStateOf({ host, engineStatus: "up", ...rt, stopped: i.stopped });
+  // A helper that is down on a console whose power is not known: something there answered (a
+  // refused connection; the minute after a send the engine does not look further), so it is on.
+  const power: CardPower =
+    state === "rest"
       ? "rest"
-      : up || pairing || rt.power === "awake"
-        ? "online"
-        : rt.payloadStatus === "down" || rt.power === "unreachable"
+      : state === "none" || state === "checking"
+        ? "unknown"
+        : state === "away" || (state === "stopped" && rt.power === "unreachable")
           ? "offline"
-          : "unknown";
+          : "online";
   const path: CardPath =
     power !== "online"
       ? { kind: "none" }
@@ -95,7 +104,7 @@ export function cardStatus(i: CardInput): CardStatus {
     helper = cmp < 0 ? "update" : cmp > 0 ? "newer" : "match";
   } else if (showsHelperTooOld(rt)) helper = "old";
   else if (i.stopped) helper = "stopped";
-  else if (rt.payloadStatus === "down") helper = "missing";
+  else if (rt.payloadStatus === "down") helper = rt.loader === "helper_starting" ? "starting" : "missing";
   else helper = "unknown";
   const ready = up && !pairing;
   const step: SetupStep = ready ? "ready" : !host || power === "offline" ? "address" : "helper";
@@ -106,6 +115,7 @@ export function cardStatus(i: CardInput): CardStatus {
     helperVersion: rt.payloadVersion,
     firmware: parsePS5Firmware(rt.ps5Kernel ?? i.lastSeenKernel ?? null),
     kernelRw: rt.ucredElevated,
+    loader: ready ? null : rt.loader,
     step,
     ready,
   };
@@ -217,6 +227,8 @@ export interface FoundRow {
   confidence: number;
   /** Its helper answers (the home scan saw port 9120 open, or Tailscale reached it). */
   helperRunning: boolean;
+  /** On or in rest mode, when the PS5 said so itself. */
+  power: "awake" | "rest" | null;
   /** Already on this app's list: that entry's id. */
   listedId: string | null;
 }
@@ -230,6 +242,7 @@ interface Part {
   source: FoundSource;
   confidence: number;
   helper: boolean;
+  power: "awake" | "rest" | null;
   listedId: string | null;
 }
 
@@ -261,6 +274,7 @@ export function mergeFound(
       source: "home",
       confidence: h.confidence,
       helper: h.payload_port_open,
+      power: h.power ?? null,
       listedId: null,
     });
   }
@@ -277,6 +291,7 @@ export function mergeFound(
       source: "tailscale",
       confidence: 100,
       helper: c.reachable,
+      power: null,
       listedId: c.listed?.id ?? null,
     });
   }
@@ -290,6 +305,7 @@ export function mergeFound(
       source: "invite",
       confidence: 100,
       helper: false,
+      power: null,
       listedId: null,
     });
   }
@@ -356,6 +372,7 @@ export function mergeFound(
       sources: order.filter((s) => g.some((p) => p.source === s)),
       confidence: Math.max(...g.map((p) => p.confidence)),
       helperRunning: g.some((p) => p.helper),
+      power: g.find((p) => p.power)?.power ?? null,
       listedId: listed,
     });
   }
@@ -366,6 +383,28 @@ export function mergeFound(
       b.confidence - a.confidence ||
       (a.home ?? a.tailnet ?? "").localeCompare(b.home ?? b.tailnet ?? ""),
   );
+}
+
+/** What a found row is to the consoles already saved. */
+export interface SavedMatch {
+  /** The saved console this is, proved: only its address is new. */
+  movedId: string | null;
+  /** The one saved console it could be, with no proof either way: the person is asked. */
+  askId: string | null;
+}
+
+/** `verdicts`: what the engine could prove, by found address and saved id (compareWithSaved).
+ *  `away`: the saved consoles that do not answer now. */
+export function savedMatch(
+  r: Pick<FoundRow, "home" | "listedId">,
+  verdicts: Readonly<Record<string, Readonly<Record<string, SameVerdict>>>>,
+  away: readonly { id: string }[],
+): SavedMatch {
+  if (r.listedId || !r.home) return { movedId: null, askId: null };
+  const said = verdicts[r.home] ?? {};
+  const movedId = away.find((p) => said[p.id] === "same")?.id ?? null;
+  const askId = !movedId && away.length === 1 && said[away[0].id] !== "different" ? away[0].id : null;
+  return { movedId, askId };
 }
 
 /** The address to add a found console at: home first (always tried first), Tailscale otherwise. */

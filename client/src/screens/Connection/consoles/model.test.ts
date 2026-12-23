@@ -12,6 +12,7 @@ import {
   isTailnetIp,
   mergeFound,
   parseInvite,
+  savedMatch,
   showChecklist,
   type CardInput,
 } from "./model";
@@ -79,6 +80,21 @@ describe("Consoles › a card at a glance", () => {
     expect(showChecklist(s)).toBe(true);
   });
 
+  it("no helper and nothing said about its power: on, not \"not answering\"", () => {
+    // A refused port is an answer, and the engine does not look further in the minute after a send.
+    const s = cardStatus(input({ runtime: rt({ payloadStatus: "down", power: "unknown" }) }));
+    expect(s.power).toBe("online");
+    expect(s.step).toBe("helper");
+    expect(showChecklist(s)).toBe(true);
+  });
+
+  it("the minute after a send reads starting, not missing", () => {
+    const s = cardStatus(input({ runtime: rt({ payloadStatus: "down", loader: "helper_starting" }) }));
+    expect(s.helper).toBe("starting");
+    expect(s.power).toBe("online");
+    expect(s.loader).toBe("helper_starting");
+  });
+
   it("away: reached over Tailscale when home does not answer", () => {
     const s = cardStatus(
       input({
@@ -133,6 +149,44 @@ describe("Consoles › how a device was let in", () => {
     expect(isTailnetIp("100.128.0.1")).toBe(false);
     expect(isTailnetIp("100.63.0.1")).toBe(false);
     expect(isTailnetIp("192.168.1.1")).toBe(false);
+  });
+});
+
+describe("Consoles › a PS5 found by its own answer", () => {
+  it("is a row with its name and what it is doing, with no helper on it", () => {
+    const rows = mergeFound(
+      [
+        lanHost("192.168.1.30", { hostname: "PS5-123", power: "awake", loader_port_open: false, payload_port_open: false, confidence: 100 }),
+        lanHost("192.168.1.40", { hostname: "Office", power: "rest", loader_port_open: false, payload_port_open: false, confidence: 100 }),
+      ],
+      [],
+      null,
+      {},
+      [],
+    );
+    expect(rows.map((r) => [r.name, r.power, r.helperRunning])).toEqual([
+      ["PS5-123", "awake", false],
+      ["Office", "rest", false],
+    ]);
+  });
+});
+
+describe("Consoles › adding a PS5 that is on the list already, at another address", () => {
+  const row = { home: "192.168.1.77", listedId: null };
+  const living = { id: "living" };
+
+  it("the proved one is updated, never added a second time", () => {
+    expect(savedMatch(row, { "192.168.1.77": { living: "same" } }, [living])).toEqual({ movedId: "living", askId: null });
+  });
+
+  it("with no proof and one saved PS5 away, the person says; a different one is just added", () => {
+    expect(savedMatch(row, {}, [living])).toEqual({ movedId: null, askId: "living" });
+    expect(savedMatch(row, { "192.168.1.77": { living: "unknown" } }, [living]).askId).toBe("living");
+    expect(savedMatch(row, { "192.168.1.77": { living: "different" } }, [living])).toEqual({ movedId: null, askId: null });
+    // Two away: which one is a guess, so nothing is asked. None away: nothing moved.
+    expect(savedMatch(row, {}, [living, { id: "office" }]).askId).toBeNull();
+    expect(savedMatch(row, {}, []).askId).toBeNull();
+    expect(savedMatch({ ...row, listedId: "x" }, {}, [living]).askId).toBeNull();
   });
 });
 

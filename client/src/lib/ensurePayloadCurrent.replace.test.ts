@@ -50,6 +50,8 @@ const answers = (payloadVersion: string) =>
   payloadCheckMock.mockResolvedValue({ reachable: true, payloadVersion });
 
 beforeEach(() => {
+  // Reconnect automatically switched on by the person: how unattended sends behave then.
+  useUploadSettingsStore.setState({ autoRedeployOnWake: true });
   [payloadCheckMock, restoreMock, announceMock, copiesMock, filesBusyMock].forEach((m) => m.mockReset());
   announceMock.mockResolvedValue(true);
   copiesMock.mockResolvedValue([]);
@@ -132,10 +134,10 @@ describe("replacing a running helper unasked", () => {
     expect(restoreMock).not.toHaveBeenCalled();
   });
 
-  it("brings no helper back by itself while Reconnect automatically is off (#903)", async () => {
+  it("brings no helper back by itself with the default settings (#903)", async () => {
     payloadCheckMock.mockResolvedValue({ reachable: false });
     const before = useUploadSettingsStore.getState().autoRedeployOnWake;
-    useUploadSettingsStore.setState({ autoRedeployOnWake: false });
+    useUploadSettingsStore.setState({ autoRedeployOnWake: useUploadSettingsStore.getInitialState().autoRedeployOnWake });
     try {
       expect(await ensurePayloadCurrent(H, undefined, true)).toBe("no-push");
       expect(lastEnsureOutcome(H)?.why).toBe("setting-off");

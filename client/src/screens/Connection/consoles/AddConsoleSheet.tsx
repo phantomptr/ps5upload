@@ -9,17 +9,21 @@ import { Camera, Home as HomeIcon, Globe, Link2, Loader2, Plus, Radar, RefreshCw
 import { Badge, Button } from "../../../components";
 import { Modal } from "../../../components/Modal";
 import { useTr, type Translator } from "../../../state/lang";
-import { useRosterStore } from "../../../state/roster";
+import { useRosterStore, type PS5Profile } from "../../../state/roster";
+import { useConnectionStore, type HostRuntime } from "../../../state/connection";
+import { moveSavedConsole } from "../../../state/movedConsole";
 import { usePairingStore } from "../../../state/pairing";
 import { takeEngineConsole } from "../../../state/rosterShare";
 import { discoverPs5, type DiscoveredHost } from "../../../api/ps5";
 import { addTailnetConsole, tailnetConsoles, type FoundConsoles } from "../../../api/tailnet";
-import { consoleIdentity } from "../../../api/ava1";
+import { consoleIdentity, sameConsole } from "../../../api/ava1";
+import { compareWithSaved, type SameVerdict } from "../../../lib/movedConsole";
 import { cleanConsoleAddress, hostOf, isConsoleAddress } from "../../../lib/addr";
 import { humanizeCaught } from "../../../lib/humanizeError";
 import { JoinFriendsOnly } from "../../Play/NoPs5";
 import { tvNavActive } from "../../../lib/tvNav";
-import { addAddress, addTarget, isTailnetIp, mergeFound, parseInvite, type FoundRow, type FoundSource, type Invite } from "./model";
+import { AddressChoiceDialog, type AddressChoice } from "../useConsoleAddressCommit";
+import { addAddress, addTarget, isTailnetIp, mergeFound, parseInvite, savedMatch, type FoundRow, type FoundSource, type Invite, type SavedMatch } from "./model";
 
 /** Whether this device can scan a QR code itself (a camera and the browser's barcode reader). */
 export function canScanQr(): boolean {
@@ -48,13 +52,36 @@ function sourceLabel(tr: Translator, s: FoundSource): string {
   return tr("cs_add_src_invite", undefined, "Invite");
 }
 
+/** The saved consoles that answered this app before and do not answer at their address now: the
+ *  ones a found PS5 may be. One never seen has nothing to lose. */
+export function awayConsoles(
+  profiles: readonly PS5Profile[],
+  runtimes: Readonly<Record<string, HostRuntime>> = useConnectionStore.getState().runtimeByHost,
+): PS5Profile[] {
+  return profiles.filter((p) => {
+    const rt = runtimes[hostOf(p.host)];
+    return !!p.last_seen_at && rt?.payloadStatus === "down" && rt.power === "unreachable";
+  });
+}
+
+/** What a found PS5 is doing, in a line. */
+export function foundText(tr: Translator, r: Pick<FoundRow, "helperRunning" | "power">): string {
+  if (r.helperRunning) return tr("cs_add_helper_runs", undefined, "PS5Upload's helper answers");
+  if (r.power === "rest") return tr("cs_add_in_rest", undefined, "In rest mode: you can add it now, and wake it later");
+  if (r.power === "awake") return tr("cs_add_is_on", undefined, "On. Its helper isn't running yet: you can send it once it's added");
+  return tr("cs_add_helper_off", undefined, "Its helper isn't running yet: you can send it once it's added");
+}
+
 function FoundLine({
   r,
+  movedName,
   busy,
   onAdd,
   onOpen,
 }: {
   r: FoundRow;
+  /** The saved PS5 this one is, at a new address: Add would make a second entry without its keys. */
+  movedName: string | null;
   busy: boolean;
   onAdd: () => void;
   onOpen: (id: string) => void;
@@ -65,7 +92,7 @@ function FoundLine({
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5" data-testid="consoles-found-row" data-key={r.key ?? ""}>
       <div className="min-w-0 flex-1 basis-48">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="truncate text-sm font-semibold">{r.name || addAddress(r)}</span>
+          <span className="truncate text-sm font-semibold">{movedName ?? (r.name || addAddress(r))}</span>
           {r.sources.map((s) => (
             <Badge key={s} tone={s === "invite" ? "accent" : "neutral"} icon={s === "home" ? HomeIcon : s === "tailscale" ? Globe : Link2}>
               {sourceLabel(tr, s)}
@@ -78,9 +105,7 @@ function FoundLine({
           {r.tailnet ? <span>{r.tailnet}</span> : null}
         </div>
         <div className="text-xs text-[var(--color-muted)]">
-          {r.helperRunning
-            ? tr("cs_add_helper_runs", undefined, "PS5Upload's helper answers")
-            : tr("cs_add_helper_off", undefined, "Its helper isn't running yet: you can send it once it's added")}
+          {movedName ? tr("cs_add_moved", undefined, "On your list, at a new address now") : foundText(tr, r)}
         </div>
       </div>
       {r.listedId ? (
@@ -91,13 +116,13 @@ function FoundLine({
         <Button
           size="sm"
           variant="primary"
-          leftIcon={<Plus size={12} />}
+          leftIcon={movedName ? <RefreshCw size={12} /> : <Plus size={12} />}
           loading={busy}
           disabled={busy}
           onClick={onAdd}
           data-testid="consoles-found-add"
         >
-          {tr("cs_add_add", undefined, "Add")}
+          {movedName ? tr("cs_add_update_address", undefined, "Update address") : tr("cs_add_add", undefined, "Add")}
         </Button>
       )}
     </li>
@@ -183,9 +208,13 @@ export interface ScanState {
   lan: DiscoveredHost[];
   lanError: string | null;
   lanDone: boolean;
+  /** The engine runs in a container that cannot see the home network. */
+  lanBlind: boolean;
   tailnet: FoundConsoles | null;
   tailnetError: string | null;
   lanKeys: Record<string, string>;
+  /** Which found PS5 is a saved one that does not answer at its address (compareWithSaved). */
+  verdicts: Record<string, Record<string, SameVerdict>>;
 }
 
 /** The sheet's body, from its state (render-tested on its own). */
@@ -193,6 +222,7 @@ export function AddSheetView({
   scan,
   invite,
   rows,
+  movedNames = {},
   busy,
   typed,
   pasted,
@@ -213,6 +243,8 @@ export function AddSheetView({
   scan: ScanState;
   invite: Invite | null;
   rows: FoundRow[];
+  /** By row id: the saved PS5 it is, at a new address. */
+  movedNames?: Record<string, string>;
   busy: string | null;
   typed: string;
   pasted: string;
@@ -233,8 +265,21 @@ export function AddSheetView({
   const tr = useTr();
   const pastedBad = pasted.trim() !== "" && !parseInvite(pasted);
   const notes: string[] = [];
-  if (scan.lanDone && scan.lanError) notes.push(tr("cs_add_home_unavailable", undefined, "The home network can't be scanned from here: the desktop and Android apps can. Type the address below."));
-  else if (scan.lanDone && scan.lan.length === 0) notes.push(tr("cs_add_home_none", undefined, "Nothing found on the home network. Is the PS5 on, on this network?"));
+  if (scan.lanDone && scan.lanError && scan.lan.length === 0) notes.push(tr("cs_add_home_unavailable", undefined, "The home network can't be scanned from here: the desktop and Android apps can. Type the address below."));
+  else if (scan.lanDone && scan.lan.length === 0)
+    notes.push(
+      scan.lanBlind
+        ? tr(
+            "cs_add_home_docker",
+            undefined,
+            "PS5Upload runs in Docker here, and its container can't see your home network. Start it with host networking, or type the PS5's address below.",
+          )
+        : tr(
+            "cs_add_home_none_v2",
+            undefined,
+            "Nothing found on the home network. Is the PS5 on, and on this network? One with Remote Play turned off in its settings can't be found this way: type its address below.",
+          ),
+    );
   if (scan.tailnetError)
     notes.push(tr("cs_add_ts_failed", { error: scan.tailnetError }, "Tailscale couldn't be scanned: {error}"));
   else if (scan.tailnet?.backend === "none")
@@ -246,9 +291,9 @@ export function AddSheetView({
       {firstRun ? (
         <p className="text-[var(--color-muted)]">
           {tr(
-            "cs_add_first_run",
+            "cs_add_first_run_v2",
             undefined,
-            "Let's find your PS5. Turn it on and run your jailbreak's loader, keep it on the same network as this device, then scan.",
+            "Let's find your PS5. Turn it on, and keep it on the same network as this device.",
           )}
         </p>
       ) : null}
@@ -281,7 +326,7 @@ export function AddSheetView({
         {rows.length > 0 ? (
           <ul className="divide-y divide-[var(--color-border)] rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] px-3" data-testid="consoles-found">
             {rows.map((r) => (
-              <FoundLine key={r.id} r={r} busy={busy === r.id} onAdd={() => onAdd(r)} onOpen={onOpen} />
+              <FoundLine key={r.id} r={r} movedName={movedNames[r.id] ?? null} busy={busy === r.id} onAdd={() => onAdd(r)} onOpen={onOpen} />
             ))}
           </ul>
         ) : scan.scanning ? (
@@ -400,9 +445,11 @@ const EMPTY_SCAN: ScanState = {
   lan: [],
   lanError: null,
   lanDone: false,
+  lanBlind: false,
   tailnet: null,
   tailnetError: null,
   lanKeys: {},
+  verdicts: {},
 };
 
 export function AddConsoleSheet({
@@ -440,9 +487,10 @@ export function AddConsoleSheet({
   const runScan = useCallback(async () => {
     const gen = ++scanGen.current;
     setScan((s) => ({ ...s, scanning: true, lanError: null, tailnetError: null }));
-    const lanP = discoverPs5()
-      .then((r) => ({ lan: Array.isArray(r?.candidates) ? r.candidates : [], err: r?.error ?? null }))
-      .catch((e) => ({ lan: [] as DiscoveredHost[], err: humanizeCaught(e) }));
+    // Opened or pressed by the person, so the PS5s themselves are asked too.
+    const lanP = discoverPs5(undefined, true)
+      .then((r) => ({ lan: Array.isArray(r?.candidates) ? r.candidates : [], err: r?.error ?? null, blind: !!r?.note }))
+      .catch((e) => ({ lan: [] as DiscoveredHost[], err: humanizeCaught(e), blind: false }));
     // A failed Tailscale scan is said (below the list), not shown as "nothing found there".
     let tnErr: string | null = null;
     const tnP = tailnetConsoles(true).catch((e) => {
@@ -462,7 +510,12 @@ export function AddConsoleSheet({
         }),
     );
     if (gen !== scanGen.current) return;
-    setScan((s) => ({ ...s, lan: lan.lan, lanError: lan.err, lanDone: true, lanKeys: keys }));
+    setScan((s) => ({ ...s, lan: lan.lan, lanError: lan.err, lanDone: true, lanBlind: lan.blind, lanKeys: keys }));
+    // A saved PS5 that does not answer may be one of these, at a new address.
+    const roster = useRosterStore.getState().profiles;
+    void compareWithSaved(lan.lan, awayConsoles(roster), roster.map((p) => p.host), sameConsole).then((verdicts) => {
+      if (gen === scanGen.current) setScan((s) => ({ ...s, verdicts }));
+    });
     const tn = await tnP;
     if (gen !== scanGen.current) return;
     setScan((s) => ({ ...s, scanning: false, tailnet: tn, tailnetError: tnErr }));
@@ -511,6 +564,32 @@ export function AddConsoleSheet({
   }, [pending, profiles, onAdded]);
 
   const rows = mergeFound(scan.lan, scan.tailnet?.consoles ?? [], invite, scan.lanKeys, profiles);
+  const runtimes = useConnectionStore((s) => s.runtimeByHost);
+  const away = awayConsoles(profiles, runtimes);
+  const nameOf = (id: string | null) => profiles.find((p) => p.id === id)?.name ?? null;
+  const movedNames: Record<string, string> = {};
+  for (const r of rows) {
+    const name = nameOf(savedMatch(r, scan.verdicts, away).movedId);
+    if (name) movedNames[r.id] = name;
+  }
+  /** The question for an address that may be a saved PS5's new one. */
+  const [asking, setAsking] = useState<{ old: string; next: string; answer: (c: AddressChoice) => void } | null>(null);
+
+  /** Before adding at `addr`: whether it is a saved PS5 that moved (then its address is updated),
+   *  as proved, or as the person says when nothing proves it. */
+  const settleMove = async (addr: string, match: SavedMatch): Promise<"moved" | "add" | "cancel"> => {
+    const move = (id: string) => {
+      moveSavedConsole(id, addr);
+      onAdded(id, false);
+      return "moved" as const;
+    };
+    if (match.movedId) return move(match.movedId);
+    const old = profiles.find((p) => p.id === match.askId);
+    if (!old) return "add";
+    const choice = await new Promise<AddressChoice>((answer) => setAsking({ old: old.host, next: addr, answer }));
+    setAsking(null);
+    return choice === "move" ? move(old.id) : choice;
+  };
 
   const addAt = async (addr: string, name: string, busyKey: string, fromInvite: boolean, inviteKey: string | null = null) => {
     const value = cleanConsoleAddress(addr);
@@ -570,11 +649,13 @@ export function AddConsoleSheet({
   };
 
   return (
+    <>
     <Modal open={open} onClose={onClose} title={tr("cs_add_title", undefined, "Add a PS5")} size="lg">
       <AddSheetView
         scan={scan}
         invite={invite}
         rows={rows}
+        movedNames={movedNames}
         busy={busy}
         typed={typed}
         pasted={pasted}
@@ -586,7 +667,12 @@ export function AddConsoleSheet({
         onAdd={(r) => {
           const invited = r.sources.includes("invite");
           const onTs = !!scan.tailnet && scan.tailnet.backend !== "none";
-          void addAt(addTarget(r, onTs), r.name, r.id, invited, invited ? r.key : null);
+          const at = addTarget(r, onTs);
+          void (async () => {
+            // Found on the home network only: an invite names its console itself.
+            if (!invited && at === r.home && (await settleMove(at, savedMatch(r, scan.verdicts, away))) !== "add") return;
+            await addAt(at, r.name, r.id, invited, invited ? r.key : null);
+          })();
         }}
         onOpen={(id) => onAdded(id, false)}
         onTyped={setTyped}
@@ -605,9 +691,15 @@ export function AddConsoleSheet({
           }
           // Cleared only once it is added: after a failure the address is still there to fix
           // or to Add again.
-          void addAt(v, "", "typed", false).then((ok) => {
-            if (ok) setTyped((cur) => (cur.trim() === v ? "" : cur));
-          });
+          void (async () => {
+            const at = cleanConsoleAddress(v);
+            const listed = profiles.find((p) => hostOf(p.host) === hostOf(at))?.id ?? null;
+            const settled = looksTailnet(at)
+              ? "add"
+              : await settleMove(at, savedMatch({ home: at, listedId: listed }, scan.verdicts, away));
+            const done = settled === "moved" || (settled === "add" && (await addAt(v, "", "typed", false)));
+            if (done) setTyped((cur) => (cur.trim() === v ? "" : cur));
+          })();
         }}
         onPasted={setPasted}
         onScanQr={() => setScanningQr(true)}
@@ -618,5 +710,8 @@ export function AddConsoleSheet({
         onQrClose={() => setScanningQr(false)}
       />
     </Modal>
+    {/* After the sheet, so it opens over it. */}
+    <AddressChoiceDialog old={asking?.old ?? ""} next={asking?.next ?? null} onAnswer={(c) => asking?.answer(c)} />
+    </>
   );
 }

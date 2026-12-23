@@ -182,6 +182,98 @@ pub fn probe_at(addr: SocketAddr, timeout: Duration) -> Result<DdpStatus> {
     })
 }
 
+/// How long [`find_all`] listens at most: a console answers in milliseconds, and asking goes again
+/// twice in that time.
+pub const FIND_WAIT: Duration = Duration::from_secs(2);
+
+/// Every PS5 on this machine's own networks that answers discovery, by its address: awake or in
+/// rest mode, jailbroken or not, with no helper needed. The question [`probe_at`] already sends to
+/// a known console's subnet, sent to each of this machine's subnets instead. Only for a search
+/// someone asked for. A network that takes no broadcast (iOS without the permission, some VPNs)
+/// is skipped. Blocking, for up to `wait`.
+pub fn find_all(wait: Duration) -> Vec<(Ipv4Addr, DdpStatus)> {
+    let ways: Vec<(Ipv4Addr, SocketAddr)> = lan_broadcasts()
+        .into_iter()
+        .map(|(local, bcast)| (local, SocketAddr::from((bcast, DDP_PORT))))
+        .collect();
+    find_at(&ways, wait, PROBE_RESEND_EVERY)
+}
+
+/// [`find_all`] from each `(local address, where to ask)`, asking again every `every`.
+fn find_at(
+    ways: &[(Ipv4Addr, SocketAddr)],
+    wait: Duration,
+    every: Duration,
+) -> Vec<(Ipv4Addr, DdpStatus)> {
+    let pkt = format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{DDP_VERSION}\n\0");
+    let sockets: Vec<(UdpSocket, SocketAddr)> = ways
+        .iter()
+        .filter_map(|(local, to)| {
+            let s = UdpSocket::bind((*local, 0)).ok()?;
+            s.set_broadcast(true).ok()?;
+            s.set_nonblocking(true).ok()?;
+            Some((s, *to))
+        })
+        .collect();
+    let mut found: Vec<(Ipv4Addr, DdpStatus)> = Vec::new();
+    if sockets.is_empty() {
+        return found;
+    }
+    let start = std::time::Instant::now();
+    let mut asked = 0u32;
+    let mut buf = [0u8; 4096];
+    while start.elapsed() < wait {
+        if asked <= PROBE_RESENDS && start.elapsed() >= every * asked {
+            for (s, to) in &sockets {
+                let _ = s.send_to(pkt.as_bytes(), to);
+            }
+            asked += 1;
+        }
+        for (s, _) in &sockets {
+            while let Ok((n, from)) = s.recv_from(&mut buf) {
+                let std::net::IpAddr::V4(ip) = from.ip() else {
+                    continue;
+                };
+                if found.iter().any(|(known, _)| *known == ip) {
+                    continue;
+                }
+                match parse_reply(&String::from_utf8_lossy(&buf[..n])) {
+                    Ok(st) if st.host_type.eq_ignore_ascii_case("PS5") => found.push((ip, st)),
+                    _ => {}
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    found
+}
+
+/// This machine's private IPv4 addresses, each with its subnet's broadcast address.
+fn lan_broadcasts() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    let mut out: Vec<(Ipv4Addr, Ipv4Addr)> = Vec::new();
+    for iface in if_addrs::get_if_addrs().unwrap_or_default() {
+        let if_addrs::IfAddr::V4(v4) = &iface.addr else {
+            continue;
+        };
+        if let Some(b) = lan_broadcast(v4.ip, v4.netmask) {
+            if !out.iter().any(|(l, _)| *l == v4.ip) {
+                out.push((v4.ip, b));
+            }
+        }
+    }
+    out
+}
+
+/// The broadcast address of `local`'s subnet when that is a home or office network: a private or
+/// link-local address, and a mask that is neither a whole /15 or wider nor a single link.
+fn lan_broadcast(local: Ipv4Addr, mask: Ipv4Addr) -> Option<Ipv4Addr> {
+    let m = u32::from(mask);
+    if !(local.is_private() || local.is_link_local()) || !(2..=16).contains(&m.count_zeros()) {
+        return None;
+    }
+    Some(Ipv4Addr::from(u32::from(local) | !m))
+}
+
 /// SRCH is one UDP datagram: on Wi-Fi it, or its answer, can simply be lost, and one lost packet
 /// must not read as "the PS5 does not answer". So it goes again this often, this many more times,
 /// all within the caller's wait.
@@ -653,6 +745,88 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
             Some(CODE_STANDBY)
         );
         t.join().unwrap();
+    }
+
+    #[test]
+    fn only_home_and_office_networks_are_asked() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let m24 = ip("255.255.255.0");
+        assert_eq!(
+            lan_broadcast(ip("192.168.1.20"), m24),
+            Some(ip("192.168.1.255"))
+        );
+        assert_eq!(
+            lan_broadcast(ip("10.1.2.3"), ip("255.255.0.0")),
+            Some(ip("10.1.255.255"))
+        );
+        // Loopback, a public address, Tailscale, a point-to-point link, a /8.
+        for (a, m) in [
+            ("127.0.0.1", "255.0.0.0"),
+            ("203.0.113.9", "255.255.255.0"),
+            ("100.101.4.7", "255.255.255.255"),
+            ("10.8.0.2", "255.255.255.255"),
+            ("10.1.2.3", "255.0.0.0"),
+        ] {
+            assert_eq!(lan_broadcast(ip(a), ip(m)), None, "{a}");
+        }
+    }
+
+    /// Two consoles answer one question (one of them only the second time it is asked), a PS4 and
+    /// noise do not count, and a network that takes no send is skipped.
+    #[test]
+    fn a_search_lists_every_ps5_that_answers_once() {
+        fn responder(ip: &str, skip: usize, reply: &'static [u8]) -> SocketAddr {
+            let s = UdpSocket::bind((ip, 0)).unwrap();
+            let at = s.local_addr().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            std::thread::spawn(move || {
+                let mut b = [0u8; 512];
+                let mut n = 0;
+                while let Ok((len, from)) = s.recv_from(&mut b) {
+                    assert!(b[..len].starts_with(b"SRCH * HTTP/1.1\n") && b[len - 1] == 0);
+                    n += 1;
+                    if n > skip {
+                        let _ = s.send_to(reply, from);
+                    }
+                }
+            });
+            at
+        }
+        let lo = Ipv4Addr::LOCALHOST;
+        let ways = [
+            (lo, responder("127.0.0.1", 0, AWAKE.as_bytes())),
+            // Not an address of this machine: the bind fails, the others still go.
+            (
+                Ipv4Addr::new(192, 0, 2, 1),
+                SocketAddr::from(([192, 0, 2, 255], DDP_PORT)),
+            ),
+        ];
+        let got = find_at(&ways, Duration::from_millis(900), Duration::from_millis(100));
+        assert_eq!(got.len(), 1, "asked three times, listed once: {got:?}");
+        assert_eq!(got[0].0, lo);
+        assert_eq!(got[0].1.host_id, "A0B1C2D3E4F5");
+
+        let late = responder(
+            "127.0.0.1",
+            1,
+            b"HTTP/1.1 620 Server Standby\nhost-type:PS5\nhost-name:Office\n",
+        );
+        let got = find_at(
+            &[(lo, late)],
+            Duration::from_millis(900),
+            Duration::from_millis(100),
+        );
+        assert_eq!(got[0].1.code, CODE_STANDBY);
+        for other in [&b"HTTP/1.1 200 Ok\nhost-type:PS4\n"[..], &b"hello"[..]] {
+            let to = responder("127.0.0.1", 0, other);
+            let got = find_at(
+                &[(lo, to)],
+                Duration::from_millis(300),
+                Duration::from_millis(100),
+            );
+            assert!(got.is_empty(), "{got:?}");
+        }
+        assert!(find_at(&[], Duration::from_secs(5), Duration::from_millis(100)).is_empty());
     }
 
     /// One lost datagram: the first SRCH gets no answer, the next does.

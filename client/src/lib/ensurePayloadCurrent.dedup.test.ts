@@ -26,6 +26,7 @@ vi.mock("../state/logs", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+import { useUploadSettingsStore } from "../state/uploadSettings";
 import {
   ensurePayloadCurrent,
   lastEnsureOutcome,
@@ -36,6 +37,8 @@ import { sendHelperOnce } from "./helperSendGate";
 import { applySilence, resetHelperSilence } from "../state/helperSilence";
 
 beforeEach(() => {
+  // Reconnect automatically switched on by the person: how unattended sends behave then.
+  useUploadSettingsStore.setState({ autoRedeployOnWake: true });
   vi.useRealTimers();
   [payloadCheckMock, restoreMock, appVersionMock].forEach((m) => m.mockReset());
   appVersionMock.mockResolvedValue("5.33.3");

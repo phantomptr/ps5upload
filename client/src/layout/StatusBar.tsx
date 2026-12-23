@@ -24,7 +24,7 @@ import {
   consoleLightColor,
   type ConsoleLight,
 } from "../lib/consolePower";
-import { consoleLightLabel } from "../lib/consoleLightLabel";
+import { engineStateLabel } from "../lib/consoleNext";
 import { deviceName, meshFor, othersOnline, useMeshStore } from "../state/mesh";
 
 /** The footer: the Engine (the app's own backend), and what runs now. */
@@ -39,10 +39,6 @@ export default function StatusBar() {
       style={{ background: consoleLightColor(light) }}
       aria-hidden
     />
-  );
-  // The dots are colour alone: say the state to a screen reader too.
-  const dotText = (light: ConsoleLight) => (
-    <span className="sr-only">{consoleLightLabel(light, tr)}</span>
   );
   const engineLight: ConsoleLight =
     engineStatus === "up" ? "up" : engineStatus === "down" ? "down" : "unknown";
@@ -67,7 +63,8 @@ export default function StatusBar() {
       >
         {dot(engineLight)}
         <span>{tr("status_engine", undefined, "Engine")}</span>
-        {dotText(engineLight)}
+        {/* The dot is colour alone: say the state to a screen reader too. */}
+        <span className="sr-only">{engineStateLabel(engineStatus, tr)}</span>
       </div>
 
       {/* Right cluster — live activity + power/capture controls. */}

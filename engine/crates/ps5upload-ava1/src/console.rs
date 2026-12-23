@@ -72,6 +72,21 @@ pub const CONSOLE_STARTING_MESSAGE: &str = "This PS5 started moments ago and may
     loading the payloads it starts at boot, so its payload loader (port 9021) is left alone for a \
     couple of minutes. If the ps5upload helper is in that list it comes up on its own; if not, \
     press Send helper or let the app send it.";
+/// What a failed status check found out about the console's payload loader, for the client: told
+/// from the failure's own message (`detail`, without the reason token), so nothing is probed for it.
+/// `up`: it takes a helper now. `down`: nothing does. `helper_starting`: a helper was sent moments
+/// ago, `console_starting`: the console started moments ago; the loader is left alone in both.
+/// `None`: the check says nothing about it (asleep, silent, a helper that answered).
+pub fn loader_word(detail: &str) -> Option<&'static str> {
+    match detail {
+        HELPER_DOWN_LOADER_UP_MESSAGE => Some("up"),
+        HELPER_DOWN_LOADER_DOWN_MESSAGE => Some("down"),
+        HELPER_STARTING_MESSAGE => Some("helper_starting"),
+        CONSOLE_STARTING_MESSAGE => Some("console_starting"),
+        _ => None,
+    }
+}
+
 /// `helper_not_ava1` with the message that fits what was found: see the constants above.
 fn helper_not_ava1_because(detail: &'static str) -> UploadFailure {
     UploadFailure {

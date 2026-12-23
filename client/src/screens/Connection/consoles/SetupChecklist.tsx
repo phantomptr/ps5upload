@@ -2,20 +2,26 @@
 // that console is not ready; the elfldr warning and the payloads tip live here, not on the page.
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Circle, Moon, Send, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, Circle, Moon, Send, XCircle } from "lucide-react";
 
 import { Button } from "../../../components";
 import { useTr } from "../../../state/lang";
 import { checkConsole, closedPortText, payloadManagerReadyText, type ConsoleCheck } from "../../../lib/consoleCheck";
 import { useConnectionStore } from "../../../state/connection";
-import { helperSendFor, useHelperSendStore } from "../../../state/helperSend";
+import { LookForConsole } from "../../../components/LookForConsole";
+import { HelperSendStatus, useHelperSend } from "../../../components/HelperSendStatus";
 import { sendHelperTo } from "../../../state/helperSendRuntime";
 import { clearHelperStopped } from "../../../state/helperStopped";
 import { usePairingStore } from "../../../state/pairing";
+import { bringUpStatusFor, useBringUpStore } from "../../../state/bringUp";
+import { profileForHost } from "../../../state/consoleSettings";
+import { usePayloadPlaylistsStore } from "../../../state/payloadPlaylists";
+import { useRosterStore } from "../../../state/roster";
 import { isTauriEnv } from "../../../lib/tauriEnv";
 import { hostOf } from "../../../lib/addr";
 import { useHelperReplaceGuard } from "../useHelperReplaceGuard";
 import PathCheck from "../PathCheck";
+import { useBringUpPlaylistId } from "../../Settings/ConsoleBringUp";
 import { BringUpPanel } from "../BringUpPanel";
 import type { CardStatus, SetupStep } from "./model";
 import {
@@ -71,6 +77,40 @@ function Step({
   );
 }
 
+/** The ways round step 2 that most visits do not need, folded to one line. */
+export function OtherWays({ active, bringsUp, host }: { active: boolean; bringsUp: boolean; host: string }) {
+  const tr = useTr();
+  const [open, setOpen] = useState(false);
+  // The one-tap path sends from this machine, so not in the browser, and acts on the selected
+  // console. A run started here stays in view.
+  const quick = isTauriEnv() && active && !bringsUp;
+  const running = useBringUpStore((s) => bringUpStatusFor(s, host).kind !== "idle") && quick;
+  const shown = open || running;
+  return (
+    <div>
+      <button
+        type="button"
+        className="flex items-center gap-1.5 py-1.5 text-start text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]"
+        aria-expanded={shown}
+        onClick={() => setOpen(!shown)}
+        data-testid="consoles-other-ways"
+      >
+        {shown ? <ChevronDown size={13} /> : <ChevronRight size={13} className="rtl:rotate-180" />}
+        {isTauriEnv()
+          ? tr("cs_setup_other_ways", undefined, "Other ways: the setup wizard, Quick bring-up, another payload")
+          : tr("cs_setup_other_ways_web", undefined, "Other ways: another payload")}
+      </button>
+      {shown ? (
+        <div className="mt-2 flex flex-col gap-2">
+          {isTauriEnv() ? <FirstRunNudge /> : null}
+          {quick ? <BringUpPanel /> : null}
+          <SendPayloadPointer />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** The check's answer in words, and whether it says "load elfldr first". */
 function checkText(
   tr: ReturnType<typeof useTr>,
@@ -105,6 +145,34 @@ function checkText(
   }
 }
 
+/** What step 2 asks for, by what the status check already knows of the PS5's loader. */
+export function loaderHint(tr: ReturnType<typeof useTr>, s: Pick<CardStatus, "loader">): string {
+  switch (s.loader) {
+    case "up":
+      return tr("cs_setup_loader_up", undefined, "The PS5's loader is open. Press Send helper: it starts in a few seconds.");
+    case "down":
+      return tr(
+        "cs_setup_loader_down",
+        undefined,
+        "No loader is running on the PS5. Start it there (your jailbreak does it), and this changes by itself.",
+      );
+    case "helper_starting":
+      return tr("console_next_helper_starting", undefined, "It was sent moments ago. This changes by itself, usually within a minute.");
+    case "console_starting":
+      return tr(
+        "console_next_starting",
+        undefined,
+        "It may still be loading its own payloads. If the helper is one of them it comes up by itself. If not, send it in a couple of minutes.",
+      );
+    default:
+      return tr(
+        "connection_step2_hint_short",
+        undefined,
+        "A small program the PS5 runs to accept uploads. It starts in a few seconds.",
+      );
+  }
+}
+
 export function SetupChecklist({
   host,
   status,
@@ -118,7 +186,7 @@ export function SetupChecklist({
   const tr = useTr();
   const target = host.trim();
   const { guard, dialog } = useHelperReplaceGuard();
-  const send = useHelperSendStore((st) => helperSendFor(st, target));
+  const send = useHelperSend(target);
   const openPairing = usePairingStore((s) => s.openFor);
   const [checking, setChecking] = useState(false);
   const [check, setCheck] = useState<ReturnType<typeof checkText> | null>(null);
@@ -127,6 +195,11 @@ export function SetupChecklist({
   const [elapsed, setElapsed] = useState(0);
   const started = useRef<number | null>(null);
   const busy = send?.state === "busy";
+  // This console's own bring-up playlist, when one is set and has steps.
+  const consoleId = useRosterStore((s) => profileForHost(target, s.profiles)?.id ?? null);
+  const bringUpId = useBringUpPlaylistId(consoleId);
+  const hasPlaylist = usePayloadPlaylistsStore((s) => (s.playlists.find((p) => p.id === bringUpId)?.steps.length ?? 0) > 0);
+  const bringsUp = isTauriEnv() && active && hasPlaylist;
 
   useEffect(() => {
     if (!busy) {
@@ -166,7 +239,7 @@ export function SetupChecklist({
   const mark2: Mark =
     status.helper === "pairing" || step === "ready"
       ? "done"
-      : send?.state === "fail"
+      : send?.state === "fail" && !send.hold
         ? "fail"
         : reached
           ? "now"
@@ -198,6 +271,7 @@ export function SetupChecklist({
                 <Button size="sm" variant="secondary" loading={checking} onClick={() => void runCheck()} data-testid="consoles-check">
                   {tr("connection_check", undefined, "Check")}
                 </Button>
+                {status.power === "offline" ? <LookForConsole host={target} size="sm" /> : null}
               </div>
             </>
           ) : null}
@@ -219,49 +293,31 @@ export function SetupChecklist({
           {mark2 === "now" || mark2 === "fail" ? (
             <>
               <p className="text-xs text-[var(--color-muted)]">
-                {tr(
-                  "connection_step2_hint_short",
-                  undefined,
-                  "A small program the PS5 runs to accept uploads. It starts in a few seconds.",
-                )}
+                {loaderHint(tr, status)}
               </p>
-              <ElfldrFirstCallout />
+              {/* The step people miss, said when it is the one missing: no loader, or a helper that
+                  did not stay. */}
+              {status.loader === "down" || (send?.state === "fail" && !send.hold) ? <ElfldrFirstCallout /> : null}
               {isTauriEnv() ? <BundledPayloadBanner /> : null}
+              {/* One main button: this PS5's bring-up playlist when it has one, which sends the
+                  helper too; otherwise Send helper. Everything else is under Other ways. */}
+              {bringsUp ? <BringUpPanel primary /> : null}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
-                  variant="primary"
+                  variant={bringsUp ? "secondary" : "primary"}
                   leftIcon={<Send size={13} />}
                   loading={busy}
-                  disabled={busy}
+                  disabled={busy || !!send?.hold}
                   onClick={() => void runSend()}
                   data-testid="consoles-send-helper"
                 >
                   {sendButtonLabel(busy, send?.phase ?? null, elapsed, false, tr)}
                 </Button>
               </div>
-              {send?.state === "fail" && send.msg ? (
-                <p role="alert" className="whitespace-pre-line break-words text-xs text-[var(--color-bad)]">
-                  {send.msg}
-                </p>
-              ) : null}
-              {send?.state === "fail" && send.forceable ? (
-                <div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => void sendHelperTo(target, tr, undefined, { force: true })}
-                    data-testid="consoles-send-helper-anyway"
-                  >
-                    {tr("helper_send_anyway", undefined, "Send anyway")}
-                  </Button>
-                </div>
-              ) : null}
-              {isTauriEnv() ? <FirstRunNudge /> : null}
-              {/* The one-tap path (bring-up playlist, helper, auto-loader); it sends from this
-                  machine, so not in the browser, and it acts on the selected console. */}
-              {isTauriEnv() && active ? <BringUpPanel /> : null}
-              <SendPayloadPointer />
+              {/* The busy steps are the button's own words here. */}
+              {send?.state === "fail" ? <HelperSendStatus host={target} send={send} /> : null}
+              <OtherWays active={active} bringsUp={bringsUp} host={target} />
             </>
           ) : null}
         </Step>

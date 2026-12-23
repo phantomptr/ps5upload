@@ -134,9 +134,9 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
             <AutoBringUpToggle
               consoleId={id}
               hint={tr(
-                "auto_bringup_hint_ps5",
+                "auto_bringup_hint_ps5_v2",
                 undefined,
-                "When this PS5's loader (elfldr, port 9021) is up and the helper isn't running, the app runs Quick bring-up by itself: this PS5's bring-up playlist if you set one, then the helper, then your auto-loader playlist. Once each time this PS5 starts; after rest mode only the helper is sent again. It waits about 90 seconds after the loader appears, so the console's own autoloader can finish first. Off by default.",
+                "When this PS5's loader (elfldr, port 9021) is up and the helper isn't running, the app runs Quick bring-up by itself: this PS5's bring-up playlist if you set one, then the helper, then your auto-loader playlist. Once each time this PS5 starts; after rest mode the helper is sent again only if you switch that on under Rest mode. It waits about 90 seconds after the loader appears, so the console's own autoloader can finish first. Off by default.",
               )}
             />
             <BringUpPlaylistSelect consoleId={id} />
@@ -148,17 +148,17 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
         <div className="grid gap-3">
           {show.reconnectAfterRest && (
             <Toggle
-              checked={s.auto_redeploy_on_wake}
-              onChange={(on) => setConsoleSetting(id, "auto_redeploy_on_wake", on)}
+              checked={s.reconnect_after_rest}
+              onChange={(on) => setConsoleSetting(id, "reconnect_after_rest", on)}
               label={tr(
                 "upload_auto_redeploy_on_wake",
                 undefined,
                 "Reconnect automatically after rest mode / network drops",
               )}
               hint={tr(
-                "upload_auto_redeploy_on_wake_hint_ps5",
+                "upload_reconnect_after_rest_hint",
                 undefined,
-                "When this PS5's helper goes offline (rest mode, a Wi-Fi switch, or a payload crash), keep trying to send it again in the background, so the helper, this PS5's fan threshold and the upload port come back by themselves once it is reachable again. On by default.",
+                "On: when this PS5's helper is gone (rest mode, a restart, a crash), the app keeps trying to send it again by itself, so the helper, this PS5's fan threshold and your uploads come back without a press. Never into an open game or over a running transfer. Off: the app sends nothing by itself. It says the helper isn't running, with a Send helper button. Off by default.",
               )}
             />
           )}
@@ -231,9 +231,9 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
           onChange={(on) => setConsoleSetting(id, "wake_for_uploads", on)}
           label={tr("upload_wake_for_uploads", undefined, "Wake the PS5 for a waiting upload")}
           hint={tr(
-            "upload_wake_for_uploads_hint_ps5",
+            "upload_wake_for_uploads_hint_ps5_v2",
             undefined,
-            "When an upload is waiting for this PS5 in rest mode, send it a wake signal and carry on once its helper is back. Needs wake set up for this PS5 on the Connection screen. On by default.",
+            "When an upload is waiting for this PS5 in rest mode, send it a wake signal. The upload carries on once the helper runs again: send it, or switch on Reconnect automatically under Rest mode. Needs Wake set up on this PS5's card in Connection. On by default.",
           )}
         />
       </Section>

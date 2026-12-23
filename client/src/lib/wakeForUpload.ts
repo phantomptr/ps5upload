@@ -27,8 +27,8 @@ const lastSent = new Map<string, number>();
 
 /**
  * Wake a sleeping console because an upload is waiting for it. Fire-and-forget: the queue's
- * own wake path (the helper is re-sent by auto-redeploy, the parked rows resume on the
- * helper-up edge) carries the upload from there. Returns whether a wake was sent.
+ * own wake path carries the upload from there: the parked rows resume on the helper-up edge. The
+ * helper comes back when the person sends it, or by auto-redeploy where they switched that on. Returns whether a wake was sent.
  *
  * Nobody is asked for anything: when the PS5 user has a login passcode the sign-in stops there
  * and the wake counts as done. The console is up at its sign-in screen, where the helper and

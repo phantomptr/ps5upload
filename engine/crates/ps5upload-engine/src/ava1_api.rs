@@ -364,12 +364,23 @@ pub async fn pairing_forget_handler(
 pub struct SameConsoleReq {
     old: Option<String>,
     new: Option<String>,
+    /// What the console at `new` said its id is (`host_id` in `POST /api/discover`).
+    #[serde(default)]
+    host_id: Option<String>,
 }
 
-/// `POST /api/ava1/same-console` `{old, new}` — is the console answering at `new` the one
-/// paired at `old`? `{"result": "same" | "different" | "unknown"}`. The app asks after the
+/// Whether two discovery ids name one console; None when either is not known.
+fn same_host_id(known: Option<&str>, said: Option<&str>) -> Option<bool> {
+    let (known, said) = (known?.trim(), said?.trim());
+    (!known.is_empty() && !said.is_empty()).then(|| known.eq_ignore_ascii_case(said))
+}
+
+/// `POST /api/ava1/same-console` `{old, new, host_id?}` — is the console answering at `new` the
+/// one paired at `old`? `{"result": "same" | "different" | "unknown"}`. The app asks after the
 /// saved address stops answering and a scan finds a PS5 elsewhere (a DHCP change), and only
-/// offers to switch on `same`.
+/// offers to switch on `same`. With `host_id` (what the console at `new` said in discovery) the
+/// answer needs no helper there: it is compared with the id `old` had when this engine last sent
+/// it a helper.
 pub async fn same_console_handler(
     State(_state): State<crate::AppState>,
     Json(req): Json<SameConsoleReq>,
@@ -380,6 +391,13 @@ pub async fn same_console_handler(
     ) else {
         return crate::missing_console_addr();
     };
+    if let Some(same) = same_host_id(
+        crate::helper_send::book_of(&old).host_id.as_deref(),
+        req.host_id.as_deref(),
+    ) {
+        let result = if same { "same" } else { "different" };
+        return Json(serde_json::json!({ "ok": true, "result": result })).into_response();
+    }
     let result = match ps5upload_ava1::pool().same_console(&old, &new).await {
         ps5upload_ava1::ConsoleMatch::Same => "same",
         ps5upload_ava1::ConsoleMatch::Different => "different",
@@ -391,6 +409,27 @@ pub async fn same_console_handler(
 #[cfg(test)]
 mod tests {
     use ps5upload_ava1::Pairing;
+
+    /// A console with no helper on it is recognised only by an exact id, never by a missing one.
+    #[test]
+    fn a_console_is_the_same_only_when_both_ids_say_so() {
+        use super::same_host_id;
+        assert_eq!(
+            same_host_id(Some("A0B1C2D3E4F5"), Some("a0b1c2d3e4f5")),
+            Some(true)
+        );
+        assert_eq!(
+            same_host_id(Some("A0B1C2D3E4F5"), Some("A0B1C2D3E4F6")),
+            Some(false)
+        );
+        for (known, said) in [
+            (None, Some("A0B1C2D3E4F5")),
+            (Some("A0B1C2D3E4F5"), None),
+            (Some(""), Some("")),
+        ] {
+            assert_eq!(same_host_id(known, said), None);
+        }
+    }
 
     #[test]
     fn the_pairing_body_names_the_state_and_pads_the_code() {

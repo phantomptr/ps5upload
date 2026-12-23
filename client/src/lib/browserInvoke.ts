@@ -91,7 +91,9 @@ export function timeSyncBody(
 export function statusFailureFields(body: string): {
   reason?: string;
   power?: string;
+  loader?: string;
   helper_too_old?: true;
+  helper_alive?: true;
 } {
   let parsed: unknown;
   try {
@@ -101,10 +103,12 @@ export function statusFailureFields(body: string): {
   }
   if (typeof parsed !== "object" || parsed === null) return {};
   const o = parsed as Record<string, unknown>;
-  const out: { reason?: string; power?: string; helper_too_old?: true } = {};
+  const out: { reason?: string; power?: string; loader?: string; helper_too_old?: true; helper_alive?: true } = {};
   if (typeof o["reason"] === "string") out.reason = o["reason"];
   if (typeof o["power"] === "string") out.power = o["power"];
+  if (typeof o["loader"] === "string") out.loader = o["loader"];
   if (o["helper_too_old"] === true) out.helper_too_old = true;
+  if (o["helper_alive"] === true) out.helper_alive = true;
   return out;
 }
 
@@ -2063,6 +2067,7 @@ export async function browserInvoke<T>(
         {
           timeout_ms:
             args["timeoutSecs"] == null ? undefined : (args["timeoutSecs"] as number) * 1000,
+          ask_consoles: args["askConsoles"] === true ? true : undefined,
         },
         /*long=*/ true,
       );
