@@ -2549,6 +2549,22 @@ fn evict_oldest(cache: &mut HashMap<String, Cached>, n: usize) {
     }
 }
 
+/// How many rooms the public list shows to anybody (`GET /now`, `home.rs`): listed, not locked,
+/// not blocked. The others are nobody's business, so they are not even counted.
+pub(crate) fn open_to_all(sh: &Shared) -> usize {
+    let st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+    let (c, ads) = (&st.lobby.control, &st.lobby.ads);
+    if !c.rooms {
+        return 0;
+    }
+    ads.values()
+        .filter(|a| {
+            let k = &a.card;
+            k.listed && !k.locked && k.proto >= c.min_proto && !c.tags.contains(&k.tag)
+        })
+        .count()
+}
+
 /// `GET /rooms`: the public list (see `PROTOCOL.md`).
 pub(crate) async fn list_handler(
     AxState(sh): AxState<Arc<Shared>>,

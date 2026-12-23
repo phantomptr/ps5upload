@@ -381,6 +381,15 @@ is not run on Fly (no UDP there).
 - `GET /site-stats`: the PS5Upload site's counters as JSON, `{"started": unix seconds, "total": n, "views":
   {page: {source: n}}}`, totals since the hub started (they are in memory: a restart or a
   scale-to-zero stop starts them from 0 again, with a new `started`).
+- For the owner's homepage only (`src/home.rs`; its origin gets the CORS header):
+  - `GET /now`: `{"rooms": n}`, how many rooms the public list shows to anybody. A room that is not
+    listed, or is locked, is not counted.
+  - `GET /arcade`: the best ten scores of each game, `{"stack": [[score, name], ...], ...}`. A name
+    is the index into a fixed list of 576 that the page has; no text from a visitor is taken.
+  - `POST /arcade/start` `{"game"}` gives a `{"ticket"}`; `POST /arcade/score` `{"ticket", "score",
+    "who"}` spends it. A score that is out of range, or could not be reached since the start, is
+    refused. 20 starts a minute per client. All in memory: a restart starts from none (the site's
+    daily job keeps the best).
 - Anything else: 404. The hub's name is public, so scanners and crawlers ask for `/`, `/.env`
   and the like all day; these are counted by a fixed class of the path (`root`, `favicon`,
   `robots`, `well_known`, `ws_not_websocket`, `other`) and never logged.
