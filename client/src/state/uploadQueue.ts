@@ -561,6 +561,10 @@ interface QueueState {
   /** Deletes the partial file a single-file upload left when the drive filled up, and gives
    *  the row a new job id so its next attempt starts fresh. Throws with the console's reason. */
   discardPartial: (id: string) => Promise<void>;
+  /** Deletes the package copy a finished install left on the PS5 (`keptPackagePath`). False when
+   *  it stays: Kraken Mount uses that file, or another row is about to install from it. Throws
+   *  with the console's reason. */
+  deleteKeptPackage: (id: string) => Promise<boolean>;
   /** A row that failed because its destination is taken (`offersConflictActions`): deletes what
    *  is there and runs the row again. A folder whose files all arrived is moved into place and
    *  checked rather than sent again. Throws with the console's reason when the delete fails. */
@@ -889,6 +893,17 @@ export function retryFailedRow(it: QueueItem): QueueItem {
         streamUnreachable: false,
       }
     : next;
+}
+
+/** The package copy a confirmed install left on the PS5 (its own switch, "delete after install",
+ *  was off), or null. Not after an install that may need repeating. Pure. */
+export function keptPackagePath(
+  it: Pick<QueueItem, "status" | "sourceKind" | "installPhase" | "deletePkgAfterInstall" | "resolvedDest" | "install">,
+): string | null {
+  if (it.status !== "done" || it.installPhase !== "done" || it.deletePkgAfterInstall !== false) return null;
+  if (it.sourceKind === "pkg") return it.resolvedDest || null;
+  // A package that failed at its install and was retried from its copy (retryPatch).
+  return it.install?.via === "library" ? it.install.path : null;
 }
 
 /** Whether a finished upload's source may be deleted ("Delete source after upload"). Not when
@@ -3406,6 +3421,26 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       scheduleSave();
     },
 
+    async deleteKeptPackage(id) {
+      const item = get().items.find((it) => it.id === id);
+      const path = item ? keptPackagePath(item) : null;
+      if (!item || !path) return false;
+      const h = hostOf(item.addr);
+      const inUse = get().items.some(
+        (it) =>
+          it.id !== id &&
+          hostOf(it.addr) === h &&
+          (it.status === "pending" || it.status === "running") &&
+          (it.resolvedDest === path || (it.install?.via === "library" && it.install.path === path)),
+      );
+      if (inUse || (await krakenGuard(h))(path)) return false;
+      await fsDelete(mgmtAddr(h), path);
+      set((s) => ({ items: patchItem(s.items, id, { deletePkgAfterInstall: true }) }));
+      scheduleSave();
+      void pkgLibraryStore(item.addr).getState().refresh(h);
+      return true;
+    },
+
     async replaceDestination(id) {
       const item = get().items.find((candidate) => candidate.id === id);
       if (!item || !offersConflictActions(item) || replacingRows.has(id)) return;
@@ -3761,6 +3796,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     sendNow: () => undefined,
     retryWithPassword: () => false,
     discardPartial: () => Promise.resolve(),
+    deleteKeptPackage: () => Promise.resolve(false),
     replaceDestination: () => Promise.resolve(),
     uploadElsewhere: () => false,
     resumeFailedRecoverable: () => Promise.resolve(0),

@@ -82,6 +82,7 @@ import {
   moveGroupOf,
   canPauseItem,
   isInstallWork,
+  keptPackagePath,
   useUploadQueueStore,
   type QueueItem,
   type QueueItemStatus,
@@ -103,6 +104,7 @@ import { rarPasswordProblem } from "../../lib/rarPassword";
 import { partialUploadPath } from "../../lib/partialUpload";
 import { offersConflictActions } from "../../lib/destinationConflict";
 import { mayGoElsewhere, roomNeededFor, type RoomNeeded } from "../../lib/rowSpace";
+import { krakenKeptPaths } from "../../lib/krakenGuard";
 import { spacePlanLink } from "../../lib/spacePlan";
 import { UploadElsewhereDialog } from "./UploadElsewhereDialog";
 import { isStreamUnreachableError } from "../../lib/networkFix";
@@ -913,6 +915,49 @@ export function FinishedRowNotes({
         )
       )}
     </>
+  );
+}
+
+/** The package copy still on the PS5 after its install: its size, and one press to delete it. Not
+ *  offered for a package Kraken Mount uses: that file is the game (#894). */
+function KeptPackageNote({ id, host, path, size }: { id: string; host: string; path: string; size: number }) {
+  const tr = useTr();
+  const [kept, setKept] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void krakenKeptPaths(host, [{ path, isDir: false }]).then((used) => live && setKept(used.length > 0));
+    return () => {
+      live = false;
+    };
+  }, [host, path]);
+  if (kept) return null;
+  const remove = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      if (!(await useUploadQueueStore.getState().deleteKeptPackage(id))) setKept(true);
+    } catch (e) {
+      setFailed(humanizeCaught(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--color-muted)]" data-testid="queue-kept-package">
+      <span className="min-w-0 flex-1 basis-[12rem]">
+        {tr(
+          "queue_kept_package",
+          { size: formatBytes(size) },
+          "The package copy is still on the PS5 ({size}). The installed game doesn't need it.",
+        )}
+      </span>
+      <Button variant="secondary" size="sm" leftIcon={<Trash2 size={12} />} loading={busy} onClick={() => void remove()}>
+        {tr("queue_kept_package_delete", undefined, "Delete the copy")}
+      </Button>
+      {failed && <span className="basis-full text-[var(--color-bad)]">{failed}</span>}
+    </div>
   );
 }
 
@@ -1744,6 +1789,14 @@ export function QueueRow({
         </div>
       )}
       {item.status === "done" && !isInstall && <FinishedRowNotes item={item} />}
+      {keptPackagePath(item) && (
+        <KeptPackageNote
+          id={item.id}
+          host={hostOf(item.addr)}
+          path={keptPackagePath(item)!}
+          size={item.installProgress?.total || item.totalBytes || item.bytesSent}
+        />
+      )}
 
       {item.status === "failed" && item.error && (
         <FailedRowErrorCard

@@ -81,7 +81,6 @@ import {
 import { transferScreenBusy } from "../lib/ps5Transfers";
 import { krakenGuard } from "../lib/krakenGuard";
 import { useInstallSettingsStore } from "./installSettings";
-import { useConnectionStore } from "./connection";
 import { log } from "./logs";
 import { guardSet } from "../lib/renderLoopGuard";
 import { renameConsolePkg, type PkgRename } from "../api/pkgName";
@@ -96,7 +95,6 @@ import {
 } from "./linkInstallPrefs";
 import { useTaskStore, type TaskControlRef } from "./tasks";
 import { useToastStore } from "./toasts";
-import { parsePS5Firmware } from "../lib/ps5Firmware";
 import { reachFailText, waitingNote } from "../lib/streamReach";
 import { gamePath } from "../lib/gamePage";
 import {
@@ -3273,23 +3271,11 @@ const makePkgLibraryStore = () =>
         // `installing` flag — otherwise a wedged flag would lock the screen.
         patch({ status: "installing", lastResult: undefined });
 
-        // This installs a package already staged on the console — the route
-        // measured refusing with 0x80B2116F (FW 9.60, 13.60) / 0x80B2150F
-        // (5.10) while the same package streamed from a computer installed.
-        // Say so up front; the refusal itself carries the same advice.
-        {
-          const rt =
-            useConnectionStore.getState().runtimeByHost[hostOf(host)] ?? null;
-          const fw = parsePS5Firmware(rt?.ps5Kernel ?? null);
-          const note = forceStream
-            ? trStatic(
-                "pkglib.stream_retry_note",
-                "Sending the package through Stream from the PS5's own storage…",
-              )
-            : trStatic(
-                "pkglib.staged_install_note",
-                "Installing from the PS5's own storage (FW {fw})… Some firmwares refuse packages from this route. If it's refused, the package stays on the console; install it with Stream & install from a computer instead.",
-              ).replace("{fw}", fw ?? "?");
+        if (forceStream) {
+          const note = trStatic(
+            "pkglib.stream_retry_note",
+            "Sending the package through Stream from the PS5's own storage…",
+          );
           set({ busyNotice: note });
           hooks?.onStatus(note);
         }
