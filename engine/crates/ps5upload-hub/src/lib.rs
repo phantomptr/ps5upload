@@ -10,6 +10,7 @@
 pub mod client;
 pub mod config;
 pub mod geo;
+pub mod home;
 pub mod hub;
 pub mod limits;
 pub mod metrics;
@@ -54,6 +55,8 @@ pub struct Shared {
     pub clients: client::ClientMetrics,
     /// Website visit counts (`site.rs`): counters only, nothing per visitor.
     pub site: site::SiteStats,
+    /// The homepage's arcade (`home.rs`): the best scores under names from a fixed list.
+    pub arcade: home::Arcade,
     pub(crate) state: Mutex<hub::State>,
     pub(crate) shutdown: watch::Sender<bool>,
     pub(crate) next_conn: AtomicU64,
@@ -87,6 +90,7 @@ impl Shared {
         self.clients.render(self.client_policy().gate, &mut s);
         s.push_str(&rooms::render(self));
         self.site.render(&mut s);
+        self.arcade.render(&mut s);
         s
     }
 
@@ -183,6 +187,7 @@ impl Hub {
             rooms: rooms::RoomMetrics::default(),
             clients: client::ClientMetrics::default(),
             site: site::SiteStats::default(),
+            arcade: home::Arcade::default(),
             shutdown,
             next_conn: AtomicU64::new(1),
             connections: AtomicUsize::new(0),

@@ -1442,6 +1442,64 @@ async fn http_post(addr: SocketAddr, path: &str, headers: &[(&str, &str)], body:
 }
 
 #[tokio::test]
+async fn the_homepage_gets_its_scores_and_nobody_elses_page_does() {
+    let t = start(cfg()).await;
+    let a = t.hub.http_addr;
+    let home = ("origin", "https://phantomptr.com");
+    let body =
+        |r: &str| -> Value { serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap() };
+
+    let r = http_get(a, "/now").await;
+    assert_eq!(body(&r)["rooms"], 0, "{r}");
+    assert!(r
+        .to_ascii_lowercase()
+        .contains("access-control-allow-origin: https://phantomptr.com"));
+
+    for origin in ["https://evil.example", "https://ps5upload.phantomptr.com"] {
+        let r = http_post(
+            a,
+            "/arcade/start",
+            &[("origin", origin)],
+            r#"{"game":"stack"}"#,
+        )
+        .await;
+        assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+    }
+    let r = http_post(a, "/arcade/start", &[home], r#"{"game":"chess"}"#).await;
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+    let r = http_post(a, "/arcade/start", &[home], r#"{"game":"stack"}"#).await;
+    let ticket = body(&r)["ticket"].as_str().unwrap().to_string();
+
+    // Too fast to be true, and the ticket is gone with it.
+    let said = format!(r#"{{"ticket":"{ticket}","score":50,"who":3}}"#);
+    for _ in 0..2 {
+        let r = http_post(a, "/arcade/score", &[home], &said).await;
+        assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+    }
+    // A name that is text, not a number from the list.
+    let r = http_post(
+        a,
+        "/arcade/score",
+        &[home],
+        r#"{"ticket":"1","score":1,"who":"me"}"#,
+    )
+    .await;
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+
+    // A fair one.
+    let r = http_post(a, "/arcade/start", &[home], r#"{"game":"stack"}"#).await;
+    let ticket = body(&r)["ticket"].as_str().unwrap().to_string();
+    tokio::time::sleep(std::time::Duration::from_millis(550)).await;
+    let said = format!(r#"{{"ticket":"{ticket}","score":1,"who":3}}"#);
+    let r = http_post(a, "/arcade/score", &[home], &said).await;
+    assert_eq!(body(&r)["place"], 1, "{r}");
+    let r = http_get(a, "/arcade").await;
+    assert_eq!(body(&r)["stack"], serde_json::json!([[1, 3]]), "{r}");
+    let m = http_get(a, "/metrics").await;
+    assert!(m.contains("hub_arcade_total{what=\"score\"} 1"), "{m}");
+}
+
+#[tokio::test]
 async fn site_beacons_count_only_the_site_and_keep_nothing_else() {
     let t = start(cfg()).await;
     let a = t.hub.http_addr;
