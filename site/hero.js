@@ -318,6 +318,7 @@
   const place = (at) => {
     if (!at) return;
     [inApp.style.left, inApp.style.top, inApp.style.width, inApp.style.height] = at.map((n) => `${n}%`);
+    inApp.style.clipPath = `inset(0 0 ${at[4] ?? 0}% 0)`;
     inApp.hidden = false;
   };
   if (inApp)

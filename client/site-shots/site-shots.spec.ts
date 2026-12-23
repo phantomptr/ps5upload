@@ -936,7 +936,10 @@ for (const lang of LANGS) {
         // Where the game is in the picture, in percent: the website runs its own over it (site/hero.js).
         const at = await canvas.evaluate((c) => {
           const r = c.getBoundingClientRect();
-          return [(r.left / innerWidth) * 100, (r.top / innerHeight) * 100, (r.width / innerWidth) * 100, (r.height / innerHeight) * 100];
+          // Its last part can be under the edge of the page's scroll area: how much, of its own height.
+          const end = c.closest("[data-scroll-root]")?.getBoundingClientRect().bottom ?? innerHeight;
+          const cut = Math.max(0, (r.bottom - Math.min(end, innerHeight)) / r.height) * 100;
+          return [(r.left / innerWidth) * 100, (r.top / innerHeight) * 100, (r.width / innerWidth) * 100, (r.height / innerHeight) * 100, cut];
         });
         writeFileSync(`${dir}/play-at.json`, JSON.stringify(at.map((n) => Math.round(n * 1000) / 1000)));
         await page.getByTestId("rp-phones").click();
@@ -1079,10 +1082,10 @@ for (const lang of LANGS) {
       test(`play together tab (${theme})`, async ({ page }) => {
         await fakeConsole(page, { paired: true, theme, lang, internet: true });
         await page.addInitScript(() => window.localStorage.setItem("ps5upload.pt_network", "internet"));
+        // Rooms, then Create a Play Room: the first of its steps.
         await page.goto("/play", { waitUntil: "domcontentloaded" });
-        await page.getByRole("radiogroup").getByRole("radio").nth(1).click();
-        await expect(page.getByTestId("pt-start-net-internet-support")).toBeVisible({ timeout: 20_000 });
-        await expect(page.getByTestId("pt-start-invite")).toBeEnabled();
+        await page.getByRole("radiogroup").first().getByRole("radio").nth(2).click({ timeout: 30_000 });
+        await expect(page.getByTestId("room-setup-next")).toBeEnabled({ timeout: 20_000 });
         await page.mouse.move(8, 8);
         await page.waitForTimeout(800);
         await shot(page, "together-tab", theme);
@@ -1272,7 +1275,8 @@ for (const lang of LANGS) {
         const box = (await stage.boundingBox())!;
         await page.mouse.click(box.x + box.width / 2, box.y + box.height - 60);
         await expect(page.getByTestId("rp-kbm-card")).toBeVisible();
-        await page.getByTestId("rp-toolbar").hover({ position: { x: 12, y: 12 } });
+        // The bar slides in once the pointer is over its place: not still enough for a plain hover.
+        await page.getByTestId("rp-toolbar").hover({ position: { x: 12, y: 12 }, force: true });
         await page.waitForTimeout(500);
         await shot(page, "kbm", theme);
         // The card goes by itself; the faint chip stays while captured.
@@ -1429,9 +1433,8 @@ for (const lang of LANGS) {
             [lang] as const,
           );
           await page.goto(`/join/#${NET_FRAGMENT}`, { waitUntil: "domcontentloaded" });
-          // 12.3: an invite offers the app first; the picture is the in-browser name step.
-          await expect(page.getByTestId("open-in-gate")).toBeVisible({ timeout: 30_000 });
-          await page.getByTestId("open-in-browser").first().click();
+          // An invite asks how to join first; the picture is the in-browser name step.
+          await page.getByTestId("open-in-browser").first().click({ timeout: 30_000 });
           await expect(page.getByTestId("join-name-step")).toBeVisible({ timeout: 30_000 });
           await page.getByTestId("join-name").fill("Sam");
           await page.getByTestId("join-name").blur();
