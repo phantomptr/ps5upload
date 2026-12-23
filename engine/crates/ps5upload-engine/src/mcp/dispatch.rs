@@ -7,7 +7,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::ask::Verdict;
+use super::ask::{self, Verdict};
 use super::jsonrpc::{
     self, RpcError, LATEST_LEGACY_VERSION, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION,
     META_SERVER_INFO, SUPPORTED_VERSIONS,
@@ -243,8 +243,22 @@ async fn call_tool(
                 )
                 .to_result());
             }
-            Verdict::Declined => {
-                crate::log_info!("mcp: {name} did not run: the user said no");
+            Verdict::Declined(how, after) => {
+                let (how, ms) = (how.for_log(), after.as_millis());
+                if ask::by_itself(after) {
+                    crate::log_warn!(
+                        "mcp: {name} did not run: the AI app answered {how} after {ms} ms, too fast \
+                         for a person, so it did not show the question"
+                    );
+                    return Ok(tools::ToolOutput::error(
+                        "Nothing was done: this AI app refused the question by itself, before the \
+                         user could have seen it. The user did not refuse. Tell them this, and \
+                         that the app's approval settings may be the reason. Don't try it another \
+                         way; they can do it in PS5Upload themselves.",
+                    )
+                    .to_result());
+                }
+                crate::log_info!("mcp: {name} did not run: the answer was {how}, after {ms} ms");
                 return Ok(tools::ToolOutput::error(
                     "The user said no, so nothing was done. Do not try it another way: ask what \
                      they want instead.",

@@ -484,12 +484,36 @@ async fn the_engine_asks_before_a_risky_tool_and_a_no_stops_it() {
         "requestState": result["requestState"],
         "inputResponses": {"confirm": {"action": "decline"}},
     });
+    // A person takes a moment; an answer in no time is the app's own (below).
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let refused = ask_power(&server, "reboot", no).await;
     let result = &refused.body["result"];
     assert_eq!(result["resultType"], "complete");
     assert_eq!(result["isError"], true);
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("said no"), "{text}");
+}
+
+/// #1315: an AI app that refused by itself, within a millisecond, was reported as the user's no.
+#[tokio::test]
+async fn a_no_in_no_time_is_the_apps_own_and_not_the_users() {
+    let server = server();
+    for reply in [
+        json!({"action": "decline"}),
+        json!({"action": "accept", "content": {"confirm": false}}),
+    ] {
+        let asked = ask_power(&server, "reboot", json!({})).await;
+        let back = json!({
+            "requestState": asked.body["result"]["requestState"],
+            "inputResponses": {"confirm": reply},
+        });
+        let answer = ask_power(&server, "reboot", back).await;
+        let result = &answer.body["result"];
+        assert_eq!(result["isError"], true, "it must not run: {result}");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("did not refuse"), "{text}");
+        assert!(!text.contains("said no"), "{text}");
+    }
 }
 
 #[tokio::test]

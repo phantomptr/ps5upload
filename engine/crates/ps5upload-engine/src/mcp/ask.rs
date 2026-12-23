@@ -87,10 +87,36 @@ pub(crate) enum Verdict {
     Run,
     /// The `input_required` result to answer with.
     Ask(Value),
-    /// The person said no.
-    Declined,
+    /// The answer was a no: which kind, and how long after the question.
+    Declined(No, Duration),
     /// An answer came back that is neither a yes nor a no, so nobody is known to have decided.
     Unanswered(NoAnswer),
+}
+
+/// How a no was said. For the log: an AI app that never shows the question answers in no time, and
+/// which of the two it sends tells it apart (#1315).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum No {
+    /// `decline`.
+    Decline,
+    /// `accept` with the box off.
+    BoxOff,
+}
+
+impl No {
+    pub(crate) fn for_log(self) -> &'static str {
+        match self {
+            Self::Decline => "\"decline\"",
+            Self::BoxOff => "\"accept\" with \"confirm\" off",
+        }
+    }
+}
+
+/// Nobody reads a question and answers it faster than this: the AI app answered by itself.
+const TOO_FAST: Duration = Duration::from_millis(250);
+
+pub(crate) fn by_itself(after: Duration) -> bool {
+    after < TOO_FAST
 }
 
 /// Why an answer decided nothing. The client reports it; whether the form was ever on a screen
@@ -116,14 +142,14 @@ impl NoAnswer {
 }
 
 /// Only a sent form with the box ticked is a yes; everything else keeps the tool from running.
-fn verdict_of(answer: &Value) -> Verdict {
+fn verdict_of(answer: &Value, after: Duration) -> Verdict {
     match answer.get("action").and_then(Value::as_str) {
         Some("accept") => match answer.get("content").and_then(|c| c.get(KEY)) {
             Some(Value::Bool(true)) => Verdict::Run,
-            Some(Value::Bool(false)) => Verdict::Declined,
+            Some(Value::Bool(false)) => Verdict::Declined(No::BoxOff, after),
             _ => Verdict::Unanswered(NoAnswer::Incomplete),
         },
-        Some("decline") => Verdict::Declined,
+        Some("decline") => Verdict::Declined(No::Decline, after),
         Some("cancel") => Verdict::Unanswered(NoAnswer::Cancelled),
         _ => Verdict::Unanswered(NoAnswer::Unreadable),
     }
@@ -157,19 +183,20 @@ impl Asks {
         let answer = params.get("inputResponses").and_then(|r| r.get(KEY));
         let state = params.get("requestState").and_then(Value::as_str);
         if let (Some(answer), Some(state)) = (answer, state) {
-            if self.redeem(state, &digest) {
-                return verdict_of(answer);
+            if let Some(after) = self.redeem(state, &digest) {
+                return verdict_of(answer, after);
             }
             // Spent, too old, or for another call: ask again.
         }
         Verdict::Ask(self.question(tool, title, arguments, digest))
     }
 
-    /// Uses the ticket up, whatever the answer was.
-    fn redeem(&self, state: &str, digest: &[u8; 32]) -> bool {
+    /// Uses the ticket up, whatever the answer was. How long ago it was asked, when it is good.
+    fn redeem(&self, state: &str, digest: &[u8; 32]) -> Option<Duration> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        open.remove(state)
-            .is_some_and(|t| t.digest == *digest && t.at.elapsed() < TTL)
+        let ticket = open.remove(state)?;
+        let after = ticket.at.elapsed();
+        (ticket.digest == *digest && after < TTL).then_some(after)
     }
 
     fn question(
@@ -467,12 +494,21 @@ mod tests {
         use NoAnswer::{Cancelled, Incomplete, Unreadable};
         let asks = Asks::new(true);
         let a = args("/data/a");
-        for (answer, wanted) in [
-            (json!({"action": "decline"}), Verdict::Declined),
+        for (answer, kind) in [
+            (json!({"action": "decline"}), No::Decline),
             (
                 json!({"action": "accept", "content": {"confirm": false}}),
-                Verdict::Declined,
+                No::BoxOff,
             ),
+        ] {
+            let q = ask(&asks, &a);
+            match reply(&asks, &a, "me", &q["requestState"], answer) {
+                Verdict::Declined(how, after) => assert!(how == kind && by_itself(after)),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(!by_itself(Duration::from_millis(400)));
+        for (answer, wanted) in [
             (json!({"action": "cancel"}), Verdict::Unanswered(Cancelled)),
             (json!({"action": "accept"}), Verdict::Unanswered(Incomplete)),
             (
