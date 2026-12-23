@@ -520,6 +520,7 @@ export function StreamPanel({
   const error = useRemotePlayStore((s) => s.error);
   // A start is under way before it has a stream: looking for blockers, waiting for the PS5's slot.
   const blockersChecking = useRpBlockers((s) => !!s.checking);
+  const blockersHolding = useRpBlockers((s) => !!(s.held || s.waiting || s.pausing));
   const slotWait = useRpQualityStore((s) => !!s.switching);
   const startHeld = blockersChecking || slotWait;
   const stats = useRemotePlayStore((s) => s.stats);
@@ -1130,6 +1131,7 @@ export function StreamPanel({
     streamingHost: streaming && target ? hostOf(target.host) : null,
     // "busy" is waited out (startWhenFree): not a failure yet.
     streamFailed: !!error && error.code !== "busy",
+    starting: startHeld || blockersHolding || error?.code === "busy",
     // The console asked for is the selected one (the runner checks it is the connected one).
     startStream: async () => {
       if (streaming && !running) await switchHere();

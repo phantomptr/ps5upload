@@ -2,11 +2,22 @@ import { useEffect, useRef } from "react";
 import { create } from "zustand";
 
 import { hostOf } from "../../../lib/addr";
+import { PLAY_TAB_KEY } from "../../../lib/consoleRoutes";
+import { safeSetItem } from "../../../lib/safeStorage";
 import type { LaunchTarget } from "../../../lib/useGameLaunch";
 import { useConnectionStore } from "../../../state/connection";
 
 /** How long a woken console has to bring its helper back before the launch gives up. */
 export const HELPER_WAIT_MS = 120_000;
+
+/** How long a request from another screen may wait for Play to take it. Play takes it as it opens:
+ *  one still there after this was never seen, and must not start anything later. */
+export const REQUEST_FRESH_MS = 15_000;
+/** Play left with a request under way: how long it is still what the person wants on return. */
+export const REQUEST_AWAY_MS = HELPER_WAIT_MS;
+/** Nothing streams nor starts any more: how long before the request is let go (a restart at
+ *  another bitrate has a moment of nothing between its two streams). */
+const NOTHING_MS = 2_000;
 
 /** Where a "play on the stream" is. */
 export type StreamLaunchStage =
@@ -28,6 +39,19 @@ export interface StreamLaunch extends LaunchTarget {
   stage: StreamLaunchStage;
   /** Why it stopped (stage "failed"). Worded where it shows, in the language on screen then. */
   error?: StreamLaunchFailure;
+  /** When it was asked for. */
+  at: number;
+  /** Play has it (the stream panel saw it). */
+  taken?: boolean;
+  /** Its stream was asked for, once. */
+  begun?: boolean;
+  /** When Play was left with it under way. */
+  leftAt?: number;
+}
+
+/** A request nobody is waiting for any more: never seen by Play in time, or Play was left long ago. */
+export function launchExpired(p: StreamLaunch, now = Date.now()): boolean {
+  return p.leftAt ? now - p.leftAt > REQUEST_AWAY_MS : !p.taken && now - p.at > REQUEST_FRESH_MS;
 }
 
 interface State {
@@ -36,6 +60,8 @@ interface State {
    *  to start. The stream panel takes it and starts through its own guards (leave a friend's
    *  game first, a payload that blocks the picture), which a direct store start would skip. */
   streamOnly: string | null;
+  /** When that stream was asked for. */
+  streamOnlyAt: number;
   requestStream: (host: string) => void;
   /** Hand the stream-only request over (once): the host, or null when there is none. */
   takeStream: () => string | null;
@@ -44,17 +70,33 @@ interface State {
   clear: () => void;
 }
 
+/** What was asked for that Play has not taken yet: its console, and when (a request's identity).
+ *  Play shows the stream's own tab for it, whatever tab was open last. */
+export function waitingAsk(s: Pick<State, "pending" | "streamOnly" | "streamOnlyAt">, now = Date.now()): { host: string; at: number } | null {
+  if (s.streamOnly) return now - s.streamOnlyAt > REQUEST_FRESH_MS ? null : { host: hostOf(s.streamOnly) || s.streamOnly, at: s.streamOnlyAt };
+  const p = s.pending;
+  return p && !p.taken && p.stage !== "failed" && !launchExpired(p, now) ? { host: p.host, at: p.at } : null;
+}
+
 /** One "play on the stream" at a time: the latest request replaces an earlier one. */
 export const useStreamLaunch = create<State>((set, get) => ({
   pending: null,
   streamOnly: null,
-  requestStream: (host) => set({ streamOnly: host }),
-  takeStream: () => {
-    const host = get().streamOnly;
-    if (host) set({ streamOnly: null });
-    return host;
+  streamOnlyAt: 0,
+  requestStream: (host) => {
+    // Play opens on the last tab used: that is the stream's now.
+    safeSetItem(PLAY_TAB_KEY, "mine");
+    set({ streamOnly: host, streamOnlyAt: Date.now() });
   },
-  request: (host, t) => set({ pending: { ...t, host: hostOf(host) || host, stage: "stream" } }),
+  takeStream: () => {
+    const { streamOnly: host, streamOnlyAt } = get();
+    if (host) set({ streamOnly: null });
+    return host && Date.now() - streamOnlyAt <= REQUEST_FRESH_MS ? host : null;
+  },
+  request: (host, t) => {
+    safeSetItem(PLAY_TAB_KEY, "mine");
+    set({ pending: { ...t, host: hostOf(host) || host, stage: "stream", at: Date.now() } });
+  },
   set: (p) => set((s) => (s.pending ? { pending: { ...s.pending, ...p } } : s)),
   clear: () => set({ pending: null }),
 }));
@@ -67,6 +109,9 @@ export interface RunnerDeps {
   streamingHost: string | null;
   /** The stream stopped or did not start (the Play screen's error card says why). */
   streamFailed: boolean;
+  /** A start is under way with no stream yet (looking for blockers, asking about one, waiting for
+   *  the PS5 to free its last session). */
+  starting?: boolean;
   /** Start (or switch to) the stream with `host`. Resolves once it was asked for. */
   startStream: (host: string) => Promise<void>;
   /** Start the title on the connected console (useGameLaunch's launch). */
@@ -95,6 +140,11 @@ export function useStreamLaunchRunner(d: RunnerDeps) {
   useEffect(() => {
     if (!pending || pending.stage === "failed") return;
     const st = useStreamLaunch.getState();
+    if (launchExpired(pending)) {
+      st.clear();
+      return;
+    }
+    if (!pending.taken || pending.leftAt) st.set({ taken: true, leftAt: undefined });
     const key = `${pending.host}|${pending.titleId}`;
     // The launch goes to the connected console: it must be the streamed one.
     if (connectedHost !== pending.host) {
@@ -110,9 +160,14 @@ export function useStreamLaunchRunner(d: RunnerDeps) {
         st.clear();
         return;
       }
-      if (started.current !== key && d.streamingHost !== pending.host) {
+      if (d.streamingHost === pending.host) {
+        if (!pending.begun) st.set({ begun: true });
+      } else if (started.current !== key && !pending.begun) {
         started.current = key;
-        void deps.current.startStream(pending.host);
+        const { at } = pending;
+        void deps.current.startStream(pending.host).finally(() => {
+          if (useStreamLaunch.getState().pending?.at === at) useStreamLaunch.getState().set({ begun: true });
+        });
       }
       if (pending.stage !== "stream") st.set({ stage: "stream" });
       return;
@@ -136,6 +191,23 @@ export function useStreamLaunchRunner(d: RunnerDeps) {
         started.current = null;
       });
   }, [pending, helperUp, connectedHost, d.playingHost, d.streamingHost, d.streamFailed]);
+
+  // Its stream was asked for and nothing came of it (No to leaving a friend's game, a start called
+  // off, the stream stopped): the request goes with it, or a later Start would start this game.
+  const gone = !!pending?.begun && pending.stage !== "failed" && d.streamingHost !== pending.host && d.playingHost !== pending.host && !d.starting;
+  useEffect(() => {
+    if (!gone) return;
+    const t = window.setTimeout(() => useStreamLaunch.getState().clear(), NOTHING_MS);
+    return () => window.clearTimeout(t);
+  }, [gone]);
+
+  // Play left with it under way: remembered, so it is not picked up long after.
+  useEffect(
+    () => () => {
+      if (useStreamLaunch.getState().pending) useStreamLaunch.getState().set({ leftAt: Date.now() });
+    },
+    [],
+  );
 
   // Waiting on the helper has an end.
   useEffect(() => {

@@ -166,8 +166,12 @@ test("a package dropped on the stream installs when the stream ends, or now", as
   await expect.poll(() => seen.uploads).toBe(2);
 });
 
-test("Play on Remote Play on a game's page starts the stream, then the game", async ({ page }) => {
+// Whatever tab Play was left on: only Play here takes the request (from Rooms it waited, and the
+// PS5 started whenever Play here was opened next), and Your room must not open a room for it.
+for (const lastTab of ["mine", "rooms", "together", "device"]) test(`Play on Remote Play on a game's page starts the stream, then the game (last tab: ${lastTab})`, async ({ page }) => {
   const ID = "PPSA01234";
+  const rooms: string[] = [];
+  await page.addInitScript((tab) => window.localStorage.setItem("ps5upload.play.tab", tab), lastTab);
   const launched: string[] = [];
   const starts: unknown[] = [];
   await page.addInitScript(() => {
@@ -195,6 +199,7 @@ test("Play on Remote Play on a game's page starts the stream, then the game", as
       const req = route.request();
       const path = new URL(req.url()).pathname;
       let body: unknown = {};
+      if (/\/join\/(open|invite)/.test(path)) rooms.push(path);
       if (path === "/api/version") body = { version: "9.6.0", caps: {} };
       if (path === "/api/ps5/status") body = status;
       if (path === "/api/ps5/rp/session") body = { host: null };
@@ -239,4 +244,6 @@ test("Play on Remote Play on a game's page starts the stream, then the game", as
   await expect.poll(() => starts.length, { timeout: 15_000 }).toBe(1);
   await expect.poll(() => launched, { timeout: 15_000 }).toEqual([ID]);
   await expect(page.getByTestId("rp-launch-status")).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByTestId("pt-panel")).toHaveCount(0);
+  expect(rooms).toEqual([]);
 });

@@ -9,7 +9,7 @@ import { useRemotePlayStore } from "../../state/remotePlay";
 import { useConnectionStore } from "../../state/connection";
 import { engineIsOnThisDevice } from "../../state/engine";
 import { useRosterStore } from "../../state/roster";
-import { useStreamLaunch } from "./game/streamLaunch";
+import { useStreamLaunch, waitingAsk } from "./game/streamLaunch";
 import { usePlaySetup } from "./setup/usePlaySetup";
 import { COARSE_QUERY, COMPACT_QUERY, useMedia } from "./immersive";
 import { StreamPanel } from "./StreamPanel";
@@ -23,6 +23,7 @@ import { NoPs5Card } from "./NoPs5";
 import { RoomsOpenLine } from "../../components/RoomsOpenLine";
 import { AnotherDevice } from "./AnotherDevice";
 import { SelfPlayLine } from "./SelfPlayLine";
+import { hostOf } from "../../lib/addr";
 import { PLAY_TAB_KEY as TAB_KEY } from "../../lib/consoleRoutes";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 
@@ -89,6 +90,18 @@ export default function PlayScreen() {
       return next;
     });
   }, []);
+  // A stream (or a game on it) asked for on another screen plays on Play here, whatever tab was
+  // open last: only that tab takes the request, and "Your room" is about opening a room. A room's
+  // own stream on that console keeps its tab.
+  const askedAt = useStreamLaunch((s) => waitingAsk(s)?.at ?? 0);
+  const [askSeen, setAskSeen] = useState(0);
+  if (askedAt && askedAt !== askSeen) {
+    setAskSeen(askedAt);
+    const rp = useRemotePlayStore.getState();
+    const roomsOwn =
+      mode === "together" && streaming && hostOf(rp.target?.host ?? "") === waitingAsk(useStreamLaunch.getState())?.host;
+    if (mode !== "mine" && !roomsOwn) setModeNow("mine");
+  }
   // Another PS5 picked at the top while on Another device (lib/consoleRoutes staysOnConsoleSwitch):
   // that PS5's own Play shows the same tab. Each PS5 keeps its screens, and this runs whenever
   // they come on show.
