@@ -334,7 +334,7 @@ With a client that speaks the 2026-07-28 protocol and can show you a form (the `
 capability), the engine asks you before these run, whatever the agent decided: `files_delete`,
 `files_write`, `cleanup_apply`, `health_fix`, `payloads_delete`, `saves_restore`, `games_stop`,
 `games_unregister`, `processes_kill`, `shell_run`, `power_control`, and `api_request` with anything
-but GET. You see the tool and its arguments. A yes is good for that one call, once, for five minutes.
+but GET. You see the tool and its arguments; **Accept** is the yes. It is good for that one call, once, for five minutes.
 If the client closes the question or can't show it, nothing runs, and the agent is told that nobody
 answered, not that you refused; the engine's log says what the client sent back.
 

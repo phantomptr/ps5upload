@@ -497,7 +497,7 @@ async fn a_form_nobody_answered_is_not_reported_as_a_no() {
     let server = server();
     for reply in [
         json!({"action": "cancel"}),
-        json!({"action": "accept", "content": {}}),
+        json!({"action": "accept", "content": {"confirm": "false"}}),
     ] {
         let asked = ask_power(&server, "reboot", json!({})).await;
         let back = json!({

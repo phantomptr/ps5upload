@@ -75,8 +75,6 @@ pub(crate) enum Verdict {
 pub(crate) enum NoAnswer {
     /// `cancel`: closed without a choice, or the client gave up by itself.
     Cancelled,
-    /// `accept` without the field that says what was allowed.
-    Incomplete,
     /// No action the standard knows.
     Unreadable,
 }
@@ -85,19 +83,19 @@ impl NoAnswer {
     pub(crate) fn for_log(self) -> &'static str {
         match self {
             Self::Cancelled => "cancelled",
-            Self::Incomplete => "accepted without the \"confirm\" field",
             Self::Unreadable => "not an answer the standard knows",
         }
     }
 }
 
-/// Only a sent form with the box ticked is a yes; everything else keeps the tool from running.
+/// Accept is a yes: the form has nothing to fill in. Up to 13.1.57 it had a box to tick first, and
+/// Accept did nothing until it was. An answer that says no in that box is still a no.
 fn verdict_of(answer: &Value) -> Verdict {
     match answer.get("action").and_then(Value::as_str) {
         Some("accept") => match answer.get("content").and_then(|c| c.get(KEY)) {
-            Some(Value::Bool(true)) => Verdict::Run,
+            None | Some(Value::Bool(true)) => Verdict::Run,
             Some(Value::Bool(false)) => Verdict::Declined,
-            _ => Verdict::Unanswered(NoAnswer::Incomplete),
+            Some(_) => Verdict::Unanswered(NoAnswer::Unreadable),
         },
         Some("decline") => Verdict::Declined,
         Some("cancel") => Verdict::Unanswered(NoAnswer::Cancelled),
@@ -175,13 +173,12 @@ impl Asks {
                 "params": {
                     "mode": "form",
                     "message": format!(
-                        "An AI agent wants to do this on your PS5: {title}.\n{}\nAllow it once?",
+                        "An AI agent wants to do this on your PS5: {title}.\n{}\nAccept allows it once.",
                         shown(arguments)
                     ),
                     "requestedSchema": {
                         "type": "object",
-                        "properties": { KEY: { "type": "boolean", "title": "Allow it once" } },
-                        "required": [KEY],
+                        "properties": {},
                     },
                 },
             }},
@@ -361,6 +358,9 @@ mod tests {
             message.contains("/data/a") && message.contains("192.168.1.2"),
             "{message}"
         );
+        // Nothing to fill in: a box that had to be ticked first left Accept dead.
+        let form = &q["inputRequests"]["confirm"]["params"]["requestedSchema"];
+        assert_eq!(*form, json!({"type": "object", "properties": {}}));
         assert_eq!(
             reply(&asks, &a, "me", &q["requestState"], yes()),
             Verdict::Run
@@ -392,7 +392,7 @@ mod tests {
     /// #1315: a form that was closed or never shown was reported as the user's no.
     #[test]
     fn only_a_yes_runs_and_only_a_no_is_called_one() {
-        use NoAnswer::{Cancelled, Incomplete, Unreadable};
+        use NoAnswer::{Cancelled, Unreadable};
         let asks = Asks::new(true);
         let a = args("/data/a");
         for (answer, wanted) in [
@@ -402,14 +402,11 @@ mod tests {
                 Verdict::Declined,
             ),
             (json!({"action": "cancel"}), Verdict::Unanswered(Cancelled)),
-            (json!({"action": "accept"}), Verdict::Unanswered(Incomplete)),
+            (json!({"action": "accept"}), Verdict::Run),
+            (json!({"action": "accept", "content": {}}), Verdict::Run),
             (
-                json!({"action": "accept", "content": {}}),
-                Verdict::Unanswered(Incomplete),
-            ),
-            (
-                json!({"action": "accept", "content": {"confirm": "true"}}),
-                Verdict::Unanswered(Incomplete),
+                json!({"action": "accept", "content": {"confirm": "false"}}),
+                Verdict::Unanswered(Unreadable),
             ),
             (json!({}), Verdict::Unanswered(Unreadable)),
             (json!("yes"), Verdict::Unanswered(Unreadable)),
