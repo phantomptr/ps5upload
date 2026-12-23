@@ -144,8 +144,10 @@ export function matchesConsole(
   consoleFw?: string | null,
   ctx: Pick<CollectionContext, "driveIds" | "playSeconds"> = {},
 ): boolean {
+  // Firmware not known (the PS5 went to sleep): no filtering, as for the others. It matched
+  // nothing, and the row holding the chip that turns it off goes with the console.
   if (f === "firmware")
-    return !!consoleFw && firmwareShortfall(g, consoleFw) !== null;
+    return !consoleFw || firmwareShortfall(g, consoleFw) !== null;
   // Not read yet (no console): no filtering, as for the others.
   if (f === "drives")
     return !ctx.driveIds || ctx.driveIds.has(g.game_id.toUpperCase());

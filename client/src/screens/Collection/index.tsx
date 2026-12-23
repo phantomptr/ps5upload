@@ -448,17 +448,31 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     );
     endSelect();
   };
-  const convertSelected = () =>
-    openInConvert(
-      navigate,
-      selectedGames
-        .map((g) => bestConvertible(g.locations))
-        .filter((l) => l !== null),
-    );
+  // What each button would act on: a game that is only on the PS5 has nothing here to send,
+  // check or convert, so each button counts its own.
+  const sendable = useMemo(
+    () => selectedGames.filter((g) => g.locations.length > 0),
+    [selectedGames],
+  );
+  const checkable = useMemo(
+    () => selectedGames.flatMap((g) => g.locations.map((l) => l.absolute_path)),
+    [selectedGames],
+  );
+  const convertible = useMemo(
+    () => selectedGames.map((g) => bestConvertible(g.locations)).filter((l) => l !== null),
+    [selectedGames],
+  );
+  const nothingHere =
+    selectedGames.length > 0 && sendable.length === 0
+      ? tr(
+          "collection.selected_nothing_here",
+          undefined,
+          "The games you picked have no copy on this computer.",
+        )
+      : undefined;
+  const convertSelected = () => openInConvert(navigate, convertible);
   const checkSelected = () => {
-    const paths = selectedGames.flatMap((g) =>
-      g.locations.map((l) => l.absolute_path),
-    );
+    const paths = checkable;
     void startCopyChecks(paths);
     pushNotification(
       "info",
@@ -568,6 +582,31 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     "7z": "7z",
     zip: "ZIP",
   };
+  const consoleFilterLabel: Record<ConsoleFilter, string> = {
+    any: tr("collection.console_any", undefined, "Everything"),
+    installed: tr("collection.console_installed", undefined, "Installed"),
+    missing: tr("collection.console_missing", undefined, "Not installed"),
+    // One chip for both kinds of add-on: "Update available" and "DLC missing" read as the
+    // console's own store state, which they are not.
+    addons: tr("collection.console_addons", undefined, "Updates & DLC to install"),
+    unplayed: tr("collection.console_unplayed", undefined, "Never seen played"),
+    drives: tr("collection.console_drives", undefined, "On the PS5's drives"),
+    firmware: tr("collection.console_firmware", undefined, "Needs newer firmware"),
+  };
+  /** What narrows the grid now, by name: said when nothing matches, where one press clears it. */
+  const narrowedBy = [
+    s.search.trim() && `“${s.search.trim()}”`,
+    s.showHidden && tr("games.hidden_tag", undefined, "Hidden"),
+    s.filter !== "all" && filterLabel[s.filter],
+    s.platform !== "all" &&
+      (s.platform === "other" ? tr("collection.platform_other", undefined, "Other") : s.platform),
+    hasApps &&
+      s.kind !== "all" &&
+      (s.kind === "games"
+        ? tr("collection.kind_games", undefined, "Games")
+        : tr("collection.kind_apps", undefined, "Apps & homebrew")),
+    s.consoleFilter !== "any" && consoleFilterLabel[s.consoleFilter],
+  ].filter((v): v is string => !!v);
   const sortLabel: Record<CollectionSort, string> = {
     "title-asc": tr("collection.sort.title_asc", undefined, "Title (A → Z)"),
     "title-desc": tr("collection.sort.title_desc", undefined, "Title (Z → A)"),
@@ -1068,12 +1107,12 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                 [
                   [
                     "any",
-                    tr("collection.console_any", undefined, "Everything"),
+                    consoleFilterLabel.any,
                     games.length,
                   ],
                   [
                     "installed",
-                    tr("collection.console_installed", undefined, "Installed"),
+                    consoleFilterLabel.installed,
                     cCounts.installed,
                     tr(
                       "collection.console_installed_hint",
@@ -1083,11 +1122,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                   ],
                   [
                     "missing",
-                    tr(
-                      "collection.console_missing",
-                      undefined,
-                      "Not installed",
-                    ),
+                    consoleFilterLabel.missing,
                     cCounts.missing,
                     tr(
                       "collection.console_missing_hint",
@@ -1095,17 +1130,11 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                       "Games you have that this PS5 has not installed.",
                     ),
                   ],
-                  // One chip for both kinds of add-on: "Update available" and "DLC missing"
-                  // read as the console's own store state, which they are not.
                   ...(cCounts.addons > 0 || s.consoleFilter === "addons"
                     ? [
                         [
                           "addons",
-                          tr(
-                            "collection.console_addons",
-                            undefined,
-                            "Updates & DLC to install",
-                          ),
+                          consoleFilterLabel.addons,
                           cCounts.addons,
                           tr(
                             "collection.console_addons_hint",
@@ -1119,11 +1148,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                     ? [
                         [
                           "unplayed",
-                          tr(
-                            "collection.console_unplayed",
-                            undefined,
-                            "Never seen played",
-                          ),
+                          consoleFilterLabel.unplayed,
                           cCounts.unplayed,
                           tr(
                             "collection.console_unplayed_hint",
@@ -1137,11 +1162,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                     ? [
                         [
                           "drives",
-                          tr(
-                            "collection.console_drives",
-                            undefined,
-                            "On the PS5's drives",
-                          ),
+                          consoleFilterLabel.drives,
                           cCounts.drives,
                           tr(
                             "collection.console_drives_hint",
@@ -1156,11 +1177,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                     ? [
                         [
                           "firmware",
-                          tr(
-                            "collection.console_firmware",
-                            undefined,
-                            "Needs newer firmware",
-                          ),
+                          consoleFilterLabel.firmware,
                           cCounts.firmware,
                           tr(
                             "collection.console_firmware_hint",
@@ -1260,6 +1277,35 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                       )
                   : tr("collection.no_match", undefined, "No games match")
               }
+              body={
+                allGames.length > 0 && narrowedBy.length > 0
+                  ? tr(
+                      "collection.no_match_showing",
+                      { what: narrowedBy.join(" · ") },
+                      "Showing only: {what}",
+                    )
+                  : undefined
+              }
+              action={
+                allGames.length > 0 && narrowedBy.length > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      s.set({
+                        search: "",
+                        filter: "all",
+                        platform: "all",
+                        kind: "all",
+                        consoleFilter: "any",
+                        showHidden: false,
+                      })
+                    }
+                  >
+                    {tr("collection.clear_filters", undefined, "Clear search and filters")}
+                  </Button>
+                ) : undefined
+              }
             />
           ) : s.view === "grid" ? (
             <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] sm:gap-x-5 sm:gap-y-7">
@@ -1337,28 +1383,37 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
             size="sm"
             variant="primary"
             leftIcon={<Send size={13} />}
-            disabled={selectedGames.length === 0}
+            disabled={sendable.length === 0}
+            title={nothingHere}
             onClick={() => setSendOpen(true)}
           >
-            {tr("collection.send_many", undefined, "Send to PS5…")}
+            {sendable.length > 0
+              ? tr("collection.send_many_n", { n: sendable.length }, "Send to PS5… ({n})")
+              : tr("collection.send_many", undefined, "Send to PS5…")}
           </Button>
           <Button
             size="sm"
             variant="secondary"
             leftIcon={<PackageOpen size={13} />}
-            disabled={!selectedGames.some((g) => bestConvertible(g.locations))}
+            disabled={convertible.length === 0}
+            title={nothingHere}
             onClick={convertSelected}
           >
-            {tr("collection.convert_many", undefined, "Convert")}
+            {convertible.length > 0
+              ? tr("collection.convert_many_n", { n: convertible.length }, "Convert ({n})")
+              : tr("collection.convert_many", undefined, "Convert")}
           </Button>
           <Button
             size="sm"
             variant="secondary"
             leftIcon={<ShieldCheck size={13} />}
-            disabled={selectedGames.length === 0}
+            disabled={checkable.length === 0}
+            title={nothingHere}
             onClick={checkSelected}
           >
-            {tr("collection.check_many_go", undefined, "Check copies")}
+            {checkable.length > 0
+              ? tr("collection.check_many_n", { n: checkable.length }, "Check copies ({n})")
+              : tr("collection.check_many_go", undefined, "Check copies")}
           </Button>
           <Button
             size="sm"
@@ -1375,7 +1430,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
       )}
       <SendManyModal
         open={sendOpen}
-        games={selectedGames}
+        games={sendable}
         host={host}
         onClose={() => setSendOpen(false)}
         onSent={() => {
