@@ -12,6 +12,7 @@ import { parsePS5Firmware } from "../../../lib/ps5Firmware";
 import { consoleAddr, hostOf } from "../../../lib/addr";
 import { consoleStateOf } from "../../../lib/consoleNext";
 import { showsHelperTooOld } from "../../../lib/helperTooOld";
+import type { SameVerdict } from "../../../lib/movedConsole";
 
 // ---- one console's card ----
 
@@ -382,6 +383,28 @@ export function mergeFound(
       b.confidence - a.confidence ||
       (a.home ?? a.tailnet ?? "").localeCompare(b.home ?? b.tailnet ?? ""),
   );
+}
+
+/** What a found row is to the consoles already saved. */
+export interface SavedMatch {
+  /** The saved console this is, proved: only its address is new. */
+  movedId: string | null;
+  /** The one saved console it could be, with no proof either way: the person is asked. */
+  askId: string | null;
+}
+
+/** `verdicts`: what the engine could prove, by found address and saved id (compareWithSaved).
+ *  `away`: the saved consoles that do not answer now. */
+export function savedMatch(
+  r: Pick<FoundRow, "home" | "listedId">,
+  verdicts: Readonly<Record<string, Readonly<Record<string, SameVerdict>>>>,
+  away: readonly { id: string }[],
+): SavedMatch {
+  if (r.listedId || !r.home) return { movedId: null, askId: null };
+  const said = verdicts[r.home] ?? {};
+  const movedId = away.find((p) => said[p.id] === "same")?.id ?? null;
+  const askId = !movedId && away.length === 1 && said[away[0].id] !== "different" ? away[0].id : null;
+  return { movedId, askId };
 }
 
 /** The address to add a found console at: home first (always tried first), Tailscale otherwise. */

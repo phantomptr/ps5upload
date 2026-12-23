@@ -320,12 +320,18 @@ export async function testPs5Connection(
 export async function sameConsole(
   oldHost: string,
   newHost: string,
+  /** What the PS5 at `newHost` said its id is in the scan: it needs no helper there then. */
+  hostId?: string | null,
 ): Promise<"same" | "different" | "unknown"> {
   try {
     const res = await fetch(`${getEngineUrl()}/api/ava1/same-console`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ old: consoleAddr(oldHost), new: consoleAddr(newHost) }),
+      body: JSON.stringify({
+        old: consoleAddr(oldHost),
+        new: consoleAddr(newHost),
+        ...(hostId ? { host_id: hostId } : {}),
+      }),
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) return "unknown";

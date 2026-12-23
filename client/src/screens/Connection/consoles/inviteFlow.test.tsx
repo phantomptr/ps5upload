@@ -218,6 +218,7 @@ describe("Consoles › invite, ask, allow", () => {
       },
       tailnetError: null,
       lanKeys: { "192.168.1.100": KEY },
+      verdicts: {},
     };
     const rows = mergeFound(scan.lan, scan.tailnet!.consoles, invite, scan.lanKeys, []);
     const html = sheet(scan, rows, { invite });
@@ -243,6 +244,15 @@ describe("Consoles › invite, ask, allow", () => {
     expect(html).not.toContain("possibly PS5");
   });
 
+  it("a saved PS5 at a new address offers Update address, by its own name", () => {
+    const scan = { ...NO_SCAN, lan: [{ ip: "192.168.1.77", hostname: "PS5-123", all_ips: ["192.168.1.77"], services: [], loader_port_open: false, payload_port_open: true, confidence: 100, likely_ps5: true }] };
+    const rows = mergeFound(scan.lan, [], null, {}, []);
+    const html = sheet(scan, rows, { movedNames: { [rows[0].id]: "Living Room PS5" } });
+    expect(html).toContain("Living Room PS5");
+    expect(html).toContain("On your list, at a new address now");
+    expect(html).toContain("Update address");
+  });
+
   it("an empty scan says what to check, and in Docker that the container is the reason", () => {
     expect(sheet(NO_SCAN, [])).toContain("Is the PS5 on, and on this network?");
     const docker = sheet({ ...NO_SCAN, lanBlind: true }, []);
@@ -260,6 +270,7 @@ const NO_SCAN: ScanState = {
   tailnet: null,
   tailnetError: null,
   lanKeys: {},
+  verdicts: {},
 };
 
 function sheet(scan: ScanState, rows: FoundRow[], over: Partial<Parameters<typeof AddSheetView>[0]> = {}): string {

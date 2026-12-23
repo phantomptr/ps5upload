@@ -3998,6 +3998,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "host_id": {
+            "description": "The console's own id in discovery, the same at every address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "hostname": {
             "description": "Hostname from the mDNS records, when there were any.",
             "type": [
@@ -4020,6 +4027,17 @@
           "payload_port_open": {
             "description": ":9120 reachable: our payload is already running.",
             "type": "boolean"
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Power"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the console said of its power when it was asked (`ask_consoles`)."
           },
           "services": {
             "description": "Service types this host advertised, without the trailing `.local.`.",
@@ -13261,6 +13279,15 @@
         ],
         "type": "object"
       },
+      "Power": {
+        "description": "Where a console stands, power-wise, as the engine reports it (`power` in a status failure).",
+        "enum": [
+          "awake",
+          "rest",
+          "unreachable"
+        ],
+        "type": "string"
+      },
       "PowerControlReq": {
         "properties": {
           "action": {
@@ -16126,6 +16153,13 @@
       },
       "SameConsoleReq": {
         "properties": {
+          "host_id": {
+            "description": "What the console at `new` said its id is (`host_id` in `POST /api/discover`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "new": {
             "type": [
               "string",
@@ -24407,7 +24441,7 @@
     },
     "/api/ava1/same-console": {
       "post": {
-        "description": "`POST /api/ava1/same-console` `{old, new}` — is the console answering at `new` the one\npaired at `old`? `{\"result\": \"same\" | \"different\" | \"unknown\"}`. The app asks after the\nsaved address stops answering and a scan finds a PS5 elsewhere (a DHCP change), and only\noffers to switch on `same`.",
+        "description": "`POST /api/ava1/same-console` `{old, new, host_id?}` — is the console answering at `new` the\none paired at `old`? `{\"result\": \"same\" | \"different\" | \"unknown\"}`. The app asks after the\nsaved address stops answering and a scan finds a PS5 elsewhere (a DHCP change), and only\noffers to switch on `same`. With `host_id` (what the console at `new` said in discovery) the\nanswer needs no helper there: it is compared with the id `old` had when this engine last sent\nit a helper.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -26873,7 +26907,7 @@
     },
     "/api/discover": {
       "post": {
-        "description": "POST /api/discover {timeout_ms?, subnets?}: consoles on the network, by mDNS and by sweeping\neach /24 for the helper's port. The body is optional.",
+        "description": "POST /api/discover {timeout_ms?, subnets?, ask_consoles?}: consoles on the network, by mDNS and\nby sweeping each /24 for the helper's port, and with `ask_consoles` by the PS5's own discovery. The body is optional.",
         "requestBody": {
           "content": {
             "application/octet-stream": {

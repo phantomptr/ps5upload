@@ -23,7 +23,7 @@ export function LookForConsole({
   const [outcome, setOutcome] = useState<LookOutcome | "failed" | null>(null);
   const look = async () => {
     setOutcome(null);
-    setOutcome(await lookForConsole(host).catch(() => "failed" as const));
+    setOutcome(await lookForConsole(host, true).catch(() => "failed" as const));
   };
   return (
     <div className={wide ? "w-full" : undefined}>
@@ -44,7 +44,11 @@ export function LookForConsole({
         <p role="status" className="mt-2 max-w-xs text-xs text-[var(--color-muted)]" data-testid="look-for-console-result">
           {outcome === "found"
             ? tr("look_for_console_found", undefined, "Found it at a new address: switch to it at the top.")
-            : tr(
+            : outcome === "asleep"
+              ? tr("look_for_console_asleep", undefined, "It is at its address, in rest mode.")
+              : outcome === "on"
+                ? tr("look_for_console_on", undefined, "It is on, at its address. Its helper isn't running, or isn't reached yet.")
+                : tr(
                 "look_for_console_none",
                 undefined,
                 "Not found on this network. Check that the PS5 is on, and on the same network as this device.",

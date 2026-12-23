@@ -1,18 +1,20 @@
 // Looking for a console that stopped answering at its address: the same PS5 somewhere else on the
 // network (lib/movedConsole). By itself now and then while it is down (useMovedConsoleWatch), and
-// at once when someone presses Look for it. What it finds is offered, never switched to unasked:
+// at once when someone presses Look for it (the browser too: its engine scans). What it finds is offered, never switched to unasked:
 // layout/MovedConsoleBanner has the button.
 
 import { useEffect } from "react";
 import { create } from "zustand";
 
 import { sameConsole } from "../api/ava1";
-import { discoverPs5 } from "../api/ps5";
+import { moveEngineQueue } from "../api/engineQueue";
+import { discoverPs5, type DiscoveredHost } from "../api/ps5";
 import { hostOf } from "../lib/addr";
 import { findMovedConsole, shouldLook } from "../lib/movedConsole";
 import { isTauriEnv } from "../lib/tauriEnv";
 import { useConnectionStore } from "./connection";
 import { useRosterStore } from "./roster";
+import { useUploadQueueStore } from "./uploadQueue";
 
 /** The console the app points at stopped answering, and the same console (proved by its
  *  key) answers at `to`. Cleared by Switch, Dismiss, or the app pointing elsewhere. */
@@ -30,20 +32,44 @@ export const useMovedConsoleStore = create<MovedConsoleState>(() => ({
   looking: false,
 }));
 
-export type LookOutcome = "found" | "not-found" | "busy";
+/** `asleep`, `on`: it answered at the address it is saved at, so it has not moved. */
+export type LookOutcome = "found" | "asleep" | "on" | "not-found" | "busy";
 
-/** Looks for the console at `host` now, and offers its new address when it is found. */
-export async function lookForConsole(host: string): Promise<LookOutcome> {
+/** A saved console is at another address now: its name, keys and settings stay, and what waits for
+ *  it in the queues follows. */
+export function moveSavedConsole(id: string, to: string): void {
+  const roster = useRosterStore.getState();
+  const from = roster.profiles.find((p) => p.id === id)?.host;
+  if (!from) return;
+  useUploadQueueStore.getState().followMovedConsole(from, to);
+  void moveEngineQueue(hostOf(from), hostOf(to));
+  roster.updateHost(id, to);
+  if (useMovedConsoleStore.getState().offer?.from === hostOf(from)) useMovedConsoleStore.setState({ offer: null });
+}
+
+/** Looks for the console at `host` now, and offers its new address when it is found. `asked`: the
+ *  person pressed Look for it, so the PS5s themselves are asked too, which also finds one that
+ *  has no helper running or is asleep. */
+export async function lookForConsole(host: string, asked = false): Promise<LookOutcome> {
   if (useMovedConsoleStore.getState().looking) return "busy";
   const from = hostOf(host);
   useMovedConsoleStore.setState((s) => ({ looking: true, lastLookAt: { ...s.lastLookAt, [from]: Date.now() } }));
   try {
     const roster = useRosterStore.getState().profiles.map((p) => p.host);
+    let here: DiscoveredHost | undefined;
     const to = await findMovedConsole(host, roster, {
-      discover: async () => (await discoverPs5(3)).candidates,
+      discover: async () => {
+        const { candidates } = await discoverPs5(3, asked);
+        here = candidates.find((c) => c.ip === from);
+        return candidates;
+      },
       sameConsole,
     });
-    if (!to) return "not-found";
+    if (!to) {
+      if (here?.power !== "rest") return here?.power === "awake" ? "on" : "not-found";
+      useConnectionStore.getState().setHostStatus(host, { power: "rest" });
+      return "asleep";
+    }
     // Still pointing at the old address, and still unable to reach it.
     const now = useConnectionStore.getState();
     if (hostOf(now.host) === from && now.runtimeByHost[from]?.payloadStatus !== "up") {

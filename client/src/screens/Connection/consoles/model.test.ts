@@ -12,6 +12,7 @@ import {
   isTailnetIp,
   mergeFound,
   parseInvite,
+  savedMatch,
   showChecklist,
   type CardInput,
 } from "./model";
@@ -167,6 +168,25 @@ describe("Consoles › a PS5 found by its own answer", () => {
       ["PS5-123", "awake", false],
       ["Office", "rest", false],
     ]);
+  });
+});
+
+describe("Consoles › adding a PS5 that is on the list already, at another address", () => {
+  const row = { home: "192.168.1.77", listedId: null };
+  const living = { id: "living" };
+
+  it("the proved one is updated, never added a second time", () => {
+    expect(savedMatch(row, { "192.168.1.77": { living: "same" } }, [living])).toEqual({ movedId: "living", askId: null });
+  });
+
+  it("with no proof and one saved PS5 away, the person says; a different one is just added", () => {
+    expect(savedMatch(row, {}, [living])).toEqual({ movedId: null, askId: "living" });
+    expect(savedMatch(row, { "192.168.1.77": { living: "unknown" } }, [living]).askId).toBe("living");
+    expect(savedMatch(row, { "192.168.1.77": { living: "different" } }, [living])).toEqual({ movedId: null, askId: null });
+    // Two away: which one is a guess, so nothing is asked. None away: nothing moved.
+    expect(savedMatch(row, {}, [living, { id: "office" }]).askId).toBeNull();
+    expect(savedMatch(row, {}, []).askId).toBeNull();
+    expect(savedMatch({ ...row, listedId: "x" }, {}, [living]).askId).toBeNull();
   });
 });
 
