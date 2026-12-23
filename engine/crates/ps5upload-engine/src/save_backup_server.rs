@@ -1544,7 +1544,9 @@ fn restore(
             let (fs, folder) = open_target(&s.target).await?;
             fetch_backup(fs.as_ref(), &folder, title_id, file, &zip).await
         })?;
-        local::restore_zip_any_user(host, title_id, &zip, save_path, user_id, None)
+        // The zip is `restore.zip` here: its name on the server says whose it is.
+        let owner = parse_backup_name(title_id, file).map(|(user, _)| user);
+        local::restore_file(host, title_id, &zip, save_path, user_id, owner, None)
     })();
     let _ = cleanup_temp_dir(&tmp_s);
     if result.is_ok() {

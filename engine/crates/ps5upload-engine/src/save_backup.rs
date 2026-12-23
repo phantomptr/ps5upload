@@ -2337,7 +2337,7 @@ fn restore(
     }
     let zip = find_backup(&s.read_dirs(), title_id, file)
         .ok_or_else(|| format!("no backup {file} in {}", s.dir))?;
-    restore_zip_any_user(host, title_id, &zip, save_path, user_id, None)?;
+    restore_file(host, title_id, &zip, save_path, user_id, None, None)?;
     mark_restored(host, save_path);
     Ok(())
 }
@@ -2566,8 +2566,26 @@ pub(crate) fn must_make_theirs(
     !emulator && (!target_has_save || owner.is_some_and(|o| o != to_user))
 }
 
-/// `POST /api/save-backup/restore-file` with whose backup it is known to the caller (`from_user`,
-/// from a USB backup's folder): see [`must_make_theirs`]. Otherwise as [`restore_zip_any_user`].
+/// Whether the backup `zip` going into `save_path` is made `user_id`'s ([`must_make_theirs`]), by
+/// the saves the console lists now, and whose it is (`from_user`: as the caller knows it, for a
+/// zip that does not say).
+fn made_theirs(
+    saves: &[SaveEntry],
+    title_id: &str,
+    zip: &Path,
+    save_path: &str,
+    user_id: u32,
+    from_user: Option<u32>,
+) -> (bool, Option<u32>) {
+    let owner = backup_user(zip, title_id).or(from_user);
+    let has_save = saves.iter().any(|e| e.path == save_path);
+    (must_make_theirs(owner, user_id, false, has_save), owner)
+}
+
+/// Every restore the person asks for: from the backup folder, the network share, a PS5 drive or a
+/// zip on this computer (`POST /api/save-backup/restore-file`). `from_user`: whose backup it is
+/// when the caller knows (a USB backup's folder, a backup's name on the share). See
+/// [`must_make_theirs`]; otherwise as [`restore_zip_any_user`].
 pub(crate) fn restore_file(
     host: &str,
     title_id: &str,
@@ -2582,9 +2600,9 @@ pub(crate) fn restore_file(
         .emulator
         .is_some();
     if !emulator {
-        let owner = backup_user(zip, title_id).or(from_user);
-        let has_save = list_all_saves(host)?.iter().any(|e| e.path == save_path);
-        if must_make_theirs(owner, user_id, emulator, has_save) {
+        let saves = list_all_saves(host)?;
+        let (theirs, owner) = made_theirs(&saves, title_id, zip, save_path, user_id, from_user);
+        if theirs {
             // The game running or a save open is refused there before anything changes.
             return restore_made_theirs(host, title_id, zip, owner, user_id, beside);
         }
@@ -3983,7 +4001,6 @@ mod tests {
         );
     }
 
-    /// The app sends whose a USB backup is; an older app does not, and its request still reads.
     #[test]
     fn a_backup_asked_for_goes_to_the_share_when_it_is_the_only_place_set() {
         assert_eq!(place_asked("/backups", true), Ok(Asked::Folder));
@@ -4025,6 +4042,44 @@ mod tests {
         );
     }
 
+    /// Restore… for a game the user has no save of here (a reset console, a new PS5): put in as it
+    /// was, the console never lists it. Asked for every restore, not only a zip picked by hand.
+    #[test]
+    fn a_backup_with_no_save_to_go_into_is_made_the_users() {
+        const ANN: u32 = 0x1e24_b13c;
+        let path = "/user/home/1e24b13c/savedata_prospero/PPSA01234";
+        let zip = Path::new("/backups/PPSA01234/PPSA01234_user1e24b13c_2026-12-01_101500.zip");
+        let here = |path: &str| SaveEntry {
+            title_id: "PPSA01234".into(),
+            user_id: ANN as i32,
+            path: path.into(),
+            size: 1,
+            mtime: 1,
+            kind: "ps5".into(),
+        };
+        let theirs = |saves: &[SaveEntry]| made_theirs(saves, "PPSA01234", zip, path, ANN, None);
+        // Her own backup over her own save goes back as it is.
+        assert_eq!(theirs(&[here(path)]), (false, Some(ANN)));
+        // Nothing there, or only another user's save of the game.
+        assert_eq!(theirs(&[]), (true, Some(ANN)));
+        let sams = here("/user/home/100000aa/savedata_prospero/PPSA01234");
+        assert_eq!(theirs(&[sams]), (true, Some(ANN)));
+        // Off the share it is named restore.zip: the name it had there says whose it is.
+        let fetched = Path::new("/tmp/x/restore.zip");
+        assert_eq!(
+            made_theirs(
+                &[here(path)],
+                "PPSA01234",
+                fetched,
+                path,
+                ANN,
+                Some(0x100000aa)
+            ),
+            (true, Some(0x100000aa))
+        );
+    }
+
+    /// The app sends whose a USB backup is; an older app does not, and its request still reads.
     #[test]
     fn a_restore_file_request_may_say_whose_backup_it_is() {
         let base = json!({
