@@ -105,6 +105,34 @@ function checkText(
   }
 }
 
+/** What step 2 asks for, by what the status check already knows of the PS5's loader. */
+export function loaderHint(tr: ReturnType<typeof useTr>, s: Pick<CardStatus, "loader">): string {
+  switch (s.loader) {
+    case "up":
+      return tr("cs_setup_loader_up", undefined, "The PS5's loader is open. Press Send helper: it starts in a few seconds.");
+    case "down":
+      return tr(
+        "cs_setup_loader_down",
+        undefined,
+        "No loader is running on the PS5. Start it there (your jailbreak does it), and this changes by itself.",
+      );
+    case "helper_starting":
+      return tr("console_next_helper_starting", undefined, "It was sent moments ago. This changes by itself, usually within a minute.");
+    case "console_starting":
+      return tr(
+        "console_next_starting",
+        undefined,
+        "It may still be loading its own payloads. If the helper is one of them it comes up by itself. If not, send it in a couple of minutes.",
+      );
+    default:
+      return tr(
+        "connection_step2_hint_short",
+        undefined,
+        "A small program the PS5 runs to accept uploads. It starts in a few seconds.",
+      );
+  }
+}
+
 export function SetupChecklist({
   host,
   status,
@@ -219,13 +247,11 @@ export function SetupChecklist({
           {mark2 === "now" || mark2 === "fail" ? (
             <>
               <p className="text-xs text-[var(--color-muted)]">
-                {tr(
-                  "connection_step2_hint_short",
-                  undefined,
-                  "A small program the PS5 runs to accept uploads. It starts in a few seconds.",
-                )}
+                {loaderHint(tr, status)}
               </p>
-              <ElfldrFirstCallout />
+              {/* The step people miss, said when it is the one missing: no loader, or a helper that
+                  did not stay. */}
+              {status.loader === "down" || (send?.state === "fail" && !send.hold) ? <ElfldrFirstCallout /> : null}
               {isTauriEnv() ? <BundledPayloadBanner /> : null}
               <div className="flex flex-wrap items-center gap-2">
                 <Button

@@ -194,8 +194,9 @@ pub async fn payload_check(ip: String) -> serde_json::Value {
 /// The reply for an engine that answered the status probe with a failure. `error` stays the
 /// raw body (the renderer matches tokens in it); `reason` (the engine's token, e.g.
 /// `console_rest_mode`), `power` (`awake` / `rest` / `unreachable`) and `helper_too_old`
-/// (`true`: a helper answered but is too old for this app) are passed through from a JSON
-/// body `{ error, reason, power, helper_too_old }` when the engine sent them.
+/// (`true`: a helper answered but is too old for this app), `helper_alive` (`true`: one runs and
+/// answered in some way, so nothing replaces it unasked) and `loader` (what the check knew of
+/// the payload loader) are passed through from a JSON body when the engine sent them.
 fn status_failure(code: u16, body: &str) -> serde_json::Value {
     let mut out = serde_json::json!({
         "ok": false,
@@ -208,13 +209,15 @@ fn status_failure(code: u16, body: &str) -> serde_json::Value {
         },
     });
     if let Ok(serde_json::Value::Object(parsed)) = serde_json::from_str(body) {
-        for key in ["reason", "power"] {
+        for key in ["reason", "power", "loader"] {
             if let Some(v @ serde_json::Value::String(_)) = parsed.get(key) {
                 out[key] = v.clone();
             }
         }
-        if parsed.get("helper_too_old") == Some(&serde_json::Value::Bool(true)) {
-            out["helper_too_old"] = true.into();
+        for key in ["helper_too_old", "helper_alive"] {
+            if parsed.get(key) == Some(&serde_json::Value::Bool(true)) {
+                out[key] = true.into();
+            }
         }
     }
     out
@@ -259,6 +262,11 @@ mod status_failure_tests {
         assert_eq!(v["helper_too_old"], true);
         let v = status_failure(502, r#"{"error":"x","helper_too_old":"yes"}"#);
         assert!(v.get("helper_too_old").is_none());
+        assert!(v.get("loader").is_none());
+        let v = status_failure(502, r#"{"error":"x","loader":"down"}"#);
+        assert_eq!(v["loader"], "down");
+        let v = status_failure(502, r#"{"error":"x","helper_alive":true}"#);
+        assert_eq!(v["helper_alive"], true);
     }
 }
 

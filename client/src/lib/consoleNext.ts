@@ -3,6 +3,7 @@
  * screens behind ConnectionGate, the console's card, the sidebar), so they cannot disagree.
  */
 
+import type { LoaderState } from "../api/ps5";
 import type { ProbeStatus } from "../state/connection";
 import type { SessionState } from "./consoleSession";
 import type { Translator } from "../state/lang";
@@ -23,6 +24,12 @@ export type ConsoleState =
   /** The person turned the helper off (#471). */
   | "stopped"
   | "no-helper"
+  /** No helper, and nothing on the PS5 that could take one. */
+  | "no-loader"
+  /** A helper was sent moments ago. */
+  | "helper-starting"
+  /** The PS5 itself just started; it may be loading its own payloads. */
+  | "console-starting"
   /** The helper runs and has not let this app in yet. */
   | "pairing"
   | "ready";
@@ -37,6 +44,8 @@ export interface ConsoleNextInput {
   power?: HostPower;
   session?: SessionState | null;
   helperTooOld?: boolean;
+  /** What the last check knew of the payload loader. */
+  loader?: LoaderState | null;
   /** The person turned the helper off. */
   stopped?: boolean;
   /** This console's profile holds a wake credential or session keys. */
@@ -65,7 +74,16 @@ export function consoleStateOf(i: ConsoleNextInput): ConsoleState {
   if (i.power === "rest") return "rest";
   if (i.stopped) return "stopped";
   if (i.power === "unreachable") return "away";
-  return "no-helper";
+  switch (i.loader) {
+    case "down":
+      return "no-loader";
+    case "helper_starting":
+      return "helper-starting";
+    case "console_starting":
+      return "console-starting";
+    default:
+      return "no-helper";
+  }
 }
 
 export function consoleStateLabel(state: ConsoleState, tr: Translator): string {
@@ -85,7 +103,12 @@ export function consoleStateLabel(state: ConsoleState, tr: Translator): string {
       return tr("console_state_too_old", undefined, "Helper too old");
     case "stopped":
       return tr("cs_card_helper_stopped", undefined, "Helper stopped by you");
+    case "helper-starting":
+      return tr("console_state_helper_starting", undefined, "Helper starting…");
+    case "console-starting":
+      return tr("console_state_starting", undefined, "PS5 starting…");
     case "no-helper":
+    case "no-loader":
       return tr("cs_card_helper_missing", undefined, "Helper not running");
     case "pairing":
       return tr("status_ps5_needs_pairing", undefined, "Needs pairing");
@@ -118,6 +141,9 @@ function actionFor(state: ConsoleState, canWake: boolean): ConsoleAction {
     case "too-old":
     case "stopped":
     case "no-helper":
+    // Payload Manager can still take it, and only a send finds out.
+    case "no-loader":
+    case "console-starting":
       return "send";
     case "pairing":
       return "pair";
@@ -201,10 +227,29 @@ export function consoleNext(i: ConsoleNextInput, tr: Translator): ConsoleNext {
     case "no-helper":
       return say(
         tr("gate_payload_down_title", undefined, "Helper isn't running on the PS5"),
+        tr("console_next_no_helper", undefined, "It stops whenever the PS5 restarts or goes into rest mode. Send it again to carry on."),
+      );
+    case "no-loader":
+      return say(
+        tr("console_next_no_loader_title", undefined, "No loader is running on the PS5"),
         tr(
-          "gate_payload_down_body_v2",
+          "console_next_no_loader",
           undefined,
-          "Your console is configured but the ps5upload helper isn't answering — it drops on every reboot or rest mode. Send it again to carry on.",
+          "The helper goes in through your jailbreak's loader. Start it on the PS5 (elfldr, port 9021), then send the helper. This notices the loader by itself.",
+        ),
+      );
+    case "helper-starting":
+      return say(
+        tr("console_next_helper_starting_title", undefined, "The helper is starting"),
+        tr("console_next_helper_starting", undefined, "It was sent moments ago. This changes by itself, usually within a minute."),
+      );
+    case "console-starting":
+      return say(
+        tr("console_next_starting_title", undefined, "Your PS5 just started"),
+        tr(
+          "console_next_starting",
+          undefined,
+          "It may still be loading its own payloads. If the helper is one of them it comes up by itself. If not, send it in a couple of minutes.",
         ),
       );
     case "pairing":

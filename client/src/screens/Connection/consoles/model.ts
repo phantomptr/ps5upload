@@ -4,7 +4,7 @@
 
 import type { HostRuntime } from "../../../state/connection";
 import type { ConsoleOnTailnet } from "../../../state/useTailnet";
-import type { DiscoveredHost } from "../../../api/ps5";
+import type { DiscoveredHost, LoaderState } from "../../../api/ps5";
 import { foundKind, type FoundConsole } from "../../../api/tailnet";
 import type { MeshDevice } from "../../../api/mesh";
 import { compareVersions } from "../../../lib/semver";
@@ -31,6 +31,8 @@ export type HelperState =
   | "update"
   | "newer"
   | "sending"
+  /** Sent moments ago, not answering yet. */
+  | "starting"
   | "pairing"
   | "stopped"
   | "missing"
@@ -49,6 +51,8 @@ export interface CardStatus {
   firmware: string | null;
   /** Kernel read/write for installs; null when the helper has not said. */
   kernelRw: boolean | null;
+  /** What the last check knew of the payload loader, while the helper is not running. */
+  loader: LoaderState | null;
   step: SetupStep;
   /** Ready for uploads: the helper answers and this device is let in. */
   ready: boolean;
@@ -99,7 +103,7 @@ export function cardStatus(i: CardInput): CardStatus {
     helper = cmp < 0 ? "update" : cmp > 0 ? "newer" : "match";
   } else if (showsHelperTooOld(rt)) helper = "old";
   else if (i.stopped) helper = "stopped";
-  else if (rt.payloadStatus === "down") helper = "missing";
+  else if (rt.payloadStatus === "down") helper = rt.loader === "helper_starting" ? "starting" : "missing";
   else helper = "unknown";
   const ready = up && !pairing;
   const step: SetupStep = ready ? "ready" : !host || power === "offline" ? "address" : "helper";
@@ -110,6 +114,7 @@ export function cardStatus(i: CardInput): CardStatus {
     helperVersion: rt.payloadVersion,
     firmware: parsePS5Firmware(rt.ps5Kernel ?? i.lastSeenKernel ?? null),
     kernelRw: rt.ucredElevated,
+    loader: ready ? null : rt.loader,
     step,
     ready,
   };

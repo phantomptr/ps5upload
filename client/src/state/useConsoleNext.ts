@@ -18,6 +18,7 @@ export function useConsoleNext(): ConsoleNext {
   const power = useConnectionStore((s) => s.power);
   const session = useConnectionStore((s) => s.session);
   const helperTooOld = useConnectionStore((s) => s.helperTooOld);
+  const loader = useConnectionStore((s) => s.loader);
   const stopped = useHelperStopped(host);
   const canWake = useRosterStore((s) => wakeCredentialsFor(s.profiles, host).canWake);
   // Desktop and phone apps with "send the helper again after a wake" on: it comes back unasked.
@@ -32,12 +33,13 @@ export function useConsoleNext(): ConsoleNext {
           power,
           session,
           helperTooOld,
+          loader,
           stopped,
           canWake,
           helperReturns: isTauriEnv() && autoRedeploy,
         },
         tr,
       ),
-    [host, engineStatus, payloadStatus, power, session, helperTooOld, stopped, canWake, autoRedeploy, tr],
+    [host, engineStatus, payloadStatus, power, session, helperTooOld, loader, stopped, canWake, autoRedeploy, tr],
   );
 }

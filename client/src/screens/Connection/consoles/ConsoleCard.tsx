@@ -90,6 +90,8 @@ function helperChip(tr: Translator, s: CardStatus): { text: string; tone: "good"
       return { text: tr("cs_card_helper_newer", { v }, "Helper {v} · newer than this app"), tone: "neutral" };
     case "sending":
       return { text: tr("cs_card_helper_sending", undefined, "Sending the helper…"), tone: "accent" };
+    case "starting":
+      return { text: consoleStateLabel("helper-starting", tr), tone: "accent" };
     case "pairing":
       return { text: consoleStateLabel("pairing", tr), tone: "warn" };
     case "stopped":

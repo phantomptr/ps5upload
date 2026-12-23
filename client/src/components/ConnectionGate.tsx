@@ -80,7 +80,7 @@ export function ConsoleNotice({ next }: { next: ConsoleNext }) {
         <>
           <span>{next.next}</span>
           {/* Why the app is not sending it by itself right now (state/redeployStatus). */}
-          {next.state === "no-helper" ? <RedeployWhyNote host={host} /> : null}
+          {next.state === "no-helper" || next.state === "no-loader" ? <RedeployWhyNote host={host} /> : null}
         </>
       }
       action={

@@ -12400,6 +12400,17 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "console_next_pairing": "Pair with the code the PS5 shows, or press Allow on a device that already uses this PS5.",
 "engine_state_up": "Running",
 "engine_state_down": "Not running",
+"console_state_helper_starting": "Helper starting…",
+"console_state_starting": "PS5 starting…",
+"console_next_no_helper": "It stops whenever the PS5 restarts or goes into rest mode. Send it again to carry on.",
+"console_next_no_loader_title": "No loader is running on the PS5",
+"console_next_no_loader": "The helper goes in through your jailbreak's loader. Start it on the PS5 (elfldr, port 9021), then send the helper. This notices the loader by itself.",
+"console_next_helper_starting_title": "The helper is starting",
+"console_next_helper_starting": "It was sent moments ago. This changes by itself, usually within a minute.",
+"console_next_starting_title": "Your PS5 just started",
+"console_next_starting": "It may still be loading its own payloads. If the helper is one of them it comes up by itself. If not, send it in a couple of minutes.",
+"cs_setup_loader_up": "The PS5's loader is open. Press Send helper: it starts in a few seconds.",
+"cs_setup_loader_down": "No loader is running on the PS5. Start it there (your jailbreak does it), and this changes by itself.",
 };
 
 export default en;

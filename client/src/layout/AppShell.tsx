@@ -790,6 +790,7 @@ function useStatusPolling() {
           power,
           // From this reply only: a helper too old for this app, not nothing listening (#877).
           helperTooOld: !s.reachable && s.helperTooOld === true,
+          loader: s.loader ?? null,
         });
         // Clear the active console's "rechecking…" flag once its probe lands.
         if (isActive(key)) setStatus({ payloadProbing: false });

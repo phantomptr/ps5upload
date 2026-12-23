@@ -87,6 +87,13 @@ describe("Consoles › a card at a glance", () => {
     expect(showChecklist(s)).toBe(true);
   });
 
+  it("the minute after a send reads starting, not missing", () => {
+    const s = cardStatus(input({ runtime: rt({ payloadStatus: "down", loader: "helper_starting" }) }));
+    expect(s.helper).toBe("starting");
+    expect(s.power).toBe("online");
+    expect(s.loader).toBe("helper_starting");
+  });
+
   it("away: reached over Tailscale when home does not answer", () => {
     const s = cardStatus(
       input({

@@ -8112,12 +8112,14 @@ async fn ps5_link_history(
     }
 }
 
-/// The 502 body of a failed status probe: `{ error, reason?, power?, helper_too_old? }`.
+/// The 502 body of a failed status probe: `{ error, reason?, power?, helper_too_old?, loader? }`.
 /// `reason` is the token the error leads with (`console_rest_mode`, `ava1_unreachable`,
 /// `helper_not_ava1`, `not_paired`, ...); `power` is what DDP said (`awake` / `rest` /
 /// `unreachable`) when the engine asked it, and absent otherwise. `helper_too_old: true` is
 /// added (with `reason` still `helper_not_ava1`, which older clients key on) when a helper
-/// answered but is too old for this app, rather than nothing listening (#877).
+/// answered but is too old for this app, rather than nothing listening (#877). `loader` says what
+/// this check already knew of the console's payload loader: `up`, `down`, `helper_starting` or
+/// `console_starting` ([`ps5upload_ava1::console::loader_word`]).
 fn status_failure_body(
     e: &anyhow::Error,
     power: Option<ps5upload_core::ddp::Power>,
@@ -8137,6 +8139,17 @@ fn status_failure_body(
     let too_old = ps5upload_core::mgmt::helper_too_old(e);
     if too_old {
         body["helper_too_old"] = true.into();
+    }
+    let loader = e
+        .downcast_ref::<ps5upload_core::mgmt::MgmtError>()
+        .and_then(|m| {
+            m.cause
+                .strip_prefix(ps5upload_core::mgmt::HELPER_NOT_AVA1)
+        })
+        .and_then(|rest| rest.strip_prefix(": "))
+        .and_then(ps5upload_ava1::console::loader_word);
+    if let Some(l) = loader {
+        body["loader"] = l.into();
     }
     // A helper answered (the handshake got a reply, or the status call was only slow): one is
     // running there, and nothing may replace it unasked (12.6.15). Absent otherwise.
@@ -8401,6 +8414,36 @@ mod status_failure_body_tests {
         ] {
             let b = status_failure_body(&e, Some(Power::Awake));
             assert!(b.get("helper_too_old").is_none(), "{b}");
+        }
+    }
+
+    /// What the check found out about the loader goes with the answer, as a word: the app says
+    /// which step is missing instead of the same advice to everyone.
+    #[test]
+    fn a_missing_helper_says_what_is_known_of_the_loader() {
+        use ps5upload_ava1::console as c;
+        for (message, word) in [
+            (c::HELPER_DOWN_LOADER_UP_MESSAGE, "up"),
+            (c::HELPER_DOWN_LOADER_DOWN_MESSAGE, "down"),
+            (c::HELPER_STARTING_MESSAGE, "helper_starting"),
+            (c::CONSOLE_STARTING_MESSAGE, "console_starting"),
+        ] {
+            let e = mgmt::helper_not_ava1_because("NODE_STATUS", message);
+            let b = status_failure_body(&e, None);
+            assert_eq!(b["loader"], word, "{b}");
+            assert_eq!(b["reason"], "helper_not_ava1");
+        }
+        for e in [
+            mgmt::helper_not_ava1_because("NODE_STATUS", mgmt::HELPER_TOO_OLD_MESSAGE),
+            mgmt::console_unusable(
+                "NODE_STATUS",
+                mgmt::AVA1_UNREACHABLE,
+                mgmt::CONSOLE_NOT_ANSWERING_MESSAGE,
+            ),
+            anyhow::anyhow!("timed out"),
+        ] {
+            let b = status_failure_body(&e, None);
+            assert!(b.get("loader").is_none(), "{b}");
         }
     }
 
