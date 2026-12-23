@@ -477,6 +477,7 @@ export function statusToOutcome(st: InstallStatus): PkgInstallOutcome {
     ...(st.via === "nexhen" ? { viaNexhen: true } : {}),
     ...(!installed && st.retry_with_stream ? { retryWithStream: true } : {}),
     ...(!installed && st.reason === "staged_refused" ? { stagedRefused: true } : {}),
+    ...(!installed && st.reason === "destructive_guard" && st.replaces === "game" ? { alreadyInstalled: true } : {}),
     ...(!installed && st.net_diag ? { netDiag: st.net_diag } : {}),
     ...(!installed && st.reason === "stream_unreachable" ? { streamUnreachable: true } : {}),
   };
@@ -1577,6 +1578,8 @@ export interface PkgInstallOutcome {
   noSpace?: boolean;
   /** Not installed for lack of room: what to free, for the row's Make room button. */
   room?: RoomNeeded;
+  /** The engine would not replace the game the console has, and nobody said to go on. */
+  alreadyInstalled?: boolean;
   /** The person stopped it. Not a failure to report. */
   stopped?: boolean;
 }
@@ -3313,6 +3316,7 @@ const makePkgLibraryStore = () =>
           netDiag,
           noSpace,
           room,
+          alreadyInstalled,
           stopped,
         } = await runPkgInstall(
           host,
@@ -3400,7 +3404,12 @@ const makePkgLibraryStore = () =>
           );
           outcome = { ok: true, unverified: true as const, message: mainErr };
         } else {
-          outcome = { ok: false, message: mainErr || installRejectedText(), ...(room ? { noSpace: room } : {}) };
+          outcome = {
+            ok: false,
+            message: mainErr || installRejectedText(),
+            ...(room ? { noSpace: room } : {}),
+            ...(alreadyInstalled ? { alreadyInstalled } : {}),
+          };
           // Failed verdict → the pkg was KEPT on the PS5 (never deleted on a
           // non-confirmed install), so re-running the install is the natural
           // next step. The engine resolves the install synchronously, so there
@@ -4220,6 +4229,7 @@ const makePkgLibraryStore = () =>
           stagedFallbackRecommended: true,
           ...(outcome.streamUnreachable ? { streamUnreachable: true } : {}),
           ...(outcome.room ? { noSpace: outcome.room } : {}),
+          ...(outcome.alreadyInstalled ? { alreadyInstalled: true } : {}),
           message: outcome.errMessage || trStatic("pkg.not_complete", "The install didn't complete."),
         });
       } catch (e) {

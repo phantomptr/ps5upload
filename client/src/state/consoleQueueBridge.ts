@@ -36,6 +36,8 @@ export interface InstallResult {
   streamUnreachable?: boolean;
   /** There was too little room for it: how much, on which drive (lib/rowSpace). */
   noSpace?: RoomNeeded;
+  /** Not run because it would have replaced a game the console has, and nobody said to. */
+  alreadyInstalled?: boolean;
 }
 
 /** The numbers behind an install's percentage, so the queue row can show

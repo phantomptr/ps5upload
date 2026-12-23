@@ -82,6 +82,8 @@ import {
   moveGroupOf,
   canPauseItem,
   isInstallWork,
+  failedBaseFor,
+  heldByBase,
   keptPackagePath,
   useUploadQueueStore,
   type QueueItem,
@@ -668,6 +670,8 @@ function ConsoleGroup({
     });
     return m;
   }, [sections]);
+  /** An update or DLC waiting for a game that did not install: the game's name. */
+  const heldFor = (item: QueueItem) => failedBaseFor(items, item)?.displayName;
   // Drag to reorder: the same rule as the arrows — a waiting row takes the place of another
   // waiting row of the same install tier on this console (moveGroupOf in the store).
   const nextIds = useMemo(
@@ -738,6 +742,7 @@ function ConsoleGroup({
                 dropSide={rowDrag.sideOf(item.id)}
                 busy={busy}
                 actions={rowActions}
+                heldFor={section.key === "next" ? heldFor(item) : undefined}
               />
             ))}
           </ul>
@@ -986,6 +991,7 @@ const QueueRowEntry = memo(function QueueRowEntry({
   dropSide,
   busy,
   actions,
+  heldFor,
 }: {
   item: QueueItem;
   position?: number;
@@ -995,6 +1001,7 @@ const QueueRowEntry = memo(function QueueRowEntry({
   dropSide: "before" | "after" | null;
   busy: ReadonlySet<string>;
   actions: QueueRowActions;
+  heldFor?: string;
 }) {
   const id = item.id;
   return (
@@ -1013,6 +1020,7 @@ const QueueRowEntry = memo(function QueueRowEntry({
       onRetry={() => actions.retry(id)}
       onRetryViaUpload={() => actions.retryViaUpload(id)}
       busy={busy}
+      heldFor={heldFor}
     />
   );
 });
@@ -1039,6 +1047,7 @@ export function QueueRow({
   onRetry,
   onRetryViaUpload,
   busy = NO_BUSY_SERVERS,
+  heldFor,
 }: {
   item: QueueItem;
   /** 1-based place in this console's run order, for a waiting item. */
@@ -1060,6 +1069,8 @@ export function QueueRow({
   onRetryViaUpload: () => void;
   /** Saved servers a running transfer reads from (see busyServers). */
   busy?: ReadonlySet<string>;
+  /** The game this update or DLC waits for, because it did not install (`failedBaseFor`). */
+  heldFor?: string;
 }) {
   const tr = useTr();
   const { confirm, dialog: confirmNode } = useConfirm();
@@ -1597,6 +1608,32 @@ export function QueueRow({
         </div>
       )}
 
+      {isPending && heldFor && (
+        <div
+          data-testid="queue-held-for-game"
+          className="mt-2 flex flex-wrap items-center gap-2 rounded-[var(--radius-field)] bg-[var(--color-warn)]/10 px-2 py-1.5 text-xs text-[var(--color-warn)]"
+        >
+          <span className="min-w-0 flex-1 basis-[12rem]">
+            {tr("queue_held_for_game", { name: heldFor }, "Waiting: {name} didn't install, and this needs it.")}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={<RotateCcw size={12} />}
+            onClick={() => useUploadQueueStore.getState().retryBaseOf(item.id)}
+          >
+            {tr("queue_held_retry_game", undefined, "Retry the game")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => useUploadQueueStore.getState().installWithoutBase(item.id)}
+          >
+            {tr("pkglib.baseMissing.installAnyway", undefined, "Install anyway")}
+          </Button>
+        </div>
+      )}
+
       {isPending && item.waitingForEngineQueue && (
         <div
           data-testid="queue-waiting-for-engine-queue"
@@ -1820,10 +1857,11 @@ export function QueueRow({
             isInstall
               ? undefined
               : () => {
-                  if (useUploadQueueStore.getState().retryItem(item.id))
-                    void useUploadQueueStore
-                      .getState()
-                      .startHost(hostOf(item.addr), { onlyIds: [item.id] });
+                  const queue = useUploadQueueStore.getState();
+                  // A game's update and DLC held for it go after it.
+                  const held = heldByBase(queue.items, item.id);
+                  if (queue.retryItem(item.id))
+                    void queue.startHost(hostOf(item.addr), { onlyIds: [item.id, ...held] });
                 }
           }
         />

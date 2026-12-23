@@ -60,6 +60,7 @@ import {
   installSampleFeed,
   pkgLibraryStore,
   recordPkgInstalled,
+  titleIdFromContentId,
   waitForConsoleReady,
 } from "./pkgLibrary";
 import { useInstallSettingsStore } from "./installSettings";
@@ -290,6 +291,11 @@ export interface QueueItem {
   /** The install failed, or was not started, for lack of room on the PS5: the row offers to make
    *  room. (An upload that ran out of room says so in `errorReason`.) */
   noSpace?: RoomNeeded | null;
+  /** The install did not run because the console has this game already and it was not to be
+   *  replaced: its update and DLC have what they need. */
+  alreadyInstalled?: boolean;
+  /** An update or DLC whose game did not install (`failedBaseFor`): the person said to go on. */
+  withoutBase?: boolean;
   /** Pkg-only: run the installer once the .pkg upload commits (default on —
    *  staging a pkg exists to install it). Mirrors installSettings, captured at
    *  add time so toggling the default mid-queue doesn't disturb queued rows. */
@@ -510,6 +516,11 @@ interface QueueState {
   /** Re-run one failed install item; returns a fresh waiter, or null when the
    *  row is missing, not an install, or not failed. */
   retryInstall: (id: string) => EnqueuedInstall | null;
+  /** An update or DLC held for its game (`failedBaseFor`): runs the game again and, once it is in,
+   *  everything held for it. */
+  retryBaseOf: (id: string) => void;
+  /** Runs a held update or DLC although its game did not install. */
+  installWithoutBase: (id: string) => void;
   /** Replace a failed stream install of a file on this computer with an
    *  upload & install of the same file. */
   retryInstallViaUpload: (id: string) => Promise<{ ok: boolean; message?: string }>;
@@ -799,6 +810,9 @@ class PkgNoSpaceError extends PostUploadStepError {
   }
 }
 
+/** A package uploaded, then not installed: the console has the game and it was not to be replaced. */
+class PkgKeptError extends PostUploadStepError {}
+
 /** Whether a finished run on `h` may send the console to rest (the opt-in setting): this run sent
  *  something, and nothing in it failed or is still installing. Rows from earlier runs say nothing
  *  about this one: an old finished row used to put a console to sleep after a failed upload, or
@@ -929,6 +943,36 @@ export function canPauseItem(it: Pick<QueueItem, "status" | "sourceKind" | "inst
   );
 }
 
+/** The game (base package) a waiting update or DLC is held for: it failed on this console after the
+ *  row was added, and nothing has installed it since. Sent on, an update is copied in full and then
+ *  refused. Null when nothing holds the row: the person said to install it anyway, the game is on
+ *  the console already, or the row was added knowing of the failure. DLC under another title ID
+ *  than the game's is not matched (#924). Pure. */
+export function failedBaseFor(items: readonly QueueItem[], it: QueueItem): QueueItem | null {
+  if (it.status !== "pending" || it.withoutBase || installOrderPriority(it) === 0) return null;
+  const title = titleIdFromContentId(it.contentId ?? "");
+  if (!title) return null;
+  const games = items.filter(
+    (b) =>
+      b.category === "gd" &&
+      (b.sourceKind === "pkg" || b.sourceKind === "install") &&
+      hostOf(b.addr) === hostOf(it.addr) &&
+      titleIdFromContentId(b.contentId ?? "") === title,
+  );
+  // Another try at it is waiting, running or done: that one decides.
+  if (games.some((b) => b.status === "pending" || b.status === "running")) return null;
+  const last = games.reduce<QueueItem | null>(
+    (a, b) => (a && (a.completedAt ?? 0) >= (b.completedAt ?? 0) ? a : b),
+    null,
+  );
+  return last?.status === "failed" && !last.alreadyInstalled && (last.completedAt ?? 0) >= it.addedAt ? last : null;
+}
+
+/** The waiting rows held for the failed game `baseId`. Pure. */
+export function heldByBase(items: readonly QueueItem[], baseId: string): string[] {
+  return items.filter((it) => failedBaseFor(items, it)?.id === baseId).map((it) => it.id);
+}
+
 /** The next pending item to run for `host` (port-stripped match), or null.
  *  Picks the lowest install-order priority (base → update → DLC), breaking ties
  *  by add-order (the first such pending item wins, so a user's manual reorder
@@ -949,6 +993,7 @@ export function nextPendingForHost(
   if (sent) return sent;
   for (const it of items) {
     if (it.status !== "pending" || it.paused || hostOf(it.addr) !== host) continue;
+    if (failedBaseFor(items, it)) continue;
     const prio = installOrderPriority(it);
     // Strict `<` keeps the FIRST item at a given priority (add-order stable).
     if (prio < bestPrio) {
@@ -1134,11 +1179,13 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     const scope = runScope.get(h);
     return !scope || (scope.installs && it.sourceKind === "install") || scope.ids.has(it.id);
   };
-  const pickPending = (h: string) =>
-    nextPendingForHost(
-      get().items.filter((it) => !reattaching.has(it.id) && inScope(h, it)),
+  const pickPending = (h: string) => {
+    const all = get().items;
+    return nextPendingForHost(
+      all.filter((it) => !reattaching.has(it.id) && inScope(h, it) && !failedBaseFor(all, it)),
       h,
     );
+  };
 
   /** Elects this tab's role once, then keeps it up to date. Resolves to whether this tab is the
    *  runner. A tab that loses the lease stops its loops without touching the engine's jobs (the
@@ -2140,6 +2187,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
               // re-upload the whole package (a user watched a 5.93 GiB update
               // restart itself six seconds after an install error, unasked).
               const why = r.errMessage || trStatic("pkg.rejected", "The install was rejected.");
+              if (r.alreadyInstalled) throw new PkgKeptError(why);
               throw r.room ? new PkgNoSpaceError(why, r.room) : new PostUploadStepError(why);
             }
           } catch (e) {
@@ -2398,6 +2446,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           installProgress: null,
           installNote: null,
           noSpace: null,
+          alreadyInstalled: false,
           startedAt,
           // Reset live counters so a previously-failed-then-retried
           // item starts the bar + speed readout from zero instead
@@ -2551,6 +2600,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 ...(isInstall && e instanceof InstallItemError && e.result.streamUnreachable
                   ? { streamUnreachable: true }
                   : {}),
+                alreadyInstalled: e instanceof InstallItemError ? !!e.result.alreadyInstalled : e instanceof PkgKeptError,
                 noSpace:
                   (e instanceof InstallItemError
                     ? e.result.noSpace
@@ -2980,6 +3030,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     retryInstall(id) {
       const it = get().items.find((x) => x.id === id);
       if (!it || it.sourceKind !== "install" || it.status !== "failed") return null;
+      // A game's update and DLC held for it go after it.
+      const held = heldByBase(get().items, id);
       set((s) => ({
         items: patchItem(s.items, id, {
           status: "pending",
@@ -2999,8 +3051,28 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       const done = wait(id);
       // This row only, like an upload row's Retry: a plain start ran every waiting row of the
       // console too, including ones the user had not started ("start when I add" off).
-      void get().startHost(hostOf(it.addr), { onlyIds: [id] });
+      void get().startHost(hostOf(it.addr), { onlyIds: [id, ...held] });
       return { id, done };
+    },
+
+    retryBaseOf(id) {
+      const it = get().items.find((x) => x.id === id);
+      const base = it ? failedBaseFor(get().items, it) : null;
+      if (!base) return;
+      if (base.sourceKind === "install") {
+        get().retryInstall(base.id);
+        return;
+      }
+      const held = heldByBase(get().items, base.id);
+      if (get().retryItem(base.id)) void get().startHost(hostOf(base.addr), { onlyIds: [base.id, ...held] });
+    },
+
+    installWithoutBase(id) {
+      const it = get().items.find((x) => x.id === id);
+      if (!it || it.status !== "pending") return;
+      set((s) => ({ items: patchItem(s.items, id, { withoutBase: true }) }));
+      scheduleSave();
+      void get().startHost(hostOf(it.addr), { onlyIds: [id] });
     },
 
     async retryInstallViaUpload(id) {
@@ -3225,7 +3297,9 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         Date.now(),
         ...get().items.map((it) => (it.sendNowAt ?? 0) + 1),
       );
-      set((s) => ({ items: patchItem(s.items, id, { sendNowAt: at }) }));
+      // Pressed on this very row: a game that did not install no longer holds it.
+      const held = failedBaseFor(get().items, item) !== null;
+      set((s) => ({ items: patchItem(s.items, id, { sendNowAt: at, ...(held ? { withoutBase: true } : {}) }) }));
       scheduleSave();
       const running = get().items.find(
         (it) => it.status === "running" && hostOf(it.addr) === h,
@@ -3779,6 +3853,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       done: Promise.resolve({ ok: false, message: readOnlyMessage() }),
     }),
     retryInstall: () => null,
+    retryBaseOf: () => undefined,
+    installWithoutBase: () => undefined,
     retryInstallViaUpload: () => Promise.resolve({ ok: false, message: readOnlyMessage() }),
     remove: () => undefined,
     cancelItem: () => undefined,
