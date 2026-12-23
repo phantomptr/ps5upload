@@ -15,6 +15,7 @@ import {
   List,
   RefreshCw,
   Search,
+  Plug,
   Server,
   Square,
 } from "lucide-react";
@@ -88,6 +89,8 @@ import { shrinkCandidate } from "../../lib/collectionInsights";
 import { startCopyChecks } from "../../state/copyChecks";
 import { SendManyModal } from "./SendManyModal";
 import type { PlayState } from "./PlayControl";
+import { bareGame, lastSeenOn, useLastSeenGames } from "./lastSeenGames";
+import { profileNameForHost, useRosterStore } from "../../state/roster";
 import { useGameLaunch } from "../../lib/useGameLaunch";
 import { installedKindOf } from "../GameHub/installedKind";
 import { useSmpState } from "../GameHub/SmpNeeded";
@@ -204,21 +207,22 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     return (installedTitles ?? [])
       .filter((t) => !t.system && t.titleId && !have.has(t.titleId.toUpperCase()))
       .map(
-        (t): CollectionGame => ({
-          game_id: t.titleId,
-          title: t.titleName || t.titleId,
-          platform: /^CUSA/i.test(t.titleId) ? "PS4" : "PS5",
-          app: t.app,
-          sources: [],
-          locations: [],
-          total_size_bytes: 0,
-          copies: 0,
-          is_duplicate: false,
-          added_ts: 0,
-        }),
+        (t): CollectionGame => ({ ...bareGame(t.titleId, t.titleName), app: t.app }),
       );
   }, [copies, installedTitles]);
   const consoleOnlyIds = useMemo(() => new Set(consoleOnly.map((g) => g.game_id)), [consoleOnly]);
+  // With the PS5 off (or none connected): what it was last read to have installed, remembered by
+  // the engine. Without it, someone whose games are all on the console saw an empty screen.
+  const lastSeen = useLastSeenGames(!helperUp);
+  const profiles = useRosterStore((st) => st.profiles);
+  const [asleep, asleepOn] = useMemo((): [CollectionGame[], Map<string, string>] => {
+    const have = new Set(copies.map((g) => g.game_id.toUpperCase()));
+    const list = lastSeenOn(lastSeen, host).filter((g) => !have.has(g.title_id.toUpperCase()));
+    return [
+      list.map((g) => bareGame(g.title_id, g.title)),
+      new Map(list.map((g) => [g.title_id, g.on.map((h) => profileNameForHost(h, profiles)).join(", ")])),
+    ];
+  }, [copies, lastSeen, host, profiles]);
   // And the games on the PS5's drives that are neither (a game folder or image it has not
   // registered): cards too ("On the PS5's drives"), from the drive scan the Games screen keeps.
   const driveSlot = useLibraryStore((st) => libraryForHost(st, helperUp ? host : ""));
@@ -237,17 +241,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
       if (!id || have.has(id.toUpperCase()) || out.has(id.toUpperCase())) continue;
       // A folder's own icon; an image's is inside it.
       if (e.kind === "game") paths.set(id, e.path);
-      out.set(id.toUpperCase(), {
-        game_id: id,
-        title: e.title || id,
-        platform: /^CUSA/i.test(id) ? "PS4" : "PS5",
-        sources: [],
-        locations: [],
-        total_size_bytes: 0,
-        copies: 0,
-        is_duplicate: false,
-        added_ts: 0,
-      });
+      out.set(id.toUpperCase(), bareGame(id, e.title));
     }
     return [[...out.values()], paths];
   }, [helperUp, driveSlot, copies, installedTitles]);
@@ -258,9 +252,9 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
       const apps = new Set((installedTitles ?? []).filter((t) => t.app).map((t) => t.titleId.toUpperCase()));
       return copies
         .map((g) => (!g.app && apps.has(g.game_id.toUpperCase()) ? { ...g, app: true } : g))
-        .concat(consoleOnly, drivesOnly);
+        .concat(consoleOnly, drivesOnly, asleep);
     },
-    [copies, consoleOnly, drivesOnly, installedTitles],
+    [copies, consoleOnly, drivesOnly, asleep, installedTitles],
   );
   // Titles the user hid (apps, mostly) are left out of the grid and its counts; the Hidden chip
   // shows only them.
@@ -760,7 +754,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
           ]}
         />
       </div>
-    ) : s.settings && (consoleOnly.length > 0 || drivesOnly.length > 0) ? (
+    ) : s.settings && allGames.length > 0 ? (
       // No folder of your own yet, but the PS5 has games, so the grid is not empty and its
       // "Add a folder" empty state does not show: offer it here instead.
       addFolderButton(false)
@@ -849,7 +843,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
 
       {/* Not loaded (the read failed): an unread collection is not an empty
           one, so no "add the folder that holds your games" under the error. */}
-      {!s.settings ? null : roots.length === 0 && consoleOnly.length === 0 && drivesOnly.length === 0 ? (
+      {!s.settings ? null : roots.length === 0 && allGames.length === 0 ? (
         <EmptyState
           fill
           icon={Library}
@@ -861,6 +855,15 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
           )}
           body={
             <span>
+              {!helperUp && (
+                <span className="mb-2 block">
+                  {tr(
+                    "collection.empty_connect",
+                    undefined,
+                    "Games installed on your PS5 show here once it is on and connected. For the games you keep elsewhere, add their folder.",
+                  )}
+                </span>
+              )}
               {tr(
                 "collection.empty_body_v2",
                 undefined,
@@ -871,6 +874,15 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
           action={
             <div className="flex flex-wrap justify-center gap-2">
               {addFolderButton(true)}
+              {!helperUp && (
+                <Button
+                  variant="secondary"
+                  leftIcon={<Plug size={14} />}
+                  onClick={() => navigate("/connection")}
+                >
+                  {tr("collection.connect_ps5", undefined, "Connect your PS5")}
+                </Button>
+              )}
               <Button
                 variant="secondary"
                 leftIcon={<Server size={14} />}
@@ -1263,6 +1275,15 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
             </p>
           )}
 
+          {asleep.length > 0 && shown.length > 0 && (
+            <p className="mb-3 text-xs text-[var(--color-muted)]" role="status" data-testid="collection-last-seen">
+              {tr(
+                "collection.last_seen_note",
+                undefined,
+                "Your PS5 isn't connected. The games on it are the ones it had when it was last seen; connect it to play them.",
+              )}
+            </p>
+          )}
           {shown.length === 0 ? (
             <EmptyState
               icon={Search}
@@ -1315,6 +1336,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                   game={g}
                   onlyOnConsole={consoleOnlyIds.has(g.game_id)}
                   onlyOnDrives={drivesOnlyIds.has(g.game_id)}
+                  lastSeenOn={asleepOn.get(g.game_id)}
                   drivePath={drivePaths.get(g.game_id)}
                   running={runningIds.has(g.game_id)}
                   installingOn={installingOn.get(g.game_id.toUpperCase())}

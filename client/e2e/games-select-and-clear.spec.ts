@@ -78,3 +78,40 @@ test("an emptied grid names what narrows it and clears it", async ({ page }) => 
   await page.getByRole("button", { name: "Clear search and filters" }).click();
   await expect(page.getByTestId("collection-card")).toHaveCount(2);
 });
+
+test("with the PS5 off, Games lists what was on it, with nothing to press Play on", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("ps5upload.host", "192.168.1.100");
+    window.localStorage.setItem(
+      "ps5upload.roster.v1",
+      JSON.stringify({ profiles: [{ id: "a", name: "Living room", host: "192.168.1.100" }], active_id: "a" }),
+    );
+  });
+  let known = true;
+  await page.route(
+    (u) => u.pathname.startsWith("/api/"),
+    (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const json = (body: unknown, status = 200) =>
+        route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+      if (path === "/api/version") return json({ version: "14.0.0", caps: {} });
+      if (path === "/api/ps5/status") return json({ error: "the PS5 isn't answering" }, 502);
+      if (path === "/api/games/installed")
+        return json(known ? [{ title_id: "PPSA01234", title: "Astro Bot", hosts: ["192.168.1.100"] }] : []);
+      if (path === "/api/collection/settings")
+        return json({ roots: [], refresh_secs: null, sweep_sidecars: false, trash_available: true });
+      return json({});
+    },
+  );
+  await page.goto("/games", { waitUntil: "domcontentloaded" });
+  const card = page.getByTestId("collection-card").filter({ hasText: "Astro Bot" });
+  await expect(card).toContainText("On Living room when last seen", { timeout: 30_000 });
+  await expect(card.getByRole("button", { name: /^Play/ })).toHaveCount(0);
+  await expect(page.getByTestId("collection-last-seen")).toBeVisible();
+
+  // Nothing known yet: both ways in, not only a folder.
+  known = false;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("button", { name: "Connect your PS5" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Add a folder" })).toBeVisible();
+});
