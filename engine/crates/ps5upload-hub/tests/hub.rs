@@ -1485,6 +1485,24 @@ async fn site_beacons_count_only_the_site_and_keep_nothing_else() {
     assert!(m.contains("hub_site_beacons_refused_total{why=\"dnt\"} 2"));
     assert!(m.contains("hub_site_beacons_refused_total{why=\"bad\"} 1"));
 
+    // The homepage: counted apart, in the private metrics only, never in the public totals.
+    let home = ("origin", "https://phantomptr.com");
+    let r = http_post(a, "/v", &[home], r#"{"p":"/blog/","r":"phantomptr.com"}"#).await;
+    assert!(r.starts_with("HTTP/1.1 204"), "{r}");
+    assert!(
+        r.to_ascii_lowercase()
+            .contains("access-control-allow-origin: https://phantomptr.com"),
+        "{r}"
+    );
+    http_post(a, "/v", &[home, ("sec-gpc", "1")], "{}").await;
+    let m = http_get(a, "/metrics").await;
+    assert!(m.contains("hub_home_views_total{page=\"/blog/\",source=\"site\"} 1"));
+    assert_eq!(m.matches("hub_home_views_total{").count(), 1, "{m}");
+    let stats = http_get(a, "/site-stats").await;
+    let j: Value = serde_json::from_str(stats.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(j["total"], 2, "{j}");
+    assert!(!stats.contains("blog"), "{stats}");
+
     // Over the per-client limit: answered the same, not counted.
     for _ in 0..(ps5upload_hub::site::PER_MINUTE + 5) {
         http_post(a, "/v", &[site], "{}").await;
@@ -1493,7 +1511,7 @@ async fn site_beacons_count_only_the_site_and_keep_nothing_else() {
     let j: Value = serde_json::from_str(stats.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     assert_eq!(
         j["total"],
-        u64::from(ps5upload_hub::site::PER_MINUTE),
+        u64::from(ps5upload_hub::site::PER_MINUTE) - 1, // the homepage's view was one of them
         "{j}"
     );
 

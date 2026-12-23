@@ -6,7 +6,10 @@
 //! to 0); `/metrics` has them for Fly's Prometheus and `GET /site-stats` has the totals since the
 //! start for the daily stats snapshot.
 //!
-//! Abuse: only the site's own origin is counted, bodies over [`MAX_BODY`] bytes are refused, and
+//! The owner's homepage (phantomptr.com) sends the same beacon. Its views are counted apart and
+//! shown only in the private `/metrics`, never in the public `/site-stats`.
+//!
+//! Abuse: only the two sites' own origins are counted, bodies over [`MAX_BODY`] bytes are refused, and
 //! each client (an address, see `limits.rs`) counts at most [`PER_MINUTE`] views a minute. The
 //! rate table is in memory and never logged.
 
@@ -21,15 +24,31 @@ use axum::extract::{ConnectInfo, State as AxState};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use crate::config::GUEST_PAGE_ORIGIN;
+use crate::config::{GUEST_PAGE_ORIGIN, HOME_ORIGIN};
 use crate::limits::{IpKey, RateTable};
 use crate::Shared;
 
 /// The site's pages, by path. Anything else is `other`.
 pub const PAGES: [&str; 4] = ["/", "/faq/", "/rooms/", "other"];
 
+/// The homepage's pages, by path. A post that is not named here is `/blog/other`, anything else
+/// is `other`.
+pub const HOME_PAGES: [&str; 11] = [
+    "/",
+    "/now/",
+    "/uses/",
+    "/notes/",
+    "/blog/",
+    "/blog/usb-adapter/",
+    "/blog/how-long-is-a-press/",
+    "/blog/inside-ava1/",
+    "/blog/linux-on-a-ps5/",
+    "/blog/other",
+    "other",
+];
+
 /// Where a visit came from, by the referring site's host. `direct` is no referrer, `site` is a
-/// page of this site, `other` any site not named here.
+/// page of the same site, `other` any site not named here.
 pub const SOURCES: [&str; 18] = [
     "direct",
     "site",
@@ -64,6 +83,7 @@ const MAX_TRACKED: usize = 50_000;
 
 pub struct SiteStats {
     views: [[AtomicU64; SOURCES.len()]; PAGES.len()],
+    home: [[AtomicU64; SOURCES.len()]; HOME_PAGES.len()],
     refused: [AtomicU64; REFUSALS.len()],
     rate: Mutex<(RateTable, Instant)>,
     /// When this process started counting (seconds since 1970): a different value in
@@ -75,6 +95,7 @@ impl Default for SiteStats {
     fn default() -> Self {
         Self {
             views: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
+            home: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
             refused: std::array::from_fn(|_| AtomicU64::new(0)),
             rate: Mutex::new((RateTable::new(MAX_TRACKED), Instant::now())),
             started: SystemTime::now()
@@ -92,6 +113,10 @@ impl SiteStats {
 
     pub fn views(&self, page: usize, source: usize) -> u64 {
         self.views[page][source].load(Ordering::Relaxed)
+    }
+
+    pub fn home_view(&self, page: usize, source: usize) {
+        self.home[page][source].fetch_add(1, Ordering::Relaxed);
     }
 
     fn refuse(&self, why: &'static str) {
@@ -129,6 +154,21 @@ impl SiteStats {
             }
         }
         out.push_str(
+            "# HELP hub_home_views_total Homepage page views, by page and referring site.\n",
+        );
+        out.push_str("# TYPE hub_home_views_total counter\n");
+        for (page, row) in HOME_PAGES.iter().zip(&self.home) {
+            for (source, n) in SOURCES.iter().zip(row) {
+                let n = n.load(Ordering::Relaxed);
+                if n > 0 {
+                    let _ = writeln!(
+                        out,
+                        "hub_home_views_total{{page=\"{page}\",source=\"{source}\"}} {n}"
+                    );
+                }
+            }
+        }
+        out.push_str(
             "# HELP hub_site_beacons_refused_total Website beacons not counted, by why.\n",
         );
         out.push_str("# TYPE hub_site_beacons_refused_total counter\n");
@@ -141,7 +181,8 @@ impl SiteStats {
         }
     }
 
-    /// `/site-stats`: totals since `started`, by page and source (zeros left out).
+    /// `/site-stats`: totals since `started`, by page and source (zeros left out). It is public,
+    /// so the homepage's views are not in it.
     pub fn json(&self) -> String {
         let mut pages = serde_json::Map::new();
         let mut total = 0u64;
@@ -164,6 +205,16 @@ impl SiteStats {
 
 /// The page index of a path the site sent (`/?lang=de` and `/index.html` are `/`).
 pub fn page_of(path: &str) -> usize {
+    find_page(&PAGES, path).unwrap_or(PAGES.len() - 1)
+}
+
+/// The same for the homepage: a post without a name of its own is `/blog/other`.
+pub fn home_page_of(path: &str) -> usize {
+    find_page(&HOME_PAGES, path)
+        .unwrap_or_else(|| HOME_PAGES.len() - if path.starts_with("/blog/") { 2 } else { 1 })
+}
+
+fn find_page(pages: &[&str], path: &str) -> Option<usize> {
     let path = path.split(['?', '#']).next().unwrap_or("");
     let path = path.strip_suffix("index.html").unwrap_or(path);
     let path = if path.is_empty() { "/" } else { path };
@@ -174,10 +225,7 @@ pub fn page_of(path: &str) -> usize {
         with_slash = format!("{path}/");
         &with_slash
     };
-    PAGES[..PAGES.len() - 1]
-        .iter()
-        .position(|p| *p == path)
-        .unwrap_or(PAGES.len() - 1)
+    pages.iter().position(|p| *p == path)
 }
 
 /// The source index of a referrer: a host (what the site sends) or a whole URL (taken apart
@@ -253,21 +301,40 @@ struct Beacon<'a> {
     r: Option<std::borrow::Cow<'a, str>>,
 }
 
+/// The same for the homepage, where phantomptr.com is `site` and the projects' sites are
+/// `phantomptr`.
+pub fn home_source_of(referrer: &str) -> usize {
+    let idx = |name: &str| SOURCES.iter().position(|s| *s == name).expect("listed");
+    let r = referrer.trim();
+    if r.eq_ignore_ascii_case("phantomptr.com") || r.eq_ignore_ascii_case("www.phantomptr.com") {
+        return idx("site");
+    }
+    match source_of(r) {
+        s if s == idx("site") => idx("phantomptr"),
+        s => s,
+    }
+}
+
 /// The beacon body: `{"p": path, "r": referrer host}`. Missing fields are `/` and direct.
-fn parse_beacon(body: &[u8]) -> Option<(usize, usize)> {
+fn parse_beacon(body: &[u8], home: bool) -> Option<(usize, usize)> {
     if body.first() != Some(&b'{') {
         return None; // an object only (serde would also take `[path, referrer]`)
     }
     let b: Beacon = serde_json::from_slice(body).ok()?;
-    Some((
-        page_of(b.p.as_deref().unwrap_or("/")),
-        source_of(b.r.as_deref().unwrap_or("")),
-    ))
+    let (p, r) = (b.p.as_deref().unwrap_or("/"), b.r.as_deref().unwrap_or(""));
+    Some(if home {
+        (home_page_of(p), home_source_of(r))
+    } else {
+        (page_of(p), source_of(r))
+    })
 }
 
 fn site_origin(headers: &HeaderMap) -> Option<HeaderValue> {
     let o = headers.get(header::ORIGIN)?;
-    (o.as_bytes() == GUEST_PAGE_ORIGIN.as_bytes()).then(|| o.clone())
+    [GUEST_PAGE_ORIGIN, HOME_ORIGIN]
+        .iter()
+        .any(|ours| o.as_bytes() == ours.as_bytes())
+        .then(|| o.clone())
 }
 
 /// The answer to every beacon, counted or not: an empty 204 the browser does not read.
@@ -305,7 +372,8 @@ pub(crate) async fn beacon_handler(
         site.refuse("size");
         return no_content(Some(origin));
     }
-    let Some((page, source)) = parse_beacon(&body) else {
+    let home = origin.as_bytes() == HOME_ORIGIN.as_bytes();
+    let Some((page, source)) = parse_beacon(&body, home) else {
         site.refuse("bad");
         return no_content(Some(origin));
     };
@@ -314,7 +382,11 @@ pub(crate) async fn beacon_handler(
         site.refuse("rate");
         return no_content(Some(origin));
     }
-    site.view(page, source);
+    if home {
+        site.home_view(page, source);
+    } else {
+        site.view(page, source);
+    }
     no_content(Some(origin))
 }
 
@@ -379,21 +451,42 @@ mod tests {
     }
 
     #[test]
+    fn the_homepage_has_its_own_lists() {
+        let page = |p: &str| HOME_PAGES[home_page_of(p)];
+        assert_eq!(page("/"), "/");
+        assert_eq!(page("/?lang=de"), "/");
+        assert_eq!(page("/now"), "/now/");
+        assert_eq!(page("/blog/"), "/blog/");
+        assert_eq!(page("/blog/usb-adapter"), "/blog/usb-adapter/");
+        assert_eq!(page("/blog/a-visitor-typed-this"), "/blog/other");
+        assert_eq!(page("/blog/other"), "/blog/other");
+        assert_eq!(page("/a-visitor-typed-this"), "other");
+        assert_eq!(page("other"), "other");
+        let from = |r: &str| SOURCES[home_source_of(r)];
+        assert_eq!(from("phantomptr.com"), "site");
+        assert_eq!(from("ps5upload.phantomptr.com"), "phantomptr");
+        assert_eq!(from("ns2bench.phantomptr.com"), "phantomptr");
+        assert_eq!(from("www.google.com"), "google");
+        assert_eq!(from(""), "direct");
+        assert_eq!(from("phantomptr.com.evil.example"), "other");
+    }
+
+    #[test]
     fn beacon_body() {
         assert_eq!(
-            parse_beacon(br#"{"p":"/faq/","r":"github.com"}"#),
+            parse_beacon(br#"{"p":"/faq/","r":"github.com"}"#, false),
             Some((1, 12))
         );
-        assert_eq!(parse_beacon(b"{}"), Some((0, 0)));
-        assert_eq!(parse_beacon(br#"{"p":5}"#), None);
-        assert_eq!(parse_beacon(b"not json"), None);
-        assert_eq!(parse_beacon(b"[]"), None);
+        assert_eq!(parse_beacon(b"{}", false), Some((0, 0)));
+        assert_eq!(parse_beacon(br#"{"p":5}"#, false), None);
+        assert_eq!(parse_beacon(b"not json", false), None);
+        assert_eq!(parse_beacon(b"[]", false), None);
         // a JSON escape in a field is read like the plain text
         assert_eq!(
-            parse_beacon(br#"{"p":"\/faq\/"}"#),
-            parse_beacon(br#"{"p":"/faq/"}"#)
+            parse_beacon(br#"{"p":"\/faq\/"}"#, false),
+            parse_beacon(br#"{"p":"/faq/"}"#, false)
         );
-        assert_eq!(parse_beacon(br#"["/faq/","github.com"]"#), None);
+        assert_eq!(parse_beacon(br#"["/faq/","github.com"]"#, false), None);
     }
 
     #[test]
