@@ -23,9 +23,12 @@ vi.mock("./elfldrGuard", () => ({
 }));
 vi.mock("../state/logs", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: (...a: unknown[]) => errorLog(...a) } }));
 
+import { useUploadSettingsStore } from "../state/uploadSettings";
 import { ensurePayloadCurrent, resetEnsurePayloadState } from "./ensurePayloadCurrent";
 
 beforeEach(() => {
+  // Reconnect automatically switched on by the person: how unattended sends behave then.
+  useUploadSettingsStore.setState({ autoRedeployOnWake: true });
   [payloadCheckMock, restoreMock, waitMock, swapMock, errorLog].forEach((m) => m.mockReset());
   resetEnsurePayloadState();
 });

@@ -16,7 +16,7 @@
 //!   current one.
 //! * `PATCH /api/consoles/settings` `{console, settings: {name: value | null}}`: one console's own
 //!   settings (Settings › This PS5): wake_for_uploads, keep_awake_mode (off | transfers | always),
-//!   rest_after_upload, auto_bring_up, auto_redeploy_on_wake, install_path_fallback. null goes
+//!   rest_after_upload, auto_bring_up, reconnect_after_rest, install_path_fallback. null goes
 //!   back to the app's default. `GET /api/consoles` lists each console's `settings`.
 //! * `GET|PUT /api/consoles/document`: the same document in the app's own form, Wake keys included:
 //!   the app and the web UI need them to start a stream from the page. Not for scripts.
@@ -651,7 +651,7 @@ const CONSOLE_SETTINGS: &[(&str, &[&str])] = &[
     ("keep_awake_mode", &["off", "transfers", "always"]),
     ("rest_after_upload", &[]),
     ("auto_bring_up", &[]),
-    ("auto_redeploy_on_wake", &[]),
+    ("reconnect_after_rest", &[]),
     ("install_path_fallback", &[]),
 ];
 
@@ -669,7 +669,15 @@ fn apply_console_settings(
     current: &mut Map<String, Value>,
     changes: &Map<String, Value>,
 ) -> Result<(), String> {
-    for (k, v) in changes {
+    // Its name until 14.0.0, for a script that still says it.
+    let changes: Map<String, Value> = changes
+        .iter()
+        .map(|(k, v)| match k.as_str() {
+            "auto_redeploy_on_wake" => ("reconnect_after_rest".to_string(), v.clone()),
+            _ => (k.clone(), v.clone()),
+        })
+        .collect();
+    for (k, v) in &changes {
         let Some((_, allowed)) = CONSOLE_SETTINGS.iter().find(|(name, _)| name == k) else {
             let names: Vec<&str> = CONSOLE_SETTINGS.iter().map(|(n, _)| *n).collect();
             return Err(format!(
@@ -691,7 +699,7 @@ fn apply_console_settings(
             });
         }
     }
-    for (k, v) in changes {
+    for (k, v) in &changes {
         if v.is_null() {
             current.remove(k);
         } else {
@@ -1539,6 +1547,14 @@ mod tests {
             Value::Object(cur.clone()),
             json!({"wake_for_uploads": false, "keep_awake_mode": "always"})
         );
+        // Reconnect automatically under its old name is the same switch.
+        let mut old = Map::new();
+        apply_console_settings(
+            &mut old,
+            &serde_json::from_value(json!({"auto_redeploy_on_wake": true})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(Value::Object(old), json!({"reconnect_after_rest": true}));
         // A wrong one changes nothing, and is named.
         for bad in [
             json!({"wake_for_uploads": true, "keep_awake_mode": "sometimes"}),

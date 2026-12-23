@@ -22,7 +22,7 @@ export function useConsoleNext(): ConsoleNext {
   const stopped = useHelperStopped(host);
   const canWake = useRosterStore((s) => wakeCredentialsFor(s.profiles, host).canWake);
   // Desktop and phone apps with "send the helper again after a wake" on: it comes back unasked.
-  const autoRedeploy = useConsoleSettingForHost(host, "auto_redeploy_on_wake");
+  const autoRedeploy = useConsoleSettingForHost(host, "reconnect_after_rest");
   return useMemo(
     () =>
       consoleNext(

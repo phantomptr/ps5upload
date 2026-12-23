@@ -57,7 +57,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             title: "Change one console's settings",
             description: "Changes one console's own settings (Settings › This PS5), all or none: \
                           wake_for_uploads, rest_after_upload, auto_bring_up, \
-                          auto_redeploy_on_wake, install_path_fallback (true or false) and \
+                          reconnect_after_rest, install_path_fallback (true or false) and \
                           keep_awake_mode (off, transfers or always). null goes back to the \
                           app's default. consoles_list shows what each console has. Only what \
                           the user asked for.",

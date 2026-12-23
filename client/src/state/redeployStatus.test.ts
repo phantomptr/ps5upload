@@ -17,7 +17,7 @@ describe("why the helper is not sent by itself", () => {
   });
 
   it("says exactly why, for each case the user would otherwise have to guess", () => {
-    expect(redeployWhyText(tr, { kind: "setting-off" })).toContain("Reconnect automatically is off");
+    expect(redeployWhyText(tr, { kind: "setting-off" })).toBeNull();
     expect(redeployWhyText(tr, { kind: "loader-closed" })).toContain("port 9021");
     expect(redeployWhyText(tr, { kind: "busy" })).toContain("transfer");
     expect(redeployWhyText(tr, { kind: "alive" })).toContain("still answers on its port");

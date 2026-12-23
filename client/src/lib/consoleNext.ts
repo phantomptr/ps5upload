@@ -141,8 +141,7 @@ function actionFor(state: ConsoleState, canWake: boolean): ConsoleAction {
     case "too-old":
     case "stopped":
     case "no-helper":
-    // Payload Manager can still take it, and only a send finds out.
-    case "no-loader":
+    case "no-loader": // Payload Manager can still take it, and only a send finds out.
     case "console-starting":
       return "send";
     case "pairing":

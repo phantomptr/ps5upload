@@ -102,8 +102,10 @@ export interface ConsoleSettings {
   rest_after_upload: boolean;
   /** Run Quick bring-up on this PS5 by itself once its loader is up (#479). */
   auto_bring_up: boolean;
-  /** Send the helper to this PS5 again after rest mode or a network drop. */
-  auto_redeploy_on_wake: boolean;
+  /** Send the helper to this PS5 again by itself after rest mode or a network drop. Off unless the
+   *  person switched it on (#903). Until 14.0.0 it was `auto_redeploy_on_wake`, on by default, and
+   *  that default was copied into every console: state/consoleSettings `chosenReconnect`. */
+  reconnect_after_rest: boolean;
   /** Replace an older helper on this PS5 with this app's by itself, when nothing runs there
    *  (lib/helperAutoUpdate). */
   auto_update_helper: boolean;

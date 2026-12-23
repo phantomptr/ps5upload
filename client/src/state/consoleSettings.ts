@@ -41,7 +41,7 @@ export const CONSOLE_SETTING_KEYS: readonly ConsoleSettingKey[] = [
   "keep_awake_mode",
   "rest_after_upload",
   "auto_bring_up",
-  "auto_redeploy_on_wake",
+  "reconnect_after_rest",
   "auto_update_helper",
   "install_path_fallback",
 ];
@@ -57,7 +57,7 @@ export function defaultConsoleSettings(): ConsoleSettings {
     keep_awake_mode: u.keepPs5AwakeMode,
     rest_after_upload: useRestAfterUploadStore.getState().enabled,
     auto_bring_up: u.autoBringUp,
-    auto_redeploy_on_wake: u.autoRedeployOnWake,
+    reconnect_after_rest: u.autoRedeployOnWake,
     auto_update_helper: u.autoUpdateHelper,
     install_path_fallback: useInstallPathFallbackStore.getState().enabled,
   };
@@ -131,7 +131,7 @@ export function useConsoleSettings(id: string | null | undefined): ConsoleSettin
     keep_awake_mode: awake,
     rest_after_upload: rest,
     auto_bring_up: bringUp,
-    auto_redeploy_on_wake: redeploy,
+    reconnect_after_rest: redeploy,
     auto_update_helper: updateHelper,
     install_path_fallback: fallback,
   });
@@ -199,6 +199,36 @@ function migrateBringUp() {
   });
 }
 
+/** The settings the one-time copy wrote into every console together. */
+const COPIED_TOGETHER = ["wake_for_uploads", "keep_awake_mode", "rest_after_upload", "auto_bring_up", "install_path_fallback"];
+
+/**
+ * Pure: whether the person chose what `auto_redeploy_on_wake` (Reconnect automatically, on by
+ * default until 14.0.0) says on this console, and what. Off is always a choice. On is one only
+ * where the one-time copy did not run: it wrote the old default into every console with all its
+ * other settings, and an "on" among those cannot be told from one that was pressed. Null: not a
+ * choice, the console takes today's default (off, or on where the old app-wide switch was pressed).
+ */
+export function chosenReconnect(settings: PS5Profile["settings"]): boolean | null {
+  const own = (settings ?? {}) as Record<string, unknown>;
+  const old = own.auto_redeploy_on_wake;
+  if (old === false) return false;
+  if (old !== true) return null;
+  return COPIED_TOGETHER.every((k) => k in own) ? null : true;
+}
+
+/** Carries each console's own choice over to `reconnect_after_rest`. Safe to run at every start:
+ *  a console that has the new value is left alone. */
+function migrateReconnect() {
+  const fill: Record<string, Partial<ConsoleSettings>> = {};
+  for (const p of useRosterStore.getState().profiles) {
+    if (valid("reconnect_after_rest", (p.settings as Record<string, unknown> | undefined)?.reconnect_after_rest)) continue;
+    const chosen = chosenReconnect(p.settings);
+    if (chosen !== null) fill[p.id] = { reconnect_after_rest: chosen };
+  }
+  if (Object.keys(fill).length > 0) useRosterStore.getState().fillConsoleSettings(fill);
+}
+
 /**
  * The one-time copy of the app-wide values into each console this device knows. Call after
  * `ensureRosterMigrated()` and before sharing starts, so the copy is this device's set-up from
@@ -207,6 +237,7 @@ function migrateBringUp() {
  */
 export function ensureConsoleSettingsMigrated(): void {
   migrateBringUp();
+  migrateReconnect();
   if (safeGetItem(MIGRATED_KEY) === "1") return;
   const fill = migrationFill(useRosterStore.getState().profiles, defaultConsoleSettings());
   if (fill) useRosterStore.getState().fillConsoleSettings(fill);
@@ -247,7 +278,7 @@ export function redeployActionForProfile(
   upThisBoot: boolean,
 ): RedeployAction {
   const s = settingsOfProfile(profile, defaults);
-  return redeployAction({ autoBringUp: s.auto_bring_up, autoRedeploy: s.auto_redeploy_on_wake, upThisBoot });
+  return redeployAction({ autoBringUp: s.auto_bring_up, autoRedeploy: s.reconnect_after_rest, upThisBoot });
 }
 
 /** The install options the console at `host` adds: its install-by-path switch, nothing while it

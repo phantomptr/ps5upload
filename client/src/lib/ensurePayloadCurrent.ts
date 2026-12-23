@@ -347,7 +347,7 @@ async function ensurePayloadCurrentOnce(
     return hold("answering", `it runs v${running ?? "?"}; only Send helper or the automatic update replaces it`);
   }
   // And one that is gone comes back by itself only where Reconnect automatically is on.
-  if (!helperAnswers && mode === "auto" && !options.consoleChecked && !consoleSettingFor(host, "auto_redeploy_on_wake")) {
+  if (!helperAnswers && mode === "auto" && !options.consoleChecked && !consoleSettingFor(host, "reconnect_after_rest")) {
     return hold("setting-off", "Reconnect automatically is off for this PS5");
   }
   // Replacing a helper that answers, or whose port still takes connections, restarts it for

@@ -135,21 +135,21 @@ function loadVerifyWrites(): boolean {
 }
 
 /** Auto-redeploy the helper when a console goes offline and the app is
- *  open. Default ON: the PS5's payload dies every time the console rests
- *  (Sony tears down userspace on suspend), and without re-deploying it the
- *  user has to click Connect → Send again after every wake — and the fan
- *  threshold resets to default in the meantime (the pinned value only
- *  takes effect again once the helper is back and its watcher re-arms).
- *  With this on, the app periodically tries to push the bundled ELF to a
- *  console it has lost touch with, so the helper (and the fan setting)
- *  come back by themselves after rest mode or a network blip.
+ *  open. Default OFF since 14.0.0: a PS5 shut down after a send nobody pressed
+ *  (#903), so nothing goes to a console by itself unless the person asked for
+ *  that. The payload dies every time the console rests (Sony tears down
+ *  userspace on suspend), and the fan threshold is the console's own until the
+ *  helper is back; the app says so and offers Send helper instead
+ *  (lib/consoleNext, state/helperGoneNotice). With this on, the app
+ *  periodically tries to push the bundled ELF to a console it has lost touch
+ *  with, so both come back by themselves.
  *
- *  Stored as the string "false" only when the user disables it, so a
- *  fresh install gets the resilient behavior. No-op in a browser session
- *  (the browser has no bundled ELF to push). */
-function loadAutoRedeployOnWake(): boolean {
-  if (typeof window === "undefined") return true;
-  return safeGetItem(KEY_AUTO_REDEPLOY_ON_WAKE) !== "false";
+ *  This is the app-wide value from before each console had its own. It is
+ *  stored only when someone pressed the switch, so "true" is a choice. No-op
+ *  in a browser session (the browser has no bundled ELF to push). */
+export function loadAutoRedeployOnWake(): boolean {
+  if (typeof window === "undefined") return false;
+  return safeGetItem(KEY_AUTO_REDEPLOY_ON_WAKE) === "true";
 }
 
 /** Replace an older helper with this app's by itself, when nothing runs on the console
