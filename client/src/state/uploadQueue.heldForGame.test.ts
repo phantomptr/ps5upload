@@ -9,7 +9,14 @@ vi.mock("../api/ps5", async (importOriginal) => ({
   uploadQueueSave: vi.fn(async () => {}),
 }));
 
-import { failedBaseFor, heldByBase, nextPendingForHost, useUploadQueueStore, type QueueItem } from "./uploadQueue";
+import {
+  failedBaseFor,
+  heldByBase,
+  nextPendingForHost,
+  unreachableStreamIds,
+  useUploadQueueStore,
+  type QueueItem,
+} from "./uploadQueue";
 
 const HOST = "192.168.1.10";
 const row = (id: string, category: string, over: Partial<QueueItem> = {}) =>
@@ -87,5 +94,35 @@ describe("the held row's buttons", () => {
     expect(startHost).toHaveBeenCalledWith(HOST, { onlyIds: ["update"] });
     expect(nextPendingForHost(s().items, HOST)?.id).toBe("update");
     expect(heldByBase(s().items, "game")).toEqual(["dlc"]);
+  });
+});
+
+describe("Send all by upload instead", () => {
+  it("takes every install the PS5 couldn't fetch, and what was held for one of them", async () => {
+    const via = vi.fn(async (_id: string) => ({ ok: true }));
+    useUploadQueueStore.setState({
+      items: [
+        failedGame({ streamUnreachable: true }),
+        update,
+        failedGame({ id: "other", contentId: "UP0000-PPSA07777_00-X", streamUnreachable: true }),
+        // Failed for another reason, on a saved server, or on another console: left alone.
+        failedGame({ id: "refused", contentId: "UP0000-PPSA08888_00-X" }),
+        failedGame({ id: "nas", streamUnreachable: true, install: { via: "stream", source: "remote://nas/a.pkg" } }),
+        failedGame({ id: "fat", addr: "192.168.1.20", streamUnreachable: true }),
+      ],
+      retryInstallViaUpload: via,
+    });
+    expect(unreachableStreamIds(useUploadQueueStore.getState().items, HOST)).toEqual(["game", "other"]);
+    await expect(useUploadQueueStore.getState().sendUnreachableByUpload(HOST)).resolves.toEqual({ ok: true, message: undefined });
+    expect(via.mock.calls.map((c) => c[0])).toEqual(["game", "other", "update"]);
+  });
+
+  it("one that is not taken goes back as it was, and says why", async () => {
+    useUploadQueueStore.setState({
+      items: [failedGame({ streamUnreachable: true }), update],
+      retryInstallViaUpload: async (id) => (id === "update" ? { ok: false, message: "no header" } : { ok: true }),
+    });
+    await expect(useUploadQueueStore.getState().sendUnreachableByUpload(HOST)).resolves.toEqual({ ok: false, message: "no header" });
+    expect(useUploadQueueStore.getState().items.find((i) => i.id === "update")).toMatchObject({ status: "pending", completedAt: null });
   });
 });

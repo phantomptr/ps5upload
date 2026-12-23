@@ -174,8 +174,7 @@ Install** shows both ways side by side, and says when Kraken Mount is running on
 6. Open **Upload & Install**, drop or choose your game, pick the drive and click **Start**. The
    free-space check runs before anything is sent.
 7. Open **Games** to see it, and open the game for its actions (**On the PS5's drives** on its
-   page). A `.pkg` goes in the same drop zone: choose **Stream & install** or **Upload &
-   install** on its card. If it will not launch, see "My uploaded game won't launch".
+   page). A `.pkg` goes in the same drop zone: press **Install** on its card. If it will not launch, see "My uploaded game won't launch".
 
 ## Short guides: phone, away from home, friends, TV, delay
 
@@ -2812,14 +2811,20 @@ from a package cannot be copied this way: its installed files are encrypted.
 
 **Q: Can I install fake packages from the desktop?**
 Yes, in **Upload & Install**. Drop or choose a PS4 `.pkg` or a PS5 `.fpkg` (a fake package
-often keeps the ordinary `.pkg` extension) in the same drop zone as everything else; its card
-offers the two ways a package can reach the PS5:
+often keeps the ordinary `.pkg` extension) in the same drop zone as everything else, then press
+**Install**. PS5Upload asks the PS5 whether it can connect to this computer and picks the way that
+works; the other one is behind **⋯** beside it:
 
-- **Stream & install** (recommended): the PS5 installs straight from this computer. No copy is
+- **Stream & install**, whenever the PS5 can reach this computer: the PS5 installs straight from this computer. No copy is
   put on the PS5 first, so it needs room only for the installed game. This is the most reliable way.
-- **Upload & install**: the package is copied to the PS5 first
-  (`/user/data/ps5upload/pkg_library/`), then installed from that copy. The copies stay listed
-  under **Already on the PS5**, each with **Install**, **Reinstall** and **Delete**.
+- **Upload & install**, when it can't: the package is copied to the PS5 first
+  (`/user/data/ps5upload/pkg_library/`), then installed from that copy. The finished row says the
+  copy is still there and deletes it with one press; copies stay listed under **Already on the
+  PS5**, each with **Install**, **Reinstall** and **Delete**.
+
+The card says what the PS5 already has of the game and how much room it needs. Anything that has to
+be asked (reinstall over the game, too little space) is asked when you press **Install**, not after
+the package has been sent.
 
 The note at the top of the screen shows **the two ways to play a fake PS5 package** side by
 side: install it (with kstuff loaded; on firmware 11.61 to 13.60 the latest kstuff, with
@@ -2839,10 +2844,10 @@ you install it again. Official packages, split packages, and packages on a serve
 the PS5 keep their name, and the card says why.
 
 **Q: Stream & install or Upload & install: which one?**
-Use **Stream & install** unless you have a reason not to. Use **Upload & install** when the PS5
-cannot reach this computer (Stream fails with a network error: see "Stream & install fails before the PS5 downloads anything"), when you
-install from a phone, or when you want to keep packages on the PS5 to reinstall later without the
-computer. Upload needs free space on the PS5 for the copy as well as for the installed game.
+Press **Install**: it streams, and copies the package to the PS5 first only when the PS5 can't connect
+to this computer (see "Stream & install fails before the PS5 downloads anything"). Choose **Upload &
+install** yourself, behind **⋯**, when you want to keep packages on the PS5 to reinstall later
+without the computer. Upload needs free space on the PS5 for the copy as well as for the installed game.
 
 **Q: Can I install to the M.2 drive or extended storage instead of internal storage?**
 Yes, but you choose it on the PS5, not in PS5Upload. The PS5 installs every package (Stream &
@@ -2862,11 +2867,12 @@ which one is chosen. Game folders aren't installs: they go to the drive you pick
 **Destination** in **Upload & Install**.
 
 **Q: Can I Stream & install several packages at once?**
-Yes. Pick or drop them together in **Upload & Install**: the list's main button is **Stream &
-install** with how many packages there are. They install one after another, a game before its
-update and DLC whatever order you picked them in, and anything else in the same list (game
-folders, images, files) uploads as usual in the same click. One package's main button is **Stream & install** too;
-**Upload & install** sits next to it for when the PS5 can't reach this computer.
+Yes. Pick or drop them together in **Upload & Install**: the list's main button is **Install** with
+how many packages there are. They install one after another, a game before its update and DLC
+whatever order you picked them in, and anything else in the same list (game folders, images, files)
+uploads as usual in the same click. If a game fails to install, its update and DLC wait for it:
+**Retry the game**, or **Install anyway**. If the PS5 could not reach this computer for several of
+them, **Send all by upload instead** on the queue copies them to the PS5 first.
 
 **Q: How do I install from a download link, and which of the three ways do I pick?**
 In **Upload & Install**, open **From a Link or an Archive** (or **From a link** under the drop

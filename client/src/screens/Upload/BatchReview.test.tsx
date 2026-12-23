@@ -68,20 +68,25 @@ describe("the Upload review list", () => {
     expect(out).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Upload 1 now/);
   });
 
-  it("leads with Stream & install when the list holds packages, and says the rest upload", () => {
-    const out = renderToStaticMarkup(
-      <BatchReview {...props({ streamCount: 2, restCount: 1, canStream: true, onStream: () => {} })} />,
-    );
-    expect(out).toContain("Stream &amp; install 2");
-    expect(out).toContain("everything else uploads as usual, in the same click.");
-    // Stream & install comes first; Upload now is no longer the primary button.
-    expect(out.indexOf("batch-stream-install")).toBeLessThan(out.indexOf("Upload 1 now"));
+  it("leads with one Install when the list holds packages, and says what else goes", () => {
+    const list = (over: Partial<BatchReviewProps>) =>
+      renderToStaticMarkup(
+        <BatchReview {...props({ installCount: 2, restCount: 0, canInstall: true, onInstall: () => {}, ...over })} />,
+      );
+    const out = list({});
+    expect(out).toMatch(/data-testid="batch-install"[^>]*>(?:(?!<\/button>)[\s\S])*Install 2/);
+    expect(out).toContain("Add 2 to queue");
+    // No second button to choose between the two ways: the other one is behind More actions.
+    expect(out).not.toContain("Upload 1 now");
+    expect(out).not.toContain("Stream &amp; install");
+    expect(out).toContain('aria-label="More actions"');
+    expect(list({ restCount: 1 })).toContain("Install 2 and upload 1");
   });
 
-  it("offers no Stream & install without packages", () => {
-    const out = renderToStaticMarkup(<BatchReview {...props({ streamCount: 0, onStream: () => {} })} />);
-    expect(out).not.toContain("batch-stream-install");
-    expect(out).not.toContain("uploads as usual");
+  it("offers no Install without packages", () => {
+    const out = renderToStaticMarkup(<BatchReview {...props({ installCount: 0, onInstall: () => {} })} />);
+    expect(out).not.toContain("batch-install");
+    expect(out).toContain("Upload 1 now");
   });
 
   it("lets each archive be unpacked or sent as it is, and asks when nothing is chosen (#645)", () => {

@@ -8650,6 +8650,43 @@
         ],
         "type": "object"
       },
+      "InstallReachResponse": {
+        "description": "Whether the console can fetch a package from this computer, which is what Stream & install\nneeds. The same check an install makes before it hands a package over, so the app can pick the\nway that works before anything is queued.",
+        "properties": {
+          "blocked": {
+            "description": "`true` only when the console definitely cannot. `false` when it can, and also when it could\nnot be asked (an older helper, a console that is off): nothing is known then.",
+            "type": "boolean"
+          },
+          "net_diag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NetDiag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Windows' own account of the network, when it has one."
+          },
+          "reach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReachFail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, when `blocked`."
+          }
+        },
+        "required": [
+          "blocked",
+          "reach",
+          "net_diag"
+        ],
+        "type": "object"
+      },
       "InstallRequest": {
         "properties": {
           "category": {
@@ -38318,6 +38355,61 @@
           }
         },
         "summary": "Whether a package can install, and what is installed now",
+        "tags": [
+          "install"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "struct"
+        }
+      }
+    },
+    "/api/pkg/install/reach": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallReachResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether a console can fetch a package from this computer",
         "tags": [
           "install"
         ],

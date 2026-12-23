@@ -534,6 +534,10 @@ interface QueueState {
   /** Replace a failed stream install of a file on this computer with an
    *  upload & install of the same file. */
   retryInstallViaUpload: (id: string) => Promise<{ ok: boolean; message?: string }>;
+  /** `retryInstallViaUpload` for every install on `host` that failed because the PS5 can't reach
+   *  this computer (`unreachableStreamIds`), and the update and DLC held for one of them. Resolves
+   *  with the first reason one was not taken, if any. */
+  sendUnreachableByUpload: (host: string) => Promise<{ ok: boolean; message?: string }>;
   remove: (id: string) => void;
   /** Cancel a single item and drop it from the queue. If it's the one
    *  actively uploading, its in-flight engine job is aborted (at the next
@@ -1012,6 +1016,21 @@ export function failedBaseFor(items: readonly QueueItem[], it: QueueItem): Queue
     null,
   );
   return last?.status === "failed" && !last.alreadyInstalled && (last.completedAt ?? 0) >= it.addedAt ? last : null;
+}
+
+/** Installs on `host` that failed because the PS5 can't reach this computer, and whose package is a
+ *  file here that can be uploaded instead. Pure. */
+export function unreachableStreamIds(items: readonly QueueItem[], host: string): string[] {
+  return items
+    .filter(
+      (it) =>
+        it.status === "failed" &&
+        !!it.streamUnreachable &&
+        hostOf(it.addr) === hostOf(host) &&
+        it.install?.via === "stream" &&
+        !isRemotePath(it.install.source),
+    )
+    .map((it) => it.id);
 }
 
 /** The waiting rows held for the failed game `baseId`. Pure. */
@@ -3150,6 +3169,26 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       void get().startHost(hostOf(it.addr), { onlyIds: [id] });
     },
 
+    async sendUnreachableByUpload(host) {
+      const failed = unreachableStreamIds(get().items, host);
+      // Listed before the first one goes: an update stops being "held" once its game is retried,
+      // and would then stream, and fail, by itself.
+      const held = new Set(failed.flatMap((id) => heldByBase(get().items, id)));
+      let first: string | undefined;
+      for (const id of [...failed, ...held]) {
+        // Not run yet: as a failed row it takes the same way as the rest.
+        if (held.has(id)) {
+          set((s) => ({ items: patchItem(s.items, id, { status: "failed", completedAt: Date.now() }) }));
+        }
+        const r = await get().retryInstallViaUpload(id);
+        if (r.ok) continue;
+        first ??= r.message;
+        if (held.has(id)) set((s) => ({ items: patchItem(s.items, id, { status: "pending", completedAt: null }) }));
+      }
+      scheduleSave();
+      return { ok: first === undefined, message: first };
+    },
+
     async retryInstallViaUpload(id) {
       const it = get().items.find((x) => x.id === id);
       if (
@@ -3177,6 +3216,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           .addAndUpload(source, host, {
             installAfterUpload: true,
             selectVariant: true,
+            consent: it.consent,
             onDest: () => {
               if (accepted) return;
               accepted = true;
@@ -3947,6 +3987,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     retryBaseOf: () => undefined,
     installWithoutBase: () => undefined,
     retryInstallViaUpload: () => Promise.resolve({ ok: false, message: readOnlyMessage() }),
+    sendUnreachableByUpload: () => Promise.resolve({ ok: false, message: readOnlyMessage() }),
     remove: () => undefined,
     cancelItem: () => undefined,
     noteSourceSize: () => undefined,

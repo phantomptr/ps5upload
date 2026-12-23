@@ -2249,15 +2249,11 @@ describe("uploadInstall (Convert's Upload & install)", () => {
     expect(r).toMatchObject({ ok: true });
   });
 
-  it("refuses while another install holds the lock, without uploading", async () => {
+  it("queues behind an install that is running now, instead of refusing", async () => {
+    mockSuccessfulInstall();
     pkgLibraryStore(host).setState({ installing: true });
-    const r = await pkgLibraryStore(host)
-      .getState()
-      .uploadInstall(localPath, host);
-    expect(r.ok).toBe(false);
-    expect(
-      vi.mocked(invoke).mock.calls.filter(([c]) => c === "transfer_file"),
-    ).toHaveLength(0);
+    const r = await onFakeClock(() => pkgLibraryStore(host).getState().uploadInstall(localPath, host));
+    expect(r).toEqual({ ok: true });
   });
 
   it("reports a header it cannot read", async () => {

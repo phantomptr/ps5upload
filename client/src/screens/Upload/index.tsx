@@ -64,7 +64,14 @@ import { useConsoleWake } from "../../lib/useConsoleWake";
 import { fitOnDrive, uploadDrive, uploadDriveNow } from "../../lib/uploadDrive";
 import { askAboutPackages, factToShow, gamesComing, usePkgFacts, type PkgToCheck } from "../../state/pkgChecks";
 import type { InstallConsent } from "../../state/consoleQueueBridge";
-import { PkgFactLine, PkgRoomLine } from "./PkgNotes";
+import { InstallWayNote, PkgFactLine, PkgRoomLine } from "./PkgNotes";
+import {
+  installWay,
+  reachForPress,
+  useStreamReach,
+  type InstallWay,
+  type ReachState,
+} from "../../state/installWay";
 import { log } from "../../state/logs";
 import { hostOf } from "../../lib/addr";
 import { Modal } from "../../components/Modal";
@@ -569,6 +576,8 @@ export default function UploadScreen({
   const handleAddToQueue = (
     strategy: "overwrite" | "resume",
     consent?: InstallConsent,
+    /** Install was pressed: it installs once it is there, whatever the switch says. */
+    install = false,
   ): string | null => {
     if (!source || !host?.trim()) return null;
     if (source.kind === "archive" && !archiveExtractMode) return null;
@@ -591,7 +600,9 @@ export default function UploadScreen({
           q.resolvedDest === item.resolvedDest,
       );
     if (same) return same.id;
-    const added = addAllToQueue(queueAdd, [consent ? { ...item, consent } : item]);
+    const added = addAllToQueue(queueAdd, [
+      { ...item, ...(consent ? { consent } : {}), ...(install ? { installAfterUpload: true } : {}) },
+    ]);
     if (!added) {
       notQueued();
       return null;
@@ -778,10 +789,10 @@ export default function UploadScreen({
    *  its own and could not run beside the queue. Add to queue (`start` false) only adds it. */
   const sendNow = (
     strategy: "overwrite" | "resume",
-    { start, parts }: UploadIntent,
+    { start, parts, install }: UploadIntent,
     consent?: InstallConsent,
   ) => {
-    const one = parts ? null : handleAddToQueue(strategy, consent);
+    const one = parts ? null : handleAddToQueue(strategy, consent, install);
     const ids = parts ? queueAllParts(parts) : one ? [one] : null;
     if (!ids?.length || !host) return;
     if (start) queueStartAdded(host, ids);
@@ -872,7 +883,7 @@ export default function UploadScreen({
     if (!goOn) return;
     if (source.kind === "pkg") {
       setPreflightBusy(true);
-      const consents = await (useInstallSettingsStore.getState().autoInstallAfterUpload
+      const consents = await (intent.install || useInstallSettingsStore.getState().autoInstallAfterUpload
         ? askPackages(pkgList)
         : Promise.resolve(new Map<string, InstallConsent>())
       ).finally(() => setPreflightBusy(false));
@@ -961,6 +972,7 @@ export default function UploadScreen({
   const pkgList = packagesIn(
     batchRows.length > 0 ? batchRows.filter((r) => r.include) : source ? [{ path: source.path, source }] : [],
   );
+  const reach = useStreamReach(host, payloadStatus === "up" && pkgList.length > 0);
   const pkgFacts = usePkgFacts(host, payloadStatus === "up", pkgList);
   const queueGames = useUploadQueueStore(
     useShallow((s) => [...gamesComing([], s.items, host ?? "")].sort()),
@@ -1047,13 +1059,14 @@ export default function UploadScreen({
     !batchCheck.blocked &&
     !batchUndecided &&
     included.every((r) => r.status !== "inspecting");
-  const addBatch = async (startNow: boolean) => {
+  /** `install`: by Install, so the packages install whatever the switch below the list says. */
+  const addBatch = async (startNow: boolean, install = false) => {
     const [, now] = freshStamp();
     if (!batchReady) return;
     // Another tab runs the queue: nothing would be queued, so the list stays as it is.
     if (!useUploadQueueStore.getState().isLeader) return notQueued();
     const installs = toAdd.filter(
-      (r) => isSplitPkg(r.source) || useInstallSettingsStore.getState().autoInstallAfterUpload,
+      (r) => install || isSplitPkg(r.source) || useInstallSettingsStore.getState().autoInstallAfterUpload,
     );
     const consents = await askPackages(packagesIn(installs));
     if (!consents) return;
@@ -1080,7 +1093,11 @@ export default function UploadScreen({
       .filter((r) => !isSplitPkg(r.source))
       .map((r, i) => batchItemFor(r, i === 0, `${r.id}${Math.random().toString(36).slice(2, 6)}`, now))
       .filter((it): it is NonNullable<typeof it> => !!it)
-      .map((it) => (it.sourceKind === "pkg" ? { ...it, consent: consents.get(it.sourcePath) } : it));
+      .map((it) =>
+        it.sourceKind === "pkg"
+          ? { ...it, consent: consents.get(it.sourcePath), ...(install ? { installAfterUpload: true } : {}) }
+          : it,
+      );
     const ids = addAllToQueue(queueAdd, items);
     // Not added (another tab runs the queue): the list stays, to send from that tab or later.
     if (!ids) return notQueued();
@@ -1137,6 +1154,12 @@ export default function UploadScreen({
         start,
       ),
     );
+  };
+  /** Install on the list: the way that works for this PS5, as for one package. */
+  const installBatch = async (start: boolean) => {
+    if (!host) return;
+    if (installWay(await reachForPress(host)) === "upload") await addBatch(start, true);
+    else await streamBatch(start);
   };
   const batchKindLabel = (r: BatchRow) =>
     r.source
@@ -1282,11 +1305,13 @@ export default function UploadScreen({
           addCount={toAdd.length}
           canAdd={batchReady}
           onAdd={(startNow) => void addBatch(startNow)}
-          streamCount={batchPkgs.length}
+          installCount={batchPkgs.length}
           restCount={batchRest.length}
-          canStream={canStreamBatch}
+          way={installWay(reach.reach)}
+          canInstall={installWay(reach.reach) === "upload" ? batchReady : canStreamBatch}
+          onInstall={(start) => void installBatch(start)}
           onStream={() => void streamBatch()}
-          onQueueStream={() => void streamBatch(false)}
+          canStream={canStreamBatch}
           onRemove={(id) => batch.remove(id)}
           onInclude={(id, v) => batch.setInclude(id, v)}
           onPassword={(id, pw) => batch.setPassword(id, pw)}
@@ -1297,7 +1322,12 @@ export default function UploadScreen({
             const p = pkgList.find((x) => x.path === r.path);
             return p ? <PkgFactLine facts={factToShow(p, pkgFacts.get(p.path), pkgGamesComing)} /> : null;
           }}
-          packagesNote={<PkgRoomLine bytes={pkgList.reduce((n, p) => n + p.bytes, 0)} volumes={drives.volumes} />}
+          packagesNote={
+            <>
+              <PkgRoomLine bytes={pkgList.reduce((n, p) => n + p.bytes, 0)} volumes={drives.volumes} />
+              {pkgList.length > 0 && <InstallWayNote {...reach} />}
+            </>
+          }
           onClear={() => batch.clear()}
           onConvert={(state) => navigate("/workshop", { state })}
         />
@@ -1351,6 +1381,8 @@ export default function UploadScreen({
             )
           }
           onAskPackage={() => askPackages(pkgList)}
+          reach={reach}
+          onInstallByUpload={(start) => void handleUpload({ start, install: true })}
           onUpload={(parts) => void handleUpload({ start: true, parts })}
           onAddToQueue={(parts) => void handleUpload({ start: false, parts })}
           consoleHost={host?.trim() ? host : null}
@@ -1389,6 +1421,9 @@ function packagesIn(rows: readonly { path: string; source: PickedSource | null }
 interface UploadIntent {
   start: boolean;
   parts?: string[];
+  /** A package, by Install: it installs once it is on the PS5, whatever "install automatically once
+   *  the upload finishes" says. */
+  install?: boolean;
 }
 
 // ─── Step 1: picker ────────────────────────────────────────────────────────
@@ -1589,6 +1624,10 @@ function Step2Options(props: {
   onRemoveExclude: (p: string) => void;
   /** What the PS5 has of the picked package, and the room it needs. */
   pkgNote?: React.ReactNode;
+  /** Whether the PS5 can fetch from this computer: decides how Install sends a package. */
+  reach: ReachState;
+  /** Install, by copying the package to the PS5 first. */
+  onInstallByUpload: (start: boolean) => void;
   /** Asks what the picked package needs asking; the answers to put on its row, or null for no. */
   onAskPackage: () => Promise<Map<string, InstallConsent> | null>;
   /** `parts`: every part of the set the source belongs to, sent one after the other. */
@@ -1636,6 +1675,8 @@ function Step2Options(props: {
     consoleHost,
     pkgNote,
     onAskPackage,
+    reach,
+    onInstallByUpload,
   } = props;
   const [asking, setAsking] = useState(false);
   // A package's main action (#81, #580's report): Stream & install from this computer, nothing
@@ -1675,8 +1716,17 @@ function Step2Options(props: {
           onClear();
         }
       : undefined;
-  const streamThis = streamPkg ? () => void streamPkg(true) : undefined;
-  const addToQueue = () => (streamPkg ? void streamPkg(false) : onAddToQueue(allParts));
+  const isPkg = source.kind === "pkg";
+  const way = installWay(reach.reach, isSplitPkg(source));
+  /** Install (or Add to queue, without `start`): the way that works, decided at the press. */
+  const install = async (start: boolean) => {
+    if (!streamPkg || !consoleHost) return onUpload();
+    setAsking(true);
+    const now = await reachForPress(consoleHost).finally(() => setAsking(false));
+    if (installWay(now, isSplitPkg(source)) === "upload") onInstallByUpload(start);
+    else await streamPkg(start);
+  };
+  const addToQueue = () => (streamPkg ? void install(false) : onAddToQueue(allParts));
   // The .pkg source is open in the package viewer.
   const [viewingPkg, setViewingPkg] = useState(false);
   const tr = useTr();
@@ -1852,12 +1902,30 @@ function Step2Options(props: {
       ? transferKind === "starting"
         ? tr("upload_starting", "Starting…")
         : tr("upload_uploading", "Uploading…")
-      : source.kind === "pkg"
-        ? tr("install.uploadInstall", "Upload & install")
+      : isPkg
+        ? tr("pkglib.install", undefined, "Install")
         : allParts
           ? tr("upload_all_parts", { count: allParts.length }, "Upload all {count} parts")
           : tr("upload_now", "Upload");
-  const uploadMain = () => onUpload(allParts);
+  const uploadMain = () => (isPkg ? void install(true) : onUpload(allParts));
+  const mainDisabled = isPkg
+    ? detecting || inFlight || asking || preflightBusy || !!detectError
+    : uploadDisabled;
+  // The way Install does not take, for whoever wants it anyway.
+  const otherWay = streamPkg && {
+    label:
+      way === "stream"
+        ? tr("install.uploadInstall", "Upload & install")
+        : tr("pkglib.streamInstall", undefined, "Stream & install"),
+    onSelect: way === "stream" ? () => onUpload() : () => void streamPkg(true),
+    disabled: way === "stream" ? uploadDisabled : mainDisabled,
+    description: splitPkg
+      ? splitPkgHint
+      : way === "stream"
+        ? tr("upload_phone_upload_first", undefined, "Copies it to the PS5 first, then installs it.")
+        : tr("upload_other_way_stream", undefined, "The PS5 fetches it from this computer, without a copy first."),
+    testId: "upload-other-way",
+  };
   const onlyThisPart = tr("upload_only_this_part", undefined, "Only this part");
   // One row of actions on a phone (below): the main one, the rest behind ⋯.
   const phone = usePhoneLayout();
@@ -2254,7 +2322,8 @@ function Step2Options(props: {
             onView={
               isRemotePath(source.path) ? undefined : () => setViewingPkg(true)
             }
-            streams={!!streamThis}
+            way={way}
+            reach={reach}
             note={pkgNote}
           />
           <PackagePanel
@@ -2352,23 +2421,7 @@ function Step2Options(props: {
             triggerVariant="secondary"
             triggerClassName="h-10 w-10 shrink-0 justify-center rounded-full px-0"
             items={[
-              ...(streamThis
-                ? [
-                    {
-                      label: uploadLabel,
-                      onSelect: uploadMain,
-                      disabled: uploadDisabled,
-                      description: splitPkg
-                        ? splitPkgHint
-                        : tr(
-                            "upload_phone_upload_first",
-                            undefined,
-                            "Copies it to the PS5 first, then installs it.",
-                          ),
-                      testId: "upload-now-menu",
-                    },
-                  ]
-                : []),
+              ...(otherWay ? [otherWay] : []),
               ...(allParts
                 ? [
                     {
@@ -2402,27 +2455,15 @@ function Step2Options(props: {
               },
             ]}
           />
-          {streamThis ? (
-            <button
-              type="button"
-              onClick={streamThis}
-              disabled={inFlight || asking}
-              className={ACTION_PRIMARY + " min-w-0 flex-1 truncate"}
-              data-testid="upload-stream-install"
-            >
-              {tr("pkglib.streamInstall", undefined, "Stream & install")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={uploadMain}
-              disabled={uploadDisabled}
-              className={ACTION_PRIMARY + " min-w-0 flex-1 truncate"}
-              data-testid="upload-now"
-            >
-              {uploadLabel}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={uploadMain}
+            disabled={mainDisabled}
+            className={ACTION_PRIMARY + " min-w-0 flex-1 truncate"}
+            data-testid={isPkg ? "upload-install" : "upload-now"}
+          >
+            {uploadLabel}
+          </button>
         </div>
       ) : (
         <div
@@ -2453,6 +2494,14 @@ function Step2Options(props: {
               {tr("upload_convert_first", undefined, "Convert first")}
             </button>
           )}
+          {otherWay && (
+            <OverflowMenu
+              ariaLabel={tr("more_actions", undefined, "More actions")}
+              triggerVariant="secondary"
+              triggerClassName="h-10 w-10 shrink-0 justify-center rounded-full px-0"
+              items={[otherWay]}
+            />
+          )}
           {/* Add-to-queue: capture the current source + options into the
               persisted upload queue without starting the transfer. The
               Resume variant only makes sense for folders (single files
@@ -2474,9 +2523,9 @@ function Step2Options(props: {
                   ? undecidedHint
                   : streamPkg
                     ? tr(
-                        "upload_add_stream_to_queue_tooltip",
+                        "upload_add_install_to_queue_tooltip",
                         undefined,
-                        "Add a Stream & install to the queue without starting it. Nothing is copied to the PS5 first.",
+                        "Adds the install to the queue without starting it",
                       )
                     : tr(
                         "upload_add_to_queue_tooltip",
@@ -2500,11 +2549,10 @@ function Step2Options(props: {
           <button
             type="button"
             onClick={uploadMain}
-            disabled={uploadDisabled}
+            disabled={mainDisabled}
+            data-testid={isPkg ? "upload-install" : undefined}
             title={
-              splitPkg
-                ? splitPkgHint
-                : detecting
+              detecting
                 ? tr(
                     "upload_disabled_scanning",
                     undefined,
@@ -2530,30 +2578,10 @@ function Step2Options(props: {
                           "Adds to the queue. It runs when you press Start queue (Start the queue when you add something is off)",
                         )
             }
-            className={
-              // For a package, Stream & install (next) is the main action;
-              // uploading it first is the fallback.
-              streamThis ? ACTION_PLAIN : ACTION_PRIMARY
-            }
+            className={ACTION_PRIMARY}
           >
             {uploadLabel}
           </button>
-          {streamThis && (
-            <button
-              type="button"
-              onClick={streamThis}
-              disabled={inFlight || asking}
-              className={ACTION_PRIMARY}
-              data-testid="upload-stream-install"
-              title={tr(
-                "upload_pkg_stream_recommended",
-                undefined,
-                "Recommended: Stream & install sends it straight from this computer — nothing is copied to the PS5 first.",
-              )}
-            >
-              {tr("pkglib.streamInstall", undefined, "Stream & install")}
-            </button>
-          )}
         </div>
       )}
       {preflightError && (
@@ -3914,14 +3942,16 @@ function RarSourceCard() {
 function PkgFinisherCard({
   pkgInfo,
   onView,
-  streams,
+  way,
+  reach,
   note,
 }: {
   pkgInfo: PkgSourceInfo | null;
   /** Open the package viewer on this package (a file on this computer). */
   onView?: () => void;
-  /** Stream & install is offered (the bar's main button): say it is the recommended path. */
-  streams?: boolean;
+  /** How Install sends it. */
+  way: InstallWay;
+  reach: ReachState;
   /** What the PS5 already has of it, and the room it needs. */
   note?: React.ReactNode;
 }) {
@@ -3957,23 +3987,17 @@ function PkgFinisherCard({
         </div>
       )}
       {note && <div className="mb-3 grid gap-1">{note}</div>}
-      {streams && (
-        <div className="mb-3 rounded-[var(--radius-field)] border border-[color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[var(--color-accent)]/10 p-3">
-          <p className="text-xs">
-            {tr(
-              "upload_pkg_stream_recommended",
-              undefined,
-              "Recommended: Stream & install sends it straight from this computer — nothing is copied to the PS5 first.",
-            )}
-          </p>
+      {way === "stream" ? (
+        <p className="mb-3 text-xs text-[var(--color-muted)]">
+          {tr("pkg_way_stream", undefined, "The PS5 fetches it from this computer, so nothing is copied to it first.")}
+        </p>
+      ) : (
+        <div className="mb-3">
+          <InstallWayNote {...reach} />
         </div>
       )}
-      <p className="mb-3 text-xs text-[var(--color-muted)]">
-        {tr(
-          "upload_pkg_card_desc_upload",
-          undefined,
-          "Or Upload & install: Upload copies it into the PS5 package library first, then installs — for when the console can't reach this computer. The copy stays in the library until removed.",
-        )}
+      <p className="mb-1 text-xs font-medium">
+        {tr("pkg_way_upload_options", undefined, "When it is copied to the PS5 first")}
       </p>
       <Toggle
         checked={autoInstall}

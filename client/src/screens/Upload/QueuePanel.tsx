@@ -85,6 +85,7 @@ import {
   failedBaseFor,
   finishedGame,
   heldByBase,
+  unreachableStreamIds,
   keptPackagePath,
   useUploadQueueStore,
   type QueueItem,
@@ -95,6 +96,7 @@ import { isRemotePath } from "../../lib/remotePath";
 import { recoveryResendsHelper } from "../../lib/uploadRecovery";
 import { useTransferStore } from "../../state/transfer";
 import { useConnectionStore } from "../../state/connection";
+import { useToastStore } from "../../state/toasts";
 import { gamePath } from "../../lib/gamePage";
 import { useGameLaunch } from "../../lib/useGameLaunch";
 import { useUploadSettingsStore } from "../../state/uploadSettings";
@@ -268,6 +270,21 @@ export const QueuePanel = memo(function QueuePanel({
   const moveTo = useUploadQueueStore((s) => s.moveTo);
   const retryFailed = useUploadQueueStore((s) => s.retryFailed);
   const { confirm, dialog: clearDialog } = useConfirm();
+  // The PS5 can't fetch from this computer: every install that found that out can go the other way.
+  const hosts = [...new Set(items.map((it) => hostOf(it.addr)))];
+  const unreachable = hosts.flatMap((h) => unreachableStreamIds(items, h));
+  const [sendingUnreachable, setSendingUnreachable] = useState(false);
+  const sayIfRefused = (r: { ok: boolean; message?: string }) => {
+    if (!r.ok && r.message) useToastStore.getState().push({ tone: "warn", message: r.message });
+  };
+  const sendUnreachable = async () => {
+    setSendingUnreachable(true);
+    try {
+      for (const h of hosts) sayIfRefused(await useUploadQueueStore.getState().sendUnreachableByUpload(h));
+    } finally {
+      setSendingUnreachable(false);
+    }
+  };
   // (2.11.0) Mutual-exclusion with the Upload-screen one-shot
   // transfer. The PS5 payload's transfer port is single-client,
   // so a queue Start while a one-shot is in flight would block at
@@ -418,6 +435,22 @@ export const QueuePanel = memo(function QueuePanel({
             />
           </span>
 
+          {unreachable.length > 1 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<UploadCloud size={12} />}
+              loading={sendingUnreachable}
+              onClick={() => void sendUnreachable()}
+              data-testid="queue-unreachable-by-upload"
+            >
+              {tr(
+                "queue_unreachable_by_upload",
+                { count: unreachable.length },
+                "Send all {count} by upload instead",
+              )}
+            </Button>
+          )}
           {failedCount > 0 && (
             <Button
               variant="secondary"
@@ -519,7 +552,7 @@ export const QueuePanel = memo(function QueuePanel({
             onRemove={remove}
             onCancel={cancelItem}
             onRetry={(id) => void retryInstall(id)}
-            onRetryViaUpload={(id) => void retryInstallViaUpload(id)}
+            onRetryViaUpload={(id) => void retryInstallViaUpload(id).then(sayIfRefused)}
             busy={busy}
           />
         ))}

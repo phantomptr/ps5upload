@@ -909,6 +909,24 @@ async fn reach_block(ip: &str, ps5_addr: &str, source: &str) -> Option<ReachBloc
     })
 }
 
+/// The reach check on its own, for `GET /api/pkg/install/reach`: nothing is installed or handed to
+/// the console.
+pub(crate) async fn reach_now(ps5_addr: &str) -> crate::pkg_install::InstallReachResponse {
+    let ip = console_id(ps5_addr);
+    reach_answer(reach_block(&ip, ps5_addr, "host_file").await)
+}
+
+fn reach_answer(block: Option<ReachBlock>) -> crate::pkg_install::InstallReachResponse {
+    match block {
+        Some(block) => crate::pkg_install::InstallReachResponse {
+            blocked: true,
+            reach: Some(block.fail),
+            net_diag: block.diag,
+        },
+        None => crate::pkg_install::InstallReachResponse::default(),
+    }
+}
+
 /// The reason a reach check failed, in words. A timeout means packets are being dropped (a
 /// firewall on this computer, or client isolation on the network); a refusal means nothing
 /// accepted the connection on that port.
@@ -4782,6 +4800,27 @@ mod tests {
         let state = std::sync::Arc::new(crate::pkg_install::PkgInstallState::default());
         let job = state.jobs.begin(addr).unwrap();
         (state, job)
+    }
+
+    /// The check on its own: only a definite no is "blocked"; reachable and not known are not.
+    #[test]
+    fn the_reach_answer_blocks_only_on_a_definite_no() {
+        let free = reach_answer(None);
+        assert!(!free.blocked && free.reach.is_none());
+        let no = reach_answer(Some(ReachBlock {
+            message: "no".into(),
+            fail: reach::ReachFail {
+                stage: reach::ReachStage::Check,
+                origin: "http://192.0.2.3:19113".into(),
+                cause: reach::ReachCause::Refused,
+                waited_s: 0,
+                source: "host_file".into(),
+                detail: None,
+            },
+            diag: None,
+        }));
+        assert!(no.blocked);
+        assert_eq!(no.reach.unwrap().origin, "http://192.0.2.3:19113");
     }
 
     /// The reach check said no before anything was sent to the console: the job fails at once

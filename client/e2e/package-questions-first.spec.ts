@@ -54,18 +54,18 @@ async function openWithInstalledGame(page: Page) {
 
 test("a no queues nothing and leaves the pick as it was", async ({ page }) => {
   const installs = await openWithInstalledGame(page);
-  await page.getByTestId("upload-stream-install").click();
+  await page.getByTestId("upload-install").click();
   const ask = page.getByRole("alertdialog");
   await expect(ask).toContainText("Reinstall Game A?");
   expect(installs).toHaveLength(0);
   await ask.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByTestId("queue-row")).toHaveCount(0);
-  await expect(page.getByTestId("upload-stream-install")).toBeEnabled();
+  await expect(page.getByTestId("upload-install")).toBeEnabled();
 });
 
 test("a yes is asked for once: the install goes through without another question", async ({ page }) => {
   const installs = await openWithInstalledGame(page);
-  await page.getByTestId("upload-stream-install").click();
+  await page.getByTestId("upload-install").click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Reinstall", exact: true }).click();
   await expect.poll(() => installs.length, { timeout: 30_000 }).toBe(2);
   expect(installs[1].options?.allow_destructive_reinstall).toBe(true);

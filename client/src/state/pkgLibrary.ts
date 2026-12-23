@@ -1219,6 +1219,8 @@ interface SplitParseResponse {
 }
 
 export interface PkgUploadOptions {
+  /** What the person agreed to for this package already. */
+  consent?: InstallConsent | null;
   /** Override the global auto-install preference for this upload. Stream's
    * explicit fallback uses true because the user already asked to install. */
   installAfterUpload?: boolean;
@@ -1296,7 +1298,7 @@ interface PkgLibraryState {
   ) => Promise<void>;
   /** Queue an install of a staged library row on this console's queue and
    *  wait for it. */
-  install: (path: string, host: string) => Promise<InstallResult>;
+  install: (path: string, host: string, consent?: InstallConsent | null) => Promise<InstallResult>;
   /** Re-queue a package the PS5 refused from its own storage through Stream. A no-op (with a
    *  message) while the package already has an install waiting or running. */
   retryWithStream: (path: string, host: string) => Promise<InstallResult>;
@@ -2957,12 +2959,8 @@ const makePkgLibraryStore = () =>
       if (pkgAddsInFlight.has(addKey)) return;
       pkgAddsInFlight.add(addKey);
       try {
-        // An install swaps the main payload out (DPI), which kills the transfer
-        // port — never start an upload while one is running.
-        if (get().installing) {
-          set({ error: trStatic("pkg.no_upload_during_install", "Can't upload while an install is in progress.") });
-          return;
-        }
+        // An install running now is no obstacle: the upload is a row of the console's queue and
+        // waits its turn there.
         set({ error: null });
         // 1. Parse the local .pkg header for ContentID + title, and reject inputs
         //    DPI can't take.
@@ -3223,7 +3221,7 @@ const makePkgLibraryStore = () =>
                     );
                   }
                 }
-                await get().install(destPath, host);
+                await get().install(destPath, host, options?.consent);
               }
             }
           }
@@ -3473,7 +3471,7 @@ const makePkgLibraryStore = () =>
       return outcome;
     },
 
-    async install(path, host) {
+    async install(path, host, consent) {
       if (!host?.trim()) return noHostResult();
       const entry = get().entries.find((e) => e.path === path);
       return enqueueInstall({
@@ -3483,6 +3481,7 @@ const makePkgLibraryStore = () =>
         contentId: entry?.contentId ?? null,
         category: entry?.category ?? null,
         sizeBytes: entry?.size ?? null,
+        consent,
       }).done;
     },
 
