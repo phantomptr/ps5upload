@@ -230,19 +230,17 @@ test("the checklist ticks steps by itself and does the ones it can", async ({ pa
   for (const k of ["connect", "user", "account", "signin"]) {
     await expect(step(k)).toHaveAttribute("data-state", "ok", { timeout: 15_000 });
   }
-  // Remote Play is off: the open step, with the button that turns it on.
+  // Remote Play is off: the open step, with one button that turns it on, allows it for this user
+  // (firmware 10.00 and later) and pairs.
   await expect(step("service")).toHaveAttribute("data-state", "todo");
-  await step("service").getByRole("button", { name: "Turn on" }).click();
-  // The console also asks per user on this firmware: Allow, then it ticks.
-  await step("service").getByRole("button", { name: "Allow" }).click();
+  await step("service").getByRole("button", { name: "Turn on and pair" }).click();
   await expect(step("service")).toHaveAttribute("data-state", "ok");
   expect(c.enabled).toEqual(["service", "user"]);
 
   // Rest mode is optional (only for starting Play while the PS5 sleeps): never the step in the way.
   await expect(step("rest")).toHaveAttribute("data-state", "optional");
 
-  // Pair, right here.
-  await page.getByTestId("play-setup-pair").click();
+  // Paired by the same press.
   await expect(step("pair")).toHaveAttribute("data-state", "ok");
   expect(c.paired).toBe(1);
   await expect(step("play")).toHaveAttribute("data-state", "todo");

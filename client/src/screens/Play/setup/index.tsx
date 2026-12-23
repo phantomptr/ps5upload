@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { TvHomeButton } from "../../../layout/TvModeFrame";
 import { Check, ChevronDown, ChevronRight, CircleDot, ExternalLink, MonitorPlay, Play as PlayIcon } from "lucide-react";
 
-import { profileActivate, remoteplayEnable } from "../../../api/ps5";
+import { profileActivate, remoteplayEnable, type RemotePlayReadiness } from "../../../api/ps5";
 import { Button, Callout, PageHeader, Toggle } from "../../../components";
 import { mgmtAddr, transferAddr } from "../../../lib/addr";
 import { openExternalUrl } from "../../../lib/openExternalUrl";
@@ -28,7 +28,7 @@ import { AddUserGuide } from "./AddUserGuide";
 import { PairedUsers } from "./PairedUsers";
 import { PinPairForm } from "./PinPairForm";
 import { SignInCheckPanel } from "./SignInCheckPanel";
-import { SETUP_ORDER, enableKept, userFacts, userWait, type SetupKey, type SetupState } from "./playSetup";
+import { SETUP_ORDER, enableKept, settingsOff, userFacts, userWait, type SetupKey, type SetupState } from "./playSetup";
 import { usePlaySetup } from "./usePlaySetup";
 import { InsecurePageHint } from "../InsecurePageHint";
 
@@ -88,24 +88,49 @@ export default function PlaySetupScreen() {
   // Pairing with Remote Play off asks before the PS5's setting is changed.
   const { ask: askTurnOn, dialog: turnOnDialog } = useAskTurnOnRemotePlay();
   const pairNow = () => pairConsole(s.host, s.profileId!, undefined, undefined, askTurnOn);
-  const run = async (step: SetupKey, what: string, fn: () => Promise<unknown>) => {
+  /** Whether it went through. */
+  const run = async (step: SetupKey, what: string, fn: () => Promise<unknown>): Promise<boolean> => {
     setBusy(what);
     setError(null);
     try {
       await fn();
       if (step === "pair") setPinPair(false);
       await s.refresh();
+      return true;
     } catch (e) {
       // "No" to turning Remote Play on: nothing changed, nothing failed.
-      if (e instanceof PairingDeclinedError) return;
+      if (e instanceof PairingDeclinedError) return false;
       // The app's own words go as they are; a console's error is put in words.
       const raw = e instanceof Error ? e.message : String(e);
       const text = e instanceof SetupStepError ? e.message : humanizePs5Error(raw);
       setError({ step, text, account: step === "pair" && !(e instanceof SetupStepError) && isPairPending(raw) });
       if (step === "pair") setPinPair(true);
+      return false;
     } finally {
       setBusy(null);
     }
+  };
+  /** Both Remote Play settings on (whichever is off), then the pairing they are for, in one press;
+   *  a console paired already only gets its settings. */
+  const turnOnAndPair = async (from: RemotePlayReadiness, pair: boolean) => {
+    const on = await run("service", "service", async () => {
+      for (const scope of settingsOff(from)) {
+        const now = await remoteplayEnable(scope, transferAddr(s.host));
+        s.setReadiness(now);
+        // The helper answers with what it reads back: a write that did not take is said, not shown
+        // as done (#971).
+        if (!enableKept(scope, now)) {
+          throw new SetupStepError(
+            tr(
+              "play_setup_service_not_kept",
+              undefined,
+              "The PS5 did not keep the setting: it still reads as off. Turn on Settings › System › Remote Play › Enable Remote Play on the PS5 itself. If it is greyed out there, the account is not signed in: do step 4 again, restart the PS5, then send the helper again.",
+            ),
+          );
+        }
+      }
+    });
+    if (on && pair) await run("pair", "pair", pairNow);
   };
 
   const r = s.readiness;
@@ -114,6 +139,8 @@ export default function PlaySetupScreen() {
   const noHelper = useConnectionStore((c) => c.engineStatus === "up" && c.payloadStatus === "down");
   const showStock = noHelper && !!s.host && !!s.profileId && s.states.pair !== "ok";
   const serviceOff = !!r && r.service_enabled === 0;
+  // What the settings are for: not paired yet, the same press goes on to pair.
+  const pairToo = !!s.profileId && s.states.pair !== "ok";
   const userWaitNow = userWait(r);
   // The account ID this app set for the signed-in user, when the console no longer has it.
   const idTarget = npBackupTarget(s.info);
@@ -278,31 +305,20 @@ export default function PlaySetupScreen() {
         undefined,
         "Settings › System › Remote Play › Enable Remote Play. The app can switch it on for you, and on firmware 10.00 and later also allow it for this user. If Start then says Remote Play is switched off, turn it on in the PS5's own Settings: the console's switch is the one that counts.",
       ),
-      act: r ? (
+      act: r && settingsOff(r).length > 0 ? (
         <Button
           size="sm"
           variant="primary"
+          loading={busy === "service"}
           disabled={busy !== null}
-          onClick={() =>
-            void run("service", "service", async () => {
-              const scope = serviceOff ? "service" : "user";
-              const after = await remoteplayEnable(scope, transferAddr(s.host));
-              s.setReadiness(after);
-              // The helper answers with what it reads back: a write that did not take is said,
-              // not shown as done (#971).
-              if (!enableKept(scope, after)) {
-                throw new SetupStepError(
-                  tr(
-                    "play_setup_service_not_kept",
-                    undefined,
-                    "The PS5 did not keep the setting: it still reads as off. Turn on Settings › System › Remote Play › Enable Remote Play on the PS5 itself. If it is greyed out there, the account is not signed in: do step 4 again, restart the PS5, then send the helper again.",
-                  ),
-                );
-              }
-            })
-          }
+          onClick={() => void turnOnAndPair(r, pairToo)}
+          data-testid="play-setup-turn-on"
         >
-          {serviceOff ? tr("remotePlay_turn_on", undefined, "Turn on") : tr("remotePlay_allow_user", undefined, "Allow")}
+          {pairToo
+            ? tr("rp_turn_on_ask_yes", undefined, "Turn on and pair")
+            : serviceOff
+              ? tr("remotePlay_turn_on", undefined, "Turn on")
+              : tr("remotePlay_allow_user", undefined, "Allow")}
         </Button>
       ) : undefined,
       // The app writes the setting; the console's own switch is what counts, and it stays greyed
