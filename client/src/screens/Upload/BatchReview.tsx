@@ -48,6 +48,10 @@ export interface BatchReviewProps {
   onArchiveChoice?: (id: string, choice: ArchiveChoice) => void;
   /** A .pkg row: install it, or copy it as a file. */
   onPkgChoice?: (id: string, choice: PkgChoice) => void;
+  /** What the PS5 has of a package row already. */
+  noteFor?: (row: BatchRow) => React.ReactNode;
+  /** About all the listed packages together (the room they need). */
+  packagesNote?: React.ReactNode;
   /** A row whose set has parts missing from the list: list them too. */
   onAddParts?: (id: string) => void;
   onClear: () => void;
@@ -235,6 +239,7 @@ export function BatchReview(p: BatchReviewProps) {
                       )}
                     </div>
                   ))}
+                  {r.include && p.noteFor?.(r)}
                   {archiveRow && p.onArchiveChoice && (
                     <ArchiveChoiceField
                       choice={r.archiveChoice}
@@ -292,6 +297,8 @@ export function BatchReview(p: BatchReviewProps) {
           ))}
         </div>
       )}
+
+      {p.packagesNote}
 
       {streams && (p.restCount ?? 0) > 0 && (
         <p className="text-xs text-[var(--color-muted)]">

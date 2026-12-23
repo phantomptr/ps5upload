@@ -96,7 +96,7 @@ export function installDriveName(kind: InstallDriveKind): string {
 }
 
 /** "M.2 drive (40.0 GB free), Internal storage (12.0 GB free)" */
-function driveList(short: readonly InstallDrive[]): string {
+export function driveList(short: readonly InstallDrive[]): string {
   return short
     .map((d) =>
       trStatic("pkg.space_drive_free", "{drive} ({free} free)", {

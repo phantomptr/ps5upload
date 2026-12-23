@@ -119,6 +119,7 @@ import {
   registerPkgQueueApi,
   type EnqueueInstallInput,
   type EnqueuedInstall,
+  type InstallConsent,
   type InstallProgress,
   type InstallRequest,
   type InstallResult,
@@ -294,6 +295,8 @@ export interface QueueItem {
   /** The install did not run because the console has this game already and it was not to be
    *  replaced: its update and DLC have what they need. */
   alreadyInstalled?: boolean;
+  /** What was agreed to when it was added (`InstallConsent`). */
+  consent?: InstallConsent | null;
   /** An update or DLC whose game did not install (`failedBaseFor`): the person said to go on. */
   withoutBase?: boolean;
   /** Pkg-only: run the installer once the .pkg upload commits (default on —
@@ -471,6 +474,7 @@ export type AddQueueItem = Pick<
   | "installAfterUpload"
   | "deletePkgAfterInstall"
   | "install"
+  | "consent"
   | "deleteSourceAfterUpload"
   | "adopt"
   | "recover"
@@ -1516,6 +1520,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     // The task the install registers carries this item, so its Cancel stops the install here.
     setRunningInstallItem(h, item.id);
     const running = exec(item.install, h, {
+      consent: item.consent,
       // Progress keeps flowing even after Stop: the install is still going.
       // Fresh numbers retire a status note: "waiting for the PS5" is no
       // longer true once bytes move.
@@ -2115,6 +2120,9 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 : (snap.bytes_sent ?? 0) > 0
                   ? { size: snap.bytes_sent }
                   : undefined,
+              undefined,
+              undefined,
+              item.consent,
             );
             if (r.installed) {
               installPhase = r.mayNotLaunch ? "warn" : "done";
@@ -3012,6 +3020,10 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       if (existing) {
         // Waiting from "Add to queue" and now asked to run (Stream & install on the same
         // package): start it, as a new row would be.
+        if (input.consent && existing.status === "pending") {
+          set((s) => ({ items: patchItem(s.items, existing.id, { consent: input.consent }) }));
+          scheduleSave();
+        }
         if (input.start !== false && existing.status === "pending") {
           get().startAdded(hostOf(input.host), [existing.id]);
         }
@@ -3033,6 +3045,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         contentId: input.contentId ?? null,
         category: input.category ?? null,
         install: input.request,
+        consent: input.consent ?? null,
         estimatedBytes: knownSize(input.sizeBytes),
       });
       const items = get().items;

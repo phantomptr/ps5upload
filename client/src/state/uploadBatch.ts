@@ -93,7 +93,7 @@ export async function inspectSource(
   }
   if (isInstallPackagePath(path) && pkgChoice !== "copy") {
     const meta = (await invoke("pkg_metadata_split", { path })) as {
-      head?: { content_id?: string; title?: string; category?: string; platform?: string };
+      head?: { content_id?: string; title?: string; category?: string; platform?: string; app_ver?: string };
       parts?: unknown[];
       total_size?: number;
     };
@@ -105,6 +105,7 @@ export async function inspectSource(
         contentId: cid,
         title: meta.head?.title ?? null,
         category: meta.head?.category ?? null,
+        appVer: meta.head?.app_ver || null,
         totalBytes: meta.total_size ?? 0,
         platform: meta.head?.platform || platformFromTitleId(titleIdFromContentId(cid)),
         parts: meta.parts?.length ?? 1,

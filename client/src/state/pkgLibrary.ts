@@ -2,7 +2,7 @@ import { installPathFallbackOptionsFor } from "./consoleSettings";
 import { displayPath, isRemotePath } from "../lib/remotePath";
 import { useConnectionsStore } from "./connections";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
-import { askInstall } from "./installAsk";
+import { askInstall, type InstallAsk } from "./installAsk";
 import { meshClientId } from "./mesh";
 import { declineDetails } from "../lib/installDecline";
 import { installBusyText } from "../lib/consoleLeases";
@@ -104,6 +104,7 @@ import {
   registerInstallJobResolver,
   reportInstallJob,
   runningInstallItem,
+  type InstallConsent,
   type InstallHooks,
   type InstallRequest,
   type InstallResult,
@@ -1353,6 +1354,8 @@ interface PkgLibraryState {
       displayName?: string;
       category?: string;
       contentId?: string;
+      /** What the person said yes to when they pressed Install. */
+      consent?: InstallConsent;
       /** The package's size when the caller knows it (sizes the queue row). */
       sizeBytes?: number | null;
       /** False: add the install to the console's queue without starting it ("Add to queue"). */
@@ -2323,6 +2326,7 @@ async function driveUnifiedInstall(
      *  end in gd/gp/ac, which is all the engine's guard inspects). Drives the
      *  destructive-reinstall guard. */
     category?: string | null;
+    consent?: InstallConsent | null;
     options?: {
       delete_source_copy_after?: boolean;
       allow_destructive_reinstall?: boolean;
@@ -2347,7 +2351,7 @@ async function driveUnifiedInstall(
     });
     const st = await runUnifiedInstallOnce(host, source, meta, options, onSample, onStatus);
     if (st.reason === "destructive_guard" && !options.allow_destructive_reinstall) {
-      if (await askReinstall(meta.label || meta.titleId || "", st.replaces)) {
+      if (consentCovers(meta.consent, st.replaces) || (await askReinstall(meta.label || meta.titleId || "", st.replaces))) {
         options = { ...options, allow_destructive_reinstall: true };
         continue;
       }
@@ -2406,26 +2410,36 @@ export function isTransientRefusal(st: Pick<InstallStatus, "code" | "phase" | "m
   );
 }
 
+/** Whether what the engine's guard stopped at is what the person agreed to when they pressed
+ *  Install. A yes to replacing the game covers a console that can't say whether it has it. */
+function consentCovers(consent: InstallConsent | null | undefined, replaces: string | null | undefined): boolean {
+  if (!consent?.replaces) return false;
+  return consent.replaces === replaces || (consent.replaces === "game" && replaces === "unknown");
+}
+
 /** Asks before an install that replaces what is on the console. */
 function askReinstall(label: string, replaces: string | null | undefined): Promise<boolean> {
-  return askInstall(
-    replaces === "update"
-      ? {
-          title: tx("pkg.reapply_title", { label }, "Apply {label} again?"),
-          message: reapplyUpdateAskText(),
-          confirmLabel: trStatic("pkg.reapply_confirm", "Apply anyway"),
-          destructive: true,
-        }
-      : {
-          title: tx("pkg.reinstall_title", { label }, "Reinstall {label}?"),
-          message: replaces === "unknown" ? maybeInstalledText() : reinstallAskText(),
-          confirmLabel:
-            replaces === "unknown"
-              ? trStatic("pkglib.baseMissing.installAnyway", "Install anyway")
-              : trStatic("pkg.reinstall_confirm", "Reinstall"),
-          destructive: true,
-        },
-  );
+  return askInstall(reinstallAsk(label, replaces));
+}
+
+/** The question before an install that replaces what is on the console. */
+export function reinstallAsk(label: string, replaces: string | null | undefined): InstallAsk {
+  return replaces === "update"
+    ? {
+        title: tx("pkg.reapply_title", { label }, "Apply {label} again?"),
+        message: reapplyUpdateAskText(),
+        confirmLabel: trStatic("pkg.reapply_confirm", "Apply anyway"),
+        destructive: true,
+      }
+    : {
+        title: tx("pkg.reinstall_title", { label }, "Reinstall {label}?"),
+        message: replaces === "unknown" ? maybeInstalledText() : reinstallAskText(),
+        confirmLabel:
+          replaces === "unknown"
+            ? trStatic("pkglib.baseMissing.installAnyway", "Install anyway")
+            : trStatic("pkg.reinstall_confirm", "Reinstall"),
+        destructive: true,
+      };
 }
 
 function reinstallAskText(): string {
@@ -2572,8 +2586,8 @@ export async function runPkgInstall(
   packageAppVer?: string,
   /** Skip the console-local attempt and send the package through Stream. */
   forceStream?: boolean,
-  /** The caller has already asked about free space. */
-  spaceChecked?: boolean,
+  /** What the person already said yes to for this package. */
+  consent?: InstallConsent | null,
 ): Promise<PkgInstallOutcome> {
   const name = basenameOf(localPs5Path) || contentId || "package";
   const tasks = useTaskStore.getState();
@@ -2590,7 +2604,7 @@ export async function runPkgInstall(
   let latestProgress:
     { current: number; total: number; unit: "bytes" } | undefined;
   try {
-    if (!spaceChecked && expected?.size) {
+    if (!consent?.space && expected?.size) {
       const warning = await declinedForSpace(host, name, expected.size);
       if (warning) {
         useTaskStore.getState().finishTask(taskId, "cancelled", { detail: warning });
@@ -2625,6 +2639,7 @@ export async function runPkgInstall(
         // gd/gp/ac just like a PARAM.SFO category, which is all the engine's
         // destructive-reinstall guard inspects.
         category: packageType ?? null,
+        consent,
         // The engine's guard stops what would replace an installed game or update, and
         // driveUnifiedInstall asks before going on.
         options: {
@@ -3351,6 +3366,7 @@ const makePkgLibraryStore = () =>
           // of trusting Sony's return code, which is 0 either way.
           entry?.appVer,
           forceStream,
+          hooks?.consent,
         );
         useActivityHistoryStore
           .getState()
@@ -4087,7 +4103,9 @@ const makePkgLibraryStore = () =>
         }
 
         // Too big for any drive? The size is an estimate, so the person decides.
-        const spaceWarning = await declinedForSpace(host, label, totalBytes, 0, head.app_size_gib);
+        const spaceWarning = hooks?.consent?.space
+          ? null
+          : await declinedForSpace(host, label, totalBytes, 0, head.app_size_gib);
         if (spaceWarning)
           return finishStreamTask({ ok: false, message: spaceWarning, noSpace: roomForInstall(totalBytes) });
 
@@ -4125,6 +4143,7 @@ const makePkgLibraryStore = () =>
               titleId: titleIdFromContentId(contentId ?? "") ?? null,
               // What lets the engine see whether an update really applied: Sony says 0 either way.
               packageAppVer: head.app_ver || null,
+              consent: hooks?.consent,
               // The probe's package_type/category; ends in gd/gp/ac like a
               // PARAM.SFO category, which is all the engine's guard inspects.
               category: resolvedPackageType ?? null,
@@ -4276,6 +4295,7 @@ const makePkgLibraryStore = () =>
           contentId: opts?.contentId,
           sizeBytes: opts?.sizeBytes ?? null,
           start: opts?.start,
+          consent: opts?.consent,
         }).done;
       } finally {
         // Removed without running (Stop, Clear, refused): don't leak it.
@@ -4434,7 +4454,7 @@ const makePkgLibraryStore = () =>
           undefined,
           undefined,
           // Asked before the copy, which counted the install as well.
-          true,
+          { space: true },
         );
         // Only a CONFIRMED completion authorizes deletion. A request that Sony
         // merely accepted can still be installing (or can fail asynchronously),

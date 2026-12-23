@@ -1261,6 +1261,26 @@ describe("runPkgInstall — unified endpoint: verdict + Auto-Delete staging", ()
       end();
     });
 
+    it("does not ask again for what was agreed to when Install was pressed, and still asks about anything else", async () => {
+      const end = registerInstallAskHost();
+      const done = installStatus({ phase: "done", verdict: "installed" });
+      mockedStatus.mockResolvedValueOnce(guard("game")).mockResolvedValue(done);
+      const agreed = { replaces: "game" as const, space: true as const };
+      await expect(
+        runPkgInstall(host, path, null, null, false, undefined, undefined, undefined, undefined, undefined, agreed),
+      ).resolves.toMatchObject({ installed: true });
+      expect(useInstallAskStore.getState().pending).toHaveLength(0);
+      expect(mockedInstall.mock.calls[1][0].options?.allow_destructive_reinstall).toBe(true);
+
+      // The console has changed since: a yes to replacing the game says nothing about an update.
+      mockedStatus.mockReset().mockResolvedValueOnce(guard("update")).mockResolvedValue(done);
+      const run = runPkgInstall(host, path, null, null, false, undefined, undefined, undefined, undefined, undefined, agreed);
+      await vi.waitFor(() => expect(useInstallAskStore.getState().pending).toHaveLength(1));
+      answerInstallAsk(true);
+      await run;
+      end();
+    });
+
     it("a no leaves the console alone and says why, in the words for an update", async () => {
       const end = registerInstallAskHost();
       mockedStatus.mockResolvedValue(guard("update"));

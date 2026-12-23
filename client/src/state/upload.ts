@@ -60,6 +60,8 @@ export interface PkgSourceInfo {
   contentId: string;
   title: string | null;
   category: string | null;
+  /** `APP_VER`, when the header has one. */
+  appVer?: string | null;
   totalBytes: number;
   /** "ps4" | "ps5" from the header (or the title id), "" when neither says. */
   platform?: string;
@@ -381,6 +383,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
             title?: string;
             category?: string;
             platform?: string;
+            app_ver?: string;
           };
           parts?: unknown[];
           total_size?: number;
@@ -395,6 +398,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
             contentId: meta.head?.content_id ?? "",
             title: meta.head?.title ?? null,
             category: meta.head?.category ?? null,
+            appVer: meta.head?.app_ver || null,
             totalBytes: meta.total_size ?? 0,
             platform:
               meta.head?.platform ||

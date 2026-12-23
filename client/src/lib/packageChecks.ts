@@ -115,3 +115,27 @@ export function largestRoom(volumes: readonly Volume[]): { room: number; likely:
   }
   return best;
 }
+
+/** The installed check in words ("Already installed (01.04)", "Base game not installed"). */
+export function installedText(
+  tr: (key: string, vars: Record<string, string | number> | undefined, fallback: string) => string,
+  inst: { verdict: Verdict; relation: InstalledRelation; installedVer: string | null },
+): string {
+  const ver = inst.installedVer ?? "";
+  switch (inst.relation) {
+    case "not-installed":
+      return tr("viewer_not_installed", undefined, "Not installed");
+    case "base-missing":
+      return inst.verdict === "warn"
+        ? tr("viewer_base_missing_ps5", undefined, "Base game not installed (the PS5 may still accept it)")
+        : tr("viewer_base_missing", undefined, "Base game not installed");
+    case "newer":
+      return tr("viewer_installed_newer", { ver }, "Newer than the installed {ver}");
+    case "older":
+      return tr("viewer_installed_older", { ver }, "Older than the installed {ver}");
+    default:
+      return ver
+        ? tr("viewer_installed_same", { ver }, "Already installed ({ver})")
+        : tr("viewer_installed", undefined, "Installed");
+  }
+}
