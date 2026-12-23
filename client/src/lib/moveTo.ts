@@ -16,8 +16,10 @@ export function volumeOf(path: string, volumes: Volume[]): Volume | null {
 export interface MovePlan {
   /** A rename on one drive (instant), or a copy to another drive and then removing the originals. */
   crossDrive: boolean;
-  /** Bytes that will be copied (only meaningful across drives). */
+  /** Bytes that will be copied (only meaningful across drives): of the items whose size is known. */
   bytes: number;
+  /** Across drives, an item whose size is not (or not wholly) known: `bytes` is a minimum. */
+  unknown: boolean;
   /** "no" only when it certainly won't fit; "tight" when the PS5 may hold back more as it writes. */
   fits: "yes" | "tight" | "no";
   /** A destination inside one of the items being moved. */
@@ -27,13 +29,15 @@ export interface MovePlan {
 }
 
 export function planMove(
-  items: { path: string; size: number }[],
+  // `size` null: not known (the PS5 gives a folder's as 0, which is not its size).
+  items: { path: string; size: number | null; atLeast?: boolean }[],
   dest: string,
   volumes: Volume[],
 ): MovePlan {
   const destVol = volumeOf(dest, volumes);
   const crossDrive = items.some((i) => volumeOf(i.path, volumes)?.path !== destVol?.path);
-  const bytes = crossDrive ? items.reduce((n, i) => n + (i.size > 0 ? i.size : 0), 0) : 0;
+  const bytes = crossDrive ? items.reduce((n, i) => n + Math.max(0, i.size ?? 0), 0) : 0;
+  const unknown = crossDrive && items.some((i) => i.size === null || !!i.atLeast);
   let fits: MovePlan["fits"] = "yes";
   if (crossDrive && destVol) {
     // Only a certain shortfall refuses (a guessed reserve once blocked uploads that fit);
@@ -44,7 +48,7 @@ export function planMove(
   const intoItself = items.some((i) => dest === i.path || dest.startsWith(`${i.path}/`));
   const parentOf = (p: string) => p.slice(0, Math.max(1, p.lastIndexOf("/"))) || "/";
   const alreadyThere = items.length > 0 && items.every((i) => parentOf(i.path) === dest);
-  return { crossDrive, bytes, fits, intoItself, alreadyThere };
+  return { crossDrive, bytes, unknown, fits, intoItself, alreadyThere };
 }
 
 /** The usual places games and images live, one per drive. */

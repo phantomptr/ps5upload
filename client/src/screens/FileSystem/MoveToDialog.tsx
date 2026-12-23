@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
 import { FolderInput, HardDrive, Network, Usb } from "lucide-react";
 
 import type { Volume } from "../../api/ps5";
-import { Button, Modal } from "../../components";
+import { Button, Modal, Spinner } from "../../components";
 import { formatBytes } from "../../lib/format";
-import { planMove, quickDestinations } from "../../lib/moveTo";
+import { planMove, quickDestinations, volumeOf } from "../../lib/moveTo";
+import { spacePlanLink } from "../../lib/spacePlan";
 import { namedDriveOf } from "../../lib/driveNames";
 import { useTr } from "../../state/lang";
 import { ConsoleFolderBrowser, DestButton } from "./ConsoleFolderBrowser";
@@ -12,7 +14,12 @@ import { ConsoleFolderBrowser, DestButton } from "./ConsoleFolderBrowser";
 export interface MoveItem {
   path: string;
   name: string;
-  size: number;
+  /** null: not known (a folder nobody measured). */
+  size: number | null;
+  /** Some of it could not be read: the size is at least this. */
+  atLeast?: boolean;
+  /** Its size is being measured now. */
+  measuring?: boolean;
 }
 
 /** Pick where to move the selection, without browsing there first. Says before anything runs
@@ -29,6 +36,8 @@ export function MoveToDialog({
   onConfirm,
   servers = [],
   onServer,
+  onMeasure,
+  onStopMeasuring,
 }: {
   open: boolean;
   host: string;
@@ -37,7 +46,11 @@ export function MoveToDialog({
   volumes: Volume[];
   startPath: string;
   onCancel: () => void;
-  onConfirm: (dest: string) => void;
+  /** `create`: `dest` isn't there yet and is to be made first. */
+  onConfirm: (dest: string, create: boolean) => void;
+  /** Measure these folders: another drive was picked, and their size decides whether they fit. */
+  onMeasure?: (paths: string[]) => void;
+  onStopMeasuring?: () => void;
   /** Saved servers (a NAS share, FTP…), offered as destinations off the PS5 (#953). */
   servers?: { id: string; name: string }[];
   /** A server picked: `move` deletes the originals once the copy there is checked. */
@@ -46,6 +59,7 @@ export function MoveToDialog({
   const tr = useTr();
   const [dest, setDest] = useState(startPath);
   const [listError, setListError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
   const quick = useMemo(() => quickDestinations(volumes), [volumes]);
 
   useEffect(() => {
@@ -53,9 +67,21 @@ export function MoveToDialog({
   }, [open, startPath]);
 
   const plan = planMove(items, dest, volumes);
+  // A drive's homebrew folder that isn't there (a new drive) is made by the move.
+  const create = !!listError && missing && quick.some((q) => q.path === dest);
+  const unopenable = !!listError && !create;
+  const measuring = plan.unknown && items.some((i) => i.measuring);
+  // Asked once per dialog, when a copy to another drive first needs a size nobody has.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!open) asked.current = false;
+    if (!open || !plan.unknown || asked.current) return;
+    asked.current = true;
+    onMeasure?.(items.filter((i) => i.size === null).map((i) => i.path));
+  }, [open, plan.unknown, items, onMeasure]);
   // Which drive the destination is on, by the name the user gave it (#1161).
   const destDrive = namedDriveOf(dest, volumes);
-  const blocked = plan.fits === "no" || plan.intoItself || plan.alreadyThere || !!listError;
+  const blocked = plan.fits === "no" || plan.intoItself || plan.alreadyThere || unopenable;
   const what =
     items.length === 1
       ? `"${items[0].name}"`
@@ -65,7 +91,7 @@ export function MoveToDialog({
     ? tr("fs_move_into_itself", undefined, "A folder can't be moved into itself.")
     : plan.alreadyThere
       ? tr("fs_move_already_there", undefined, "Already in this folder.")
-      : listError
+      : unopenable
         ? tr("fs_move_dest_missing", undefined, "This folder can't be opened. Pick another.")
         : !plan.crossDrive
           ? tr("fs_move_same_drive", undefined, "Same drive: moves instantly.")
@@ -75,6 +101,24 @@ export function MoveToDialog({
                 { size: formatBytes(plan.bytes) },
                 `Another drive, and ${formatBytes(plan.bytes)} won't fit there.`,
               )
+            : measuring
+              ? tr(
+                  "fs_move_cross_measuring",
+                  undefined,
+                  "Another drive: copies it, checks it, then removes the originals. Measuring the size…",
+                )
+            : plan.unknown
+              ? plan.bytes > 0
+                ? tr(
+                    "fs_move_cross_at_least",
+                    { size: formatBytes(plan.bytes) },
+                    "Another drive: copies at least {size}, checks it, then removes the originals. The whole size isn't known, so make sure there is room.",
+                  )
+                : tr(
+                    "fs_move_cross_unknown",
+                    undefined,
+                    "Another drive: copies it, checks it, then removes the originals. The size isn't known, so make sure there is room.",
+                  )
             : tr(
                 "fs_move_cross_drive",
                 { size: formatBytes(plan.bytes) },
@@ -93,7 +137,7 @@ export function MoveToDialog({
           <Button variant="ghost" onClick={onCancel}>
             {tr("cancel", undefined, "Cancel")}
           </Button>
-          <Button variant="primary" disabled={blocked} onClick={() => onConfirm(dest)}>
+          <Button variant="primary" disabled={blocked} onClick={() => onConfirm(dest, create)}>
             {tr("fs_move_here", undefined, "Move here")}
           </Button>
         </div>
@@ -164,7 +208,10 @@ export function MoveToDialog({
           addr={addr}
           dest={dest}
           onDest={setDest}
-          onListError={setListError}
+          onListError={(e, gone) => {
+            setListError(e);
+            setMissing(!!gone);
+          }}
         />
 
         <p
@@ -182,6 +229,31 @@ export function MoveToDialog({
             </span>
           )}
           {summary}
+          {create && !plan.alreadyThere && (
+            <span data-testid="move-creates-folder">
+              {" "}
+              {tr("fs_move_will_create", { path: dest }, "{path} isn't there yet and will be created.")}
+            </span>
+          )}
+          {measuring && plan.fits !== "no" && onStopMeasuring && (
+            <span className="ms-2 inline-flex items-center gap-2">
+              <Spinner size={12} tone="inherit" />
+              <button type="button" className="underline" onClick={onStopMeasuring}>
+                {tr("fs_move_stop_measuring", undefined, "Stop measuring")}
+              </button>
+            </span>
+          )}
+          {plan.fits === "no" && !plan.intoItself && !plan.alreadyThere && !unopenable && (
+            <>
+              {" "}
+              <Link
+                to={spacePlanLink({ neededBytes: plan.bytes, drive: volumeOf(dest, volumes)?.path ?? "internal" })}
+                className="underline"
+              >
+                {tr("cleanup_plan_link", undefined, "Plan space")}
+              </Link>
+            </>
+          )}
           {plan.fits === "tight" && !blocked && (
             <>
               {" "}

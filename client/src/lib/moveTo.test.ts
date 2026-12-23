@@ -38,6 +38,18 @@ describe("planMove", () => {
     expect(to(101)).toBe("no");
   });
 
+  it("says a folder's size is not known, never 0, and still refuses what is known not to fit", () => {
+    const from = { path: "/mnt/ext0/a", size: null };
+    expect(planMove([from], "/data/homebrew", vols)).toMatchObject({ unknown: true, bytes: 0, fits: "yes" });
+    expect(planMove([from, { path: "/mnt/ext0/b", size: 101 }], "/data/homebrew", vols)).toMatchObject({
+      unknown: true,
+      fits: "no",
+    });
+    expect(planMove([{ path: "/mnt/ext0/a", size: 50, atLeast: true }], "/data/homebrew", vols).unknown).toBe(true);
+    // On one drive the size does not matter.
+    expect(planMove([from], "/mnt/ext0/b", vols).unknown).toBe(false);
+  });
+
   it("catches a folder moved into itself, and a move to where it already is", () => {
     expect(planMove([{ path: "/data/a", size: 1 }], "/data/a/b", vols).intoItself).toBe(true);
     expect(planMove([{ path: "/data/a", size: 1 }], "/data", vols).alreadyThere).toBe(true);
