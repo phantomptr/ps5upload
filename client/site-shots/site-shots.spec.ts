@@ -1120,10 +1120,10 @@ for (const lang of LANGS) {
       test(`play together tab (${theme})`, async ({ page }) => {
         await fakeConsole(page, { paired: true, theme, lang, internet: true });
         await page.addInitScript(() => window.localStorage.setItem("ps5upload.pt_network", "internet"));
-        // Rooms, then Create a Play Room: the first of its steps.
+        // Rooms, then the room that would open.
         await page.goto("/play", { waitUntil: "domcontentloaded" });
         await page.getByRole("radiogroup").first().getByRole("radio").nth(2).click({ timeout: 30_000 });
-        await expect(page.getByTestId("room-setup-next")).toBeEnabled({ timeout: 20_000 });
+        await expect(page.getByTestId("pt-start-invite")).toBeEnabled({ timeout: 20_000 });
         await page.mouse.move(8, 8);
         await page.waitForTimeout(800);
         await shot(page, "together-tab", theme);
