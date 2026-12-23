@@ -1039,6 +1039,27 @@ for (const lang of LANGS) {
       });
     });
 
+    // 14.0.0: Home while an upload runs, and the Ask bar.
+    test.describe(`${lang} now and ask ${theme}`, () => {
+      test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5 });
+      test(`home while something runs, and the ask bar (${theme})`, async ({ page }) => {
+        await fakeConsole(page, { paired: true, theme, lang });
+        await page.goto("/home", { waitUntil: "domcontentloaded" });
+        await expect(page.getByTestId("home-play-continue")).toBeVisible({ timeout: 30_000 });
+        await runningUpload(page);
+        await expect(page.getByTestId("home-now-art").locator("img")).toBeVisible();
+        await page.waitForTimeout(1200);
+        await shot(page, "home-now", theme);
+        await page.keyboard.press("Control+k");
+        const field = page.getByRole("dialog").getByRole("textbox");
+        // English is understood in every language.
+        await field.fill("wake the living room");
+        await expect(page.getByTestId("ask-wake")).toBeVisible();
+        await page.waitForTimeout(500);
+        await shot(page, "ask", theme);
+      });
+    });
+
     // Play Together's panel is tall: a bigger window (the same picture size) shows all of it.
     // Invited over the internet (11.6.0): the Internet choice, its link and QR code, and a friend
     // playing from elsewhere.
