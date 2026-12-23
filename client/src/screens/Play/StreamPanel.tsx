@@ -18,6 +18,7 @@ import {
   Lock,
   Minimize,
   Monitor,
+  MonitorUp,
   MonitorOff,
   MonitorPlay,
   MoreHorizontal,
@@ -101,6 +102,7 @@ import { motionAvailable, startMotion } from "../../lib/motion";
 import { PadAsks, PhonePadsPanel, usePadLink } from "./PhonePads";
 import { JoinAsks, PlayTogetherPanel, RoomClosedCard } from "./PlayTogether";
 import { shownVisibility } from "../../lib/room/room";
+import { ShareScreenPanel, shareScreenText, type ShareTo } from "./ShareScreen";
 import { PlayTogetherStart, togetherStartKind } from "./PlayTogetherStart";
 import { EMPTY_JOIN, clearPendingRoom, friendsIn, seatAsks, useJoinHost } from "./playTogetherState";
 import { closeEndedRoom, restartRoom, StreamEndedCard } from "./StreamEndedCard";
@@ -500,10 +502,13 @@ export function StreamPanel({
   together = false,
   onTogether,
   tvFull = false,
+  shareAsked = 0,
 }: {
   /** TV mode (#976): a stream fills the screen as soon as it starts here, and again each time
    *  this screen is opened while it plays (Resume). */
   tvFull?: boolean;
+  /** /play?share=1 (another screen's "Share your screen"): each new number opens that panel. */
+  shareAsked?: number;
   /** Play › Play together is on show: before a stream, its Start and invite; during one, the
    *  Play Together panel with the picture. */
   together?: boolean;
@@ -542,6 +547,14 @@ export function StreamPanel({
   /** The Game panel over the picture (or under it, on a phone's page). */
   const [gameOpen, setGameOpen] = useState(false);
   const [phonesOpen, setPhonesOpen] = useState(false);
+  /** "Share your screen": its panel, and who the link is for once that was pressed. */
+  const [shareOpen, setShareOpen] = useState(shareAsked > 0);
+  const [shareTo, setShareTo] = useState<ShareTo | null>(null);
+  const [shareSeen, setShareSeen] = useState(shareAsked);
+  if (shareSeen !== shareAsked) {
+    setShareSeen(shareAsked);
+    if (shareAsked) setShareOpen(true);
+  }
   /** Play Together (#641): friends as Player 2–4. */
   const [togetherOpenHere, setTogetherOpenHere] = useState(false);
   /** The host closed the room: the panel shows that instead of opening a new room by itself. */
@@ -1415,6 +1428,7 @@ export function StreamPanel({
       if (full) exitFull();
       askForRoom();
     },
+    onShare: () => openShare(),
     onGame: () => {
       setMenuOpen(false);
       setSettingsOpen(false);
@@ -1732,6 +1746,7 @@ export function StreamPanel({
                   onClick={() => {
                     if (full) exitFull();
                     setTogetherOpen(false);
+                    setShareOpen(false);
                     setPhonesOpen((v) => !v);
                   }}
                   testId="rp-phones"
@@ -1961,6 +1976,14 @@ export function StreamPanel({
         </div>
   );
 
+  const openShare = () => {
+    setMenuOpen(false);
+    if (full) exitFull();
+    setPhonesOpen(false);
+    setTogetherOpen(false);
+    setShareTo(null);
+    setShareOpen(true);
+  };
   const togetherStart = togetherStartKind({
     otherStream: !!otherStream,
     streaming,
@@ -1968,6 +1991,32 @@ export function StreamPanel({
     host: profile?.host ?? null,
   });
 
+  const shareButton = (
+    <Button variant="secondary" size="md" leftIcon={<MonitorUp size={14} />} onClick={openShare} data-testid="share-screen-open">
+      {shareScreenText(tr)}
+    </Button>
+  );
+  const sharePanel = shareOpen && !togetherOpen && paired && (
+    <ShareScreenPanel
+      consoleHost={target?.host ?? profile?.host ?? null}
+      consoleName={profile?.name || profile?.host || ""}
+      to={shareTo}
+      streaming={running || startHeld}
+      playing={sessionPlaying}
+      onPick={(to) => {
+        setShareTo(to);
+        // No stream yet: the same Start as Play here's own (or its Show it here / switch).
+        if (running || startHeld) return;
+        void (togetherStart === "switch" ? switchHere() : togetherStart === "attach" ? start(true, elsewhere ?? undefined) : start());
+      }}
+      link={padLink}
+      onLink={setPadLink}
+      onClose={() => {
+        setShareOpen(false);
+        setShareTo(null);
+      }}
+    />
+  );
   return (
     <div className="space-y-3">
       {!running && togetherOpen && (
@@ -2078,8 +2127,12 @@ export function StreamPanel({
             <Settings2 size={14} />
             {tr("rp_settings", undefined, "Settings")}
           </Button>
+          {paired && !shareOpen && !tvFull && shareButton}
         </div>
       )}
+      {/* While it plays: with its name, above the picture (on a phone it is in the menu). */}
+      {running && !togetherOpen && !shareOpen && !compact && !tvFull && !full && <div className="flex justify-end">{shareButton}</div>}
+      {sharePanel}
       {/* Which PS5 user Start streams as, and the way to a second one for playing on the couch
           (#1041). With several users the Play as picker names it. */}
       {!running && !togetherOpen && paired && (

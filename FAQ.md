@@ -3830,6 +3830,14 @@ Drop the .pkg or .fpkg on the Play picture. By default it installs when you stop
 because an install shares the network with the stream and can make it stutter; **Install now**
 starts it at once. Progress shows in Activity like any install.
 
+**Q: How do I show a friend my PS5's screen?**
+Press **Share your screen** on **Play** (on a phone while it plays: **⋯ › Share your screen**) and
+say who it is for. **Someone on this network** gives a link that any device on your network can
+open. **A friend somewhere else** gives one that works over the internet: they ask, and see nothing
+until you press **Allow**. Send the link; they watch in their browser, up to four at once. Nothing
+needs to be installed, for them or on your PS5, and the link isn't listed anywhere. **Stop sharing**
+ends it. Play has to be set up with your PS5 first (**Play › Set up**).
+
 **Q: Can friends watch me play from their own phones?**
 Yes, from 9.11.0. While the computer plays, open the phone panel on the stream's bar and choose **To watch**: anyone on the same network scans that code and the stream plays in their browser (tap **Sound** for audio), up to four at once. They only watch; **Hand the controller** next to a watcher lets them play, and **Take the controller back** ends it. A watcher's device has to play the stream's video: the computer picks HEVC when it can play it, and a watcher's device that plays only H.264 says so instead of showing the picture. Each watcher gets a full copy of the stream from your computer.
 
