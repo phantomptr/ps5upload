@@ -497,7 +497,7 @@ async fn a_form_nobody_answered_is_not_reported_as_a_no() {
     let server = server();
     for reply in [
         json!({"action": "cancel"}),
-        json!({"action": "accept", "content": {"confirm": "false"}}),
+        json!({"action": "accept", "content": {}}),
     ] {
         let asked = ask_power(&server, "reboot", json!({})).await;
         let back = json!({
@@ -3950,4 +3950,34 @@ async fn package_name_and_convert_tools_send_what_their_routes_read() {
     assert_eq!(hints("convert_archive_free_check"), (true, false));
     assert_eq!(hints("install_pkg_rename"), (false, true));
     assert_eq!(hints("convert_ampr_emu_to_console"), (false, true));
+}
+
+/// A question for a call that is refused anyway would waste the person's yes.
+#[tokio::test]
+async fn a_request_that_is_refused_anyway_is_not_asked_about_first() {
+    let server = server();
+    for path in ["/api/mcp/access", "/api/x/../y"] {
+        let params = json!({
+            "name": "api_request",
+            "arguments": {"method": "PUT", "path": path},
+            "_meta": {
+                META_PROTOCOL_VERSION: MODERN_VERSION,
+                META_CLIENT_CAPABILITIES: {"elicitation": {"form": {}}},
+            },
+        });
+        let headers = [
+            ("MCP-Protocol-Version", MODERN_VERSION),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "api_request"),
+        ];
+        let answer = server
+            .post(
+                &headers,
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}),
+            )
+            .await;
+        let result = &answer.body["result"];
+        assert_eq!(result["isError"], true, "{path}: {result}");
+        assert!(result.get("inputRequests").is_none(), "{path}: {result}");
+    }
 }

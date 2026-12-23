@@ -139,7 +139,7 @@ impl ToolDef {
     }
 
     /// Can change something: refused, and left out of the list, when agents may only look.
-    fn changes_things(&self) -> bool {
+    pub(crate) fn changes_things(&self) -> bool {
         matches!(self.kind, Kind::Write { .. } | Kind::Destructive { .. })
     }
 }
@@ -163,7 +163,8 @@ pub(crate) fn list(read_only: bool) -> Value {
     json!({ "tools": tools })
 }
 
-/// Why a call will not run, before anyone is asked about it: read-only mode, or wrong arguments.
+/// Why a call will not run, before anyone is asked about it: read-only mode, wrong arguments, or a
+/// request that is never made.
 pub(crate) fn refused(
     tool: &ToolDef,
     state: &McpState,
@@ -178,9 +179,13 @@ pub(crate) fn refused(
             super::access::refusal(state.access().locked())
         )));
     }
-    check_arguments(&tool.schema, arguments)
-        .err()
-        .map(ToolOutput::error)
+    if let Err(problem) = check_arguments(&tool.schema, arguments) {
+        return Some(ToolOutput::error(problem));
+    }
+    if tool.name == "api_request" {
+        return api::refused(state, arguments);
+    }
+    None
 }
 
 /// Runs a tool: checks read-only mode and the arguments, then the tool itself.

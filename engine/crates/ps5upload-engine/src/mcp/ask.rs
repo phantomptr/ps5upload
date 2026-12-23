@@ -8,6 +8,10 @@
 //! An approval is a random ticket kept here, not signed data the client carries: it holds for one
 //! run of exactly the call that was shown (tool and arguments), from the same address, for five
 //! minutes.
+//!
+//! The form's box comes ticked: sending the form is the yes. Unticked and required, it left people
+//! stuck in front of an Accept that did nothing. It is still required, and has to come back as true:
+//! an app that says "accept" without having shown a form sends no box (#1315).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -46,6 +50,26 @@ const ASKS: [&str; 11] = [
     "shell_run",
 ];
 
+/// Asked about only with this argument set, and what it takes away then.
+const ASKS_WITH: [(&str, &str, &str); 7] = [
+    ("files_copy", "overwrite", REPLACES),
+    ("files_download_url", "overwrite", REPLACES),
+    ("files_extract", "free", "The archive is deleted."),
+    ("files_extract", "replace", REPLACES),
+    ("files_move", "overwrite", REPLACES),
+    (
+        "install_pkg",
+        "allow_destructive_reinstall",
+        "The installed game is removed first.",
+    ),
+    (
+        "install_pkg",
+        "delete_source_copy_after",
+        "The package on the PS5 is deleted afterwards.",
+    ),
+];
+const REPLACES: &str = "What is already there is replaced.";
+
 struct Ticket {
     digest: [u8; 32],
     at: Instant,
@@ -75,6 +99,8 @@ pub(crate) enum Verdict {
 pub(crate) enum NoAnswer {
     /// `cancel`: closed without a choice, or the client gave up by itself.
     Cancelled,
+    /// `accept` without the field that says what was allowed.
+    Incomplete,
     /// No action the standard knows.
     Unreadable,
 }
@@ -83,19 +109,19 @@ impl NoAnswer {
     pub(crate) fn for_log(self) -> &'static str {
         match self {
             Self::Cancelled => "cancelled",
+            Self::Incomplete => "accepted without the \"confirm\" field",
             Self::Unreadable => "not an answer the standard knows",
         }
     }
 }
 
-/// Accept is a yes: the form has nothing to fill in. Up to 13.1.57 it had a box to tick first, and
-/// Accept did nothing until it was. An answer that says no in that box is still a no.
+/// Only a sent form with the box ticked is a yes; everything else keeps the tool from running.
 fn verdict_of(answer: &Value) -> Verdict {
     match answer.get("action").and_then(Value::as_str) {
         Some("accept") => match answer.get("content").and_then(|c| c.get(KEY)) {
-            None | Some(Value::Bool(true)) => Verdict::Run,
+            Some(Value::Bool(true)) => Verdict::Run,
             Some(Value::Bool(false)) => Verdict::Declined,
-            Some(_) => Verdict::Unanswered(NoAnswer::Unreadable),
+            _ => Verdict::Unanswered(NoAnswer::Incomplete),
         },
         Some("decline") => Verdict::Declined,
         Some("cancel") => Verdict::Unanswered(NoAnswer::Cancelled),
@@ -136,7 +162,7 @@ impl Asks {
             }
             // Spent, too old, or for another call: ask again.
         }
-        Verdict::Ask(self.question(title, arguments, digest))
+        Verdict::Ask(self.question(tool, title, arguments, digest))
     }
 
     /// Uses the ticket up, whatever the answer was.
@@ -146,7 +172,13 @@ impl Asks {
             .is_some_and(|t| t.digest == *digest && t.at.elapsed() < TTL)
     }
 
-    fn question(&self, title: &str, arguments: &Map<String, Value>, digest: [u8; 32]) -> Value {
+    fn question(
+        &self,
+        tool: &str,
+        title: &str,
+        arguments: &Map<String, Value>,
+        digest: [u8; 32],
+    ) -> Value {
         let state = random_id();
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         open.retain(|_, t| t.at.elapsed() < TTL);
@@ -172,13 +204,13 @@ impl Asks {
                 "method": "elicitation/create",
                 "params": {
                     "mode": "form",
-                    "message": format!(
-                        "An AI agent wants to do this on your PS5: {title}.\n{}\nAccept allows it once.",
-                        shown(arguments)
-                    ),
+                    "message": message(tool, title, arguments),
                     "requestedSchema": {
                         "type": "object",
-                        "properties": {},
+                        "properties": { KEY: {
+                            "type": "boolean", "title": "Allow it once", "default": true,
+                        } },
+                        "required": [KEY],
                     },
                 },
             }},
@@ -187,13 +219,52 @@ impl Asks {
     }
 }
 
+/// What the person reads. The PS5 and what is lost come first: an app may show only a few lines.
+fn message(tool: &str, title: &str, arguments: &Map<String, Value>) -> String {
+    let mut rest = arguments.clone();
+    let on = match rest.remove("console").as_ref().and_then(Value::as_str) {
+        Some(console) => format!(
+            "your PS5 ({})",
+            shortened(&console.replace(['\n', '\r'], " "))
+        ),
+        None => "your PS5".to_string(),
+    };
+    let mut loses: Vec<_> = losses(tool, arguments).collect();
+    loses.dedup();
+    let loses: String = loses.iter().map(|l| format!(" {l}")).collect();
+    format!(
+        "An AI agent wants to do this on {on}: {title}.{loses}\n{}",
+        shown(&rest)
+    )
+    .trim_end()
+    .to_string()
+}
+
+fn losses<'a>(
+    tool: &'a str,
+    arguments: &'a Map<String, Value>,
+) -> impl Iterator<Item = &'static str> + 'a {
+    // An install on the queue carries the install's own options in its `request`.
+    let queued = (tool == "queue_add"
+        && arguments.get("kind").and_then(Value::as_str) == Some("install"))
+    .then(|| arguments.get("request")?.get("options")?.as_object())
+    .flatten();
+    let (tool, arguments) = queued.map_or((tool, arguments), |request| ("install_pkg", request));
+    ASKS_WITH
+        .iter()
+        .filter(move |(name, flag, _)| {
+            *name == tool && arguments.get(*flag).and_then(Value::as_bool) == Some(true)
+        })
+        .map(|(_, _, loses)| *loses)
+}
+
 /// `api_request` reaches every route, so anything but a read through it is asked about too.
 fn worth_asking(tool: &str, arguments: &Map<String, Value>) -> bool {
     if tool == "api_request" {
         let method = arguments.get("method").and_then(Value::as_str);
         return method.is_some_and(|m| !m.trim().eq_ignore_ascii_case("GET"));
     }
-    ASKS.contains(&tool)
+    ASKS.contains(&tool) || losses(tool, arguments).next().is_some()
 }
 
 /// Whether this request's client can show a form. An empty `elicitation` object means form mode.
@@ -358,9 +429,10 @@ mod tests {
             message.contains("/data/a") && message.contains("192.168.1.2"),
             "{message}"
         );
-        // Nothing to fill in: a box that had to be ticked first left Accept dead.
+        // Ticked already: a box that had to be ticked first left Accept dead.
         let form = &q["inputRequests"]["confirm"]["params"]["requestedSchema"];
-        assert_eq!(*form, json!({"type": "object", "properties": {}}));
+        assert_eq!(form["properties"]["confirm"]["default"], true);
+        assert_eq!(form["required"], json!(["confirm"]));
         assert_eq!(
             reply(&asks, &a, "me", &q["requestState"], yes()),
             Verdict::Run
@@ -392,7 +464,7 @@ mod tests {
     /// #1315: a form that was closed or never shown was reported as the user's no.
     #[test]
     fn only_a_yes_runs_and_only_a_no_is_called_one() {
-        use NoAnswer::{Cancelled, Unreadable};
+        use NoAnswer::{Cancelled, Incomplete, Unreadable};
         let asks = Asks::new(true);
         let a = args("/data/a");
         for (answer, wanted) in [
@@ -402,11 +474,14 @@ mod tests {
                 Verdict::Declined,
             ),
             (json!({"action": "cancel"}), Verdict::Unanswered(Cancelled)),
-            (json!({"action": "accept"}), Verdict::Run),
-            (json!({"action": "accept", "content": {}}), Verdict::Run),
+            (json!({"action": "accept"}), Verdict::Unanswered(Incomplete)),
             (
-                json!({"action": "accept", "content": {"confirm": "false"}}),
-                Verdict::Unanswered(Unreadable),
+                json!({"action": "accept", "content": {}}),
+                Verdict::Unanswered(Incomplete),
+            ),
+            (
+                json!({"action": "accept", "content": {"confirm": "true"}}),
+                Verdict::Unanswered(Incomplete),
             ),
             (json!({}), Verdict::Unanswered(Unreadable)),
             (json!("yes"), Verdict::Unanswered(Unreadable)),
@@ -482,10 +557,53 @@ mod tests {
     }
 
     #[test]
+    fn what_takes_something_away_is_asked_about_only_then_and_says_so() {
+        let of = |v: Value| v.as_object().unwrap().clone();
+        for (tool, flag, loses) in ASKS_WITH {
+            assert!(worth_asking(tool, &of(json!({ flag: true }))), "{tool}");
+            assert!(!worth_asking(tool, &of(json!({ flag: false }))), "{tool}");
+            assert!(!worth_asking(tool, &of(json!({}))), "{tool}");
+            let text = message(
+                tool,
+                "T",
+                &of(json!({"console": "192.168.1.2", flag: true})),
+            );
+            let first = text.lines().next().unwrap();
+            assert!(
+                first.contains("192.168.1.2") && first.contains(loses),
+                "{text}"
+            );
+        }
+        // The same install through the queue.
+        let queued = |on: bool| {
+            of(json!({"console": "192.168.1.2", "kind": "install",
+                "request": {"source": {}, "options": {"allow_destructive_reinstall": on}}}))
+        };
+        assert!(worth_asking("queue_add", &queued(true)));
+        assert!(!worth_asking("queue_add", &queued(false)));
+        assert_eq!(
+            message(
+                "files_delete",
+                "Delete from a console",
+                &of(json!({"console": "192.168.1.2", "path": "/data/a"}))
+            ),
+            "An AI agent wants to do this on your PS5 (192.168.1.2): Delete from a console.\npath: /data/a"
+        );
+    }
+
+    #[test]
     fn every_tool_named_here_exists_and_is_destructive() {
         for name in ASKS {
             let tool = super::super::tools::find(name).unwrap_or_else(|| panic!("{name}"));
             assert!(tool.is_destructive(), "{name}");
+        }
+        for (name, flag, _) in ASKS_WITH {
+            let tool = super::super::tools::find(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(tool.changes_things(), "{name}");
+            assert_eq!(
+                tool.schema["properties"][flag]["type"], "boolean",
+                "{name}.{flag}"
+            );
         }
     }
 }

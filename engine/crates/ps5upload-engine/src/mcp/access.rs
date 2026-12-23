@@ -197,20 +197,28 @@ fn env_says_yes(value: Option<&str>) -> bool {
     })
 }
 
-/// The saved switch; a missing or unreadable file is the default, full access.
+/// The saved switch. No file is the default, full access. One that is there and can't be read may have
+/// said "only look", so that is what it means until the owner sets the switch again.
 fn load(file: &Path) -> bool {
     match std::fs::read(file) {
         Ok(bytes) => match serde_json::from_slice::<Saved>(&bytes) {
             Ok(saved) => saved.read_only,
             Err(e) => {
                 crate::log_warn!(
-                    "mcp: {} unreadable ({e}): agents can change things",
+                    "mcp: {} unreadable ({e}): agents can only look until the switch is set again",
                     file.display()
                 );
-                false
+                true
             }
         },
-        Err(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            crate::log_warn!(
+                "mcp: {} could not be read ({e}): agents can only look until the switch is set again",
+                file.display()
+            );
+            true
+        }
     }
 }
 
@@ -330,8 +338,9 @@ mod tests {
         assert!(load(&file));
         access.set(false).unwrap();
         assert!(!load(&file));
+        // Damaged: it may have said "only look", so that is what it means.
         std::fs::write(&file, b"not json").unwrap();
-        assert!(!load(&file));
+        assert!(load(&file));
         let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_dir(&dir);
     }
