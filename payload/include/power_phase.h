@@ -160,19 +160,6 @@ static inline int pp_classify_clocks(int64_t real_elapsed_s, int64_t mono_elapse
     return PP_CLK_STEADY;
 }
 
-/* On a wake the monotonic clock can show the rest at once and the wall clock only seconds later (Fat,
- * 13.60: mono +167 s, then real +171 s six seconds on). `owed_s` is how far the wall clock was behind at
- * that wake, `since_s` how long ago it was: a wall clock that now runs ahead by the same amount catches
- * up with that rest and is no second one. A real second rest within the settle minute has a sign of
- * rest first, freezes the monotonic clock too, or has another length. */
-#define PP_CATCH_UP_SLACK_S 15
-static inline int pp_wall_catches_up(int clk, int64_t real_elapsed_s, int64_t mono_elapsed_s, int64_t owed_s,
-                                     int64_t since_s) {
-    int64_t off = real_elapsed_s - mono_elapsed_s - owed_s;
-    return clk == PP_CLK_REST_UNSURE && owed_s > 0 && since_s < PP_SETTLE_S && off <= PP_CATCH_UP_SLACK_S &&
-           off >= -PP_CATCH_UP_SLACK_S;
-}
-
 /* Is it handled as a wake? */
 static inline int pp_clk_is_wake(int clk) { return clk == PP_CLK_REST || clk == PP_CLK_REST_UNSURE; }
 

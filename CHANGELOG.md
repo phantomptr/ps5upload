@@ -35,7 +35,7 @@ What's new in ps5upload, written for humans.
 - **Uploads remember the drive and folder of each PS5,** and say when something doesn't fit. When a drive is full, **Make room** and **Use another drive** are right there.
 - **Less asking.** **Upload** starts at once when nothing is in the way, and **Add to queue** asks before it replaces something. Pick one part of a multi-part game and all its parts are sent.
 - **What next?** A finished game offers **Play** and its page, and the leftover package can be deleted in one press.
-- **Share your screen.** On the **Play** page you get a link to send. Friends watch in their browser, with nothing to install, and each one over the internet needs your **Allow** first.
+- **Share your screen.** On the **Play** page you get a link to send. Friends watch in their browser, with nothing to install, and each one over the internet needs your **Allow** first. You choose first what your friend can do: **Just watch**, or **Play together** in a Play Room.
 - **Rooms are simpler and safer.** Creating one is a single screen. "Your room" no longer opens a room just because you looked at it, and you always see it when a room is Public before it opens. An invite link works for as long as the room is open.
 - **Joining a friend starts with your name and "Play here".** A second player is told to press **PS**, with a button for it.
 - **Play starts when you press it.** From **Home**, TV mode or a game's page the stream starts right away, whichever tab you used last. If the helper isn't running, send it right there and the game starts.
@@ -47,7 +47,6 @@ What's new in ps5upload, written for humans.
 - **Files:** **Move to…** shows a folder's real size and refuses one that won't fit. **Recent** keeps the folders you went to, not every step on the way, and the path box suggests folders.
 - **Workshop** points to a game image when a package would be too big to start, and warns when a game needs a newer firmware.
 - **Clean Up** lists your installed games by size, with when each was last played.
-- **Waking a PS5 counts once.** The PS5's log could show one wake from rest mode as two.
 - **Website: a new look.** A small racing game runs live on a TV, a laptop and a phone at the top of the page, and you can steer it. The menu fits on small laptops, phones have one too, and the feature list has eight newer features.
 - **AI apps that refuse by themselves (#1315).** Some AI apps answer "no" at once without showing you the question. PS5Upload now says so, instead of "the user said no", and the log shows what the app sent back.
 - **"Agents can change things" stays off if its settings file is damaged.** Until now a damaged file gave AI apps full access.
