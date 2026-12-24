@@ -53,6 +53,10 @@ pub fn is_payload_file_name(path: &str) -> bool {
 /// loader waits. The call itself is bounded at 2 s once a session exists; finding out there is
 /// no session can take a few seconds more.
 pub const EVICT_BUDGET: Duration = Duration::from_secs(5);
+/// How long a running helper that gives no answer to the stop call is asked again, and how often. Longer
+/// than a failed session is remembered (ps5upload-ava1 `PROBED_REFUSAL_TTL`, 12 s).
+const ASK_AGAIN_FOR: Duration = Duration::from_secs(14);
+const ASK_AGAIN_EVERY: Duration = Duration::from_millis(500);
 /// Grace period for FreeBSD to recycle :9120 after the old helper exits.
 pub const EVICT_GRACE: Duration = Duration::from_millis(600);
 /// The helper's own port. While it accepts connections, the old helper has not finished stopping.
@@ -587,6 +591,54 @@ fn connect_evict_stream_within(
     Ok(bytes.len() as u64)
 }
 
+/// The stop call to `host`'s helper, at most [`EVICT_BUDGET`] a time. `up`: a helper runs there, so a
+/// call without an answer is made again for a while. One that has just started may not take
+/// sessions yet, and a failure to reach it a moment ago is remembered and answers for it: it was
+/// never asked, and its end was then waited for 95 s.
+fn ask_to_stop(host: &str, if_idle: bool, up: bool) -> ShutdownOutcome {
+    ask_to_stop_with(
+        up,
+        || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let h = host.to_string();
+            std::thread::spawn(move || {
+                let _ = tx.send(shutdown_running_payload_with(&h, if_idle));
+            });
+            rx.recv_timeout(EVICT_BUDGET)
+                .unwrap_or(ShutdownOutcome::NoAnswer)
+        },
+        || {
+            port_is_open(
+                &join_host_port(host, HELPER_PORT),
+                Duration::from_millis(800),
+            )
+        },
+        ASK_AGAIN_FOR,
+        ASK_AGAIN_EVERY,
+    )
+}
+
+fn ask_to_stop_with(
+    up: bool,
+    mut ask: impl FnMut() -> ShutdownOutcome,
+    mut still_up: impl FnMut() -> bool,
+    limit: Duration,
+    every: Duration,
+) -> ShutdownOutcome {
+    let started = std::time::Instant::now();
+    loop {
+        let outcome = ask();
+        if outcome != ShutdownOutcome::NoAnswer || !up || started.elapsed() >= limit {
+            return outcome;
+        }
+        std::thread::sleep(every);
+        // Its port closed: it is stopping (one may exit before it replies).
+        if !still_up() {
+            return outcome;
+        }
+    }
+}
+
 /// [`shutdown_running_payload`], given at most [`EVICT_BUDGET`] (the connection to the loader is
 /// waiting), then [`EVICT_GRACE`] for the port to free. An answer that comes later changes
 /// nothing: a new helper that finds an old one alive takes over by itself.
@@ -599,16 +651,11 @@ fn evict_running_helper(host: String) {
             &join_host_port(&host, HELPER_PORT),
             Duration::from_millis(800),
         );
-    let (tx, rx) = std::sync::mpsc::channel();
-    let h = host.clone();
-    std::thread::spawn(move || {
-        let _ = tx.send(shutdown_running_payload(&h));
-    });
-    let answered = rx.recv_timeout(EVICT_BUDGET);
+    let outcome = ask_to_stop(&host, false, was_up);
     std::thread::sleep(EVICT_GRACE);
     // Only a helper that agreed to stop is waited for. A call that came back without an answer
     // (nothing runs there) used to wait 15 s all the same (#1266).
-    if was_up || matches!(answered, Ok(Ok(true))) {
+    if was_up || outcome == ShutdownOutcome::Acked {
         wait_old_helper_gone(&host, life);
     }
 }
@@ -966,17 +1013,12 @@ fn evict_running_helper_with(host: &str, evict: Evict) -> Result<(), String> {
         return Ok(());
     }
     let life = has_life_port(host);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let h = host.to_string();
-    std::thread::spawn(move || {
-        let _ = tx.send(shutdown_running_payload_with(&h, true));
-    });
-    let outcome = rx.recv_timeout(EVICT_BUDGET);
-    if let Ok(ShutdownOutcome::Busy(why)) = outcome {
+    let outcome = ask_to_stop(host, true, life);
+    if let ShutdownOutcome::Busy(why) = outcome {
         return Err(format!("{HELPER_BUSY_TOKEN}: {why}"));
     }
     std::thread::sleep(EVICT_GRACE);
-    if matches!(outcome, Ok(ShutdownOutcome::Acked)) {
+    if outcome == ShutdownOutcome::Acked {
         wait_old_helper_gone(host, life);
     }
     Ok(())
@@ -1948,6 +1990,35 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.starts_with("cannot resolve"), "{e}");
+    }
+
+    #[test]
+    fn a_running_helper_that_gave_no_answer_is_asked_again() {
+        use ShutdownOutcome::{Acked, Busy, NoAnswer};
+        let ask = |up: bool, answers: Vec<ShutdownOutcome>, open: bool| {
+            let mut n = 0;
+            let out = ask_to_stop_with(
+                up,
+                || {
+                    n += 1;
+                    answers[(n - 1).min(answers.len() - 1)].clone()
+                },
+                || open,
+                Duration::from_millis(40),
+                Duration::from_millis(5),
+            );
+            (out, n)
+        };
+        assert_eq!(ask(true, vec![NoAnswer, NoAnswer, Acked], true), (Acked, 3));
+        assert_eq!(
+            ask(true, vec![NoAnswer, Busy("x".into())], true),
+            (Busy("x".into()), 2)
+        );
+        // Nothing runs there, or it is on its way out: once is enough.
+        assert_eq!(ask(false, vec![NoAnswer], true), (NoAnswer, 1));
+        assert_eq!(ask(true, vec![NoAnswer], false), (NoAnswer, 1));
+        // For good: it ends.
+        assert_eq!(ask(true, vec![NoAnswer], true).0, NoAnswer);
     }
 
     /// The app finds its own sentence by this word (client/src/api/ps5.ts).
