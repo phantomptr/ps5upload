@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Installing right after you switch the PS5 on works.** In the first two minutes after the start, an install on the PS5's own page or from parts could end with "pkg_install_daemon_not_up": the helper waited 20 seconds for the installer, which takes 25 then. It needs the new helper.
+- **A payload file sent to a VPN's address is no longer reported as sent.** The app tells you that the address isn't your PS5, as it already did for the helper.
 - **For scripts and AI apps:** a PS5's setting **Update the PS5 helper automatically** can be read and changed like the others (`auto_update_helper`).
 
 ## 14.0.0

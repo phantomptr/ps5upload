@@ -1036,6 +1036,12 @@ pub fn send_payload_image_with(
     } else {
         image
     };
+    if resolve_within(host, &join_host_port(host, port)).is_ok_and(|to| {
+        to.iter()
+            .any(|a| crate::discover::answers_everything(a.ip()))
+    }) {
+        return Err(SendFailure::Invalid(not_a_console(host)));
+    }
     // A homebrew enabler that replaces the loader may be starting: wait for it first, so this
     // does not land on a loader about to be replaced (`nexhen`).
     let patient = port == PS5_LOADER_PORT && settle_for_loader(host);
@@ -1086,6 +1092,14 @@ pub fn send_payload_image_with(
         }
         Err(e) => Err(e),
     }
+}
+
+/// A VPN's own server and the like: it takes a connection on every port and swallows what comes, so
+/// a payload "sent" there reached no PS5. The app says the rest by the token.
+fn not_a_console(host: &str) -> String {
+    format!(
+        "not_a_console: {host} answers on every port, so it isn't a PS5 (a VPN?); nothing was sent"
+    )
 }
 
 /// Whether a helper still runs on `host`: it listens, or its process has not ended yet.
@@ -1934,6 +1948,14 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.starts_with("cannot resolve"), "{e}");
+    }
+
+    /// The app finds its own sentence by this word (client/src/api/ps5.ts).
+    #[test]
+    fn a_send_to_something_that_is_no_console_is_named() {
+        let m = not_a_console("10.2.0.1");
+        assert!(m.starts_with("not_a_console: 10.2.0.1 "), "{m}");
+        assert!(m.ends_with("nothing was sent"), "{m}");
     }
 
     #[test]

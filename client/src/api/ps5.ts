@@ -670,7 +670,18 @@ export async function sendPayload(
         retryAfterMs: typeof resp.retry_after_ms === "number" ? resp.retry_after_ms : null,
       });
     }
-    throw new Error(resp.error ?? resp.status ?? "payload_send failed");
+    const why = resp.error ?? resp.status ?? "payload_send failed";
+    // The address takes a connection on every port (a VPN's own server): nothing was sent.
+    if (/\bnot_a_console\b/.test(why)) {
+      throw new Error(
+        trStatic(
+          "connection_not_a_ps5",
+          "{host} answers on every port, so it isn't your PS5. It is probably a VPN. Enter your PS5's own IP address: on the PS5, open Settings › Network › View Connection Status.",
+          { host: hostOf(ip) },
+        ),
+      );
+    }
+    throw new Error(why);
   }
   return {
     viaPayloadManager: resp?.via_payload_manager === true || sentViaPayloadManager(resp?.status),
