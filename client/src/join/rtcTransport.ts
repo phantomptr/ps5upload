@@ -152,6 +152,8 @@ export function usefulCandidate(line: string): boolean {
  *  answered: try again after this long, for at most HUB_BACK_FOR_MS. The hosts reconnect and open
  *  their rooms again within seconds, so a `no_room` in that time means "not back yet". */
 export const HUB_BACK_WAIT_MS = 1_500;
+/** How long a closed connection may still deliver what was sent before (letLastWordsOut). */
+const LAST_WORDS_MS = 1_000;
 export const HUB_BACK_FOR_MS = 20_000;
 
 /** What `new` gives: the parts of WebSocket the session uses. */
@@ -758,6 +760,7 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
 
     close(): void {
       if (this.readyState === 3) return;
+      this.letLastWordsOut();
       this.teardown();
       this.emitClose(1000, "", true);
     }
@@ -803,6 +806,22 @@ export function rtcTransport(inv: InternetInvite, o: RtcTransportOptions = {}): 
       this.clearTimer();
       this.leaveHub();
       this.closePeer();
+    }
+
+    /** What was sent just before (a guest's "leave") still has to go: closing the channel waits for
+     *  it, closing the connection drops it, and the host then kept the guest's place as
+     *  "reconnecting". So the connection goes a moment after the channel, with nothing sent on it. */
+    private letLastWordsOut(): void {
+      const pc = this.pc;
+      const dc = this.dc;
+      if (!pc || dc?.readyState !== "open") return;
+      this.pc = null;
+      try {
+        for (const s of pc.getSenders?.() ?? []) void s.replaceTrack(null).catch(() => {});
+      } catch {
+        // Nothing was being sent.
+      }
+      setTimeout(() => pc.close(), LAST_WORDS_MS);
     }
 
     private closePeer(): void {

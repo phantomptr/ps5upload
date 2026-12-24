@@ -592,7 +592,11 @@ export function CommandPalette() {
                       // The list is driven with the arrow keys from the search
                       // field; as Tab stops the rows were 40-odd extra presses.
                       tabIndex={-1}
-                      onMouseEnter={() => setActiveIdx(flatIdx)}
+                      // Only a pointer that moves picks a row: one that rests where the list
+                      // appears did too, and Enter then ran that row instead of the first match.
+                      onMouseMove={(e) => {
+                        if (e.movementX || e.movementY) setActiveIdx(flatIdx);
+                      }}
                       onClick={() => void c.run()}
                       className={`flex w-full items-center gap-2 rounded-full px-4 py-2 text-start text-sm ${
                         isActive

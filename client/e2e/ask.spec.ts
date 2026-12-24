@@ -81,6 +81,22 @@ test("a game opens its page, a word that is no task searches as before", async (
   await expect(page).toHaveURL(/\/settings/);
 });
 
+test("a pointer that only rests where the results appear picks none of them", async ({ page }) => {
+  const { field } = await open(page);
+  await field.fill("settings");
+  const rows = page.getByRole("dialog").locator("button.rounded-full");
+  const last = (await rows.last().boundingBox())!;
+  await page.keyboard.press("Escape");
+  await page.mouse.move(last.x + 40, last.y + last.height / 2);
+  await page.keyboard.press("Control+k");
+  await field.fill("settings");
+  await expect(rows.first()).toHaveClass(/font-medium/);
+  await page.waitForTimeout(300);
+  await expect(rows.first()).toHaveClass(/font-medium/);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/settings/);
+});
+
 test("it fits on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const { field } = await open(page);

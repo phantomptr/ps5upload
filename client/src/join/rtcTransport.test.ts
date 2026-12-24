@@ -672,6 +672,24 @@ describe("the WebRTC transport", () => {
     c3.stop();
   });
 
+  it("leaving is said before the connection goes, not cut off with it", async () => {
+    const c = client();
+    c.start();
+    const { hub, pc, dc } = await connect(0);
+    hub.say({ t: "signal", from: "host", data: answer() });
+    await vi.advanceTimersByTimeAsync(0);
+    dc.open();
+    dc.recv(JSON.stringify({ stage: "joined", player: 2, token: "TOKEN-1", hevc: false }));
+    c.leave();
+    expect(dc.texts[dc.texts.length - 1]).toEqual({ leave: 1 });
+    // The channel closes at once (it delivers what it holds first); the connection waits for that.
+    expect(dc.readyState).toBe("closed");
+    expect(pc.closed).toBe(false);
+    expect(stages[stages.length - 1]).toEqual({ kind: "ended", why: "left" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(pc.closed).toBe(true);
+  });
+
   it("a channel drop re-signals through the hub and resumes with the token", async () => {
     const c = client();
     c.start();
