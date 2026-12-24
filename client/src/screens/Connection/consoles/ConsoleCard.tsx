@@ -155,9 +155,9 @@ export function autoUpdateNote(tr: Translator, view: AutoUpdateView | undefined)
       );
     case "loader-closed":
       return tr(
-        "helper_auto_wait_loader",
+        "helper_auto_wait_loader_v2",
         undefined,
-        "Can't update the helper by itself: the PS5's payload loader (port 9021) isn't answering. Start the helper from your payload loader on the PS5, or load elfldr and it updates by itself.",
+        "This device can't reach the PS5's loader (port 9021). Start the standard elfldr there, and the helper follows by itself.",
       );
     case "retry-later":
       return tr("helper_auto_retry", undefined, "The last automatic update didn't work. It tries again in a few minutes.");

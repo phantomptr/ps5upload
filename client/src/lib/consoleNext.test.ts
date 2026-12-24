@@ -34,7 +34,7 @@ describe("what a console needs next", () => {
     expect(consoleStateOf(at({ ...on, loader: "down" }))).toBe("no-loader");
     expect(consoleStateOf(at({ ...on, loader: "console_starting" }))).toBe("console-starting");
     expect(consoleStateOf(at({ loader: "helper_starting" }))).toBe("helper-starting");
-    expect(consoleNext(at({ ...on, loader: "down" }), tr).next).toContain("Start it on the PS5");
+    expect(consoleNext(at({ ...on, loader: "down" }), tr).next).toContain("Start the standard elfldr on the PS5");
     // A helper on its way needs no press; asleep and stopped still come first.
     expect(consoleNext(at({ loader: "helper_starting" }), tr).action).toBeNull();
     expect(consoleStateOf(at({ power: "rest", loader: "down" }))).toBe("rest");
