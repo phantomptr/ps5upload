@@ -693,7 +693,7 @@ fn open_engine_log(path: &Path) -> Option<Arc<Mutex<EngineLog>>> {
     if len > ENGINE_LOG_MAX_BYTES {
         rotate_engine_log(path);
     }
-    match EngineLog::open(path) {
+    match EngineLog::open_with_requests(path) {
         Ok(log) => Some(Arc::new(Mutex::new(log))),
         Err(e) => {
             log_line(format_args!(
@@ -750,6 +750,24 @@ struct EngineLog {
     /// further on. Tried again on every line, a failed rotation shifted the older files along each
     /// time (deleting the oldest) and cost a reopen per line.
     rotate_at: u64,
+    /// Where the lines of single requests go (`is_request_line`); None in that file itself.
+    requests: Option<Box<EngineLog>>,
+}
+
+/// The file beside `engine.log` for the engine's line per request. During a long upload the app
+/// asks several times a second: in engine.log those lines pushed out everything else within four
+/// hours, so a report about a 10-hour upload had lost why it started over.
+fn requests_log_path(engine_log: &Path) -> PathBuf {
+    engine_log.with_file_name("engine-requests.log")
+}
+
+/// The engine's access log: `[engine:debug] ts=... [api] GET /api/x -> 200 (0ms)`. A failed
+/// request is a warning besides, which stays in engine.log.
+fn is_request_line(line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix("[engine:debug] ts=")
+        .and_then(|rest| rest.split_once(' '))
+        .is_some_and(|(_, rest)| rest.starts_with("[api] "))
 }
 
 impl EngineLog {
@@ -764,12 +782,24 @@ impl EngineLog {
             file,
             len,
             rotate_at: ENGINE_LOG_MAX_BYTES,
+            requests: None,
         })
+    }
+
+    /// `engine.log` with the file for single requests beside it. Without that one, their lines
+    /// go to engine.log as before.
+    fn open_with_requests(path: &Path) -> std::io::Result<Self> {
+        let mut log = Self::open(path)?;
+        log.requests = Self::open(&requests_log_path(path)).ok().map(Box::new);
+        Ok(log)
     }
 
     /// Append one line (a newline is added) and rotate when the cap is passed.
     fn write_line(&mut self, line: &str) {
         use std::io::Write;
+        if let Some(requests) = self.requests.as_mut().filter(|_| is_request_line(line)) {
+            return requests.write_line(line);
+        }
         let _ = writeln!(self.file, "{line}");
         let _ = self.file.flush();
         self.len = self.len.saturating_add(line.len() as u64 + 1);
@@ -780,7 +810,10 @@ impl EngineLog {
                 return;
             }
             match Self::open(&self.path) {
-                Ok(next) => *self = next,
+                Ok(next) => {
+                    let requests = self.requests.take();
+                    *self = Self { requests, ..next };
+                }
                 Err(e) => {
                     log_line(format_args!(
                         "[engine-log] reopen {} after rotation failed: {e}",
@@ -1594,6 +1627,35 @@ mod shell_note_tests {
         );
         // Not a line of the engine's own: the pipe tags it as it does a panic.
         assert!(!line_is_pre_tagged(&shell_note_line("x", 1)));
+    }
+
+    /// Requests have a file of their own, however many there are, and still after engine.log
+    /// rolled over; a failed request's warning stays where the other problems are.
+    #[test]
+    fn requests_never_push_other_lines_out_of_the_engine_log() {
+        let dir = crate::test_tmp::temp_path(format!("ps5upload-reqlog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("engine.log");
+        let request = "[engine:debug] ts=1798133052773 [api] GET /api/jobs/x -> 200 (0ms)";
+        let mut log = EngineLog::open_with_requests(&path).unwrap();
+        log.write_line("[engine:info] ts=1 [transfer] why it started over");
+        for _ in 0..(ENGINE_LOG_MAX_BYTES as usize / request.len() * 7) {
+            log.write_line(request);
+        }
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        assert_eq!(read(&path).lines().count(), 1);
+        assert!(read(&requests_log_path(&path)).contains(request));
+
+        log.write_line(&"x".repeat(ENGINE_LOG_MAX_BYTES as usize));
+        log.write_line(request);
+        log.write_line("[engine:warn] ts=2 GET /api/ps5/status -> 502 (6053ms)");
+        assert_eq!(
+            read(&path),
+            "[engine:warn] ts=2 GET /api/ps5/status -> 502 (6053ms)\n"
+        );
+        drop(log);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

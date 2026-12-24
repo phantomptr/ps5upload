@@ -8,6 +8,7 @@ What's new in ps5upload, written for humans.
 
 - **When Send helper can't reach port 9021 on the PS5,** the app now names the usual reason: some autoloaders start an elfldr that takes payloads only from the PS5 itself. Start the standard elfldr in Payload Manager, then send the helper again. Until now the app said that the loader wasn't running (#1333, #1335).
 - **A warning before a PS4 game that can crash the PS5:** some PS4 packages contain a version of the file `dlcldr.prx` that has crashed a PS5 on firmware 13.42 and 13.60 as the game started. The game's page now names such copies, and the Install list marks them "check package". Scan your folders again once to see it (#1336, thank you @r4yan2).
+- **Bug reports after a long upload:** they now still hold what went wrong hours ago. Lines about single requests had filled the log and pushed it out.
 
 ## 14.0.2
 

@@ -583,6 +583,15 @@ fn assemble_zip_at(
                 dirs.engine.join("engine.log.old.4"),
                 "logs/engine.log.old.4",
             ),
+            // The engine's line per request, apart so it never pushes the others out.
+            (
+                dirs.engine.join("engine-requests.log"),
+                "logs/engine-requests.log",
+            ),
+            (
+                dirs.engine.join("engine-requests.log.old"),
+                "logs/engine-requests.log.old",
+            ),
             // The desktop updater's own steps (#611), beside the engine folder.
             (
                 dirs.engine.with_file_name("updates").join("update.log"),
@@ -883,6 +892,8 @@ diagnostics to help debug an issue — no games or app data.\n\
                        (one JSON object per line: ts, level, source, message).\n\
   logs/engine.log      Full transfer-engine log (crash-survivable); .old and\n\
                        .old.2 to .old.4 are the earlier parts, newest first.\n\
+  logs/engine-requests.log  One line per request to the engine; .old is the\n\
+                       part before.\n\
   crash-reports/       Auto-collected crash/error reports.\n\
   ps5/klog.txt         PS5 /dev/klog tail (kernel log).\n\
   ps5/syslog.txt       PS5 kern.msgbuf tail.\n\
