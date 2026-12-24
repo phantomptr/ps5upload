@@ -2103,7 +2103,12 @@ mod tests {
         use std::cell::Cell;
         let ms = Duration::from_millis;
         // `helper`/`life`: when each port is open, by the count of looks at 9120 so far.
-        let run = |helper: fn(u32) -> bool, life: fn(u32) -> bool, another: fn(u32) -> bool| {
+        // Time enough on the slowest computer, but where the limit itself is what ends it.
+        let long = ms(60_000);
+        let run = |helper: fn(u32) -> bool,
+                   life: fn(u32) -> bool,
+                   another: fn(u32) -> bool,
+                   limit: Duration| {
             let n = Cell::new(0);
             wait_ports_closed(
                 |port| {
@@ -2115,23 +2120,29 @@ mod tests {
                     }
                 },
                 || another(n.get()),
-                ms(60),
-                ms(60),
+                limit,
+                limit,
                 ms(1),
             )
         };
         // The ordinary end: 9120 closes, then the process ends.
         assert_eq!(
-            run(|n| n < 3, |n| n < 6, |_| false),
+            run(|n| n < 3, |n| n < 6, |_| false, long),
             (OldHelper::Gone, true, true)
         );
         // 9120 closed and opened again while the "still running" port never looked closed.
-        assert_eq!(run(|n| n != 3, |_| true, |_| false).0, OldHelper::Replaced);
+        assert_eq!(
+            run(|n| n != 3, |_| true, |_| false, long).0,
+            OldHelper::Replaced
+        );
         // Both gaps were missed: the helper that answers says another number.
-        assert_eq!(run(|_| true, |_| true, |n| n >= 4).0, OldHelper::Replaced);
+        assert_eq!(
+            run(|_| true, |_| true, |n| n >= 4, long).0,
+            OldHelper::Replaced
+        );
         // One that never ends: the limit does.
         assert_eq!(
-            run(|_| true, |_| true, |_| false),
+            run(|_| true, |_| true, |_| false, ms(20)),
             (OldHelper::Gone, false, false)
         );
     }
@@ -2139,7 +2150,9 @@ mod tests {
     #[test]
     fn a_running_helper_that_gave_no_answer_is_asked_again() {
         use ShutdownOutcome::{Acked, Busy, NoAnswer};
-        let ask = |up: bool, answers: Vec<ShutdownOutcome>, open: bool| {
+        // Time enough on the slowest computer, but where the limit itself is what ends it.
+        let long = Duration::from_secs(60);
+        let ask = |up: bool, answers: Vec<ShutdownOutcome>, open: bool, limit: Duration| {
             let mut n = 0;
             let out = ask_to_stop_with(
                 up,
@@ -2148,21 +2161,27 @@ mod tests {
                     answers[(n - 1).min(answers.len() - 1)].clone()
                 },
                 || open,
-                Duration::from_millis(40),
+                limit,
                 Duration::from_millis(5),
             );
             (out, n)
         };
-        assert_eq!(ask(true, vec![NoAnswer, NoAnswer, Acked], true), (Acked, 3));
         assert_eq!(
-            ask(true, vec![NoAnswer, Busy("x".into())], true),
+            ask(true, vec![NoAnswer, NoAnswer, Acked], true, long),
+            (Acked, 3)
+        );
+        assert_eq!(
+            ask(true, vec![NoAnswer, Busy("x".into())], true, long),
             (Busy("x".into()), 2)
         );
         // Nothing runs there, or it is on its way out: once is enough.
-        assert_eq!(ask(false, vec![NoAnswer], true), (NoAnswer, 1));
-        assert_eq!(ask(true, vec![NoAnswer], false), (NoAnswer, 1));
+        assert_eq!(ask(false, vec![NoAnswer], true, long), (NoAnswer, 1));
+        assert_eq!(ask(true, vec![NoAnswer], false, long), (NoAnswer, 1));
         // For good: it ends.
-        assert_eq!(ask(true, vec![NoAnswer], true).0, NoAnswer);
+        assert_eq!(
+            ask(true, vec![NoAnswer], true, Duration::from_millis(20)).0,
+            NoAnswer
+        );
     }
 
     /// The app finds its own sentence by this word (client/src/api/ps5.ts).
