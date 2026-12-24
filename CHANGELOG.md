@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.0
 
 **Before you update**
 - **14.0.0 has been tested on computers and in browsers, and only a little on a real PS5.** On a PS5 Pro and a PS5 we only tried finding them on the network. If something goes wrong on yours, please send a bug report.
