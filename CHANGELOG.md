@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.2
 
 - **The app opens again on older Macs, iPhones and iPads.** Since 14.0.0 it showed only a black window on macOS 11, 12 and 13.0 to 13.2, and on iOS and iPadOS 15.0 to 16.3. A newer Safari did not help on a Mac, because apps use the one that belongs to macOS. The built-in update can't start there, so please download this version by hand. Tested with the engine of Safari 15.4, not on such a Mac or iPhone.
 - **If the app can't start, it says why at once** instead of leaving the window black.
