@@ -55,8 +55,10 @@
     box = d.createElement("div");
     box.id = "ps5u-boot-notice";
     box.setAttribute("role", "alert");
+    // Fixed over the page: #root is as high as the window even while it is empty, so a box after it
+    // in the flow was below the visible area and the window stayed black (#1332).
     box.style.cssText =
-      "font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:560px;margin:10vh auto;padding:24px;color:#111;background:#fff;border:1px solid #ccc;border-radius:8px";
+      "position:fixed;z-index:2147483647;top:10vh;left:16px;right:16px;max-height:80vh;overflow:auto;box-sizing:border-box;font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#111;background:#fff;border:1px solid #ccc;border-radius:8px";
     var h = d.createElement("h1");
     h.style.cssText = "font-size:20px;margin:0 0 12px";
     h.appendChild(d.createTextNode("PS5 Upload cannot start in this web view"));
