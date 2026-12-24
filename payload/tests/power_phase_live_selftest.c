@@ -110,9 +110,18 @@ int main(void) {
     power_phase_assume_wake(0);
     check(power_phase_current() == PP_NORMAL && !power_phase_quiet(), "taken back: work at once");
 
+    check(!power_phase_falling_asleep(), "nothing asked: work is taken on");
     power_phase_note_off();
     check(power_phase_current() == PP_GOING_DOWN && power_phase_quiet(), "restart request: going down");
+    check(power_phase_falling_asleep(), "restart request: nothing new is taken on");
+    power_phase_rest_refused();
+    check(!power_phase_falling_asleep(), "the console said no: work again");
     power_phase_note_standby();
+    check(power_phase_falling_asleep(), "standby request: nothing new is taken on");
+    g_real += 3600;
+    check(!power_phase_falling_asleep(), "woke, the poll has not run yet: work again");
+    g_real -= 3600;
+    check(power_phase_falling_asleep(), "still going down");
     check(power_phase_current() == PP_GOING_DOWN && power_phase_quiet(), "standby request: going down");
     check(g_paused, "standby request: tailnet paused at once");
     check(g_usb_paused, "standby request: the USB adapter daemon stopped at once");

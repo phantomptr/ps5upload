@@ -2,6 +2,7 @@
  * engine trusted through the ELF's trust slot. Pairing opens by itself for 5 minutes
  * only while nothing is paired; otherwise a paired device opens it (pairing.open). */
 #include "ava1_glue.h"
+#include "power_phase.h"
 #include "proc_identity.h"
 #include "app_dump.h"
 #include "archive_extract.h"
@@ -225,12 +226,68 @@ static void titles_event(uint16_t method, const uint8_t *body, uint32_t n) {
     cev_titles_changed(tid, method == AVA1_METHOD_APP_REGISTER ? "registered" : "unregistered");
 }
 
+/* Whether a request starts something new that a console falling asleep must not be given: programs,
+ * mounts, app.db writes, long jobs on a drive. What asks how something goes, ends it or carries it on
+ * is still taken: a save restore between its delete and its write, or a copy whose session was lost
+ * and that is sent again under its id, must not be cut in half by this. */
+static int starts_something(uint16_t method, const uint8_t *body, uint32_t body_len) {
+    const uint8_t *id = NULL;
+    ava1_job_copy_t copy;
+    ava1_job_run_t run;
+    ava1_job_t *j;
+    switch (method) {
+    case AVA1_METHOD_JOB_COPY:
+        if (ava1_job_copy_decode(body, body_len, &copy) == 0) id = copy.job_id;
+        break;
+    case AVA1_METHOD_JOB_RUN:
+        if (ava1_job_run_decode(body, body_len, &run) == 0) id = run.job_id;
+        break;
+    case AVA1_METHOD_C2C_SEND:
+    case AVA1_METHOD_DISK_CALIBRATE:
+    case AVA1_METHOD_NET_SPEEDTEST:
+    case AVA1_METHOD_INDEX_START:
+    case AVA1_METHOD_FS_MOUNT:
+    case AVA1_METHOD_FS_MOUNT_PKG:
+    case AVA1_METHOD_FS_MOUNT_LWFS:
+    case AVA1_METHOD_SAVE_MOUNT:
+    case AVA1_METHOD_APP_REGISTER:
+    case AVA1_METHOD_APP_UNREGISTER:
+    case AVA1_METHOD_APP_LAUNCH:
+    case AVA1_METHOD_APP_LAUNCH_BROWSER:
+    case AVA1_METHOD_APP_RESTORE:
+    case AVA1_METHOD_ADDON_UNINSTALL:
+    case AVA1_METHOD_INSTALLER_ENSURE:
+    case AVA1_METHOD_CLEANUP_SCAN:
+    case AVA1_METHOD_CLEANUP_APPLY:
+    case AVA1_METHOD_SDK_SCAN:
+    case AVA1_METHOD_SDK_PATCH:
+    case AVA1_METHOD_TROPHY_FIX:
+    case AVA1_METHOD_FOLDER_REBIND:
+    case AVA1_METHOD_HOME_RESTART:
+    case AVA1_METHOD_SHELL_EXEC: return 1;
+    default: return 0;
+    }
+    if (!id) return 0; /* not readable: the method itself says so */
+    j = ava1_job_find(id);
+    if (!j) return 1;
+    ava1_job_put(j);
+    return 0;
+}
+
 static int rpc(uint16_t method, const uint8_t *body, uint32_t body_len, uint8_t *out, size_t cap,
                size_t *out_len) {
     static const char version[] = PS5UPLOAD2_VERSION;
     ava1_node_info_t ni;
     ava1_w_t w;
     char firmware[64];
+    if (power_phase_falling_asleep() && starts_something(method, body, body_len)) {
+        static const char why[] = "falling_asleep: the PS5 is going into rest mode or turning off";
+        size_t n = sizeof why - 1;
+        if (n > cap) n = cap;
+        memcpy(out, why, n);
+        *out_len = n;
+        return AVA1_ERR_BUSY;
+    }
     /* Leases first (leases.h): a delete, rename, move, overwrite, unregister, register or unmount
      * that would pull something from under another surface's work is refused here, whoever asks
      * (the page, an app, an old engine), with ERR_BUSY and a cause every app can show. */

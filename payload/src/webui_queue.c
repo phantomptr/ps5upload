@@ -1,6 +1,7 @@
 /* See include/webui_queue.h. The state is console_queue.c's; this file starts and watches jobs.
  * No Sony API is called here: the routes it goes through do their own locking, and a cancel on the
  * console (#1017) goes through webui_pkg_console_cancel (install_cancel_ps5.c). */
+#include "power_phase.h"
 #include "webui_queue.h"
 
 #include <pthread.h>
@@ -465,7 +466,7 @@ static void *runner(void *arg) {
     for (;;) {
         reply[0] = '\0';
         if (cq_running(it)) watch(it, reply);
-        else if (cq_take_next(it, (int64_t)time(NULL), mono_ms())) begin(it, reply);
+        else if (!power_phase_falling_asleep() && cq_take_next(it, (int64_t)time(NULL), mono_ms())) begin(it, reply);
         save();
         sleep_ms(TICK_MS);
     }

@@ -115,6 +115,21 @@ static void test_file_in_place_of_root(void) {
     assert(strstr(g_trace, "DATA_ROOT_SET_ASIDE "));
 }
 
+/* What was in the way is gone when it is looked at again: nothing is moved, and the start goes on. */
+static void gone_meanwhile(void) { (void)unlink(g_root); }
+
+static void test_trouble_that_passes(void) {
+    void (*before)(void) = data_root_pause;
+    reset();
+    write_file(g_root, "gone in a moment");
+    data_root_pause = gone_meanwhile;
+    assert(ensure() == 0);
+    data_root_pause = before;
+    assert(is_dir(g_root) && is_dir(g_run) && is_dir(g_dbg));
+    assert(count_prefixed(g_tmp, "ps5upload.broken-", NULL, 0) == 0);
+    assert(!strstr(g_trace, "DATA_ROOT_SET_ASIDE"));
+}
+
 static void test_file_in_place_of_subdir(void) {
     char kept[340], aside[400];
     reset();
@@ -199,6 +214,7 @@ int main(void) {
     test_damage_errno();
     test_make_and_keep();
     test_file_in_place_of_root();
+    test_trouble_that_passes();
     test_file_in_place_of_subdir();
     test_link_left_alone();
     test_no_permission_left_alone();

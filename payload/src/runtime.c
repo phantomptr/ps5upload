@@ -5607,10 +5607,12 @@ static void power_do_action(int action) {
         }
     } else if (action == SC_ACTION_STANDBY) {
         void *h = dlsym(RTLD_DEFAULT, "sceSystemStateMgrEnterStandby");
+        if (!h) power_phase_rest_refused();
         if (h) {
             int (*enter_standby)(void) = (int (*)(void))h;
             int rc = enter_standby();
             fprintf(stderr, "[power] sceSystemStateMgrEnterStandby returned 0x%x\n", (unsigned)rc);
+            if (rc != 0) power_phase_rest_refused();
         }
     }
     pthread_mutex_unlock(&sony_api_lock);

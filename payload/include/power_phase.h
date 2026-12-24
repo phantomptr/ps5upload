@@ -66,6 +66,10 @@ enum {
 #define PP_NET_HOLD_S 30
 /* Our own standby request that never put the console to rest. */
 #define PP_STANDBY_HOLD_S 180
+/* From our own rest, restart or power-off request the helper starts nothing new, for at most this
+ * long (power_phase_falling_asleep). A request the console ignored must not leave a helper that
+ * refuses work. */
+#define PP_FALLING_S 90
 /* The tailnet core going down by itself with no rest following: back to NORMAL this long after it,
  * doubled for each one in a row (within PP_TAILNET_WINDOW_S of the one before), at most
  * PP_TAILNET_HOLD_MAX_S. The core then reconnects; one that keeps failing waits longer each time
@@ -316,6 +320,14 @@ void power_phase_note_standby(void);
 /* Our power.control restart or power-off is about to run (#1184): the same quiet until the console is
  * gone, or for PP_STANDBY_HOLD_S when it ignored the request. Safe from any thread. */
 void power_phase_note_off(void);
+/* The console said no to the rest: nothing is falling asleep. Safe from any thread. */
+void power_phase_rest_refused(void);
+/* 1 from our own power request until a wake is seen, at most PP_FALLING_S. The console shuts down
+ * piece by piece for up to 80 s with this helper still answering; a PS4 Pro that was given work in
+ * that time dropped off the network and needed its power button (PS4Upload, 2026-12-23). So nothing
+ * new is started then (ava1_glue.c, webui_queue.c); what runs goes on. Only for a request made here: the other signs of
+ * a rest can be false alarms, and those must not refuse a person's work. Any thread. */
+int power_phase_falling_asleep(void);
 /* Called by the wake watchdog after each poll with the clocks' movement across it. Runs the probe,
  * updates the phase (a wake when pp_classify_clocks says REST or REST_UNSURE; on a wake it also
  * emits the console event power.woke {"rest_s","sure","wakes"}), pauses/resumes the tailnet node, rotates

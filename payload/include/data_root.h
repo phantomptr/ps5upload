@@ -15,7 +15,8 @@
  * EINVAL (EBADF for rmdir), so every start ended with "cannot create payload directories" until the
  * folder was renamed by hand. Now, when making the folders fails that way, the one in the way is
  * renamed to <name>.broken-<unix time> beside it, once, and the folders are made again. What was in
- * it stays there; nothing is deleted. The root is moved when it is not a folder or cannot be listed;
+ * it stays there; nothing is deleted. A folder counts as damaged only when two looks, a moment apart,
+ * both say so: a read error that passes moves nothing, and the start goes on. The root is moved when it is not a folder or cannot be listed;
  * else the folder of `subdirs` that could not be made, or the root after all if that one cannot be
  * renamed either (its name in the root is what is damaged). A symbolic link is never moved (it is
  * somebody's choice), and nor is anything for a failure that renaming cannot cure: no permission
@@ -28,6 +29,9 @@
  *
  * Tests: payload/tests/data_root_selftest.c.
  */
+
+/* The wait before anything is looked at a second time and moved (the host test swaps it). */
+extern void (*data_root_pause)(void);
 
 /* Makes `root`, then each of the `count` paths in `subdirs` (full paths, inside `root`). 0 when all
  * are folders; -1 with errno from the first one that is not, after the one retry described above. */

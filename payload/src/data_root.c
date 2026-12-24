@@ -7,9 +7,13 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "cross_device.h"
 #include "start_trace.h"
+
+static void pause_a_moment(void) { usleep(300 * 1000); }
+void (*data_root_pause)(void) = pause_a_moment;
 
 int data_root_damage_errno(int e) {
     return e == EINVAL || e == EBADF || e == EIO || e == ENOTDIR;
@@ -51,21 +55,34 @@ static int list_errno(const char *path) {
     return e;
 }
 
+/* Whether `path` itself is broken: no folder, or one that cannot be looked at or listed. */
+static int broken(const char *path) {
+    struct stat st;
+    int e;
+    if (lstat(path, &st) != 0) e = errno;
+    else if (!S_ISDIR(st.st_mode)) return 1;
+    else e = list_errno(path);
+    if (e == 0) return 0;
+    start_tracef("DATA_ROOT_LIST_FAIL %s errno=%d", path, e);
+    return data_root_damage_errno(e);
+}
+
+/* The same, seen twice: a single failed read must not move a healthy folder with the user's settings. */
+static int stays_broken(const char *path) {
+    if (!broken(path)) return 0;
+    data_root_pause();
+    return broken(path);
+}
+
 /* What to move aside after `failed` could not be made with errno `e`: the root, the failed folder,
  * or NULL for nothing (data_root.h says when). */
 static const char *in_the_way(const char *root, const char *failed, int e) {
     struct stat st;
-    int le;
     if (lstat(root, &st) != 0 || S_ISLNK(st.st_mode)) return NULL;
-    if (!S_ISDIR(st.st_mode)) return root;
-    le = list_errno(root);
-    if (le != 0) {
-        start_tracef("DATA_ROOT_LIST_FAIL %s errno=%d", root, le);
-        return data_root_damage_errno(le) ? root : NULL;
-    }
+    if (stays_broken(root)) return root;
     if (failed == root || !data_root_damage_errno(e)) return NULL;
     if (lstat(failed, &st) == 0 && S_ISLNK(st.st_mode)) return NULL;
-    return failed;
+    return stays_broken(failed) ? failed : NULL;
 }
 
 /* Renames `path` to <path>.broken-<unix time> beside it. 0, or -1 with errno: the lookup's when
@@ -102,8 +119,16 @@ int data_root_ensure(const char *root, const char *const *subdirs, size_t count)
     e = errno;
     start_tracef("DATA_ROOT_MKDIR_FAIL %s errno=%d", failed, e);
 
+    /* A read error that is gone a moment later is no damage: nothing is moved for it. */
+    data_root_pause();
+    failed = make_all(root, subdirs, count);
+    if (!failed) return 0;
+    e = errno;
+
     victim = in_the_way(root, failed, e);
     if (!victim) {
+        /* Nothing is broken: the trouble may be over by now. */
+        if (!make_all(root, subdirs, count)) return 0;
         errno = e;
         return -1;
     }
