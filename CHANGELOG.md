@@ -8,7 +8,7 @@ What's new in ps5upload, written for humans.
 
 **Before you update**
 - **14.0.0 has been tested on computers and in browsers, and only a little on a real PS5.** On a PS5 Pro and a PS5 we only tried finding them on the network. If something goes wrong on yours, please send a bug report.
-- **What runs on the PS5 has changed little.** The helper is the one from 13.1.57, which was tested on both consoles, plus the new names for packages in parts and the newest fixes from the PS5 Payload SDK. Those are tested on a computer only.
+- **What runs on the PS5 has changed little.** The helper is the one from 13.1.57, which was tested on both consoles, plus the new names for packages in parts, the newest fixes from the PS5 Payload SDK and four in the transfer code. Those are tested on a computer only, with a simulated PS5.
 
 **A new design**
 - **A nicer Home.** The Play card shows the art of the game you last played, and its colours light up the card. Big titles use the same typeface as the website.
@@ -43,6 +43,7 @@ What's new in ps5upload, written for humans.
 - **Clearer when an install can't work (#1325).** If the PS5 declines an official Sony package, PS5Upload now says that it is one, not just an error code. A later part of a package (like `Game_2.pkg`) is no longer sent to the PS5 on its own: PS5Upload tells you to install the first part.
 - **Install from parts: more names (#1317).** A package in parts named `Game.pkg.001`, `Game.pkg.002`… (or from `.000`) installs right on the PS5 too: choose **Install** on the first part in **Files**. It needs the new helper. Not tested on a PS5 yet.
 - **More backports can be renamed (#1318).** **Name on the PS5** now also works for a backport whose checksums cover the whole game.
+- **A folder you send again no longer gets stuck.** If something in it had changed and the power went or the drive was full at the wrong moment, every later try ended with "the destination is not empty". A download that is cut off can no longer keep the helper from stopping. (AVA1 1.0.24)
 
 **Play, rooms and sharing**
 - **Share your screen.** On the **Play** page you get a link to send. Friends watch in their browser, with nothing to install, and each one over the internet needs your **Allow** first. You choose first what your friend can do: **Just watch**, or **Play together** in a Play Room.
