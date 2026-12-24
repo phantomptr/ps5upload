@@ -6585,6 +6585,7 @@ c2c_test_deep_bad: "การส่งทดสอบ 4 KiB ไปไม่ถ�
 "cw_home_err_offline": "คอนโซลไม่ตอบสนอง ลองอีกครั้ง",
 "cw_home_err_busy": "คอนโซลไม่ว่าง ลองอีกครั้งในอีกสักครู่",
 "cw_home_err_gone": "งานนั้นสิ้นสุดไปแล้ว",
+"cw_home_err_falling_asleep": "PS5 กำลังเข้าสู่โหมดพัก",
 "cw_home_err_failed": "ไม่สำเร็จ ({code})",
 "cw_home_err_load_tasks": "อ่านรายการงานไม่ได้",
 "cw_home_err_load_storage": "อ่านไดรฟ์ไม่ได้",

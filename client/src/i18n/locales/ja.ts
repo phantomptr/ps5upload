@@ -6597,6 +6597,7 @@ c2c_test_deep_bad: "4 KiB のテスト送信が届きませんでした: {detail
 "cw_home_err_offline": "コンソールが応答しませんでした。もう一度お試しください。",
 "cw_home_err_busy": "コンソールが処理中です。少ししてからもう一度お試しください。",
 "cw_home_err_gone": "そのタスクはすでに終了しています。",
+"cw_home_err_falling_asleep": "PS5はレストモードに入ります。",
 "cw_home_err_failed": "うまくいきませんでした（{code}）。",
 "cw_home_err_load_tasks": "タスク一覧を読み込めませんでした。",
 "cw_home_err_load_storage": "ドライブを読み込めませんでした。",

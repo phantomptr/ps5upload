@@ -317,6 +317,9 @@ describe("Home", () => {
   it("errors become short translated messages", () => {
     expect(errorText(new ApiError(0, "offline"))).toBe(t("cw_home_err_offline"));
     expect(errorText(new ApiError(409, "busy"))).toBe(t("cw_home_err_busy"));
+    expect(errorText(new ApiError(409, "falling_asleep: the PS5 is going into rest mode or turning off"))).toBe(
+      t("cw_home_err_falling_asleep"),
+    );
     expect(errorText(new ApiError(404, "unknown_job"))).toBe(t("cw_home_err_gone"));
     expect(errorText(new ApiError(500, "io_error"))).toBe(t("cw_home_err_failed", { code: "io_error" }));
     expect(errorText(new ApiError(401, "token"))).toBeNull(); // the reload banner says it

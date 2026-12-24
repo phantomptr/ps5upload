@@ -1010,6 +1010,7 @@
   "cw_home_confirm_close_title": "{name} بسته شود؟",
   "cw_home_err_busy": "کنسول مشغول است. کمی بعد دوباره تلاش کنید.",
   "cw_home_err_failed": "انجام نشد ({code}).",
+  "cw_home_err_falling_asleep": "PS5 در حال رفتن به حالت استراحت است.",
   "cw_home_err_gone": "این کار قبلاً تمام شده است.",
   "cw_home_err_load_storage": "درایوها خوانده نشدند.",
   "cw_home_err_load_tasks": "فهرست کارها خوانده نشد.",

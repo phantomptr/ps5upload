@@ -152,6 +152,9 @@ export function humanizePs5Error(
   const inUse = leaseRefusalText(raw, te);
   if (inUse) return inUse;
 
+  // The helper takes on nothing new while the PS5 goes to rest (power_phase_falling_asleep).
+  if (/\bfalling_asleep\b/.test(raw)) return te("ask_rest_sent");
+
   // ─── The app's own display, not the transfer ───────────────────────
   // React stopped a re-render loop (error #185) while the queue updated a row. The engine's job
   // never saw it, so the transfer may well have finished. The queue logs the stack for a report.

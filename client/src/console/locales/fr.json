@@ -1010,6 +1010,7 @@
   "cw_home_confirm_close_title": "Fermer {name} ?",
   "cw_home_err_busy": "La console est occupée. Réessayez dans un instant.",
   "cw_home_err_failed": "Cela n'a pas fonctionné ({code}).",
+  "cw_home_err_falling_asleep": "La PS5 passe en mode repos.",
   "cw_home_err_gone": "Cette tâche est déjà terminée.",
   "cw_home_err_load_storage": "Impossible de lire les disques.",
   "cw_home_err_load_tasks": "Impossible de lire la liste des tâches.",

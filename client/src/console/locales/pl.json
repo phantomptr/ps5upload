@@ -1010,6 +1010,7 @@
   "cw_home_confirm_close_title": "Zamknąć {name}?",
   "cw_home_err_busy": "Konsola jest zajęta. Spróbuj ponownie za chwilę.",
   "cw_home_err_failed": "Nie udało się ({code}).",
+  "cw_home_err_falling_asleep": "PS5 przechodzi w tryb spoczynku.",
   "cw_home_err_gone": "To zadanie już się zakończyło.",
   "cw_home_err_load_storage": "Nie udało się odczytać dysków.",
   "cw_home_err_load_tasks": "Nie udało się odczytać listy zadań.",

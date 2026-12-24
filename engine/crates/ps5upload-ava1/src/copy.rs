@@ -648,6 +648,10 @@ fn copy_job(
                     issued = false;
                     continue;
                 }
+                gen::ERR_BUSY if crate::mgmt::falls_asleep(&reply.body) => {
+                    let why = String::from_utf8_lossy(&reply.body).into_owned();
+                    return Err(refusal(reply.status, why).into());
+                }
                 gen::ERR_BUSY if !issued && busy < BUSY_TRIES => {
                     busy += 1;
                     nap(POLL, &cancel).await;

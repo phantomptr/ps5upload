@@ -1010,6 +1010,7 @@
   "cw_home_confirm_close_title": "Close {name}?",
   "cw_home_err_busy": "The console is busy. Try again in a moment.",
   "cw_home_err_failed": "That did not work ({code}).",
+  "cw_home_err_falling_asleep": "The PS5 is going into rest mode.",
   "cw_home_err_gone": "That task has already ended.",
   "cw_home_err_load_storage": "Could not read the drives.",
   "cw_home_err_load_tasks": "Could not read the task list.",

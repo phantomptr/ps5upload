@@ -6595,6 +6595,7 @@ c2c_test_deep_bad: "4 KiB 테스트 전송이 도착하지 않았습니다: {det
 "cw_home_err_offline": "콘솔이 응답하지 않았습니다. 다시 시도하세요.",
 "cw_home_err_busy": "콘솔이 사용 중입니다. 잠시 후 다시 시도하세요.",
 "cw_home_err_gone": "이 작업은 이미 끝났습니다.",
+"cw_home_err_falling_asleep": "PS5가 휴식 모드로 전환됩니다.",
 "cw_home_err_failed": "실패했습니다({code}).",
 "cw_home_err_load_tasks": "작업 목록을 읽을 수 없습니다.",
 "cw_home_err_load_storage": "드라이브를 읽을 수 없습니다.",

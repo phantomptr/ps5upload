@@ -1010,6 +1010,7 @@
   "cw_home_confirm_close_title": "{name} kapatılsın mı?",
   "cw_home_err_busy": "Konsol meşgul. Birazdan tekrar deneyin.",
   "cw_home_err_failed": "Bu işe yaramadı ({code}).",
+  "cw_home_err_falling_asleep": "PS5 dinlenme moduna geçiyor.",
   "cw_home_err_gone": "Bu görev zaten bitti.",
   "cw_home_err_load_storage": "Sürücüler okunamadı.",
   "cw_home_err_load_tasks": "Görev listesi okunamadı.",
