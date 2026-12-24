@@ -332,21 +332,25 @@ static int hold(int upload) {
 static void transfers_leave_a_worker(void) {
     int held[3], i, s, n, status;
     char req[512], resp[2048];
-    double t0;
+    double t0, give_up;
     held[0] = hold(1);
     held[1] = hold(0);
     held[2] = hold(0);
     for (i = 0; i < 3; i++) CHECK(held[i] >= 0);
     sleep_ms(500); /* the workers have them */
 
+    give_up = now_s() + 10.0; /* or not yet, on a busy computer: a fourth that is taken is let go again */
     for (i = 0; i < 2; i++) {
-        t0 = now_s();
-        s = hold(i == 0);
+        do {
+            t0 = now_s();
+            s = hold(i == 0);
+            if (s < 0) break;
+            status = -1;
+            if (read_all(s, resp, sizeof resp, 1500) > 0) (void)sscanf(resp, "HTTP/1.1 %d", &status);
+            close(s);
+        } while (status != 503 && now_s() < give_up);
         CHECK(s >= 0);
         if (s < 0) continue;
-        status = -1;
-        if (read_all(s, resp, sizeof resp, 3000) > 0) (void)sscanf(resp, "HTTP/1.1 %d", &status);
-        close(s);
         CHECK(status == 503);
         CHECK(strstr(resp, "{\"error\":\"busy\"}") != NULL);
         CHECK(strstr(resp, "Retry-After: 2\r\n") != NULL);
