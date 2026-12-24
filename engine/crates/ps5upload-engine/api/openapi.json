@@ -46566,7 +46566,7 @@
     },
     "/api/ps5/elfldr/health": {
       "get": {
-        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5\nitself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process\nlist says), `console_only` (open to the PS5 itself only), `open` (something between here and the\nPS5 blocks it), or null when no helper told.",
+        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5\nitself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process\nlist says), `console_only` (held at 127.0.0.1 only: a loader open to the PS5 itself, or an old\nconnection of a payload with no loader left), `open` (something between here and the PS5 blocks\nit), or null when no helper told.",
         "parameters": [
           {
             "in": "query",

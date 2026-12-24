@@ -996,7 +996,10 @@ pub fn console_ports(addr: &str) -> Result<ConsolePorts> {
 pub enum LoaderPort {
     /// Nothing holds it.
     Closed,
-    /// Open to the PS5 itself only (127.0.0.1).
+    /// Held at 127.0.0.1 only. The scan binds and never connects, so this is one of two things: a
+    /// loader open to the PS5 itself, or no loader any more and a payload that still holds the
+    /// connection it was started through (elfldr gives it to the payload, and Payload Manager
+    /// connects from inside).
     ConsoleOnly,
     /// Open to the network: what refuses is between here and the PS5.
     Open,
@@ -1012,6 +1015,9 @@ impl LoaderPort {
         match held.map(|p| p.scope.as_str()) {
             Some("console") => Some(LoaderPort::ConsoleOnly),
             Some("all") => Some(LoaderPort::Open),
+            // The connection a payload was sent through from the network: a loader would hold the
+            // port on every address.
+            Some("lan") => Some(LoaderPort::Closed),
             // Held, but where was not told; or a list cut short that may have left it out.
             Some(_) => None,
             None if ports.truncated => None,
@@ -1027,8 +1033,9 @@ impl LoaderPort {
                  list of processes: elfldr has to be started again."
             }
             LoaderPort::ConsoleOnly => {
-                "On the PS5 port 9021 is open, but only to the PS5 itself: the loader that runs \
-                 there takes nothing from the network."
+                "On the PS5 port 9021 is in use only by the PS5 itself: either the loader there takes \
+                 nothing from the network, or it stopped listening and only an old connection is \
+                 left."
             }
             LoaderPort::Open => {
                 "On the PS5 port 9021 is open to the network, so something between this device and \
@@ -1057,7 +1064,15 @@ mod console_ports_tests {
         };
         assert_eq!(one("all"), Some(LoaderPort::Open));
         assert_eq!(one("console"), Some(LoaderPort::ConsoleOnly));
+        // A payload sent from here keeps its connection when the loader is gone.
+        assert_eq!(one("lan"), Some(LoaderPort::Closed));
         assert_eq!(one("busy"), None);
+        // The list can't tell a loader open to the PS5 only from a connection left behind.
+        let said = LoaderPort::ConsoleOnly.meaning();
+        assert!(
+            said.contains("either") && said.contains("old connection"),
+            "{said}"
+        );
         // The same number for UDP is something else.
         assert_eq!(
             of(r#"{"ports":[{"port":9021,"proto":"udp","scope":"all"}]}"#),

@@ -4815,8 +4815,9 @@ struct ElfldrHealthQuery {
 /// `not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own
 /// server or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5
 /// itself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process
-/// list says), `console_only` (open to the PS5 itself only), `open` (something between here and the
-/// PS5 blocks it), or null when no helper told.
+/// list says), `console_only` (held at 127.0.0.1 only: a loader open to the PS5 itself, or an old
+/// connection of a payload with no loader left), `open` (something between here and the PS5 blocks
+/// it), or null when no helper told.
 async fn ps5_elfldr_health(Query(q): Query<ElfldrHealthQuery>) -> impl IntoResponse {
     let health = tokio::task::spawn_blocking(move || {
         if q.detail {
