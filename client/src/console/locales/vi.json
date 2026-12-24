@@ -1010,6 +1010,7 @@
   "cw_home_confirm_close_title": "Đóng {name}?",
   "cw_home_err_busy": "Máy đang bận. Hãy thử lại sau giây lát.",
   "cw_home_err_failed": "Không thành công ({code}).",
+  "cw_home_err_falling_asleep": "PS5 đang vào chế độ nghỉ.",
   "cw_home_err_gone": "Tác vụ đó đã kết thúc.",
   "cw_home_err_load_storage": "Không đọc được các ổ đĩa.",
   "cw_home_err_load_tasks": "Không đọc được danh sách tác vụ.",

@@ -53,6 +53,12 @@ pub fn is_payload_file_name(path: &str) -> bool {
 /// loader waits. The call itself is bounded at 2 s once a session exists; finding out there is
 /// no session can take a few seconds more.
 pub const EVICT_BUDGET: Duration = Duration::from_secs(5);
+/// How long a running helper that gives no answer to the stop call is asked again, and how often. Longer
+/// than a failed session is remembered (ps5upload-ava1 `PROBED_REFUSAL_TTL`, 12 s).
+const ASK_AGAIN_FOR: Duration = Duration::from_secs(14);
+const ASK_AGAIN_EVERY: Duration = Duration::from_millis(500);
+/// How many helpers in a row are asked to stop, when one sent a moment earlier took over meanwhile.
+const EVICT_ROUNDS: u32 = 3;
 /// Grace period for FreeBSD to recycle :9120 after the old helper exits.
 pub const EVICT_GRACE: Duration = Duration::from_millis(600);
 /// The helper's own port. While it accepts connections, the old helper has not finished stopping.
@@ -92,37 +98,118 @@ fn wait_port_closed(host: &str, port: u16, limit: Duration, poll: Duration) -> b
     }
 }
 
+/// How the wait for an old helper ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OldHelper {
+    /// Its process is gone (or the wait's limit passed): the new one may go.
+    Gone,
+    /// Another helper runs there by now: one sent a moment earlier took over. Its ports are the old
+    /// one's, open again within a tenth of a second, so waiting for them to close waited 95 s for a
+    /// healthy helper that nobody had asked to stop.
+    Replaced,
+}
+
+/// The number the helper on `host` gave itself at its start, when it says so in time.
+fn helper_instance(host: &str) -> Option<u64> {
+    let body = mgmt::call_with(
+        host,
+        m::NODE_STATUS,
+        "STATUS",
+        b"",
+        Some(Duration::from_secs(2)),
+    )
+    .ok()?;
+    serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()?
+        .get("instance_id")?
+        .as_u64()
+}
+
+/// The two waits of [`wait_old_helper_gone`] for a helper with the "still running" port. `open` says
+/// whether a port takes connections, `another` whether the helper that answers now is another one.
+/// Also whether 9120 was seen closed, and whether the wait ended before its limit.
+fn wait_ports_closed(
+    mut open: impl FnMut(u16) -> bool,
+    mut another: impl FnMut() -> bool,
+    exit_wait: Duration,
+    life_wait: Duration,
+    poll: Duration,
+) -> (OldHelper, bool, bool) {
+    let started = std::time::Instant::now();
+    let mut closed = false;
+    while started.elapsed() < exit_wait {
+        if !open(HELPER_PORT) {
+            closed = true;
+            break;
+        }
+        if another() {
+            return (OldHelper::Replaced, false, true);
+        }
+        std::thread::sleep(poll);
+    }
+    let started = std::time::Instant::now();
+    loop {
+        if !open(LIFE_PORT) {
+            return (OldHelper::Gone, closed, true);
+        }
+        // Closed before and open again: only another helper does that.
+        let up = open(HELPER_PORT);
+        if up && (closed || another()) {
+            return (OldHelper::Replaced, closed, true);
+        }
+        closed |= !up;
+        if started.elapsed() >= life_wait {
+            return (OldHelper::Gone, closed, false);
+        }
+        std::thread::sleep(poll);
+    }
+}
+
 /// After a helper agreed to stop: wait until it has really gone before the new one is streamed.
 /// Two helpers at once, or the loader starting a new one while the old is still exiting, can crash
-/// the console (#903). `life`: the old helper had the "still running" port before it was stopped.
-fn wait_old_helper_gone(host: &str, life: bool) {
-    let gone = wait_port_closed(host, HELPER_PORT, EXIT_WAIT, Duration::from_millis(250));
-    let port = if gone {
-        "closed"
-    } else {
-        "still open after 20 s"
-    };
+/// the console (#903). `life`: the old helper had the "still running" port before it was stopped;
+/// `was`: its own number, when it said it.
+fn wait_old_helper_gone(host: &str, life: bool, was: Option<u64>) -> OldHelper {
     if life {
         let started = std::time::Instant::now();
-        let ended = wait_port_closed(host, LIFE_PORT, LIFE_WAIT, Duration::from_millis(250));
+        let (end, closed, ended) = wait_ports_closed(
+            |port| port_is_open(&join_host_port(host, port), Duration::from_millis(800)),
+            || was.is_some() && helper_instance(host).is_some_and(|now| Some(now) != was),
+            EXIT_WAIT,
+            LIFE_WAIT,
+            Duration::from_millis(100),
+        );
+        if end == OldHelper::Replaced {
+            crate::clog!(
+                Info,
+                "payload",
+                "old helper on {host}: another one took over after {:.1} s; it is asked to stop too",
+                started.elapsed().as_secs_f32()
+            );
+            return end;
+        }
         crate::clog!(
             Info,
             "payload",
-            "old helper on {host}: port {port}; process {} after {:.1} s; waiting {}s more before sending the new one",
-            if ended { "gone" } else { "still there after 75 s" },
+            "old helper on {host}: port {}; process {} after {:.1} s; waiting {}s more before sending the new one",
+            if closed { "closed" } else { "still open" },
+            if ended { "gone" } else { "still there" },
             started.elapsed().as_secs_f32(),
             LIFE_SETTLE.as_secs()
         );
         std::thread::sleep(LIFE_SETTLE);
-    } else {
-        crate::clog!(
-            Info,
-            "payload",
-            "old helper on {host}: port {port}; it can't say when it is gone (older helper), so waiting {}s before sending the new one",
-            NO_LIFE_SETTLE.as_secs()
-        );
-        std::thread::sleep(NO_LIFE_SETTLE);
+        return end;
     }
+    let gone = wait_port_closed(host, HELPER_PORT, EXIT_WAIT, Duration::from_millis(250));
+    crate::clog!(
+        Info,
+        "payload",
+        "old helper on {host}: port {}; it can't say when it is gone (older helper), so waiting {}s before sending the new one",
+        if gone { "closed" } else { "still open after 20 s" },
+        NO_LIFE_SETTLE.as_secs()
+    );
+    std::thread::sleep(NO_LIFE_SETTLE);
+    OldHelper::Gone
 }
 
 /// Why a `dpi-ensure` failed, in a form a UI can branch on. Prose is a bad
@@ -587,29 +674,84 @@ fn connect_evict_stream_within(
     Ok(bytes.len() as u64)
 }
 
+/// The stop call to `host`'s helper, at most [`EVICT_BUDGET`] a time. `up`: a helper runs there, so a
+/// call without an answer is made again for a while. One that has just started may not take
+/// sessions yet, and a failure to reach it a moment ago is remembered and answers for it: it was
+/// never asked, and its end was then waited for 95 s.
+fn ask_to_stop(host: &str, if_idle: bool, up: bool) -> ShutdownOutcome {
+    ask_to_stop_with(
+        up,
+        || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let h = host.to_string();
+            std::thread::spawn(move || {
+                let _ = tx.send(shutdown_running_payload_with(&h, if_idle));
+            });
+            rx.recv_timeout(EVICT_BUDGET)
+                .unwrap_or(ShutdownOutcome::NoAnswer)
+        },
+        || {
+            port_is_open(
+                &join_host_port(host, HELPER_PORT),
+                Duration::from_millis(800),
+            )
+        },
+        ASK_AGAIN_FOR,
+        ASK_AGAIN_EVERY,
+    )
+}
+
+fn ask_to_stop_with(
+    up: bool,
+    mut ask: impl FnMut() -> ShutdownOutcome,
+    mut still_up: impl FnMut() -> bool,
+    limit: Duration,
+    every: Duration,
+) -> ShutdownOutcome {
+    let started = std::time::Instant::now();
+    loop {
+        let outcome = ask();
+        if outcome != ShutdownOutcome::NoAnswer || !up || started.elapsed() >= limit {
+            return outcome;
+        }
+        std::thread::sleep(every);
+        // Its port closed: it is stopping (one may exit before it replies).
+        if !still_up() {
+            return outcome;
+        }
+    }
+}
+
 /// [`shutdown_running_payload`], given at most [`EVICT_BUDGET`] (the connection to the loader is
 /// waiting), then [`EVICT_GRACE`] for the port to free. An answer that comes later changes
 /// nothing: a new helper that finds an old one alive takes over by itself.
 fn evict_running_helper(host: String) {
-    let life = has_life_port(&host);
-    // A helper whose port answers is running, whatever its stop call says (one may exit before
-    // it replies): it is waited for. With the port closed and no answer, nothing runs there.
-    let was_up = life
-        || port_is_open(
-            &join_host_port(&host, HELPER_PORT),
-            Duration::from_millis(800),
-        );
-    let (tx, rx) = std::sync::mpsc::channel();
-    let h = host.clone();
-    std::thread::spawn(move || {
-        let _ = tx.send(shutdown_running_payload(&h));
-    });
-    let answered = rx.recv_timeout(EVICT_BUDGET);
-    std::thread::sleep(EVICT_GRACE);
-    // Only a helper that agreed to stop is waited for. A call that came back without an answer
-    // (nothing runs there) used to wait 15 s all the same (#1266).
-    if was_up || matches!(answered, Ok(Ok(true))) {
-        wait_old_helper_gone(&host, life);
+    for _ in 0..EVICT_ROUNDS {
+        let life = has_life_port(&host);
+        // A helper whose port answers is running, whatever its stop call says (one may exit before
+        // it replies): it is waited for. With the port closed and no answer, nothing runs there.
+        let was_up = life
+            || port_is_open(
+                &join_host_port(&host, HELPER_PORT),
+                Duration::from_millis(800),
+            );
+        let was = if life { helper_instance(&host) } else { None };
+        let outcome = ask_to_stop(&host, false, was_up);
+        // Not known yet when it had only just started; it still answers for a moment after its yes.
+        let was = was.or_else(|| {
+            (life && outcome == ShutdownOutcome::Acked)
+                .then(|| helper_instance(&host))
+                .flatten()
+        });
+        std::thread::sleep(EVICT_GRACE);
+        // Only a helper that agreed to stop is waited for. A call that came back without an answer
+        // (nothing runs there) used to wait 15 s all the same (#1266).
+        if !was_up && outcome != ShutdownOutcome::Acked {
+            return;
+        }
+        if wait_old_helper_gone(&host, life, was) == OldHelper::Gone {
+            return;
+        }
     }
 }
 
@@ -965,19 +1107,25 @@ fn evict_running_helper_with(host: &str, evict: Evict) -> Result<(), String> {
         evict_running_helper(host.to_string());
         return Ok(());
     }
-    let life = has_life_port(host);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let h = host.to_string();
-    std::thread::spawn(move || {
-        let _ = tx.send(shutdown_running_payload_with(&h, true));
-    });
-    let outcome = rx.recv_timeout(EVICT_BUDGET);
-    if let Ok(ShutdownOutcome::Busy(why)) = outcome {
-        return Err(format!("{HELPER_BUSY_TOKEN}: {why}"));
-    }
-    std::thread::sleep(EVICT_GRACE);
-    if matches!(outcome, Ok(ShutdownOutcome::Acked)) {
-        wait_old_helper_gone(host, life);
+    for _ in 0..EVICT_ROUNDS {
+        let life = has_life_port(host);
+        let was = if life { helper_instance(host) } else { None };
+        let outcome = ask_to_stop(host, true, life);
+        // Not known yet when it had only just started; it still answers for a moment after its yes.
+        let was = was.or_else(|| {
+            (life && outcome == ShutdownOutcome::Acked)
+                .then(|| helper_instance(host))
+                .flatten()
+        });
+        if let ShutdownOutcome::Busy(why) = outcome {
+            return Err(format!("{HELPER_BUSY_TOKEN}: {why}"));
+        }
+        std::thread::sleep(EVICT_GRACE);
+        if outcome != ShutdownOutcome::Acked
+            || wait_old_helper_gone(host, life, was) == OldHelper::Gone
+        {
+            break;
+        }
     }
     Ok(())
 }
@@ -1036,6 +1184,12 @@ pub fn send_payload_image_with(
     } else {
         image
     };
+    if resolve_within(host, &join_host_port(host, port)).is_ok_and(|to| {
+        to.iter()
+            .any(|a| crate::discover::answers_everything(a.ip()))
+    }) {
+        return Err(SendFailure::Invalid(not_a_console(host)));
+    }
     // A homebrew enabler that replaces the loader may be starting: wait for it first, so this
     // does not land on a loader about to be replaced (`nexhen`).
     let patient = port == PS5_LOADER_PORT && settle_for_loader(host);
@@ -1086,6 +1240,14 @@ pub fn send_payload_image_with(
         }
         Err(e) => Err(e),
     }
+}
+
+/// A VPN's own server and the like: it takes a connection on every port and swallows what comes, so
+/// a payload "sent" there reached no PS5. The app says the rest by the token.
+fn not_a_console(host: &str) -> String {
+    format!(
+        "not_a_console: {host} answers on every port, so it isn't a PS5 (a VPN?); nothing was sent"
+    )
 }
 
 /// Whether a helper still runs on `host`: it listens, or its process has not ended yet.
@@ -1934,6 +2096,100 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.starts_with("cannot resolve"), "{e}");
+    }
+
+    #[test]
+    fn an_old_helper_is_not_waited_for_once_another_one_took_over() {
+        use std::cell::Cell;
+        let ms = Duration::from_millis;
+        // `helper`/`life`: when each port is open, by the count of looks at 9120 so far.
+        // Time enough on the slowest computer, but where the limit itself is what ends it.
+        let long = ms(60_000);
+        let run = |helper: fn(u32) -> bool,
+                   life: fn(u32) -> bool,
+                   another: fn(u32) -> bool,
+                   limit: Duration| {
+            let n = Cell::new(0);
+            wait_ports_closed(
+                |port| {
+                    if port == HELPER_PORT {
+                        n.set(n.get() + 1);
+                        helper(n.get())
+                    } else {
+                        life(n.get())
+                    }
+                },
+                || another(n.get()),
+                limit,
+                limit,
+                ms(1),
+            )
+        };
+        // The ordinary end: 9120 closes, then the process ends.
+        assert_eq!(
+            run(|n| n < 3, |n| n < 6, |_| false, long),
+            (OldHelper::Gone, true, true)
+        );
+        // 9120 closed and opened again while the "still running" port never looked closed.
+        assert_eq!(
+            run(|n| n != 3, |_| true, |_| false, long).0,
+            OldHelper::Replaced
+        );
+        // Both gaps were missed: the helper that answers says another number.
+        assert_eq!(
+            run(|_| true, |_| true, |n| n >= 4, long).0,
+            OldHelper::Replaced
+        );
+        // One that never ends: the limit does.
+        assert_eq!(
+            run(|_| true, |_| true, |_| false, ms(20)),
+            (OldHelper::Gone, false, false)
+        );
+    }
+
+    #[test]
+    fn a_running_helper_that_gave_no_answer_is_asked_again() {
+        use ShutdownOutcome::{Acked, Busy, NoAnswer};
+        // Time enough on the slowest computer, but where the limit itself is what ends it.
+        let long = Duration::from_secs(60);
+        let ask = |up: bool, answers: Vec<ShutdownOutcome>, open: bool, limit: Duration| {
+            let mut n = 0;
+            let out = ask_to_stop_with(
+                up,
+                || {
+                    n += 1;
+                    answers[(n - 1).min(answers.len() - 1)].clone()
+                },
+                || open,
+                limit,
+                Duration::from_millis(5),
+            );
+            (out, n)
+        };
+        assert_eq!(
+            ask(true, vec![NoAnswer, NoAnswer, Acked], true, long),
+            (Acked, 3)
+        );
+        assert_eq!(
+            ask(true, vec![NoAnswer, Busy("x".into())], true, long),
+            (Busy("x".into()), 2)
+        );
+        // Nothing runs there, or it is on its way out: once is enough.
+        assert_eq!(ask(false, vec![NoAnswer], true, long), (NoAnswer, 1));
+        assert_eq!(ask(true, vec![NoAnswer], false, long), (NoAnswer, 1));
+        // For good: it ends.
+        assert_eq!(
+            ask(true, vec![NoAnswer], true, Duration::from_millis(20)).0,
+            NoAnswer
+        );
+    }
+
+    /// The app finds its own sentence by this word (client/src/api/ps5.ts).
+    #[test]
+    fn a_send_to_something_that_is_no_console_is_named() {
+        let m = not_a_console("10.2.0.1");
+        assert!(m.starts_with("not_a_console: 10.2.0.1 "), "{m}");
+        assert!(m.ends_with("nothing was sent"), "{m}");
     }
 
     #[test]

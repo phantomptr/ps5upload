@@ -92,6 +92,9 @@ class FakeWorker {
   }
 }
 
+/** Closes of fake sockets not told of yet. */
+const closing = new Set<() => void>();
+
 class FakeSocket {
   static OPEN = 1;
   readyState = 0;
@@ -109,7 +112,11 @@ class FakeSocket {
   }
   close() {
     this.readyState = 3;
-    setTimeout(() => this.onclose?.(), 0);
+    const tell = () => {
+      if (closing.delete(tell)) this.onclose?.();
+    };
+    closing.add(tell);
+    setTimeout(tell, 0);
   }
 }
 
@@ -164,9 +171,11 @@ beforeEach(() => {
   vi.stubGlobal("VideoDecoder", { isConfigSupported: async () => ({ supported: true }) });
 });
 afterEach(async () => {
-  // A fake socket tells of its close a tick later: let it, while the page's stand-ins are there.
   vi.useRealTimers();
   await new Promise((r) => setTimeout(r, 0));
+  // A fake socket tells of its close a tick later: now at the latest, while the page's stand-ins are
+  // there (a tick is not enough on a busy computer).
+  for (const tell of [...closing]) tell();
   // A stream a test left running must not tick once `window` is gone.
   for (const id of frames) clearTimeout(id);
   frames.clear();

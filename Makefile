@@ -1868,6 +1868,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/start_trace_selftest.c $(PAYLOAD_DIR)/src/start_trace.c
 	@$(SELFTEST_BSD_RUN) $(SELFTEST_DIR)/ps5upload-start-trace-selftest
 	@echo "$(SELFTEST_BSD_OK) every start/stop step is one whole line on the disk before the next step, with its pid; an unmount is bracketed"
+	@echo "Running helper folder self-test (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-data-root-selftest \
+		$(PAYLOAD_DIR)/tests/data_root_selftest.c $(PAYLOAD_DIR)/src/data_root.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-data-root-selftest
+	@echo "✓ the helper's folders are made; a file in their place is moved aside once; a link or a permission failure is left alone; the damage errnos are named right"
 	@echo "Running prior-instance verdict self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-instance-verdict-selftest \

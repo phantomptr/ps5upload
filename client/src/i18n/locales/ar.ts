@@ -6579,6 +6579,7 @@ c2c_test_deep_bad: "لم يصل الإرسال التجريبي بحجم 4 KiB: 
 "cw_home_err_offline": "لم يستجب الجهاز. حاول مرة أخرى.",
 "cw_home_err_busy": "الجهاز مشغول. حاول مرة أخرى بعد قليل.",
 "cw_home_err_gone": "انتهت هذه المهمة بالفعل.",
+"cw_home_err_falling_asleep": "ينتقل PS5 إلى وضع الراحة.",
 "cw_home_err_failed": "لم ينجح ذلك ({code}).",
 "cw_home_err_load_tasks": "تعذّرت قراءة قائمة المهام.",
 "cw_home_err_load_storage": "تعذّرت قراءة المحركات.",

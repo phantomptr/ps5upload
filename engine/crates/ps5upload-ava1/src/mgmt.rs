@@ -458,7 +458,10 @@ impl AvaTransport {
             if reply.status == gen::STATUS_OK {
                 return Ok(reply.body);
             }
-            if reply.status == gen::ERR_BUSY && busy < self.busy_delays.len() {
+            if reply.status == gen::ERR_BUSY
+                && busy < self.busy_delays.len()
+                && !falls_asleep(&reply.body)
+            {
                 tokio::time::sleep(self.busy_delays[busy]).await;
                 busy += 1;
                 continue;
@@ -571,7 +574,10 @@ impl AvaTransport {
             if reply.status == gen::STATUS_OK {
                 return Ok(reply.body);
             }
-            if reply.status == gen::ERR_BUSY && busy < self.busy_delays.len() {
+            if reply.status == gen::ERR_BUSY
+                && busy < self.busy_delays.len()
+                && !falls_asleep(&reply.body)
+            {
                 tokio::time::sleep(self.busy_delays[busy]).await;
                 busy += 1;
                 continue;
@@ -1062,6 +1068,12 @@ fn is_unknown_method<T>(r: &Result<T>) -> bool {
 }
 
 /// A non-zero reply status as the error callers know: the body is the legacy token.
+/// The helper starts nothing new: its console is going to rest or turning off (payload
+/// `power_phase_falling_asleep`). Asking again within seconds is no use, unlike any other "busy".
+pub(crate) fn falls_asleep(body: &[u8]) -> bool {
+    body.starts_with(b"falling_asleep")
+}
+
 fn refusal(label: &str, status: u16, body: &[u8]) -> MgmtError {
     let cause = conv::cause_text(body);
     MgmtError {

@@ -49,6 +49,7 @@ extern unsigned int ps5upload_extractor_elf_len;
 /* From the ELF sent to the extractor's first status. */
 #define EXTRACT_START_MS 20000
 #define EXTRACT_POLL_MS 200
+#define EXTRACT_FIRST_POLL_MS 20u
 /* After Stop: the extractor stops within one buffer; this long without it ending, it is killed. */
 #define EXTRACT_KILL_AFTER_MS 10000
 #define EXTRACT_KILL_WAIT_MS 10000 /* for a killed extractor to be gone before its folder is removed */
@@ -251,7 +252,8 @@ static void write_record(uint64_t xpid, int created, int freed, const char *dest
     FILE *f = state_file_fopen(EXTRACT_RECORD, "w", STATE_FILE_MODE);
     if (!f) return;
     fprintf(f, "%llu %ld %d %d\n%s\n", (unsigned long long)xpid, (long)getpid(), created, freed, dest);
-    fclose(f);
+    /* On the disk before the files it speaks of: after a power cut it is what the next start goes by. */
+    (void)atomic_file_close_stream(f);
 }
 
 void archive_extract_sweep_request(void) {
@@ -415,7 +417,9 @@ static int follow(ava1_op_ctx_t *c, const char *id, xstatus_t *s, const char *de
             ava1_op_message(c, "fs_extract_cancelled");
             return -1;
         }
-        sleep_ms(EXTRACT_POLL_MS);
+        /* Quick until the extractor has spoken: a helper that dies before the record is written leaves a
+         * half-made folder nobody can tell from one that was there before. */
+        sleep_ms(have ? EXTRACT_POLL_MS : EXTRACT_FIRST_POLL_MS);
     }
 }
 

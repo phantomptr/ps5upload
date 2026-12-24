@@ -6533,6 +6533,7 @@ c2c_test_deep_bad: "Тестовая отправка 4 КиБ не дошла: 
 "cw_home_err_offline": "Консоль не ответила. Попробуйте ещё раз.",
 "cw_home_err_busy": "Консоль занята. Попробуйте чуть позже.",
 "cw_home_err_gone": "Эта задача уже завершилась.",
+"cw_home_err_falling_asleep": "PS5 переходит в режим покоя.",
 "cw_home_err_failed": "Не получилось ({code}).",
 "cw_home_err_load_tasks": "Не удалось прочитать список задач.",
 "cw_home_err_load_storage": "Не удалось прочитать накопители.",

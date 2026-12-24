@@ -6579,6 +6579,7 @@ c2c_test_deep_bad: "4 KiB-এর পরীক্ষামূলক পাঠা�
 "cw_home_err_offline": "কনসোল সাড়া দেয়নি। আবার চেষ্টা করুন।",
 "cw_home_err_busy": "কনসোল ব্যস্ত। একটু পরে আবার চেষ্টা করুন।",
 "cw_home_err_gone": "সেই কাজটি আগেই শেষ হয়েছে।",
+"cw_home_err_falling_asleep": "PS5 রেস্ট মোডে যাচ্ছে।",
 "cw_home_err_failed": "এটি কাজ করেনি ({code})।",
 "cw_home_err_load_tasks": "কাজের তালিকা পড়া যায়নি।",
 "cw_home_err_load_storage": "ড্রাইভগুলো পড়া যায়নি।",

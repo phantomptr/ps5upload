@@ -6,6 +6,19 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Installing right after you switch the PS5 on works.** In the first two minutes after the start, an install on the PS5's own page or from parts could end with "pkg_install_daemon_not_up": the helper waited 20 seconds for the installer, which takes 25 then.
+- **A payload file sent to a VPN's address is no longer reported as sent.** The app tells you that the address isn't your PS5, as it already did for the helper.
+- **Send helper no longer hangs for a minute and a half** when you press it again right after the helper has started. The app waited for the old helper to stop without having asked it.
+- **Unpacking on the PS5:** if the power went in the first moment, a half-made folder could stay behind, and the next try said that it already exists. That moment is much shorter now.
+- **"PS5Upload failed: cannot create payload directories" fixes itself.** When the helper's folder on the PS5 (`/data/ps5upload`) is damaged, or a file sits in its place, the helper now moves it aside to `/data/ps5upload.broken-<time>` and makes a new one. Nothing is deleted, but the helper then starts fresh: its settings, cheats, saved network shares and backups are in the moved folder, and the app asks you to pair with the PS5 again. Thanks to IterioDev, who found and fixed this.
+- **Rest mode:** once you send the PS5 to rest, restart it or turn it off from PS5Upload, its helper no longer starts installs, games, copies or clean-ups until the PS5 is back, and the app says why. What already runs goes on.
+- **Waking a PS5 counts once.** The PS5's log could show one wake from rest mode as two.
+- **AI apps:** when an AI app answers PS5Upload's question with no by itself, the message now names the usual reason. In Codex that is **Full Access**, which never shows you the question.
+- **For scripts and AI apps:** a PS5's setting **Update the PS5 helper automatically** can be read and changed like the others (`auto_update_helper`).
+- **About the new helper:** the fixes for installs, unpacking, the damaged folder and rest mode are in the helper on the PS5, so they need the new one. We tested it thoroughly on a simulated PS5, but not yet on a real one. If your PS5 works well, there is no hurry to replace the helper.
+
+## 14.0.0
+
 **Before you update**
 - **14.0.0 has been tested on computers and in browsers, and only a little on a real PS5.** On a PS5 Pro and a PS5 we only tried finding them on the network. If something goes wrong on yours, please send a bug report.
 - **What runs on the PS5 has changed little.** The helper is the one from 13.1.57, which was tested on both consoles, plus the new names for packages in parts, the newest fixes from the PS5 Payload SDK and four in the transfer code. Those are tested on a computer only, with a simulated PS5.

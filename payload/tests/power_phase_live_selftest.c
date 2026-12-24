@@ -110,9 +110,18 @@ int main(void) {
     power_phase_assume_wake(0);
     check(power_phase_current() == PP_NORMAL && !power_phase_quiet(), "taken back: work at once");
 
+    check(!power_phase_falling_asleep(), "nothing asked: work is taken on");
     power_phase_note_off();
     check(power_phase_current() == PP_GOING_DOWN && power_phase_quiet(), "restart request: going down");
+    check(power_phase_falling_asleep(), "restart request: nothing new is taken on");
+    power_phase_rest_refused();
+    check(!power_phase_falling_asleep(), "the console said no: work again");
     power_phase_note_standby();
+    check(power_phase_falling_asleep(), "standby request: nothing new is taken on");
+    g_real += 3600;
+    check(!power_phase_falling_asleep(), "woke, the poll has not run yet: work again");
+    g_real -= 3600;
+    check(power_phase_falling_asleep(), "still going down");
     check(power_phase_current() == PP_GOING_DOWN && power_phase_quiet(), "standby request: going down");
     check(g_paused, "standby request: tailnet paused at once");
     check(g_usb_paused, "standby request: the USB adapter daemon stopped at once");
@@ -158,6 +167,19 @@ int main(void) {
     unsigned wakes = power_phase_wakes();
     power_phase_poll(-3600, 5);
     check(power_phase_wakes() == wakes && g_ev_count == evs, "a clock set back: no wake, no event");
+
+    /* One wake whose clocks jump one after the other (Fat, 13.60, 2026-12-23): counted once. */
+    evs = g_ev_count;
+    wakes = power_phase_wakes();
+    power_phase_poll(5, 167);
+    check(power_phase_wakes() == wakes + 1 && g_ev_count == evs + 1, "the monotonic clock shows the rest: a wake");
+    power_phase_poll(171, 8);
+    check(power_phase_wakes() == wakes + 1 && g_ev_count == evs + 1, "the wall clock catches up: the same wake");
+    power_phase_poll(171, 8);
+    check(power_phase_wakes() == wakes + 2, "the same step once more is a rest of its own: missing one is worse");
+    power_phase_poll(5, 167);
+    power_phase_poll(900, 5);
+    check(power_phase_wakes() == wakes + 4, "a rest of another length right after is counted");
 
     printf("power_phase_live_selftest: %s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;

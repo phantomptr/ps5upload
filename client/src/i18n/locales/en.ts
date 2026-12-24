@@ -7012,6 +7012,7 @@ upload_rest_detail2: "Uploads and installs wait for it to wake and carry on by t
 "cw_home_err_offline": "The console did not answer. Try again.",
 "cw_home_err_busy": "The console is busy. Try again in a moment.",
 "cw_home_err_gone": "That task has already ended.",
+"cw_home_err_falling_asleep": "The PS5 is going into rest mode.",
 "cw_home_err_failed": "That did not work ({code}).",
 "cw_home_err_load_tasks": "Could not read the task list.",
 "cw_home_err_load_storage": "Could not read the drives.",

@@ -426,6 +426,7 @@ fn nas_upload_resume_after_a_drop() {
     let fs: Arc<dyn SourceFs> = nas.clone();
     let (c, _) = cfg(Some(fs));
     let done = c.progress_files.clone().unwrap();
+    let mut durable = 0;
     let Rig { pool, srv, .. } = &mut r;
     let res = std::thread::scope(|sc| {
         let h = sc.spawn(|| {
@@ -441,6 +442,7 @@ fn nas_upload_resume_after_a_drop() {
         // f00..f19 are on the console's journal; then the console restarts (session
         // killed, memory gone, journal kept) while the rest is still being read.
         waited("10 durable files", || done.load(Ordering::Relaxed) >= 10);
+        durable = done.load(Ordering::Relaxed) as usize;
         srv.restart_data();
         nas.open_gate();
         h.join().unwrap()
@@ -454,16 +456,18 @@ fn nas_upload_resume_after_a_drop() {
         );
     }
     assert_eq!(res.files_sent, 40);
-    // Only the missing files were read again: f00..f19 reached the console's journal
-    // before the drop and were opened exactly once. (f20.. may be opened twice: the
-    // first attempt's readers were released into the dead session.)
+    // Only the missing files were read again: of f00..f19, those the console had not confirmed when it
+    // restarted. (f20.. may be opened twice: the first attempt's readers were released into the dead
+    // session.)
     let opened = nas.opened.lock().unwrap().clone();
-    for i in 0..20 {
+    let times = |i: usize| {
         let name = format!("/share/f{i:02}");
-        assert_eq!(
-            opened.iter().filter(|p| **p == name).count(),
-            1,
-            "{name} was read again after it was durable: {opened:?}"
-        );
-    }
+        opened.iter().filter(|p| **p == name).count()
+    };
+    assert!((0..20).all(|i| (1..=2).contains(&times(i))), "{opened:?}");
+    let again = (0..20).filter(|i| times(*i) == 2).count();
+    assert!(
+        again + durable <= 20,
+        "{again} of 20 files were read again, though {durable} were durable: {opened:?}"
+    );
 }

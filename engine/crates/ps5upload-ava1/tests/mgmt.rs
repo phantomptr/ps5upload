@@ -702,6 +702,28 @@ async fn busy_that_never_clears_surfaces_after_three_retries() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_console_going_to_rest_is_not_asked_again() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let n = calls.clone();
+    let (t, _p, c) = console(
+        "falling",
+        Box::new(move |_, _| {
+            n.fetch_add(1, Ordering::SeqCst);
+            err(
+                gen::ERR_BUSY,
+                "falling_asleep: the PS5 is going into rest mode or turning off",
+            )
+        }),
+    )
+    .await;
+    let e = call(&t, &c, m::HW_INFO, "HW_INFO", b"", T)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("falling_asleep"), "{e}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn one_session_serves_every_call() {
     let (t, p, c) = console("one", Box::new(|_, _| text("x"))).await;
     for _ in 0..5 {

@@ -171,6 +171,10 @@ url = "http://127.0.0.1:19113/mcp"
 
 Or with the bridge: `codex mcp add ps5upload -- "<engine path>" mcp`.
 
+PS5Upload asks you before it deletes, overwrites or sends something. Codex shows that question only when its
+approvals are on (`approval_policy = "on-request"`). With **Full Access** (`approval_policy = "never"`) Codex
+answers no by itself, and nothing is done.
+
 ### OpenCode
 
 ```sh

@@ -95,4 +95,9 @@ describe("sendPayload failures", () => {
     mockedInvoke.mockResolvedValueOnce({ ok: false, error: "connect 10.0.0.2:9021: timeout" });
     await expect(sendPayload("10.0.0.2", "/h.elf")).rejects.toThrow("connect 10.0.0.2:9021: timeout");
   });
+
+  it("says that an address which answers on every port isn't the PS5", async () => {
+    mockedInvoke.mockResolvedValueOnce({ ok: false, error: "not_a_console: 10.0.0.2 answers on every port, so it isn't a PS5 (a VPN?); nothing was sent" });
+    await expect(sendPayload("10.0.0.2", "/h.elf")).rejects.toThrow("10.0.0.2 answers on every port, so it isn't your PS5");
+  });
 });

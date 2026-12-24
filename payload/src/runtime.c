@@ -76,6 +76,7 @@
 #include "sony_api_lock.h"
 #include "kernel_rw_lock.h"
 #include "start_trace.h"
+#include "data_root.h"
 #include "app_temp_path.h"
 #include "statvfs_avail.h"
 #include "power_phase.h"
@@ -759,11 +760,13 @@ static void open_up_dir(const char *path) {
 int runtime_ensure_directories(void) {
     /* Critical dirs — all under /data which the loader's process
      * always has write access to. If any of these fail, the payload
-     * truly can't function, so abort startup. */
-    if (ensure_dir(PS5UPLOAD2_RUNTIME_ROOT) != 0) return -1;
-    if (ensure_dir(PS5UPLOAD2_RUNTIME_DIR)  != 0) return -1;
-    if (ensure_dir(PS5UPLOAD2_DEBUG_DIR)    != 0) return -1;
-    if (ensure_dir(PS5UPLOAD2_MOUNTS_DIR)   != 0) return -1;
+     * truly can't function, so abort startup. A damaged folder, or a
+     * file where one should be, is moved aside once first (data_root.h). */
+    static const char *const critical[] = {
+        PS5UPLOAD2_RUNTIME_DIR, PS5UPLOAD2_DEBUG_DIR, PS5UPLOAD2_MOUNTS_DIR,
+    };
+    if (data_root_ensure(PS5UPLOAD2_RUNTIME_ROOT, critical,
+                         sizeof critical / sizeof critical[0]) != 0) return -1;
     open_up_dir(PS5UPLOAD2_RUNTIME_ROOT);
     /* Optional dirs under /user — Sony-managed root with stricter
      * permissions. Without ucred elevation (kstuff not loaded yet)
@@ -5604,10 +5607,12 @@ static void power_do_action(int action) {
         }
     } else if (action == SC_ACTION_STANDBY) {
         void *h = dlsym(RTLD_DEFAULT, "sceSystemStateMgrEnterStandby");
+        if (!h) power_phase_rest_refused();
         if (h) {
             int (*enter_standby)(void) = (int (*)(void))h;
             int rc = enter_standby();
             fprintf(stderr, "[power] sceSystemStateMgrEnterStandby returned 0x%x\n", (unsigned)rc);
+            if (rc != 0) power_phase_rest_refused();
         }
     }
     pthread_mutex_unlock(&sony_api_lock);

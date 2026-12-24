@@ -1010,6 +1010,7 @@
   "cw_home_confirm_close_title": "Tutup {name}?",
   "cw_home_err_busy": "Konsol sedang sibuk. Coba lagi sebentar lagi.",
   "cw_home_err_failed": "Itu tidak berhasil ({code}).",
+  "cw_home_err_falling_asleep": "PS5 sedang masuk ke mode istirahat.",
   "cw_home_err_gone": "Tugas itu sudah berakhir.",
   "cw_home_err_load_storage": "Tidak dapat membaca drive.",
   "cw_home_err_load_tasks": "Tidak dapat membaca daftar tugas.",

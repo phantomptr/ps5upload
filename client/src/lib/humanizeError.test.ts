@@ -4,6 +4,12 @@ import { caughtText, humanizeCaught, humanizePs5Error, humanizeUninstallError, i
 import en from "../i18n/locales/en";
 
 describe("humanizePs5Error", () => {
+  it("says that the PS5 is going to rest when the helper refuses for it", () => {
+    expect(humanizePs5Error("AVA1 error 9: falling_asleep: the PS5 is going into rest mode or turning off")).toBe(
+      "The PS5 is going into rest mode.",
+    );
+  });
+
   it("words this computer's lack of room in the user's language", () => {
     expect(humanizePs5Error("engine HTTP 507: Not enough space: needs 12.5 GiB, 1.0 GiB free.")).toBe(
       "Not enough free space on this computer: it needs 12.5 GiB, and 1.0 GiB is free. Free some space and try again.",

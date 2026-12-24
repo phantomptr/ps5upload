@@ -1010,6 +1010,7 @@
   "cw_home_confirm_close_title": "{name} schließen?",
   "cw_home_err_busy": "Die Konsole ist beschäftigt. Versuche es gleich noch einmal.",
   "cw_home_err_failed": "Das hat nicht funktioniert ({code}).",
+  "cw_home_err_falling_asleep": "Die PS5 geht in den Ruhemodus.",
   "cw_home_err_gone": "Diese Aufgabe ist bereits beendet.",
   "cw_home_err_load_storage": "Die Laufwerke konnten nicht gelesen werden.",
   "cw_home_err_load_tasks": "Die Aufgabenliste konnte nicht gelesen werden.",

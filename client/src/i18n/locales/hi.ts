@@ -6592,6 +6592,7 @@ c2c_test_deep_bad: "4 KiB का परीक्षण नहीं पहुँ
 "cw_home_err_offline": "कंसोल ने जवाब नहीं दिया। फिर से कोशिश करें।",
 "cw_home_err_busy": "कंसोल व्यस्त है। थोड़ी देर बाद फिर से कोशिश करें।",
 "cw_home_err_gone": "वह कार्य पहले ही खत्म हो चुका है।",
+"cw_home_err_falling_asleep": "PS5 रेस्ट मोड में जा रहा है।",
 "cw_home_err_failed": "यह काम नहीं किया ({code})।",
 "cw_home_err_load_tasks": "कार्य सूची पढ़ी नहीं जा सकी।",
 "cw_home_err_load_storage": "ड्राइव पढ़ी नहीं जा सकीं।",

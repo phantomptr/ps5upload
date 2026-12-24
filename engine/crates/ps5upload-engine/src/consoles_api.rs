@@ -16,7 +16,8 @@
 //!   current one.
 //! * `PATCH /api/consoles/settings` `{console, settings: {name: value | null}}`: one console's own
 //!   settings (Settings › This PS5): wake_for_uploads, keep_awake_mode (off | transfers | always),
-//!   rest_after_upload, auto_bring_up, reconnect_after_rest, install_path_fallback. null goes
+//!   rest_after_upload, auto_bring_up, reconnect_after_rest, auto_update_helper,
+//!   install_path_fallback. null goes
 //!   back to the app's default. `GET /api/consoles` lists each console's `settings`.
 //! * `GET|PUT /api/consoles/document`: the same document in the app's own form, Wake keys included:
 //!   the app and the web UI need them to start a stream from the page. Not for scripts.
@@ -652,6 +653,7 @@ const CONSOLE_SETTINGS: &[(&str, &[&str])] = &[
     ("rest_after_upload", &[]),
     ("auto_bring_up", &[]),
     ("reconnect_after_rest", &[]),
+    ("auto_update_helper", &[]),
     ("install_path_fallback", &[]),
 ];
 
@@ -1555,6 +1557,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Value::Object(old), json!({"reconnect_after_rest": true}));
+        let mut own = Map::new();
+        apply_console_settings(
+            &mut own,
+            &serde_json::from_value(json!({"auto_update_helper": false})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(Value::Object(own), json!({"auto_update_helper": false}));
         // A wrong one changes nothing, and is named.
         for bad in [
             json!({"wake_for_uploads": true, "keep_awake_mode": "sometimes"}),

@@ -88,6 +88,7 @@ export function errorText(err: unknown): string | null {
     if (err.status === 401) return null;
     if (isOffline(err)) return t("cw_home_err_offline");
     if (err.code === "busy") return t("cw_home_err_busy");
+    if (err.code.startsWith("falling_asleep")) return t("cw_home_err_falling_asleep");
     if (err.code === "unknown_job") return t("cw_home_err_gone");
     // Refused because another device (or this PS5) is using it: who, in the page's language.
     const inUse = leaseRefusalText(err.code, leaseWords);
