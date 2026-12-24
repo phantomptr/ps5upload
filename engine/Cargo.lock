@@ -142,9 +142,9 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "ava1"
-version = "1.0.23"
+version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16a3b269b1f27d186b2c64de3cd9a20785e52469a1e70adb9c5a8506e019b1dd"
+checksum = "31a72d7aa22590d1bc44f70ab4c66fd99b8219fb0b6ebd0e53e5190ee99aabf0"
 dependencies = [
  "blake2",
  "blake3",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "ava1-chaos"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "tokio",
 ]
