@@ -6,6 +6,14 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **The app opens again on older Macs, iPhones and iPads.** Since 14.0.0 it showed only a black window on macOS 11, 12 and 13.0 to 13.2, and on iOS and iPadOS 15.0 to 16.3. A newer Safari did not help on a Mac, because apps use the one that belongs to macOS. The built-in update can't start there, so please download this version by hand. Tested with the engine of Safari 15.4, not on such a Mac or iPhone.
+- **If the app can't start, it says why at once** instead of leaving the window black.
+- **When port 9021 on the PS5 is closed,** a failed **Send helper** now also says what the PS5 itself sees: nothing listens there and elfldr has to be started again, the port is open to the PS5 only, or something on the way blocks it.
+- **Send helper pressed several times in a row** no longer waits a minute and a half in the rare case that was left in 14.0.1.
+- **Downloading a very large folder from the PS5 starts.** When the PS5 needed more than 10 minutes to read the folder, the download ended with "the job could not be attached". Tested on a computer, not on a PS5 yet.
+
+## 14.0.1
+
 - **Installing right after you switch the PS5 on works.** In the first two minutes after the start, an install on the PS5's own page or from parts could end with "pkg_install_daemon_not_up": the helper waited 20 seconds for the installer, which takes 25 then.
 - **A payload file sent to a VPN's address is no longer reported as sent.** The app tells you that the address isn't your PS5, as it already did for the helper.
 - **Send helper no longer hangs for a minute and a half** when you press it again right after the helper has started. The app waited for the old helper to stop without having asked it.

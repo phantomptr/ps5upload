@@ -989,9 +989,83 @@ pub fn console_ports(addr: &str) -> Result<ConsolePorts> {
     Ok(out)
 }
 
+/// How the loader's port looks on the PS5 itself, told by the helper that runs there, for when it
+/// cannot be reached from here (#1333): elfldr can be in the process list with nothing listening.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoaderPort {
+    /// Nothing holds it.
+    Closed,
+    /// Open to the PS5 itself only (127.0.0.1).
+    ConsoleOnly,
+    /// Open to the network: what refuses is between here and the PS5.
+    Open,
+}
+
+impl LoaderPort {
+    pub fn from_ports(ports: &ConsolePorts) -> Option<LoaderPort> {
+        let port = crate::payload_lifecycle::PS5_LOADER_PORT;
+        let held = ports
+            .ports
+            .iter()
+            .find(|p| p.port == port && p.proto == "tcp");
+        match held.map(|p| p.scope.as_str()) {
+            Some("console") => Some(LoaderPort::ConsoleOnly),
+            Some("all") => Some(LoaderPort::Open),
+            // Held, but where was not told; or a list cut short that may have left it out.
+            Some(_) => None,
+            None if ports.truncated => None,
+            None => Some(LoaderPort::Closed),
+        }
+    }
+
+    /// What to make of it, for a person.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            LoaderPort::Closed => {
+                "On the PS5 itself nothing listens on port 9021 either, even if elfldr is in its \
+                 list of processes: elfldr has to be started again."
+            }
+            LoaderPort::ConsoleOnly => {
+                "On the PS5 port 9021 is open, but only to the PS5 itself: the loader that runs \
+                 there takes nothing from the network."
+            }
+            LoaderPort::Open => {
+                "On the PS5 port 9021 is open to the network, so something between this device and \
+                 the PS5 blocks it (a firewall, a VPN or the router)."
+            }
+        }
+    }
+}
+
+/// Asks the helper on `addr` (`host:port`); `None` when it did not say.
+pub fn loader_port_on_console(addr: &str) -> Option<LoaderPort> {
+    LoaderPort::from_ports(&console_ports(addr).ok()?)
+}
+
 #[cfg(test)]
 mod console_ports_tests {
     use super::*;
+
+    #[test]
+    fn the_loaders_port_is_told_apart_as_the_ps5_sees_it() {
+        let of = |json: &str| LoaderPort::from_ports(&serde_json::from_str(json).unwrap());
+        let one = |scope: &str| {
+            of(&format!(
+                r#"{{"ports":[{{"port":9120,"proto":"tcp","scope":"all"}},{{"port":9021,"proto":"tcp","scope":"{scope}"}}]}}"#
+            ))
+        };
+        assert_eq!(one("all"), Some(LoaderPort::Open));
+        assert_eq!(one("console"), Some(LoaderPort::ConsoleOnly));
+        assert_eq!(one("busy"), None);
+        // The same number for UDP is something else.
+        assert_eq!(
+            of(r#"{"ports":[{"port":9021,"proto":"udp","scope":"all"}]}"#),
+            Some(LoaderPort::Closed)
+        );
+        assert_eq!(of(r#"{"ports":[]}"#), Some(LoaderPort::Closed));
+        assert_eq!(of(r#"{"ports":[],"truncated":true}"#), None);
+    }
 
     #[test]
     fn helper_answer_parses_and_known_ports_are_named() {

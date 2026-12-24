@@ -95,6 +95,14 @@ export default tseslint.config(
           message:
             "BigInt literals cannot be down-levelled for the safari13 build target and will break the whole bundle on old WebViews. Use string arithmetic instead (see decimalToHex in screens/Profile, or lib/wakeState).",
         },
+        // No lookbehind in a regular expression, also not in one built from text: Safari before
+        // 16.4 (macOS 11 to 13, iOS 15) throws a SyntaxError, and at the top of a module that
+        // stops the whole app: 14.0.0 opened as a black window there (#1332).
+        ...["Literal[regex.pattern=/\\(\\?<[=!]/]", "Literal[value=/\\(\\?<[=!]/]", "TemplateElement[value.raw=/\\(\\?<[=!]/]"].map((selector) => ({
+          selector,
+          message:
+            "Safari before 16.4 has no lookbehind, (?<=…) or (?<!…): the app would not start there (#1332). Keep the text before it in a group and put it back with $1.",
+        })),
       ],
       // Enforcement gate: every user-visible string must go through
       // useTr()/tr(). The locale-parity gate (scripts/i18n-coverage.mjs)

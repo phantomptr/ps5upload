@@ -268,9 +268,13 @@ fn reach_body(host: &str, port: u16, timeout_ms: u32) -> Vec<u8> {
     ))
 }
 
+/// Nothing listens there, and nobody else is given it: bound for the rest of the run, without `listen`.
 fn closed_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().port() // dropped: nothing listens
+    let s = tokio::net::TcpSocket::new_v4().unwrap();
+    s.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = s.local_addr().unwrap().port();
+    std::mem::forget(s);
+    port
 }
 
 #[tokio::test(flavor = "multi_thread")]

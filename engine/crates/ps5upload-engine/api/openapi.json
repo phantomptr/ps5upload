@@ -10783,6 +10783,15 @@
         ],
         "type": "object"
       },
+      "LoaderPort": {
+        "description": "How the loader's port looks on the PS5 itself, told by the helper that runs there, for when it\ncannot be reached from here (#1333): elfldr can be in the process list with nothing listening.",
+        "enum": [
+          "closed",
+          "console_only",
+          "open"
+        ],
+        "type": "string"
+      },
       "LocalEntry": {
         "properties": {
           "is_dir": {
@@ -46557,7 +46566,7 @@
     },
     "/api/ps5/elfldr/health": {
       "get": {
-        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like.",
+        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5\nitself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process\nlist says), `console_only` (open to the PS5 itself only), `open` (something between here and the\nPS5 blocks it), or null when no helper told.",
         "parameters": [
           {
             "in": "query",
@@ -46570,6 +46579,15 @@
               "console",
               "addr"
             ]
+          },
+          {
+            "description": "Also ask the helper on the PS5 how the port looks there.",
+            "in": "query",
+            "name": "detail",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -46583,6 +46601,16 @@
                     },
                     "not_a_ps5": {
                       "type": "boolean"
+                    },
+                    "on_ps5": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/LoaderPort"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "probed": {
                       "type": "boolean"

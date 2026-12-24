@@ -65,8 +65,12 @@ const ROMAN: Record<string, string> = { ii: "2", iii: "3", iv: "4", vi: "6", vii
 
 const SPACED = "[\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}]";
 const JOINED = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}\\p{Script=Hangul}]";
-/** Where a name meets letters of another script with no space: Pro|を, 唤醒|Pro, Pro|에. */
-const SEAM = new RegExp(`(?<=${SPACED})(?=${JOINED})|(?<=${JOINED})(?=${SPACED})`, "gu");
+/** Where a name meets letters of another script with no space: Pro|を, 唤醒|Pro, Pro|에. Two
+ *  patterns that keep the letter before the seam, not one that looks behind it: WebKit before Safari
+ *  16.4 (macOS before 13.3, whatever Safari is installed there) cannot build a lookbehind. This runs
+ *  while the app loads, so the app never started (#1332). */
+const SEAM_IN = new RegExp(`(${SPACED})(?=${JOINED})`, "gu");
+const SEAM_OUT = new RegExp(`(${JOINED})(?=${SPACED})`, "gu");
 
 /** Lower case, no accents, no signs; Roman numbers as digits ("Final Fantasy VII" is found by 7). */
 export function plain(s: string): string {
@@ -80,7 +84,8 @@ export function plain(s: string): string {
     .normalize("NFC")
     // "Pro'yu", "what's": the word stands alone, its ending is a word of its own.
     .replace(/['’`]/g, " ")
-    .replace(SEAM, " ")
+    .replace(SEAM_IN, "$1 ")
+    .replace(SEAM_OUT, "$1 ")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim()
     .split(" ")

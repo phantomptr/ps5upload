@@ -89,6 +89,10 @@ describe("what a sentence asks for", () => {
   it("reads names without accents and signs", () => {
     expect(plain("Café™ ÉTÉ — İzmir")).toBe("cafe ete izmir");
     expect(plain("FINAL FANTASY VII")).toBe("final fantasy 7");
+    // A name inside another script is a word of its own, on both sides, also a single letter.
+    expect(plain("Proを起動")).toBe("pro を起動");
+    expect(plain("唤醒Pro主机")).toBe("唤醒 pro 主机");
+    expect(plain("を1を2を")).toBe("を 1 を 2 を");
   });
 
   it("stays quick with a large collection", () => {

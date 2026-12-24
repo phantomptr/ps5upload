@@ -9,7 +9,8 @@
  *
  * It shows a plain-DOM notice when:
  *   - a basic platform feature the app needs is missing, or
- *   - a script fails to parse/load (a SyntaxError, or a <script> that errors), or
+ *   - a script fails to parse/load (a SyntaxError, or a <script> that errors), also one the app
+ *     loads later: main.tsx imports the rest, and its failure is a rejected promise (#1332), or
  *   - nothing has rendered into #root after BOOT_TIMEOUT_MS.
  * The notice removes itself if the app does start after all.
  */
@@ -54,15 +55,17 @@
     box = d.createElement("div");
     box.id = "ps5u-boot-notice";
     box.setAttribute("role", "alert");
+    // Fixed over the page: #root is as high as the window even while it is empty, so a box after it
+    // in the flow was below the visible area and the window stayed black (#1332).
     box.style.cssText =
-      "font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:560px;margin:10vh auto;padding:24px;color:#111;background:#fff;border:1px solid #ccc;border-radius:8px";
+      "position:fixed;z-index:2147483647;top:10vh;left:16px;right:16px;max-height:80vh;overflow:auto;box-sizing:border-box;font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#111;background:#fff;border:1px solid #ccc;border-radius:8px";
     var h = d.createElement("h1");
     h.style.cssText = "font-size:20px;margin:0 0 12px";
     h.appendChild(d.createTextNode("PS5 Upload cannot start in this web view"));
     var p = d.createElement("p");
     p.appendChild(
       d.createTextNode(
-        "The system component that draws this app is too old or blocked part of it. Update your operating system (on a Mac, to a newer macOS than Big Sur 11) or the browser, then open PS5 Upload again.",
+        "The system component that draws this app is too old or blocked part of it. Update PS5 Upload first. If it still does not start, update your operating system or the browser. On a Mac, a newer Safari alone does not help: the app uses the one that belongs to macOS.",
       ),
     );
     var q = d.createElement("p");
@@ -84,6 +87,15 @@
   var missing = missingFeatures();
   if (missing.length) show("missing " + missing.join(", "));
 
+  var BROKEN = /SyntaxError|Unexpected (token|identifier|number|end)|Invalid regular expression|BigInt|not a function|is not defined|Can't find variable/i;
+
+  // show() does nothing once the app has rendered, so only a failed start is told here.
+  w.addEventListener("unhandledrejection", function (e) {
+    var r = e && e.reason;
+    var msg = r ? (r.name ? r.name + ": " : "") + (r.message || String(r)) : "";
+    if (BROKEN.test(msg)) show(msg);
+  });
+
   w.addEventListener(
     "error",
     function (e) {
@@ -93,7 +105,7 @@
         return;
       }
       var msg = (e && e.message) || "";
-      if (/SyntaxError|Unexpected (token|identifier|number|end)|BigInt|not a function|is not defined/i.test(msg)) {
+      if (BROKEN.test(msg)) {
         show(msg);
       }
     },
