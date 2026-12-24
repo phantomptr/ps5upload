@@ -14,6 +14,7 @@ What's new in ps5upload, written for humans.
 - **A nicer Home.** The Play card shows the art of the game you last played, and its colours light up the card. Big titles use the same typeface as the website.
 - **See what is running, with its game.** While something uploads or installs, Home starts with it: the game's picture, how far it is and how long it still takes. The activity list shows the pictures too.
 - **Just say it.** Press **Ctrl + K** (**Cmd + K** on a Mac) and write what you want in your own words, like "wake the living room" or "how much space is left". You see what will happen first, and nothing happens before you press the button. It works without any AI, in every language of the app.
+- **Search:** **Enter** opens the first result, also when your mouse pointer happens to rest on another one.
 - **Switching between your PS5s, made simple.** All your PS5s are now in one list at the top of the sidebar: each has its own colour, its name, and says in words what it is doing, like "Uploading 37%" or "In rest mode". One click switches, or **Alt + 1**, **2**, **3**. On a phone the PS5 is at the top of the screen; tap it for the list. The tabs at the top and the copies in the status bar are gone.
 - **You stay on your page when you switch PS5.** The app used to jump to the page you last had open for the other one. To get that back: **Settings** > **When I switch to another PS5**.
 - **Game pages take on the colours of the game's cover,** and start with one large **Play** button.
@@ -48,6 +49,7 @@ What's new in ps5upload, written for humans.
 - **Play starts when you press it.** From **Home**, TV mode or a game's page the stream starts right away, whichever tab you used last. If the helper isn't running, send it right there and the game starts.
 - **Play setup:** Remote Play is turned on and paired in one press. "Pair again" opens the pairing step, and **720p** is one press away when a connection is slow.
 - **Rooms are simpler and safer.** Creating one is a single screen. "Your room" no longer opens a room just because you looked at it, and you always see it when a room is Public before it opens. An invite link works for as long as the room is open.
+- **A friend who leaves a room is gone at once.** The message could get lost on the way, and the host saw them as reconnecting while their place stayed taken.
 - **Joining a friend starts with your name and "Play here".** A second player is told to press **PS**, with a button for it.
 - **PS5Upload Play for the PS4** has a version number that grows with every release. A PS4 couldn't tell two versions apart before.
 
@@ -61,7 +63,7 @@ What's new in ps5upload, written for humans.
 - **Clean Up** lists your installed games by size, with when each was last played.
 
 **More**
-- **The helper is on the newest PS5 Payload SDK.** When it closes, it no longer reads memory it has already given back; it did so every time. It also knows firmware 14.40 and 14.42 now, and its package installer knows 14.23 too. Not tested on 14.xx yet.
+- **The helper is on the newest PS5 Payload SDK.** When it closes, it no longer reads memory it has already given back; it did so every time. It also knows firmware 14.40 and 14.42 now, and its package installer knows 14.23 too. A user told us that sending the helper and installing work on 14.23 with 13.1.57; this version hasn't been tried there yet.
 - **AI apps: Accept is enough.** When PS5Upload asked you before an AI app deleted something, you first had to turn on **Allow it once**, or **Accept** did nothing. It is on already now.
 - **AI apps: PS5Upload asks you in more cases.** Also before a copy, move, download or unpack that replaces files, and before an install that first removes the installed game or deletes its package afterwards.
 - **Windows: the app opens on the newest Windows 11 builds (#1329).** On build 26300 it often stopped with "PS5Upload could not open its window" (0x80070578). It now shows its window first there, and tries a second time on any Windows if the first try fails. Not tested on such a PC yet.

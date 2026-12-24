@@ -6064,12 +6064,22 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
             let x = s.get("relay-sess").unwrap();
             (x.transfer.bytes(), x.bytes_served, x.requests_served)
         };
+        // A piece is counted right after it was handed over: the client can have it first.
+        let counted = async |want: (u64, u64, u64)| {
+            for _ in 0..500 {
+                if covered() == want {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            covered()
+        };
         let out = tokio::task::spawn_blocking(move || fetch(true))
             .await
             .unwrap();
         assert!(out.starts_with(b"HTTP/1.1 206"));
         assert!(out.ends_with(&(0..1024u32).map(|i| i as u8).collect::<Vec<_>>()));
-        let (c, served, reqs) = covered();
+        let (c, served, reqs) = counted((0, 1024, 1)).await;
         assert_eq!(
             c, 0,
             "the relay's own fetch is not the installer's progress"
@@ -6079,7 +6089,7 @@ Marvel's%20Spider-Man%202%20-%20PPSA03016%20-%20v1.4.3%20-%20US%20-%20BASE.pkg";
         tokio::task::spawn_blocking(move || fetch(false))
             .await
             .unwrap();
-        assert_eq!(covered().0, 1024);
+        assert_eq!(counted((1024, 2048, 2)).await, (1024, 2048, 2));
         // what the relay reports the installer read is the progress
         super::reset_delivery_counters(&state, "relay-sess");
         assert_eq!(covered(), (0, 0, 0), "a refused relay link starts afresh");
