@@ -58,7 +58,8 @@ pub const EVICT_BUDGET: Duration = Duration::from_secs(5);
 const ASK_AGAIN_FOR: Duration = Duration::from_secs(14);
 const ASK_AGAIN_EVERY: Duration = Duration::from_millis(500);
 /// How many helpers in a row are asked to stop, when one sent a moment earlier took over meanwhile.
-const EVICT_ROUNDS: u32 = 3;
+/// One more than three: a helper whose number was not known may be asked twice ([`is_another`]).
+const EVICT_ROUNDS: u32 = 4;
 /// Grace period for FreeBSD to recycle :9120 after the old helper exits.
 pub const EVICT_GRACE: Duration = Duration::from_millis(600);
 /// The helper's own port. While it accepts connections, the old helper has not finished stopping.
@@ -125,6 +126,14 @@ fn helper_instance(host: &str) -> Option<u64> {
         .as_u64()
 }
 
+/// Whether the helper that answers with the number `now` is another one than the one asked to stop
+/// (`was`, when it said its number). One that was already stopping says none, so whoever answers
+/// then may be the next: it counts as another and is asked too, now with its number known. Before,
+/// it was never taken for another, and a send waited 95 s for a helper nobody had asked to stop.
+fn is_another(was: Option<u64>, now: Option<u64>) -> bool {
+    now.is_some() && now != was
+}
+
 /// The two waits of [`wait_old_helper_gone`] for a helper with the "still running" port. `open` says
 /// whether a port takes connections, `another` whether the helper that answers now is another one.
 /// Also whether 9120 was seen closed, and whether the wait ended before its limit.
@@ -174,7 +183,7 @@ fn wait_old_helper_gone(host: &str, life: bool, was: Option<u64>) -> OldHelper {
         let started = std::time::Instant::now();
         let (end, closed, ended) = wait_ports_closed(
             |port| port_is_open(&join_host_port(host, port), Duration::from_millis(800)),
-            || was.is_some() && helper_instance(host).is_some_and(|now| Some(now) != was),
+            || is_another(was, helper_instance(host)),
             EXIT_WAIT,
             LIFE_WAIT,
             Duration::from_millis(100),
@@ -2099,6 +2108,17 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.starts_with("cannot resolve"), "{e}");
+    }
+
+    #[test]
+    fn whoever_answers_for_a_helper_that_gave_no_number_is_asked_too() {
+        assert!(is_another(Some(1), Some(2)));
+        assert!(!is_another(Some(1), Some(1)));
+        // It was stopping already and said none: this may be the next one.
+        assert!(is_another(None, Some(2)));
+        // Nobody answers: nothing to tell.
+        assert!(!is_another(Some(1), None));
+        assert!(!is_another(None, None));
     }
 
     #[test]
