@@ -2009,6 +2009,11 @@ export function StreamPanel({
         if (running || startHeld) return;
         void (togetherStart === "switch" ? switchHere() : togetherStart === "attach" ? start(true, elsewhere ?? undefined) : start());
       }}
+      onPlayTogether={() => {
+        setShareOpen(false);
+        setShareTo(null);
+        setTogetherOpen(true);
+      }}
       link={padLink}
       onLink={setPadLink}
       onClose={() => {

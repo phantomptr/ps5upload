@@ -6,8 +6,8 @@
 //
 // Its words are the `share_screen*` texts below, nothing else.
 
-import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Globe, MonitorUp, RefreshCw, Share2, Wifi, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Copy, Eye, Gamepad2, Globe, MonitorUp, RefreshCw, Share2, Wifi, X } from "lucide-react";
 
 import { Button } from "../../components";
 import { writeClipboard } from "../../lib/clipboard";
@@ -29,6 +29,7 @@ export function ShareScreenPanel({
   streaming,
   playing,
   onPick,
+  onPlayTogether,
   link,
   onLink,
   onClose,
@@ -43,6 +44,8 @@ export function ShareScreenPanel({
   playing: boolean;
   /** One of the two pressed: the stream starts when none runs, then the link shows here. */
   onPick: (to: ShareTo) => void;
+  /** "Play together": on to the Play Room's own screen; nothing opens or starts by this press. */
+  onPlayTogether: () => void;
   link: PadLinkState;
   onLink: (s: PadLinkState) => void;
   onClose: () => void;
@@ -101,6 +104,46 @@ export function ShareScreenPanel({
           <X size={16} />
         </button>
       </div>
+      {choosing ? (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">{tr("share_can_what", undefined, "What can your friend do?")}</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Choice
+              icon={<Eye size={16} aria-hidden />}
+              title={tr("share_just_watch", undefined, "Just watch")}
+              body={tr("share_just_watch_body", undefined, "They see and hear your game.")}
+              testId="share-just-watch"
+            >
+              <p className="text-xs text-[var(--color-muted)]">{tr("share_screen_who", undefined, "Who is it for?")}</p>
+              <div className="grid gap-2">
+                <Button variant="secondary" size="sm" className="w-full" leftIcon={<Wifi size={14} />} onClick={() => onPick("near")} data-testid="share-screen-near">
+                  {tr("share_screen_near", undefined, "Someone on this network")}
+                </Button>
+                <Button variant="secondary" size="sm" className="w-full" leftIcon={<Globe size={14} />} onClick={() => onPick("away")} data-testid="share-screen-away">
+                  {tr("share_screen_away", undefined, "A friend somewhere else")}
+                </Button>
+              </div>
+              {!streaming && (
+                <p className="text-xs text-[var(--color-muted)]" data-testid="share-screen-starts">
+                  {tr("share_screen_starts", { console: consoleName }, `This starts Play on ${consoleName}; the link shows here as soon as the picture does.`)}
+                </p>
+              )}
+            </Choice>
+            <Choice
+              icon={<Gamepad2 size={16} aria-hidden />}
+              title={tr("share_play_together", undefined, "Play together")}
+              body={tr("share_play_together_body", undefined, "They see and hear your game and can play too, right in their browser.")}
+              testId="share-play-together"
+            >
+              {/* A Play Room: its own screen says who gets in, before anything opens. */}
+              <Button variant="secondary" size="sm" className="w-full" leftIcon={<Gamepad2 size={14} />} onClick={onPlayTogether} data-testid="share-play-together-go">
+                {tr("share_play_together", undefined, "Play together")}
+              </Button>
+            </Choice>
+          </div>
+        </div>
+      ) : (
+        <>
       <p className="text-sm text-[var(--color-muted)]">
         {tr(
           "share_screen_intro",
@@ -108,24 +151,6 @@ export function ShareScreenPanel({
           "Get a link to send. Whoever opens it sees and hears your game in their browser; they don't play. Nothing to install, for them or on your PS5.",
         )}
       </p>
-      {choosing ? (
-        <div className="space-y-2">
-          <p className="text-sm font-medium">{tr("share_screen_who", undefined, "Who is it for?")}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="md" leftIcon={<Wifi size={14} />} onClick={() => onPick("near")} data-testid="share-screen-near">
-              {tr("share_screen_near", undefined, "Someone on this network")}
-            </Button>
-            <Button variant="secondary" size="md" leftIcon={<Globe size={14} />} onClick={() => onPick("away")} data-testid="share-screen-away">
-              {tr("share_screen_away", undefined, "A friend somewhere else")}
-            </Button>
-          </div>
-          {!streaming && (
-            <p className="text-xs text-[var(--color-muted)]" data-testid="share-screen-starts">
-              {tr("share_screen_starts", { console: consoleName }, `This starts Play on ${consoleName}; the link shows here as soon as the picture does.`)}
-            </p>
-          )}
-        </div>
-      ) : (
         <div className="flex flex-wrap items-start gap-4">
           {url && <QrCode text={url} size={144} testId="share-screen-qr" label={tr("rp_phone_qr", undefined, "QR code for the phone's camera")} />}
           <div className="min-w-0 flex-1 basis-[16rem] space-y-2 text-sm">
@@ -206,7 +231,21 @@ export function ShareScreenPanel({
             )}
           </div>
         </div>
+        </>
       )}
     </section>
+  );
+}
+
+function Choice({ icon, title, body, testId, children }: { icon: ReactNode; title: string; body: string; testId: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-[var(--radius-card)] border border-[var(--color-border)] p-3" data-testid={testId}>
+      <p className="flex items-center gap-2 text-sm font-semibold">
+        {icon}
+        {title}
+      </p>
+      <p className="text-sm text-[var(--color-muted)]">{body}</p>
+      <div className="mt-auto space-y-2">{children}</div>
+    </div>
   );
 }

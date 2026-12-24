@@ -58,7 +58,7 @@ test("before a stream: two choices, one press starts Play and ends in a link to 
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Share your screen" }).click({ timeout: 30_000 });
   const panel = page.getByTestId("share-screen-panel");
-  await expect(panel).toContainText("Nothing to install, for them or on your PS5.");
+  await expect(panel.getByTestId("share-just-watch")).toContainText("They see and hear your game.");
   await expect(panel.getByTestId("share-screen-starts")).toContainText("This starts Play on Living room");
   // Opening it starts, opens and sends nothing.
   await page.waitForTimeout(500);
@@ -68,6 +68,7 @@ test("before a stream: two choices, one press starts Play and ends in a link to 
   await panel.getByRole("button", { name: "Someone on this network" }).click();
   await expect(panel.getByTestId("share-screen-url")).toHaveText(`${PAD}&w=1`, { timeout: 20_000 });
   await expect(panel.getByTestId("share-screen-who-sees")).toContainText("Anyone on your network with this link can watch");
+  await expect(panel).toContainText("Nothing to install, for them or on your PS5.");
   await expect(panel.getByTestId("share-screen-watching")).toContainText("Sam");
   expect(s.starts()).toBe(1);
   // This network's link never touches the internet one, and no room is opened.
@@ -92,6 +93,17 @@ test("while playing, for a friend elsewhere: the internet watch link, and who ca
   await expect(panel.getByTestId("share-screen-who-sees")).toContainText("nobody sees anything until you press Allow");
   expect(s.starts()).toBe(1);
   expect(s.calls.filter((c) => c.startsWith("/api/join"))).toEqual([]);
+});
+
+test("Play together goes on to the Play Room's screen, and opens nothing by itself", async ({ page }) => {
+  const s = await setUp(page);
+  await page.goto("/play?share=1", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("share-play-together-go").click({ timeout: 30_000 });
+  await expect(page.getByTestId("share-screen-panel")).toHaveCount(0);
+  await expect(page.getByTestId("pt-start-invite")).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  expect(s.starts()).toBe(0);
+  expect(s.calls.filter((c) => !c.startsWith("/api/join/status"))).toEqual([]);
 });
 
 test("a link from another screen opens the panel and does nothing else", async ({ page }) => {
