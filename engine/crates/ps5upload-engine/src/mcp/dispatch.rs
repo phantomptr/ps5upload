@@ -253,8 +253,9 @@ async fn call_tool(
                     return Ok(tools::ToolOutput::error(
                         "Nothing was done: this AI app refused the question by itself, before the \
                          user could have seen it. The user did not refuse. Tell them this, and \
-                         that the app's approval settings may be the reason. Don't try it another \
-                         way; they can do it in PS5Upload themselves.",
+                         that the app's approval settings may be the reason (in Codex, Full Access \
+                         answers every question with no; \"on request\" shows them). Don't try it \
+                         another way; they can do it in PS5Upload themselves.",
                     )
                     .to_result());
                 }

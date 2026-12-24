@@ -13,6 +13,7 @@ What's new in ps5upload, written for humans.
 - **"PS5Upload failed: cannot create payload directories" fixes itself.** When the helper's folder on the PS5 (`/data/ps5upload`) is damaged, or a file sits in its place, the helper now moves it aside to `/data/ps5upload.broken-<time>` and makes a new one. Nothing is deleted, but the helper then starts fresh: its settings, cheats, saved network shares and backups are in the moved folder, and the app asks you to pair with the PS5 again. Thanks to IterioDev, who found and fixed this. Tested on a simulated PS5; on a real one only with a file in the folder's place. It needs the new helper.
 - **Rest mode:** once you send the PS5 to rest, restart it or turn it off from PS5Upload, its helper no longer starts installs, games, copies or clean-ups until the PS5 is back, and the app says why. What already runs goes on. It needs the new helper.
 - **Waking a PS5 counts once.** The PS5's log could show one wake from rest mode as two. It needs the new helper.
+- **AI apps:** when an AI app answers PS5Upload's question with no by itself, the message now names the usual reason. In Codex that is **Full Access**, which never shows you the question.
 - **For scripts and AI apps:** a PS5's setting **Update the PS5 helper automatically** can be read and changed like the others (`auto_update_helper`).
 
 ## 14.0.0
