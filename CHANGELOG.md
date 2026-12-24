@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Downloading a very large folder from the PS5 starts.** When the PS5 needed more than 10 minutes to read the folder, the download ended with "the job could not be attached". Tested on a computer, not on a PS5 yet.
+
+## 14.0.1
+
 - **Installing right after you switch the PS5 on works.** In the first two minutes after the start, an install on the PS5's own page or from parts could end with "pkg_install_daemon_not_up": the helper waited 20 seconds for the installer, which takes 25 then.
 - **A payload file sent to a VPN's address is no longer reported as sent.** The app tells you that the address isn't your PS5, as it already did for the helper.
 - **Send helper no longer hangs for a minute and a half** when you press it again right after the helper has started. The app waited for the old helper to stop without having asked it.
