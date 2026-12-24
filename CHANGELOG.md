@@ -24,6 +24,7 @@ What's new in ps5upload, written for humans.
 - **Pages open at once.** Opening a page for the first time took a third of a second even on a fast computer, because of a loading step that wasn't needed. It takes about 30 milliseconds now.
 - **Clearer words.** Home's row of games is called **Recently added**, because that is what it shows. **Restart** says what happens to the jailbreak.
 - **PS5Upload Play for the PS4** has a version number that grows with every release. A PS4 couldn't tell two versions apart before.
+- **Windows: the app opens on the newest Windows 11 builds (#1329).** On build 26300 it often stopped with "PS5Upload could not open its window" (0x80070578). It now shows its window first there, and tries a second time on any Windows if the first try fails. Not tested on such a PC yet.
 - **Calmer lists.** In **Files** on a computer, the buttons of a row stay faint until you point at it. The queue shows each game's picture.
 - **The app no longer sends the helper by itself after rest mode or a restart (#903).** It tells you that the helper isn't running and gives you a **Send helper** button. You can switch the old way on for a PS5 in **Settings** > **This PS5**. If you had it on, please check it there.
 - **Add a PS5 finds your PS5 before the helper runs,** awake or in rest mode, by its name. If your PS5 gets a new address, **Look for it** finds it again and updates the saved one.

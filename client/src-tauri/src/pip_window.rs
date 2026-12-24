@@ -76,13 +76,56 @@ pub fn build_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     else {
         return Ok(());
     };
-    // Desktop: hidden until window_state has put it where it was left, then shown there.
+    // Desktop: hidden until window_state has put it where it was left, then shown there. Where that
+    // fails, and on the Windows builds where it does, shown from the start: it may jump once.
     #[cfg(desktop)]
-    let cfg = tauri::utils::config::WindowConfig {
-        visible: false,
-        ..cfg
-    };
-    let builder = tauri::WebviewWindowBuilder::from_config(app, &cfg)?;
+    {
+        let with = |visible| tauri::utils::config::WindowConfig {
+            visible,
+            ..cfg.clone()
+        };
+        let hidden = hidden_window_works(windows_build());
+        let Err(e) = build_main_from(app, &with(!hidden)) else {
+            return Ok(());
+        };
+        if !cfg!(windows) {
+            return Err(e);
+        }
+        eprintln!(
+            "[tauri] the window failed (shown: {}): {e}; trying again, shown",
+            !hidden
+        );
+        // The browser process of the failed try takes about half a second to go.
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        build_main_from(app, &with(true))
+    }
+    #[cfg(mobile)]
+    build_main_from(app, &cfg)
+}
+
+/// Whether a webview can be made in a window that was never shown. On Windows 11 build 26300 that
+/// often ends in "invalid window handle" (0x80070578, #1329), and a window that is on screen works.
+#[cfg(desktop)]
+fn hidden_window_works(windows_build: Option<u32>) -> bool {
+    windows_build.is_none_or(|b| b < 26300)
+}
+
+/// This Windows' build number; None on the other systems.
+#[cfg(windows)]
+fn windows_build() -> Option<u32> {
+    Some(windows_version::OsVersion::current().build)
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn windows_build() -> Option<u32> {
+    None
+}
+
+fn build_main_from<R: Runtime>(
+    app: &AppHandle<R>,
+    cfg: &tauri::utils::config::WindowConfig,
+) -> tauri::Result<()> {
+    let builder = tauri::WebviewWindowBuilder::from_config(app, cfg)?;
     #[cfg(desktop)]
     let builder = {
         let handle = app.clone();
@@ -142,7 +185,7 @@ fn open_popup<R: Runtime>(
     .always_on_top(ON_TOP.load(Ordering::SeqCst))
     .resizable(true)
     .min_inner_size(crate::pip_place::MIN_SIZE.0, crate::pip_place::MIN_SIZE.1)
-    .visible(saved.is_none())
+    .visible(saved.is_none() || !hidden_window_works(windows_build()))
     .on_document_title_changed(|w, title| {
         let _ = w.set_title(&title);
     })
@@ -185,6 +228,15 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
 #[cfg(all(test, desktop))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_is_shown_first_only_where_a_hidden_one_fails() {
+        assert!(hidden_window_works(None)); // macOS, Linux
+        assert!(hidden_window_works(Some(19045))); // Windows 10
+        assert!(hidden_window_works(Some(26200)));
+        assert!(!hidden_window_works(Some(26300))); // #1329
+        assert!(!hidden_window_works(Some(28000)));
+    }
 
     #[test]
     fn pip_labels() {
