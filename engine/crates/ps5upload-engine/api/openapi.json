@@ -6566,6 +6566,13 @@
             },
             "type": "array"
           },
+          "launch_risk": {
+            "description": "Why starting this game may crash the console (also in `warnings`): a module known\nto do it, see `ps5upload_fpkg::dlc_unlocker`. Set for folders and images; a PS4 package\nis checked by [`ps4_launch_risk`].",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "params": {
             "description": "The full PARAM (SFO or param.json), in source order.",
             "items": {
@@ -12885,6 +12892,13 @@
           },
           "kind_reason": {
             "type": "string"
+          },
+          "launch_risk": {
+            "description": "Why starting this copy may crash the console: a module known to do it\n(`ps5upload_fpkg::dlc_unlocker`). Set from [`IDENTIFY_VERSION`] 9 on.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "min_fw": {
             "description": "The firmware the item asks for (`7.00`), from its param.json or PARAM.SFO. A PS4 item\nnames a PS4 firmware, which says nothing about a PS5's.",

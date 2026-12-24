@@ -2109,8 +2109,15 @@ async fn parse_split_handler(Json(req): Json<ParseRequest>) -> Response<Body> {
     if crate::remote::path::is_remote(&req.path) {
         return parse_remote_handler(&req.path).await;
     }
-    let res =
-        tokio::task::spawn_blocking(move || parse_split_pkg(std::path::Path::new(&req.path))).await;
+    let res = tokio::task::spawn_blocking(move || {
+        let path = std::path::Path::new(&req.path);
+        let mut meta = parse_split_pkg(path)?;
+        meta.head
+            .warnings
+            .extend(crate::inspect::ps4_launch_risk(path));
+        Ok::<_, ps5upload_pkg::PkgError>(meta)
+    })
+    .await;
     match res {
         Ok(Ok(meta)) => json_ok(&meta),
         Ok(Err(e)) => json_err(StatusCode::BAD_REQUEST, &format!("split parse failed: {e}")),

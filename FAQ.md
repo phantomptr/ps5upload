@@ -2595,6 +2595,12 @@ refuses to start the title. Check these in order.
    one part, so the PS5 answered "no such part" for the rest. Convert the
    game again with 13.1.0 or later and install the new package: it declares
    every part the game uses, and each part shows as installed.
+8. **A PS4 package installs, then the PS5 crashes when the game starts.** Some
+   PS4 packages contain a version of a file called `dlcldr.prx` that has
+   crashed a PS5 on firmware 13.42 and 13.60 as the game started. The PS5 then
+   has to be turned on and jailbroken again. The game's page names the copies
+   that contain it once **Games** has scanned your folders (scan again after
+   you update PS5Upload), and the Install list marks them "check package".
 
 ## Games and the Collection
 

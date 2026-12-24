@@ -77,6 +77,7 @@ import { rosterOnly, summaryLine } from "../../lib/gamePage";
 import type { GameView } from "../../api/games";
 import { useRosterStore } from "../../state/roster";
 import { useGameView } from "./useGameView";
+import { LaunchRiskNotice } from "./LaunchRiskNotice";
 import { installedAddons } from "./installedAddons";
 import { GamePackages } from "./GamePackages";
 import { COVER_THUMB_PX, CollectionCover } from "../Collection/CollectionCover";
@@ -588,6 +589,9 @@ export default function GameHubScreen() {
         // One column on a phone; on a wide window the console side (its rows, what the
         // connected PS5 has, its drives) beside this computer's side (copies, builds, traces).
         <div className="mb-4 grid gap-4 xl:grid-cols-2 xl:items-start">
+          <div className="xl:col-span-2 empty:hidden">
+            <LaunchRiskNotice copies={gv.view?.copies ?? []} />
+          </div>
           <div className="xl:col-span-2 empty:hidden">
             <NextStep
               view={gv.view}
