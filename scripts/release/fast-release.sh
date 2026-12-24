@@ -161,6 +161,9 @@ for v in gone:
 bad = []
 for f in tests:
     text = open(f, encoding="utf-8", errors="replace").read().replace("\\'", "'").replace("&#x27;", "'")
+    # A comment expects nothing.
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
     hit = next((w for w in pieces if w in text), None)
     if hit:
         bad.append(f"{f}: still expects \"{hit}\"")
