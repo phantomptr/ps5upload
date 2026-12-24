@@ -106,6 +106,23 @@ describe("boot guard (#352)", () => {
     expect(h.notice()).toBeDefined();
   });
 
+  // main.tsx loads the rest with import(): what stops it there is a rejected promise, not an error.
+  it("shows the notice at once when a part loaded later cannot run (#1332)", () => {
+    const h = harness();
+    h.listeners.unhandledrejection[0]({ reason: new SyntaxError("Invalid regular expression: invalid group specifier name") });
+    expect(h.notice()).toBeDefined();
+  });
+
+  it("ignores another rejected promise, and any once the app runs", () => {
+    const h = harness();
+    h.listeners.unhandledrejection[0]({ reason: new Error("Network request failed") });
+    h.listeners.unhandledrejection[0]({});
+    expect(h.notice()).toBeUndefined();
+    h.mount();
+    h.listeners.unhandledrejection[0]({ reason: new SyntaxError("x") });
+    expect(h.notice()).toBeUndefined();
+  });
+
   it("shows the notice when a script fails to load", () => {
     const h = harness();
     h.listeners.error[0]({ target: { tagName: "SCRIPT" } });

@@ -297,8 +297,18 @@ export function pruneCss(): Plugin {
   };
 }
 
+/** The built script files of a bundle that hold a regular expression looking behind, `(?<=…)` or
+ * `(?<!…)`: Safari before 16.4 (macOS 11 to 13, iOS 15) cannot build one and stops loading the
+ * app there, a black window (#1332). ESLint sees our own source; this sees packages too. */
+export function looksBehind(bundle: Record<string, { type: string; code?: string }>): string[] {
+  return Object.entries(bundle)
+    .filter(([, f]) => f.type === "chunk" && /\(\?<[=!]/.test(f.code ?? ""))
+    .map(([name]) => name);
+}
+
 /** One language per `:lang()` in the built CSS (postcss/langLists.mjs says why), plus the
- * fallbacks old WebKit needs (postcss/oldWebkit.mjs). */
+ * fallbacks old WebKit needs (postcss/oldWebkit.mjs). Fails the build on what no fallback helps
+ * against ([`looksBehind`]). */
 export function oneLangPerSelector(): Plugin {
   return {
     name: "ps5upload-one-lang-per-selector",
@@ -307,6 +317,8 @@ export function oneLangPerSelector(): Plugin {
     // CSS was not there yet, and their `:lang(a,b,…)` lists went out unsplit.
     enforce: "post",
     generateBundle(_, bundle) {
+      const behind = looksBehind(bundle);
+      if (behind.length) this.error(`${behind.join(", ")}: a regular expression looks behind, (?<=…) or (?<!…); the app would not start before Safari 16.4 (#1332)`);
       for (const file of Object.values(bundle)) {
         if (file.type === "asset" && file.fileName.endsWith(".css") && typeof file.source === "string") {
           file.source = addOldWebkitFallbacks(splitLangLists(file.source));

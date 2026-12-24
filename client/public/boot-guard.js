@@ -9,7 +9,8 @@
  *
  * It shows a plain-DOM notice when:
  *   - a basic platform feature the app needs is missing, or
- *   - a script fails to parse/load (a SyntaxError, or a <script> that errors), or
+ *   - a script fails to parse/load (a SyntaxError, or a <script> that errors), also one the app
+ *     loads later: main.tsx imports the rest, and its failure is a rejected promise (#1332), or
  *   - nothing has rendered into #root after BOOT_TIMEOUT_MS.
  * The notice removes itself if the app does start after all.
  */
@@ -62,7 +63,7 @@
     var p = d.createElement("p");
     p.appendChild(
       d.createTextNode(
-        "The system component that draws this app is too old or blocked part of it. Update your operating system (on a Mac, to a newer macOS than Big Sur 11) or the browser, then open PS5 Upload again.",
+        "The system component that draws this app is too old or blocked part of it. Update PS5 Upload first. If it still does not start, update your operating system (on a Mac, also Safari) or the browser.",
       ),
     );
     var q = d.createElement("p");
@@ -84,6 +85,15 @@
   var missing = missingFeatures();
   if (missing.length) show("missing " + missing.join(", "));
 
+  var BROKEN = /SyntaxError|Unexpected (token|identifier|number|end)|Invalid regular expression|BigInt|not a function|is not defined|Can't find variable/i;
+
+  // show() does nothing once the app has rendered, so only a failed start is told here.
+  w.addEventListener("unhandledrejection", function (e) {
+    var r = e && e.reason;
+    var msg = r ? (r.name ? r.name + ": " : "") + (r.message || String(r)) : "";
+    if (BROKEN.test(msg)) show(msg);
+  });
+
   w.addEventListener(
     "error",
     function (e) {
@@ -93,7 +103,7 @@
         return;
       }
       var msg = (e && e.message) || "";
-      if (/SyntaxError|Unexpected (token|identifier|number|end)|BigInt|not a function|is not defined/i.test(msg)) {
+      if (BROKEN.test(msg)) {
         show(msg);
       }
     },
