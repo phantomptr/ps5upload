@@ -87,7 +87,17 @@
  kernel_find_iommu_softc(void) {
    unsigned long softc;
    unsigned long kaddr;
-@@ -587,12 +658,16 @@
+@@ -568,6 +639,9 @@
+   case 0x14100000:
+   case 0x14200000:
+   case 0x14220000:
++  case 0x14230000:
++  case 0x14400000:
++  case 0x14420000:
+     KERNEL_ADDRESS_TEXT_BASE        = KERNEL_ADDRESS_DATA_BASE - 0x0CE0000;
+     KERNEL_ADDRESS_ALLPROC          = KERNEL_ADDRESS_DATA_BASE + 0x28D9EA0;
+     KERNEL_ADDRESS_SECURITY_FLAGS   = KERNEL_ADDRESS_DATA_BASE + 0x0DA4064;
+@@ -586,12 +660,16 @@
    KERNEL_ADDRESS_UTOKEN_FLAGS = KERNEL_ADDRESS_SECURITY_FLAGS + 0x8C;
    KERNEL_ADDRESS_PRISON0      = kernel_get_ucred_prison(0);
  
@@ -110,7 +120,7 @@
  
    if(!KERNEL_DLSYM(0x1, __error)) {
      if(!KERNEL_DLSYM(0x2001, __error)) {
-@@ -636,6 +711,8 @@
+@@ -635,6 +713,8 @@
  int
  kernel_copyin(const void *uaddr, unsigned long kaddr, unsigned long len) {
    kernel_pipebuf_t buf = {0};
@@ -119,7 +129,7 @@
  
    if(!kaddr || !uaddr || !len) {
      SET_ERRNO(EINVAL);
-@@ -644,8 +721,9 @@
+@@ -643,8 +723,9 @@
  
    buf.flags.reserved = 0x40000000;
  
@@ -130,7 +140,7 @@
    }
  
    buf.pbuf.size = 0x40000000;
-@@ -653,20 +731,27 @@
+@@ -652,20 +733,27 @@
    buf.pbuf.reserved = 0;
  
    if(kernel_write(pipe_addr + 12, &buf, sizeof(buf))) {
@@ -161,7 +171,7 @@
  
    if(!kaddr || !uaddr || !len) {
      SET_ERRNO(EINVAL);
-@@ -676,8 +761,9 @@
+@@ -675,8 +763,9 @@
    buf.flags.cnt = 0x40000000;
    buf.flags.in = 0x40000000;
  
@@ -172,7 +182,7 @@
    }
  
    buf.pbuf.size = 0x40000000;
-@@ -685,14 +771,19 @@
+@@ -684,14 +773,19 @@
    buf.pbuf.reserved = 0;
  
    if(kernel_write(pipe_addr + 12, &buf, sizeof(buf))) {
@@ -195,7 +205,7 @@
  }
  
  int
-@@ -840,16 +931,23 @@
+@@ -839,16 +933,23 @@
    unsigned int other_pid = 0;
    unsigned long addr = 0;
    unsigned long next = 0;
@@ -220,7 +230,7 @@
  
    if(kernel_copyout(KERNEL_ADDRESS_ALLPROC, &addr, sizeof(addr))) {
      return 0;
-@@ -877,6 +975,7 @@
+@@ -876,6 +977,7 @@
      return 0;
    }
  
@@ -228,7 +238,7 @@
    proc_cache_counter++;
    if(proc_cache_counter >= PROC_CACHE_SIZE) {
      proc_cache_counter = 0;
-@@ -884,6 +983,7 @@
+@@ -883,6 +985,7 @@
  
    proc_cache[proc_cache_counter].pid = pid;
    proc_cache[proc_cache_counter].addr = addr;
@@ -267,7 +277,7 @@
  			unsigned long len);
 --- a/crt/kernel_procio.c
 +++ b/crt/kernel_procio.c
-@@ -99,6 +99,11 @@
+@@ -99,13 +99,18 @@
      return 0;
    }
  
@@ -279,7 +289,16 @@
    for(unsigned long i=0; i<len; i+=plen) {
      if(kernel_proc_getpaddr(pid, addr + i, &paddr, &plen)) {
        return -1;
-@@ -129,6 +134,11 @@
+     }
+ 
+-    if(plen > len) {
+-      plen = len;
++    if(plen > len - i) {
++      plen = len - i;
+     }
+ 
+     if(kernel_copyin(((unsigned char*)buf) + i,
+@@ -129,13 +134,18 @@
      return 0;
    }
  
@@ -291,6 +310,15 @@
    for(unsigned long i=0; i<len; i+=plen) {
      if(kernel_proc_getpaddr(pid, addr + i, &paddr, &plen)) {
        return -1;
+     }
+ 
+-    if(plen > len) {
+-      plen = len;
++    if(plen > len - i) {
++      plen = len - i;
+     }
+ 
+     if(kernel_copyout(KERNEL_ADDRESS_DMAP_BASE + paddr,
 --- a/crt/mdbg.c
 +++ b/crt/mdbg.c
 @@ -88,29 +88,26 @@
@@ -338,6 +366,32 @@
    }
  
    return err;
+--- a/crt/rtld.c
++++ b/crt/rtld.c
+@@ -356,9 +356,13 @@
+ 
+     if(it->prev) {
+       it->prev->next = it->next;
++    } else {
++      ctx->children.head = it->next;
+     }
+     if(it->next) {
+       it->next->prev = it->prev;
++    } else {
++      ctx->children.tail = it->prev;
+     }
+ 
+     free(it);
+@@ -490,7 +494,8 @@
+     return 0;
+   }
+ 
+-  for(rtld_lib_seq_t* it=ctx->children.tail; it; it=it->prev) {
++  for(rtld_lib_seq_t* it=ctx->children.tail, *prev; it; it=prev) {
++    prev = it->prev;
+     if((err=__rtld_lib_close(it->lib))) {
+       return err;
+     }
 --- a/crt/syscall.h
 +++ b/crt/syscall.h
 @@ -33,6 +33,7 @@

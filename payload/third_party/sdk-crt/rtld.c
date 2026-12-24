@@ -356,9 +356,13 @@ __rtld_lib_remove_dep(rtld_lib_t* ctx, rtld_lib_t* lib) {
 
     if(it->prev) {
       it->prev->next = it->next;
+    } else {
+      ctx->children.head = it->next;
     }
     if(it->next) {
       it->next->prev = it->prev;
+    } else {
+      ctx->children.tail = it->prev;
     }
 
     free(it);
@@ -490,7 +494,8 @@ __rtld_lib_close(rtld_lib_t* ctx) {
     return 0;
   }
 
-  for(rtld_lib_seq_t* it=ctx->children.tail; it; it=it->prev) {
+  for(rtld_lib_seq_t* it=ctx->children.tail, *prev; it; it=prev) {
+    prev = it->prev;
     if((err=__rtld_lib_close(it->lib))) {
       return err;
     }

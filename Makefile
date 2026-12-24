@@ -1893,6 +1893,18 @@ test-payload: payload
 		$(SELFTEST_DIR)/sdk-crt-procio.o $(SELFTEST_DIR)/sdk-crt-mdbg.o
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sdk-crt-kernel-selftest
 	@echo "✓ no kernel scan at the start, threads never aim over each other's kernel copy, the credentials always go back"
+	@echo "Running SDK startup code process memory self-test (host build, pretend page tables)..."
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sdk-crt-procio-selftest \
+		$(PAYLOAD_DIR)/tests/sdk_crt_procio_selftest.c $(SELFTEST_DIR)/sdk-crt-procio.o
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sdk-crt-procio-selftest
+	@echo "✓ a copy to or from another process moves exactly the bytes asked for, across pages that lie apart"
+	@echo "Running SDK startup code library closing self-test (host build, ASan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address -ffreestanding -fms-extensions -w -I$(PAYLOAD_DIR)/third_party/sdk-crt \
+		-c -o $(SELFTEST_DIR)/sdk-crt-rtld.o $(PAYLOAD_DIR)/third_party/sdk-crt/rtld.c
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address -Wall -Wextra -Werror -rdynamic -o $(SELFTEST_DIR)/ps5upload-sdk-crt-rtld-selftest \
+		$(PAYLOAD_DIR)/tests/sdk_crt_rtld_selftest.c $(SELFTEST_DIR)/sdk-crt-rtld.o -ldl
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-sdk-crt-rtld-selftest
+	@echo "✓ libraries close once each, the last one first, without reading what is already freed"
 	@echo "Running ShellUI launch result self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-shellui-launch-selftest \
 		$(PAYLOAD_DIR)/tests/shellui_launch_selftest.c

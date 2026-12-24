@@ -8,7 +8,7 @@ What's new in ps5upload, written for humans.
 
 **Before you update**
 - **14.0.0 has been tested on computers and in browsers, and only a little on a real PS5.** On a PS5 Pro and a PS5 we only tried finding them on the network. If something goes wrong on yours, please send a bug report.
-- **What runs on the PS5 has barely changed.** The helper is the one from 13.1.57, which was tested on both consoles, plus the new names for packages in parts.
+- **What runs on the PS5 has changed little.** The helper is the one from 13.1.57, which was tested on both consoles, plus the new names for packages in parts and the newest fixes from the PS5 Payload SDK. Those are tested on a computer only.
 
 **A new design**
 - **A nicer Home.** The Play card shows the art of the game you last played, and its colours light up the card. Big titles use the same typeface as the website.
@@ -60,6 +60,7 @@ What's new in ps5upload, written for humans.
 - **Clean Up** lists your installed games by size, with when each was last played.
 
 **More**
+- **The helper is on the newest PS5 Payload SDK.** When it closes, it no longer reads memory it has already given back; it did so every time. It also knows firmware 14.40 and 14.42 now, and its package installer knows 14.23 too. Not tested on 14.xx yet.
 - **AI apps: Accept is enough.** When PS5Upload asked you before an AI app deleted something, you first had to turn on **Allow it once**, or **Accept** did nothing. It is on already now.
 - **AI apps: PS5Upload asks you in more cases.** Also before a copy, move, download or unpack that replaces files, and before an install that first removes the installed game or deletes its package afterwards.
 - **Windows: the app opens on the newest Windows 11 builds (#1329).** On build 26300 it often stopped with "PS5Upload could not open its window" (0x80070578). It now shows its window first there, and tries a second time on any Windows if the first try fails. Not tested on such a PC yet.
