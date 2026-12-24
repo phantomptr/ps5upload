@@ -118,6 +118,7 @@ describe("engine messages", () => {
         playsAs: null,
         seatNote: null,
         waitProfile: false,
+        needsPs: false,
         moveFirst: false,
         hostUser: null,
         tookHost: false,

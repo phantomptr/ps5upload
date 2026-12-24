@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { shotsVersion } from "./shotsVersion";
 
@@ -609,6 +609,16 @@ async function fakeConsole(
         if (path === "/api/tailnet") return json(TS_APP);
         if (path === "/api/tailnet/via") return json({ via: "direct", latency_ms: 18.4 });
       }
+      // One game's page: this PS5 has it, and its cover is the library's.
+      const gameId = /^\/api\/games\/((?:PPSA|CUSA)9\d{4})$/.exec(path)?.[1];
+      const theGame = gameId && GAMES.find(([id]) => id === gameId);
+      if (theGame) {
+        const [id, title, platform, , version] = theGame;
+        return json({
+          title_id: id, title, platform, cover: `/api/collection/games/${id}/cover?v=1`, copies: [],
+          consoles: [{ host: HOST, read_at: Math.floor(Date.now() / 1000) - 240, installed: true, version, dlc_missing: [] }],
+        });
+      }
       switch (path) {
         case "/api/version":
           return json({ version: VERSION, caps: {} });
@@ -841,6 +851,7 @@ for (const lang of LANGS) {
         await fakeConsole(page, { paired: true, theme, lang });
         await page.goto("/home", { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("home-play-continue")).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId("home-play-art").locator("img")).toBeVisible();
         await page.waitForTimeout(1500);
         await shot(page, "home", theme);
 
@@ -925,10 +936,27 @@ for (const lang of LANGS) {
         await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => c.width), { timeout: 20_000 }).toBe(1920);
         await page.getByTestId("rp-toolbar").hover();
         await page.waitForTimeout(600);
+        // Starting the stream scrolls the picture into view and leaves the title half under the bar.
+        const toTop = () =>
+          page.getByTestId("rp-stage").filter({ visible: true }).evaluate((el) => {
+            for (let box = el.parentElement; box; box = box.parentElement) box.scrollTop = 0;
+          });
+        await toTop();
+        await page.waitForTimeout(300);
         await shot(page, "play", theme);
+        // Where the game is in the picture, in percent: the website runs its own over it (site/hero.js).
+        const at = await canvas.evaluate((c) => {
+          const r = c.getBoundingClientRect();
+          // Its last part can be under the edge of the page's scroll area: how much, of its own height.
+          const end = c.closest("[data-scroll-root]")?.getBoundingClientRect().bottom ?? innerHeight;
+          const cut = Math.max(0, (r.bottom - Math.min(end, innerHeight)) / r.height) * 100;
+          return [(r.left / innerWidth) * 100, (r.top / innerHeight) * 100, (r.width / innerWidth) * 100, (r.height / innerHeight) * 100, cut];
+        });
+        writeFileSync(`${dir}/play-at.json`, JSON.stringify(at.map((n) => Math.round(n * 1000) / 1000)));
         await page.getByTestId("rp-phones").click();
         await page.getByTestId("rp-pad-mode-watch").click().catch(() => {});
         await page.waitForTimeout(800);
+        await toTop();
         await shot(page, "phones", theme);
       });
     });
@@ -1021,6 +1049,33 @@ for (const lang of LANGS) {
       });
     });
 
+    // 14.0.0: Home while an upload runs, and the Ask bar.
+    test.describe(`${lang} now and ask ${theme}`, () => {
+      test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5 });
+      test(`home while something runs, and the ask bar (${theme})`, async ({ page }) => {
+        await fakeConsole(page, { paired: true, theme, lang });
+        await page.goto("/home", { waitUntil: "domcontentloaded" });
+        await expect(page.getByTestId("home-play-continue")).toBeVisible({ timeout: 30_000 });
+        await runningUpload(page);
+        await expect(page.getByTestId("home-now-art").locator("img")).toBeVisible();
+        await page.waitForTimeout(1200);
+        await shot(page, "home-now", theme);
+        await page.keyboard.press("Control+k");
+        const field = page.getByRole("dialog").getByRole("textbox");
+        // English is understood in every language.
+        await field.fill("wake the living room");
+        await expect(page.getByTestId("ask-wake")).toBeVisible();
+        await page.waitForTimeout(500);
+        await shot(page, "ask", theme);
+        await page.keyboard.press("Escape");
+        await page.goto("/games", { waitUntil: "domcontentloaded" });
+        await page.getByText("Ember Knights", { exact: true }).first().click();
+        await expect(page.getByTestId("game-light")).toBeAttached({ timeout: 20_000 });
+        await page.waitForTimeout(1200);
+        await shot(page, "game", theme);
+      });
+    });
+
     // Play Together's panel is tall: a bigger window (the same picture size) shows all of it.
     // Invited over the internet (11.6.0): the Internet choice, its link and QR code, and a friend
     // playing from elsewhere.
@@ -1065,10 +1120,10 @@ for (const lang of LANGS) {
       test(`play together tab (${theme})`, async ({ page }) => {
         await fakeConsole(page, { paired: true, theme, lang, internet: true });
         await page.addInitScript(() => window.localStorage.setItem("ps5upload.pt_network", "internet"));
+        // Rooms, then the room that would open.
         await page.goto("/play", { waitUntil: "domcontentloaded" });
-        await page.getByRole("radiogroup").getByRole("radio").nth(1).click();
-        await expect(page.getByTestId("pt-start-net-internet-support")).toBeVisible({ timeout: 20_000 });
-        await expect(page.getByTestId("pt-start-invite")).toBeEnabled();
+        await page.getByRole("radiogroup").first().getByRole("radio").nth(2).click({ timeout: 30_000 });
+        await expect(page.getByTestId("pt-start-invite")).toBeEnabled({ timeout: 20_000 });
         await page.mouse.move(8, 8);
         await page.waitForTimeout(800);
         await shot(page, "together-tab", theme);
@@ -1258,7 +1313,8 @@ for (const lang of LANGS) {
         const box = (await stage.boundingBox())!;
         await page.mouse.click(box.x + box.width / 2, box.y + box.height - 60);
         await expect(page.getByTestId("rp-kbm-card")).toBeVisible();
-        await page.getByTestId("rp-toolbar").hover({ position: { x: 12, y: 12 } });
+        // The bar slides in once the pointer is over its place: not still enough for a plain hover.
+        await page.getByTestId("rp-toolbar").hover({ position: { x: 12, y: 12 }, force: true });
         await page.waitForTimeout(500);
         await shot(page, "kbm", theme);
         // The card goes by itself; the faint chip stays while captured.
@@ -1415,9 +1471,7 @@ for (const lang of LANGS) {
             [lang] as const,
           );
           await page.goto(`/join/#${NET_FRAGMENT}`, { waitUntil: "domcontentloaded" });
-          // 12.3: an invite offers the app first; the picture is the in-browser name step.
-          await expect(page.getByTestId("open-in-gate")).toBeVisible({ timeout: 30_000 });
-          await page.getByTestId("open-in-browser").first().click();
+          // An invite opens on the name and "Play here".
           await expect(page.getByTestId("join-name-step")).toBeVisible({ timeout: 30_000 });
           await page.getByTestId("join-name").fill("Sam");
           await page.getByTestId("join-name").blur();

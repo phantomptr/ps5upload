@@ -21,7 +21,7 @@ vi.mock("../api/ps5", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ps5")>();
   return {
     ...actual,
-    uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+    uploadQueueLoad: vi.fn(async () => ({ items: [] })),
     uploadQueueSave: vi.fn(async () => {}),
     startTransferFile: vi.fn(async () => "job"),
     startTransferDir: vi.fn(async () => "job"),
@@ -249,7 +249,6 @@ describe("upload runner concurrency (per-console, parallel)", () => {
       items: [],
       running: false,
       runningHosts: {},
-      continueOnFailure: true,
       loaded: true,
     });
   });
@@ -654,7 +653,6 @@ describe("rest mode after upload", () => {
       items: [],
       running: false,
       runningHosts: {},
-      continueOnFailure: true,
       loaded: true,
     });
     useRestAfterUploadStore.setState({ enabled: false });
@@ -764,7 +762,6 @@ describe("cancelItem (per-item cancel)", () => {
       items: [],
       running: false,
       runningHosts: {},
-      continueOnFailure: true,
       loaded: true,
     });
   });
@@ -963,7 +960,6 @@ describe("queue recovery and persistence visibility", () => {
       items: [],
       running: false,
       runningHosts: {},
-      continueOnFailure: true,
       loaded: true,
       persistenceError: null,
     });
@@ -1059,7 +1055,6 @@ describe("upload runner auto-resume", () => {
       items: [],
       running: false,
       runningHosts: {},
-      continueOnFailure: false,
       loaded: true,
     });
     useUploadSettingsStore.setState({ autoResume: true });
@@ -1242,27 +1237,41 @@ describe("upload runner auto-resume", () => {
     expect(item.status).not.toBe("running");
   });
 
-  it("a console added mid-run is still drained (hot-add)", async () => {
-    // continueOnFailure=true is required for the re-loop to pick up new hosts.
-    useUploadQueueStore.setState({ continueOnFailure: true });
-    mockedJobStatus.mockResolvedValue({
-      status: "done",
-      bytes_sent: 100,
-    } as Awaited<ReturnType<typeof jobStatus>>);
+  /** Fails "Bad" for `reason`/`error`; everything else finishes. */
+  const failBad = (snap: { error: string; error_reason?: string }) => {
+    mockedStartFile.mockReset().mockImplementation(async (src: string) => `job:${src}`);
+    mockedJobStatus.mockReset().mockImplementation(async (id: string) =>
+      (id.includes("Bad")
+        ? { status: "failed", ...snap }
+        : { status: "done", bytes_sent: 100 }) as Awaited<ReturnType<typeof jobStatus>>,
+    );
+  };
 
-    addItem("192.168.1.10:9113", "A1");
+  it.each([
+    ["a missing source", { error: "gone", error_reason: "source_missing" }],
+    ["a name already taken", { error: "taken", error_reason: "ava1_commit_exists" }],
+    ["no room on its drive", { error: "full", error_reason: "preflight_insufficient_space" }],
+  ])("one upload failing for %s does not hold up the rest", async (_why, snap) => {
+    addItem(ADDR, "Bad");
+    addItem(ADDR, "Good1");
+    addItem(ADDR, "Good2");
+    failBad(snap);
     const p = useUploadQueueStore.getState().start();
-    // Add a second console AFTER start() captured its initial host set.
-    addItem("192.168.1.20:9113", "B1");
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(20_000);
     await p;
+    expect(itemsByStatus("failed").map((i) => i.displayName)).toEqual(["Bad"]);
+    expect(itemsByStatus("done").map((i) => i.displayName)).toEqual(["Good1", "Good2"]);
+  });
 
-    // Both consoles' items drained, not left stuck pending.
-    expect(itemsByStatus("done").map((i) => i.displayName).sort()).toEqual([
-      "A1",
-      "B1",
-    ]);
-    expect(itemsByStatus("pending")).toHaveLength(0);
+  it("a PS5 that can't be reached stops the run: the rest wait", async () => {
+    addItem(ADDR, "Bad");
+    addItem(ADDR, "Good1");
+    failBad({ error: "connect timed out", error_reason: "ava1_unreachable" });
+    const p = useUploadQueueStore.getState().start();
+    await vi.advanceTimersByTimeAsync(120_000);
+    await p;
+    expect(itemsByStatus("failed").map((i) => i.displayName)).toEqual(["Bad"]);
+    expect(itemsByStatus("pending").map((i) => i.displayName)).toEqual(["Good1"]);
   });
 
   it("gives up after the attempt cap and surfaces the failure", async () => {
@@ -1313,7 +1322,6 @@ describe("upload runner — a rejected PKG install must not re-upload", () => {
       items: [],
       running: false,
       runningHosts: {},
-      continueOnFailure: true,
       loaded: true,
     });
   });
@@ -1459,7 +1467,6 @@ describe("upload runner — ShadowMount+ hand-off (image + mountAfterUpload)", (
       items: [],
       running: false,
       runningHosts: {},
-      continueOnFailure: true,
       loaded: true,
     });
   });
@@ -1647,7 +1654,6 @@ describe("install items", () => {
       items: [],
       runningHosts: {},
       running: false,
-      continueOnFailure: true,
       loaded: true,
     });
   });
@@ -2053,7 +2059,6 @@ describe("install item lifecycle", () => {
       items: [],
       runningHosts: {},
       running: false,
-      continueOnFailure: true,
       loaded: true,
     });
   });
@@ -2073,8 +2078,7 @@ describe("install item lifecycle", () => {
     });
   });
 
-  it("[RF 1] a queue stopped by a failure leaves later waiters pending", async () => {
-    useUploadQueueStore.setState({ continueOnFailure: false });
+  it("[RF 1] a failed install does not settle the ones waiting after it", async () => {
     registerInstallExecutor(async (req) =>
       req.via === "stream" && req.source === "/a.pkg" ? { ok: false, message: "no" } : { ok: true },
     );
@@ -2154,7 +2158,6 @@ describe("install item lifecycle", () => {
       resolvedDest: "",
     };
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [
         { ...base, id: "i1", sourceKind: "install", sourcePath: "ps5:/p.pkg", displayName: "P",
           install: { via: "library", path: "/p.pkg" }, status: "running" },
@@ -2175,7 +2178,6 @@ describe("install item lifecycle", () => {
 
   describe("an install running when the page went away", () => {
     const saved = (jobId: string) => ({
-      continueOnFailure: false,
       items: [
         {
           addr: "10.0.0.2:9113", strategy: "overwrite", reconcileMode: "fast", excludes: [],
@@ -2260,7 +2262,6 @@ describe("Retry via upload", () => {
       items: [],
       runningHosts: {},
       running: false,
-      continueOnFailure: true,
       loaded: true,
     });
   });
@@ -2347,7 +2348,6 @@ describe("review fixes", () => {
       items: [],
       runningHosts: {},
       running: false,
-      continueOnFailure: false,
       loaded: true,
     });
   });
@@ -2413,7 +2413,6 @@ describe("review fixes", () => {
     vi.useRealTimers();
     expect(mockedQueueSave).not.toHaveBeenCalled();
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...(row(q.id) as QueueItem), id: "old", sourceKind: "file", sourcePath: "/old", status: "pending" }],
     } as never);
     vi.stubGlobal("window", { isTauri: true });
@@ -2569,7 +2568,7 @@ describe("an archive on a saved server", () => {
     mockedJobStatus.mockReset().mockResolvedValue({ status: "done", bytes_sent: 1 } as Awaited<ReturnType<typeof jobStatus>>);
     materializeRemote.mockReset().mockResolvedValue("/tmp/copies/g.zip");
     releaseCopy.mockClear();
-    useUploadQueueStore.setState({ items: [], running: false, runningHosts: {}, continueOnFailure: false, loaded: true });
+    useUploadQueueStore.setState({ items: [], running: false, runningHosts: {}, loaded: true });
   });
   afterEach(() => {
     useUploadQueueStore.getState().stop();

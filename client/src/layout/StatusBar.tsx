@@ -4,8 +4,7 @@ import { pathSwitch, tailnetVia, type TailnetVia } from "../api/tailnet";
 import { profileNameForHost } from "../state/roster";
 import { useNavigate } from "react-router";
 
-import { useConnectionStore, EMPTY_HOST_RUNTIME } from "../state/connection";
-import { parsePS5Firmware } from "../lib/ps5Firmware";
+import { useConnectionStore } from "../state/connection";
 import { shellErrorText } from "../lib/shellError";
 import { useTr } from "../state/lang";
 import { captureAppScreenshot } from "../lib/captureScreenshot";
@@ -14,8 +13,6 @@ import { useToastStore } from "../state/toasts";
 import { isTauriEnv } from "../lib/tauriEnv";
 import {
   useRosterStore,
-  useActiveProfile,
-  profileAccentForHost,
 } from "../state/roster";
 import { ActivityStatusSlot } from "./ActivityBar";
 import { useUploadSettingsStore } from "../state/uploadSettings";
@@ -23,49 +20,18 @@ import { useShallow } from "zustand/react/shallow";
 import { defaultConsoleSettings, profileForHost, settingsOfProfile } from "../state/consoleSettings";
 import { getEngineUrl } from "../state/engine";
 import { Spinner } from "../components/Spinner";
-import { hostOf } from "../lib/addr";
 import {
-  consoleLight,
   consoleLightColor,
   type ConsoleLight,
 } from "../lib/consolePower";
-import { consoleLightLabel } from "../lib/consoleLightLabel";
+import { engineStateLabel } from "../lib/consoleNext";
 import { deviceName, meshFor, othersOnline, useMeshStore } from "../state/mesh";
 
-/**
- * App-footer status strip: engine + payload liveness, plus the versions
- * reported by the PS5 side when it's reachable.
- *
- * PS5 firmware display: we parse the user-visible firmware number (e.g.
- * "9.60") out of the kernel string for the primary display. The full
- * kernel build string ("FreeBSD 11.0 r218215/releases/09.60 …") stays
- * available as a tooltip. Before this change the footer truncated the
- * kernel string mid-word, hiding the firmware value users actually
- * want to see.
- */
+/** The footer: the Engine (the app's own backend), and what runs now. */
 export default function StatusBar() {
   const tr = useTr();
   const engineStatus = useConnectionStore((s) => s.engineStatus);
   const engineError = useConnectionStore((s) => s.engineError);
-  const payloadStatus = useConnectionStore((s) => s.payloadStatus);
-  const session = useConnectionStore((s) => s.session);
-  const power = useConnectionStore((s) => s.power);
-  const payloadVersion = useConnectionStore((s) => s.payloadVersion);
-  const ps5Kernel = useConnectionStore((s) => s.ps5Kernel);
-  const ps5Firmware = parsePS5Firmware(ps5Kernel);
-  // Multi-console awareness. The flat payloadStatus above mirrors only
-  // the ACTIVE tab, so a non-active console dropping mid-upload was
-  // previously invisible until the user happened to switch tabs. Name
-  // the active console on the helper pill and add one mini status dot
-  // per OTHER console (fed by the fan-out poller's runtimeByHost).
-  const profiles = useRosterStore((s) => s.profiles);
-  const activeProfile = useActiveProfile();
-  const runtimeByHost = useConnectionStore((s) => s.runtimeByHost);
-  const multiConsole = profiles.length > 1;
-  const otherConsoles = multiConsole
-    ? profiles.filter((p) => p.id !== activeProfile?.id)
-    : [];
-
   const dot = (light: ConsoleLight) => (
     <span
       data-light={light}
@@ -74,49 +40,10 @@ export default function StatusBar() {
       aria-hidden
     />
   );
-  // The dots are colour alone: say the state to a screen reader too.
-  const dotText = (light: ConsoleLight) => (
-    <span className="sr-only">{consoleLightLabel(light, tr)}</span>
-  );
   const engineLight: ConsoleLight =
     engineStatus === "up" ? "up" : engineStatus === "down" ? "down" : "unknown";
 
-  // The footer says two things, so it shows two groups: the Engine (the
-  // app's own local backend) and the PS5 (the console we're talking to).
-  // Everything else — helper version, kernel build, profile name — is
-  // detail that belongs in a tooltip, not strung along the bar as a row
-  // of cryptic pipe-separated tokens.
-  const ps5Connected = payloadStatus === "up";
-  // Console name: in a multi-console setup the active profile's name is
-  // the clearest label ("Pro", "Fat"); otherwise just "PS5".
-  const ps5Name =
-    multiConsole && activeProfile
-      ? activeProfile.name
-      : tr("status_ps5", undefined, "PS5");
-  // Pack the connection state, kernel build and helper version into one
-  // hover string. Reads top-to-bottom: are we connected, what firmware,
-  // what helper build.
-  // The one probe's verdict: a console that answers but needs pairing is not
-  // "connected" and not "down" either.
-  // Rest mode reads as its own calm state, not as a dropped connection.
-  const ps5Light = consoleLight({ payloadStatus, power, session });
-  const ps5Tooltip = [
-    // "Checking…" while unknown, with the helper version and kernel it was last seen with; with
-    // no console on the list there is nothing to check.
-    ps5Light === "unknown" && !activeProfile
-      ? tr("status_ps5_none", undefined, "No PS5 added yet")
-      : consoleLightLabel(ps5Light, tr),
-    ps5Kernel || null,
-    payloadVersion
-      ? tr(
-          "status_helper_version",
-          { ver: payloadVersion },
-          `Helper v${payloadVersion}`,
-        )
-      : null,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  // The PS5 itself is in the sidebar (layout/ConsoleSwitcher), once.
 
   return (
     // A quiet line on the atmosphere under the shell's canvas, lined up with
@@ -136,59 +63,9 @@ export default function StatusBar() {
       >
         {dot(engineLight)}
         <span>{tr("status_engine", undefined, "Engine")}</span>
-        {dotText(engineLight)}
+        {/* The dot is colour alone: say the state to a screen reader too. */}
+        <span className="sr-only">{engineStateLabel(engineStatus, tr)}</span>
       </div>
-
-      <span className="h-3 w-px bg-[var(--color-border)]" aria-hidden />
-
-      {/* Group 2 — the PS5 console (helper + firmware). */}
-      <div className="flex items-center gap-2" title={ps5Tooltip}>
-        {dot(ps5Light)}
-        <span className={ps5Connected ? undefined : "opacity-70"}>
-          {ps5Name}
-        </span>
-        {ps5Light === "rest" || ps5Light === "unreachable" ? (
-          <span data-testid="status-ps5-power">{consoleLightLabel(ps5Light, tr)}</span>
-        ) : (
-          dotText(ps5Light)
-        )}
-        {ps5Connected && ps5Firmware && (
-          <span className="rounded-full border border-[var(--color-border-strong)] px-2 font-mono text-[0.625rem]">
-            {tr("status_fw", { ver: ps5Firmware }, `FW ${ps5Firmware}`)}
-          </span>
-        )}
-      </div>
-
-      {otherConsoles.length > 0 && (
-        <div className="flex items-center gap-1.5">
-          {otherConsoles.map((p) => {
-            const rt =
-              runtimeByHost[hostOf(p.host) || "_"] ?? EMPTY_HOST_RUNTIME;
-            const light = consoleLight(rt);
-            const statusLabel =
-              light === "up"
-                ? tr("status_console_up", undefined, "connected")
-                : light === "down"
-                  ? tr("status_console_down", undefined, "not connected")
-                  : consoleLightLabel(light, tr);
-            return (
-              <span
-                key={p.id}
-                title={`${p.name} — ${statusLabel}`}
-                className="inline-flex items-center gap-1 rounded-full px-1 py-0.5 ring-1 ring-inset"
-                style={{
-                  // Accent ring identifies WHICH console; the inner dot
-                  // carries its up/down state. Matches the tab stripe color.
-                  ["--tw-ring-color" as string]:
-                    profileAccentForHost(p.host, profiles) ?? "transparent",
-                }}
-              >
-                {dot(light)}
-              </span>
-            );
-          })}
-        </div>
-      )}
 
       {/* Right cluster — live activity + power/capture controls. */}
       <div className="ms-auto flex items-center gap-3">

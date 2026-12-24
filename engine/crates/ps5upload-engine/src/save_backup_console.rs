@@ -17,7 +17,7 @@
 //! status: the backup in the folder is made either way, and never fails because of the copy.
 //!
 //! The game's backups list shows the copies on the drive, and restoring one downloads it to a
-//! temporary folder and puts it back as a local backup is put back (`save_backup::restore_zip_any_user`),
+//! temporary folder and puts it back as a local backup is put back (`save_backup::restore_file`),
 //! which keeps the save that is there now first.
 
 use std::path::{Path, PathBuf};
@@ -624,7 +624,7 @@ fn restore(
     let result = (|| {
         let zip: PathBuf = tmp.join(file);
         fetch(&Live(host), &drive, title_id, file, &zip)?;
-        local::restore_zip_any_user(host, title_id, &zip, save_path, user_id, None)
+        local::restore_file(host, title_id, &zip, save_path, user_id, None, None)
     })();
     let _ = cleanup_temp_dir(&tmp_s);
     if result.is_ok() {

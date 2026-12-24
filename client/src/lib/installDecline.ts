@@ -90,9 +90,15 @@ export function progressLine(served: number, total: number): string {
 }
 
 /** The details appended under "The PS5 declined the install". */
-export function declineDetails(st: Pick<InstallStatus, "code" | "metrics">): string {
+export function declineDetails(st: Pick<InstallStatus, "code" | "metrics" | "official">): string {
   const code = st.code || st.metrics?.sony_rc || 0;
-  return [sonyCodeLine(code), progressLine(st.metrics?.served_bytes ?? 0, st.metrics?.total_bytes ?? 0)]
+  const official = st.official
+    ? trStatic(
+        "pkg.decline.official",
+        "This is an official Sony package. The PS5 usually installs those only through your own PlayStation account: look for the game in the Game Library on the PS5.",
+      )
+    : "";
+  return [official, sonyCodeLine(code), progressLine(st.metrics?.served_bytes ?? 0, st.metrics?.total_bytes ?? 0)]
     .filter(Boolean)
     .join("\n");
 }

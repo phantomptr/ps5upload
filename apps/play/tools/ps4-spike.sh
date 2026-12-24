@@ -20,8 +20,11 @@ mkdir -p "$out/obj" "$out/logs" "$out/deps"
 title_id=FAKE99262
 content_id=UP9000-FAKE99262_00-PS5UPLOADPLAYPS4
 title='PS5Upload Play PS4'
-# APP_VER/VERSION: the release's major.minor ("13.1.10" -> 13.01); the PS4 field has two parts.
-app_ver=$(awk -F. '{printf "%02d.%02d", $1, $2}' "$root/../../VERSION")
+# APP_VER/VERSION: the PS4 field has two parts of two digits, ours three, and an update must be the
+# higher one ("13.1.10" and "13.1.57" were both 13.01). The patch is the second part; every minor
+# takes one of the first, ten to a major: 14.0.0 -> 14.00, 14.0.1 -> 14.01, 14.1.0 -> 15.00,
+# 15.0.0 -> 24.00. The same rule as PS4Upload.
+app_ver=$("$root/tools/ps4-version.sh" "$(tr -d '[:space:]' < "$root/../../VERSION")")
 paid=0x3800000000000011
 
 if [[ $stage == pkg ]]; then

@@ -10,8 +10,8 @@ const helperUp = { command_count: 1, instance_id: 1, prior_instance: "clean", ps
 
 /** Play with `consoles` saved (the first selected) and `up` the ones whose helper answers. The
  *  engine refuses every start the way the PS5 did. */
-async function refusing(page: Page, { lang = "en", consoles = [LIVING], up = [] as string[] } = {}) {
-  const starts: unknown[] = [];
+async function refusing(page: Page, { lang = "en", consoles = [LIVING], up = [] as string[], answer = { code: "refused", error: "session init refused (HTTP 403): 80108b26" } } = {}) {
+  const starts: { height?: number }[] = [];
   await page.addInitScript(
     ({ lang, consoles, keys }) => {
       window.localStorage.setItem("ps5upload.lang", lang);
@@ -46,10 +46,10 @@ async function refusing(page: Page, { lang = "en", consoles = [LIVING], up = [] 
   );
   await page.routeWebSocket(/\/api\/ps5\/rp\/ws/, (ws) => {
     ws.onMessage((m) => {
-      const msg = JSON.parse(String(m)) as { host?: string };
+      const msg = JSON.parse(String(m)) as { host?: string; height?: number };
       if (!msg.host) return;
       starts.push(msg);
-      ws.send(JSON.stringify({ stage: "error", code: "refused", error: "session init refused (HTTP 403): 80108b26" }));
+      ws.send(JSON.stringify({ stage: "error", ...answer }));
       void ws.close({ code: 1000, reason: "error" });
     });
   });
@@ -96,4 +96,16 @@ test("a refusal on a console that does not answer offers the saved console that 
   // Bedroom's Play is on show (Living room's stays, hidden, for coming back to).
   await expect(page.getByTestId("rp-refusal-hints").filter({ visible: true })).toHaveCount(0);
   await expect(page.getByTestId("rp-start").filter({ visible: true })).toBeVisible();
+});
+
+test("a refused picture size offers 720p in one press, for that stream only", async ({ page }) => {
+  const engine = await refusing(page, { up: [LIVING.host], answer: { code: "video_refused", error: "Nagare: AvCap" } });
+  await page.goto("/play", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("rp-start").click({ timeout: 30_000 });
+  await page.getByTestId("rp-err-start-720").click({ timeout: 20_000 });
+  await expect.poll(() => engine.starts.map((s) => s.height)).toEqual([1080, 720]);
+  // Tried and refused too: not offered again. Settings still say 1080p.
+  await expect(page.locator("[role=alert]").filter({ hasText: "refused that picture size" })).toBeVisible();
+  await expect(page.getByTestId("rp-err-start-720")).toHaveCount(0);
+  await expect(page.getByLabel("Picture", { exact: true })).toHaveValue("1920x1080");
 });

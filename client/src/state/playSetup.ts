@@ -62,6 +62,8 @@ interface State extends Marks {
   setPlayed: (host: string) => void;
   /** The PS5 no longer recognises this pairing: Set up asks to pair again. Keys are kept. */
   markPairingStale: (host: string, registKey: string) => void;
+  /** That pairing works after all (a picture came through with it). */
+  clearPairingStale: (host: string, registKey: string) => void;
   setHomeHidden: (hidden: boolean) => void;
 }
 
@@ -96,6 +98,14 @@ export const usePlaySetupMarks = create<State>((set, get) => {
       set({ stale });
       save({ ...get(), stale });
     },
+    clearPairingStale(host, registKey) {
+      const h = host.trim();
+      if (!pairingStale(get().stale, h, registKey)) return;
+      const stale = { ...get().stale };
+      delete stale[h];
+      set({ stale });
+      save({ ...get(), stale });
+    },
     setHomeHidden(homeHidden) {
       set({ homeHidden });
       save({ ...get(), homeHidden });
@@ -103,9 +113,18 @@ export const usePlaySetupMarks = create<State>((set, get) => {
   };
 });
 
-// The first picture from a console ticks its last step.
+/** Stream errors that mean the PS5 did not take this app's pairing. */
+const PAIR_AGAIN = new Set(["keys", "pairing_unknown"]);
+
+// The first picture from a console ticks its last step. A stream refused for its pairing marks that
+// pairing as it happens: Home and Set up then ask to pair again too, not only the stream's own
+// message (Set up said "Play is ready" right after "Pair again: Play › Set up › Pair").
 useRemotePlayStore.subscribe((s, prev) => {
   if (s.phase === "playing" && prev.phase !== "playing" && s.target?.host) {
     usePlaySetupMarks.getState().setPlayed(s.target.host);
+    usePlaySetupMarks.getState().clearPairingStale(s.target.host, s.target.registKey);
+  }
+  if (s.error && s.error !== prev.error && s.target && PAIR_AGAIN.has(s.error.code)) {
+    usePlaySetupMarks.getState().markPairingStale(s.target.host, s.target.registKey);
   }
 });

@@ -91,6 +91,12 @@ export function setupStates(i: SetupInput): Record<SetupKey, SetupState> {
   return { connect, user, account, signin, service, rest, pair, blockers, play };
 }
 
+/** The Remote Play settings to switch on, in order: the PS5's own switch, then (firmware 10.00 and
+ *  later) leave for this user. Empty: both are on. */
+export function settingsOff(r: RemotePlayReadiness): ("service" | "user")[] {
+  return (["service", "user"] as const).filter((scope) => !enableKept(scope, r));
+}
+
 /** Whether the setting "Turn on" (service) or "Allow" (user) wrote reads back as on in the
  *  helper's answer. The helper re-reads after writing; one that did not take must not look like
  *  a step done (#971). */

@@ -44,7 +44,6 @@ import {
   patchItem,
   removeItem,
   resetRunningToPending,
-  shouldContinueAfterFailure,
 } from "../lib/queueOps";
 import {
   averageRate,
@@ -61,6 +60,7 @@ import {
   installSampleFeed,
   pkgLibraryStore,
   recordPkgInstalled,
+  titleIdFromContentId,
   waitForConsoleReady,
 } from "./pkgLibrary";
 import { useInstallSettingsStore } from "./installSettings";
@@ -85,7 +85,7 @@ import { clearForReplace, destInFolder, offersConflictActions } from "../lib/des
 import { existingCopyOf, materializeRemote, releaseCopy } from "../lib/materialize";
 import { staticTranslator as tx } from "../lib/trStatic";
 import { deviceNameText } from "../lib/consoleLeases";
-import { registerAfterUploadWarning } from "../lib/registerAfterUpload";
+import { libraryRefusesToo, registerAfterUploadWarning } from "../lib/registerAfterUpload";
 
 /** Failed status reads in a row (2 s apart) before a found install counts as lost. */
 const FIND_JOB_MAX_UNANSWERED = 150;
@@ -119,12 +119,14 @@ import {
   registerPkgQueueApi,
   type EnqueueInstallInput,
   type EnqueuedInstall,
+  type InstallConsent,
   type InstallProgress,
   type InstallRequest,
   type InstallResult,
 } from "./consoleQueueBridge";
 import { takeMeshLock } from "./mesh";
 import { useToastStore } from "./toasts";
+import { mayGoElsewhere, type RoomNeeded } from "../lib/rowSpace";
 import { trStatic } from "../lib/trStatic";
 import { fpkg } from "../api/fpkg";
 import { ensurePayloadCurrent } from "../lib/ensurePayloadCurrent";
@@ -134,6 +136,7 @@ import {
   recoveryResendsHelper,
   MAX_AUTO_RECOVER_ATTEMPTS,
   PostUploadStepError,
+  queueGoesOnAfter,
   shouldAutoRecover,
   shouldParkForWake,
 } from "../lib/uploadRecovery";
@@ -286,6 +289,16 @@ export interface QueueItem {
   /** Install-only: the failure is the PS5 not reaching this computer for a stream (said by the
    *  engine, so true whatever language `error` is in): the row offers the firewall fix. */
   streamUnreachable?: boolean;
+  /** The install failed, or was not started, for lack of room on the PS5: the row offers to make
+   *  room. (An upload that ran out of room says so in `errorReason`.) */
+  noSpace?: RoomNeeded | null;
+  /** The install did not run because the console has this game already and it was not to be
+   *  replaced: its update and DLC have what they need. */
+  alreadyInstalled?: boolean;
+  /** What was agreed to when it was added (`InstallConsent`). */
+  consent?: InstallConsent | null;
+  /** An update or DLC whose game did not install (`failedBaseFor`): the person said to go on. */
+  withoutBase?: boolean;
   /** Pkg-only: run the installer once the .pkg upload commits (default on —
    *  staging a pkg exists to install it). Mirrors installSettings, captured at
    *  add time so toggling the default mid-queue doesn't disturb queued rows. */
@@ -402,6 +415,12 @@ export interface QueueItem {
   /** Display name (or title id) the post-upload register produced when
    *  `registerAfterUpload` ran and succeeded. Null otherwise. */
   registeredAs: string | null;
+  /** The title ID of `registeredAs`: what Play starts. */
+  registeredId?: string | null;
+  /** Where a finished game folder, or an image mounted by the row, can be put on the home screen
+   *  from (`addToHomeScreen`), while it is not there yet. Null when there is nothing to add: it is
+   *  on it, ShadowMount+ has it, or its layout can't be started. */
+  homeScreenPath?: string | null;
   /** Non-fatal warnings the post-upload mount surfaced — layout
    *  invalid (no sce_sys/param.json at root), kernel forced RO, etc.
    *  Pre-2.2.52 these warnings only appeared when the user mounted
@@ -461,6 +480,7 @@ export type AddQueueItem = Pick<
   | "installAfterUpload"
   | "deletePkgAfterInstall"
   | "install"
+  | "consent"
   | "deleteSourceAfterUpload"
   | "adopt"
   | "recover"
@@ -471,9 +491,6 @@ export type AddQueueItem = Pick<
 
 interface QueueState {
   items: QueueItem[];
-  /** When false, runner stops at the first failure. When true, it
-   *  marks the failed item and moves to the next pending. */
-  continueOnFailure: boolean;
   /** True while ANY console's runner loop is active. Derived from
    *  `runningHosts` — kept as a flat boolean for the many consumers that
    *  only care "is the queue doing anything" (AppShell keep-awake, the
@@ -509,9 +526,18 @@ interface QueueState {
   /** Re-run one failed install item; returns a fresh waiter, or null when the
    *  row is missing, not an install, or not failed. */
   retryInstall: (id: string) => EnqueuedInstall | null;
+  /** An update or DLC held for its game (`failedBaseFor`): runs the game again and, once it is in,
+   *  everything held for it. */
+  retryBaseOf: (id: string) => void;
+  /** Runs a held update or DLC although its game did not install. */
+  installWithoutBase: (id: string) => void;
   /** Replace a failed stream install of a file on this computer with an
    *  upload & install of the same file. */
   retryInstallViaUpload: (id: string) => Promise<{ ok: boolean; message?: string }>;
+  /** `retryInstallViaUpload` for every install on `host` that failed because the PS5 can't reach
+   *  this computer (`unreachableStreamIds`), and the update and DLC held for one of them. Resolves
+   *  with the first reason one was not taken, if any. */
+  sendUnreachableByUpload: (host: string) => Promise<{ ok: boolean; message?: string }>;
   remove: (id: string) => void;
   /** Cancel a single item and drop it from the queue. If it's the one
    *  actively uploading, its in-flight engine job is aborted (at the next
@@ -560,12 +586,20 @@ interface QueueState {
   /** Deletes the partial file a single-file upload left when the drive filled up, and gives
    *  the row a new job id so its next attempt starts fresh. Throws with the console's reason. */
   discardPartial: (id: string) => Promise<void>;
+  /** Puts a finished row's game on the PS5's home screen (`homeScreenPath`). Throws with the
+   *  console's reason. */
+  addToHomeScreen: (id: string) => Promise<void>;
+  /** Deletes the package copy a finished install left on the PS5 (`keptPackagePath`). False when
+   *  it stays: Kraken Mount uses that file, or another row is about to install from it. Throws
+   *  with the console's reason. */
+  deleteKeptPackage: (id: string) => Promise<boolean>;
   /** A row that failed because its destination is taken (`offersConflictActions`): deletes what
    *  is there and runs the row again. A folder whose files all arrived is moved into place and
    *  checked rather than sent again. Throws with the console's reason when the delete fails. */
   replaceDestination: (id: string) => Promise<void>;
-  /** The same row, sent into `folder` on the PS5 instead (under the name it had). What the
-   *  failed attempt left in the old place is removed. False when the row is not such a row. */
+  /** A row whose destination is taken or whose drive is full (`mayGoElsewhere`), sent into
+   *  `folder` on the PS5 instead (under the name it had). What the failed attempt left in the old
+   *  place is removed. False when the row is not such a row. */
   uploadElsewhere: (id: string, folder: string) => boolean;
   /** Re-drive one console's uploads that FAILED on a recoverable
    *  (connection-class) error, then restart that console's drain loop.
@@ -578,7 +612,6 @@ interface QueueState {
    *  the whole thing no-ops unless the `autoResume` setting is on. Returns how
    *  many rows it re-drove. */
   resumeFailedRecoverable: (host: string) => Promise<number>;
-  setContinueOnFailure: (b: boolean) => void;
   /** Rows were just added by an action the person expects to go (Install, Upload now,
    *  Send, Convert & install). One rule for all of them (#536): with the
    *  "Start the queue when you add something" setting on (the default), the console's
@@ -608,7 +641,6 @@ interface QueueState {
 
 interface QueueDocument {
   items: QueueItem[];
-  continueOnFailure: boolean;
 }
 
 const POLL_INTERVAL_MS = 500;
@@ -639,16 +671,11 @@ function newId(): string {
 /** Distinct console hosts (bare IP, port-stripped) among the pending items,
  *  in first-seen order. The per-console parallel runner spawns one drain
  *  loop per host. Pure — exported for tests. */
-export function distinctPendingHosts(
-  items: QueueItem[],
-  opts: { includeWaitingForWake?: boolean } = {},
-): string[] {
+export function distinctPendingHosts(items: QueueItem[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const it of items) {
     if (it.status !== "pending" || it.paused) continue;
-    // A row parked for a sleeping console waits for the wake, not for the next Start-all pass.
-    if (it.waitingForWake && opts.includeWaitingForWake === false) continue;
     const h = hostOf(it.addr);
     if (!seen.has(h)) {
       seen.add(h);
@@ -656,10 +683,6 @@ export function distinctPendingHosts(
     }
   }
   return out;
-}
-
-function pendingCount(items: QueueItem[]): number {
-  return items.reduce((n, it) => (it.status === "pending" ? n + 1 : n), 0);
 }
 
 /** Install-order priority for a queued item. A base game must install before
@@ -794,6 +817,19 @@ class InstallItemError extends Error {
   }
 }
 
+/** A package uploaded, then not installed for lack of room. */
+class PkgNoSpaceError extends PostUploadStepError {
+  constructor(
+    message: string,
+    readonly room: RoomNeeded,
+  ) {
+    super(message);
+  }
+}
+
+/** A package uploaded, then not installed: the console has the game and it was not to be replaced. */
+class PkgKeptError extends PostUploadStepError {}
+
 /** Whether a finished run on `h` may send the console to rest (the opt-in setting): this run sent
  *  something, and nothing in it failed or is still installing. Rows from earlier runs say nothing
  *  about this one: an old finished row used to put a console to sleep after a failed upload, or
@@ -890,6 +926,50 @@ export function retryFailedRow(it: QueueItem): QueueItem {
     : next;
 }
 
+/** The package copy a confirmed install left on the PS5 (its own switch, "delete after install",
+ *  was off), or null. Not after an install that may need repeating. Pure. */
+export function keptPackagePath(
+  it: Pick<QueueItem, "status" | "sourceKind" | "installPhase" | "deletePkgAfterInstall" | "resolvedDest" | "install">,
+): string | null {
+  if (it.status !== "done" || it.installPhase !== "done" || it.deletePkgAfterInstall !== false) return null;
+  if (it.sourceKind === "pkg") return it.resolvedDest || null;
+  // A package that failed at its install and was retried from its copy (retryPatch).
+  return it.install?.via === "library" ? it.install.path : null;
+}
+
+/** The game a finished row put on the PS5, to start it or open its page: a confirmed install, or a
+ *  folder or image on the home screen. `play` is false for an update or DLC and for an install that
+ *  may not start. Null for anything else. Pure. */
+export function finishedGame(it: QueueItem): { titleId: string; name: string; source: string | null; play: boolean } | null {
+  if (it.status !== "done") return null;
+  if (it.registeredId && it.registeredAs)
+    return { titleId: it.registeredId, name: it.registeredAs, source: it.mountedAt ?? it.resolvedDest, play: true };
+  if (it.installPhase !== "done" && it.installPhase !== "warn") return null;
+  const titleId = titleIdFromContentId(it.contentId ?? "");
+  return titleId
+    ? { titleId, name: it.displayName, source: null, play: it.installPhase === "done" && installOrderPriority(it) === 0 }
+    : null;
+}
+
+/** Puts a game folder on the PS5's home screen. */
+async function registerFolder(
+  addr: string,
+  path: string,
+  /** A mounted image is left as it is: the retry writes into the game's own files. */
+  mayPatch = true,
+): Promise<{ registeredAs: string; registeredId: string }> {
+  let res;
+  try {
+    res = await appRegister(addr, path);
+  } catch (e) {
+    if (!mayPatch) throw e;
+    // Some firmwares reject the plain register; the Library
+    // flow's DRM-type-patch retry usually lands it.
+    res = await appRegister(addr, path, { patchDrmType: true });
+  }
+  return { registeredAs: res.title_name?.trim() ? res.title_name : res.title_id, registeredId: res.title_id };
+}
+
 /** Whether a finished upload's source may be deleted ("Delete source after upload"). Not when
  *  the engine stopped waiting for the console to confirm the files saved (`unsettled`): the
  *  warning then tells the user to send it again if the console loses power, which needs the
@@ -913,6 +993,51 @@ export function canPauseItem(it: Pick<QueueItem, "status" | "sourceKind" | "inst
   );
 }
 
+/** The game (base package) a waiting update or DLC is held for: it failed on this console after the
+ *  row was added, and nothing has installed it since. Sent on, an update is copied in full and then
+ *  refused. Null when nothing holds the row: the person said to install it anyway, the game is on
+ *  the console already, or the row was added knowing of the failure. DLC under another title ID
+ *  than the game's is not matched (#924). Pure. */
+export function failedBaseFor(items: readonly QueueItem[], it: QueueItem): QueueItem | null {
+  if (it.status !== "pending" || it.withoutBase || installOrderPriority(it) === 0) return null;
+  const title = titleIdFromContentId(it.contentId ?? "");
+  if (!title) return null;
+  const games = items.filter(
+    (b) =>
+      b.category === "gd" &&
+      (b.sourceKind === "pkg" || b.sourceKind === "install") &&
+      hostOf(b.addr) === hostOf(it.addr) &&
+      titleIdFromContentId(b.contentId ?? "") === title,
+  );
+  // Another try at it is waiting, running or done: that one decides.
+  if (games.some((b) => b.status === "pending" || b.status === "running")) return null;
+  const last = games.reduce<QueueItem | null>(
+    (a, b) => (a && (a.completedAt ?? 0) >= (b.completedAt ?? 0) ? a : b),
+    null,
+  );
+  return last?.status === "failed" && !last.alreadyInstalled && (last.completedAt ?? 0) >= it.addedAt ? last : null;
+}
+
+/** Installs on `host` that failed because the PS5 can't reach this computer, and whose package is a
+ *  file here that can be uploaded instead. Pure. */
+export function unreachableStreamIds(items: readonly QueueItem[], host: string): string[] {
+  return items
+    .filter(
+      (it) =>
+        it.status === "failed" &&
+        !!it.streamUnreachable &&
+        hostOf(it.addr) === hostOf(host) &&
+        it.install?.via === "stream" &&
+        !isRemotePath(it.install.source),
+    )
+    .map((it) => it.id);
+}
+
+/** The waiting rows held for the failed game `baseId`. Pure. */
+export function heldByBase(items: readonly QueueItem[], baseId: string): string[] {
+  return items.filter((it) => failedBaseFor(items, it)?.id === baseId).map((it) => it.id);
+}
+
 /** The next pending item to run for `host` (port-stripped match), or null.
  *  Picks the lowest install-order priority (base → update → DLC), breaking ties
  *  by add-order (the first such pending item wins, so a user's manual reorder
@@ -933,6 +1058,7 @@ export function nextPendingForHost(
   if (sent) return sent;
   for (const it of items) {
     if (it.status !== "pending" || it.paused || hostOf(it.addr) !== host) continue;
+    if (failedBaseFor(items, it)) continue;
     const prio = installOrderPriority(it);
     // Strict `<` keeps the FIRST item at a given priority (add-order stable).
     if (prio < bestPrio) {
@@ -1118,11 +1244,13 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     const scope = runScope.get(h);
     return !scope || (scope.installs && it.sourceKind === "install") || scope.ids.has(it.id);
   };
-  const pickPending = (h: string) =>
-    nextPendingForHost(
-      get().items.filter((it) => !reattaching.has(it.id) && inScope(h, it)),
+  const pickPending = (h: string) => {
+    const all = get().items;
+    return nextPendingForHost(
+      all.filter((it) => !reattaching.has(it.id) && inScope(h, it) && !failedBaseFor(all, it)),
       h,
     );
+  };
 
   /** Elects this tab's role once, then keeps it up to date. Resolves to whether this tab is the
    *  runner. A tab that loses the lease stops its loops without touching the engine's jobs (the
@@ -1165,7 +1293,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       for (const it of items) if (it.status === "running") rh[hostOf(it.addr)] = true;
       set({
         items,
-        continueOnFailure: doc.continueOnFailure ?? false,
         loaded: true,
         persistenceError: null,
         isLeader: false,
@@ -1229,7 +1356,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     saveTimer = setTimeout(() => {
       saveTimer = null;
       if (!get().loaded || !get().isLeader) return;
-      const { items, continueOnFailure } = get();
+      const { items } = get();
       // Redact RAR passwords before persisting — they stay in the live
       // in-memory items (so the current run can extract) but never touch disk.
       const persistItems = items.map((it) => {
@@ -1242,7 +1369,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         }
         return out;
       });
-      const doc: QueueDocument = { items: persistItems, continueOnFailure };
+      const doc: QueueDocument = { items: persistItems };
       void uploadQueueSave(doc)
         .then(() => set({ persistenceError: null }))
         .catch((e) => {
@@ -1454,6 +1581,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     // The task the install registers carries this item, so its Cancel stops the install here.
     setRunningInstallItem(h, item.id);
     const running = exec(item.install, h, {
+      consent: item.consent,
       // Progress keeps flowing even after Stop: the install is still going.
       // Fresh numbers retire a status note: "waiting for the PS5" is no
       // longer true once bytes move.
@@ -1541,6 +1669,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     mountedAt: string | null;
     mountWarnings: string[];
     registeredAs: string | null;
+    registeredId?: string | null;
+    homeScreenPath?: string | null;
     installPhase: QueueItem["installPhase"];
     installedTitle: string | null;
     installNote?: string | null;
@@ -1800,6 +1930,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           }
         }
         let mountedAt: string | null = null;
+        let homeScreenPath: string | null = null;
         const mountWarnings: string[] = [];
         // Re-check liveness before initiating the mount. Without this,
         // a Stop click between the engine's done-snapshot arrival and
@@ -1869,6 +2000,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 readOnly: item.mountReadOnly,
               });
               mountedAt = mounted.mount_point;
+              // Offered on the row, not done by itself.
+              if (mounted.layout_valid !== false) homeScreenPath = mounted.mount_point;
               // Surface non-fatal mount diagnostics — same warnings the
               // Library row's Mount button shows.
               if (mounted.layout_valid === false) {
@@ -1910,6 +2043,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         // failure lands in mountWarnings (the row's existing warning list)
         // rather than failing an upload whose bytes are already committed.
         let registeredAs: string | null = null;
+        let registeredId: string | null = null;
+        if (item.sourceKind === "game-folder") homeScreenPath = snap.dest ?? item.resolvedDest;
         if (
           isLive() &&
           item.sourceKind === "game-folder" &&
@@ -1917,22 +2052,13 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         ) {
           const finalDest = snap.dest ?? item.resolvedDest;
           try {
-            let res;
-            try {
-              res = await appRegister(item.addr, finalDest);
-            } catch {
-              // Some firmwares reject the plain register; the Library
-              // flow's DRM-type-patch retry usually lands it.
-              res = await appRegister(item.addr, finalDest, {
-                patchDrmType: true,
-              });
-            }
-            registeredAs = res.title_name?.trim()
-              ? res.title_name
-              : res.title_id;
+            ({ registeredAs, registeredId } = await registerFolder(item.addr, finalDest));
+            homeScreenPath = null;
           } catch (e) {
             // The helper's reason in words; the Library pointer only where the Library could.
-            mountWarnings.push(registerAfterUploadWarning(e instanceof Error ? e.message : String(e)));
+            const raw = e instanceof Error ? e.message : String(e);
+            mountWarnings.push(registerAfterUploadWarning(raw));
+            if (libraryRefusesToo(raw)) homeScreenPath = null;
           }
         }
         // Pkg finisher (the queue merge): once the .pkg lands in the staging
@@ -2053,6 +2179,9 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 : (snap.bytes_sent ?? 0) > 0
                   ? { size: snap.bytes_sent }
                   : undefined,
+              undefined,
+              undefined,
+              item.consent,
             );
             if (r.installed) {
               installPhase = r.mayNotLaunch ? "warn" : "done";
@@ -2124,9 +2253,9 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
               // the auto-recovery loop must not re-run this item — that would
               // re-upload the whole package (a user watched a 5.93 GiB update
               // restart itself six seconds after an install error, unasked).
-              throw new PostUploadStepError(
-                r.errMessage || trStatic("pkg.rejected", "The install was rejected."),
-              );
+              const why = r.errMessage || trStatic("pkg.rejected", "The install was rejected.");
+              if (r.alreadyInstalled) throw new PkgKeptError(why);
+              throw r.room ? new PkgNoSpaceError(why, r.room) : new PostUploadStepError(why);
             }
           } catch (e) {
             // Whatever went wrong here (a rival install, a refused start, the engine gone), the
@@ -2196,6 +2325,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           mountedAt,
           mountWarnings,
           registeredAs,
+          registeredId,
+          homeScreenPath,
           installPhase,
           installedTitle,
         };
@@ -2270,14 +2401,18 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
   const hostAsleep = (addr: string) =>
     useConnectionStore.getState().runtimeByHost[hostOf(addr) || "_"]?.power === "rest";
 
-  /** Park an upload until its console wakes: pending, marked, nothing counted as a failure.
-   *  `why` (the failure that met the sleep, if any) is only logged. */
+  /** Park an upload, or an install that never reached the engine, until its console wakes:
+   *  pending, marked, nothing counted as a failure. `why` (the failure that met the sleep, if
+   *  any) is only logged; without one the row had not started. */
   const parkForWake = (item: QueueItem, why?: string | null) => {
     set((s) => ({
       items: patchItem(s.items, item.id, {
         status: "pending",
         waitingForWake: true,
-        interrupted: true,
+        interrupted: !!item.interrupted || (!!why && item.sourceKind !== "install"),
+        installPhase: null,
+        installPct: null,
+        installNote: null,
         live: undefined,
         bytesPerSec: 0,
         stalledForMs: null,
@@ -2349,10 +2484,10 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       await retakeEngineQueueHold(nh);
       if (!isLive()) return;
 
-      // The console is in rest mode: this upload waits for the wake instead of failing on
-      // a console that cannot answer (it resumes on the helper-up edge after it).
+      // The console is in rest mode: this row waits for the wake instead of failing on a
+      // console that cannot answer (it resumes on the helper-up edge after it). An install too:
+      // it has not been started, so nothing runs twice.
       if (
-        next.sourceKind !== "install" &&
         !next.attachJobId &&
         useUploadSettingsStore.getState().autoResume &&
         hostAsleep(next.addr)
@@ -2383,6 +2518,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           installPct: null,
           installProgress: null,
           installNote: null,
+          noSpace: null,
+          alreadyInstalled: false,
           startedAt,
           // Reset live counters so a previously-failed-then-retried
           // item starts the bar + speed readout from zero instead
@@ -2418,6 +2555,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
             mountedAt,
             mountWarnings,
             registeredAs,
+            registeredId,
+            homeScreenPath,
             installPhase,
             installedTitle,
             installNote,
@@ -2442,6 +2581,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
               mountedAt,
               mountWarnings,
               registeredAs,
+              registeredId: registeredId ?? null,
+              homeScreenPath: homeScreenPath ?? null,
               installPhase,
               installedTitle,
               installNote: installNote ?? null,
@@ -2504,6 +2645,18 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
             parkForWake(next, detail ?? message);
             break drain;
           }
+          // An install that fell asleep before the engine had a job for it was never handed to the
+          // PS5: it waits as well. One the engine has started never does (see above).
+          if (
+            next.sourceKind === "install" &&
+            autoResume &&
+            !current?.installJobId &&
+            !(e instanceof InstallItemError && e.result.noSpace) &&
+            hostAsleep(next.addr)
+          ) {
+            parkForWake(next, message);
+            break drain;
+          }
           const canRecover =
             !isInstall &&
             autoResume &&
@@ -2536,6 +2689,13 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 ...(isInstall && e instanceof InstallItemError && e.result.streamUnreachable
                   ? { streamUnreachable: true }
                   : {}),
+                alreadyInstalled: e instanceof InstallItemError ? !!e.result.alreadyInstalled : e instanceof PkgKeptError,
+                noSpace:
+                  (e instanceof InstallItemError
+                    ? e.result.noSpace
+                    : e instanceof PkgNoSpaceError
+                      ? e.room
+                      : null) ?? null,
               }),
             }));
             scheduleSave();
@@ -2550,18 +2710,16 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
             if (!isLive()) return;
             // One failed install never holds up the installs queued after it
             // (Install all used to carry on past a failure too). Nor does a failed row sent
-            // now hold up the upload it paused.
-            if (
-              !isInstall &&
-              !next.sendNowAt &&
-              !shouldContinueAfterFailure(get().continueOnFailure)
-            ) {
+            // now hold up the upload it paused, nor an upload that failed for its own reason (a
+            // damaged archive, a missing file, a full drive) the uploads after it. Only a
+            // console that can't be reached or won't take uploads stops the run.
+            if (!isInstall && !next.sendNowAt && !queueGoesOnAfter(e, reason, message)) {
               // A failure a re-send can't fix ends the run for good: nothing carries on by itself.
               const failed = get().items.find((it) => it.id === next.id);
               if (!failed || !canResumeUnattended(failed)) wholeQueueStarted.delete(nh);
               break drain; // hard stop: tear down this console's loop
             }
-            break; // continueOnFailure → move to the next item
+            break; // the fault was that item's → move to the next one
           }
 
           // Recoverable: show the "recovering (n/max)" state, hold the
@@ -2762,7 +2920,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
 
   const actions: QueueState = {
     items: [],
-    continueOnFailure: false,
     running: false,
     runningHosts: {},
     limitedHosts: {},
@@ -2894,7 +3051,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         const live = get().items.filter((it) => !kept.some((k) => k.id === it.id));
         set({
           items: [...kept, ...live],
-          continueOnFailure: doc.continueOnFailure ?? false,
           loaded: true,
           persistenceError: null,
         });
@@ -2929,6 +3085,10 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       if (existing) {
         // Waiting from "Add to queue" and now asked to run (Stream & install on the same
         // package): start it, as a new row would be.
+        if (input.consent && existing.status === "pending") {
+          set((s) => ({ items: patchItem(s.items, existing.id, { consent: input.consent }) }));
+          scheduleSave();
+        }
         if (input.start !== false && existing.status === "pending") {
           get().startAdded(hostOf(input.host), [existing.id]);
         }
@@ -2950,6 +3110,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         contentId: input.contentId ?? null,
         category: input.category ?? null,
         install: input.request,
+        consent: input.consent ?? null,
         estimatedBytes: knownSize(input.sizeBytes),
       });
       const items = get().items;
@@ -2963,6 +3124,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     retryInstall(id) {
       const it = get().items.find((x) => x.id === id);
       if (!it || it.sourceKind !== "install" || it.status !== "failed") return null;
+      // A game's update and DLC held for it go after it.
+      const held = heldByBase(get().items, id);
       set((s) => ({
         items: patchItem(s.items, id, {
           status: "pending",
@@ -2982,8 +3145,48 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       const done = wait(id);
       // This row only, like an upload row's Retry: a plain start ran every waiting row of the
       // console too, including ones the user had not started ("start when I add" off).
-      void get().startHost(hostOf(it.addr), { onlyIds: [id] });
+      void get().startHost(hostOf(it.addr), { onlyIds: [id, ...held] });
       return { id, done };
+    },
+
+    retryBaseOf(id) {
+      const it = get().items.find((x) => x.id === id);
+      const base = it ? failedBaseFor(get().items, it) : null;
+      if (!base) return;
+      if (base.sourceKind === "install") {
+        get().retryInstall(base.id);
+        return;
+      }
+      const held = heldByBase(get().items, base.id);
+      if (get().retryItem(base.id)) void get().startHost(hostOf(base.addr), { onlyIds: [base.id, ...held] });
+    },
+
+    installWithoutBase(id) {
+      const it = get().items.find((x) => x.id === id);
+      if (!it || it.status !== "pending") return;
+      set((s) => ({ items: patchItem(s.items, id, { withoutBase: true }) }));
+      scheduleSave();
+      void get().startHost(hostOf(it.addr), { onlyIds: [id] });
+    },
+
+    async sendUnreachableByUpload(host) {
+      const failed = unreachableStreamIds(get().items, host);
+      // Listed before the first one goes: an update stops being "held" once its game is retried,
+      // and would then stream, and fail, by itself.
+      const held = new Set(failed.flatMap((id) => heldByBase(get().items, id)));
+      let first: string | undefined;
+      for (const id of [...failed, ...held]) {
+        // Not run yet: as a failed row it takes the same way as the rest.
+        if (held.has(id)) {
+          set((s) => ({ items: patchItem(s.items, id, { status: "failed", completedAt: Date.now() }) }));
+        }
+        const r = await get().retryInstallViaUpload(id);
+        if (r.ok) continue;
+        first ??= r.message;
+        if (held.has(id)) set((s) => ({ items: patchItem(s.items, id, { status: "pending", completedAt: null }) }));
+      }
+      scheduleSave();
+      return { ok: first === undefined, message: first };
     },
 
     async retryInstallViaUpload(id) {
@@ -3013,6 +3216,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
           .addAndUpload(source, host, {
             installAfterUpload: true,
             selectVariant: true,
+            consent: it.consent,
             onDest: () => {
               if (accepted) return;
               accepted = true;
@@ -3208,7 +3412,9 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         Date.now(),
         ...get().items.map((it) => (it.sendNowAt ?? 0) + 1),
       );
-      set((s) => ({ items: patchItem(s.items, id, { sendNowAt: at }) }));
+      // Pressed on this very row: a game that did not install no longer holds it.
+      const held = failedBaseFor(get().items, item) !== null;
+      set((s) => ({ items: patchItem(s.items, id, { sendNowAt: at, ...(held ? { withoutBase: true } : {}) }) }));
       scheduleSave();
       const running = get().items.find(
         (it) => it.status === "running" && hostOf(it.addr) === h,
@@ -3404,6 +3610,42 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       scheduleSave();
     },
 
+    async addToHomeScreen(id) {
+      const item = get().items.find((it) => it.id === id);
+      if (!item?.homeScreenPath) return;
+      const isFolder = item.sourceKind === "game-folder";
+      const done = await registerFolder(item.addr, item.homeScreenPath, isFolder);
+      set((s) => ({
+        items: patchItem(s.items, id, {
+          ...done,
+          homeScreenPath: null,
+          // A folder's only warning is that this had not worked.
+          ...(isFolder ? { mountWarnings: [] } : {}),
+        }),
+      }));
+      scheduleSave();
+    },
+
+    async deleteKeptPackage(id) {
+      const item = get().items.find((it) => it.id === id);
+      const path = item ? keptPackagePath(item) : null;
+      if (!item || !path) return false;
+      const h = hostOf(item.addr);
+      const inUse = get().items.some(
+        (it) =>
+          it.id !== id &&
+          hostOf(it.addr) === h &&
+          (it.status === "pending" || it.status === "running") &&
+          (it.resolvedDest === path || (it.install?.via === "library" && it.install.path === path)),
+      );
+      if (inUse || (await krakenGuard(h))(path)) return false;
+      await fsDelete(mgmtAddr(h), path);
+      set((s) => ({ items: patchItem(s.items, id, { deletePkgAfterInstall: true }) }));
+      scheduleSave();
+      void pkgLibraryStore(item.addr).getState().refresh(h);
+      return true;
+    },
+
     async replaceDestination(id) {
       const item = get().items.find((candidate) => candidate.id === id);
       if (!item || !offersConflictActions(item) || replacingRows.has(id)) return;
@@ -3447,7 +3689,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
 
     uploadElsewhere(id, folder) {
       const item = get().items.find((candidate) => candidate.id === id);
-      if (!item || !offersConflictActions(item) || !folder.trim() || replacingRows.has(id)) return false;
+      if (!item || !mayGoElsewhere(item) || !folder.trim() || replacingRows.has(id)) return false;
       const resolvedDest = destInFolder(item.resolvedDest, folder);
       if (resolvedDest === item.resolvedDest) return false;
       set((s) => ({
@@ -3491,11 +3733,6 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         );
       }
       return ids.length;
-    },
-
-    setContinueOnFailure(b) {
-      set({ continueOnFailure: b });
-      scheduleSave();
     },
 
     startAdded(host, ids) {
@@ -3709,33 +3946,17 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
 
     async start() {
       // "Start all": kick every console that has pending work into its own
-      // parallel drain loop. Re-evaluate the pending host set after each
-      // batch so a console added mid-run (or one whose items only appeared
-      // after the first batch) still gets drained — but only when
-      // continueOnFailure is set, so a stop-on-failure console isn't
-      // silently auto-restarted. Each console's transfer port is single-
-      // client, so per-console work stays serial while DIFFERENT consoles
-      // overlap; each item belongs to exactly one console ⇒ exactly one
-      // loop ever claims it (no cross-loop claim race).
-      for (let pass = 0; ; pass++) {
-        // The first pass is the user's Start and takes rows parked for a sleeping console too;
-        // later passes leave them to the wake, or a console still asleep would loop here. That
-        // goes for the whole console: a later pass restarting it for a second row would un-park
-        // the first, which parks again ahead of it, forever.
-        const hosts = distinctPendingHosts(get().items, {
-          includeWaitingForWake: pass === 0,
-        }).filter((h) => !get().runningHosts[h] && (pass === 0 || !hostAsleep(h)));
-        if (hosts.length === 0) break;
-        // A row still being looked up after a reload is pending but no run can take it yet: wait
-        // for the answer. Otherwise startHost drains nothing and this loop spins in microtasks,
-        // so the fetch that would end the lookup never completes and the tab hangs.
-        await reattachLookup;
-        const before = pendingCount(get().items);
-        await Promise.all(hosts.map((h) => get().startHost(h)));
-        if (!get().continueOnFailure) break;
-        // Nothing left the pending list and nothing was added: another pass would do the same.
-        if (pendingCount(get().items) === before) break;
-      }
+      // parallel drain loop. Each console's transfer port is single-client, so
+      // per-console work stays serial while DIFFERENT consoles overlap; each
+      // item belongs to exactly one console ⇒ exactly one loop ever claims it
+      // (no cross-loop claim race). A console that only gets work later waits
+      // for its own start (startAdded, or Start).
+      const hosts = distinctPendingHosts(get().items).filter((h) => !get().runningHosts[h]);
+      if (hosts.length === 0) return;
+      // A row still being looked up after a reload is pending but no run can take it yet: wait
+      // for the answer, or startHost drains nothing.
+      await reattachLookup;
+      await Promise.all(hosts.map((h) => get().startHost(h)));
     },
 
     stop() {
@@ -3763,7 +3984,10 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       done: Promise.resolve({ ok: false, message: readOnlyMessage() }),
     }),
     retryInstall: () => null,
+    retryBaseOf: () => undefined,
+    installWithoutBase: () => undefined,
     retryInstallViaUpload: () => Promise.resolve({ ok: false, message: readOnlyMessage() }),
+    sendUnreachableByUpload: () => Promise.resolve({ ok: false, message: readOnlyMessage() }),
     remove: () => undefined,
     cancelItem: () => undefined,
     noteSourceSize: () => undefined,
@@ -3780,10 +4004,11 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     sendNow: () => undefined,
     retryWithPassword: () => false,
     discardPartial: () => Promise.resolve(),
+    deleteKeptPackage: () => Promise.resolve(false),
+    addToHomeScreen: () => Promise.resolve(),
     replaceDestination: () => Promise.resolve(),
     uploadElsewhere: () => false,
     resumeFailedRecoverable: () => Promise.resolve(0),
-    setContinueOnFailure: () => undefined,
     start: () => Promise.resolve(),
     stop: () => undefined,
     startHost: () => Promise.resolve(),

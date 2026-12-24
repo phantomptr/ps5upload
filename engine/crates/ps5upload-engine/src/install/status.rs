@@ -101,6 +101,9 @@ pub enum FailReason {
     ImageMounted,
     /// The installer took the request and its answer never came back. Sony may have it.
     ReplyLost,
+    /// A later file of a package in parts, sent on its own: it has no package header, so the
+    /// console can only refuse it (#1325). The first part installs them all.
+    LaterPart,
 }
 
 /// Where a stream install stopped (#1060), in facts: the app words it in the user's language.
@@ -189,6 +192,10 @@ pub struct InstallStatus {
     /// installer on the console. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// The package's own envelope says Sony signed it: the console takes those from the store, and
+    /// refuses this one with a bare code (#1325). Absent when it isn't, or can't be told (a PS4 one).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub official: bool,
     /// Why the new name asked for (`options.rename`) was not given: it installs with its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rename_error: Option<String>,
@@ -228,6 +235,7 @@ impl InstallStatus {
             stopped: None,
             held_by: None,
             via: None,
+            official: false,
             rename_error: None,
             started_at: now,
             updated_at: now,
@@ -293,6 +301,7 @@ mod tests {
             stopped: None,
             held_by: None,
             via: None,
+            official: false,
             rename_error: None,
             started_at: 1_790_000_000,
             updated_at: 1_790_000_001,

@@ -126,7 +126,7 @@ export function RecentGames() {
             id="home-recent-games"
             className="text-[1.125rem] font-semibold tracking-[-0.01em]"
           >
-            {tr("home_recent_games", undefined, "Recent games")}
+            {tr("home_recently_added", undefined, "Recently added")}
           </h2>
           <Link
             to="/games?tab=all"

@@ -174,8 +174,7 @@ Install** shows both ways side by side, and says when Kraken Mount is running on
 6. Open **Upload & Install**, drop or choose your game, pick the drive and click **Start**. The
    free-space check runs before anything is sent.
 7. Open **Games** to see it, and open the game for its actions (**On the PS5's drives** on its
-   page). A `.pkg` goes in the same drop zone: choose **Stream & install** or **Upload &
-   install** on its card. If it will not launch, see "My uploaded game won't launch".
+   page). A `.pkg` goes in the same drop zone: press **Install** on its card. If it will not launch, see "My uploaded game won't launch".
 
 ## Short guides: phone, away from home, friends, TV, delay
 
@@ -408,18 +407,19 @@ With a **Play Room** (13.0.0; before that it was called Play Together). Your fri
 phone, tablet, computer or TV, or their own PS5 or PS4 with **PS5Upload Play**, on your network or
 anywhere else, and plays your PS5 as Player 2, 3 or 4 while you play as Player 1.
 
-1. **Make your room.** Open **Play › Rooms › Your room**: pick a name, the size (2, 3 or 4
-   players), who can see it and an optional password, then press **Create a Play Room**. It starts
-   Remote Play and opens your room. While you play, **Play Room** on the picture's bar (on a phone:
-   **⋯ › Play Room**) opens it again.
+1. **Make your room.** Open **Play › Rooms › Your room**. It shows what will open: your last room,
+   or a Private one for 4 players the first time. **Change** sets its name, the size (2, 3 or 4
+   players), who can see it, an optional password and what your friends play on. Press **Open
+   room**: it starts Remote Play and opens your room. While you play, **Play Room** on the picture's
+   bar (on a phone: **⋯ › Play Room**) opens it too; just looking at **Your room** opens nothing.
 2. **Invite.** Your friend scans the QR code with their phone's camera, or you send the link
    (**Copy link**, or **Share** on a phone). The same link works on your Wi-Fi and over the
-   internet. With the PS5Upload app they can instead type the room code (like `K7M-2QX`; it works
+   internet, for as long as your room is open; **New link** ends the old one. With the PS5Upload app they can instead type the room code (like `K7M-2QX`; it works
    from anywhere) in **Play › Rooms › Join with a code/link**, pick you under **Playing
    nearby**, or find your room under **Rooms** when it is Public. No app? The link opens a page in any browser.
-   The page first asks **How do you want to play?**: **Open in the PS5Upload app** (with a link
-   to download it), **Play in this browser**, **Play on my PS5 / PS4** (PS5Upload Play on their
-   own console), or **Watch** when your room takes viewers.
+   They type their name and press **Play here**. The same page also has **Ask to watch** when your
+   room takes viewers, **Open in the PS5Upload app** (with a link to download it) and **Play on my
+   PS5 / PS4** (PS5Upload Play on their own console).
 3. **Let in.** Their name pops up over your picture: press **Let in** (or **Say no**). People you've
    played with get in without asking, unless you turn that off (see "Who can find my Play Room, and
    who gets in?").
@@ -443,7 +443,7 @@ Mbps**), or take 720p or 30 fps in Play › Settings › Picture.
 Your friend types a name (and the password, if the room has one and they didn't come from your
 invite) and waits while you press **Let in**. A **You are Player 2** chip (in the controller's
 light-bar colour) shows which player they are, and a note reminds them to press **PS** and pick
-**Quick Play** on the TV. On the PS5's home screen only you, the host, control the menus; in games
+**Add User › Play quickly** on the TV. On the PS5's home screen only you, the host, control the menus; in games
 their controller plays.
 
 - **Controls.** A controller connected to their device (USB or Bluetooth: press any button), or
@@ -520,7 +520,7 @@ their own PS5 or PS4 can join on its TV with PS5Upload Play (see "PS5Upload Play
 **Q: Can a friend who isn't at my place play together, or use a phone controller?**
 A Play Room, yes: the invite link works anywhere (12.1.0). Your friend needs nothing installed; the
 link opens in any browser, a phone on mobile data included. Send it, or let them scan the QR code;
-then, as at home, they type a name, you press **Let in**, and they pick **Quick Play** on the TV.
+then, as at home, they type a name, you press **Let in**, and they pick **Add User › Play quickly** on the TV.
 The link takes the shortest way by itself: your Wi-Fi when they're on it, Tailscale when you both
 use the Tailscale app, or the internet.
 
@@ -542,9 +542,9 @@ We don't support forwarding the engine's port on your router: its pages use plai
 
 **Q: How do I get my PS5 ready to host a Play Room?**
 Set up Remote Play in PS5Upload, and be in front: the PS5 should show your own user, the one your
-Remote Play is set up with, when you open the room. That's all; players choose **Quick Play** on
+Remote Play is set up with, when you open the room. That's all; players choose **Add User › Play quickly** on
 the PS5 when they join, so you don't need a user per friend. A PS5 takes 4 players at most, and you
-are Player 1. **Create room** checks this live under **Get your PS5 ready**.
+are Player 1. **Your room** checks this live and says when someone else is in front.
 
 Tip: if you want a friend's saves kept, make them their own user on the PS5 once (**PS button** ›
 your profile picture › **Switch user** › **Add user**, then switch back to yourself) and give it to
@@ -600,10 +600,11 @@ computer's firewall on the VPN's network (Windows often counts a WireGuard tunne
 network and blocks it).
 
 **Q: A link asks "Open in the PS5Upload app?". What should I pick?**
-A Play Room invite, a phone controller link or a watch link opened in a browser asks first
-(11.0.1). **Open in the app** opens the PS5Upload app on that device (Windows, macOS, Linux,
-Android or iPhone) through a `ps5upload://` link: an invite opens in **Play › Rooms › Join with
-a code/link** ready to join, a controller link makes the device that computer's controller.
+A phone controller link or a watch link opened in a browser asks first (11.0.1); a Play Room
+invite has it as a button under **Play here**. **Open in the app** opens the PS5Upload app on that
+device (Windows, macOS, Linux, Android or iPhone) through a `ps5upload://` link: an invite opens in
+**Play › Rooms › Join with a code/link** ready to join, a controller link makes the device that
+computer's controller.
 **Continue in browser** plays in the page, no app needed. Tick **Remember my choice on this
 device** to skip the question next time. If **Open in the app** does nothing, the app isn't on that
 device: press **Continue in browser** (that also forgets a remembered "app"). A remembered
@@ -2257,8 +2258,9 @@ Yes. **Upload & Install** has one queue for the console, below the drop zone: up
 installs, including what Workshop and a game's page hand to it. Each row shows live progress,
 current speed and time left while running, and the average speed after it completes. The queue
 runs one item at a time and persists across app restarts, so an item interrupted by a crash
-picks up cleanly when you press Start again. Tick **Continue on failure** to keep going when one
-item fails instead of stopping the whole batch.
+picks up cleanly when you press Start again. An item that fails for its own reason (a damaged
+archive, a missing file, no room on its drive) is marked failed and the next one goes; the queue
+stops only when the PS5 can't be reached.
 
 **Start the queue when you add something** (on the queue panel and in Settings › Uploads) decides
 what Install, Upload now and Send do: on (the default), they start the console's whole queue
@@ -2811,14 +2813,20 @@ from a package cannot be copied this way: its installed files are encrypted.
 
 **Q: Can I install fake packages from the desktop?**
 Yes, in **Upload & Install**. Drop or choose a PS4 `.pkg` or a PS5 `.fpkg` (a fake package
-often keeps the ordinary `.pkg` extension) in the same drop zone as everything else; its card
-offers the two ways a package can reach the PS5:
+often keeps the ordinary `.pkg` extension) in the same drop zone as everything else, then press
+**Install**. PS5Upload asks the PS5 whether it can connect to this computer and picks the way that
+works; the other one is behind **⋯** beside it:
 
-- **Stream & install** (recommended): the PS5 installs straight from this computer. No copy is
+- **Stream & install**, whenever the PS5 can reach this computer: the PS5 installs straight from this computer. No copy is
   put on the PS5 first, so it needs room only for the installed game. This is the most reliable way.
-- **Upload & install**: the package is copied to the PS5 first
-  (`/user/data/ps5upload/pkg_library/`), then installed from that copy. The copies stay listed
-  under **Already on the PS5**, each with **Install**, **Reinstall** and **Delete**.
+- **Upload & install**, when it can't: the package is copied to the PS5 first
+  (`/user/data/ps5upload/pkg_library/`), then installed from that copy. The finished row says the
+  copy is still there and deletes it with one press; copies stay listed under **Already on the
+  PS5**, each with **Install**, **Reinstall** and **Delete**.
+
+The card says what the PS5 already has of the game and how much room it needs. Anything that has to
+be asked (reinstall over the game, too little space) is asked when you press **Install**, not after
+the package has been sent.
 
 The note at the top of the screen shows **the two ways to play a fake PS5 package** side by
 side: install it (with kstuff loaded; on firmware 11.61 to 13.60 the latest kstuff, with
@@ -2838,10 +2846,10 @@ you install it again. Official packages, split packages, and packages on a serve
 the PS5 keep their name, and the card says why.
 
 **Q: Stream & install or Upload & install: which one?**
-Use **Stream & install** unless you have a reason not to. Use **Upload & install** when the PS5
-cannot reach this computer (Stream fails with a network error: see "Stream & install fails before the PS5 downloads anything"), when you
-install from a phone, or when you want to keep packages on the PS5 to reinstall later without the
-computer. Upload needs free space on the PS5 for the copy as well as for the installed game.
+Press **Install**: it streams, and copies the package to the PS5 first only when the PS5 can't connect
+to this computer (see "Stream & install fails before the PS5 downloads anything"). Choose **Upload &
+install** yourself, behind **⋯**, when you want to keep packages on the PS5 to reinstall later
+without the computer. Upload needs free space on the PS5 for the copy as well as for the installed game.
 
 **Q: Can I install to the M.2 drive or extended storage instead of internal storage?**
 Yes, but you choose it on the PS5, not in PS5Upload. The PS5 installs every package (Stream &
@@ -2861,11 +2869,12 @@ which one is chosen. Game folders aren't installs: they go to the drive you pick
 **Destination** in **Upload & Install**.
 
 **Q: Can I Stream & install several packages at once?**
-Yes. Pick or drop them together in **Upload & Install**: the list's main button is **Stream &
-install** with how many packages there are. They install one after another, a game before its
-update and DLC whatever order you picked them in, and anything else in the same list (game
-folders, images, files) uploads as usual in the same click. One package's main button is **Stream & install** too;
-**Upload & install** sits next to it for when the PS5 can't reach this computer.
+Yes. Pick or drop them together in **Upload & Install**: the list's main button is **Install** with
+how many packages there are. They install one after another, a game before its update and DLC
+whatever order you picked them in, and anything else in the same list (game folders, images, files)
+uploads as usual in the same click. If a game fails to install, its update and DLC wait for it:
+**Retry the game**, or **Install anyway**. If the PS5 could not reach this computer for several of
+them, **Send all by upload instead** on the queue copies them to the PS5 first.
 
 **Q: How do I install from a download link, and which of the three ways do I pick?**
 In **Upload & Install**, open **From a Link or an Archive** (or **From a link** under the drop
@@ -3720,7 +3729,7 @@ can't turn that rule off. What works:
 1. Stream as a **second PS5 user** (**Play › Stream as another user…**, see the answer above), and
    when your controller at the PS5 asks who is using it, pick **your main user**, not the one
    Play streams as.
-2. In a Play Room, players choose **Quick Play** (see "Which PS5 user does a player play as?"), so a
+2. In a Play Room, players choose **Add User › Play quickly** (see "Which PS5 user does a player play as?"), so a
    player's controller never takes the stream's user. A ✕ on your profile never reaches the PS5,
    and if the stream stops anyway, the room offers **Restart with the same settings**.
 
@@ -3827,6 +3836,14 @@ to use instead.
 Drop the .pkg or .fpkg on the Play picture. By default it installs when you stop playing,
 because an install shares the network with the stream and can make it stutter; **Install now**
 starts it at once. Progress shows in Activity like any install.
+
+**Q: How do I show a friend my PS5's screen?**
+Press **Share your screen** on **Play** (on a phone while it plays: **⋯ › Share your screen**) and
+say who it is for. **Someone on this network** gives a link that any device on your network can
+open. **A friend somewhere else** gives one that works over the internet: they ask, and see nothing
+until you press **Allow**. Send the link; they watch in their browser, up to four at once. Nothing
+needs to be installed, for them or on your PS5, and the link isn't listed anywhere. **Stop sharing**
+ends it. Play has to be set up with your PS5 first (**Play › Set up**).
 
 **Q: Can friends watch me play from their own phones?**
 Yes, from 9.11.0. While the computer plays, open the phone panel on the stream's bar and choose **To watch**: anyone on the same network scans that code and the stream plays in their browser (tap **Sound** for audio), up to four at once. They only watch; **Hand the controller** next to a watcher lets them play, and **Take the controller back** ends it. A watcher's device has to play the stream's video: the computer picks HEVC when it can play it, and a watcher's device that plays only H.264 says so instead of showing the picture. Each watcher gets a full copy of the stream from your computer.
@@ -4666,7 +4683,7 @@ friends at most.
   hold **+ R1** to talk, **+ □** the **Room menu** (chat, mic, volume).
 - Hold **OPTIONS + TOUCHPAD** for your friend's PS button (about a second; it sends one short press. "How do I press the PS button?" under Play has every other device).
 - Hold **L1 + R1 + OPTIONS + TOUCHPAD** to leave the game.
-- When the PS5 asks "Who's using this controller?", choose **Quick Play**.
+- When the PS5 asks "Who's using this controller?", choose **Add User › Play quickly**.
 
 The app opens on this list every time (press ✕ **Got it**), the Room menu's **Controls** shows it
 in a game, and Settings › **Controls** too. △ shows the same list, and Settings › **Show the controls while playing** keeps a reminder on

@@ -281,29 +281,6 @@ code {
 }
 
 /* ── Hero ───────────────────────────────────────────────────────────────── */
-.hero {
-  position: relative;
-  overflow: hidden;
-  padding: 64px 0 24px;
-}
-/* A soft wash of the accent and a warm second colour behind the hero (the stream's mood). */
-.hero-glow {
-  position: absolute;
-  inset: -20% -10% auto;
-  height: 720px;
-  background:
-    radial-gradient(40% 50% at 70% 35%, rgb(255 61 129 / 0.22), transparent 70%),
-    radial-gradient(45% 55% at 30% 30%, rgb(0 113 227 / 0.22), transparent 70%);
-  filter: blur(10px);
-  pointer-events: none;
-}
-.hero-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  align-items: center;
-  gap: 48px;
-}
 .eyebrow {
   display: inline-block;
   margin: 0 0 16px;
@@ -313,17 +290,6 @@ code {
   color: var(--accent);
   font-size: 14px;
   font-weight: 600;
-}
-.hero h1 {
-  font-size: clamp(40px, 6vw, 68px);
-  font-weight: 750;
-  letter-spacing: -0.04em;
-}
-.grad {
-  background: linear-gradient(100deg, #0a84ff, #b44dff 55%, #ff3d81);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
 }
 .lead {
   max-width: 560px;
@@ -370,16 +336,6 @@ code {
   margin: 14px 0 0;
   font-size: 14px;
   color: var(--muted);
-}
-.hero-stage {
-  position: relative;
-  padding: 0 0 40px 0;
-}
-.hero-phone {
-  position: absolute;
-  inset-inline-end: -8px;
-  bottom: 0;
-  width: 26%;
 }
 .badges {
   position: relative;
@@ -700,9 +656,6 @@ code {
 }
 
 @media (max-width: 720px) {
-  .nav {
-    display: none;
-  }
   .top-actions {
     margin-inline-start: auto;
   }
@@ -1061,13 +1014,6 @@ code {
   }
 }
 @media (max-width: 640px) {
-  .nav {
-    display: none;
-  }
-  .hero-phone {
-    width: 32%;
-    inset-inline-end: 0;
-  }
   .guides {
     grid-template-columns: 1fr;
   }
@@ -1087,13 +1033,6 @@ code {
   position: relative;
   text-align: center;
   padding: 48px 24px 40px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-big);
-  background:
-    radial-gradient(60% 80% at 50% 0%, rgb(255 61 110 / 0.18), transparent 70%),
-    radial-gradient(40% 60% at 90% 100%, rgb(255 154 60 / 0.14), transparent 70%),
-    var(--card);
-  box-shadow: var(--shadow);
 }
 .thanks-hero h2 { margin-top: 12px; }
 .thanks-hero .section-lead { margin-inline: auto; max-width: 640px; }
@@ -1249,17 +1188,6 @@ code {
   margin-top: 40px;
   padding-bottom: 32px;
   border-top: 1px solid var(--line);
-}
-.together-glow {
-  position: absolute;
-  inset: 0 -10% auto;
-  height: 900px;
-  background:
-    radial-gradient(35% 40% at 25% 30%, rgb(180 77 255 / 0.16), transparent 70%),
-    radial-gradient(35% 40% at 78% 45%, rgb(255 61 129 / 0.14), transparent 70%),
-    radial-gradient(40% 40% at 50% 10%, rgb(0 113 227 / 0.14), transparent 70%);
-  filter: blur(10px);
-  pointer-events: none;
 }
 .together-head {
   position: relative;
@@ -1435,9 +1363,24 @@ code {
     display: none;
   }
 }
+/* Too narrow for one line: the links get a row of their own under the name, scrolled sideways. */
 @media (max-width: 900px) {
+  html {
+    scroll-padding-top: 116px;
+  }
+  .top-row {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 6px 10px;
+    padding-block: 10px 6px;
+  }
   .nav {
-    display: none;
+    order: 3;
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .nav a {
+    padding: 4px 10px;
   }
   .top-actions {
     margin-inline-start: auto;
@@ -1904,4 +1847,434 @@ code {
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+
+/* ── The look of 13.1.58 ────────────────────────────────────────────────────
+ * Headings in Unbounded (SIL OFL, assets/fonts), wide and round like the lettering on a console.
+ * Scripts it doesn't have fall back to the system's face. */
+@font-face {
+  font-family: Unbounded;
+  font-weight: 600;
+  font-display: swap;
+  src: url("assets/fonts/unbounded-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: Unbounded;
+  font-weight: 600;
+  font-display: swap;
+  src: url("assets/fonts/unbounded-vietnamese.woff2") format("woff2");
+  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
+}
+@font-face {
+  font-family: Unbounded;
+  font-weight: 600;
+  font-display: swap;
+  src: url("assets/fonts/unbounded-cyrillic-ext.woff2") format("woff2");
+  unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F;
+}
+@font-face {
+  font-family: Unbounded;
+  font-weight: 600;
+  font-display: swap;
+  src: url("assets/fonts/unbounded-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+@font-face {
+  font-family: Unbounded;
+  font-weight: 600;
+  font-display: swap;
+  src: url("assets/fonts/unbounded-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+h1,
+.section h2,
+.together-head h2 {
+  font-family: Unbounded, system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.14;
+  text-wrap: balance;
+}
+.section h2,
+.together-head h2 {
+  font-size: clamp(25px, 3.1vw, 38px);
+}
+/* Arabic letters join: spacing between them breaks the word. */
+[dir="rtl"] h1,
+[dir="rtl"] h2 {
+  letter-spacing: 0;
+}
+.kicker {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 15px;
+}
+
+/* The hero: a room in the evening with three screens on, in light and dark alike. The game
+ * (hero.js) takes its colours from here. */
+.hero {
+  --game-night: #120a33;
+  --game-dusk: #45197a;
+  --game-haze: #ff4f8b;
+  --game-sun: #ffe27a;
+  --game-sun-low: #ff3d81;
+  --game-city: #1c0f45;
+  --game-window: #ffb85c;
+  --game-ground: #1a0c3d;
+  --game-road: #150b30;
+  --game-line: #f4e9ff;
+  --game-edge: #ff3d81;
+  --game-car: #2ba8ff;
+  --game-car-low: #1463d8;
+  --game-light: #ff5a3c;
+  --game-coin: #ffd24d;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 34px 0 26px;
+  color: #f7f3ff;
+  background: linear-gradient(#110a2c, #1a0f3f 46%, #2a1457 78%, #150b30 78.1%, #0f0824);
+}
+.hero-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px 48px;
+  align-items: center;
+}
+.hero-pills,
+.hero h1 {
+  grid-column: 1 / -1;
+}
+.hero-pills {
+  margin: 0;
+}
+.hero h1 {
+  font-size: clamp(33px, 5.1vw, 66px);
+  line-height: 1.08;
+}
+.hero .lead {
+  max-width: 34em;
+  margin: 0;
+  color: #cfc4ea;
+  font-size: clamp(16px, 1.35vw, 18px);
+}
+.hero-cta {
+  margin: 0;
+}
+.hero .eyebrow {
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+}
+.hero .hero-new,
+.hero .btn:not(.primary) {
+  border-color: rgb(255 255 255 / 0.26);
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+  box-shadow: none;
+}
+.hero .hero-new:hover,
+.hero .btn:not(.primary):hover {
+  border-color: rgb(255 255 255 / 0.6);
+  background: rgb(255 255 255 / 0.16);
+}
+.hero-new-tag {
+  background: var(--accent-fill);
+}
+.hero-new-arrow,
+.hero .fine a {
+  color: #8fc7ff;
+}
+.hero .fine,
+.hero .rooms-live {
+  margin-top: 10px;
+  color: #b9acd8;
+}
+.hero :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+.hero-stage {
+  position: relative;
+  width: min(1240px, 100%, 135vh);
+  aspect-ratio: 1240 / 560;
+  margin: 24px auto 0;
+  touch-action: pan-y;
+  cursor: ew-resize;
+}
+.hero-glow {
+  position: absolute;
+  z-index: -1;
+  inset: -16% 4% 4%;
+  width: 92%;
+  height: 100%;
+  opacity: 0.62;
+  filter: blur(54px) saturate(1.5);
+}
+.hero-stage canvas[data-hero-screen] {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.hero-tv {
+  position: absolute;
+  inset: 0 20% auto;
+  aspect-ratio: 16 / 9;
+  padding: 7px 7px 9px;
+  border-radius: 8px;
+  background: #05030c;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.09), 0 40px 60px -30px #000;
+}
+.hero-tv::after {
+  content: "";
+  position: absolute;
+  inset: 100% 34% auto;
+  height: 26px;
+  background: linear-gradient(#0b0718, #1f1440);
+  clip-path: polygon(16% 0, 84% 0, 100% 100%, 0 100%);
+}
+.hero-laptop {
+  position: absolute;
+  inset-inline-end: 1.5%;
+  bottom: 1%;
+  width: 37%;
+}
+.hero-lid {
+  position: relative;
+  overflow: hidden;
+  border: 7px solid #0a0716;
+  border-radius: 12px 12px 3px 3px;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.13), 0 30px 60px -20px #000;
+}
+.hero-lid img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.hero-lid canvas[data-hero-in-app] {
+  position: absolute;
+}
+.hero-lid canvas[hidden] {
+  display: none;
+}
+.hero-laptop::after {
+  content: "";
+  display: block;
+  height: 11px;
+  margin: 0 -5%;
+  border-radius: 1px 1px 12px 12px;
+  background: linear-gradient(#8f86ab, #3b3158);
+}
+.hero-handheld {
+  position: absolute;
+  inset-inline-start: 3%;
+  bottom: 3%;
+  width: 27%;
+  aspect-ratio: 19 / 9;
+  overflow: hidden;
+  border: 6px solid #05030c;
+  border-radius: 24px;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.2), 0 30px 50px -18px #000;
+  rotate: -3deg;
+}
+.hero-handheld canvas {
+  object-fit: cover;
+}
+/* Touch controls, as the app draws them over the picture on a phone. */
+.hero-handheld::before,
+.hero-handheld::after {
+  content: "";
+  position: absolute;
+  bottom: 12%;
+  width: 17%;
+  aspect-ratio: 1;
+  border: 2px solid rgb(255 255 255 / 0.55);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(255 255 255 / 0.5) 34%, rgb(255 255 255 / 0.1) 36%);
+}
+.hero-handheld::before {
+  left: 6%;
+}
+.hero-handheld::after {
+  right: 6%;
+}
+.hero-foot {
+  position: absolute;
+  inset: 100% 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding-top: 20px;
+  color: #b9acd8;
+  font-size: 15px;
+}
+.hero-foot p {
+  margin: 0;
+}
+.hero-foot button {
+  padding: 5px 14px;
+  border: 1px solid rgb(255 255 255 / 0.3);
+  border-radius: 999px;
+  background: none;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.hero-foot button:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+[data-state="running"] .when-still,
+[data-state="still"] .when-running,
+button[data-hero-pause]:not([data-state]) {
+  display: none;
+}
+.hero .badges {
+  margin-top: 78px;
+  border-top-color: rgb(255 255 255 / 0.14);
+  color: #b9acd8;
+}
+.hero .badges b {
+  color: #fff;
+}
+@media (max-width: 760px) {
+  .hero {
+    padding-top: 30px;
+  }
+  .hero-head {
+    text-align: start;
+  }
+  .hero-pills,
+  .hero-cta {
+    justify-content: flex-start;
+  }
+  .hero-stage {
+    aspect-ratio: 390 / 330;
+    margin-top: 28px;
+  }
+  .hero-tv {
+    inset: 0 4% auto;
+    padding: 5px;
+  }
+  .hero-laptop {
+    inset-inline-end: 4%;
+    width: 56%;
+  }
+  .hero-lid {
+    border-width: 4px;
+    border-radius: 8px 8px 2px 2px;
+  }
+  .hero-laptop::after {
+    height: 7px;
+  }
+  .hero-handheld {
+    inset-inline-start: 4%;
+    width: 41%;
+    border-width: 4px;
+    border-radius: 15px;
+  }
+  .hero-foot {
+    flex-wrap: wrap;
+  }
+  .hero .badges {
+    margin-top: 104px;
+  }
+}
+@media (max-width: 1100px) {
+  .hero-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The sun of the hero goes down behind the thanks: the page ends in the evening it began in. */
+.thanks-hero {
+  isolation: isolate;
+  overflow: hidden;
+  padding: 56px 24px 210px;
+  border-radius: var(--radius-big);
+  color: #f7f3ff;
+  background: linear-gradient(to top, #150b30, #1a0c3d 64px, #ff4f8b 65px, #45197a 230px, #120a33 78%);
+}
+.thanks-hero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: 65px;
+  width: min(252px, 70%);
+  aspect-ratio: 2 / 1;
+  translate: -50% 0;
+  border-radius: 999px 999px 0 0;
+  background: linear-gradient(#ffe27a, #ff8a5c 60%, #ff3d81);
+  -webkit-mask-image: repeating-linear-gradient(#000 0 15px, transparent 15px 19px);
+  mask-image: repeating-linear-gradient(#000 0 15px, transparent 15px 19px);
+  opacity: 0.9;
+}
+.thanks-hero .section-lead {
+  color: #ded3f5;
+}
+.thanks-hero .thanks-heart {
+  background: rgb(255 255 255 / 0.14);
+  box-shadow: none;
+}
+.thanks-hero .thanks-counts span {
+  border-color: rgb(255 255 255 / 0.25);
+  background: rgb(18 10 51 / 0.55);
+  color: #fff;
+}
+.together-steps .num {
+  background: var(--accent-fill);
+}
+
+/* Lists open and close at their own height; browsers without this simply switch. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) {
+    :root {
+      interpolate-size: allow-keywords;
+    }
+    .all-group::details-content,
+    .guide details::details-content,
+    details.guide::details-content {
+      height: 0;
+      overflow: clip;
+      transition: height 0.28s ease, content-visibility 0.28s;
+      transition-behavior: allow-discrete;
+    }
+    .all-group[open]::details-content,
+    .guide details[open]::details-content,
+    details.guide[open]::details-content {
+      height: auto;
+    }
+  }
+  ::view-transition-old(root) {
+    animation: none;
+  }
+  ::view-transition-new(root) {
+    animation: spread 0.55s cubic-bezier(0.3, 0, 0.2, 1);
+  }
+  @keyframes spread {
+    from {
+      clip-path: circle(0 at var(--spread-at, 50% 0));
+    }
+    to {
+      clip-path: circle(var(--spread-to, 150vmax) at var(--spread-at, 50% 0));
+    }
+  }
+}
+.hero + .section {
+  margin-top: 0;
+  border-top: 0;
+}
+
+/* Keys to press, in running text. */
+kbd {
+  display: inline-block;
+  padding: 0.05em 0.45em;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-bottom-width: 2px;
+  border-radius: 0.35em;
+  font: inherit;
+  font-size: 0.9em;
+  line-height: 1.3;
 }

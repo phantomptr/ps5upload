@@ -159,7 +159,7 @@ for (const phone of PHONES) {
       await expect(bell).toHaveCount(1);
       {
         await expect(header.getByRole("button", { name: "Open notifications" })).toBeVisible();
-        await expect(page.locator("[data-top-bar]").getByText("PS5Upload")).toBeHidden();
+        await expect(page.locator("[data-top-bar]").getByTestId("console-switcher-bar")).toBeHidden();
         await expect(page.getByRole("button", { name: "Reload page" }).locator("visible=true")).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Search screens and commands" }).locator("visible=true")).toHaveCount(0);
         // At the top (held sideways, under the page's own top margin only: it was under a row
@@ -461,7 +461,7 @@ test.describe("a tablet (700x1000, touch)", () => {
   test("keeps the app's top bar with its arrows, and the page header", async ({ page }) => {
     await openFiles(page);
     const bar = page.locator("[data-top-bar]");
-    await expect(bar.getByText("PS5Upload")).toBeVisible();
+    await expect(bar.getByTestId("console-switcher-bar")).toBeVisible();
     await expect(bar.getByRole("button", { name: "Back" })).toBeVisible();
     await expect(bar.getByRole("button", { name: "Forward" })).toBeVisible();
     await expect(bar.getByRole("button", { name: "Open notifications" })).toBeVisible();
@@ -513,11 +513,11 @@ test.describe("the app's top bar on a phone, on the other screens (#936)", () =>
     // In Files the bell, with what is unread, is in the header.
     await expect(header.getByRole("button", { name: "Open notifications" })).toBeVisible();
     await expect(header.getByTestId("notifications-badge")).toHaveText("1");
-    await expect(bar.getByText("PS5Upload")).toBeHidden();
+    await expect(bar.getByTestId("console-switcher-bar")).toBeHidden();
 
     await page.locator("[data-bottom-nav]").getByRole("link", { name: "More" }).tap();
     await expect(page).toHaveURL(/\/more$/);
-    await expect(bar.getByText("PS5Upload")).toBeVisible();
+    await expect(bar.getByTestId("console-switcher-bar")).toBeVisible();
     await expect(bar.getByRole("button", { name: "Back" })).toHaveCount(0);
     const bell = bar.getByRole("button", { name: "Open notifications" });
     await expect(bell).toBeVisible();
@@ -537,6 +537,6 @@ test.describe("the app's top bar on a phone, on the other screens (#936)", () =>
     await page.goBack();
     await expect(page).toHaveURL(/\/files/);
     await expect(header.getByRole("button", { name: "Open notifications" })).toBeVisible();
-    await expect(bar.getByText("PS5Upload")).toBeHidden();
+    await expect(bar.getByTestId("console-switcher-bar")).toBeHidden();
   });
 });

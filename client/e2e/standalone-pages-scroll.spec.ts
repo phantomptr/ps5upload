@@ -223,13 +223,10 @@ for (const size of [
       await el.evaluate((e) => e.scrollIntoView({ block: "center" }));
       await expect(el).toBeInViewport({ ratio: 1 });
     };
-    // "How do you want to play?": the app and the browser.
-    await expect(page.getByTestId("join-chooser")).toBeVisible({ timeout: 30_000 });
+    // The name step: its top, its button, the other ways in and the small print under them.
+    await expect(page.getByTestId("join-name-step")).toBeVisible({ timeout: 30_000 });
     await reach("open-in-app");
-    await reach("open-in-browser");
-    await page.getByTestId("open-in-browser").click();
-    // The name step: its top, its button and the small print under it.
-    await expect(page.getByTestId("join-name-step")).toBeVisible();
+    await reach("choose-ps5");
     await reach("join-legal");
     await reach("join-go");
     await reach("join-name");

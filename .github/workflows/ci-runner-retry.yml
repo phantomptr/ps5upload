@@ -13,6 +13,8 @@
 # (`flaky`: CI fails on those on purpose so they are seen; scripts/release/merge-when-green.sh
 # may re-run that once when someone is merging).
 #
+# Nor a run something newer was pushed after: only one runs per branch, so it would cancel the newer.
+#
 # It cannot loop: a run is re-run at most twice (nothing happens from attempt 3 on), and a
 # re-run that fails for a real reason is `real` and ends it.
 #
@@ -52,6 +54,8 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           if [ "$ATTEMPT" -ge 3 ]; then
@@ -64,6 +68,13 @@ jobs:
           jq -r '.jobs[] | "\(.kind)\t\(.name): \(.reason)"' <<< "$out"
           if [ "$verdict" != infra ]; then
             echo "Verdict '$verdict': not an infrastructure-only failure, left for a person."
+            exit 0
+          fi
+          # One `ci` run per branch: re-running an older one cancels the run of what was pushed since
+          # (14.0.0's did, two minutes after the push).
+          newest="$(gh run list --repo "$REPO" --workflow ci --branch "$BRANCH" --event "$EVENT" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [ -n "$newest" ] && [ "$newest" != "$RUN_ID" ]; then
+            echo "Run $newest is newer on this branch: run $RUN_ID is left as it is."
             exit 0
           fi
           echo "Re-running the failed jobs of run $RUN_ID (attempt $ATTEMPT): infrastructure only."

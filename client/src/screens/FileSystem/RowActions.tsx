@@ -33,7 +33,7 @@ import {
 import { Spinner } from "../../components";
 import { menuKeyAction } from "../../lib/menuKeys";
 import { useBackDismiss } from "../../lib/systemBack";
-import { isInstallPackagePath } from "../../lib/pkgDropDedupe";
+import { isListedPackage } from "../../lib/bulkPkgInstall";
 import { isExtractableArchive } from "../../lib/archiveName";
 import type { Translator } from "../../state/lang";
 
@@ -359,7 +359,7 @@ export function buildRowActions(e: RowEntry, ctx: RowActionsContext): RowAction[
         run: () => ctx.verify(e),
       },
     );
-  if (!isDir && isInstallPackagePath(e.name))
+  if (!isDir && isListedPackage(e.name))
     actions.push({
       id: "install",
       icon: PackagePlus,
@@ -477,7 +477,7 @@ export function RowActionButtonList({ actions }: { actions: RowAction[] }) {
   return (
     <div
       data-testid="fs-row-actions"
-      className="ms-2 hidden shrink-0 items-center gap-1 roomy:flex"
+      className="fs-quiet-actions ms-2 hidden shrink-0 items-center gap-1 roomy:flex"
     >
       {actions.filter((a) => !a.menuOnly).map((a) => (
         <button

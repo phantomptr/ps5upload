@@ -5,6 +5,7 @@ import {
   isAutoRecoverable,
   MAX_AUTO_RECOVER_ATTEMPTS,
   PostUploadStepError,
+  queueGoesOnAfter,
   shouldAutoRecover,
 } from "./uploadRecovery";
 
@@ -281,5 +282,47 @@ describe("helper reasons", () => {
 
   it("helper_starting is worth a retry", () => {
     expect(isAutoRecoverable("helper_starting", "")).toBe(true);
+  });
+});
+
+describe("queueGoesOnAfter", () => {
+  const fail = (reason: string | null, message = "x") => queueGoesOnAfter(new Error(message), reason, message);
+
+  it("goes on when the fault was that item's", () => {
+    for (const r of [
+      "source_missing",
+      "source_read_failed",
+      "ava1_stalled",
+      "ava1_rar_password_required",
+      "ava1_zip_corrupt",
+      "ava1_commit_exists",
+      "ava1_exists",
+      "ava1_file_too_large",
+      "preflight_insufficient_space",
+      "ava1_no_space",
+      "fs_write_failed_errno_28",
+    ])
+      expect(fail(r), r).toBe(true);
+    expect(fail(null, "No such file or directory (os error 2)")).toBe(true);
+    // The bytes are on the PS5; only the mount or the install failed.
+    expect(queueGoesOnAfter(new PostUploadStepError("mount"), null, "mount")).toBe(true);
+  });
+
+  it("stops when the console can't be reached or won't take uploads", () => {
+    for (const r of [
+      "ava1_unreachable",
+      "console_rest_mode",
+      "helper_not_ava1",
+      "helper_not_running",
+      "ava1_failed",
+      "ava1_not_paired",
+      "not_paired",
+      "ava1_wrong_console",
+      "tx_table_full",
+      "ava1_refused_2",
+    ])
+      expect(fail(r), r).toBe(false);
+    expect(fail(null, "Connection reset by peer")).toBe(false);
+    expect(fail(null, "transfer_cancelled")).toBe(false);
   });
 });

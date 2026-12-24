@@ -584,16 +584,18 @@ export default function CleanupScreen() {
                             `Selected ${totals.count}: ${selectionLine(tr, totals.byDrive)}`,
                           )}
                     </div>
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      leftIcon={<Trash2 size={14} />}
-                      disabled={busy || totals.count === 0}
-                      onClick={() => setConfirming(true)}
-                      data-testid="cleanup-remove"
-                    >
-                      {tr("cw_cleanup_remove_size", { size: formatBytes(totals.bytes) }, `Remove ${formatBytes(totals.bytes)}`)}
-                    </Button>
+                    {totals.count > 0 && (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        leftIcon={<Trash2 size={14} />}
+                        disabled={busy}
+                        onClick={() => setConfirming(true)}
+                        data-testid="cleanup-remove"
+                      >
+                        {tr("cw_cleanup_remove_size", { size: formatBytes(totals.bytes) }, `Remove ${formatBytes(totals.bytes)}`)}
+                      </Button>
+                    )}
                   </div>
                   {groups.map((g) => (
                     <GroupCard

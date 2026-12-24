@@ -15,6 +15,8 @@ import { Badge, Button, Callout, Input, Select, Spinner } from "../../components
 import { useConfirm } from "../../components/ConfirmDialog";
 import { mgmtAddr, transferAddr } from "../../lib/addr";
 import { driveName } from "../../lib/cleanupText";
+import { useInstalledTitles } from "../../state/installedTitles";
+import { InstalledGames } from "./InstalledGames";
 import { formatBytes } from "../../lib/format";
 import {
   driveToken,
@@ -328,6 +330,47 @@ function StepRow({
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** When the plan falls short: the drive's other installed games, each opening its page. Never part
+ *  of the plan, so never ticked: uninstalling one is decided there, with its own question. */
+function OtherGames({
+  host,
+  drive,
+  volumes,
+  plan,
+}: {
+  host: string;
+  drive: string;
+  volumes: string[];
+  plan: SpacePlan;
+}) {
+  const tr = useTr();
+  const titles = useInstalledTitles(host);
+  const others = useMemo(() => {
+    const ids = new Set(plan.steps.map((s) => s.candidate.titleId?.toUpperCase()));
+    const paths = new Set(plan.steps.map((s) => s.candidate.path));
+    return (titles ?? []).filter(
+      (t) => !t.system && !ids.has(t.titleId.toUpperCase()) && !(t.source && paths.has(t.source)),
+    );
+  }, [titles, plan]);
+  if (others.length === 0) return null;
+  return (
+    <section
+      className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] p-3"
+      data-testid="space-plan-others"
+    >
+      <h3 className="text-sm font-semibold">{tr("cleanup_games_also", undefined, "You could also remove")}</h3>
+      <p className="mb-2 text-xs text-[var(--color-muted)]">
+        {tr(
+          "cleanup_games_also_hint",
+          undefined,
+          "Installed games on this drive that the plan leaves alone. Open one to uninstall it from its page. Without a copy of it, you can't install it again.",
+        )}
+      </p>
+      <InstalledGames host={host} titles={others} drive={drive} volumes={volumes} />
+    </section>
+  );
+}
+
 /** Folder size by the Disk usage walk; null when it stopped short (a floor is no use here). */
 async function measureFolder(host: string, path: string): Promise<number | null> {
   const ac = new AbortController();
@@ -380,6 +423,8 @@ export function SpacePlanner({
   const [input, setInput] = useState<SpacePlanInput | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [volumes, setVolumes] = useState<string[]>([]);
+  // The drive the plan is for: the picker may have moved on since.
+  const [planDrive, setPlanDrive] = useState("");
   const [unmeasured, setUnmeasured] = useState(0);
   const [roomAfter, setRoomAfter] = useState<number | null>(null);
   // The scan the plan's leftovers came from: their ids mean nothing to a newer scan.
@@ -467,6 +512,7 @@ export function SpacePlanner({
       setInput(next);
       setPlanScanId(scanId);
       setVolumes(g.volumes);
+      setPlanDrive(drive);
       setUnmeasured(g.unmeasured);
       setSelected(new Set(proposed.steps.filter((s) => s.selected).map((s) => s.candidate.id)));
     } catch (e) {
@@ -604,6 +650,9 @@ export function SpacePlanner({
             lang={lang}
             onToggle={toggle}
           />
+          {plan.shortBytes > 0 && !plan.enough && !ranHere && planDrive ? (
+            <OtherGames host={host} drive={planDrive} volumes={volumes} plan={plan} />
+          ) : null}
           {unmeasured > 0 ? (
             <p className="text-xs text-[var(--color-muted)]">
               {tr(

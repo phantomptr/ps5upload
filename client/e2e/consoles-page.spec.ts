@@ -13,7 +13,7 @@ const KEY = "ab".repeat(32);
 const ASKER = "cd".repeat(32);
 const LIVING = { id: "p1", name: "Living room", host: HOST };
 
-type State = "none" | "ready" | "helper" | "away" | "asking";
+type State = "none" | "ready" | "helper" | "loader-open" | "away" | "asking";
 
 const STATUS_UP = {
   version: "12.1.0",
@@ -62,7 +62,9 @@ async function setUp(page: Page, state: State, theme: "light" | "dark", onDevice
       const path = u.pathname;
       if (path === "/api/ps5/status") {
         if (state === "helper")
-          return json(route, { error: "the helper is not running", reason: "ava1_unreachable", power: "awake" }, 502);
+          return json(route, { error: "the helper is not running", reason: "helper_not_ava1", power: "awake", loader: "down" }, 502);
+        if (state === "loader-open")
+          return json(route, { error: "the helper is not running", reason: "helper_not_ava1", power: "awake", loader: "up" }, 502);
         return json(route, STATUS_UP);
       }
       if (path === "/api/mesh/state") return json(route, mesh(state === "asking"));
@@ -187,6 +189,13 @@ for (const width of [1280, 390]) {
         await expect(card.getByText("Invite a device")).toHaveCount(0);
         await noSidewaysScroll(page);
         await shot(page, `03-needs-helper-${tag}`);
+      });
+
+      test("the loader is open: step 2 says to press Send helper, with no warning about loaders", async ({ page }) => {
+        await setUp(page, "loader-open", theme);
+        const step = main(page).getByTestId("console-card").getByTestId("consoles-step-helper");
+        await expect(step.getByText("The PS5's loader is open. Press Send helper")).toBeVisible({ timeout: 30_000 });
+        await expect(step.getByTestId("consoles-elfldr")).toHaveCount(0);
       });
 
       test("one console away on Tailscale", async ({ page }) => {

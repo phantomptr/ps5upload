@@ -717,6 +717,8 @@ jobs:
               for v in /Volumes/PS5Upload* /Volumes/dmg.*; do
                 [ -e "$v" ] && hdiutil detach "$v" -force || true
               done
+              # The unfinished image of the failed try, or it could be taken for the finished one.
+              find client/src-tauri/target -path '*/bundle/macos/rw.*.dmg' -delete || true
             fi
             sleep $((try * 30))
           done
@@ -733,7 +735,7 @@ jobs:
           # The app as it ships: the one inside the .dmg (the bundle targets build only the
           # .dmg, so no .app is left under bundle/macos). Read-only, never shown in Finder.
           bundle="client/src-tauri/target/$RUST_TARGET/release/bundle"
-          dmg="$(find "$bundle" -type f -name '*.dmg' | head -n1)"
+          dmg="$(find "$bundle/dmg" -maxdepth 1 -type f -name '*.dmg' | head -n1)"
           [ -n "$dmg" ] || { echo "::error::no .dmg produced by tauri"; exit 1; }
           mnt="$(mktemp -d)"
           hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" >/dev/null
@@ -769,9 +771,9 @@ jobs:
           ls -R "$bundle" || true
           case "$PLATFORM" in
             macos)
-              dmg="$(find "$bundle" -type f -name "*.dmg" | head -n1)"
-              if [ -z "$dmg" ]; then
-                echo "::error::no .dmg produced by tauri"
+              dmg="$(find "$bundle/dmg" -maxdepth 1 -type f -name "*.dmg")"
+              if [ "$(grep -c . <<<"$dmg")" != 1 ]; then
+                echo "::error::expected one .dmg in $bundle/dmg, found: ${dmg:-none}"
                 exit 1
               fi
               # An image with a licence agreement can't be opened by the app's own updater.

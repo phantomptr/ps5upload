@@ -2448,6 +2448,10 @@ export interface DiscoveredHost {
   /** Pre-computed `confidence >= 50` so the renderer doesn't repeat
    *  the threshold value. UI shows a green badge when true. */
   likely_ps5: boolean;
+  /** What the PS5 said of itself when it was asked (`askConsoles`). */
+  power?: "awake" | "rest";
+  /** The PS5's own id in discovery, the same at every address. */
+  host_id?: string;
 }
 
 export interface DiscoverResult {
@@ -2458,15 +2462,21 @@ export interface DiscoverResult {
   /** Present only on init failure (e.g., mDNS daemon refused to start
    *  because something else holds the port). UI shows it inline. */
   error?: string;
+  /** Set when the engine runs in a container that cannot see the home network. */
+  note?: string;
 }
 
 /** Browse the LAN for PS5 candidates via mDNS-SD + TCP probe.
- *  `timeoutSecs` is clamped to [1, 10] on the Rust side; default 3s. */
+ *  `timeoutSecs` is clamped to [1, 10] on the Rust side; default 3s.
+ *  `askConsoles` asks the PS5s themselves too (a broadcast): it finds one with no helper, awake
+ *  or in rest mode. Only for a search the person opened or pressed. */
 export async function discoverPs5(
   timeoutSecs?: number,
+  askConsoles = false,
 ): Promise<DiscoverResult> {
   return invoke<DiscoverResult>("discover_ps5", {
     timeoutSecs: timeoutSecs ?? null,
+    askConsoles,
   });
 }
 
@@ -6052,8 +6062,10 @@ export async function updateOpenLog(): Promise<boolean> {
 
 /** Whether the console's loader on :9021 answers (`healthy`), took the connection and never
  *  answered (`stuck`), or isn't there (`absent`). See lib/elfldrGuard.ts. */
-export async function elfldrHealth(host: string): Promise<"healthy" | "stuck" | "absent"> {
-  const r = await invoke<{ health: "healthy" | "stuck" | "absent" }>("ps5_elfldr_health", { host });
+export async function elfldrHealth(host: string): Promise<"healthy" | "stuck" | "absent" | "not-a-ps5"> {
+  const r = await invoke<{ health: "healthy" | "stuck" | "absent"; not_a_ps5?: boolean }>("ps5_elfldr_health", { host });
+  // The address takes a connection on every port: a VPN's own server, say.
+  if (r.not_a_ps5) return "not-a-ps5";
   return r.health;
 }
 
@@ -6102,6 +6114,15 @@ export function parseHelperBusy(v: unknown): HelperBusy | null {
   const working =
     busy.uploads > 0 || busy.install || busy.extract || busy.convert || busy.dump || busy.input || busy.pads > 0;
   return { ...busy, idle: !working };
+}
+
+/** What a status check knew of the payload loader on a console whose helper does not run: `up`
+ *  takes a helper now, `down` nothing does, `helper_starting` one was sent moments ago,
+ *  `console_starting` the PS5 itself just started (the loader is left alone in both). */
+export type LoaderState = "up" | "down" | "helper_starting" | "console_starting";
+
+function isLoaderState(v: unknown): v is LoaderState {
+  return v === "up" || v === "down" || v === "helper_starting" || v === "console_starting";
 }
 
 /**
@@ -6155,6 +6176,9 @@ export async function payloadCheck(ip: string): Promise<{
    *  `unreachable` (no DDP reply and no TCP answer), `awake` (DDP 200). Absent when the
    *  engine did not ask. */
   power?: "awake" | "rest" | "unreachable";
+  /** What the same check knew of the console's payload loader. Absent when it says nothing about
+   *  it (asleep, silent, a helper that answered) or from an engine too old to say. */
+  loader?: LoaderState;
   /** A helper answered but is too old for this app (the engine's `helper_too_old`, sent with
    *  `reason` still `helper_not_ava1`). Absent when not, or from an engine too old to say. */
   helperTooOld?: boolean;
@@ -6178,6 +6202,7 @@ export async function payloadCheck(ip: string): Promise<{
     error?: string;
     reason?: string;
     power?: string;
+    loader?: string;
     helper_too_old?: boolean;
     helper_alive?: boolean;
     status?: {
@@ -6198,12 +6223,14 @@ export async function payloadCheck(ip: string): Promise<{
     (resp?.power === "awake" || resp?.power === "rest" || resp?.power === "unreachable")
       ? resp.power
       : undefined;
+  const loader = !resp?.reachable && isLoaderState(resp?.loader) ? resp.loader : undefined;
   const helperTooOld = !resp?.reachable && resp?.helper_too_old === true;
   const helperAlive = !resp?.reachable && resp?.helper_alive === true;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   return {
     ...(reason !== undefined ? { reason } : {}),
     ...(power !== undefined ? { power } : {}),
+    ...(loader !== undefined ? { loader } : {}),
     ...(helperTooOld ? { helperTooOld } : {}),
     ...(helperAlive ? { helperAlive } : {}),
     instanceId: resp?.reachable ? num(resp?.status?.instance_id) : null,
@@ -7059,6 +7086,8 @@ export interface InstallStatus {
   /** `"nexhen"`: our installer did not start, and the package, already on the PS5 or a link,
    *  went through nexHEN's package installer. Absent otherwise. */
   via?: "nexhen" | null;
+  /** The package's own envelope says Sony signed it (#1325). Absent when it isn't, or can't be told. */
+  official?: boolean;
   started_at: number;
   updated_at: number;
 }

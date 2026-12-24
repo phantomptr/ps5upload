@@ -6,6 +6,74 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+**Before you update**
+- **14.0.0 has been tested on computers and in browsers, and only a little on a real PS5.** On a PS5 Pro and a PS5 we only tried finding them on the network. If something goes wrong on yours, please send a bug report.
+- **What runs on the PS5 has changed little.** The helper is the one from 13.1.57, which was tested on both consoles, plus the new names for packages in parts, the newest fixes from the PS5 Payload SDK and four in the transfer code. Those are tested on a computer only, with a simulated PS5.
+
+**A new design**
+- **A nicer Home.** The Play card shows the art of the game you last played, and its colours light up the card. Big titles use the same typeface as the website.
+- **See what is running, with its game.** While something uploads or installs, Home starts with it: the game's picture, how far it is and how long it still takes. The activity list shows the pictures too.
+- **Just say it.** Press **Ctrl + K** (**Cmd + K** on a Mac) and write what you want in your own words, like "wake the living room" or "how much space is left". You see what will happen first, and nothing happens before you press the button. It works without any AI, in every language of the app.
+- **Search:** **Enter** opens the first result, also when your mouse pointer happens to rest on another one.
+- **Switching between your PS5s, made simple.** All your PS5s are now in one list at the top of the sidebar: each has its own colour, its name, and says in words what it is doing, like "Uploading 37%" or "In rest mode". One click switches, or **Alt + 1**, **2**, **3**. On a phone the PS5 is at the top of the screen; tap it for the list. The tabs at the top and the copies in the status bar are gone.
+- **You stay on your page when you switch PS5.** The app used to jump to the page you last had open for the other one. To get that back: **Settings** > **When I switch to another PS5**.
+- **Game pages take on the colours of the game's cover,** and start with one large **Play** button.
+- **Pages open at once.** Opening a page for the first time took a third of a second even on a fast computer, because of a loading step that wasn't needed. It takes about 30 milliseconds now.
+- **Calmer lists.** In **Files** on a computer, the buttons of a row stay faint until you point at it. The queue shows each game's picture.
+- **Clearer words.** Home's row of games is called **Recently added**, because that is what it shows. **Restart** says what happens to the jailbreak.
+- **Long menu names are no longer cut** in the sidebar and on **More**, for example in German and Russian. **Clean Up** shows its Remove button only once something is selected; it used to say "Remove 0 B".
+- **Better translations.** French, Turkish, Indonesian, Korean, Hungarian, German and Russian now address you in one way throughout the app and the website; they used to switch between formal and informal. About 2,900 texts were corrected, some of which said the wrong thing.
+
+**Connecting and setup**
+- **One clear next step.** Every screen now says the same about your PS5, with one button for what it needs. When the helper can't be sent, the app says why, and how long to wait.
+- **The app no longer sends the helper by itself after rest mode or a restart (#903).** It tells you that the helper isn't running and gives you a **Send helper** button. You can switch the old way on for a PS5 in **Settings** > **This PS5**. If you had it on, please check it there.
+- **Nothing starts by itself on a PS5 that is falling asleep.** For some seconds after rest mode was chosen, a PS5 can still answer. The queue, automations and automatic save backups now wait until it is awake again.
+- **A VPN is no longer taken for your PS5.** Some VPNs answer on every port. The search listed such an address as a PS5, and sending the helper there ended in "elfldr is stuck". The search leaves it out now, and if you enter one, the app tells you to use your PS5's own address.
+- **Add a PS5 finds your PS5 before the helper runs,** awake or in rest mode, by its name. If your PS5 gets a new address, **Look for it** finds it again and updates the saved one.
+- **Easier setup.** The setup wizard checks your PS5 by itself, downloads kstuff and ShadowMount+ for you and remembers your files. **Wake** is set up on the PS5's card in **Connection**, which also says what starts the helper after a restart.
+
+**Upload and install**
+- **One Install button.** PS5Upload streams a package from your computer, or copies it to the PS5 first when the PS5 can't connect to your computer, and says why. The other way is behind **⋯**. If that happened to several installs, one press sends them all by upload.
+- **Questions come first, not after the upload.** "Reinstall?" and "Not enough space?" are asked once, when you press **Install**. The card also shows what the PS5 already has and how much room is needed.
+- **The queue keeps going.** One damaged or missing upload no longer stops the rest. If a game fails to install, its update and add-ons wait for it. Installs wait for a sleeping PS5, like uploads do.
+- **Uploads remember the drive and folder of each PS5,** and say when something doesn't fit. When a drive is full, **Make room** and **Use another drive** are right there.
+- **Less asking.** **Upload** starts at once when nothing is in the way, and **Add to queue** asks before it replaces something. Pick one part of a multi-part game and all its parts are sent.
+- **What next?** A finished game offers **Play** and its page, and the leftover package can be deleted in one press.
+- **Updates and add-ons from anywhere.** Pick the file on the game's page; PS5Upload checks that it is for that game.
+- **Clearer when an install can't work (#1325).** If the PS5 declines an official Sony package, PS5Upload now says that it is one, not just an error code. A later part of a package (like `Game_2.pkg`) is no longer sent to the PS5 on its own: PS5Upload tells you to install the first part.
+- **Install from parts: more names (#1317).** A package in parts named `Game.pkg.001`, `Game.pkg.002`… (or from `.000`) installs right on the PS5 too: choose **Install** on the first part in **Files**. It needs the new helper. Not tested on a PS5 yet.
+- **More backports can be renamed (#1318).** **Name on the PS5** now also works for a backport whose checksums cover the whole game.
+- **A folder you send again no longer gets stuck.** If something in it had changed and the power went or the drive was full at the wrong moment, every later try ended with "the destination is not empty". A download that is cut off can no longer keep the helper from stopping. (AVA1 1.0.24)
+
+**Play, rooms and sharing**
+- **Share your screen.** On the **Play** page you get a link to send. Friends watch in their browser, with nothing to install, and each one over the internet needs your **Allow** first. You choose first what your friend can do: **Just watch**, or **Play together** in a Play Room.
+- **Play starts when you press it.** From **Home**, TV mode or a game's page the stream starts right away, whichever tab you used last. If the helper isn't running, send it right there and the game starts.
+- **Play setup:** Remote Play is turned on and paired in one press. "Pair again" opens the pairing step, and **720p** is one press away when a connection is slow.
+- **Rooms are simpler and safer.** Creating one is a single screen. "Your room" no longer opens a room just because you looked at it, and you always see it when a room is Public before it opens. An invite link works for as long as the room is open.
+- **A friend who leaves a room is gone at once.** The message could get lost on the way, and the host saw them as reconnecting while their place stayed taken.
+- **Joining a friend starts with your name and "Play here".** A second player is told to press **PS**, with a button for it.
+- **PS5Upload Play for the PS4** has a version number that grows with every release. A PS4 couldn't tell two versions apart before.
+
+**Games, saves and files**
+- **Save backups are there when you need them.** After a reset or on a new PS5, **Save Data** lists what you have backed up and restores it to a user there. **Restore…** says when your network share isn't answering, instead of "No backups yet". A game's page shows its backups with the PS5 off too.
+- **Your first backup takes one press.** **Back up now** suggests a folder and then makes the backup. A network share alone is enough too.
+- **Games shows what was on your PS5 while it is off.** When no game matches, it says which filters are on and clears them with one press.
+- **Files: downloading the PS5's own files works (#1327).** PS5Upload asks once instead of saying it is not allowed. Copying them changes nothing on the PS5.
+- **Files:** **Move to…** shows a folder's real size and refuses one that won't fit. **Recent** keeps the folders you went to, not every step on the way, and the path box suggests folders.
+- **Workshop** points to a game image when a package would be too big to start, and warns when a game needs a newer firmware.
+- **Clean Up** lists your installed games by size, with when each was last played.
+
+**More**
+- **The helper is on the newest PS5 Payload SDK.** When it closes, it no longer reads memory it has already given back; it did so every time. It also knows firmware 14.40 and 14.42 now, and its package installer knows 14.23 too. A user told us that sending the helper and installing work on 14.23 with 13.1.57; this version hasn't been tried there yet.
+- **AI apps: Accept is enough.** When PS5Upload asked you before an AI app deleted something, you first had to turn on **Allow it once**, or **Accept** did nothing. It is on already now.
+- **AI apps: PS5Upload asks you in more cases.** Also before a copy, move, download or unpack that replaces files, and before an install that first removes the installed game or deletes its package afterwards.
+- **Windows: the app opens on the newest Windows 11 builds (#1329).** On build 26300 it often stopped with "PS5Upload could not open its window" (0x80070578). It now shows its window first there, and tries a second time on any Windows if the first try fails. Not tested on such a PC yet.
+- **Website: a new look.** A small racing game runs live on a TV, a laptop and a phone at the top of the page, and you can steer it. The menu fits on small laptops, phones have one too, and the feature list has eight newer features.
+- **AI apps that refuse by themselves (#1315).** Some AI apps answer "no" at once without showing you the question. PS5Upload now says so, instead of "the user said no", and the log shows what the app sent back.
+- **"Agents can change things" stays off if its settings file is damaged.** Until now a damaged file gave AI apps full access.
+
+## 13.1.57
+
 - **PS5Upload no longer starts things on your PS5 through Payload Manager by itself (#903).** When the PS5's payload loader (port 9021) was closed, the app started its own copy through Payload Manager as soon as it was opened, and one PS5 Pro shut down right after that. It now leaves a closed loader alone, and only a press on **Send helper** can go through Payload Manager. A helper that is running is no longer replaced that way: the app keeps it and tells you to start elfldr first. Why the PS5 shut down isn't proven. Thanks to Casaca87 for the logs.
 - **The app leaves your PS5's payload loader alone (#903, #1312).** Until now it replaced elfldr with its own build after every helper start, on some PS5s while payloads were still starting. It no longer does. If you want that build, which can't get stuck after a dropped connection, choose it yourself: **Payloads › On this PS5 › elfldr › Use PS5Upload's loader**.
 - **PS5Upload does less on your PS5 without being asked.** Opening Home only looks whether the package installer runs; it no longer sends it. An upload that goes on by itself works with the helper that is there instead of replacing it, and sends none if **Reconnect automatically** is off. A helper that is running but doesn't answer is never doubled; you decide with **Send helper**. The auto-loader waits until the PS5 has loaded its own payloads. Automatic bring-up now follows the same limits as other automatic sends, so it can't keep going after repeated restarts.

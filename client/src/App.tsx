@@ -1,15 +1,16 @@
 import { landingRoute } from "./lib/lastRoute";
-import { Activity, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ConnectionScope,
   connectionSnapshotFor,
   useConnectionStore,
 } from "./state/connection";
-import { Navigate, Route, Routes, useLocation, useNavigate, type Location } from "react-router";
-import { recallRoute, rememberRoute, staysOnConsoleSwitch } from "./lib/consoleRoutes";
+import { Navigate, parsePath, Route, Routes, useLocation, useNavigate, type Location } from "react-router";
+import { recallRoute, rememberRoute, routeAfterSwitch } from "./lib/consoleRoutes";
 import { payloadCardLink, RUNNING_LINK } from "./screens/Payloads/payloadTabs";
 
 import { lazyWithReload } from "./lib/lazyWithReload";
+import { startWarmingScreens } from "./lib/warmScreens";
 import AppShell from "./layout/AppShell";
 import { AndroidPipPicture, RemotePlayMini } from "./layout/RemotePlayMini";
 import { ConsoleAsks } from "./screens/Connection/consoles/ConsoleAsks";
@@ -75,6 +76,26 @@ const BugReportScreen = lazyWithReload(() => import("./screens/BugReport"));
 const ThanksScreen = lazyWithReload(() => import("./screens/Thanks"));
 const McpApiScreen = lazyWithReload(() => import("./screens/McpApi"));
 const TvHomeScreen = lazyWithReload(() => import("./screens/Tv"));
+
+startWarmingScreens({
+  "/games": GamesScreen,
+  "/send": SendScreen,
+  "/files": FileSystemScreen,
+  "/play": PlayScreen,
+  "/workshop": WorkshopScreen,
+  "/saves": SavesScreen,
+  "/connection": ConnectionScreen,
+  "/payloads": PayloadsScreen,
+  "/cheats": CheatsScreen,
+  "/console": HardwareScreen,
+  "/accounts": AccountsScreen,
+  "/settings": SettingsScreen,
+  "/tasks": ActivityLogsScreen,
+  "/volumes": VolumesScreen,
+  "/cleanup": CleanupScreen,
+  "/captures": CapturesScreen,
+  "/more": MoreScreen,
+});
 
 /**
  * Suspense fallback. Deliberately minimal — a spinner would
@@ -146,36 +167,36 @@ const KEPT_CONSOLES = 3;
 
 const NO_CONSOLE = "no-console";
 
-/** Each console keeps its own screen (#518): the route is remembered for the console it was
- *  used with, and switching to a console goes back to where it was left (across restarts, for
- *  any number of consoles). Nothing moves the first time a console is used here, or when its
- *  screen is the one already shown. Here, above the per-console trees: inside one, the console
- *  never changes. */
-function useConsoleRouteMemory() {
+/** Switching console keeps the page on show, now about the other console; or, when chosen in
+ *  Settings, goes back to the page last used with it (#518). The rule is lib/consoleRoutes. The route
+ *  is remembered for the console it was used with, across restarts. Here, above the per-console
+ *  trees: inside one, the console never changes.
+ *
+ *  Answers the address to show. Right after a switch that is already the one the address bar gets a
+ *  moment later: the other console's screens must never see this one's (`/play?launch=<game>` there
+ *  would start that game on the wrong PS5). */
+function useConsoleRouteMemory(): Location {
   const location = useLocation();
   const navigate = useNavigate();
   const host = useConnectionStore((s) => s.host);
-  const lastHost = useRef(host);
   const route = location.pathname + location.search;
   // TV mode's screens are about the console picked there: a switch stays on them, and they are
   // not where a console was left in the full app.
   const tvScreen = useTvMode() && isTvRoute(location.pathname);
+  const [last, setLast] = useState<{ host: string; from?: Location; to?: string }>({ host });
+  if (host !== last.host) {
+    // A switch from one console to another (not the first console set at start). During render, so
+    // that nothing is drawn with the old address.
+    const to = last.host && host && !tvScreen ? routeAfterSwitch(route, recallRoute(host)) : null;
+    setLast(to ? { host, from: location, to } : { host });
+  }
+  // Until the address bar has it.
+  const to = last.from === location ? last.to : undefined;
   useEffect(() => {
-    const before = lastHost.current;
-    if (host !== before) {
-      lastHost.current = host;
-      // A switch from one console to another (not the first console set at start).
-      // Not from the Consoles page: it shows the console picked, so it stays.
-      if (before && host && !staysOnConsoleSwitch(route) && !tvScreen) {
-        const back = recallRoute(host);
-        if (back && back !== route) {
-          navigate(back);
-          return; // the new route is remembered when it lands
-        }
-      }
-    }
-    if (host && !tvScreen) rememberRoute(host, route);
-  }, [host, route, navigate, tvScreen]);
+    if (to) navigate(to, { replace: true });
+    else if (host && !tvScreen) rememberRoute(host, route); // (the new route once it lands)
+  }, [host, route, navigate, tvScreen, to]);
+  return useMemo(() => (to ? { ...location, search: "", hash: "", ...parsePath(to) } : location), [location, to]);
 }
 
 export default function App() {
@@ -194,9 +215,8 @@ export default function App() {
   // Transfers and queues are unaffected: they live in stores outside
   // the React tree, not in screen state.
   const host = useConnectionStore((s) => s.host);
-  useConsoleRouteMemory();
   const here = host || NO_CONSOLE;
-  const location = useLocation();
+  const location = useConsoleRouteMemory();
   const [kept, setKept] = useState<Array<{ key: string; location: Location }>>([]);
   useEffect(() => {
     // Most recent last; the console selected longest ago is let go beyond the limit.

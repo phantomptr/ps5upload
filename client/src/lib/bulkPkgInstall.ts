@@ -2,7 +2,7 @@
 // Shared by the app's Files screen and the Minion page's Files. Pure: the screens read the
 // packages and queue the installs through their own single-install path.
 import { isInstallPackagePath } from "./pkgDropDedupe";
-import { isFirstOfParts } from "./pkgParts";
+import { countedPart, hasCountedFirst, isCountedFirst, isFirstOfParts, NAMED_PART, SUFFIX_PART } from "./pkgParts";
 import { splitPkgBytes } from "./splitPkgSize";
 
 export interface ListedEntry {
@@ -31,18 +31,22 @@ export interface BulkPlan {
   skipped: { name: string; reason: SkipReason }[];
 }
 
-const SUFFIX_PART = /^(.*\.pkg)\.\d+$/i;
-const NAMED_PART = /^(.*)_(\d+)\.pkg$/i;
-
 /** A later part of a split package whose first part is in the same folder: it installs with
  *  that one, never on its own. */
 function isLaterPart(name: string, names: Set<string>): boolean {
   const suffix = SUFFIX_PART.exec(name);
   if (suffix) return names.has(suffix[1].toLowerCase());
+  const counted = countedPart(name);
+  if (counted) return hasCountedFirst(counted, names);
   const named = NAMED_PART.exec(name);
   if (!named || Number(named[2]) === 0) return false;
   // `_0`, or `_00`, `_000` beside `_01`, `_001`: the Collection and the installer take both.
   return ["0", "00", "000"].some((zero) => names.has(`${named[1]}_${zero}.pkg`.toLowerCase()));
+}
+
+/** A package in a folder of the PS5, also one whose name is a set's first part (`Game.pkg.001`). */
+export function isListedPackage(name: string): boolean {
+  return isInstallPackagePath(name) || isCountedFirst(name);
 }
 
 /** The selected items of a folder listing, split into the packages to install and the rest, each
@@ -50,7 +54,7 @@ function isLaterPart(name: string, names: Set<string>): boolean {
 export function planBulkInstall(
   selected: readonly string[],
   entries: readonly ListedEntry[],
-  isPackage: (name: string) => boolean = isInstallPackagePath,
+  isPackage: (name: string) => boolean = isListedPackage,
 ): BulkPlan {
   const byName = new Map(entries.map((e) => [e.name, e]));
   const names = new Set(entries.filter((e) => e.kind !== "dir").map((e) => e.name.toLowerCase()));
@@ -77,7 +81,7 @@ export function planBulkInstall(
 export function hasInstallable(
   selected: readonly string[],
   entries: readonly ListedEntry[],
-  isPackage: (name: string) => boolean = isInstallPackagePath,
+  isPackage: (name: string) => boolean = isListedPackage,
 ): boolean {
   return planBulkInstall(selected, entries, isPackage).pkgs.length > 0;
 }

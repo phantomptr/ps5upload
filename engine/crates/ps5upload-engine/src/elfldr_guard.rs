@@ -45,6 +45,9 @@ pub struct HealthAnswer {
     pub probed: bool,
     /// Why it was not asked (`helper_send_settling`).
     pub reason: Option<&'static str>,
+    /// It took the connection and stayed silent, and so does every other port there: a VPN's own
+    /// server or the like, not a PS5.
+    pub not_a_ps5: bool,
 }
 
 /// What `GET /api/ps5/elfldr/health` answers. While a helper is being sent to the console, or
@@ -72,6 +75,7 @@ pub fn health_answer(host: &str, port: u16) -> HealthAnswer {
             } else {
                 "helper_send_settling"
             }),
+            not_a_ps5: false,
         };
     }
     let health = probe(
@@ -80,10 +84,18 @@ pub fn health_answer(host: &str, port: u16) -> HealthAnswer {
         Duration::from_secs(3),
         Duration::from_secs(5),
     );
+    let not_a_ps5 = health == Health::Stuck
+        && (console.as_str(), port)
+            .to_socket_addrs()
+            .is_ok_and(|mut a| a.any(|a| ps5upload_core::discover::answers_everything(a.ip())));
+    if not_a_ps5 {
+        crate::log_info!("elfldr on {console}: this address answers on every port, not a PS5");
+    }
     HealthAnswer {
         health,
         probed: true,
         reason: None,
+        not_a_ps5,
     }
 }
 

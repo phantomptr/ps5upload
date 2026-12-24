@@ -10,7 +10,7 @@ vi.mock("../api/ps5", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ps5")>();
   return {
     ...actual,
-    uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+    uploadQueueLoad: vi.fn(async () => ({ items: [] })),
     uploadQueueSave: vi.fn(async () => {}),
   };
 });
@@ -163,6 +163,12 @@ describe("Upload somewhere else", () => {
     expect(discard).toHaveBeenCalledOnce();
     expect(discard.mock.calls[0][0]).toMatchObject({ resolvedDest: "/data/homebrew/Game", status: "failed" });
     expect(startHost).toHaveBeenCalledWith(HOST, { onlyIds: ["r"] });
+  });
+
+  it("takes a row whose drive is full to another one", () => {
+    useUploadQueueStore.setState({ items: [row({ errorReason: "preflight_insufficient_space" })] });
+    expect(useUploadQueueStore.getState().uploadElsewhere("r", "/mnt/ext1/homebrew")).toBe(true);
+    expect(item()).toMatchObject({ status: "pending", resolvedDest: "/mnt/ext1/homebrew/Game" });
   });
 
   it("refuses the folder it is already in", () => {

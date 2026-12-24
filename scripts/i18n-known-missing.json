@@ -895,7 +895,6 @@
       "br_where_discord",
       "captures",
       "cheats_unnamed_mod",
-      "console_tab_name",
       "cs_add_paste_placeholder",
       "cw_settings_app_name",
       "cw_tn_err",
@@ -2755,7 +2754,6 @@
       "remote_play",
       "search_saved_tooltip",
       "smp_meta_json",
-      "status_helper_version",
       "task_dump"
     ]
   },
@@ -3067,8 +3065,7 @@
       "rp_pip",
       "search_saved_tooltip",
       "shortcuts_sec_filesystem",
-      "smp_meta_json",
-      "status_helper_version"
+      "smp_meta_json"
     ]
   },
   "ja": {

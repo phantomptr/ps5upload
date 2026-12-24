@@ -268,18 +268,20 @@ export function CleanupView(p: CleanupViewProps) {
           <RefreshCw aria-hidden />
           <span>{t("cw_cleanup_scan_again")}</span>
         </button>
-        <button
-          type="button"
-          className="cw-focusable cw-button is-danger"
-          data-action="cleanup-remove"
-          aria-disabled={busy || totals.count === 0 || undefined}
-          onClick={() => {
-            if (!busy && totals.count > 0) p.onRemove();
-          }}
-        >
-          <Trash2 aria-hidden />
-          <span>{t("cw_cleanup_remove_size", { size: formatBytes(totals.bytes) })}</span>
-        </button>
+        {totals.count > 0 ? (
+          <button
+            type="button"
+            className="cw-focusable cw-button is-danger"
+            data-action="cleanup-remove"
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (!busy) p.onRemove();
+            }}
+          >
+            <Trash2 aria-hidden />
+            <span>{t("cw_cleanup_remove_size", { size: formatBytes(totals.bytes) })}</span>
+          </button>
+        ) : null}
       </div>
     </div>
   );

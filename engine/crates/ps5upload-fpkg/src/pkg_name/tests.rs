@@ -465,9 +465,63 @@ fn an_update_with_anything_unknown_is_refused_and_left_as_it_is() {
     assert_eq!(r.code, "unsupported");
     assert!(r.reason.contains("0x200"), "{}", r.reason);
     assert!(plan(&upd, "Short", true).is_err());
-    // Block checksums that are not this file's.
-    std::fs::write(&upd, update_of(&whole, zip_start, &whole[zip_start..])).unwrap();
-    assert!(plan(&upd, "Short", true).is_err());
+    // Block checksums that belong to neither this file nor the game it makes.
+    let mut wrong = update_of(&whole, zip_start, &whole[zip_start..]);
+    let table = crc_table(&upd, &wrong);
+    wrong[table].fill(0x5A);
+    std::fs::write(&upd, &wrong).unwrap();
+    let e = plan(&upd, "Short", true).unwrap_err().to_string();
+    assert!(e.contains("were not found"), "{e}");
+}
+
+/// Where a package's `playgo-chunk.crc` is.
+fn crc_table(path: &Path, bytes: &[u8]) -> std::ops::Range<usize> {
+    std::fs::write(path, bytes).unwrap();
+    let zip = crate::si::read(&mut PkgFile::open(path).unwrap())
+        .unwrap()
+        .unwrap();
+    let m = zip
+        .members
+        .iter()
+        .find(|m| m.name.ends_with("/playgo-chunk.crc"))
+        .unwrap();
+    m.offset as usize..(m.offset + m.size) as usize
+}
+
+/// #1318: a backport whose checksum table lists the blocks of the whole game, not its own.
+#[test]
+fn an_update_that_lists_the_whole_games_blocks_is_renamed_with_them() {
+    let dir = TempDir::new("update-whole-table");
+    let path = ps5_package(dir.path(), &pretty_param());
+    let whole = std::fs::read(&path).unwrap();
+    let zip_start = crate::si::read(&mut PkgFile::open(&path).unwrap())
+        .unwrap()
+        .unwrap()
+        .zip_start as usize;
+    let upd = dir.path().join("update.pkg");
+    let update = update_of(&whole, zip_start, &whole[zip_start..]);
+    let range = crc_table(&upd, &update);
+    let own = (update.len() - (whole.len() - zip_start)).div_ceil(BLOCK as usize);
+    assert_ne!(
+        range.len(),
+        own * 4,
+        "the table is not one of this file's blocks"
+    );
+
+    let p = plan(&upd, "Short", true).unwrap();
+    apply(&upd, &p);
+    check(&upd, &p).unwrap();
+    let renamed = std::fs::read(&upd).unwrap();
+    only_the_patches_changed(&update, &renamed, &p);
+    assert_eq!(read(&upd).unwrap().name, "Short");
+
+    // The table is the one the whole game gets when it is renamed the same way.
+    let p = plan(&path, "Short", true).unwrap();
+    apply(&path, &p);
+    let game = std::fs::read(&path).unwrap();
+    let there = crc_table(&path, &game);
+    assert_ne!(renamed[range.clone()], update[range.clone()]);
+    assert_eq!(renamed[range], game[there]);
 }
 
 // ─── PS4 ────────────────────────────────────────────────────────────────────────────────
@@ -1088,4 +1142,25 @@ fn a_package_read_through_the_patches_has_the_new_name_and_the_file_is_as_it_was
     assert!(full_verify(&path).ok());
     // What can't be renamed says so.
     assert!(plan_reader(&|| PkgFile::open(&path), "", false).is_err());
+}
+
+#[test]
+fn a_table_of_more_blocks_than_the_package_has_is_found_by_its_bytes() {
+    let table = |sums: &[u32]| -> Vec<u8> { sums.iter().flat_map(|s| s.to_le_bytes()).collect() };
+    // The package's blocks 2 and 3 are listed three places further on.
+    let t = table(&[9, 9, 9, 7, 9, 21, 22, 9]);
+    assert_eq!(table_shift(&t, &[(2, 21), (3, 22)]), Some(3));
+    // Listed earlier than they stand.
+    assert_eq!(
+        table_shift(&table(&[21, 22]), &[(5, 21), (6, 22)]),
+        Some(-5)
+    );
+    // One block is missing, or only near: no guess.
+    assert_eq!(table_shift(&t, &[(2, 21), (3, 23)]), None);
+    assert_eq!(table_shift(&table(&[21]), &[(2, 21), (3, 22)]), None);
+    // Two places fit: neither is certain.
+    let twice = table(&[21, 22, 0, 21, 22]);
+    assert_eq!(table_shift(&twice, &[(0, 21), (1, 22)]), None);
+    assert_eq!(table_shift(&[], &[(0, 1)]), None);
+    assert_eq!(table_shift(&t, &[]), None);
 }

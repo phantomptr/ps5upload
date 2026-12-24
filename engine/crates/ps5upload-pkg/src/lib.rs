@@ -1098,11 +1098,12 @@ impl Seek for SplitReader {
     }
 }
 
-/// Detect a split-pkg set rooted at `head_path`. Two layouts (#1295):
+/// Detect a split-pkg set rooted at `head_path`. The layouts (#1295, #1317):
 /// * `<base>.pkg` followed by `<base>.pkg.0`, `<base>.pkg.1`, … ;
 /// * `<base>_0.pkg` followed by `<base>_1.pkg`, `<base>_2.pkg`, … (how a package downloaded in
 ///   pieces is named), with or without leading zeros (`_00`, `_01`). A later `_N.pkg` that has a package header of its own is a separate package
-///   that only looks like a part, and ends the set (the Collection's `split_sets` rule).
+///   that only looks like a part, and ends the set (the Collection's `split_sets` rule);
+/// * `<base>.pkg.001`, `<base>.pkg.002`, … (or from `.000`): counted with at least two digits.
 ///
 /// Parts are taken in numeric order until the first missing number. Returns the lead file as a
 /// single-part metadata if no split siblings are found.
@@ -1135,12 +1136,24 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
         }
     }
 
+    // `<base>.pkg.001`: `<base>.pkg.002`, … as wide as the first.
+    if let Some((lead, width, first)) = counted_part_first(stem) {
+        for idx in first + 1..=1024 {
+            let candidate = dir.join(format!("{lead}.{idx:0width$}"));
+            if !candidate.is_file() {
+                break;
+            }
+            part_sizes.push(std::fs::metadata(&candidate)?.len());
+            parts.push(candidate);
+        }
+    }
+
     // Look for <stem>.0, <stem>.1, ... in the same directory.
     let prefix = format!("{stem}.");
     let mut idx: u32 = 0;
     loop {
         if parts.len() > 1 && idx == 0 {
-            // Already a `_N.pkg` set: the two layouts never mix.
+            // Already a set: the layouts never mix.
             break;
         }
         let candidate = dir.join(format!("{prefix}{idx}"));
@@ -1190,6 +1203,19 @@ fn named_part_zero(name: &str) -> Option<(&str, usize)> {
     (!num.is_empty() && num.bytes().all(|b| b == b'0')).then_some((base, num.len()))
 }
 
+/// `<base>.pkg.001` or `<base>.pkg.000`: its `<base>.pkg`, how many digits the number has, and it.
+fn counted_part_first(name: &str) -> Option<(&str, usize, u32)> {
+    let (lead, num) = name.rsplit_once('.')?;
+    let cut = lead.len().checked_sub(4)?;
+    let first: u32 = match num.trim_start_matches('0') {
+        "" => 0,
+        "1" => 1,
+        _ => return None,
+    };
+    ((2..=9).contains(&num.len()) && cut > 0 && lead.get(cut..)?.eq_ignore_ascii_case(".pkg"))
+        .then_some((lead, num.len(), first))
+}
+
 /// Whether `path` starts with a package header (PS4/PS5 or PS3): a file of its own, not a part.
 fn file_has_package_head(path: &Path) -> bool {
     let mut head = [0u8; 4];
@@ -1201,6 +1227,12 @@ fn file_has_package_head(path: &Path) -> bool {
     }
     let magic = u32::from_be_bytes(head);
     magic == PKG_MAGIC || magic == PKG_MAGIC_FIH || head == ps3::PS3_MAGIC
+}
+
+/// A package's first four bytes, of any kind known here (an update that holds only the changes too).
+pub fn is_package_magic(head: [u8; 4]) -> bool {
+    let magic = u32::from_be_bytes(head);
+    magic == PKG_MAGIC || magic == PKG_MAGIC_FIH || head == *b"\x7fLIH" || head == ps3::PS3_MAGIC
 }
 
 fn walk_entries(

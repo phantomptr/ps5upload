@@ -1,5 +1,5 @@
 import { bundledPayloadPath, payloadCheck, PayloadSendRefused, sendPayload, type HelperSendOptions } from "../api/ps5";
-import { PS5_LOADER_PORT } from "../lib/addr";
+import { hostOf, PS5_LOADER_PORT } from "../lib/addr";
 import { isNotPairedError, reportIfNotPaired } from "../lib/consoleSession";
 import { LISTENER_LOADER_HINT, STUCK_LOADER_MESSAGE, waitForLoader } from "../lib/elfldrGuard";
 import { useConnectionStore } from "./connection";
@@ -9,6 +9,7 @@ import {
   helperSendFor,
   runHelperSend,
   useHelperSendStore,
+  type HelperSendHold,
   type HelperSendResult,
 } from "./helperSend";
 import type { Translator } from "./lang";
@@ -91,31 +92,32 @@ const TIMEOUT_EN =
  *  listeners well past 20 s, and an early "send it again" started a second one over it). */
 const NEW_HELPER_POLLS = 110;
 
-/** Why a send someone asked for should wait, with the "Send anyway" that overrides it: a helper
- *  was sent moments ago and may still be starting, or the console just started and its
- *  jailbreak is still loading. null when nothing stands in the way. */
-export function sendNowHold(
-  host: string,
-  tr: Translator,
-  now = Date.now(),
-): string | null {
+/** Why a send someone asked for should wait, and until when: a helper was sent moments ago and
+ *  may still be starting, or the console just started and its jailbreak is still loading. null
+ *  when nothing stands in the way. */
+export function sendNowHold(host: string, now = Date.now()): HelperSendHold | null {
   const ago = sentAgoMs(host, now);
   if (!sendInFlight(host) && ago !== null && ago < RESEND_COOLDOWN_MS) {
-    return tr(
-      "helper_send_recent",
-      { seconds: Math.max(1, Math.round(ago / 1000)) },
-      "A helper was sent to this PS5 {seconds} s ago and may still be starting. Wait a moment, or send it anyway.",
-    );
+    return { kind: "recent", until: now - ago + RESEND_COOLDOWN_MS };
   }
   const started = justStarted(host, helperAtBootSettleMs(loadBootRecord(host)), now);
-  if (started) {
-    return tr(
-      "helper_send_just_started",
-      { seconds: Math.max(1, Math.round((started.sendAt - now) / 1000)) },
-      "The PS5 just started, and its jailbreak may still be loading: a helper sent now can crash it. Wait about {seconds} s, or send it anyway.",
-    );
-  }
-  return null;
+  return started ? { kind: "started", until: started.sendAt } : null;
+}
+
+/** The words for a hold, with the seconds that are left. */
+export function sendHoldText(tr: Translator, hold: HelperSendHold, now = Date.now()): string {
+  const seconds = Math.max(1, Math.ceil((hold.until - now) / 1000));
+  return hold.kind === "recent"
+    ? tr(
+        "helper_send_recent_wait",
+        { seconds },
+        "A helper was just sent to this PS5 and may still be starting. You can send again in {seconds} s.",
+      )
+    : tr(
+        "helper_send_just_started_wait",
+        { seconds },
+        "The PS5 just started, and its jailbreak may still be loading: a helper sent now can crash it. You can send it in {seconds} s.",
+      );
 }
 
 /** The person confirmed sending over work the console reported (useHelperReplaceGuard): the next
@@ -166,9 +168,16 @@ export async function sendHelperTo(
   // A helper sent moments ago, or a console that just started: say so first.
   const store = useHelperSendStore.getState();
   if (!insisted && helperSendFor(store, target)?.state !== "busy") {
-    const hold = sendNowHold(target, tr);
+    const hold = sendNowHold(target);
     if (hold) {
-      store.put(target, { state: "fail", phase: null, msg: hold, startedAtMs: Date.now(), forceable: true });
+      store.put(target, {
+        state: "fail",
+        phase: null,
+        msg: sendHoldText(tr, hold),
+        startedAtMs: Date.now(),
+        forceable: true,
+        hold,
+      });
       return "fail";
     }
   }
@@ -255,6 +264,11 @@ export async function sendHelperTo(
         undefined,
         LISTENER_LOADER_HINT,
       )}`,
+      notAPs5: tr(
+        "connection_not_a_ps5",
+        { host: hostOf(target) },
+        "{host} answers on every port, so it isn't your PS5. It is probably a VPN. Enter your PS5's own IP address: on the PS5, open Settings › Network › View Connection Status.",
+      ),
       sending: (elf) =>
         tr(
           "connection_sending_elf",

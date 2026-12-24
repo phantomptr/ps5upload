@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { RotateCcw, Users } from "lucide-react";
 
-import { Button } from "../../components";
+import { Button, Spinner } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { saveBackupApi, serverBackupApi, type SaveBackupFile } from "../../api/saveBackup";
 import type { ProfileUser, SaveEntry } from "../../api/ps5";
@@ -18,6 +18,7 @@ import { useAutoSaveBackupStore } from "../../state/autoSaveBackup";
 import { useServerBackupStore } from "../../state/serverSaveBackup";
 import { useTr } from "../../state/lang";
 import { MomentPicture, MomentWords } from "./SaveMoment";
+import { backupPlace, readBackups, type BackupsRead, type ListedBackup } from "./readBackups";
 
 /** How many versions a save shows before "show all". */
 const SHOWN = 3;
@@ -29,41 +30,6 @@ export function stampLabel(stamp: string, lang?: string): string {
   if (!/^\d{4}-\d{2}-\d{2}_\d{6}(?:_[a-z]+)?$/.test(stamp)) return stamp;
   const ms = stampMs(stamp);
   return ms === null ? stamp : formatDate(ms, "datetime", lang) || stamp;
-}
-
-/** A backup in this computer's backup folder, on the network share (#592), or the copy on the
- *  PS5's own internal storage, M.2 (`ext`) or USB drive (`console`). */
-export type ListedBackup = SaveBackupFile & { server?: boolean; console?: ConsoleKind };
-
-/** Which PS5 drive a copy is on. */
-export type ConsoleKind = "internal" | "ext" | "usb";
-
-/** Where a backup is, for its key and for sorting equal stamps: here first, then the server,
- *  then the PS5 drive. */
-function placeRank(b: ListedBackup): number {
-  return b.server ? 1 : b.console ? 2 : 0;
-}
-
-/** Local, server and PS5-drive backups as one list, newest first (a stamp sorts in time order). */
-export function mergeBackups(
-  local: SaveBackupFile[],
-  server: SaveBackupFile[],
-  onConsole: SaveBackupFile[] = [],
-  consoleKind: ConsoleKind = "ext",
-): ListedBackup[] {
-  const all: ListedBackup[] = [
-    ...local,
-    ...server.map((b) => ({ ...b, server: true })),
-    ...onConsole.map((b) => ({ ...b, console: consoleKind })),
-  ];
-  return all.sort((a, b) =>
-    a.stamp < b.stamp ? 1 : a.stamp > b.stamp ? -1 : placeRank(a) - placeRank(b),
-  );
-}
-
-/** Where a backup is, as the list's key prefix. */
-export function backupPlace(b: ListedBackup): string {
-  return b.server ? "server" : b.console ? "console" : "local";
 }
 
 /** Whether a backup of `user` shows under `save`: its own user's, or (a PS5 save) a user this
@@ -101,16 +67,19 @@ export function SaveBackupsList({
   game?: string;
   /** Changed to look again (a backup was just made). */
   reload?: number;
-  /** Shown when the save has no backup yet. */
+  /** Shown when every place was read and the save has no backup in any. */
   empty?: ReactNode;
 }) {
   const tr = useTr();
   const { confirm, dialog } = useConfirm();
   const settings = useAutoSaveBackupStore((s) => s.settings);
+  const settingsFailed = useAutoSaveBackupStore((s) => s.error !== null);
   const refreshSettings = useAutoSaveBackupStore((s) => s.refresh);
   const serverSettings = useServerBackupStore((s) => s.settings);
+  const serverFailed = useServerBackupStore((s) => s.error !== null);
   const refreshServer = useServerBackupStore((s) => s.refresh);
-  const [backups, setBackups] = useState<ListedBackup[]>([]);
+  // null while the first read is on its way.
+  const [read, setRead] = useState<BackupsRead | null>(null);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   // Why the last restore was refused (the game is running, say), shown under the list too.
@@ -126,6 +95,10 @@ export function SaveBackupsList({
   useEffect(() => {
     if (!serverSettings) void refreshServer();
   }, [serverSettings, refreshServer]);
+  // Where the backups are is known once both settings were read (or could not be: an older engine
+  // has no server backups).
+  const ready = (!!settings || settingsFailed) && (!!serverSettings || serverFailed);
+  const settingsUnread = !settings && settingsFailed;
   // Backups in a folder used before the current one still list (the engine reads them all).
   const readsLocal = !!settings?.dir.trim() || (settings?.old_dirs?.length ?? 0) > 0;
   const target = serverSettings?.target ?? "";
@@ -136,32 +109,40 @@ export function SaveBackupsList({
   // By value: a new array of the same users each render must not list again.
   const userIds = users.map((u) => u.uid >>> 0).join(",");
   const { title_id: titleId, user_id: userId, kind } = save;
+  // Only the latest read is shown (a share that answers late must not replace a newer list).
+  const run = useRef(0);
   const load = useCallback(async () => {
+    if (!ready) return;
+    const mineRun = ++run.current;
     const known = userIds ? userIds.split(",").map((u) => ({ uid: Number(u) })) : [];
     const mine = (b: SaveBackupFile) => shownUnder({ user_id: userId, kind }, known, b.user_id);
-    // A server that can't be reached leaves its backups out; the local ones still show.
-    const none: SaveBackupFile[] = [];
-    const [local, server, onConsole] = await Promise.all([
-      readsLocal ? saveBackupApi.list(titleId).catch(() => none) : none,
-      target ? serverBackupApi.list(titleId).catch(() => none) : none,
-      consoleDrive && addr
-        ? saveBackupApi.consoleList(addr, titleId).catch(() => ({ kind: "", backups: none }))
-        : { kind: "", backups: none },
-    ]);
-    setBackups(
-      mergeBackups(
-        local.filter(mine),
-        server.filter(mine),
-        onConsole.backups.filter(mine),
-        onConsole.kind === "usb" || onConsole.kind === "internal" ? onConsole.kind : "ext",
-      ),
+    const r = await readBackups(
+      titleId,
+      { folder: readsLocal, server: !!target, drive: consoleDrive ? addr : undefined },
+      mine,
     );
-  }, [readsLocal, target, consoleDrive, addr, titleId, userId, kind, userIds]);
+    if (run.current === mineRun) setRead(settingsUnread ? { ...r, unread: ["folder", ...r.unread] } : r);
+  }, [ready, settingsUnread, readsLocal, target, consoleDrive, addr, titleId, userId, kind, userIds]);
   useEffect(() => {
     void load();
   }, [load, reload]);
 
-  if (backups.length === 0) return <>{empty}</>;
+  if (!read) {
+    return (
+      <p className="mt-1 flex items-center gap-2 text-xs text-[var(--color-muted)]" role="status">
+        <Spinner size={12} tone="inherit" />
+        {tr("save_backup_reading", undefined, "Looking for backups…")}
+      </p>
+    );
+  }
+  const { backups, unread } = read;
+  const retry = () => {
+    setRead(null);
+    if (settingsUnread) void refreshSettings();
+    void load();
+  };
+  const unreadNote = unread.length > 0 && <UnreadPlaces unread={unread} onRetry={retry} />;
+  if (backups.length === 0) return <>{unreadNote || empty}</>;
   const shown = all ? backups : backups.slice(0, SHOWN);
 
   const key = (b: ListedBackup) => `${backupPlace(b)}:${b.file}`;
@@ -319,6 +300,7 @@ export function SaveBackupsList({
             : tr("save_backup_show_all", { n: backups.length }, "Show all {n}")}
         </button>
       )}
+      {unreadNote}
       {failed && (
         <p className="mt-1 text-xs text-[var(--color-bad)]" role="alert" data-testid="save-backup-restore-error">
           {tr("save_backup_restore_failed", undefined, "Couldn't restore the save")}: {failed}
@@ -351,6 +333,25 @@ export function SaveBackupsList({
         />
       )}
       {dialog}
+    </div>
+  );
+}
+
+/** Which backups could not be looked at: some may be missing from the list. */
+export function UnreadPlaces({ unread, onRetry }: { unread: BackupsRead["unread"]; onRetry: () => void }) {
+  const tr = useTr();
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" role="alert" data-testid="save-backup-unread">
+      <span className="min-w-0 text-[var(--color-warn)]">
+        {unread.includes("server")
+          ? tr("saves_offline_unread", undefined, "The network share isn't answering, so its versions can't be listed.")
+          : unread.includes("folder")
+            ? tr("save_backup_unread_folder", undefined, "The backup folder can't be read right now.")
+            : tr("save_backup_unread_drive", undefined, "The copies on the PS5's drive can't be read right now.")}
+      </span>
+      <Button variant="ghost" size="sm" onClick={onRetry}>
+        {tr("saves_auto_retry", undefined, "Try again")}
+      </Button>
     </div>
   );
 }

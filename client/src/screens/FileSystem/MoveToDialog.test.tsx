@@ -11,7 +11,8 @@ vi.mock("../../state/lang", () => ({
 }));
 
 import type { Volume } from "../../api/ps5";
-import { MoveToDialog } from "./MoveToDialog";
+import { MemoryRouter } from "react-router";
+import { MoveToDialog, type MoveItem } from "./MoveToDialog";
 
 const data: Volume = {
   path: "/data",
@@ -79,5 +80,35 @@ describe("Move to…: drive names (#1161)", () => {
   it("says nothing about a drive without a name", () => {
     const html = renderToStaticMarkup(<MoveToDialog {...base} startPath="/data/homebrew" />);
     expect(html).not.toContain("move-dest-drive");
+  });
+});
+
+describe("Move to… another drive", () => {
+  const usb = { ...data, path: "/mnt/usb0", free_bytes: 50 } as Volume;
+  const html = (item: Partial<MoveItem>) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <MoveToDialog
+          {...base}
+          volumes={[data, usb]}
+          startPath="/mnt/usb0/homebrew"
+          items={[{ path: "/data/game", name: "game", size: null, ...item }]}
+          onStopMeasuring={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+
+  it("never says a folder of unknown size copies 0 B", () => {
+    expect(html({})).toContain("The size isn&#x27;t known");
+    expect(html({ measuring: true })).toContain("Measuring the size…");
+    expect(html({ measuring: true })).toContain("Stop measuring");
+    expect(html({})).not.toContain("copies 0 B");
+  });
+
+  it("refuses a measured folder that won't fit, with a way to make room", () => {
+    const no = html({ size: 90 });
+    expect(no).toContain("won&#x27;t fit there");
+    expect(no).toContain("/cleanup?plan=1&amp;need=90");
+    expect(html({ size: 10 })).not.toContain("/cleanup?");
   });
 });

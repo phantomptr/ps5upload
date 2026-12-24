@@ -284,7 +284,18 @@ pub(crate) fn router(shared: Arc<Shared>, with_metrics: bool) -> Router {
             "/v",
             post(crate::site::beacon_handler).layer(DefaultBodyLimit::max(crate::site::MAX_BODY)),
         )
-        .route("/site-stats", get(crate::site::stats_handler));
+        .route("/site-stats", get(crate::site::stats_handler))
+        // The owner's homepage (home.rs): how many rooms are open, and the arcade's scores.
+        .route("/now", get(crate::home::now_handler))
+        .route("/arcade", get(crate::home::boards_handler))
+        .route(
+            "/arcade/start",
+            post(crate::home::start_handler).layer(DefaultBodyLimit::max(crate::home::MAX_BODY)),
+        )
+        .route(
+            "/arcade/score",
+            post(crate::home::score_handler).layer(DefaultBodyLimit::max(crate::home::MAX_BODY)),
+        );
     let r = if with_metrics {
         r.route("/metrics", get(metrics_handler))
     } else {
@@ -1494,6 +1505,7 @@ mod tests {
             rooms: rooms::RoomMetrics::default(),
             clients: crate::client::ClientMetrics::default(),
             site: crate::site::SiteStats::default(),
+            arcade: crate::home::Arcade::default(),
             shutdown,
             next_conn: AtomicU64::new(1),
             connections: AtomicUsize::new(0),

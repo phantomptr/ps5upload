@@ -1442,6 +1442,64 @@ async fn http_post(addr: SocketAddr, path: &str, headers: &[(&str, &str)], body:
 }
 
 #[tokio::test]
+async fn the_homepage_gets_its_scores_and_nobody_elses_page_does() {
+    let t = start(cfg()).await;
+    let a = t.hub.http_addr;
+    let home = ("origin", "https://phantomptr.com");
+    let body =
+        |r: &str| -> Value { serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap() };
+
+    let r = http_get(a, "/now").await;
+    assert_eq!(body(&r)["rooms"], 0, "{r}");
+    assert!(r
+        .to_ascii_lowercase()
+        .contains("access-control-allow-origin: https://phantomptr.com"));
+
+    for origin in ["https://evil.example", "https://ps5upload.phantomptr.com"] {
+        let r = http_post(
+            a,
+            "/arcade/start",
+            &[("origin", origin)],
+            r#"{"game":"stack"}"#,
+        )
+        .await;
+        assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+    }
+    let r = http_post(a, "/arcade/start", &[home], r#"{"game":"chess"}"#).await;
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+    let r = http_post(a, "/arcade/start", &[home], r#"{"game":"stack"}"#).await;
+    let ticket = body(&r)["ticket"].as_str().unwrap().to_string();
+
+    // Too fast to be true, and the ticket is gone with it.
+    let said = format!(r#"{{"ticket":"{ticket}","score":50,"who":3}}"#);
+    for _ in 0..2 {
+        let r = http_post(a, "/arcade/score", &[home], &said).await;
+        assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+    }
+    // A name that is text, not a number from the list.
+    let r = http_post(
+        a,
+        "/arcade/score",
+        &[home],
+        r#"{"ticket":"1","score":1,"who":"me"}"#,
+    )
+    .await;
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+
+    // A fair one.
+    let r = http_post(a, "/arcade/start", &[home], r#"{"game":"stack"}"#).await;
+    let ticket = body(&r)["ticket"].as_str().unwrap().to_string();
+    tokio::time::sleep(std::time::Duration::from_millis(550)).await;
+    let said = format!(r#"{{"ticket":"{ticket}","score":1,"who":3}}"#);
+    let r = http_post(a, "/arcade/score", &[home], &said).await;
+    assert_eq!(body(&r)["place"], 1, "{r}");
+    let r = http_get(a, "/arcade").await;
+    assert_eq!(body(&r)["stack"], serde_json::json!([[1, 3]]), "{r}");
+    let m = http_get(a, "/metrics").await;
+    assert!(m.contains("hub_arcade_total{what=\"score\"} 1"), "{m}");
+}
+
+#[tokio::test]
 async fn site_beacons_count_only_the_site_and_keep_nothing_else() {
     let t = start(cfg()).await;
     let a = t.hub.http_addr;
@@ -1485,6 +1543,24 @@ async fn site_beacons_count_only_the_site_and_keep_nothing_else() {
     assert!(m.contains("hub_site_beacons_refused_total{why=\"dnt\"} 2"));
     assert!(m.contains("hub_site_beacons_refused_total{why=\"bad\"} 1"));
 
+    // The homepage: counted apart, in the private metrics only, never in the public totals.
+    let home = ("origin", "https://phantomptr.com");
+    let r = http_post(a, "/v", &[home], r#"{"p":"/blog/","r":"phantomptr.com"}"#).await;
+    assert!(r.starts_with("HTTP/1.1 204"), "{r}");
+    assert!(
+        r.to_ascii_lowercase()
+            .contains("access-control-allow-origin: https://phantomptr.com"),
+        "{r}"
+    );
+    http_post(a, "/v", &[home, ("sec-gpc", "1")], "{}").await;
+    let m = http_get(a, "/metrics").await;
+    assert!(m.contains("hub_home_views_total{page=\"/blog/\",source=\"site\"} 1"));
+    assert_eq!(m.matches("hub_home_views_total{").count(), 1, "{m}");
+    let stats = http_get(a, "/site-stats").await;
+    let j: Value = serde_json::from_str(stats.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(j["total"], 2, "{j}");
+    assert!(!stats.contains("blog"), "{stats}");
+
     // Over the per-client limit: answered the same, not counted.
     for _ in 0..(ps5upload_hub::site::PER_MINUTE + 5) {
         http_post(a, "/v", &[site], "{}").await;
@@ -1493,7 +1569,7 @@ async fn site_beacons_count_only_the_site_and_keep_nothing_else() {
     let j: Value = serde_json::from_str(stats.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     assert_eq!(
         j["total"],
-        u64::from(ps5upload_hub::site::PER_MINUTE),
+        u64::from(ps5upload_hub::site::PER_MINUTE) - 1, // the homepage's view was one of them
         "{j}"
     );
 

@@ -14,6 +14,8 @@ import { useTr } from "../state/lang";
 import { useUploadSettingsStore } from "../state/uploadSettings";
 import type { Task, TaskKind } from "../state/tasks";
 import { formatDuration } from "../lib/formatDate";
+import { useWorkGame } from "../components/useWorkGame";
+import { COVER_THUMB_PX, CollectionCover } from "../screens/Collection/CollectionCover";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -375,8 +377,14 @@ function RunningRow({ row, onOpen, onCancel, canCancel, consoleOf }: { row: Acti
   const where = consoleOf?.(task);
   const cap = useUploadSettingsStore((s) => s.bandwidthCapMbps);
   const figures = rowFigures(row, tr, true, cap);
+  const game = useWorkGame(task);
   return (
-    <li data-testid="activity-running-row">
+    <li data-testid="activity-running-row" className={game ? "relative min-h-10 ps-12" : ""}>
+      {game && (
+        <span className="absolute start-0 top-0 h-10 w-10 overflow-hidden rounded-lg" aria-hidden data-testid="activity-art">
+          <CollectionCover game={game} size={COVER_THUMB_PX} />
+        </span>
+      )}
       <div className="flex min-w-0 items-center gap-2">
         <button
           type="button"

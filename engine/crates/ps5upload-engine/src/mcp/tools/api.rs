@@ -7,6 +7,7 @@ use axum::http::Method;
 use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
+use super::super::McpState;
 use super::{engine_failure, object, Args, Kind, ToolCtx, ToolDef, ToolOutput, ToolResult};
 use crate::mcp::catalog_routes::{self, ROUTES};
 use crate::openapi;
@@ -234,31 +235,39 @@ fn query_pairs(query: Option<&Map<String, Value>>) -> Result<Vec<(&str, String)>
     Ok(out)
 }
 
-async fn request(ctx: ToolCtx, args: Args) -> ToolResult {
-    let method = args.text("method").unwrap_or("GET").to_ascii_uppercase();
-    let path = args.required("path")?;
+/// Why a request will not be made, whatever anyone answers: known before the person is asked.
+pub(super) fn refused(state: &McpState, arguments: &Map<String, Value>) -> Option<ToolOutput> {
+    let text = |name: &str| arguments.get(name).and_then(Value::as_str);
+    let method = text("method").unwrap_or("GET").to_ascii_uppercase();
+    let path = text("path")?;
     // First: whatever else is wrong with the path, this is the answer an agent needs.
     if catalog_routes::reaches_agent_access(path) {
-        return Err(ToolOutput::error(format!(
+        return Some(ToolOutput::error(format!(
             "{method} {path} is refused: whether agents can change things is the owner's to \
              decide, in the app under MCP & API › Connect an agent."
         )));
     }
     if let Some(problem) = path_problem(path) {
-        return Err(ToolOutput::error(problem));
+        return Some(ToolOutput::error(problem));
     }
     if catalog_routes::holds_console_keys(path) {
-        return Err(ToolOutput::error(format!(
+        return Some(ToolOutput::error(format!(
             "{path} is refused: it holds the keys that sign in to a console, which stay with the \
              app. GET /api/consoles says whether a console has keys."
         )));
     }
-    if ctx.state.read_only() && method != "GET" {
-        return Err(ToolOutput::error(format!(
+    if state.read_only() && method != "GET" {
+        return Some(ToolOutput::error(format!(
             "{method} {path} is refused (only GET requests are allowed): {}",
-            crate::mcp::access::refusal(ctx.state.access().locked())
+            crate::mcp::access::refusal(state.access().locked())
         )));
     }
+    None
+}
+
+async fn request(ctx: ToolCtx, args: Args) -> ToolResult {
+    let method = args.text("method").unwrap_or("GET").to_ascii_uppercase();
+    let path = args.required("path")?;
     let Ok(http_method) = Method::from_bytes(method.as_bytes()) else {
         return Err(ToolOutput::error(format!(
             "{method} is not an HTTP method."

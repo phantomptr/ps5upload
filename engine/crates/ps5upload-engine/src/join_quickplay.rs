@@ -275,7 +275,7 @@ pub(crate) struct QuickPick {
     /// Their pad is being made again: still picking (the turn stays theirs).
     pub(crate) remaking: bool,
     /// PS went through once for this picker: it waits for ○ (the picker may be closed) or a new
-    /// pad before it goes through again.
+    /// pad before it goes through again. Until it has, the apps ask for it (`needs_ps`).
     ps_spent: bool,
     /// The PS press now held goes through.
     pub(crate) ps_pass: bool,
@@ -1070,6 +1070,9 @@ impl Party {
             "leftover": by == Some(By::Leftover),
             "auto_given": matches!(by, Some(By::Leftover | By::Auto)) && g.plays_as.is_some(),
             "picker": picker,
+            // The PS button brings the picker up and theirs has not gone through yet: the apps say
+            // "Press PS" instead of only what never to pick.
+            "needs_ps": picker && !g.qp.ps_spent,
             "pick_guard": guard,
         })
     }

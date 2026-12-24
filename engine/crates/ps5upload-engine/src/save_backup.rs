@@ -1455,7 +1455,7 @@ pub(crate) fn run_planned(host: &str) -> Planned {
     if settings().dir.trim().is_empty() {
         return Planned::Failed("Choose a folder in Saves › Automatic backups first.".into());
     }
-    if console_busy(host) {
+    if console_busy(host) || crate::falls_asleep::resting(host) {
         return Planned::Later;
     }
     let last = || runs::global().last(Which::Local);
@@ -1595,6 +1595,11 @@ fn local_run(
                     if only.is_some() {
                         run.unreached(host, BUSY);
                     }
+                    continue;
+                }
+                // Its helper can answer for a while after it was sent to rest.
+                if crate::falls_asleep::resting(host) {
+                    looked.push((host.clone(), "on the list, resting (left for later)".into()));
                     continue;
                 }
                 // A console that does not answer (off, asleep, no helper) is simply not due now.
@@ -1895,9 +1900,7 @@ pub const SNAP_TAG: &str = "snap";
 /// saving mid-copy would leave a torn backup). Tagged `snap`, kept apart from the automatic ones.
 pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
     let s = settings();
-    if s.dir.trim().is_empty() {
-        return Err("Choose a folder for save backups first (Saves › Automatic backups).".into());
-    }
+    place_asked(&s.dir, crate::save_backup_server::configured())?;
     let saves: Vec<SaveEntry> = list_saves(host)?
         .into_iter()
         .filter(|e| e.title_id.eq_ignore_ascii_case(title_id))
@@ -1907,20 +1910,74 @@ pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
     }
     let mut made = Vec::new();
     for entry in &saves {
-        made.push(snapshot_one(host, entry, &s)?);
+        made.push(back_up_asked(host, entry, &s, true)?);
     }
-    copy_made(
-        host,
-        &saves.iter().collect::<Vec<_>>(),
-        &made,
-        &s,
-        &|_, _| {},
-    );
+    if !s.dir.trim().is_empty() {
+        copy_made(
+            host,
+            &saves.iter().collect::<Vec<_>>(),
+            &made,
+            &s,
+            &|_, _| {},
+        );
+    }
     crate::log_info!(
         "save backup: snapshot of {title_id} on {host} ({} file(s))",
         made.len()
     );
     Ok(made)
+}
+
+/// Where a backup the person asks for goes.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Asked {
+    Folder,
+    Share,
+}
+
+/// The backup folder; with none chosen, the network share the save backups go to. Someone who set
+/// up only the share was told to choose a folder first.
+fn place_asked(dir: &str, share: bool) -> Result<Asked, String> {
+    if !dir.trim().is_empty() {
+        Ok(Asked::Folder)
+    } else if share {
+        Ok(Asked::Share)
+    } else {
+        Err("Choose a folder for save backups first (Saves › Automatic backups).".into())
+    }
+}
+
+/// One backup the person asked for, in the place [`place_asked`] names; `snap`: the game runs, so
+/// it is a snapshot. The path it was made at (gone again for one on the share: only its name is
+/// used).
+fn back_up_asked(
+    host: &str,
+    entry: &SaveEntry,
+    s: &Settings,
+    snap: bool,
+) -> Result<PathBuf, String> {
+    let make = |s: &Settings| {
+        if snap {
+            snapshot_one(host, entry, s)
+        } else {
+            back_up_one(host, entry, &s.dir, s.keep, None, &|| Ok(()))
+        }
+    };
+    if place_asked(&s.dir, crate::save_backup_server::configured())? == Asked::Folder {
+        return make(s);
+    }
+    let dir = make_temp_dir(&entry.title_id)?;
+    let here = Settings {
+        dir: dir.to_string_lossy().into_owned(),
+        keep: 1,
+        ..s.clone()
+    };
+    let made = make(&here).and_then(|zip| {
+        crate::save_backup_server::store_asked(host, entry, &zip)?;
+        Ok(zip)
+    });
+    let _ = cleanup_temp_dir(&here.dir);
+    made
 }
 
 /// One save's snapshot (see `snapshot`).
@@ -2005,9 +2062,7 @@ fn now_busy() -> Vec<Value> {
 /// sits still); otherwise an ordinary backup, counted with the automatic ones.
 pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, String> {
     let s = settings();
-    if s.dir.trim().is_empty() {
-        return Err("Choose a folder for save backups first (Saves › Automatic backups).".into());
-    }
+    let place = place_asked(&s.dir, crate::save_backup_server::configured())?;
     let run = NowRun::begin(title_id, user_id);
     let entry = list_saves(host)?
         .into_iter()
@@ -2015,18 +2070,17 @@ pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, 
         .ok_or_else(|| format!("{title_id} has no save of this user on the PS5."))?;
     // A Switch game's save is written by the emulator, whichever of its titles runs.
     let app = crate::emulator_saves::app_of(&entry);
-    let made = if running_of(host, &crate::emulator_saves::titles_of(app))?.is_some() {
-        snapshot_one(host, &entry, &s)?
-    } else {
-        back_up_one(host, &entry, &s.dir, s.keep, None, &|| Ok(()))?
-    };
-    copy_made(
-        host,
-        &[&entry],
-        std::slice::from_ref(&made),
-        &s,
-        &|step, drive| run.step(step.as_str(), Some(drive)),
-    );
+    let snap = running_of(host, &crate::emulator_saves::titles_of(app))?.is_some();
+    let made = back_up_asked(host, &entry, &s, snap)?;
+    if place == Asked::Folder {
+        copy_made(
+            host,
+            &[&entry],
+            std::slice::from_ref(&made),
+            &s,
+            &|step, drive| run.step(step.as_str(), Some(drive)),
+        );
+    }
     drop(run);
     crate::log_info!(
         "save backup: {title_id} of user {user_id:08x} backed up now on {host} ({})",
@@ -2288,7 +2342,7 @@ fn restore(
     }
     let zip = find_backup(&s.read_dirs(), title_id, file)
         .ok_or_else(|| format!("no backup {file} in {}", s.dir))?;
-    restore_zip_any_user(host, title_id, &zip, save_path, user_id, None)?;
+    restore_file(host, title_id, &zip, save_path, user_id, None, None)?;
     mark_restored(host, save_path);
     Ok(())
 }
@@ -2517,8 +2571,26 @@ pub(crate) fn must_make_theirs(
     !emulator && (!target_has_save || owner.is_some_and(|o| o != to_user))
 }
 
-/// `POST /api/save-backup/restore-file` with whose backup it is known to the caller (`from_user`,
-/// from a USB backup's folder): see [`must_make_theirs`]. Otherwise as [`restore_zip_any_user`].
+/// Whether the backup `zip` going into `save_path` is made `user_id`'s ([`must_make_theirs`]), by
+/// the saves the console lists now, and whose it is (`from_user`: as the caller knows it, for a
+/// zip that does not say).
+fn made_theirs(
+    saves: &[SaveEntry],
+    title_id: &str,
+    zip: &Path,
+    save_path: &str,
+    user_id: u32,
+    from_user: Option<u32>,
+) -> (bool, Option<u32>) {
+    let owner = backup_user(zip, title_id).or(from_user);
+    let has_save = saves.iter().any(|e| e.path == save_path);
+    (must_make_theirs(owner, user_id, false, has_save), owner)
+}
+
+/// Every restore the person asks for: from the backup folder, the network share, a PS5 drive or a
+/// zip on this computer (`POST /api/save-backup/restore-file`). `from_user`: whose backup it is
+/// when the caller knows (a USB backup's folder, a backup's name on the share). See
+/// [`must_make_theirs`]; otherwise as [`restore_zip_any_user`].
 pub(crate) fn restore_file(
     host: &str,
     title_id: &str,
@@ -2533,9 +2605,9 @@ pub(crate) fn restore_file(
         .emulator
         .is_some();
     if !emulator {
-        let owner = backup_user(zip, title_id).or(from_user);
-        let has_save = list_all_saves(host)?.iter().any(|e| e.path == save_path);
-        if must_make_theirs(owner, user_id, emulator, has_save) {
+        let saves = list_all_saves(host)?;
+        let (theirs, owner) = made_theirs(&saves, title_id, zip, save_path, user_id, from_user);
+        if theirs {
             // The game running or a save open is refused there before anything changes.
             return restore_made_theirs(host, title_id, zip, owner, user_id, beside);
         }
@@ -3126,10 +3198,34 @@ pub(crate) fn json_error(status: StatusCode, msg: impl Into<String>) -> Response
 
 fn view() -> Value {
     let g = shared().lock().unwrap_or_else(|e| e.into_inner());
-    json!({ "settings": g.settings, "status": g.status })
+    json!({
+        "settings": g.settings,
+        "status": g.status,
+        "suggested_dir": suggested_dir(|k| std::env::var(k).ok(), cfg!(target_os = "android")),
+    })
 }
 
-/// `GET /api/save-backup` — `{settings, status}`.
+/// The folder to offer for the backups when none is chosen yet: `save-backups` in the data folder
+/// this engine was given (a Docker volume, a phone app's own folder), else `PS5Upload/save-backups`
+/// in the home folder (not in Documents or Downloads, which macOS guards). "" when there is none to
+/// offer: on Android the app's own folder goes with the app, and a backup must not.
+fn suggested_dir(env: impl Fn(&str) -> Option<String>, android: bool) -> String {
+    let set = |k: &str| env(k).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
+    if android {
+        return String::new();
+    }
+    set(ps5upload_core::state_dir::DATA_DIR_ENV)
+        .or_else(|| {
+            set("HOME")
+                .or_else(|| set("USERPROFILE"))
+                .map(|h| h.join("PS5Upload"))
+        })
+        .map(|d| d.join("save-backups").to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// `GET /api/save-backup` — `{settings, status, suggested_dir}` (`suggested_dir`: the folder to
+/// offer while none is chosen; "" for none).
 pub async fn get_view() -> Response {
     Json(view()).into_response()
 }
@@ -3907,6 +4003,84 @@ mod tests {
         assert_eq!(
             backup_file_name(own, "PPSA01234", Some(0x1e24_b13c)),
             "PPSA01234_user100000aa_2026-10-24_101500.zip"
+        );
+    }
+
+    #[test]
+    fn a_backup_asked_for_goes_to_the_share_when_it_is_the_only_place_set() {
+        assert_eq!(place_asked("/backups", true), Ok(Asked::Folder));
+        assert_eq!(place_asked("/backups", false), Ok(Asked::Folder));
+        assert_eq!(place_asked(" ", true), Ok(Asked::Share));
+        assert!(place_asked("", false).unwrap_err().contains("folder"));
+    }
+
+    #[test]
+    fn a_first_backup_folder_is_offered() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let at = |parts: &[&str]| parts.iter().collect::<PathBuf>().display().to_string();
+        assert_eq!(
+            suggested_dir(
+                env(&[("PS5UPLOAD_DATA_DIR", "/data"), ("HOME", "/root")]),
+                false
+            ),
+            at(&["/data", "save-backups"])
+        );
+        assert_eq!(
+            suggested_dir(
+                env(&[("PS5UPLOAD_DATA_DIR", " "), ("HOME", "/home/ann")]),
+                false
+            ),
+            at(&["/home/ann", "PS5Upload", "save-backups"])
+        );
+        assert_eq!(suggested_dir(env(&[]), false), "");
+        // A phone app's own folder is deleted with the app.
+        assert_eq!(
+            suggested_dir(env(&[("PS5UPLOAD_DATA_DIR", "/data/user/0/app")]), true),
+            ""
+        );
+    }
+
+    /// Restore… for a game the user has no save of here (a reset console, a new PS5): put in as it
+    /// was, the console never lists it. Asked for every restore, not only a zip picked by hand.
+    #[test]
+    fn a_backup_with_no_save_to_go_into_is_made_the_users() {
+        const ANN: u32 = 0x1e24_b13c;
+        let path = "/user/home/1e24b13c/savedata_prospero/PPSA01234";
+        let zip = Path::new("/backups/PPSA01234/PPSA01234_user1e24b13c_2026-12-01_101500.zip");
+        let here = |path: &str| SaveEntry {
+            title_id: "PPSA01234".into(),
+            user_id: ANN as i32,
+            path: path.into(),
+            size: 1,
+            mtime: 1,
+            kind: "ps5".into(),
+        };
+        let theirs = |saves: &[SaveEntry]| made_theirs(saves, "PPSA01234", zip, path, ANN, None);
+        // Her own backup over her own save goes back as it is.
+        assert_eq!(theirs(&[here(path)]), (false, Some(ANN)));
+        // Nothing there, or only another user's save of the game.
+        assert_eq!(theirs(&[]), (true, Some(ANN)));
+        let sams = here("/user/home/100000aa/savedata_prospero/PPSA01234");
+        assert_eq!(theirs(&[sams]), (true, Some(ANN)));
+        // Off the share it is named restore.zip: the name it had there says whose it is.
+        let fetched = Path::new("/tmp/x/restore.zip");
+        assert_eq!(
+            made_theirs(
+                &[here(path)],
+                "PPSA01234",
+                fetched,
+                path,
+                ANN,
+                Some(0x100000aa)
+            ),
+            (true, Some(0x100000aa))
         );
     }
 

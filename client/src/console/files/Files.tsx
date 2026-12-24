@@ -49,7 +49,7 @@ import { runRenames, type RenameItem, type RenameResult, type RenameRow } from "
 import { isFfpfsc, opCause, opResult, skipTop, startOp, watchOp, type OpEnd } from "./opJob";
 import { UnpackDialog, unpackCauseText, unpackErrorText } from "./UnpackDialog";
 import { PkgDialog } from "./PkgDialog";
-import { installBusyText, installMessage, installPhaseText, installStoppable, isPayload, isPkg, loadPayload, payloadErrorText, startInstall } from "./pkg";
+import { installBusyText, installMessage, installPhaseText, installStoppable, isPayload, isPkg, isSharePkg, loadPayload, payloadErrorText, startInstall } from "./pkg";
 import { ExtractDialog, extractCauseText, extractErrorText, type ExtractStart } from "./ExtractDialog";
 import { isExtractableArchive, partlyFreed, toExtractResult } from "../../lib/archiveName";
 import { VerifyDialog } from "./VerifyDialog";
@@ -495,8 +495,8 @@ export function sheetActions(names: string[], entries: Entry[], pinned: boolean 
 export function smbSheetActions(names: string[] = [], entries: Entry[] = []): SheetAction[] {
   const e = names.length === 1 ? entries.find((x) => x.name === names[0]) : undefined;
   const out: SheetAction[] = ["clipcopy", "copy", "queue"];
-  if (e && e.kind === "file" && isPkg(e.name)) out.unshift("install");
-  if (names.length > 1 && hasInstallable(names, entries, isPkg)) out.unshift("installsel");
+  if (e && e.kind === "file" && isSharePkg(e.name)) out.unshift("install");
+  if (names.length > 1 && hasInstallable(names, entries, isSharePkg)) out.unshift("installsel");
   return out;
 }
 
@@ -957,7 +957,7 @@ function askView(p: FilesViewProps) {
       return (
         <BulkInstallDialog
           dir={path}
-          plan={planBulkInstall(a.names, p.dir.entries, isPkg)}
+          plan={planBulkInstall(a.names, p.dir.entries, isSmbPath(path) ? isSharePkg : isPkg)}
           readInfo={!isSmbPath(path)}
           onInstall={(ordered) => p.onInstallSelected?.(path, ordered)}
           onCancel={p.onDismiss}

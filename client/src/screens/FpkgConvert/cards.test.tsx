@@ -13,7 +13,7 @@ vi.mock("../../lib/tauriEnv", () => ({ isTauriEnv: () => false }));
 
 import type { FpkgInspection } from "../../api/fpkg";
 import { CompressionTiles } from "./CompressionTiles";
-import { firmwareLine, GameCard, type GameCardProps } from "./GameCard";
+import { firmwareLine, firmwareTooLow, GameCard, type GameCardProps } from "./GameCard";
 import { MemoryRouter } from "react-router";
 import { MakeCard } from "./MakeCard";
 import { OptionsCard } from "./OptionsCard";
@@ -111,6 +111,24 @@ describe("MakeCard", () => {
     expect(img).toContain("does not mount images");
   });
 
+  it("moves the mark off the package only when the check rules it out", () => {
+    const marked = (html: string) => /([^<>]+)<\/span><span[^>]*>Recommended/.exec(html)?.[1];
+    const big = renderToStaticMarkup(<MakeCard make="pkg" onMake={() => {}} checked tooBig />);
+    expect(marked(big)).toBe("A game image");
+    expect(big).toContain("too big for the PS5 to start");
+    // Still there to pick: the size is an estimate until it is made.
+    expect(big).not.toContain("disabled=");
+    // With Kraken Mount running, the image it can't mount is still the only one that plays.
+    const kraken = renderToStaticMarkup(<MakeCard make="image" onMake={() => {}} checked tooBig kraken />);
+    expect(kraken).not.toContain("make a package instead");
+
+    const addon = renderToStaticMarkup(<MakeCard make="folder" onMake={() => {}} checked only="folder" />);
+    expect(marked(addon)).toBe("A game folder");
+    expect(addon.match(/disabled=""/g)).toHaveLength(2);
+    expect(addon).toContain("only a game folder can be made of it");
+    expect(marked(renderToStaticMarkup(<MakeCard make="pkg" onMake={() => {}} checked />))).toBe("A fake package (FPKG, .pkg)");
+  });
+
   it("offers a game folder as a third choice, never marked as recommended", () => {
     const out = renderToStaticMarkup(
       <MakeCard make="folder" onMake={() => {}} checked />,
@@ -122,6 +140,17 @@ describe("MakeCard", () => {
     // The one badge is on the package, not the folder.
     expect(out.match(/Recommended/g)).toHaveLength(1);
     expect(out).not.toMatch(/A game folder<\/span><span[^>]*>Recommended/);
+  });
+});
+
+describe("the firmware a game asks for", () => {
+  it("is compared with the connected PS5's", () => {
+    expect(firmwareTooLow({ required_firmware: "12.00" }, "9.60")).toBe("12.00");
+    expect(firmwareTooLow({ required_firmware: "05.10" }, "9.60")).toBeNull();
+    // Its modules allow less than it declares (a backport).
+    expect(firmwareTooLow({ min_firmware: "04.00", required_firmware: "12.00" }, "9.60")).toBeNull();
+    expect(firmwareTooLow({ required_firmware: "12.00" }, null)).toBeNull();
+    expect(firmwareTooLow({}, "9.60")).toBeNull();
   });
 });
 

@@ -24,6 +24,7 @@ import { useTitleInfo } from "../lib/useTitleInfo";
 import {
   firmwareCheck,
   installedFromPreflight,
+  installedText,
   largestRoom,
   platformFirmwareCheck,
   spaceCheck,
@@ -149,26 +150,7 @@ export function PackagePanelView({
   }
   const inst = checks.installed;
   if (inst) {
-    const ver = inst.installedVer ?? "";
-    checkLines.push({
-      v: inst.verdict,
-      text:
-        inst.relation === "not-installed"
-          ? tr("viewer_not_installed", undefined, "Not installed")
-          : inst.relation === "base-missing"
-            ? inst.verdict === "warn"
-              ? tr("viewer_base_missing_ps5", undefined, "Base game not installed (the PS5 may still accept it)")
-              : tr("viewer_base_missing", undefined, "Base game not installed")
-            : inst.relation === "installed"
-              ? ver
-                ? tr("viewer_installed_same", { ver }, `Already installed (${ver})`)
-                : tr("viewer_installed", undefined, "Installed")
-              : inst.relation === "newer"
-            ? tr("viewer_installed_newer", { ver }, `Newer than the installed ${ver}`)
-            : inst.relation === "older"
-              ? tr("viewer_installed_older", { ver }, `Older than the installed ${ver}`)
-              : tr("viewer_installed_same", { ver }, `Already installed (${ver})`),
-    });
+    checkLines.push({ v: inst.verdict, text: installedText(tr, inst) });
   }
   if (checks.space && checks.space.verdict !== "unknown") {
     const short = formatBytes(checks.space.shortBy);

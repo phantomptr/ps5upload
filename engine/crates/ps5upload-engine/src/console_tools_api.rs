@@ -241,6 +241,10 @@ struct DiscoverRequest {
     /// LAN itself, such as Docker without host networking.
     #[serde(default)]
     subnets: Vec<String>,
+    /// Ask the PS5s themselves too (Sony's discovery, a broadcast on the engine's own networks):
+    /// finds one with no helper, awake or in rest mode. For a search a person asked for.
+    #[serde(default)]
+    ask_consoles: bool,
 }
 
 /// Said in the reply from a container, where neither mDNS nor the interfaces see the LAN unless
@@ -248,8 +252,8 @@ struct DiscoverRequest {
 const DOCKER_NOTE: &str = "This engine runs in Docker. mDNS and the sweep of its own networks \
     only reach your LAN with host networking; otherwise name your LAN in \"subnets\".";
 
-/// POST /api/discover {timeout_ms?, subnets?}: consoles on the network, by mDNS and by sweeping
-/// each /24 for the helper's port. The body is optional.
+/// POST /api/discover {timeout_ms?, subnets?, ask_consoles?}: consoles on the network, by mDNS and
+/// by sweeping each /24 for the helper's port, and with `ask_consoles` by the PS5's own discovery. The body is optional.
 async fn discover_handler(body: Bytes) -> Response {
     let req: DiscoverRequest = if body.iter().all(u8::is_ascii_whitespace) {
         DiscoverRequest::default()
@@ -269,6 +273,7 @@ async fn discover_handler(body: Bytes) -> Response {
     let opts = DiscoverOptions {
         timeout: req.timeout_ms.map(Duration::from_millis),
         extra_subnets,
+        ask_consoles: req.ask_consoles,
     };
     console_call(move || {
         let result = discover::discover(&opts);

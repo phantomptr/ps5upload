@@ -14,7 +14,7 @@ vi.mock("../api/ps5", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ps5")>();
   return {
     ...actual,
-    uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+    uploadQueueLoad: vi.fn(async () => ({ items: [] })),
     uploadQueueSave: vi.fn(async () => {}),
     startTransferFile: vi.fn(async () => "job"),
     startTransferDir: vi.fn(async () => "job"),
@@ -33,7 +33,8 @@ import { jobStatus, powerWake, startTransferFile } from "../api/ps5";
 import { resetWakeForUpload } from "../lib/wakeForUpload";
 import { useRosterStore } from "./roster";
 import { ensurePayloadCurrent } from "../lib/ensurePayloadCurrent";
-import { useUploadQueueStore, distinctPendingHosts, type AddQueueItem } from "./uploadQueue";
+import { registerInstallExecutor, reportInstallJob } from "./consoleQueueBridge";
+import { useUploadQueueStore, type AddQueueItem } from "./uploadQueue";
 import { useUploadSettingsStore } from "./uploadSettings";
 import { useConnectionStore } from "./connection";
 
@@ -98,7 +99,6 @@ for (const build of ["desktop", "browser"] as const) {
         items: [],
         running: false,
         runningHosts: {},
-        continueOnFailure: true,
         loaded: true,
         isLeader: true,
       });
@@ -136,8 +136,6 @@ for (const build of ["desktop", "browser"] as const) {
       expect(mockedStartFile).toHaveBeenCalledTimes(1);
       expect(mockedEnsure.mock.calls.length).toBeLessThanOrEqual(1);
       expect(useUploadQueueStore.getState().runningHosts[HOST]).toBeUndefined();
-      // Start-all's later passes leave it to the wake (no busy loop on a sleeping console).
-      expect(distinctPendingHosts(useUploadQueueStore.getState().items, { includeWaitingForWake: false })).toEqual([]);
     });
 
     it("a recoverable failure while the console reads rest parks too", async () => {
@@ -170,6 +168,55 @@ for (const build of ["desktop", "browser"] as const) {
       expect(row()).toMatchObject({ status: "pending", waitingForWake: true });
       expect(mockedStartFile).not.toHaveBeenCalled();
       expect(mockedEnsure).not.toHaveBeenCalled();
+    });
+
+    const addInstall = () => {
+      useUploadQueueStore.getState().enqueueInstall({
+        host: HOST,
+        request: { via: "stream", source: "/pc/game.pkg" },
+        displayName: "Game",
+        start: false,
+      });
+    };
+
+    it("an install not started yet waits for the wake too, then runs once", async () => {
+      const ran = vi.fn(async () => ({ ok: true }));
+      registerInstallExecutor(ran);
+      setPower("rest");
+      addInstall();
+      await startAndSettle();
+      expect(row()).toMatchObject({ status: "pending", waitingForWake: true, interrupted: false });
+      expect(ran).not.toHaveBeenCalled();
+
+      setPower("awake");
+      const n = useUploadQueueStore.getState().resumeFailedRecoverable(HOST);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await n).toBe(1);
+      expect(row()).toMatchObject({ status: "done", waitingForWake: false });
+      expect(ran).toHaveBeenCalledTimes(1);
+    });
+
+    it("parks an install the sleep cut off before the engine had it, never one it had started", async () => {
+      registerInstallExecutor(async () => {
+        setPower("rest");
+        return { ok: false, message: "nothing answers" };
+      });
+      addInstall();
+      await startAndSettle();
+      expect(row()).toMatchObject({ status: "pending", waitingForWake: true, error: null });
+
+      useUploadQueueStore.setState({ items: [] });
+      setPower("awake");
+      registerInstallExecutor(async (_req, host) => {
+        reportInstallJob(host, "job-9");
+        setPower("rest");
+        return { ok: false, message: "nothing answers" };
+      });
+      addInstall();
+      await startAndSettle();
+      expect(row()).toMatchObject({ status: "failed", installJobId: "job-9" });
+      setPower("awake");
+      expect(await useUploadQueueStore.getState().resumeFailedRecoverable(HOST)).toBe(0);
     });
 
     it("resumes on the helper-up edge after the wake", async () => {

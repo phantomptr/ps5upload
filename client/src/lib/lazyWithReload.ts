@@ -5,7 +5,7 @@
 // dependency cache was rebuilt under it. A reload fetches the current build; once, so a real
 // outage still shows its error instead of reloading forever.
 
-import { lazy } from "react";
+import { createElement, lazy, useState, type ComponentType } from "react";
 
 import { flushAppJournal, recordAppEvent } from "./appJournal";
 import { safeGetItem, safeSetItem } from "./safeStorage";
@@ -64,5 +64,30 @@ export async function importWithReload<T>(load: () => Promise<T>, deps: Deps = r
   }
 }
 
-/** `React.lazy`, reloading the page once when the screen's code can't be fetched. */
-export const lazyWithReload: typeof lazy = (load) => lazy(() => importWithReload(load));
+/** A screen whose code is loaded when it is first shown, or before that with `preload`. */
+export type LazyScreen<P extends object> = ComponentType<P> & { preload: () => Promise<void> };
+
+/**
+ * `React.lazy`, reloading the page once when the screen's code can't be fetched.
+ *
+ * A lazy component always suspends once, also when its code has been loaded already, and React then
+ * keeps the "loading" fallback up for at least 300 ms: every first visit to a screen took that long
+ * on the fastest machine. A screen loaded early (lib/warmScreens) is rendered directly instead.
+ */
+export function lazyWithReload<P extends object = object>(
+  load: () => Promise<{ default: ComponentType<P> }>,
+): LazyScreen<P> {
+  let loaded: ComponentType<P> | null = null;
+  const keep = (m: { default: ComponentType<P> }) => {
+    loaded = m.default;
+    return m;
+  };
+  const Lazy = lazy(() => importWithReload(load).then(keep));
+  const Screen = (props: P) => {
+    // Chosen once for each place it is shown in: changing it later would build the screen anew.
+    const [Shown] = useState<ComponentType<P>>(() => loaded ?? (Lazy as unknown as ComponentType<P>));
+    return createElement(Shown, props);
+  };
+  // Early only: a failed load is dealt with when the screen is opened.
+  return Object.assign(Screen, { preload: () => load().then((m) => void keep(m)) });
+}

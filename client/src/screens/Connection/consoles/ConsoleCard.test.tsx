@@ -9,6 +9,8 @@ import type { MeshState } from "../../../api/mesh";
 import { autoUpdateNote, ConsoleCardView, tailnetSummary, type ConsoleCardViewProps, type TailnetSummary } from "./ConsoleCard";
 import type { Translator } from "../../../state/lang";
 import { cardStatus } from "./model";
+import { WakeRow } from "./WakeRow";
+import { afterRestart, AfterRestartRow } from "./AfterRestartRow";
 import { TrustedDevicesView } from "./TrustedDevices";
 
 const profile = { id: "p1", name: "Living room", host: "192.168.1.100" };
@@ -82,7 +84,7 @@ const READY = {
 };
 
 describe("Consoles › a console's card", () => {
-  it("ready: status at a glance, the three ways to reach it, Invite, and no checklist", () => {
+  it("ready: status at a glance, the ways to reach it, Invite, and no checklist", () => {
     const html = card(READY);
     expect(html).toContain('data-ready="1"');
     expect(html).toContain("Online · Home network 192.168.1.100");
@@ -91,7 +93,7 @@ describe("Consoles › a console's card", () => {
     expect(html).toContain("Home network");
     expect(html).toContain("Always tried first.");
     expect(html).toContain("Tailscale");
-    expect(html).toContain("Not set up yet. Coming in a later version");
+    expect(html).not.toContain("later version");
     expect(html).toContain("Invite a device");
     expect(html).toContain("Resend helper");
     expect(html).toContain('data-testid="stop-slot"');
@@ -126,6 +128,37 @@ describe("Consoles › a console's card", () => {
     expect(autoUpdateNote(tr, undefined)).toBeNull();
   });
 
+  it("a send from a ready card says what happened there: busy, refused, or how long to wait", () => {
+    const base = { phase: null, startedAtMs: 1 };
+    const failed = card(READY, { send: { ...base, state: "fail", msg: "An install is running on the PS5.", forceable: true } });
+    expect(failed).toContain("An install is running on the PS5.");
+    expect(failed).toContain("Send anyway");
+    const held = card(READY, {
+      send: { ...base, state: "fail", msg: "You can send again in 20 s.", forceable: true, hold: { kind: "recent", until: Date.now() + 20_000 } },
+    });
+    expect(held).toContain("You can send again in 20 s.");
+    expect(held).toMatch(/<button[^>]*disabled[^>]*data-testid="consoles-resend"/);
+    // With the checklist on the card, that says it instead: once, not twice.
+    const down = card({ payloadStatus: "down", power: "awake" }, { send: { ...base, state: "fail", msg: "No loader is running." } });
+    expect(down).not.toContain("No loader is running.");
+    // Paired since: the send's "pair first" is old news.
+    expect(card(READY, { send: { ...base, state: "fail", msg: "Pair with your PS5", needsPairing: true } })).not.toContain("Pair with your PS5");
+  });
+
+  it("the button stays while its send runs", () => {
+    const status = cardStatus({
+      host: profile.host,
+      runtime: { ...EMPTY_HOST_RUNTIME, ...READY },
+      tailnet: null,
+      appVersion: "12.1.0",
+      stopped: false,
+      sending: true,
+    });
+    const html = card(READY, { status, send: { state: "busy", phase: "waiting", msg: "Starting the helper…", startedAtMs: 1 } });
+    expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="consoles-resend"/);
+    expect(html).toContain("Starting the helper…");
+  });
+
   it("needs the helper: the checklist shows in the card, and no Invite yet", () => {
     const html = card({ payloadStatus: "down", power: "awake" });
     expect(html).toContain('data-ready="0"');
@@ -157,6 +190,43 @@ describe("Consoles › a console's card", () => {
     expect(html).toContain("In rest mode");
     expect(html).toContain('data-testid="consoles-wake"');
     expect(html).not.toContain('data-testid="checklist-slot"');
+    expect(html).not.toContain("console-card-wake-missing");
+  });
+
+  it("asleep and Wake never set up: says how to wake it and where to set that up", () => {
+    const html = card({ payloadStatus: "down", power: "rest" }, { canWake: false });
+    expect(html).toContain("Wake it with the controller.");
+    expect(html).not.toContain('data-testid="consoles-wake"');
+  });
+
+  it("the card is where Wake is set up (Settings and the upload hint send people here)", () => {
+    const row = (power: "online" | "rest") =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <WakeRow host={profile.host} power={power} />
+        </MemoryRouter>,
+      );
+    expect(row("online")).toContain("Wake from rest mode");
+    expect(row("online")).toContain("Not set up");
+    expect(row("online")).toContain('data-testid="consoles-wake-setup"');
+    expect(row("rest")).toContain("while the PS5 is on");
+  });
+
+  it("says what brings the helper back after a restart, with one press to have the PS5 do it", () => {
+    const who = { atBoot: false, tauri: true, reconnect: false, bringUp: false };
+    expect(afterRestart(who)).toBe("you");
+    expect(afterRestart({ ...who, reconnect: true })).toBe("app");
+    expect(afterRestart({ ...who, bringUp: true })).toBe("app");
+    // A browser tab sends nothing by itself, whatever the switch says.
+    expect(afterRestart({ ...who, tauri: false, reconnect: true })).toBe("you");
+    expect(afterRestart({ ...who, atBoot: true })).toBe("itself");
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <AfterRestartRow host={profile.host} />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("You send the helper");
+    expect(html).toContain('data-testid="consoles-start-at-boot"');
   });
 
   it("a device asking shows Allow / Decline on the card", () => {

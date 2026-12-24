@@ -69,17 +69,14 @@ describe("Play's pages", () => {
 describe("Start and invite", () => {
   it("says what it is, the console, and one button: no network to choose", () => {
     installWindowStub();
-    const out = view();
-    // The Play Room's words, and its create form (name, size, who can see it, password).
+    const out = view({ changeOpen: true });
+    // The Play Room's words, and its create form under Change (name, size, who can see it, password).
     expect(out).toContain("Play your PS5 games with friends");
     expect(out).toContain('data-testid="room-create"');
     expect(out).toContain('data-testid="room-vis-public"');
     expect(out).toContain('data-testid="room-password"');
     expect(out).toMatch(/data-testid="pt-start-console">.*Living room/);
-    // The room comes first; Open room is the last stage's.
-    expect(out).toContain('data-testid="room-setup-next"');
-    expect(out).not.toContain("pt-start-invite");
-    const last = view({ startAt: "check" });
+    const last = view();
     expect(last).toMatch(/<button[^>]*data-testid="pt-start-invite"[^>]*>[\s\S]*Start and invite<\/span><\/button>/);
     expect(last).not.toMatch(/<button[^>]* disabled=""[^>]*data-testid="pt-start-invite"/);
     // One link that works anywhere: its hint and the support line, no Local or Internet choice.
@@ -91,7 +88,7 @@ describe("Start and invite", () => {
 
   it("a console not set up: the button is greyed out", () => {
     installWindowStub();
-    expect(view({ canStart: false, consoleName: null, startAt: "check" })).toMatch(/<button[^>]* disabled=""[^>]*data-testid="pt-start-invite"/);
+    expect(view({ canStart: false, consoleName: null, })).toMatch(/<button[^>]* disabled=""[^>]*data-testid="pt-start-invite"/);
   });
 
   it("an old saved Internet choice changes nothing", () => {

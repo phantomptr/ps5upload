@@ -42,11 +42,16 @@ test("Upload sends through the queue", async ({ page }) => {
   const upload = page.getByRole("button", { name: "Upload", exact: true });
   await expect(upload).toBeEnabled({ timeout: 30_000 });
   await upload.click();
-  // The destination check asks first (Settings → Upload can turn this off).
-  await page.getByRole("button", { name: /Start upload/ }).click();
+  // Nothing is there on the PS5, so nothing is asked.
   // One transfer, started by the queue, and the item is a queue row.
   await expect.poll(() => calls.filter((c) => c.startsWith("POST /api/transfer/")).length, { timeout: 30_000 }).toBe(1);
-  await expect(page.getByTestId("queue-row").filter({ hasText: "notes.txt" }).first()).toBeVisible();
+  await expect(page.getByTestId("queue-row").filter({ hasText: "notes.txt" }).first()).toBeInViewport();
+  // The form is free again: the next pick is on its own, not in a list with the first one.
+  await expect(upload).toHaveCount(0);
+  const second = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "From this device…", exact: true }).click();
+  await (await second).setFiles({ name: "other.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+  await expect(upload).toBeEnabled({ timeout: 30_000 });
 });
 
 // Asked for by a donor: pause a huge upload to send a small file first, then carry on.

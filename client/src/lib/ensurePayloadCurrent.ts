@@ -347,7 +347,7 @@ async function ensurePayloadCurrentOnce(
     return hold("answering", `it runs v${running ?? "?"}; only Send helper or the automatic update replaces it`);
   }
   // And one that is gone comes back by itself only where Reconnect automatically is on.
-  if (!helperAnswers && mode === "auto" && !options.consoleChecked && !consoleSettingFor(host, "auto_redeploy_on_wake")) {
+  if (!helperAnswers && mode === "auto" && !options.consoleChecked && !consoleSettingFor(host, "reconnect_after_rest")) {
     return hold("setting-off", "Reconnect automatically is off for this PS5");
   }
   // Replacing a helper that answers, or whose port still takes connections, restarts it for
@@ -407,7 +407,12 @@ async function ensurePayloadCurrentOnce(
   }
   // A stuck elfldr takes the connection and never answers: sending would only add one more
   // it ignores. A patched one clears within 15 s; a stock one stays stuck until reloaded.
-  if ((await waitForLoader(host)) === "stuck") {
+  const loader = await waitForLoader(host);
+  if (loader === "not-a-ps5") {
+    log.error("payload", `not sending the helper to ${host}: it answers on every port, so it is not a PS5 (a VPN?)`);
+    return hold("stuck-loader");
+  }
+  if (loader === "stuck") {
     log.error("payload", `not sending the helper to ${host}: ${STUCK_LOADER_MESSAGE} ${LISTENER_LOADER_HINT}`);
     return hold("stuck-loader");
   }

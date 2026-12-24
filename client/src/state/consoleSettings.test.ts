@@ -5,6 +5,7 @@ import { bringUpPlaylistIdFor } from "../lib/playlistOps";
 import {
   bringUpMigration,
   bringUpPlaylistIdForHost,
+  chosenReconnect,
   consoleSettingFor,
   consoleSettingsById,
   defaultConsoleSettings,
@@ -24,14 +25,14 @@ import { useInstallPathFallbackStore } from "./installPathFallback";
 import { usePayloadPlaylistsStore } from "./payloadPlaylists";
 import { useRestAfterUploadStore } from "./restAfterUpload";
 import { useRosterStore, type PS5Profile } from "./roster";
-import { useUploadSettingsStore } from "./uploadSettings";
+import { loadAutoRedeployOnWake, useUploadSettingsStore } from "./uploadSettings";
 
 const DEFAULTS: ConsoleSettings = {
   wake_for_uploads: true,
   keep_awake_mode: "transfers",
   rest_after_upload: false,
   auto_bring_up: false,
-  auto_redeploy_on_wake: true,
+  reconnect_after_rest: false,
   auto_update_helper: true,
   install_path_fallback: false,
 };
@@ -54,7 +55,7 @@ function setDefaults(over: Partial<ConsoleSettings>) {
     wakeForUploads: d.wake_for_uploads,
     keepPs5AwakeMode: d.keep_awake_mode,
     autoBringUp: d.auto_bring_up,
-    autoRedeployOnWake: d.auto_redeploy_on_wake,
+    autoRedeployOnWake: d.reconnect_after_rest,
     autoUpdateHelper: d.auto_update_helper,
   });
   useRestAfterUploadStore.setState({ enabled: d.rest_after_upload });
@@ -123,15 +124,16 @@ describe("per-console settings: reading", () => {
   });
 
   it("auto-redeploy and bring-up decide by each console's own switches", () => {
-    const bringUpHere = profile("a", "192.168.1.10", { auto_bring_up: true, auto_redeploy_on_wake: true });
-    const reconnectOnly = profile("b", "192.168.1.20", { auto_bring_up: false, auto_redeploy_on_wake: true });
-    const neither = profile("c", "192.168.1.30", { auto_bring_up: false, auto_redeploy_on_wake: false });
+    const bringUpHere = profile("a", "192.168.1.10", { auto_bring_up: true, reconnect_after_rest: true });
+    const reconnectOnly = profile("b", "192.168.1.20", { auto_bring_up: false, reconnect_after_rest: true });
+    const neither = profile("c", "192.168.1.30", { auto_bring_up: false, reconnect_after_rest: false });
     expect(redeployActionForProfile(bringUpHere, DEFAULTS, false)).toBe("bring-up");
     expect(redeployActionForProfile(bringUpHere, DEFAULTS, true)).toBe("helper");
     expect(redeployActionForProfile(reconnectOnly, DEFAULTS, false)).toBe("helper");
     expect(redeployActionForProfile(neither, DEFAULTS, false)).toBe("none");
-    // No value of its own: the default (reconnect on, bring-up off).
-    expect(redeployActionForProfile(profile("d", "h"), DEFAULTS, false)).toBe("helper");
+    // No value of its own: the default, which sends nothing by itself (#903).
+    expect(redeployActionForProfile(profile("d", "h"), DEFAULTS, false)).toBe("none");
+    expect(redeployActionForProfile(profile("d", "h"), DEFAULTS, true)).toBe("none");
   });
 
   it("keep-awake runs when any console wants it", () => {
@@ -167,6 +169,56 @@ describe("per-console settings: shared with the console", () => {
     const next = rosterFrom(map, [p]);
     expect(next[0].id).toBe("mine");
     expect(next[0].settings).toEqual({ keep_awake_mode: "off" });
+  });
+});
+
+describe("Reconnect automatically: off unless the person switched it on (#903)", () => {
+  const copied = {
+    wake_for_uploads: true,
+    keep_awake_mode: "transfers",
+    rest_after_upload: false,
+    auto_bring_up: false,
+    install_path_fallback: false,
+  };
+  const reconnects = (settings: object) => {
+    setRoster([profile("a", "192.168.1.10", settings as PS5Profile["settings"])]);
+    storage.setItem(MIGRATED_KEY, "1");
+    ensureConsoleSettingsMigrated();
+    return consoleSettingFor("192.168.1.10", "reconnect_after_rest");
+  };
+
+  it("the old default copied into a console is not a choice", () => {
+    expect(chosenReconnect({ ...copied, auto_redeploy_on_wake: true } as PS5Profile["settings"])).toBeNull();
+    expect(reconnects({ ...copied, auto_redeploy_on_wake: true })).toBe(false);
+    expect(reconnects({})).toBe(false);
+  });
+
+  it("a switch pressed on the console itself stays on, and off stays off", () => {
+    // No other setting was written with it: nothing but the switch puts it there.
+    expect(reconnects({ auto_redeploy_on_wake: true })).toBe(true);
+    setDefaults({ reconnect_after_rest: true });
+    expect(reconnects({ ...copied, auto_redeploy_on_wake: false })).toBe(false);
+  });
+
+  it("the old app-wide switch, pressed, still counts for the consoles that follow it", () => {
+    storage.setItem("ps5upload.auto_redeploy_on_wake", "true");
+    expect(loadAutoRedeployOnWake()).toBe(true);
+    storage.setItem("ps5upload.auto_redeploy_on_wake", "false");
+    expect(loadAutoRedeployOnWake()).toBe(false);
+    storage.removeItem("ps5upload.auto_redeploy_on_wake");
+    expect(loadAutoRedeployOnWake()).toBe(false);
+    setDefaults({ reconnect_after_rest: true });
+    expect(reconnects({ ...copied, auto_redeploy_on_wake: true })).toBe(true);
+  });
+
+  it("what the person sets now is kept at every start", () => {
+    setRoster([profile("a", "192.168.1.10", { ...copied, auto_redeploy_on_wake: true } as PS5Profile["settings"])]);
+    setConsoleSetting("a", "reconnect_after_rest", true);
+    ensureConsoleSettingsMigrated();
+    expect(consoleSettingsById("a").reconnect_after_rest).toBe(true);
+    setConsoleSetting("a", "reconnect_after_rest", false);
+    ensureConsoleSettingsMigrated();
+    expect(consoleSettingsById("a").reconnect_after_rest).toBe(false);
   });
 });
 

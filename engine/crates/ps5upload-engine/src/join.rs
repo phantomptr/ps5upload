@@ -148,7 +148,10 @@ use tokio::sync::{mpsc, oneshot};
 use crate::pad_link::{random_key, same_key};
 use crate::vinput_api::host_key;
 
-/// An invite link works this long (and until Play Together closes).
+/// An invite link works this long after anyone last had the room in use, and never past Play
+/// Together's close. While the host's page shows the stream or a player is in it does not run down
+/// ([`Party::hold_invite`]): a link sent in a chat lets a friend ask for as long as the room is
+/// open. It is there so a session nobody can reach does not run for ever ([`needs_session`]).
 const INVITE_TTL: Duration = Duration::from_secs(30 * 60);
 /// A guest whose socket dropped keeps their player this long.
 pub(crate) const RESUME_WINDOW: Duration = Duration::from_secs(60);
@@ -2550,6 +2553,18 @@ impl Party {
         self.current_invite(now)
     }
 
+    /// The room is in use (`page`: the host's page shows the stream; or a player is in): its link
+    /// stays good, from now on for [`INVITE_TTL`]. One that lapsed stays lapsed, and only New link
+    /// and closing the room end it before that.
+    fn hold_invite(&mut self, page: bool, now: Instant) {
+        if self.host_gone.is_some() || !(page || self.guests.iter().any(|g| g.active())) {
+            return;
+        }
+        if let Some(i) = self.invite.as_mut().filter(|i| i.until > now) {
+            i.until = now + INVITE_TTL;
+        }
+    }
+
     fn current_invite(&self, now: Instant) -> Option<InviteInfo> {
         self.invite
             .as_ref()
@@ -3991,6 +4006,7 @@ impl Party {
             // ✕ was just held back (`pick_guard`), and a user given them with no picker
             // (`auto_given`, with `plays_as`).
             "picker": self.pick_json(g, Instant::now())["picker"],
+            "needs_ps": self.pick_json(g, Instant::now())["needs_ps"],
             "pick_guard": self.pick_json(g, Instant::now())["pick_guard"],
             "auto_given": self.pick_json(g, Instant::now())["auto_given"],
             "queue": g.stats.queue.load(Ordering::Relaxed),
@@ -4113,7 +4129,8 @@ pub(crate) fn diag_summary() -> serde_json::Value {
 }
 
 /// Play Together on `console` needs the Remote Play session: friends are in, or an invite is out
-/// (it lasts [`INVITE_TTL`], so a session nobody can reach does not run for ever).
+/// (it lasts [`INVITE_TTL`] once nobody uses the room, so a session nobody can reach does not run
+/// for ever).
 pub(crate) fn needs_session(console: &str) -> bool {
     let now = Instant::now();
     with_party(&host_key(console), |p| {
@@ -4893,10 +4910,12 @@ fn spawn_watch(key: String) {
             let live = session_of(&console);
             let seat_kept = seat_kept(&console);
             let owner_kept = crate::rp_stream_api::stream_seat_kept_for_owner(&console);
+            let page = crate::rp_stream_api::page_attached(&console);
             let now = Instant::now();
             let r = with_parties(|m| {
                 let p = m.get_mut(&key)?;
                 p.owner_seat_kept = owner_kept;
+                p.hold_invite(page, now);
                 let (fx, mut keep) = p.tick_seat(now, live, seat_kept);
                 // "Play from another device" with no Play Room: gone with the device.
                 if keep && p.private && !p.guests.iter().any(|g| g.active()) {
@@ -11704,6 +11723,37 @@ mod tests {
         assert!(!p.key_ok(&j.key, later) && !p.code_ok(&j.code, later));
         p.tick(later, Some(1));
         assert!(p.invite.is_none());
+    }
+
+    /// A link sent in a chat works for as long as the room is open (it stopped after 30 minutes
+    /// with the host still playing). With nobody there it runs out as before, so it holds no
+    /// session for a room nobody can reach.
+    #[test]
+    fn an_invite_stays_good_while_the_host_is_there_or_a_player_is_in() {
+        let half = INVITE_TTL / 2;
+        let mut p = party();
+        let mut t = Instant::now();
+        let i = p.invite(false, t).unwrap();
+        for _ in 0..6 {
+            t += half;
+            p.hold_invite(true, t);
+        }
+        assert!(p.key_ok(&i.key, t), "three hours in: the same link");
+        // The host's page gone, nobody in: 30 minutes more, then it lapses for good.
+        p.hold_invite(false, t + half);
+        assert!(p.key_ok(&i.key, t + half));
+        let out = t + INVITE_TTL;
+        assert!(!p.key_ok(&i.key, out));
+        p.hold_invite(true, out);
+        assert!(!p.key_ok(&i.key, out), "a lapsed link is not brought back");
+        // A player in holds it without the page.
+        let j = p.invite(false, out).unwrap();
+        admit(&mut p, "A", out);
+        p.hold_invite(false, out + half);
+        assert!(p.key_ok(&j.key, out + INVITE_TTL));
+        // New link still ends it at once.
+        p.invite(true, out + half).unwrap();
+        assert!(!p.key_ok(&j.key, out + half));
     }
 
     #[test]

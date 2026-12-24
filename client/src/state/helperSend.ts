@@ -25,6 +25,18 @@ export interface HelperSendState {
   /** A failure a person may override: the step offers "Send anyway" (a helper sent moments ago,
    *  a console that just started, one busy with work a restart stops). */
   forceable?: boolean;
+  /** Held back for a moment rather than failed: it can go at `until`, and nothing sends it then
+   *  by itself. The step counts down and its button works again (components/HelperSendStatus). */
+  hold?: HelperSendHold;
+  /** The helper runs, and wants this app to pair first: pairing is what comes next. */
+  needsPairing?: boolean;
+}
+
+/** Why a send someone asked for should wait: a helper sent moments ago may still be starting, or
+ *  the console itself just started. */
+export interface HelperSendHold {
+  kind: "recent" | "started";
+  until: number;
 }
 
 interface HelperSendStore {
@@ -62,7 +74,8 @@ export interface HelperProbe {
 
 /** What the run needs from the app. Injected so it is testable without a console. */
 export interface HelperSendDeps<P extends HelperProbe = HelperProbe> {
-  /** "stuck" when the console's loader would take the send and never answer. */
+  /** "stuck" when the console's loader would take the send and never answer, "not-a-ps5" when
+   *  something else is at that address. */
   waitForLoader: (host: string) => Promise<string>;
   bundledPath: () => Promise<string>;
   send: (host: string, elf: string) => Promise<unknown>;
@@ -89,6 +102,7 @@ export interface HelperSendDeps<P extends HelperProbe = HelperProbe> {
 export interface HelperSendText {
   checkingLoader: string;
   stuck: string;
+  notAPs5: string;
   sending: (elf: string) => string;
   waiting: string;
   running: string;
@@ -113,15 +127,24 @@ export async function runHelperSend<P extends HelperProbe>(
   const startedAtMs = Date.now();
   const busy = (phase: HelperSendPhase, msg: string) =>
     store.put(host, { state: "busy", phase, msg, startedAtMs });
-  const fail = (msg: string, forceable = false): HelperSendResult => {
+  const fail = (msg: string, forceable = false, needsPairing = false): HelperSendResult => {
     deps.setProbing(host, false);
-    store.put(host, { state: "fail", phase: null, msg, startedAtMs, ...(forceable ? { forceable } : {}) });
+    store.put(host, {
+      state: "fail",
+      phase: null,
+      msg,
+      startedAtMs,
+      ...(forceable ? { forceable } : {}),
+      ...(needsPairing ? { needsPairing } : {}),
+    });
     return "fail";
   };
 
   deps.setProbing(host, true);
   busy("locating", text.checkingLoader);
-  if ((await deps.waitForLoader(host)) === "stuck") return fail(text.stuck);
+  const loader = await deps.waitForLoader(host);
+  if (loader === "not-a-ps5") return fail(text.notAPs5);
+  if (loader === "stuck") return fail(text.stuck);
   try {
     const elf = await deps.bundledPath();
     busy("sending", text.sending(elf));
@@ -157,7 +180,7 @@ export async function runHelperSend<P extends HelperProbe>(
         // that: stop asking and open pairing, which explains it and offers the fix.
         if (deps.isNotPaired(probe.error)) {
           deps.onNotPaired(host, probe.error);
-          return fail(text.notPaired(probe.error));
+          return fail(text.notPaired(probe.error), false, true);
         }
       }
     } catch (e) {

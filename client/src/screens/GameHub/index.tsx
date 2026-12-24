@@ -31,6 +31,8 @@ import {
   Shield,
   CircleDot,
   Share2,
+  MonitorPlay,
+  Play,
 } from "lucide-react";
 import { SharePanel } from "../Share/SharePanel";
 
@@ -77,7 +79,7 @@ import { useRosterStore } from "../../state/roster";
 import { useGameView } from "./useGameView";
 import { installedAddons } from "./installedAddons";
 import { GamePackages } from "./GamePackages";
-import { CollectionCover } from "../Collection/CollectionCover";
+import { COVER_THUMB_PX, CollectionCover } from "../Collection/CollectionCover";
 import { CoverFrame, PlatformTag } from "../../components/GameIconFrame";
 import { ConsolesCard } from "./ConsolesCard";
 import { DrivesCard } from "./DrivesCard";
@@ -102,6 +104,9 @@ import { useWaitingPoll } from "../Cheats/waitingPoll";
 import { runningOn, useRunningAppsStore } from "../../state/runningApps";
 // Direct import to avoid the barrel's circular-dep warning at build.
 import { SaveBackupsList } from "./SaveBackupsList";
+import { GameBackupVersions } from "../Saves/OfflineBackups";
+import { hasNoSaveHere } from "../Saves/missingBackups";
+import { userHex, userName } from "../Saves/saveUsers";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
 
@@ -373,6 +378,37 @@ export default function GameHubScreen() {
     );
   }
 
+  const playBlocked = notOnHomeScreen
+                  ? tr(
+                      "restore_play_blocked",
+                      undefined,
+                      "Not on the PS5's home screen: restore it first (below)",
+                    )
+                  : disc && smp.absent
+                    ? tr(
+                        "installed_play_needs_smp",
+                        undefined,
+                        "Needs ShadowMount+ running to mount and launch",
+                      )
+                    : undefined;
+  // The page's one large button: Play streams it here, Launch on PS5 while Play isn't set up.
+  const mainPlay =
+    !connectedEntry?.installed || playBlocked || (running && !canStream) ? null : canStream ? "stream" : "launch";
+
+  // Any cover the engine knows lights the page; the framed picture is the PS5's own icon for a game
+  // that is only installed.
+  const cover = gv.view?.cover;
+  const knownCover = gv.view &&
+    cover && {
+      game_id: gv.view.title_id,
+      title: game.name,
+      local_cover: cover.startsWith("/api/collection/") ? "cover" : undefined,
+      cover_stamp: /[?&]v=([^&]+)/.exec(cover)?.[1],
+      cover_url: cover.startsWith("http") ? cover : undefined,
+      locations: gv.view.copies,
+    };
+  const collectionCover = game.source === "collection" ? knownCover : null;
+
   return (
     <div className="app-page">
       {launcher.dialogs}
@@ -393,8 +429,8 @@ export default function GameHubScreen() {
           onClose={() => setSharing(false)}
         />
       )}
-      {/* Hero: the framed cover beside a big title and the facts as chips, on
-          one glass panel (the reference's greeting panel, laid sideways). */}
+      {/* Hero: the framed cover beside a big title and the facts as chips, on a panel lit by the
+          cover's own colours. */}
       <div className="mb-4">
         <button
           type="button"
@@ -406,11 +442,14 @@ export default function GameHubScreen() {
           {tr("game_hub_back_games", undefined, "Back")}
         </button>
       </div>
-      <header className="glass relative mb-6 overflow-hidden rounded-[var(--radius-panel)] p-5 sm:p-7">
-        <div
-          aria-hidden
-          className="dot-texture pointer-events-none absolute -right-10 -top-10 h-64 w-96"
-        />
+      <header className="surface-panel play-stage mb-6 p-5 sm:p-7">
+        <div className="play-stage-light is-strong" aria-hidden data-testid="game-light">
+          {knownCover ? (
+            <CollectionCover game={knownCover} size={COVER_THUMB_PX} />
+          ) : (
+            <GameIcon host={host ?? ""} titleId={game.titleId} gamePath={game.path} alt="" size={120} rounded="" fill />
+          )}
+        </div>
         <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-7">
           <CoverFrame
             className="w-36 shrink-0 sm:w-44"
@@ -422,24 +461,10 @@ export default function GameHubScreen() {
               ) : null
             }
           >
-            {game.source === "collection" && gv.view?.cover ? (
+            {collectionCover ? (
               // The Collection's cover, with the same fallbacks as its cards (the IPC when the
               // window's own load is refused, then the initials): never a broken image.
-              <CollectionCover
-                className="h-full"
-                game={{
-                  game_id: gv.view.title_id,
-                  title: game.name,
-                  local_cover: gv.view.cover.startsWith("/api/collection/")
-                    ? "cover"
-                    : undefined,
-                  cover_stamp: /[?&]v=([^&]+)/.exec(gv.view.cover)?.[1],
-                  cover_url: gv.view.cover.startsWith("http")
-                    ? gv.view.cover
-                    : undefined,
-                  locations: gv.view.copies,
-                }}
-              />
+              <CollectionCover className="h-full" game={collectionCover} />
             ) : (
               <GameIcon
                 host={host ?? ""}
@@ -454,7 +479,7 @@ export default function GameHubScreen() {
           </CoverFrame>
 
           <div className="min-w-0 flex-1">
-            <h1 className="text-[1.875rem] leading-[1.08] font-bold tracking-[-0.035em] [overflow-wrap:anywhere] sm:text-[2.75rem]">
+            <h1 className="font-display text-[1.5rem] leading-[1.2] font-semibold tracking-[-0.02em] [overflow-wrap:anywhere] sm:text-[2.1rem]">
               {game.name}
             </h1>
             <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -493,6 +518,31 @@ export default function GameHubScreen() {
                 {tr("share_button", undefined, "Share")}
               </button>
             </div>
+            {/* What most people open this page for, first. Not when it can't start here now: the
+                console's row below says why, and what to do. */}
+            {mainPlay && (
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <Button
+                  size="lg"
+                  variant="primary"
+                  leftIcon={
+                    launching ? <Spinner size={16} /> : mainPlay === "stream" ? <MonitorPlay size={17} /> : <Play size={16} />
+                  }
+                  disabled={launching}
+                  onClick={mainPlay === "stream" ? handlePlayStream : () => void handleLaunch()}
+                  data-testid={mainPlay === "stream" ? "game-play-stream" : "game-launch"}
+                >
+                  {launching
+                    ? tr("game_hub_launching", undefined, "Starting…")
+                    : mainPlay === "stream"
+                      ? tr("game_play_here", undefined, "Play")
+                      : tr("game_launch_on_ps5", undefined, "Launch on PS5")}
+                </Button>
+                {profiles.length > 1 && (
+                  <span className="text-sm text-[var(--color-muted)]">{names[connectedHost] ?? connectedHost}</span>
+                )}
+              </div>
+            )}
             <PlayedLine
               seconds={playSeconds}
               lastSeenMs={lastSeenMs}
@@ -562,6 +612,7 @@ export default function GameHubScreen() {
               refresh={gv.refresh}
               onPlay={() => void handleLaunch()}
               onPlayStream={canStream ? handlePlayStream : undefined}
+              playAbove={mainPlay}
               launching={launching}
               running={running}
               onStop={() => void handleStop()}
@@ -572,21 +623,7 @@ export default function GameHubScreen() {
                 setSendPick(null);
                 setSendHost(h);
               }}
-              playBlocked={
-                notOnHomeScreen
-                  ? tr(
-                      "restore_play_blocked",
-                      undefined,
-                      "Not on the PS5's home screen: restore it first (below)",
-                    )
-                  : disc && smp.absent
-                    ? tr(
-                        "installed_play_needs_smp",
-                        undefined,
-                        "Needs ShadowMount+ running to mount and launch",
-                      )
-                    : undefined
-              }
+              playBlocked={playBlocked}
             />
             {connectedHost && title_id && (
               <SectionErrorBoundary logName="restore card" resetKey={`${connectedHost}/${title_id}`}>
@@ -1056,7 +1093,7 @@ function SavesTab({ titleId, host }: { titleId: string; host: string | null }) {
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
   const connected = !!host?.trim() && payloadStatus === "up";
   // user_id=0 lists every user's saves; we filter to this title client-side.
-  const { data, loading, refreshing, error } = useTabFetch(
+  const { data, loading, refreshing, error, reload } = useTabFetch(
     host,
     (addr) => savesList(addr, 0),
     [],
@@ -1066,16 +1103,16 @@ function SavesTab({ titleId, host }: { titleId: string; host: string | null }) {
     () => (data?.saves ?? []).filter((s: SaveEntry) => s.title_id === titleId),
     [data, titleId],
   );
-  // The console's users, for Restore to another user (#612). Names are a nicety.
-  const [users, setUsers] = useState<ProfileUser[]>([]);
+  // The console's users, for their names and Restore to another user (#612); null while asked.
+  const [users, setUsers] = useState<ProfileUser[] | null>(null);
   useEffect(() => {
     // Another console's users must not be offered here.
-    setUsers([]);
+    setUsers(null);
     if (!connected || !host) return;
     let live = true;
     profileInfo(mgmtAddr(host))
       .then((p) => live && setUsers(p.users ?? []))
-      .catch(() => {});
+      .catch(() => live && setUsers([]));
     return () => {
       live = false;
     };
@@ -1091,67 +1128,95 @@ function SavesTab({ titleId, host }: { titleId: string; host: string | null }) {
       error={error}
     >
       {!connected ? (
-        <NotConnectedNote />
-      ) : saves.length === 0 ? (
-        <p className="text-sm text-[var(--color-muted)]">
-          {tr(
-            "game_hub_no_saves",
+        <GameBackupVersions
+          key={titleId}
+          titleId={titleId}
+          game={gameName ?? titleId}
+          showUser
+          heading={tr(
+            "game_hub_saves_offline",
             undefined,
-            "No save data found for this title.",
+            "Backups of this game's saves. Connect the PS5 to restore one.",
           )}
-        </p>
+          empty={<NotConnectedNote />}
+        />
       ) : (
-        <>
-          <ul className="divide-y divide-[var(--color-border)]">
-            {saves.map((s) => (
-              <li
-                key={s.path}
-                className="flex items-center justify-between gap-4 py-2"
-              >
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-xs" title={s.path}>
-                    {s.path}
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--color-muted)]">
-                    <Badge tone="neutral" variant="soft">
-                      {s.kind === "ps4" ? "PS4" : "PS5"}
-                    </Badge>
-                    <span>
-                      {tr("game_hub_save_user", undefined, "User")} {s.user_id}
-                    </span>
-                    {s.size > 0 && <span>· {formatBytes(s.size)}</span>}
-                    {s.mtime > 0 && (
-                      <span>· {formatDate(new Date(s.mtime * 1000))}</span>
+        data && (
+          <>
+            {saves.length > 0 && (
+              <ul className="divide-y divide-[var(--color-border)]">
+                {saves.map((s) => (
+                  <li key={s.path} className="py-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-muted)]" title={s.path}>
+                      <Badge tone="neutral" variant="soft">
+                        {s.kind === "ps4" ? "PS4" : "PS5"}
+                      </Badge>
+                      <span className="text-sm font-medium text-[var(--color-text)]">
+                        {userName(s.user_id, users ?? []) ??
+                          tr("saves_user_other", { id: userHex(s.user_id) }, "Other user ({id})")}
+                      </span>
+                      {s.size > 0 && <span>· {formatBytes(s.size)}</span>}
+                      {s.mtime > 0 && (
+                        <span>· {formatDate(new Date(s.mtime * 1000))}</span>
+                      )}
+                    </div>
+                    {host && (
+                      <SaveBackupsList
+                        host={host}
+                        save={s}
+                        users={users ?? []}
+                        saves={data.saves}
+                        game={gameName ?? undefined}
+                      />
                     )}
-                  </div>
-                  {host && (
-                    <SaveBackupsList
-                      host={host}
-                      save={s}
-                      users={users}
-                      saves={data?.saves ?? []}
-                      game={gameName ?? undefined}
-                    />
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-4">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => navigate("/saves", { state: { titleId } })}
-            >
-              {tr(
-                "game_hub_manage_saves",
-                undefined,
-                "Back up / restore in Saves",
-              )}
-            </Button>
-          </div>
-        </>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {/* Backups with no save here to restore them from: a reset PS5, a deleted save, another
+                user's. Once the users are known: whose they are decides which those are. */}
+            {host && users !== null && (
+              <GameBackupVersions
+                key={titleId}
+                titleId={titleId}
+                game={gameName ?? titleId}
+                mine={(b) => hasNoSaveHere(b, data.saves, users)}
+                into={{ host, users, saves: data.saves, onDone: reload }}
+                showUser
+                heading={
+                  saves.length > 0
+                    ? tr("game_hub_saves_missing_more", undefined, "Other backups of this game:")
+                    : tr(
+                        "game_hub_saves_missing",
+                        undefined,
+                        "This PS5 has no save of this game, but there are backups:",
+                      )
+                }
+                empty={
+                  saves.length === 0 && (
+                    <p className="text-sm text-[var(--color-muted)]">
+                      {tr("game_hub_no_saves", undefined, "No save data found for this title.")}
+                    </p>
+                  )
+                }
+              />
+            )}
+          </>
+        )
       )}
+      <div className="mt-4">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => navigate("/saves", { state: { titleId } })}
+        >
+          {tr(
+            "game_hub_manage_saves",
+            undefined,
+            "Back up / restore in Saves",
+          )}
+        </Button>
+      </div>
     </TabCard>
   );
 }

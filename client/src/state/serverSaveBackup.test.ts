@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { clampHours, isChosen, toggleChosen, toggleUser, toggleUserChoice, userChosen } from "./serverSaveBackup";
-import { mergeBackups } from "../screens/GameHub/SaveBackupsList";
+import { mergeBackups } from "../screens/GameHub/readBackups";
 import type { SaveBackupFile } from "../api/saveBackup";
 
 describe("server save backup choices", () => {

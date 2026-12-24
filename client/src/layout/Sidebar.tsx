@@ -11,7 +11,7 @@ import { useNavSidebarStore } from "../state/navSidebar";
 import { isTauriEnv } from "../lib/tauriEnv";
 import { useBetaFeaturesStore } from "../state/betaFeatures";
 import { AppLogo } from "../components/AppLogo";
-import RosterPicker from "./RosterPicker";
+import { ConsoleSwitcher } from "./ConsoleSwitcher";
 import {
   FIXED_NAV_ITEMS,
   isFixedNav,
@@ -214,7 +214,9 @@ export default function Sidebar() {
           data-testid="sidebar-link"
         >
           <Icon size={19} strokeWidth={1.7} className="nav-pill-icon shrink-0" />
-          {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+          {/* A long name (German, Russian) goes on in a second line instead of being cut. Two lines are
+              no taller than the row, so it doesn't jump when its buttons appear beside the name. */}
+          {!collapsed && <span className="line-clamp-2 min-w-0 flex-1 leading-[1.15] break-words hyphens-auto">{label}</span>}
           {showErrors && (
             <span
               className={
@@ -335,7 +337,7 @@ export default function Sidebar() {
         )}
       </div>
 
-      {!collapsed && <RosterPicker />}
+      <ConsoleSwitcher collapsed={collapsed} />
 
       <nav
         aria-label={tr("v5_tab_primary_nav", undefined, "Primary")}

@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { hostOf } from "../lib/addr";
 import type { SessionState } from "../lib/consoleSession";
 import type { HostPower } from "../lib/consolePower";
+import type { LoaderState } from "../api/ps5";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 
 /** TCP port of the PS5 ELF loader. Constant — every common PS5
@@ -100,6 +101,9 @@ export interface HostRuntime {
   /** The last probe found a helper running that is too old for this app (#877), rather than
    *  nothing listening. Only meaningful while `payloadStatus` is "down". */
   helperTooOld: boolean;
+  /** What the last probe knew of the payload loader while the helper is not running; null when
+   *  it did not say. */
+  loader: LoaderState | null;
 }
 
 export const EMPTY_HOST_RUNTIME: HostRuntime = {
@@ -111,6 +115,7 @@ export const EMPTY_HOST_RUNTIME: HostRuntime = {
   session: null,
   power: "unknown",
   helperTooOld: false,
+  loader: null,
 };
 
 export interface ConnectionState {
@@ -158,6 +163,8 @@ export interface ConnectionState {
   power: HostPower;
   /** Mirror of the active console's HostRuntime.helperTooOld. */
   helperTooOld: boolean;
+  /** Mirror of the active console's HostRuntime.loader. */
+  loader: LoaderState | null;
   /** True when a fresh payload-info probe is in flight and the
    *  currently-displayed payloadVersion / ps5Kernel may be stale.
    *  Set by Connection's handleSend on entry (the user just kicked
@@ -218,6 +225,7 @@ function mirrorRuntime(host: string, rt: HostRuntime) {
     session: rt.session,
     power: rt.power,
     helperTooOld: rt.helperTooOld,
+    loader: rt.loader,
   };
 }
 
@@ -235,6 +243,7 @@ const useLiveConnectionStore = create<ConnectionState>((set) => ({
   session: null,
   power: "unknown",
   helperTooOld: false,
+  loader: null,
   payloadProbing: false,
   step1: "idle",
   step1Msg: "",

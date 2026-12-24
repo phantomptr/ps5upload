@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import { routeEngine, toRoomCheck } from "./fixtures/engine";
+import { routeEngine, toRoomForm } from "./fixtures/engine";
 
 // Play Together (#641): friends play the host's PS5 as Player 2–4. The host opens it from the
 // stream bar (QR, Allow, Remove); a friend's browser opens /join (the engine's join_page.html,
@@ -149,6 +149,8 @@ test("the host invites, allows a friend, sees their delay and removes them", asy
   await expect(card.getByTestId("pt-player-status")).toHaveText("Playing");
   await expect(card.getByTestId("pt-player-delay")).toHaveAttribute("data-tone", "slow");
   await expect(panel.getByTestId("pt-slow")).toContainText("Ben's connection is slow (180 ms)");
+  // …with the fix in it, not a setting to go and find.
+  await expect(panel.getByTestId("pt-slow-720")).toHaveText("Switch to 720p");
 
   // Stopping Play with a friend in asks first; No keeps playing.
   await page.getByTestId("rp-toolbar").hover();
@@ -232,7 +234,7 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
   await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
   await expect(page.getByTestId("pt-start")).toContainText("Play your PS5 games with friends");
   await expect(page.getByTestId("rp-start")).toHaveCount(0);
-  await toRoomCheck(page);
+  await toRoomForm(page);
   await page.getByTestId("pt-start-invite").click();
 
   // Start and invite: the stream, then Play Together opened with its invite.
@@ -266,7 +268,62 @@ test("Play together and Play my PS5 are one stream: switching pages never restar
   expect(streams).toBe(1);
 });
 
-test("Play together with no console set up says so, and Start and invite waits", async ({ page }) => {
+// Looking at a tab must not publish anything: it opened the last room at once, a Public one too.
+for (const vis of ["private", "public"] as const)
+  test(`Your room while playing shows what would open, and opens nothing until asked (last room ${vis})`, async ({ page }) => {
+    await consoleSetUp(page);
+    const posts: { path: string; body: unknown }[] = [];
+    await routeEngine(page, (path, req) => {
+      if (path === "/api/version") return { version: "14.0.0", caps: {} };
+      if (path === "/api/ps5/rp/session") return { host: null };
+      if (!path.startsWith("/api/join")) return {};
+      if (req.method() === "POST") posts.push({ path, body: req.postDataJSON() });
+      const open = posts.some((p) => p.path === "/api/join/open");
+      const invite = { key: INVITE, code: "K7M2QX", code_display: "K7M-2QX", url: LINK, urls: [LINK], expires_in_s: 1800 };
+      if (path === "/api/join/invite") return invite;
+      return {
+        open,
+        console: "192.168.1.100",
+        playing: true,
+        invite: open ? invite : null,
+        guests: [],
+        pending: [],
+        settings: { block_system_buttons: true, max_players: 3, invites: "anywhere", internet_invites: true },
+        room_saved: { visibility: vis, size: 4, name: "Couch", name_default: "Ann's room", player_default: "Ann", public_ok: true },
+      };
+    });
+    await page.routeWebSocket(/\/api\/ps5\/rp\/ws/, (ws) => {
+      ws.onMessage((m) => {
+        if ((JSON.parse(String(m)) as { host?: string }).host) ws.send(JSON.stringify({ stage: "first_frame" }));
+      });
+    });
+    const opens = () => posts.filter((p) => p.path === "/api/join/open");
+    await page.goto("/play", { waitUntil: "domcontentloaded" });
+    await page.getByTestId("rp-start").click({ timeout: 30_000 });
+    await expect(page.getByTestId("rp-stop").first()).toBeAttached();
+    await page.getByRole("radio", { name: "Rooms" }).click();
+    const card = page.getByTestId("room-setup");
+    await expect(card.getByTestId("room-setup-name")).toHaveText("Couch");
+    await expect(card.getByTestId("room-setup-summary")).toHaveText(`4 players · ${vis === "public" ? "Public" : "Private"}`);
+    await expect(card.getByTestId("room-setup-public")).toHaveCount(vis === "public" ? 1 : 0);
+    await page.waitForTimeout(1500);
+    expect(opens()).toEqual([]);
+
+    // The stream bar's Play Room button asks for a room: the last one opens in that press, unless
+    // it was Public, which is shown first.
+    await page.getByRole("radio", { name: "Play here" }).click();
+    await page.getByTestId("rp-toolbar").hover();
+    await page.getByTestId("rp-together").click();
+    if (vis === "public") {
+      await expect(page.getByTestId("room-setup-public")).toHaveText("Anyone can find it in Rooms");
+      expect(opens()).toEqual([]);
+      await page.getByTestId("pt-start-invite").click();
+    }
+    await expect(page.getByTestId("pt-panel")).toBeVisible();
+    await expect.poll(() => opens().length).toBeGreaterThan(0);
+  });
+
+test("Play together with a console not set up says so, and its button is Set up Play", async ({ page }) => {
   await page.addInitScript(() => {
     window.localStorage.setItem("ps5upload.host", "192.168.1.100");
     window.localStorage.setItem(
@@ -277,9 +334,10 @@ test("Play together with no console set up says so, and Start and invite waits",
   await routeEngine(page, (path) => (path === "/api/version" ? { version: "10.8.0", caps: {} } : path === "/api/ps5/rp/session" ? { host: null } : {}));
   await page.goto("/play", { waitUntil: "domcontentloaded" });
   await page.getByRole("radio", { name: "Rooms" }).click({ timeout: 30_000 });
-  await toRoomCheck(page);
-  await expect(page.getByTestId("pt-start-invite")).toBeDisabled();
-  await expect(page.getByTestId("play-open-setup")).toBeVisible();
+  await toRoomForm(page);
+  await expect(page.getByTestId("pt-start-invite")).toHaveCount(0);
+  await page.getByTestId("play-open-setup").click();
+  await expect(page).toHaveURL(/\/play\/setup$/);
 });
 
 test("an old helper is pointed at the update", async ({ page }) => {
@@ -327,33 +385,31 @@ async function serveJoinPage(page: Page, { ask = false }: { ask?: boolean } = {}
   if (!ask) await page.addInitScript(() => localStorage.setItem("ps5upload.openIn", "browser"));
 }
 
-test("a friend's browser asks first: the PS5Upload app, this browser, or their own PS5 / PS4", async ({ page }) => {
+test("a friend's browser: the name and Play here on one screen, the app and their own PS5 / PS4 under it", async ({ page }) => {
   await serveJoinPage(page, { ask: true });
+  const names: string[] = [];
+  await page.routeWebSocket(/\/api\/join\/ws/, (ws) => {
+    ws.onMessage((m) => {
+      if (typeof m !== "string" || !m.includes("hello")) return;
+      names.push((JSON.parse(m) as { hello: { name: string } }).hello.name);
+      ws.send(JSON.stringify({ stage: "joined", player: 2, token: "T", hevc: false }));
+    });
+  });
   await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("join-chooser")).toContainText("How do you want to play?");
+  await expect(page.getByTestId("join-name-step")).toBeVisible();
   await expect(page.getByTestId("open-in-app")).toHaveText("Open in the PS5Upload app");
   await expect(page.getByTestId("choose-download")).toHaveAttribute("href", "https://ps5upload.phantomptr.com/#download");
   await expect(page.getByTestId("choose-ps5")).toHaveText("Play on my PS5 / PS4");
-  // An invite says nothing about viewers: no Watch.
-  await expect(page.getByTestId("choose-watch")).toHaveCount(0);
-  await expect(page.getByTestId("join-name-step")).toHaveCount(0);
-  await page.getByTestId("open-in-remember").check();
-  await page.getByTestId("open-in-browser").click();
-  await expect(page.getByTestId("join-name-step")).toBeVisible();
-  // Remembered: the next link goes straight to the page.
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await expect(page.getByTestId("join-chooser")).toHaveCount(0);
-});
-
-test("a browser that carried on without remembering isn't asked again on a reload", async ({ page }) => {
-  await serveJoinPage(page, { ask: true });
-  await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("open-in-browser").click();
-  await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByTestId("join-name-step")).toBeVisible();
-  await expect(page.getByTestId("join-chooser")).toHaveCount(0);
+  // An invite says nothing about viewers: no Ask to watch.
+  await expect(page.getByTestId("join-watch")).toHaveCount(0);
+  // One press from the name to the host's yes.
+  await page.getByTestId("join-name").fill("Ben");
+  await expect(page.getByTestId("join-go")).toHaveText("Play here");
+  await page.getByTestId("join-go").click();
+  await expect.poll(() => names).toEqual(["Ben"]);
+  await expect(page.getByTestId("join-game")).toBeAttached();
+  // It worked here: the next link doesn't offer the app again.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("ps5upload.openIn"))).toBe("browser");
 });
 
 /** One second of 320x240 H.264 as the engine forwards it (kind 0 header, kind 1 frames). */
@@ -438,7 +494,7 @@ test("a friend's browser joins, plays as Player 2, and survives a dropped connec
 
   allow();
   await expect(page.getByTestId("join-player")).toHaveText("You are Player 2");
-  await expect(page.getByTestId("join-picking")).toHaveText("Press PS and choose Quick Play.");
+  await expect(page.getByTestId("join-picking")).toHaveText("Press PS and choose Add User › Play quickly.");
   await expect(page.getByTestId("join-guide")).toContainText("On your controller, press PS once");
   await expect(page.getByTestId("join-pad")).toHaveText("Your controller is ready");
   await expect.poll(() => page.getByTestId("watch-canvas").evaluate((c) => (c as HTMLCanvasElement).width)).toBe(320);
@@ -581,6 +637,9 @@ test("a friend is told why they can't play, and can ask again", async ({ page })
     if (i === 0) await expect(page.getByTestId("join-again")).toHaveText("Try again");
     if (i + 1 < answers.length) await page.getByTestId("join-again").click();
   }
+  // A link the room doesn't take any more: asking again with it can't work, so it isn't offered.
+  await expect(page.getByTestId("join-again")).toHaveCount(0);
+  await expect(page.getByTestId("join-done")).toBeVisible();
 });
 
 test.describe("a friend whose browser speaks German", () => {
@@ -651,6 +710,14 @@ test("while the PS5's picker may be up: one banner at the top, never the host's 
   await page.getByTestId("join-name").fill("Ben");
   await page.getByTestId("join-go").click();
   const banner = page.getByTestId("join-picker-banner");
+  // Their PS press has not brought the picker up yet: it comes first, with the button right there.
+  await expect(banner).toBeVisible({ timeout: 30_000 });
+  send({ picker: true, needs_ps: true, pick_guard: { on_host: true, blocked: false, host: "Ann" } });
+  await expect(banner).toContainText("Press PS to choose who you are, then pick Add User › Play quickly.");
+  await expect(page.getByTestId("join-picker-ps")).toBeVisible();
+  await page.getByTestId("join-picker-ps").click();
+  send({ picker: true, needs_ps: false, pick_guard: { on_host: true, blocked: false, host: "Ann" } });
+  await expect(page.getByTestId("join-picker-ps")).toHaveCount(0);
   await expect(banner).toHaveText("Never pick Ann's profile: it ends the game for everyone. Choose Add User › Play quickly.", { timeout: 30_000 });
   // The older hints and the guide card don't draw over the middle of the picture meanwhile.
   await expect(page.getByTestId("join-picking")).toHaveCount(0);

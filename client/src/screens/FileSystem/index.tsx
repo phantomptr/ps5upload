@@ -1,3 +1,4 @@
+import { isSystemPath } from "../../lib/consolePath";
 import { gameFormatLabel, gameFormatTag } from "../../lib/gameFormatTag";
 import { useOnChange } from "../../lib/useOnChange";
 import { isFirstOfParts } from "../../lib/pkgParts";
@@ -117,6 +118,7 @@ import {
   keysBelongElsewhere,
   nextSort,
   normalizeTypedPath,
+  pathSuggestions,
   sortEntries,
   type SortKey,
   type SortState,
@@ -503,6 +505,7 @@ export default function FileSystemScreen() {
   const meshDrives = useMeshDriveShortcuts(host ?? "", payloadStatus === "up");
   const clipboard = useFsClipboardStore();
   const systemFileRead = useUploadSettingsStore((s) => s.systemFileRead);
+  const setSystemFileRead = useUploadSettingsStore((s) => s.setSystemFileRead);
   const canDragOut = dragOutAvailable();
   // Install a .pkg straight from where it sits in the browser — saves the
   // round-trip through the Install Package screen's drive scan.
@@ -2225,19 +2228,60 @@ export default function FileSystemScreen() {
   const [moveItems, setMoveItems] = useState<MoveItem[] | null>(null);
   const startMove = (list: DirEntry[] = selectedEntries) => {
     if (list.length === 0) return;
-    setMoveItems(list.map((e) => ({ path: joinPath(path, e.name), name: e.name, size: e.size })));
+    setMoveItems(list.map((e) => ({ path: joinPath(path, e.name), name: e.name, size: e.kind === "dir" ? null : e.size })));
   };
-  const confirmMove = (dest: string) => {
-    const items = moveItems ?? [];
+  // The PS5 gives a folder's size as 0: Move to… uses the known (measured) one, and has the rest
+  // measured when it needs them, stopped again when it closes.
+  const moveAsked = useRef<string[]>([]);
+  const moveItemsNow = useMemo(
+    () =>
+      moveItems?.map((i): MoveItem => {
+        if (i.size !== null) return i;
+        const known = knownFolderSize(sizeChildren, i.name);
+        if (known) return { ...i, size: known.bytes, atLeast: known.partial };
+        const st = folderSizeState(i.path, undefined, measureQueue).kind;
+        return { ...i, measuring: st === "running" || st === "queued" };
+      }) ?? null,
+    [moveItems, sizeChildren, measureQueue],
+  );
+  const measureForMove = (paths: string[]) => {
+    // One the user had measured already waits in the queue: not asked for, and not stopped, here.
+    const ask = paths.filter((p) => folderSizeState(p, undefined, measureQueue).kind === "unknown");
+    if (!sizesAddr || ask.length === 0) return;
+    moveAsked.current = ask;
+    // An engine that can't: the dialog says the size isn't known.
+    useFolderSizesStore.getState().measure(sizesAddr, ask).catch(() => {});
+  };
+  const stopMoveMeasuring = () => {
+    const asked = moveAsked.current;
+    moveAsked.current = [];
+    if (sizesAddr && asked.length > 0) useFolderSizesStore.getState().cancel(sizesAddr, asked).catch(() => {});
+  };
+  const closeMove = () => {
+    stopMoveMeasuring();
     setMoveItems(null);
+  };
+  const confirmMove = async (dest: string, create: boolean) => {
+    const items = moveItems ?? [];
+    closeMove();
     if (items.length === 0) return;
+    if (create) {
+      try {
+        await fsMkdir(consoleAddr(host), dest);
+      } catch (e) {
+        setActionError(humanizeCaught(e));
+        return;
+      }
+    }
     rememberDestination(hostOf(host), dest);
     setSelected(new Set());
     const byPath = new Map((entries ?? []).map((e) => [joinPath(path, e.name), e]));
     void runPaste(dest, {
       op: "cut",
       items: items.map((i) => ({
-        ...i,
+        path: i.path,
+        name: i.name,
+        size: i.size ?? 0,
         kind: byPath.get(i.path)?.kind === "dir" ? "dir" : "file",
       })),
       sourceLabel: path,
@@ -2614,6 +2658,7 @@ export default function FileSystemScreen() {
     anchor: { left: number; right: number; top: number; bottom: number };
   } | null>(null);
   const [pathDraft, setPathDraft] = useState<string | null>(null);
+  const recentPaths = useRecentPathsStore((s) => s.paths);
 
   const openEntry = (e: DirEntry) => {
     if (e.kind === "dir") setPath(joinPath(path, e.name));
@@ -3164,6 +3209,23 @@ export default function FileSystemScreen() {
     const addr = consoleAddr(host);
     const remote = joinPath(to?.from ?? path, entry.name);
     const kind: "file" | "folder" = entry.kind === "dir" ? "folder" : "file";
+    // The PS5's own folders are listed here, so a download from them has to work (#1327): asked
+    // once, and then allowed for good (the switch in Settings). Reading only; nothing else opens up.
+    let readSystem = systemFileRead;
+    if (!readSystem && isSystemPath(remote)) {
+      const ok = await confirmDialog({
+        title: tr("fs_system_download_title", undefined, "Download one of the PS5's own files?"),
+        message: tr(
+          "fs_system_download_body",
+          undefined,
+          "This belongs to the PS5's system. Downloading a copy is safe: nothing on the PS5 changes. PS5Upload won't ask again.",
+        ),
+        confirmLabel: tr("fs_system_download_ok", undefined, "Download a copy"),
+      });
+      if (!ok) return "stopped";
+      setSystemFileRead(true);
+      readSystem = true;
+    }
 
     // asZip: pick a .zip save path and stream-zip into it (no scratch dir).
     // Otherwise: pick a destination folder and pull the file/tree as-is.
@@ -3184,7 +3246,7 @@ export default function FileSystemScreen() {
       dest = destZip;
       rootName = destZip.split(/[\\/]/).pop() || `${entry.name}.zip`;
       start = () =>
-        startTransferDownloadZip(remote, destZip, addr, kind, systemFileRead);
+        startTransferDownloadZip(remote, destZip, addr, kind, readSystem);
     } else {
       // A saved server (8.0.0): the engine pulls it off the console and writes it there.
       const picked = to
@@ -3218,7 +3280,7 @@ export default function FileSystemScreen() {
       dest = picked;
       rootName = entry.name;
       start = () =>
-        startTransferDownload(remote, picked, addr, kind, systemFileRead, !!to?.move);
+        startTransferDownload(remote, picked, addr, kind, readSystem, !!to?.move);
     }
     setActionError(null);
     let jobId: string;
@@ -3938,16 +4000,18 @@ export default function FileSystemScreen() {
           open
           host={hostOf(host)}
           addr={consoleAddr(host)}
-          items={moveItems}
+          items={moveItemsNow ?? moveItems}
           volumes={volumes ?? []}
           startPath={parent(moveItems[0]?.path ?? path)}
-          onCancel={() => setMoveItems(null)}
-          onConfirm={confirmMove}
+          onCancel={closeMove}
+          onConfirm={(dest, create) => void confirmMove(dest, create)}
+          onMeasure={measureForMove}
+          onStopMeasuring={stopMoveMeasuring}
           servers={savedServers}
           onServer={(id, move) => {
             const server = savedServers.find((c) => c.id === id);
             const names = new Set(moveItems.map((i) => i.name));
-            setMoveItems(null);
+            closeMove();
             if (server) {
               void runServerTransfer(
                 (entries ?? []).filter((e) => names.has(e.name)),
@@ -4704,8 +4768,21 @@ export default function FileSystemScreen() {
                   <ArrowUp size={14} />
                 </button>
                 {pathDraft !== null ? (
+                  <>
+                  <datalist id="fs-path-suggestions">
+                    {pathSuggestions(
+                      recentPaths,
+                      consolePins.pins ?? [],
+                      (volumes ?? []).map((v) => v.path),
+                    )
+                      .filter((p) => p !== path)
+                      .map((p) => (
+                        <option key={p} value={p} />
+                      ))}
+                  </datalist>
                   <input
                     autoFocus
+                    list="fs-path-suggestions"
                     value={pathDraft}
                     onChange={(ev) => setPathDraft(ev.target.value)}
                     onKeyDown={(ev) => {
@@ -4714,6 +4791,15 @@ export default function FileSystemScreen() {
                         if (next) {
                           setPath(next);
                           setPathDraft(null);
+                        } else {
+                          toast({
+                            tone: "warn",
+                            message: tr(
+                              "fs_go_to_path_bad",
+                              undefined,
+                              "That isn't a folder on the PS5. Type it like /data/homebrew.",
+                            ),
+                          });
                         }
                       }
                       if (ev.key === "Escape") setPathDraft(null);
@@ -4726,6 +4812,7 @@ export default function FileSystemScreen() {
                     data-testid="fs-path-input"
                     className="input input-sm min-w-0 flex-1 font-mono text-xs phone:text-sm"
                   />
+                  </>
                 ) : (
                   <>
                     {crumbs(path).map((c, i, arr) => (

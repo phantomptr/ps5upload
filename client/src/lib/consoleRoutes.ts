@@ -1,6 +1,7 @@
-// The screen last used with each console (#518): switching consoles goes back to where that
-// console was left, as browser tabs do. Kept on this device (not a shared setting): it is about
-// this window. Keyed by the console's host, at most a few dozen consoles.
+// Where a switch of console lands. The page on show stays, now about the other console: picking one
+// says "this, but there" (14.0.0). Settings can bring back the way of 8.4 to 13 (#518): the page
+// last used with that console, as browser tabs do. Kept on this device (not a shared setting): it
+// is about this window. Keyed by the console's host, at most a few dozen consoles.
 
 import { hostOf } from "./addr";
 import { safeGetItem, safeSetItem } from "./safeStorage";
@@ -9,6 +10,42 @@ const KEY = "ps5upload.console_routes.v1";
 /** Play's last tab (screens/Play). */
 export const PLAY_TAB_KEY = "ps5upload.play.tab";
 const MAX = 32;
+
+/** "stay": the page on show stays. "last": back to the page last used with that console. */
+export type SwitchMode = "stay" | "last";
+const MODE_KEY = "ps5upload.console_switch";
+export function switchMode(): SwitchMode {
+  return safeGetItem(MODE_KEY) === "last" ? "last" : "stay";
+}
+export function setSwitchMode(mode: SwitchMode): void {
+  safeSetItem(MODE_KEY, mode);
+}
+
+/** What of an address is about the view, not about one console's things: these go along. A game to
+ *  start, a folder or a file named in it belongs to the console it was opened for. */
+const VIEW_PARAMS = ["tab", "where", "view", "log", "section"];
+
+/** The address to go to when the console changes while `route` is on show, or null to leave it.
+ *  `remembered` is where that console was left. */
+export function routeAfterSwitch(route: string, remembered: string | null, mode: SwitchMode = switchMode()): string | null {
+  if (staysOnConsoleSwitch(route)) return null;
+  if (mode === "last") return remembered && remembered !== route ? remembered : null;
+  const split = (r: string) => {
+    const q = r.indexOf("?");
+    const all = new URLSearchParams(q < 0 ? "" : r.slice(q + 1));
+    const view = new URLSearchParams();
+    for (const k of VIEW_PARAMS) if (all.has(k)) view.set(k, all.get(k)!);
+    return { path: q < 0 ? r : r.slice(0, q), view: view.toString() };
+  };
+  const here = split(route);
+  // The same page and view was used there before: with its own folder and picks.
+  if (remembered) {
+    const there = split(remembered);
+    if (there.path === here.path && there.view === here.view) return remembered === route ? null : remembered;
+  }
+  const next = here.view ? `${here.path}?${here.view}` : here.path;
+  return next === route ? null : next;
+}
 
 type Routes = Record<string, { route: string; at: number }>;
 

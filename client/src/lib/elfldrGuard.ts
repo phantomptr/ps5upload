@@ -13,7 +13,7 @@ import { hostOf } from "./addr";
 import { log } from "../state/logs";
 import { runStatusForHost, usePayloadPlaylistsStore } from "../state/payloadPlaylists";
 
-export type LoaderHealth = "healthy" | "stuck" | "absent";
+export type LoaderHealth = "healthy" | "stuck" | "absent" | "not-a-ps5";
 
 interface Clock {
   now: () => number;

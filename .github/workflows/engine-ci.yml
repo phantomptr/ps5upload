@@ -588,8 +588,10 @@ jobs:
         timeout-minutes: 5
         run: cargo test --doc -p ps5upload-hub
 
-      # After the cargo steps: the refresh resolves offline, from the crates they fetched.
+      # After the cargo steps, which fetch most crates; the refresh may download the rest.
       - name: The hub's deploy lock matches the engine's
+        env:
+          HUB_LOCK_ONLINE: "1"
         run: |
           sh engine/crates/ps5upload-hub/deploy/refresh-lock.sh
           if ! git diff --exit-code -- engine/crates/ps5upload-hub/deploy/Cargo.lock; then
@@ -2011,20 +2013,19 @@ jobs:
 
       # The app's host tests (parsers, rooms, routes, the sealed knock, its strings) under
       # ASan/UBSan. They ran on developers' machines only, and had stopped compiling on Linux.
-      # `unit`, not `test`: the e2e half (tests/e2e_host.py) has timing-dependent failures on
-      # Linux that are not understood yet.
+      # Then the app's guest and companion code against a stand-in engine (tests/e2e_host.py).
       - name: Install clang, sanitizer runtimes and python cryptography
         if: steps.app.outputs.present == 'true'
         timeout-minutes: 20
         run: bash scripts/ci-apt.sh clang libclang-rt-18-dev python3-cryptography
 
-      - name: Host tests (make -C apps/play unit)
+      - name: Host tests (make -C apps/play test)
         if: steps.app.outputs.present == 'true'
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           # The sealed-knock check must run here, not skip for a missing library.
           PLAY_SEAL_REQUIRED: "1"
-        run: make -C apps/play unit
+        run: make -C apps/play test
 
       - name: Restore the app's toolchain
         id: play-cache

@@ -33,9 +33,9 @@ describe("stream_end on GET /api/join", () => {
 });
 
 describe("StreamEndedCard", () => {
-  const card = (reason: "host_pick" | "ended") =>
+  const card = (reason: "host_pick" | "ended", isPublic = false) =>
     renderToStaticMarkup(
-      <StreamEndedCard end={{ ...readJoinState({ stream_end: { ...END, reason } }).streamEnd! }} onRestart={async () => null} onCloseRoom={async () => {}} />,
+      <StreamEndedCard isPublic={isPublic} end={{ ...readJoinState({ stream_end: { ...END, reason } }).streamEnd! }} onRestart={async () => null} onCloseRoom={async () => {}} />,
     );
 
   it("says a player picked the host's profile, or just that the stream ended", () => {
@@ -45,6 +45,11 @@ describe("StreamEndedCard", () => {
     expect(pick).toContain("Restart with the same settings");
     expect(pick).toContain('data-testid="rp-stream-ended-close"');
     expect(card("ended")).toContain("Your stream ended while your room was open.");
+  });
+
+  it("says a room was Public before Restart opens it to everyone again", () => {
+    expect(card("ended", true)).toContain("Public: Anyone can find it in Rooms");
+    expect(card("ended")).not.toContain("Public");
   });
 
   /** The engine: /api/join/restart answers `restart` (null: ok), the rest a room state. */

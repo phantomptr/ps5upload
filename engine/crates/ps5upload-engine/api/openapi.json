@@ -3998,6 +3998,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "host_id": {
+            "description": "The console's own id in discovery, the same at every address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "hostname": {
             "description": "Hostname from the mDNS records, when there were any.",
             "type": [
@@ -4020,6 +4027,17 @@
           "payload_port_open": {
             "description": ":9120 reachable: our payload is already running.",
             "type": "boolean"
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Power"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the console said of its power when it was asked (`ask_consoles`)."
           },
           "services": {
             "description": "Service types this host advertised, without the trailing `.local.`.",
@@ -5176,7 +5194,8 @@
           "base_missing",
           "busy",
           "image_mounted",
-          "reply_lost"
+          "reply_lost",
+          "later_part"
         ],
         "type": "string"
       },
@@ -8649,6 +8668,43 @@
         ],
         "type": "object"
       },
+      "InstallReachResponse": {
+        "description": "Whether the console can fetch a package from this computer, which is what Stream & install\nneeds. The same check an install makes before it hands a package over, so the app can pick the\nway that works before anything is queued.",
+        "properties": {
+          "blocked": {
+            "description": "`true` only when the console definitely cannot. `false` when it can, and also when it could\nnot be asked (an older helper, a console that is off): nothing is known then.",
+            "type": "boolean"
+          },
+          "net_diag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NetDiag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Windows' own account of the network, when it has one."
+          },
+          "reach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReachFail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, when `blocked`."
+          }
+        },
+        "required": [
+          "blocked",
+          "reach",
+          "net_diag"
+        ],
+        "type": "object"
+      },
       "InstallRequest": {
         "properties": {
           "category": {
@@ -8841,6 +8897,10 @@
               }
             ],
             "description": "Windows only: which local adapter faces the console, what network category Windows gave it\nand whether the firewall lets this engine in on it. Set when the console could not reach\nthis computer; the UI offers the fixes it implies. Never set off Windows."
+          },
+          "official": {
+            "description": "The package's own envelope says Sony signed it: the console takes those from the store, and\nrefuses this one with a bare code (#1325). Absent when it isn't, or can't be told (a PS4 one).",
+            "type": "boolean"
           },
           "package_type": {
             "description": "The package's type as the engine came to know it (`PS4DP`, `PS5GD`…), for a check the\nclient goes on making after the job has ended.",
@@ -13256,6 +13316,15 @@
         ],
         "type": "object"
       },
+      "Power": {
+        "description": "Where a console stands, power-wise, as the engine reports it (`power` in a status failure).",
+        "enum": [
+          "awake",
+          "rest",
+          "unreachable"
+        ],
+        "type": "string"
+      },
       "PowerControlReq": {
         "properties": {
           "action": {
@@ -16121,6 +16190,13 @@
       },
       "SameConsoleReq": {
         "properties": {
+          "host_id": {
+            "description": "What the console at `new` said its id is (`host_id` in `POST /api/discover`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "new": {
             "type": [
               "string",
@@ -24402,7 +24478,7 @@
     },
     "/api/ava1/same-console": {
       "post": {
-        "description": "`POST /api/ava1/same-console` `{old, new}` — is the console answering at `new` the one\npaired at `old`? `{\"result\": \"same\" | \"different\" | \"unknown\"}`. The app asks after the\nsaved address stops answering and a scan finds a PS5 elsewhere (a DHCP change), and only\noffers to switch on `same`.",
+        "description": "`POST /api/ava1/same-console` `{old, new, host_id?}` — is the console answering at `new` the\none paired at `old`? `{\"result\": \"same\" | \"different\" | \"unknown\"}`. The app asks after the\nsaved address stops answering and a scan finds a PS5 elsewhere (a DHCP change), and only\noffers to switch on `same`. With `host_id` (what the console at `new` said in discovery) the\nanswer needs no helper there: it is compared with the id `old` had when this engine last sent\nit a helper.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -26868,7 +26944,7 @@
     },
     "/api/discover": {
       "post": {
-        "description": "POST /api/discover {timeout_ms?, subnets?}: consoles on the network, by mDNS and by sweeping\neach /24 for the helper's port. The body is optional.",
+        "description": "POST /api/discover {timeout_ms?, subnets?, ask_consoles?}: consoles on the network, by mDNS and\nby sweeping each /24 for the helper's port, and with `ask_consoles` by the PS5's own discovery. The body is optional.",
         "requestBody": {
           "content": {
             "application/octet-stream": {
@@ -38331,6 +38407,61 @@
         }
       }
     },
+    "/api/pkg/install/reach": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallReachResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether a console can fetch a package from this computer",
+        "tags": [
+          "install"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "struct"
+        }
+      }
+    },
     "/api/pkg/install/sessions": {
       "get": {
         "description": "GET /api/pkg/install/sessions — summarise every live install session.\n\nRead-only diagnostics. `install/status` needs a session id, so a bug\nreport could never show what the console said about an install that the\nuser had already navigated away from — the exact gap that made an\n\"install reported success but the game is broken\" report unanswerable.\n\nDeliberately omits `parts` (host-side absolute paths, which carry the\nuser's account name) and reports only the file names. Everything else here\nis console-side state the bundle already exposes elsewhere.",
@@ -46426,7 +46557,7 @@
     },
     "/api/ps5/elfldr/health": {
       "get": {
-        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).",
+        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like.",
         "parameters": [
           {
             "in": "query",
@@ -46449,6 +46580,9 @@
                   "properties": {
                     "health": {
                       "$ref": "#/components/schemas/Health"
+                    },
+                    "not_a_ps5": {
+                      "type": "boolean"
                     },
                     "probed": {
                       "type": "boolean"
@@ -61516,7 +61650,7 @@
     },
     "/api/save-backup": {
       "get": {
-        "description": "`GET /api/save-backup` — `{settings, status}`.",
+        "description": "`GET /api/save-backup` — `{settings, status, suggested_dir}` (`suggested_dir`: the folder to\noffer while none is chosen; \"\" for none).",
         "responses": {
           "200": {
             "content": {

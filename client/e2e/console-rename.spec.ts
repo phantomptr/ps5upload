@@ -77,12 +77,12 @@ async function shot(page: Page, name: string) {
 
 test("a console is renamed from its tab's menu, and the name is kept", async ({ page }) => {
   const engine = await open(page, [A, B, C]);
-  await expect(tab(page, A.id)).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+  await expect(tab(page, A.id)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
 
   const options = page.getByRole("button", { name: `Options for ${A.name}` }).and(page.locator(":visible"));
   await options.click();
-  const menu = page.getByTestId("console-tab-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Move left", "Move right", "Remove"]);
+  const menu = page.getByTestId("console-menu");
+  await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Move up", "Move down", "Add a PS5", "Remove"]);
   await menu.getByRole("menuitem", { name: "Rename" }).click();
 
   const field = page.getByRole("textbox", { name: `New name for ${A.name}` });
@@ -95,7 +95,7 @@ test("a console is renamed from its tab's menu, and the name is kept", async ({ 
   await expect(tab(page, A.id)).toContainText("Lounge PS5");
   // Focus is back on the tab, which is still the console on show, in its place.
   await expect(tab(page, A.id)).toBeFocused();
-  await expect(tab(page, A.id)).toHaveAttribute("aria-current", "page");
+  await expect(tab(page, A.id)).toHaveAttribute("aria-current", "true");
   expect(await shown(page)).toEqual([A.id, B.id, C.id]);
   expect(await savedNames(page)).toEqual(["Lounge PS5", B.name, C.name]);
   await expect.poll(() => engineNames(engine)).toEqual(["Lounge PS5", B.name, C.name]);
@@ -117,7 +117,7 @@ test("a console is renamed from its tab's menu, and the name is kept", async ({ 
   const fieldC = page.getByRole("textbox", { name: `New name for ${C.name}` });
   await expect(fieldC).toHaveAttribute("placeholder", `PS5 (${C.host})`);
   await fieldC.fill("   ");
-  await page.getByTestId("console-tab-rename-editor").getByRole("button", { name: "Save" }).click();
+  await page.getByTestId("console-rename-editor").getByRole("button", { name: "Save" }).click();
   await expect(tab(page, C.id)).toContainText(`PS5 (${C.host})`);
   await expect.poll(() => engineNames(engine)).toEqual(["Lounge PS5", B.name, `PS5 (${C.host})`]);
 
@@ -128,75 +128,14 @@ test("a console is renamed from its tab's menu, and the name is kept", async ({ 
   expect(await shown(page)).toEqual([A.id, B.id, C.id]);
 });
 
-test("a console is renamed in Manage PS5s, and the tab follows", async ({ page }) => {
-  const engine = await open(page, [A, B]);
-  await expect(tab(page, A.id)).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
-
-  // The picker at the top of the sidebar.
-  await page.locator('[data-testid="roster-picker-trigger"]:visible').click();
-  await page.getByTestId("roster-manage").click();
-  const dialog = page.getByTestId("roster-manage-modal");
-  await expect(dialog).toBeVisible();
-
-  await dialog.getByRole("button", { name: `Rename ${B.name}` }).click();
-  const field = dialog.getByRole("textbox", { name: `New name for ${B.name}` });
-  await expect(field).toBeFocused();
-  await expect(field).toHaveValue(B.name);
-
-  // Escape closes the field, not the dialog.
-  await field.fill("Nope");
-  await page.keyboard.press("Escape");
-  await expect(field).toHaveCount(0);
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("button", { name: `Rename ${B.name}` })).toBeFocused();
-
-  await page.keyboard.press("Enter");
-  await field.fill("Study");
-  await shot(page, "desktop-manage-rename-field");
-  await page.keyboard.press("Enter");
-  await expect(dialog.getByTestId("roster-name")).toHaveText([A.name, "Study"]);
-  await expect(dialog.getByRole("button", { name: "Rename Study" })).toBeFocused();
-  await shot(page, "desktop-manage-renamed");
-
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-  await expect(tab(page, B.id)).toContainText("Study");
-  // The console on show is still the same one.
-  await expect(tab(page, A.id)).toHaveAttribute("aria-current", "page");
-  await expect.poll(() => engineNames(engine)).toEqual([A.name, "Study"]);
-});
-
 test.describe("phone", () => {
   test.use({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true });
 
   const wider = (page: Page) =>
     page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-  test("renaming from a tab fits the screen", async ({ page }) => {
-    const engine = await open(page, [A, B]);
-    await expect(tab(page, A.id)).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
-    await page.getByRole("button", { name: `Options for ${A.name}` }).and(page.locator(":visible")).tap();
-    await page.getByTestId("console-tab-menu").getByRole("menuitem", { name: "Rename" }).tap();
-
-    const editor = page.getByTestId("console-tab-rename-editor");
-    const box = (await editor.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(360);
-    expect(await wider(page)).toBeLessThanOrEqual(0);
-    // The buttons are big enough for a finger.
-    const save = (await editor.getByRole("button", { name: "Save" }).boundingBox())!;
-    expect(save.width).toBeGreaterThanOrEqual(28);
-    await shot(page, "phone-chip-rename-field");
-
-    await page.getByRole("textbox", { name: `New name for ${A.name}` }).fill("Lounge");
-    await editor.getByRole("button", { name: "Save" }).tap();
-    await expect(tab(page, A.id)).toContainText("Lounge");
-    await expect.poll(() => engineNames(engine)).toEqual(["Lounge", B.name]);
-    await shot(page, "phone-chip-renamed");
-  });
-
   test("renaming in Manage PS5s fits the screen", async ({ page }) => {
-    const engine = await open(page, [A, B], "/more");
+    const engine = await open(page, [A, B]);
     await page.locator('[data-testid="roster-picker-trigger"]:visible').tap();
     await page.getByTestId("roster-manage").tap();
     const dialog = page.getByTestId("roster-manage-modal");

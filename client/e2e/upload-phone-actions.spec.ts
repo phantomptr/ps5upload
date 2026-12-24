@@ -78,7 +78,7 @@ for (const viewport of [
       const bar = page.getByTestId("upload-actions");
       await expect(bar).toHaveAttribute("data-compact", "");
       // The main action and ⋯, in one row.
-      const main = bar.getByTestId("upload-stream-install");
+      const main = bar.getByTestId("upload-install");
       await expect(main).toBeVisible();
       await expect(bar.getByRole("button", { name: "More actions" })).toBeVisible();
       await expect(bar.getByRole("button", { name: "Change source" })).toHaveCount(0);
@@ -146,7 +146,7 @@ for (const viewport of [
     await open(page);
     const bar = page.getByTestId("upload-actions");
     await expect(bar).not.toHaveAttribute("data-compact", "");
-    for (const name of ["Change source", "Add to queue", "Upload & install", "Stream & install"]) {
+    for (const name of ["Change source", "Add to queue", "More actions", "Install"]) {
       await expect(bar.getByRole("button", { name, exact: true })).toBeVisible();
     }
   });

@@ -36,12 +36,9 @@ export function useRedeployWhy(host: string | null | undefined): RedeployWhy | u
 export function redeployWhyText(tr: Translator, why: RedeployWhy | undefined, now = Date.now()): string | null {
   if (!why) return null;
   switch (why.kind) {
+    // The way it is unless someone switched it on: "Send it again" beside it says enough.
     case "setting-off":
-      return tr(
-        "reconnect_why_setting_off",
-        undefined,
-        "Not sent by itself: Reconnect automatically is off for this PS5 (Settings for this PS5).",
-      );
+      return null;
     case "busy":
       return tr(
         "reconnect_why_busy",

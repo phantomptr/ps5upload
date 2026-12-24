@@ -228,7 +228,7 @@ function useClock(active: boolean): number {
 
 /** The summary of the task store and the queues, refreshed by the shared clock while anything in
  *  it depends on time (always while `live`: the open panel). */
-function useActivitySummary(live = false): { summary: ActivitySummary; now: number } {
+export function useActivitySummary(live = false): { summary: ActivitySummary; now: number } {
   const tasks = useTaskStore((s) => s.tasks);
   const seen = useActivityPanel((s) => s.seen);
   const sessionStart = useActivityPanel((s) => s.sessionStart);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fsKeyAction, keysBelongElsewhere, nextSort, normalizeTypedPath, sortEntries } from "./fsBrowse";
+import { fsKeyAction, keysBelongElsewhere, nextSort, normalizeTypedPath, pathSuggestions, sortEntries } from "./fsBrowse";
 
 describe("keysBelongElsewhere", () => {
   // Just enough of an element: its tag and which of the selectors it sits inside.
@@ -104,10 +104,17 @@ describe("fsKeyAction", () => {
   });
 });
 
+describe("pathSuggestions", () => {
+  it("lists each folder once, in the order given", () => {
+    expect(pathSuggestions(["/a", "/b"], ["/b", "/c"], ["/data", "/a"])).toEqual(["/a", "/b", "/c", "/data"]);
+  });
+});
+
 describe("normalizeTypedPath", () => {
   it("accepts absolute paths and tidies slashes", () => {
     expect(normalizeTypedPath(" /data//homebrew/ ")).toBe("/data/homebrew");
     expect(normalizeTypedPath("/")).toBe("/");
-    expect(normalizeTypedPath("data")).toBeNull();
+    expect(normalizeTypedPath("data/homebrew")).toBe("/data/homebrew");
+    for (const no of ["", "  ", "C:\\games", "smb://nas/games"]) expect(normalizeTypedPath(no)).toBeNull();
   });
 });

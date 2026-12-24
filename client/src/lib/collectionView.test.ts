@@ -110,6 +110,17 @@ describe("viewing the collection", () => {
     expect(ids({ kind: "all" })).toHaveLength(7);
   });
 
+  it("filters by firmware only while the console's is known", () => {
+    const newer = games.map((g, i) =>
+      i === 1 ? { ...g, locations: [{ ...loc("pkg", "base"), pkg: { kind: "base", min_fw: "12.00" } }] } : g,
+    ) as CollectionGame[];
+    const ids = (consoleFw: string | null) =>
+      viewGames(newer, q({ console: "firmware", consoleFw })).map((g) => g.game_id);
+    expect(ids("9.60")).toEqual(["PPSA01234"]);
+    // Asleep: every game, not a blank grid.
+    expect(ids(null)).toHaveLength(newer.length);
+  });
+
   it("filters by what a copy is, by duplicates and by platform", () => {
     expect(
       viewGames(games, q({ filter: "mount" })).map((g) => g.game_id),

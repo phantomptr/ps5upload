@@ -7,7 +7,7 @@ import { SendHelperButton } from "../../components/SendHelperButton";
 import { formatCode, playerColor } from "../../lib/joinProtocol";
 import { useTr } from "../../state/lang";
 import { RP_BITRATES, useRemotePlayStore } from "../../state/remotePlay";
-import { useRpQualityStore } from "../../state/rpQuality";
+import { above720, useRpQualityStore } from "../../state/rpQuality";
 import { PictureHereToggle, PlayOnTvNote } from "./PictureHere";
 import { FriendsPs5s } from "./FriendsPs5s";
 import { QrCode } from "./PhonePads";
@@ -198,7 +198,8 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   );
 }
 
-/** The TV, as the friend will see it: "Who's using this controller?" with Quick Play picked. */
+/** The TV, as the friend will see it: "Who's using this controller?" with Add User picked (the first
+ *  of the row; Play quickly is in its menu). */
 function TvHint() {
   const tr = useTr();
   return (
@@ -206,11 +207,11 @@ function TvHint() {
       <div className="rounded-md border-4 border-neutral-700 bg-gradient-to-b from-slate-800 to-slate-950 p-2 text-white">
         <p className="mb-2 text-center text-[10px] text-white/80">{tr("pt_tv_who", undefined, "Who's using this controller?")}</p>
         <div className="flex justify-center gap-1.5">
-          <span className="h-7 w-7 rounded-full bg-white/20" />
-          <span className="h-7 w-7 rounded-full bg-white/20" />
           <span className="flex h-7 items-center rounded-full bg-white px-2 text-[9px] font-semibold text-black ring-2 ring-sky-400">
-            {tr("pt_tv_quick", undefined, "Quick Play")}
+            {tr("room_ps5_add_user", undefined, "Add user")}
           </span>
+          <span className="h-7 w-7 shrink-0 rounded-full bg-white/20" />
+          <span className="h-7 w-7 shrink-0 rounded-full bg-white/20" />
         </div>
       </div>
       <div className="mx-auto h-1.5 w-12 rounded-b bg-neutral-700" />
@@ -687,6 +688,9 @@ export function PlayTogetherPanel({
   const lower = lowerForAll(state.guests, RP_BITRATES);
   const [lowerSeen, setLowerSeen] = useState<Set<number>>(() => new Set());
   const hasStream = useRemotePlayStore((s) => !!s.stream);
+  // A slow friend: 720p in one press, for this session (Settings keep what the host chose).
+  const can720 = useRemotePlayStore((s) => !!s.stream && above720(s));
+  const switching = useRpQualityStore((s) => !!s.switching);
   const lowerOffer = lower && !lowerSeen.has(lower.guest.id) ? lower : null;
   // The system share sheet (Messages, WhatsApp…), where the device has one: phones mostly.
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -1027,7 +1031,7 @@ export function PlayTogetherPanel({
           <Step n={3} title={tr("pt_step_tv", undefined, "On the TV")}>
             <TvHint />
             <p className="text-xs text-[var(--color-muted)]">
-              {tr("pt_step_tv_quick", undefined, "Each player presses PS and chooses Quick Play. You don't need to do anything.")}
+              {tr("pt_step_tv_add", undefined, "Each player presses PS and chooses Add User › Play quickly. You don't need to do anything.")}
             </p>
             <p className="text-xs text-[var(--color-muted)]">
               {tr(
@@ -1209,7 +1213,36 @@ export function PlayTogetherPanel({
         </div>
       )}
 
-      {slow && !lowerOffer && (
+      {slow && !lowerOffer && can720 && (
+        <div data-testid="pt-slow">
+          <Callout
+            tone="warn"
+            title={tr(
+              "pt_slow",
+              { name: friendName(tr, slow.name), ms: Math.round(slow.rttMs ?? 0) },
+              `${friendName(tr, slow.name)}'s connection is slow (${Math.round(slow.rttMs ?? 0)} ms).`,
+            )}
+            action={
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={switching}
+                onClick={() => void useRpQualityStore.getState().switchTo720()}
+                data-testid="pt-slow-720"
+              >
+                {tr("rp_busy_net_switch", undefined, "Switch to 720p")}
+              </Button>
+            }
+          >
+            {tr(
+              "pt_slow_720_body",
+              undefined,
+              "720p is smoother for everyone. The picture restarts for a few seconds and everyone keeps their place.",
+            )}
+          </Callout>
+        </div>
+      )}
+      {slow && !lowerOffer && !can720 && (
         <div data-testid="pt-slow">
           <Callout
             tone="warn"

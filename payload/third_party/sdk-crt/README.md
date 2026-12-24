@@ -20,6 +20,10 @@ Our changes, all in `ps5upload.patch`:
    `kernel_copyin`/`kernel_copyout`, and each look into the process cache, holds a small lock. A
    waiter takes it over only from a holder that is stuck (the same one for about 2 s). They all aim one shared pipe, and `dlopen()` reads the kernel from any thread.
 4. **`mdbg_memop` always puts the credentials back** once it started to change them (`mdbg.c`).
+5. **Taken early from the SDK's development version** (drop them at the next SDK release): the kernel
+   offsets for FW 14.23, 14.40 and 14.42, and `kernel_proc_copyin`/`kernel_proc_copyout` ending at
+   `len` (the last page's piece could run past it), and libraries closing without reading list entries
+   already freed (`rtld.c`). With these the copy equals the SDK's master of 2026-12-23 (dfcd88c5) plus 1-4.
 
 `scripts/update-ps5-sdk.sh` does this check on every SDK bump: it re-vendors `crt/` and
 re-applies the patch when upstream changed it, and stops if the patch no longer applies.

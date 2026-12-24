@@ -15,8 +15,8 @@ export function CaptureSortSelect({ value, onChange }: {
         onChange={(e) => onChange(e.target.value as CaptureSort)}
         aria-label={tr("collection.sort", undefined, "Sort")}
       >
-        <option value="newest">{tr("captures_sort_newest", undefined, "Date: Newest first")}</option>
-        <option value="oldest">{tr("captures_sort_oldest", undefined, "Date: Oldest first")}</option>
+        <option value="newest">{tr("picker_sort_newest", undefined, "Newest first")}</option>
+        <option value="oldest">{tr("captures_oldest_first", undefined, "Oldest first")}</option>
         <option value="smallest">{tr("collection.sort.size_asc", undefined, "Size (smallest first)")}</option>
         <option value="biggest">{tr("collection.sort.size_desc", undefined, "Size (largest first)")}</option>
       </select>

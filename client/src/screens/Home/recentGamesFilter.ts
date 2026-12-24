@@ -10,7 +10,7 @@ export type RecentFilter = "all" | "missing" | { host: string };
 export type StatesByHost = Record<string, Record<string, GameConsoleState> | undefined>;
 
 /**
- * The Home "Recent games" row: the Collection's newest games, optionally
+ * The Home "Recently added" row: the Collection's newest games, optionally
  * narrowed to the ones a console has, or the ones none of the read consoles
  * has. Only consoles that were actually read count; one never read this
  * session can't say a game is missing.

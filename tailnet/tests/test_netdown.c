@@ -256,7 +256,8 @@ static void test_node(void)
 	CHECK(down == 1);
 	CHECK(tn_test_sock_live() == 0); /* UDP, control: every socket closed */
 	CHECK(ev_down_err == 163 && strstr(ev_down_text, "udp receive") != NULL);
-	tn_get_status(c, &st, NULL, 0);
+	/* The data plane closed the sockets; the control thread says "paused" when it gets there. */
+	WAIT_FOR((tn_get_status(c, &st, NULL, 0), st.state == TN_ST_PAUSED), 3000);
 	CHECK(st.state == TN_ST_PAUSED);
 	/* nothing opens while down, even with the fault gone (no self-resume here) */
 	tn_test_sock_fault(0, 0);

@@ -23,6 +23,10 @@
 //!     a near-certain PS5-with-our-payload signal. Keeps discovery
 //!     working when the LAN has mDNS suppressed (some routers/APs
 //!     intentionally drop multicast).
+//!   - For a search someone asked for (`ask_consoles`), the PS5's own discovery question
+//!     (`crate::ddp::find_all`, UDP 9302) goes to each local subnet: a PS5 answers it awake or
+//!     asleep, before anything of ours runs there, with its name. The three above cannot see a
+//!     console that has only just been jailbroken. Its loader is never touched for this.
 //!
 //! What we deliberately do NOT do:
 //!   - Run a continuous mDNS browser. Discovery is a one-shot the
@@ -113,6 +117,12 @@ mod confidence {
     /// running on that host — even stronger than the loader port,
     /// because nothing else binds 9120.
     pub const PAYLOAD_PORT_OPEN: u8 = 70;
+    /// :9120 and nothing else, while real PS5s on these networks answered by name: more likely
+    /// another machine that happens to use the port (a k3s node was one). Still shown, as a maybe:
+    /// a PS5 with Remote Play switched off does not answer.
+    pub const PORT_ONLY_BESIDE_PS5S: u8 = 40;
+    /// The console answered Sony's own discovery as a PS5: it is one.
+    pub const SAYS_PS5: u8 = 100;
     /// `_sonic-loader._tcp` mDNS service type seen for this host —
     /// a PS5-homebrew-specific advertisement that strongly indicates
     /// a jailbroken console.
@@ -161,6 +171,12 @@ pub struct DiscoveredHost {
     pub confidence: u8,
     /// `confidence >= confidence::HIGH_THRESHOLD`.
     pub likely_ps5: bool,
+    /// What the console said of its power when it was asked (`ask_consoles`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power: Option<crate::ddp::Power>,
+    /// The console's own id in discovery, the same at every address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
 }
 
 /// What a run looks for.
@@ -171,6 +187,8 @@ pub struct DiscoverOptions {
     /// More /24 networks to sweep, for an engine whose own interfaces are not on the consoles'
     /// LAN (Docker without host networking). `[192, 168, 1]` is 192.168.1.0/24.
     pub extra_subnets: Vec<[u8; 3]>,
+    /// Ask the consoles themselves too (a broadcast): only for a search someone asked for.
+    pub ask_consoles: bool,
 }
 
 /// The result, shaped the way the Connection screen has always read it.
@@ -218,7 +236,19 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
         .unwrap_or(DEFAULT_TIMEOUT)
         .clamp(Duration::from_secs(1), MAX_TIMEOUT);
 
-    let (accum, mdns_error) = browse_mdns(budget);
+    // Beside the mDNS listening, which takes longer than this does.
+    let (asked, (accum, mdns_error)) = std::thread::scope(|s| {
+        let asked = opts
+            .ask_consoles
+            .then(|| s.spawn(|| crate::ddp::find_all(budget.min(crate::ddp::FIND_WAIT))));
+        let heard = browse_mdns(budget);
+        (
+            asked
+                .map(|h| h.join().unwrap_or_default())
+                .unwrap_or_default(),
+            heard,
+        )
+    });
     let mdns = mdns_error.is_none() && cfg!(feature = "mdns");
 
     // Probe and score BEFORE deciding whether to sweep: the right signal is "did mDNS find a PS5
@@ -264,6 +294,19 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
         }
     }
 
+    merge_asked(&mut candidates, asked, |ip| {
+        tcp_probe(IpAddr::V4(ip), PS5_AVA1_PORT)
+    });
+    candidates.retain(|c| {
+        let open = c.host_id.is_none() && (c.loader_port_open || c.payload_port_open);
+        let fake = open && c.ip.parse().is_ok_and(answers_everything);
+        if fake {
+            crate::core_log!("[discover] {} answers on every port: not a console", c.ip);
+        }
+        !fake
+    });
+    doubt_port_only(&mut candidates);
+
     // Highest confidence first; by IP within that, so rows don't shuffle between runs.
     candidates.sort_by(|a, b| {
         b.confidence
@@ -284,6 +327,65 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
             .iter()
             .map(|p| format!("{}.{}.{}.0/24", p[0], p[1], p[2]))
             .collect(),
+    }
+}
+
+/// Adds what the consoles said of themselves: to the row their address already has, or as a row of
+/// their own. `helper_runs` asks a new awake one's helper port; its loader is left alone.
+fn merge_asked(
+    candidates: &mut Vec<DiscoveredHost>,
+    asked: Vec<(Ipv4Addr, crate::ddp::DdpStatus)>,
+    helper_runs: impl Fn(Ipv4Addr) -> bool,
+) {
+    use crate::ddp::{Power, CODE_AWAKE, CODE_STANDBY};
+    for (ip, said) in asked {
+        let ip_str = ip.to_string();
+        let power = match said.code {
+            CODE_AWAKE => Some(Power::Awake),
+            CODE_STANDBY => Some(Power::Rest),
+            _ => None,
+        };
+        let name = Some(said.host_name.trim().to_string()).filter(|n| !n.is_empty());
+        let host_id = Some(said.host_id.trim().to_string()).filter(|id| !id.is_empty());
+        let at = candidates
+            .iter()
+            .position(|c| c.ip == ip_str || c.all_ips.contains(&ip_str));
+        let i = at.unwrap_or_else(|| {
+            candidates.push(DiscoveredHost {
+                ip: ip_str.clone(),
+                hostname: None,
+                all_ips: vec![ip_str],
+                services: Vec::new(),
+                loader_port_open: false,
+                payload_port_open: power != Some(Power::Rest) && helper_runs(ip),
+                confidence: 0,
+                likely_ps5: false,
+                power: None,
+                host_id: None,
+            });
+            candidates.len() - 1
+        });
+        let c = &mut candidates[i];
+        // The name set on the console beats what a homebrew service announces.
+        c.hostname = name.or(c.hostname.take());
+        c.power = power;
+        c.host_id = host_id;
+        c.confidence = confidence::SAYS_PS5;
+        c.likely_ps5 = true;
+    }
+}
+
+/// Where PS5s answered for themselves, a host known by our port alone is only a maybe.
+fn doubt_port_only(candidates: &mut [DiscoveredHost]) {
+    if !candidates.iter().any(|c| c.host_id.is_some()) {
+        return;
+    }
+    for c in candidates {
+        if c.host_id.is_none() && c.power.is_none() && c.confidence == confidence::PAYLOAD_PORT_OPEN
+        {
+            c.confidence = confidence::PORT_ONLY_BESIDE_PS5S;
+            c.likely_ps5 = false;
+        }
     }
 }
 
@@ -402,6 +504,8 @@ fn probe_and_score_accum(accum: BTreeMap<String, CandidateAccumulator>) -> Vec<D
                     payload_port_open,
                     confidence,
                     likely_ps5: confidence >= confidence::HIGH_THRESHOLD,
+                    power: None,
+                    host_id: None,
                 }
             },
         )
@@ -417,6 +521,30 @@ fn tcp_probe(ip: IpAddr, port: u16) -> bool {
     }
     crate::loader_gate::note_connect(&ip.to_string(), port, "network scan");
     TcpStream::connect_timeout(&SocketAddr::new(ip, port), PROBE_TIMEOUT).is_ok()
+}
+
+/// Ports no console, router or computer listens on.
+const NOBODYS_PORTS: [u16; 2] = [47_113, 58_317];
+
+/// Whether whatever is at `ip` takes a connection on any port, also on ones nobody uses: a VPN's own
+/// server does (Proton's 10.2.0.1), then never says a word. With both our ports "open" the search
+/// took it for a PS5, and sends to it ended in "the loader is stuck".
+pub fn answers_everything(ip: IpAddr) -> bool {
+    answers_on_all(ip, &NOBODYS_PORTS)
+}
+
+fn answers_on_all(ip: IpAddr, ports: &[u16]) -> bool {
+    std::thread::scope(|s| {
+        let asked: Vec<_> = ports
+            .iter()
+            .map(|&port| {
+                s.spawn(move || {
+                    TcpStream::connect_timeout(&SocketAddr::new(ip, port), PROBE_TIMEOUT).is_ok()
+                })
+            })
+            .collect();
+        asked.into_iter().all(|t| t.join().unwrap_or(false))
+    })
 }
 
 /// Every usable local IPv4: private and link-local only, since those are same-LAN reachable and a
@@ -615,6 +743,109 @@ mod tests {
         );
         assert!(crate::payload_lifecycle::port_is_open(&addr, PROBE_TIMEOUT));
         assert_eq!(loader.connections(), 3);
+    }
+
+    #[test]
+    fn an_address_that_takes_every_connection_is_told_from_a_host_with_open_ports() {
+        let a = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (pa, pb) = (
+            a.local_addr().unwrap().port(),
+            b.local_addr().unwrap().port(),
+        );
+        let here: IpAddr = "127.0.0.1".parse().unwrap();
+        assert!(answers_on_all(here, &[pa, pb]));
+        drop(b);
+        assert!(!answers_on_all(here, &[pa, pb]));
+        // This computer listens on neither of them.
+        assert!(!answers_everything(here));
+    }
+
+    #[test]
+    fn a_host_with_only_our_port_is_a_maybe_once_real_ps5s_answered() {
+        let host = |ip: &str, confidence, id: Option<&str>| DiscoveredHost {
+            ip: ip.into(),
+            hostname: None,
+            all_ips: vec![ip.into()],
+            services: vec![],
+            loader_port_open: confidence > 70,
+            payload_port_open: true,
+            confidence,
+            likely_ps5: true,
+            power: None,
+            host_id: id.map(Into::into),
+        };
+        // Nobody answered (no broadcast here): the port is all there is to go by.
+        let mut alone = vec![host("192.168.1.2", 70, None)];
+        doubt_port_only(&mut alone);
+        assert!(alone[0].likely_ps5);
+        let mut rows = vec![
+            host("192.168.1.2", 70, None),
+            host("192.168.1.3", 100, None), // its loader answers too
+            host("192.168.1.4", 100, Some("AA")),
+        ];
+        doubt_port_only(&mut rows);
+        assert_eq!(
+            rows.iter().map(|c| c.likely_ps5).collect::<Vec<_>>(),
+            [false, true, true]
+        );
+        assert_eq!(rows[0].confidence, 40);
+    }
+
+    #[test]
+    fn a_console_that_answers_discovery_is_a_row_of_its_own_or_names_the_one_it_has() {
+        use crate::ddp::{DdpStatus, Power};
+        let said = |code, name: &str, id: &str| DdpStatus {
+            code,
+            host_name: name.into(),
+            host_id: id.into(),
+            host_type: "PS5".into(),
+            ..Default::default()
+        };
+        let mut rows = vec![DiscoveredHost {
+            ip: "192.168.1.20".into(),
+            hostname: None,
+            all_ips: vec!["192.168.1.20".into()],
+            services: vec![],
+            loader_port_open: true,
+            payload_port_open: true,
+            confidence: 70,
+            likely_ps5: true,
+            power: None,
+            host_id: None,
+        }];
+        let probed = Mutex::new(Vec::new());
+        merge_asked(
+            &mut rows,
+            vec![
+                (
+                    Ipv4Addr::new(192, 168, 1, 20),
+                    said(200, "Living Room", "AA"),
+                ),
+                (Ipv4Addr::new(192, 168, 1, 30), said(200, "PS5-123", "BB")),
+                (Ipv4Addr::new(192, 168, 1, 40), said(620, "", "CC")),
+            ],
+            |ip| {
+                probed.lock().unwrap().push(ip);
+                false
+            },
+        );
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].hostname.as_deref(), Some("Living Room"));
+        assert!(rows[0].payload_port_open && rows[0].loader_port_open);
+        // The fresh PS5: found with nothing of ours on it.
+        assert_eq!(rows[1].hostname.as_deref(), Some("PS5-123"));
+        assert_eq!(rows[1].power, Some(Power::Awake));
+        assert_eq!(rows[1].host_id.as_deref(), Some("BB"));
+        assert!(rows[1].likely_ps5 && !rows[1].payload_port_open);
+        // Asleep: nothing is probed there.
+        assert_eq!(rows[2].power, Some(Power::Rest));
+        assert_eq!(
+            *probed.lock().unwrap(),
+            vec![Ipv4Addr::new(192, 168, 1, 30)]
+        );
+        let v = serde_json::to_value(&rows[1]).unwrap();
+        assert_eq!(v["power"], "awake");
     }
 
     #[test]

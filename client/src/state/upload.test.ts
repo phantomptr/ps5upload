@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { isImagePath, payloadCanMountImage, useUploadStore } from "./upload";
+import { destinationVolumeFor, isImagePath, payloadCanMountImage, useUploadStore } from "./upload";
 import { useConnectionStore } from "./connection";
 import type { PickedSource } from "./upload";
 
@@ -79,6 +79,33 @@ describe("switchToHost — per-console upload draft is preserved", () => {
     setActiveHost("192.168.50.10");
     up().switchToHost("192.168.50.20");
     expect(up().source?.path).toBe("/b/other.bin");
+  });
+
+  it("each console starts with the drive and folder last chosen for it", () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) },
+    });
+    vi.stubGlobal("localStorage", window.localStorage);
+    try {
+      setActiveHost("192.168.60.10");
+      up().chooseDestination("/mnt/ext1", "exfat");
+      expect(destinationVolumeFor("192.168.60.10")).toBe("/mnt/ext1");
+
+      // One nobody has chosen for: no drive of its own.
+      up().switchToHost("192.168.60.20");
+      setActiveHost("192.168.60.20");
+      expect(up().destinationVolume).toBeNull();
+      up().chooseDestination("/mnt/usb0", "homebrew");
+
+      up().switchToHost("192.168.60.10");
+      setActiveHost("192.168.60.10");
+      expect([up().destinationVolume, up().destinationSubpath]).toEqual(["/mnt/ext1", "exfat"]);
+      // Known without opening it, too (a game's page sending to another PS5).
+      expect(destinationVolumeFor("192.168.60.20")).toBe("/mnt/usb0");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("is a no-op when the target is the same console (port-stripped)", () => {

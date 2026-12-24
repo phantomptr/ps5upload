@@ -484,12 +484,36 @@ async fn the_engine_asks_before_a_risky_tool_and_a_no_stops_it() {
         "requestState": result["requestState"],
         "inputResponses": {"confirm": {"action": "decline"}},
     });
+    // A person takes a moment; an answer in no time is the app's own (below).
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let refused = ask_power(&server, "reboot", no).await;
     let result = &refused.body["result"];
     assert_eq!(result["resultType"], "complete");
     assert_eq!(result["isError"], true);
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("said no"), "{text}");
+}
+
+/// #1315: an AI app that refused by itself, within a millisecond, was reported as the user's no.
+#[tokio::test]
+async fn a_no_in_no_time_is_the_apps_own_and_not_the_users() {
+    let server = server();
+    for reply in [
+        json!({"action": "decline"}),
+        json!({"action": "accept", "content": {"confirm": false}}),
+    ] {
+        let asked = ask_power(&server, "reboot", json!({})).await;
+        let back = json!({
+            "requestState": asked.body["result"]["requestState"],
+            "inputResponses": {"confirm": reply},
+        });
+        let answer = ask_power(&server, "reboot", back).await;
+        let result = &answer.body["result"];
+        assert_eq!(result["isError"], true, "it must not run: {result}");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("did not refuse"), "{text}");
+        assert!(!text.contains("said no"), "{text}");
+    }
 }
 
 #[tokio::test]
@@ -3950,4 +3974,34 @@ async fn package_name_and_convert_tools_send_what_their_routes_read() {
     assert_eq!(hints("convert_archive_free_check"), (true, false));
     assert_eq!(hints("install_pkg_rename"), (false, true));
     assert_eq!(hints("convert_ampr_emu_to_console"), (false, true));
+}
+
+/// A question for a call that is refused anyway would waste the person's yes.
+#[tokio::test]
+async fn a_request_that_is_refused_anyway_is_not_asked_about_first() {
+    let server = server();
+    for path in ["/api/mcp/access", "/api/x/../y"] {
+        let params = json!({
+            "name": "api_request",
+            "arguments": {"method": "PUT", "path": path},
+            "_meta": {
+                META_PROTOCOL_VERSION: MODERN_VERSION,
+                META_CLIENT_CAPABILITIES: {"elicitation": {"form": {}}},
+            },
+        });
+        let headers = [
+            ("MCP-Protocol-Version", MODERN_VERSION),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "api_request"),
+        ];
+        let answer = server
+            .post(
+                &headers,
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}),
+            )
+            .await;
+        let result = &answer.body["result"];
+        assert_eq!(result["isError"], true, "{path}: {result}");
+        assert!(result.get("inputRequests").is_none(), "{path}: {result}");
+    }
 }

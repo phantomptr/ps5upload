@@ -84,7 +84,7 @@ export function PackageFitLine({ fit, onMakeImage }: { fit: PackageFit; onMakeIm
         </div>
         {onMakeImage && (
           <div>
-            <Button size="sm" variant="secondary" onClick={onMakeImage} data-testid="make-image-instead">
+            <Button size="sm" variant="primary" onClick={onMakeImage} data-testid="make-image-instead">
               {tr("fpkg.makeImageInstead", undefined, "Make a game image instead")}
             </Button>
           </div>

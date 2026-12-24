@@ -778,6 +778,8 @@ impl World for Live {
             crate::save_backup::enc(console)
         ))
         .is_ok()
+            // Its helper answers for a while after it was sent to rest.
+            && !crate::falls_asleep::resting(console)
     }
 
     fn wake(&self, console: &str) -> Result<(), String> {

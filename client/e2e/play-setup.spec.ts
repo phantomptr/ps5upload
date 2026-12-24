@@ -230,19 +230,17 @@ test("the checklist ticks steps by itself and does the ones it can", async ({ pa
   for (const k of ["connect", "user", "account", "signin"]) {
     await expect(step(k)).toHaveAttribute("data-state", "ok", { timeout: 15_000 });
   }
-  // Remote Play is off: the open step, with the button that turns it on.
+  // Remote Play is off: the open step, with one button that turns it on, allows it for this user
+  // (firmware 10.00 and later) and pairs.
   await expect(step("service")).toHaveAttribute("data-state", "todo");
-  await step("service").getByRole("button", { name: "Turn on" }).click();
-  // The console also asks per user on this firmware: Allow, then it ticks.
-  await step("service").getByRole("button", { name: "Allow" }).click();
+  await step("service").getByRole("button", { name: "Turn on and pair" }).click();
   await expect(step("service")).toHaveAttribute("data-state", "ok");
   expect(c.enabled).toEqual(["service", "user"]);
 
   // Rest mode is optional (only for starting Play while the PS5 sleeps): never the step in the way.
   await expect(step("rest")).toHaveAttribute("data-state", "optional");
 
-  // Pair, right here.
-  await page.getByTestId("play-setup-pair").click();
+  // Paired by the same press.
   await expect(step("pair")).toHaveAttribute("data-state", "ok");
   expect(c.paired).toBe(1);
   await expect(step("play")).toHaveAttribute("data-state", "todo");
@@ -252,6 +250,52 @@ test("the checklist ticks steps by itself and does the ones it can", async ({ pa
   await page.getByRole("navigation").first().locator('a[href="/home"]').first().click();
   await expect(page.getByTestId("home-play")).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
   await expect(page.getByTestId("home-play-start")).toBeVisible();
+  // No game played yet: no picture on the card, and no stand-in for one.
+  await expect(page.getByTestId("home-play-art")).toHaveCount(0);
+});
+
+test("an offline user gets an account ID right here, after a yes; nothing to make up", async ({ page }) => {
+  const c = await consoleHalfSetUp(page);
+  c.readiness = { ...c.readiness, account_uid: 0, account_id_raw: 0, account_type: "" };
+  const writes: unknown[] = [];
+  await page.route(
+    (u) => u.pathname === "/api/profile/info" || u.pathname === "/api/profile/activate",
+    async (route) => {
+      const activate = new URL(route.request().url()).pathname.endsWith("/activate");
+      if (activate) {
+        writes.push(route.request().postDataJSON());
+        c.readiness = { ...c.readiness, account_uid: 0x10000000, account_id_raw: 1, account_type: "np" };
+      }
+      const id = writes.length ? "0x000000000000ab12" : "0x0";
+      const body = activate
+        ? { ok: true, id }
+        : {
+            ok: true,
+            uid: 0x10000000,
+            uid_hex: "0x10000000",
+            username: "Alice",
+            users: [{ uid: 0x10000000, uid_hex: "0x10000000", username: "Alice" }],
+            slots: [{ slot: 1, name: "Alice", type: "", flags: 0, id, activated: false, offline_activated: false }],
+          };
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+    },
+  );
+  await page.goto("/play/setup", { waitUntil: "domcontentloaded" });
+  const step = page.locator('[data-step="account"]');
+  await expect(step).toHaveAttribute("data-state", "todo", { timeout: 30_000 });
+  await step.getByTestId("play-setup-give-id").click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("Saves made from now on are tied to this ID");
+  await expect(ask).toContainText("region-locked market");
+  // No: nothing is written.
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  expect(writes).toEqual([]);
+  await step.getByTestId("play-setup-give-id").click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Give Alice an ID" }).click();
+  await expect(step).toHaveAttribute("data-state", "ok");
+  expect(writes).toHaveLength(1);
+  await expect(page.getByTestId("play-setup")).toContainText("Alice's account ID is 0xab12");
+  await expect(page.getByTestId("play-setup-given-copy")).toBeVisible();
 });
 
 test("a step ticks by itself when the console changes", async ({ page }) => {

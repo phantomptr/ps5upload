@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUp, Clock, Folder } from "lucide-react";
 
-import { fsListDir } from "../../api/ps5";
+import { fsListDir, isPathMissingError } from "../../api/ps5";
 import { recentDestinations } from "../../lib/moveTo";
 import { useTr } from "../../state/lang";
 import { consoleParentDir as parentDir } from "../../lib/consolePath";
@@ -37,7 +37,7 @@ export function DestButton({
 /**
  * Browse the console's folders to pick one: recent destinations, Up, and the folders inside the
  * one picked. Shared by Move to… and Extract's "Extract to". `onListError` says whether the
- * folder shown could be opened (null when it could).
+ * folder shown could be opened (null when it could), and whether that is because it isn't there.
  */
 export function ConsoleFolderBrowser({
   open,
@@ -52,7 +52,7 @@ export function ConsoleFolderBrowser({
   addr: string;
   dest: string;
   onDest: (path: string) => void;
-  onListError?: (error: string | null) => void;
+  onListError?: (error: string | null, missing?: boolean) => void;
 }) {
   const tr = useTr();
   const [dirs, setDirs] = useState<string[] | null>(null);
@@ -76,7 +76,7 @@ export function ConsoleFolderBrowser({
       .catch((e) => {
         if (!cancelled) {
           setDirs([]);
-          onListError?.(humanizeCaught(e));
+          onListError?.(humanizeCaught(e), isPathMissingError(e));
         }
       });
     return () => {

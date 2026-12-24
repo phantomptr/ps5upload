@@ -14,7 +14,7 @@ vi.mock("../api/ps5", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ps5")>();
   return {
     ...actual,
-    uploadQueueLoad: vi.fn(async () => ({ items: [], continueOnFailure: false })),
+    uploadQueueLoad: vi.fn(async () => ({ items: [] })),
     uploadQueueSave: vi.fn(async () => {}),
     startTransferFile: vi.fn(async () => "fresh-job"),
     jobStatus: vi.fn(async () => ({ status: "running" })),
@@ -102,7 +102,6 @@ describe("only one tab runs the queue", () => {
   it("a second tab shows the queue read-only: it adopts nothing, starts nothing and saves nothing", async () => {
     browserWithOtherTab(500); // the other tab's lease is fresh
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [
         { ...base, id: "run", status: "running", jobId: "J1", bytesSent: 5, totalBytes: 10 },
         { ...base, id: "wait", status: "pending", sourcePath: "/src/b.bin" },
@@ -143,7 +142,6 @@ describe("only one tab runs the queue", () => {
   it("takes the queue over when the other tab's lease has expired, and adopts the running job", async () => {
     browserWithOtherTab(60_000);
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "a", status: "running", jobId: "J1" }],
     } as never);
     let polls = 0;
@@ -163,7 +161,6 @@ describe("only one tab runs the queue", () => {
   it("never starts a fresh upload while the engine job of a reloaded item is still being looked up", async () => {
     browserWithOtherTab(null);
     vi.mocked(uploadQueueLoad).mockResolvedValueOnce({
-      continueOnFailure: false,
       items: [{ ...base, id: "a", status: "running", jobId: "J1" }],
     } as never);
     let release!: () => void;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { useRecentPathsStore } from "./recentPaths";
+import { STEP_MS, useRecentPathsStore } from "./recentPaths";
 
 /**
  * Recent-paths MRU is move-to-front + capped + per-store-singleton.
@@ -53,6 +53,30 @@ describe("useRecentPathsStore", () => {
     expect(useRecentPathsStore.getState().paths).toEqual([
       "/data/a",
       "/data/b",
+    ]);
+  });
+
+  it("keeps the folder reached, not the steps on the way to it", () => {
+    const s = useRecentPathsStore.getState();
+    s.push("/mnt/usb0/games", 1_000);
+    s.push("/user", 100_000);
+    s.push("/user/home", 102_000);
+    s.push("/user/home/1eb", 104_000);
+    s.push("/user/home/1eb/savedata", 106_000);
+    expect(useRecentPathsStore.getState().paths).toEqual(["/user/home/1eb/savedata", "/mnt/usb0/games"]);
+  });
+
+  it("keeps a folder the user stayed in, or had on the list already", () => {
+    const s = useRecentPathsStore.getState();
+    s.push("/data/homebrew", 0);
+    s.push("/data/homebrew/PPSA01234", STEP_MS + 1);
+    expect(useRecentPathsStore.getState().paths).toEqual(["/data/homebrew/PPSA01234", "/data/homebrew"]);
+    s.push("/data/homebrew", 100_000);
+    s.push("/data/homebrew/PPSA09999", 101_000);
+    expect(useRecentPathsStore.getState().paths).toEqual([
+      "/data/homebrew/PPSA09999",
+      "/data/homebrew",
+      "/data/homebrew/PPSA01234",
     ]);
   });
 

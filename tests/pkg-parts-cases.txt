@@ -8,6 +8,16 @@
 Game.pkg|ok|4|Game.pkg=0+30000 Game.pkg.0=30000+30000 Game.pkg.1=60000+30000 Game.pkg.2=90000+10000
 Game_0.pkg|ok|4|Game_0.pkg=0+30000 Game_1.pkg=30000+30000 Game_2.pkg=60000+30000 Game_3.pkg=90000+10000
 Game_00.pkg|ok|4|Game_00.pkg=0+30000 Game_01.pkg=30000+30000 Game_2.pkg=60000+30000 Game_003.pkg=90000+10000
+# counted from 1 or from 0, with two digits or more
+Game.pkg.001|ok|4|Game.pkg.001=0+30000 Game.pkg.002=30000+30000 Game.pkg.003=60000+30000 Game.pkg.004=90000+10000
+Game.pkg.00|ok|4|Game.pkg.00=0+30000 Game.pkg.01=30000+30000 Game.pkg.02=60000+30000 Game.pkg.03=90000+10000
+Game.pkg.001|ok|1|Game.pkg.001=0+100000
+# the joined package beside its parts is a package of its own, and so are they
+Game.pkg|ok|1|Game.pkg=0+100000 Game.pkg.001=0+50000 Game.pkg.002=50000+50000
+Game.pkg.001|ok|2|Game.pkg=0+100000 Game.pkg.001=0+50000 Game.pkg.002=50000+50000
+Game.pkg.001|pkg_part_missing: Game.pkg.002|1|Game.pkg.001=0+30000
+Game.pkg.001|pkg_part_missing: Game.pkg.003|2|Game.pkg.001=0+30000 Game.pkg.002=30000+30000 Game.pkg.004=90000+10000
+Game.pkg.001|pkg_part_size: Game.pkg.002|4|Game.pkg.001=0+30000 Game.pkg.002=30000+29000 Game.pkg.003=60000+30000 Game.pkg.004=90000+10000
 # a lone package, also one that was cut off: nothing says it had parts
 Game.pkg|ok|1|Game.pkg=0+100000
 Game.pkg|ok|1|Game.pkg=0+30000

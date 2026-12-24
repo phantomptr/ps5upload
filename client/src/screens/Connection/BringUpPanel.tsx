@@ -22,8 +22,10 @@ import { useHelperReplaceGuard } from "./useHelperReplaceGuard";
  * pre-helper bring-up playlist (kstuff/SMP), sends the helper, and waits for it
  * to come up — after which the auto-loader fires the post-helper chain. The
  * orchestration lives in state/bringUp; this is just the trigger + status.
+ *
+ * `primary`: this console has a bring-up playlist, so this is the step's main button.
  */
-export function BringUpPanel() {
+export function BringUpPanel({ primary = false }: { primary?: boolean }) {
   const tr = useTr();
   const host = useConnectionStore((s) => s.host);
   // This console's status only: another console's bring-up neither shows here nor blocks Run.
@@ -42,7 +44,7 @@ export function BringUpPanel() {
   const canRun = !!host.trim() && !running;
 
   return (
-    <section className="rounded-[var(--radius-panel)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] shadow-[var(--edge-highlight),var(--shadow-1)] mt-6 p-5">
+    <section className="rounded-[var(--radius-panel)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] shadow-[var(--edge-highlight),var(--shadow-1)] p-4">
       {replaceDialog}
       <header className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2">
@@ -53,9 +55,9 @@ export function BringUpPanel() {
             </h2>
             <p className="mt-0.5 text-xs text-[var(--color-muted)]">
               {tr(
-                "bringup_desc_v2",
+                "bringup_desc_v3",
                 undefined,
-                "For every boot, once your playlists are set up in Payloads: runs your bring-up playlist (kstuff, ShadowMount+…), sends the helper the same way step 2 does, then runs your auto-loader playlist.",
+                "For every boot, once your playlists are set up in Payloads: runs your bring-up playlist (kstuff, ShadowMount+…), sends the helper, then runs your auto-loader playlist.",
               )}
             </p>
             <p className="mt-1 text-xs text-[var(--color-muted)]">
@@ -74,7 +76,7 @@ export function BringUpPanel() {
           </div>
         </div>
         <Button
-          variant="primary"
+          variant={primary ? "primary" : "secondary"}
           size="sm"
           leftIcon={
             running ? <Spinner size={12} tone="inherit" /> : <Zap size={12} />

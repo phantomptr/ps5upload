@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PLAY_TAB_KEY, recallRoute, rememberRoute, staysOnConsoleSwitch } from "./consoleRoutes";
+import { PLAY_TAB_KEY, recallRoute, rememberRoute, routeAfterSwitch, setSwitchMode, staysOnConsoleSwitch } from "./consoleRoutes";
 
 describe("consoleRoutes", () => {
   // The node test environment has no localStorage: a minimal in-memory one.
@@ -56,5 +56,31 @@ describe("consoleRoutes", () => {
     expect(staysOnConsoleSwitch("/play/setup")).toBe(false);
     window.localStorage.setItem(PLAY_TAB_KEY, "mine");
     expect(staysOnConsoleSwitch("/play")).toBe(false);
+  });
+
+  it("a switch stays on the page and view on show", () => {
+    expect(routeAfterSwitch("/games", null)).toBeNull();
+    expect(routeAfterSwitch("/games", "/settings")).toBeNull();
+    expect(routeAfterSwitch("/payloads?tab=running", "/payloads?tab=send")).toBeNull();
+  });
+
+  it("one console's own things do not come along", () => {
+    // Opening a game on the other PS5 because its id was still in the address would be bad.
+    expect(routeAfterSwitch("/play?launch=PPSA00001", null)).toBe("/play");
+    expect(routeAfterSwitch("/payloads?tab=send&file=a.elf", "/home")).toBe("/payloads?tab=send");
+  });
+
+  it("the same page used there before comes back as it was left", () => {
+    expect(routeAfterSwitch("/files?path=/data/a", "/files?path=/mnt/usb0")).toBe("/files?path=/mnt/usb0");
+    expect(routeAfterSwitch("/files", "/files")).toBeNull();
+  });
+
+  it("the setting brings back the page last used with that console", () => {
+    setSwitchMode("last");
+    expect(routeAfterSwitch("/games", "/settings")).toBe("/settings");
+    expect(routeAfterSwitch("/games", null)).toBeNull();
+    expect(routeAfterSwitch("/connection", "/games")).toBeNull();
+    setSwitchMode("stay");
+    expect(routeAfterSwitch("/games", "/settings")).toBeNull();
   });
 });

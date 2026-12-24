@@ -122,10 +122,17 @@ export function keysBelongElsewhere(target: EventTarget | null): boolean {
   return !!el.closest('[role="dialog"],[role="menu"],[data-keys-own]');
 }
 
-/** Normalizes a typed path: absolute, single slashes, no trailing slash (except "/"). */
+/** Normalizes a typed path: absolute (a missing first slash is added), single slashes, no trailing
+ *  slash (except "/"). Null for what is no PS5 path: nothing, `C:\games`, `smb://nas`. */
 export function normalizeTypedPath(raw: string): string | null {
-  const t = raw.trim();
-  if (!t.startsWith("/")) return null;
+  const typed = raw.trim();
+  if (!typed || typed.includes("\\") || /^[a-z][a-z0-9+.-]*:/i.test(typed)) return null;
+  const t = `/${typed}`;
   const collapsed = t.replace(/\/+/g, "/");
   return collapsed.length > 1 ? collapsed.replace(/\/$/, "") : "/";
+}
+
+/** What the path box suggests: folders opened lately, pinned ones, then the drives, each once. */
+export function pathSuggestions(...lists: ReadonlyArray<readonly string[]>): string[] {
+  return [...new Set(lists.flat())];
 }

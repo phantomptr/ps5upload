@@ -1,8 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// #1011: the console tabs at the top of the window can be put in order (dragged, or moved from a
-// tab's menu), a console can be removed from its tab (after the usual question), and the "+"
-// that adds a console stays hidden with a single console, as before.
+// #1011: the consoles in the sidebar can be put in order (dragged, or moved from a row's menu), and
+// a console can be removed from its row (after the usual question).
 
 const A = { id: "console-a", name: "Living room", host: "192.168.0.5" };
 const B = { id: "console-b", name: "Office", host: "192.168.0.6" };
@@ -32,7 +31,7 @@ async function open(page: Page, profiles: (typeof A)[], strip = true) {
   }
   await expect(page.locator(`[data-console-id="${profiles[0].id}"]:visible`)).toHaveAttribute(
     "aria-current",
-    "page",
+    "true",
     { timeout: 30_000 },
   );
 }
@@ -46,10 +45,20 @@ const saved = (page: Page) =>
     KEY,
   );
 
-test("one console: no tab strip", async ({ page }) => {
-  await open(page, [A], false);
-  await expect(page.getByRole("button", { name: `Options for ${A.name}` })).toHaveCount(0);
-  await expect(page.locator("[data-console-strip]")).toHaveCount(0);
+test("one console: it is named once, with nothing to switch to", async ({ page }) => {
+  await open(page, [A]);
+  await expect(page.locator("[data-console-id]:visible")).toHaveCount(1);
+  await expect(page.getByText(A.name, { exact: true }).and(page.locator(":visible"))).toHaveCount(1);
+});
+
+test("Alt and a number switches, and the page stays the same", async ({ page }) => {
+  await open(page, [A, B, C]);
+  await page.keyboard.press("Alt+3");
+  await expect(page.locator(`[data-console-id="${C.id}"]:visible`)).toHaveAttribute("aria-current", "true");
+  await expect(page).toHaveURL(/\/faq$/);
+  // Not while typing: Alt makes characters on a Mac.
+  await page.locator("[data-scroll-root]:visible").getByPlaceholder("Search the FAQ…").press("Alt+1");
+  await expect(page.locator(`[data-console-id="${C.id}"]:visible`)).toHaveAttribute("aria-current", "true");
 });
 
 test("a tab is moved from its menu with the keyboard, and the order is kept", async ({ page }) => {
@@ -59,14 +68,14 @@ test("a tab is moved from its menu with the keyboard, and the order is kept", as
   const options = page.getByRole("button", { name: `Options for ${A.name}` }).and(page.locator(":visible"));
   await options.focus();
   await page.keyboard.press("Enter");
-  const menu = page.getByTestId("console-tab-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Move left", "Move right", "Remove"]);
-  // The first tab has nothing to its left.
-  await expect(menu.getByRole("menuitem", { name: "Move left" })).toBeDisabled();
-  // Focus is on the first item that can be used (Rename, #1061); the arrow skips Move left.
+  const menu = page.getByTestId("console-menu");
+  await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Move up", "Move down", "Add a PS5", "Remove"]);
+  // The first tab has nothing above it.
+  await expect(menu.getByRole("menuitem", { name: "Move up" })).toBeDisabled();
+  // Focus is on the first item that can be used (Rename, #1061); the arrow skips Move up.
   await expect(menu.getByRole("menuitem", { name: "Rename" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("menuitem", { name: "Move right" })).toBeFocused();
+  await expect(menu.getByRole("menuitem", { name: "Move down" })).toBeFocused();
   await page.keyboard.press("Enter");
 
   await expect.poll(() => shown(page)).toEqual([B.id, A.id, C.id]);
@@ -74,7 +83,7 @@ test("a tab is moved from its menu with the keyboard, and the order is kept", as
   // The menu is closed, focus is back on its button, and the console on show is the same.
   await expect(menu).toHaveCount(0);
   await expect(options).toBeFocused();
-  await expect(page.locator(`[data-console-id="${A.id}"]:visible`)).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(`[data-console-id="${A.id}"]:visible`)).toHaveAttribute("aria-current", "true");
 
   // Escape closes without doing anything.
   await page.keyboard.press("Enter");
@@ -87,48 +96,34 @@ test("a tab is moved from its menu with the keyboard, and the order is kept", as
   await expect.poll(() => shown(page), { timeout: 30_000 }).toEqual([B.id, A.id, C.id]);
 });
 
-test("a tab is dragged to a new place, and a plain click still switches console", async ({ page }) => {
+test("a console is dragged to a new place, and a plain click still switches", async ({ page }) => {
   await open(page, [A, B, C]);
-  const tab = (id: string) => page.locator(`[data-console-id="${id}"]:visible`);
-  // Where fonts are wider the last tab starts out past the strip's edge: bring it into view and
-  // press near its start, which is the part sure to be on show.
-  await tab(C.id).scrollIntoViewIfNeeded();
-  const from = (await tab(C.id).boundingBox())!;
-  const grab = { x: from.x + 14, y: from.y + from.height / 2 };
-  await expect
-    .poll(() =>
-      page.evaluate(
-        ([x, y, id]) => !!document.elementFromPoint(x as number, y as number)?.closest(`[data-console-id="${id}"]`),
-        [grab.x, grab.y, C.id] as const,
-      ),
-    )
-    .toBe(true);
-
-  await page.mouse.move(grab.x, grab.y);
+  const row = (id: string) => page.locator(`[data-console-id="${id}"]:visible`);
+  const from = (await row(C.id).boundingBox())!;
+  const to = (await row(A.id).boundingBox())!;
+  const x = from.x + from.width / 2;
+  await page.mouse.move(x, from.y + from.height / 2);
   await page.mouse.down();
-  await page.mouse.move(grab.x - 20, grab.y, { steps: 3 });
-  // The first tab's place is read now: the strip may have scrolled when the last tab was shown.
-  const to = (await tab(A.id).boundingBox())!;
-  await page.mouse.move(Math.max(to.x + 10, from.x - 400), to.y + to.height / 2, { steps: 8 });
-  await page.mouse.move(to.x + 10, to.y + to.height / 2, { steps: 4 });
+  await page.mouse.move(x, from.y - 4, { steps: 3 });
+  await page.mouse.move(x, to.y + to.height / 2 - 4, { steps: 8 });
   await page.mouse.up();
-  // A drag moves the tab; it does not select the tabs' names.
+  // A drag moves the console; it does not select the names.
   expect(await page.evaluate(() => String(window.getSelection() ?? ""))).toBe("");
 
   await expect.poll(() => shown(page)).toEqual([C.id, A.id, B.id]);
   expect(await saved(page)).toEqual([C.id, A.id, B.id]);
   // Dropping it did not also switch to the dragged console.
-  await expect(tab(A.id)).toHaveAttribute("aria-current", "page");
+  await expect(row(A.id)).toHaveAttribute("aria-current", "true");
 
-  await tab(B.id).click();
-  await expect(tab(B.id)).toHaveAttribute("aria-current", "page");
+  await row(B.id).click();
+  await expect(row(B.id)).toHaveAttribute("aria-current", "true");
 });
 
 test("a console is removed from its tab only after the question", async ({ page }) => {
   await open(page, [A, B, C]);
   // A right-click on any tab opens its menu, also one that is not on show.
   await page.locator(`[data-console-id="${C.id}"]:visible`).click({ button: "right" });
-  const menu = page.getByTestId("console-tab-menu");
+  const menu = page.getByTestId("console-menu");
   await menu.getByRole("menuitem", { name: "Remove" }).click();
 
   const question = page.getByRole("alertdialog");
@@ -149,22 +144,38 @@ test("a console is removed from its tab only after the question", async ({ page 
 test.describe("phone", () => {
   test.use({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true });
 
-  test("the strip and its menu stay inside the screen", async ({ page }) => {
+  test("one tap on the other console's badge switches; the name opens the list", async ({ page }) => {
     await open(page, [A, B]);
     const wider = () =>
       page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     await expect.poll(wider).toBeLessThanOrEqual(0);
-    await expect(page.getByRole("button", { name: "Add a console" }).and(page.locator(":visible"))).toBeVisible();
+    const badge = page.locator(`[data-console-id="${B.id}"]:visible`);
+    const box = (await badge.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await badge.tap();
+    await expect(page.locator(`[data-console-id="${B.id}"]:visible`)).toHaveAttribute("aria-current", "true");
 
-    const options = page.getByRole("button", { name: `Options for ${A.name}` }).and(page.locator(":visible"));
-    const box = (await options.boundingBox())!;
-    expect(box.width).toBeGreaterThanOrEqual(36);
-    expect(box.height).toBeGreaterThanOrEqual(36);
-    await options.tap();
-    const menu = (await page.getByTestId("console-tab-menu").boundingBox())!;
-    expect(menu.x).toBeGreaterThanOrEqual(0);
-    expect(menu.x + menu.width).toBeLessThanOrEqual(360);
-    expect(menu.y + menu.height).toBeLessThanOrEqual(800);
+    await page.locator('[data-testid="roster-picker-trigger"]:visible').tap();
+    const sheet = page.getByTestId("console-sheet");
+    await expect(sheet.locator("[data-sheet-console]")).toHaveCount(2);
+    await sheet.locator(`[data-sheet-console="${A.id}"]`).tap();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.locator(`[data-console-id="${A.id}"]:visible`)).toHaveAttribute("aria-current", "true");
     expect(await wider()).toBeLessThanOrEqual(0);
+  });
+});
+
+test.describe("a tablet", () => {
+  test.use({ viewport: { width: 1024, height: 768 }, hasTouch: true });
+
+  test("a long press opens a row's menu and does not switch", async ({ page }) => {
+    await open(page, [A, B]);
+    const row = page.locator(`[data-console-tab="${B.id}"]:visible`);
+    const box = (await row.boundingBox())!;
+    const at = { pointerId: 7, pointerType: "touch", clientX: box.x + 60, clientY: box.y + box.height / 2, bubbles: true };
+    await row.dispatchEvent("pointerdown", at);
+    await expect(page.getByTestId("console-menu")).toBeVisible();
+    await row.dispatchEvent("pointerup", at);
+    await expect(page.locator(`[data-console-id="${A.id}"]:visible`)).toHaveAttribute("aria-current", "true");
   });
 });

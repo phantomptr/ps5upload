@@ -949,16 +949,33 @@ fn store_zip(
 /// Called by a change to a save with no local backup folder: the zip just made of the save there
 /// now goes to the server, so it outlives the change.
 pub fn keep_on_server(host: &str, entry: &SaveEntry, zip: &Path, tag: &str) -> Result<(), String> {
+    store_named(host, entry, zip, &backup_name(entry, Some(tag)))
+}
+
+/// The backup `zip` of `entry`, just made under its own name because the person asked for one and
+/// chose no backup folder, on the server, and noted as that save's newest.
+pub(crate) fn store_asked(host: &str, entry: &SaveEntry, zip: &Path) -> Result<(), String> {
+    let name = zip
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    store_named(host, entry, zip, &name)?;
+    let mut g = lock();
+    note_latest(
+        &mut g.state.latest,
+        &entry.title_id,
+        entry.user_id as u32,
+        stamp(now_ms()),
+    );
+    persist(&g);
+    Ok(())
+}
+
+fn store_named(host: &str, entry: &SaveEntry, zip: &Path, name: &str) -> Result<(), String> {
     let s = settings();
     let owner = local::owner_of(host, entry, s.arrange());
     let tmp = make_temp_dir(&entry.title_id)?;
-    let result = store_zip(
-        &s,
-        &owner,
-        &backup_name(entry, Some(tag)),
-        zip,
-        &tmp.join("readback.zip"),
-    );
+    let result = store_zip(&s, &owner, name, zip, &tmp.join("readback.zip"));
     let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     result.map(|_| ())
 }
@@ -1393,6 +1410,13 @@ pub fn tick() {
             }
         }
     }
+    // A game that closed because its PS5 goes to rest: its backup waits until the PS5 is back.
+    let mut asleep: BTreeMap<String, bool> = BTreeMap::new();
+    work.retain(|(host, _)| {
+        !*asleep
+            .entry(host.clone())
+            .or_insert_with(|| crate::falls_asleep::resting(host))
+    });
     if work.is_empty() {
         if checked {
             lock().state.status.last_check_at = now;
@@ -1527,7 +1551,9 @@ fn restore(
             let (fs, folder) = open_target(&s.target).await?;
             fetch_backup(fs.as_ref(), &folder, title_id, file, &zip).await
         })?;
-        local::restore_zip_any_user(host, title_id, &zip, save_path, user_id, None)
+        // The zip is `restore.zip` here: its name on the server says whose it is.
+        let owner = parse_backup_name(title_id, file).map(|(user, _)| user);
+        local::restore_file(host, title_id, &zip, save_path, user_id, owner, None)
     })();
     let _ = cleanup_temp_dir(&tmp_s);
     if result.is_ok() {

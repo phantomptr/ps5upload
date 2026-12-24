@@ -50,7 +50,6 @@ import { isDarkTheme, useThemeStore } from "../../state/theme";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { getAppVersion } from "../../lib/appVersion";
 import { isMacOrLinuxDesktop } from "../../lib/platform";
-import RosterPicker from "../../layout/RosterPicker";
 import { useBetaFeaturesStore } from "../../state/betaFeatures";
 import NotificationInbox from "../../layout/NotificationInbox";
 import { UpdateCheckButton } from "../../layout/UpdateCheckButton";
@@ -122,11 +121,10 @@ export default function MoreScreen() {
         )}
       />
 
-      {/* Sticky zone: console switcher + search. Sticks inside <main>'s
+      {/* Sticky zone: the search. Sticks inside <main>'s
           scroll context — this screen adds no scroller of its own. */}
-      <div className="glass-float sticky top-2 z-10 rounded-[var(--radius-panel)] px-1 py-3 [&>div:first-child]:mx-2">
-        <RosterPicker />
-        <div className="mt-3 px-2">
+      <div className="glass-float sticky top-2 z-10 rounded-[var(--radius-panel)] px-1 py-3">
+        <div className="px-2">
           <Input
             type="search"
             inputMode="search"
@@ -365,7 +363,7 @@ export function MoreRow({
         }
       >
         <Icon size={22} strokeWidth={1.75} className="shrink-0 text-[var(--color-muted)]" />
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 flex-1 leading-tight break-words hyphens-auto">
           {tr(item.key, undefined, item.fallback)}
         </span>
         {hidden && (

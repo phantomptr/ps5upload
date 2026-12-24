@@ -36,6 +36,8 @@ import {
   FileText,
 } from "lucide-react";
 import { useThemeStore, type Theme } from "../../state/theme";
+import { useRosterStore } from "../../state/roster";
+import { setSwitchMode, switchMode, type SwitchMode } from "../../lib/consoleRoutes";
 import {
   useUiScaleStore,
   UI_SCALE_STEPS,
@@ -342,6 +344,34 @@ function EngineUrlSection() {
 
 /** Stop and start this computer's engine, without restarting the app: picks up a rebuilt
  *  engine, or clears one that misbehaves. Asks first, since transfers it runs stop. */
+/** Where switching to another PS5 lands (lib/consoleRoutes). Only with more than one. */
+function ConsoleSwitchSetting() {
+  const tr = useTr();
+  const several = useRosterStore((s) => s.profiles.length > 1);
+  const [mode, setMode] = useState<SwitchMode>(switchMode);
+  if (!several) return null;
+  const title = tr("settings_console_switch", undefined, "When I switch to another PS5");
+  return (
+    <Section title={title}>
+      <Select
+        value={mode}
+        onChange={(e) => {
+          const next = e.target.value as SwitchMode;
+          setSwitchMode(next);
+          setMode(next);
+        }}
+        options={[
+          { value: "stay", label: tr("settings_console_switch_stay", undefined, "Stay on the same page") },
+          { value: "last", label: tr("settings_console_switch_last", undefined, "Open the page I last used there") },
+        ]}
+        block={false}
+        aria-label={title}
+        data-testid="console-switch-mode"
+      />
+    </Section>
+  );
+}
+
 function RestartEngineRow() {
   const tr = useTr();
   const { confirm, dialog } = useConfirm();
@@ -677,6 +707,8 @@ function AppSettingsTab() {
         >
           <TextSizePicker />
         </Section>
+
+        <ConsoleSwitchSetting />
 
         <Section title={tr("tv_mode", undefined, "TV mode")}>
           <TvModeSetting />

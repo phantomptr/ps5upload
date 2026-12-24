@@ -53,6 +53,8 @@
   --font-sans:
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Noto Sans", Helvetica, Arial, sans-serif;
+  /* Big titles (src/display-font.css); the system face wherever that font isn't loaded. */
+  --font-display: Unbounded, var(--font-sans);
   /* Monospace gets a proper stack (paths, content-ids, kernel strings are
    * everywhere in this app) instead of the browser default. */
   --font-mono:
@@ -485,6 +487,195 @@ body {
   box-shadow: var(--edge-highlight), var(--shadow-1);
 }
 
+/*
+ * Home's Play card, lit by the last game's own art: the picture stands at the far end and melts into
+ * the card, and a blurred copy of it colours the rest. The text sits on the card's surface, never on
+ * the picture. Under a phone's width the picture steps back and only the light stays.
+ */
+.play-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  container-type: inline-size;
+  /* Small text needs more than the usual muted grey here: any colour can shine through. */
+  --color-muted: color-mix(in srgb, var(--color-text) 84%, transparent);
+}
+.play-stage-light,
+.play-stage-art {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+.play-stage-light {
+  inset: -30%;
+  opacity: 0.2;
+  filter: blur(48px) saturate(1.6);
+}
+:root:is([data-theme="light"], [data-theme="peach"]) .play-stage-light {
+  opacity: 0.16;
+}
+/* A page about one game: more of its colour. The text there is large or on solid chips. */
+.play-stage-light.is-strong {
+  opacity: 0.24;
+}
+:root:is([data-theme="light"], [data-theme="peach"]) .play-stage-light.is-strong {
+  opacity: 0.26;
+}
+.play-stage-art {
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 52%;
+  -webkit-mask-image: linear-gradient(to left, #000 30%, rgb(0 0 0 / 0.72) 52%, rgb(0 0 0 / 0.28) 74%, rgb(0 0 0 / 0.08) 89%, transparent 100%);
+  mask-image: linear-gradient(to left, #000 30%, rgb(0 0 0 / 0.72) 52%, rgb(0 0 0 / 0.28) 74%, rgb(0 0 0 / 0.08) 89%, transparent 100%);
+}
+[dir="rtl"] .play-stage-art {
+  -webkit-mask-image: linear-gradient(to right, #000 30%, rgb(0 0 0 / 0.72) 52%, rgb(0 0 0 / 0.28) 74%, rgb(0 0 0 / 0.08) 89%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 30%, rgb(0 0 0 / 0.72) 52%, rgb(0 0 0 / 0.28) 74%, rgb(0 0 0 / 0.08) 89%, transparent 100%);
+}
+.play-stage-text {
+  max-width: 58cqi;
+  padding: 1.75rem 1.5rem;
+}
+.play-stage-light > *,
+.play-stage-art > * {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  background: none;
+}
+/* The share done, along the card's bottom edge. */
+.now-bar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 5px;
+  background: color-mix(in srgb, var(--color-text) 14%, transparent);
+}
+.now-bar > span {
+  display: block;
+  height: 100%;
+  border-start-end-radius: 999px;
+  border-end-end-radius: 999px;
+  background: var(--color-accent-bright);
+  transition: width 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.now-bar > .is-unknown {
+  width: 35%;
+  animation: ps-soft-pulse 1.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .now-bar > span {
+    transition: none;
+    animation: none;
+  }
+}
+/* A cover's name is mostly at its top: keep that part when the card is wider than it is tall. */
+.play-stage-art > img {
+  object-position: 50% 12%;
+}
+@container (max-width: 34rem) {
+  .play-stage-art {
+    display: none;
+  }
+  .play-stage-text {
+    max-width: none;
+    padding: 1.25rem;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .play-stage-light {
+    display: none;
+  }
+}
+:root[data-transparency="reduced"] .play-stage-light,
+:root[data-contrast="high"] .play-stage-light {
+  display: none;
+}
+
+/*
+ * A console, wherever it is listed (layout/ConsoleSwitcher): its badge has its own colour, a dot for
+ * its state, and a ring that fills while it uploads or installs.
+ */
+.console-avatar {
+  --ring: 2px;
+  position: relative;
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 32%;
+  padding: var(--ring);
+  background: transparent;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.console-avatar.is-busy {
+  background: conic-gradient(var(--console) var(--pct, 100%), color-mix(in srgb, var(--console) 25%, transparent) 0);
+}
+.console-avatar-face {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  border-radius: 30%;
+  background:
+    linear-gradient(color-mix(in srgb, var(--console) 26%, transparent), color-mix(in srgb, var(--console) 26%, transparent)),
+    var(--atmosphere-base);
+  color: color-mix(in srgb, var(--console) 45%, var(--color-text));
+}
+.console-avatar-dot {
+  position: absolute;
+  inset-inline-end: -1px;
+  bottom: -1px;
+  width: 28%;
+  height: 28%;
+  min-width: 9px;
+  min-height: 9px;
+  border-radius: 999px;
+  border: 2px solid var(--atmosphere-base);
+}
+.console-row {
+  display: flex;
+  min-height: 2.75rem;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: var(--radius-card);
+  border: 1px solid transparent;
+  padding: 0.25rem 0.25rem 0.25rem 0.5rem;
+  transition: background-color 140ms ease;
+}
+[dir="rtl"] .console-row {
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
+}
+.console-row:hover {
+  background: var(--color-surface-3);
+}
+.console-row.is-active {
+  min-height: 3.5rem;
+  border-color: var(--glass-edge);
+  background: var(--color-surface-raised);
+  box-shadow: var(--edge-highlight), var(--shadow-1);
+}
+.console-row.is-drop {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.console-badge {
+  display: grid;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  place-items: center;
+  border-radius: var(--radius-card);
+}
+.console-badge:hover {
+  background: var(--color-surface-3);
+}
+.console-badge.is-active {
+  background: var(--color-surface-raised);
+  box-shadow: 0 0 0 1px var(--glass-edge), var(--shadow-1);
+}
+
 /* The faint dotted texture of the reference, fading out from the centre. */
 .dot-texture {
   background-image: radial-gradient(var(--dot-color) 1.2px, transparent 1.6px);
@@ -493,41 +684,23 @@ body {
   mask-image: radial-gradient(closest-side, #000 30%, transparent 100%);
 }
 
-/* A sideways-scrolling strip that fades out at an edge with more content past
- * it, instead of cutting a pill in half. The two widths come from
- * lib/edgeFade.ts (0 when nothing is hidden on that side) and follow the
- * reading direction, hence the mirrored gradient for right-to-left. */
-.fade-x {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 var(--fade-start, 0px),
-    #000 calc(100% - var(--fade-end, 0px)),
-    transparent
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 var(--fade-start, 0px),
-    #000 calc(100% - var(--fade-end, 0px)),
-    transparent
-  );
+/* Files: a row's buttons. Eight on every row are a wall of symbols, so they stay faint and without
+ * colour until the row is pointed at or the keyboard is in it. Never on a touch screen, where nothing
+ * can be pointed at. */
+@media (hover: hover) and (pointer: fine) {
+  .fs-quiet-actions {
+    opacity: 0.4;
+    filter: grayscale(1);
+    transition: opacity 120ms ease;
+  }
+  [data-fs-name]:is(:hover, :focus-within) .fs-quiet-actions {
+    opacity: 1;
+    filter: none;
+  }
 }
-[dir="rtl"] .fade-x {
-  -webkit-mask-image: linear-gradient(
-    to left,
-    transparent,
-    #000 var(--fade-start, 0px),
-    #000 calc(100% - var(--fade-end, 0px)),
-    transparent
-  );
-  mask-image: linear-gradient(
-    to left,
-    transparent,
-    #000 var(--fade-start, 0px),
-    #000 calc(100% - var(--fade-end, 0px)),
-    transparent
-  );
+:root[data-contrast="high"] .fs-quiet-actions {
+  opacity: 1;
+  filter: none;
 }
 
 /* White circular icon button (the bell / avatar of the reference). */
@@ -1265,15 +1438,17 @@ html[data-keyboard] [data-testid="activity-pill"] { display: none !important; }
    (PHONE_TOP_BAR_QUERY in lib/phoneLayout.ts). */
 /* A phone held sideways (the sidebar's layout, about 390 px tall; PHONE_LANDSCAPE_QUERY): the
    row over the page gives way the same way. Its search, reload and theme buttons go, the bell is
-   in the screen's header, and only the console tabs stay. With the Files header under it, two
+   in the screen's header, and the consoles are in the sidebar. With the Files header under it, two
    rows left room for about two files. */
 @media (min-width: 768px) and (pointer: coarse) and (orientation: landscape) and (max-height: 520px) {
   html[data-screen-bar] [data-top-row] {
     padding-top: var(--safe-top);
   }
-  html[data-screen-bar] [data-top-row] > :not([data-keep]) { display: none; }
+  html[data-screen-bar] [data-top-row] > * { display: none; }
 }
+.with-screen-bar { display: none; }
 @media (max-width: 767.98px) {
+  html[data-screen-bar] .with-screen-bar { display: block; }
   html[data-screen-bar] [data-top-bar] {
     min-height: 0;
     padding-top: var(--safe-top);

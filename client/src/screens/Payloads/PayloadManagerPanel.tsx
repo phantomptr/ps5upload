@@ -69,10 +69,8 @@ import {
   loadBootRecord,
   storedHelper,
 } from "../../lib/helperAtBoot";
-import {
-  turnOffHelperAtBoot,
-  turnOnHelperAtBoot,
-} from "../../state/helperAtBootRuntime";
+import { turnOffHelperAtBoot } from "../../state/helperAtBootRuntime";
+import { turnOnHelperAtBootAsking } from "./turnOnHelperAtBootAsking";
 import { pmViewKey, usePmView, usePmViewStore } from "./hub/pmViewStore";
 
 /** Move `name` within an autoload list, keeping pauses (`!ms`) where they are. */
@@ -466,46 +464,7 @@ export default function PayloadManagerPanel({
           await turnOffHelperAtBoot(host);
           return;
         }
-        const done = await turnOnHelperAtBoot(
-          host,
-          (folder) =>
-            confirm({
-              title: tr(
-                "payloads_pm_store_confirm_title",
-                { folder },
-                `Replace Payload Manager's "${folder}" folder?`,
-              ),
-              message: tr(
-                "payloads_pm_store_confirm_other",
-                { folder },
-                `Payload Manager already has a "${folder}" folder. Storing into it removes the other files there (an older version, usually).`,
-              ),
-              confirmLabel: tr(
-                "payloads_pm_store",
-                undefined,
-                "Store in Payload Manager",
-              ),
-              destructive: true,
-            }),
-          () =>
-            confirm({
-              title: tr(
-                "helper_boot_list_off_title",
-                undefined,
-                "Payload Manager's boot list is off",
-              ),
-              message: tr(
-                "helper_boot_list_off_confirm",
-                undefined,
-                "While its boot list is off, Payload Manager starts nothing at boot, the helper included. Turn it on?",
-              ),
-              confirmLabel: tr(
-                "helper_boot_turn_on_list",
-                undefined,
-                "Turn on the boot list",
-              ),
-            }),
-        );
+        const done = await turnOnHelperAtBootAsking(host, tr, confirm);
         if (done)
           pushNotification(
             "success",

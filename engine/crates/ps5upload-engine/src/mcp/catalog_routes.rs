@@ -562,6 +562,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/pkg/install-parts"),
     ("GET", "/api/pkg/install/history"),
     ("GET", "/api/pkg/install/preflight"),
+    ("GET", "/api/pkg/install/reach"),
     ("GET", "/api/pkg/install/sessions"),
     ("GET", "/api/pkg/install/status"),
     ("POST", "/api/pkg/install/stop"),

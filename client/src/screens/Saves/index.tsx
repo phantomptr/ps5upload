@@ -30,7 +30,8 @@ import {
 } from "lucide-react";
 import { saveBackupApi, type NowStep } from "../../api/saveBackup";
 import { SaveBackupsList } from "../GameHub/SaveBackupsList";
-import { backupAgo, backupKey, nowStepText } from "./backupStatus";
+import { agoText, backupKey, nowStepText } from "./backupStatus";
+import { newestBackup, noteUsbBackup, readUsbDates, usbDateOf } from "./usbBackupDates";
 import { useLangStore } from "../../state/lang";
 import {
   convertSave,
@@ -46,6 +47,7 @@ import CopyToUserDialog from "./CopyToUserDialog";
 import ConvertDialog from "./ConvertDialog";
 import { convertTargets } from "./convertTargets";
 import { partMissingText } from "./partMissing";
+import { useBackupFolder } from "./useBackupFolder";
 import { canCopyToOtherUser, copyTargets, localUserCount } from "./copyTargets";
 import { saveImagesOf } from "./saveImages";
 import { saveFile } from "../../lib/rpCapture";
@@ -143,7 +145,8 @@ import { exportDests, type ExportDest } from "./BackupLayoutChoice";
 import ExportDestDialog from "./ExportDestDialog";
 import { engineIsOnThisDevice } from "../../state/engine";
 import AutoBackupCard, { consoleDriveLabel } from "./AutoBackupCard";
-import OfflineBackups from "./OfflineBackups";
+import OfflineBackups, { BackupRows, type LatestBackup } from "./OfflineBackups";
+import { hasNoSaveHere } from "./missingBackups";
 import ServerBackupCard from "./ServerBackupCard";
 import { PairController, SaveSyncSettings, SyncChip, useSyncPairs, type PairSync } from "./SaveSyncCard";
 import MoveFromPs4 from "./MoveFromPs4";
@@ -199,16 +202,27 @@ export default function SavesScreen() {
   // Restore…: the save whose backups are shown.
   const [restoreOf, setRestoreOf] = useState<SaveEntry | null>(null);
   // The newest backup of each game and user ("Backed up 2 h ago"), and Back up now in flight.
-  const [latest, setLatest] = useState<Map<string, string>>(() => new Map());
+  const [latestList, setLatestList] = useState<LatestBackup[]>([]);
+  const latest = useMemo(
+    () => new Map(latestList.map((b) => [backupKey(b.title_id, b.user_id), b.stamp])),
+    [latestList],
+  );
   const [backingUp, setBackingUp] = useState<Set<string>>(() => new Set());
   // When the list was read: "2 hours ago" is counted from it.
   const [latestAt, setLatestAt] = useState(() => Date.now());
+  // When each save was last backed up to the USB drive from here: the engine's list has no USB.
+  const [usbDates, setUsbDates] = useState(() => readUsbDates());
+  const usbBackedUp = useCallback((on: string, e: SaveEntry) => {
+    const now = Date.now();
+    setUsbDates(noteUsbBackup(on, e.title_id, e.user_id, now));
+    setLatestAt(now);
+  }, []);
   // What each Back up now still open on the engine is doing, by game and user (#1039).
   const [nowSteps, setNowSteps] = useState<Map<string, NowStep>>(() => new Map());
   const loadLatest = useCallback(async () => {
     try {
       const { latest: list, busy } = await saveBackupApi.latest();
-      setLatest(new Map(list.map((b) => [backupKey(b.title_id, b.user_id), b.stamp])));
+      setLatestList(list);
       setNowSteps(new Map(busy.map((s) => [backupKey(s.title_id, s.user_id), s])));
       setLatestAt(Date.now());
     } catch {
@@ -340,9 +354,11 @@ export default function SavesScreen() {
       markBusy(entry.path, false);
     }
   };
-  // Back up now: this user's save of the game, every part of it, into the backup folder.
+  // Back up now: this user's save of the game, every part of it, into the backup folder (asked for
+  // first when there is no place for backups yet).
+  const { ensureFolder, folderDialog } = useBackupFolder();
   const handleBackUpNow = async (entry: SaveEntry) => {
-    if (!host?.trim()) return;
+    if (!host?.trim() || !(await ensureFolder())) return;
     setBackingUp((p) => new Set(p).add(entry.path));
     try {
       await saveBackupApi.now({ addr: consoleAddr(host.trim()), title_id: entry.title_id, user_id: entry.user_id >>> 0 });
@@ -455,6 +471,11 @@ export default function SavesScreen() {
   const saves = useMemo(
     () => (allSaves ? filterSaves(allSaves, userFilter) : null),
     [allSaves, userFilter],
+  );
+  // Backed up, but with no save here to press Restore… on: a reset or new PS5, a deleted save.
+  const missing = useMemo(
+    () => (allSaves ? latestList.filter((b) => hasNoSaveHere(b, allSaves, users)) : []),
+    [allSaves, latestList, users],
   );
   const owners = useMemo(() => saveOwners(allSaves ?? [], users), [allSaves, users]);
   const ownerName = useCallback((e: SaveEntry) => userName(e.user_id, users), [users]);
@@ -932,6 +953,7 @@ export default function SavesScreen() {
       // manual mkdir needed.
       const jobId2 = await startTransferFile(hostZip, remoteZip, addr, null);
       await waitForJob(jobId2);
+      usbBackedUp(backupHost, entry);
       pushNotification(
         "success",
         withConsolePrefix(backupHost, tr("saves_notif_backed_up_usb", { id: entry.title_id }, "Backed up {id} to USB")),
@@ -1313,6 +1335,7 @@ export default function SavesScreen() {
     <SaveGamesContext.Provider value={games}>
     <div className="app-page">
       {confirmDialogNode}
+      {folderDialog}
       <PageHeader
         icon={Save}
         title={tr("saves_title", undefined, "Save Data")}
@@ -1478,14 +1501,11 @@ export default function SavesScreen() {
           </div>
         )}
 
-        {saves && saves.length === 0 && (
+        {saves && saves.length === 0 && missing.length === 0 && (
           <EmptyState
             icon={Save}
-            message={tr(
-              "saves_empty",
-              undefined,
-              "No saves found. Either no users have ever saved a game, or the savedata folders aren't where we expect them.",
-            )}
+            title={tr("saves_none_title", undefined, "No saves on this PS5.")}
+            message={tr("saves_none_hint", undefined, "Once a game has saved, it shows up here.")}
             action={
               <Button variant="secondary" size="md" onClick={() => navigate("/games")}>
                 {tr("saves_empty_cta", "Browse Library")}
@@ -1551,6 +1571,15 @@ export default function SavesScreen() {
               users={users}
               saves={allSaves ?? []}
               who={whoseName(restoreOf)}
+              // Backups on the PS5's USB drive are not in the list: a way to them (desktop app).
+              onLookUsb={
+                isTauriEnv()
+                  ? () => {
+                      setUsbPicker({ titleId: restoreOf.title_id });
+                      setRestoreOf(null);
+                    }
+                  : undefined
+              }
               onClose={() => {
                 setRestoreOf(null);
                 void loadLatest();
@@ -1851,7 +1880,13 @@ export default function SavesScreen() {
                       </>
                     )}
                     <span aria-hidden>·</span>
-                    <BackupStatus stamp={latest.get(backupKey(e.title_id, e.user_id)) ?? null} now={latestAt} />
+                    <BackupStatus
+                      newest={newestBackup(
+                        latest.get(backupKey(e.title_id, e.user_id)) ?? null,
+                        usbDateOf(usbDates, host ?? "", e.title_id, e.user_id),
+                      )}
+                      now={latestAt}
+                    />
                     {link && (
                       <>
                         <span aria-hidden>·</span>
@@ -2105,6 +2140,39 @@ export default function SavesScreen() {
               </ul>
             </FoldSection>
           )}
+          {payloadStatus === "up" && host?.trim() && missing.length > 0 && (
+            <FoldSection
+              id="saves-missing"
+              title={tr("saves_missing_title", { n: missing.length }, "Backed up, not on this PS5 ({n})")}
+              summary={tr("saves_missing_summary", undefined, "Restore any of them to a user here")}
+              // Open when it first shows if this PS5 has no save at all, and it stays open as they
+              // are put back one by one.
+              defaultOpen={!allSaves?.length}
+            >
+              <div data-testid="saves-missing">
+                <p className="text-xs text-[var(--color-muted)]">
+                  {tr(
+                    "saves_missing_hint",
+                    undefined,
+                    "Backups of games with no save on this PS5, such as after a reset. Restore to… puts one into a user's saves. The game must be closed.",
+                  )}
+                </p>
+                <BackupRows
+                  latest={missing}
+                  now={latestAt}
+                  into={{
+                    host: host.trim(),
+                    users,
+                    saves: allSaves ?? [],
+                    onDone: () => {
+                      void refresh();
+                      void loadLatest();
+                    },
+                  }}
+                />
+              </div>
+            </FoldSection>
+          )}
           {payloadStatus === "up" && host?.trim() && (
             <>
               <SwitchSaves host={host} refreshKey={refreshCount} />
@@ -2271,12 +2339,11 @@ function CopyFor({
   );
 }
 
-/** "Backed up 2 h ago" (good), or "Not backed up yet" (warning). */
-function BackupStatus({ stamp, now }: { stamp: string | null; now: number }) {
+/** "Backed up 2 h ago" or "Backed up to USB 2 h ago" (good), or "Not backed up yet" (warning). */
+function BackupStatus({ newest, now }: { newest: { at: number; usb: boolean } | null; now: number }) {
   const tr = useTr();
   const lang = useLangStore((s) => s.lang);
-  const ago = stamp ? backupAgo(stamp, now, lang) : null;
-  if (!ago) {
+  if (!newest) {
     return (
       <div className="mt-0.5 flex items-center gap-1 text-xs text-[var(--color-warn)]" data-testid="save-backup-status" data-backed-up="false">
         <AlertTriangle size={11} aria-hidden />
@@ -2287,7 +2354,9 @@ function BackupStatus({ stamp, now }: { stamp: string | null; now: number }) {
   return (
     <div className="mt-0.5 flex items-center gap-1 text-xs text-[var(--color-good)]" data-testid="save-backup-status" data-backed-up="true">
       <CheckCircle2 size={11} aria-hidden />
-      {tr("saves_backed_up_ago", { when: ago }, "Backed up {when}")}
+      {newest.usb
+        ? tr("saves_backed_up_usb_ago", { when: agoText(newest.at, now, lang) }, "Backed up to USB {when}")
+        : tr("saves_backed_up_ago", { when: agoText(newest.at, now, lang) }, "Backed up {when}")}
     </div>
   );
 }
@@ -2311,6 +2380,7 @@ function RestorePicker({
   users,
   saves,
   who,
+  onLookUsb,
   onClose,
 }: {
   host: string;
@@ -2318,6 +2388,7 @@ function RestorePicker({
   users: ProfileUser[];
   saves: SaveEntry[];
   who: string;
+  onLookUsb?: () => void;
   onClose: () => void;
 }) {
   const tr = useTr();
@@ -2345,13 +2416,26 @@ function RestorePicker({
           saves={saves}
           game={game}
           empty={
-            <p className="text-xs text-[var(--color-muted)]" data-testid="save-restore-none">
-              {tr(
-                "saves_restore_none",
-                undefined,
-                "No backups of this save yet. Press Back up now, or turn on Automatic backups above.",
+            <div className="flex flex-col items-start gap-2 text-xs text-[var(--color-muted)]" data-testid="save-restore-none">
+              <p>
+                {tr(
+                  "saves_restore_none",
+                  undefined,
+                  "No backups of this save yet. Press Back up now, or turn on Automatic backups above.",
+                )}
+              </p>
+              {onLookUsb && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<HardDrive size={12} />}
+                  onClick={onLookUsb}
+                  data-testid="save-restore-look-usb"
+                >
+                  {tr("saves_restore_look_usb", undefined, "Look on the USB drive")}
+                </Button>
               )}
-            </p>
+            </div>
           }
         />
       </div>

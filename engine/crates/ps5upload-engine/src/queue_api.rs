@@ -1085,6 +1085,13 @@ impl QueueState {
         if !(self.0.probe)(console.to_string()).await {
             return Step::Wait(Some(WaitingFor::Console));
         }
+        let host = console.to_string();
+        if tokio::task::spawn_blocking(move || crate::falls_asleep::resting(&host))
+            .await
+            .unwrap_or(false)
+        {
+            return Step::Wait(Some(WaitingFor::Console));
+        }
         if self.a_task_runs_on(console).await {
             return Step::Wait(Some(WaitingFor::ConsoleTask));
         }

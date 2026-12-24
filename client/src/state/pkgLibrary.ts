@@ -2,7 +2,7 @@ import { installPathFallbackOptionsFor } from "./consoleSettings";
 import { displayPath, isRemotePath } from "../lib/remotePath";
 import { useConnectionsStore } from "./connections";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
-import { askInstall } from "./installAsk";
+import { askInstall, type InstallAsk } from "./installAsk";
 import { meshClientId } from "./mesh";
 import { declineDetails } from "../lib/installDecline";
 import { installBusyText } from "../lib/consoleLeases";
@@ -39,14 +39,17 @@ import { formatBytes } from "../lib/format";
 import {
   appSizeHintText,
   installDrives,
+  installNeedBytes,
   installSpaceFailureText,
   installSpaceWarningText,
+  shortInstallDrives,
   spaceNeedsAsking,
   SONY_NO_SPACE,
   SPACE_SUSPECT_CODES,
   spaceCheckLogLine,
   type InstallDrive,
 } from "../lib/installSpace";
+import type { RoomNeeded } from "../lib/rowSpace";
 import { spacePlanLink } from "../lib/spacePlan";
 import {
   startLinkDownload,
@@ -78,7 +81,6 @@ import {
 import { transferScreenBusy } from "../lib/ps5Transfers";
 import { krakenGuard } from "../lib/krakenGuard";
 import { useInstallSettingsStore } from "./installSettings";
-import { useConnectionStore } from "./connection";
 import { log } from "./logs";
 import { guardSet } from "../lib/renderLoopGuard";
 import { renameConsolePkg, type PkgRename } from "../api/pkgName";
@@ -93,7 +95,6 @@ import {
 } from "./linkInstallPrefs";
 import { useTaskStore, type TaskControlRef } from "./tasks";
 import { useToastStore } from "./toasts";
-import { parsePS5Firmware } from "../lib/ps5Firmware";
 import { reachFailText, waitingNote } from "../lib/streamReach";
 import { gamePath } from "../lib/gamePage";
 import {
@@ -103,6 +104,7 @@ import {
   registerInstallJobResolver,
   reportInstallJob,
   runningInstallItem,
+  type InstallConsent,
   type InstallHooks,
   type InstallRequest,
   type InstallResult,
@@ -251,6 +253,11 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
     "pkg.reason.bad_request",
     "The installer rejected the request.",
     false,
+  ],
+  later_part: [
+    "pkg.reason.later_part",
+    "This file is a later part of a package and can't be installed on its own. Put all the parts in one folder and install the first one.",
+    true,
   ],
   sony_refused: [
     "pkg.reason.sony_refused",
@@ -471,6 +478,7 @@ export function statusToOutcome(st: InstallStatus): PkgInstallOutcome {
     ...(st.via === "nexhen" ? { viaNexhen: true } : {}),
     ...(!installed && st.retry_with_stream ? { retryWithStream: true } : {}),
     ...(!installed && st.reason === "staged_refused" ? { stagedRefused: true } : {}),
+    ...(!installed && st.reason === "destructive_guard" && st.replaces === "game" ? { alreadyInstalled: true } : {}),
     ...(!installed && st.net_diag ? { netDiag: st.net_diag } : {}),
     ...(!installed && st.reason === "stream_unreachable" ? { streamUnreachable: true } : {}),
   };
@@ -581,7 +589,17 @@ export async function withSpaceCause(
   if (!(st.metrics.total_bytes > 0) && (st.code >>> 0) !== SONY_NO_SPACE) return outcome;
   const drives = await readInstallDrives(host);
   const text = installSpaceFailureText(st.code, drives ?? [], st.metrics.total_bytes);
-  return text ? { ...outcome, errMessage: text } : outcome;
+  return text
+    ? { ...outcome, errMessage: text, room: roomForInstall(st.metrics.total_bytes, drives) }
+    : outcome;
+}
+
+/** What to free for a package that didn't fit, on a drive that is short of it (which drive the PS5
+ *  installs to is not known): internal storage unless only another one is short. */
+function roomForInstall(pkgBytes: number, drives?: readonly InstallDrive[] | null): RoomNeeded {
+  const short = shortInstallDrives(drives ?? [], pkgBytes);
+  const other = short.some((d) => d.kind === "internal") ? undefined : short[0];
+  return { neededBytes: pkgBytes > 0 ? installNeedBytes(pkgBytes) : 0, drive: other?.path ?? "internal" };
 }
 
 export type PkgStatus = "idle" | "queued" | "uploading" | "installing";
@@ -1201,6 +1219,8 @@ interface SplitParseResponse {
 }
 
 export interface PkgUploadOptions {
+  /** What the person agreed to for this package already. */
+  consent?: InstallConsent | null;
   /** Override the global auto-install preference for this upload. Stream's
    * explicit fallback uses true because the user already asked to install. */
   installAfterUpload?: boolean;
@@ -1278,7 +1298,7 @@ interface PkgLibraryState {
   ) => Promise<void>;
   /** Queue an install of a staged library row on this console's queue and
    *  wait for it. */
-  install: (path: string, host: string) => Promise<InstallResult>;
+  install: (path: string, host: string, consent?: InstallConsent | null) => Promise<InstallResult>;
   /** Re-queue a package the PS5 refused from its own storage through Stream. A no-op (with a
    *  message) while the package already has an install waiting or running. */
   retryWithStream: (path: string, host: string) => Promise<InstallResult>;
@@ -1336,6 +1356,8 @@ interface PkgLibraryState {
       displayName?: string;
       category?: string;
       contentId?: string;
+      /** What the person said yes to when they pressed Install. */
+      consent?: InstallConsent;
       /** The package's size when the caller knows it (sizes the queue row). */
       sizeBytes?: number | null;
       /** False: add the install to the console's queue without starting it ("Add to queue"). */
@@ -1559,6 +1581,10 @@ export interface PkgInstallOutcome {
   streamUnreachable?: boolean;
   /** It never started: it looked too big and nobody said to go on. */
   noSpace?: boolean;
+  /** Not installed for lack of room: what to free, for the row's Make room button. */
+  room?: RoomNeeded;
+  /** The engine would not replace the game the console has, and nobody said to go on. */
+  alreadyInstalled?: boolean;
   /** The person stopped it. Not a failure to report. */
   stopped?: boolean;
 }
@@ -2302,6 +2328,7 @@ async function driveUnifiedInstall(
      *  end in gd/gp/ac, which is all the engine's guard inspects). Drives the
      *  destructive-reinstall guard. */
     category?: string | null;
+    consent?: InstallConsent | null;
     options?: {
       delete_source_copy_after?: boolean;
       allow_destructive_reinstall?: boolean;
@@ -2326,7 +2353,7 @@ async function driveUnifiedInstall(
     });
     const st = await runUnifiedInstallOnce(host, source, meta, options, onSample, onStatus);
     if (st.reason === "destructive_guard" && !options.allow_destructive_reinstall) {
-      if (await askReinstall(meta.label || meta.titleId || "", st.replaces)) {
+      if (consentCovers(meta.consent, st.replaces) || (await askReinstall(meta.label || meta.titleId || "", st.replaces))) {
         options = { ...options, allow_destructive_reinstall: true };
         continue;
       }
@@ -2385,26 +2412,36 @@ export function isTransientRefusal(st: Pick<InstallStatus, "code" | "phase" | "m
   );
 }
 
+/** Whether what the engine's guard stopped at is what the person agreed to when they pressed
+ *  Install. A yes to replacing the game covers a console that can't say whether it has it. */
+function consentCovers(consent: InstallConsent | null | undefined, replaces: string | null | undefined): boolean {
+  if (!consent?.replaces) return false;
+  return consent.replaces === replaces || (consent.replaces === "game" && replaces === "unknown");
+}
+
 /** Asks before an install that replaces what is on the console. */
 function askReinstall(label: string, replaces: string | null | undefined): Promise<boolean> {
-  return askInstall(
-    replaces === "update"
-      ? {
-          title: tx("pkg.reapply_title", { label }, "Apply {label} again?"),
-          message: reapplyUpdateAskText(),
-          confirmLabel: trStatic("pkg.reapply_confirm", "Apply anyway"),
-          destructive: true,
-        }
-      : {
-          title: tx("pkg.reinstall_title", { label }, "Reinstall {label}?"),
-          message: replaces === "unknown" ? maybeInstalledText() : reinstallAskText(),
-          confirmLabel:
-            replaces === "unknown"
-              ? trStatic("pkglib.baseMissing.installAnyway", "Install anyway")
-              : trStatic("pkg.reinstall_confirm", "Reinstall"),
-          destructive: true,
-        },
-  );
+  return askInstall(reinstallAsk(label, replaces));
+}
+
+/** The question before an install that replaces what is on the console. */
+export function reinstallAsk(label: string, replaces: string | null | undefined): InstallAsk {
+  return replaces === "update"
+    ? {
+        title: tx("pkg.reapply_title", { label }, "Apply {label} again?"),
+        message: reapplyUpdateAskText(),
+        confirmLabel: trStatic("pkg.reapply_confirm", "Apply anyway"),
+        destructive: true,
+      }
+    : {
+        title: tx("pkg.reinstall_title", { label }, "Reinstall {label}?"),
+        message: replaces === "unknown" ? maybeInstalledText() : reinstallAskText(),
+        confirmLabel:
+          replaces === "unknown"
+            ? trStatic("pkglib.baseMissing.installAnyway", "Install anyway")
+            : trStatic("pkg.reinstall_confirm", "Reinstall"),
+        destructive: true,
+      };
 }
 
 function reinstallAskText(): string {
@@ -2551,8 +2588,8 @@ export async function runPkgInstall(
   packageAppVer?: string,
   /** Skip the console-local attempt and send the package through Stream. */
   forceStream?: boolean,
-  /** The caller has already asked about free space. */
-  spaceChecked?: boolean,
+  /** What the person already said yes to for this package. */
+  consent?: InstallConsent | null,
 ): Promise<PkgInstallOutcome> {
   const name = basenameOf(localPs5Path) || contentId || "package";
   const tasks = useTaskStore.getState();
@@ -2569,11 +2606,11 @@ export async function runPkgInstall(
   let latestProgress:
     { current: number; total: number; unit: "bytes" } | undefined;
   try {
-    if (!spaceChecked && expected?.size) {
+    if (!consent?.space && expected?.size) {
       const warning = await declinedForSpace(host, name, expected.size);
       if (warning) {
         useTaskStore.getState().finishTask(taskId, "cancelled", { detail: warning });
-        return { installed: false, mayNotLaunch: false, errMessage: warning, noSpace: true };
+        return { installed: false, mayNotLaunch: false, errMessage: warning, noSpace: true, room: roomForInstall(expected.size) };
       }
     }
 
@@ -2604,6 +2641,7 @@ export async function runPkgInstall(
         // gd/gp/ac just like a PARAM.SFO category, which is all the engine's
         // destructive-reinstall guard inspects.
         category: packageType ?? null,
+        consent,
         // The engine's guard stops what would replace an installed game or update, and
         // driveUnifiedInstall asks before going on.
         options: {
@@ -2921,12 +2959,8 @@ const makePkgLibraryStore = () =>
       if (pkgAddsInFlight.has(addKey)) return;
       pkgAddsInFlight.add(addKey);
       try {
-        // An install swaps the main payload out (DPI), which kills the transfer
-        // port — never start an upload while one is running.
-        if (get().installing) {
-          set({ error: trStatic("pkg.no_upload_during_install", "Can't upload while an install is in progress.") });
-          return;
-        }
+        // An install running now is no obstacle: the upload is a row of the console's queue and
+        // waits its turn there.
         set({ error: null });
         // 1. Parse the local .pkg header for ContentID + title, and reject inputs
         //    DPI can't take.
@@ -3187,7 +3221,7 @@ const makePkgLibraryStore = () =>
                     );
                   }
                 }
-                await get().install(destPath, host);
+                await get().install(destPath, host, options?.consent);
               }
             }
           }
@@ -3253,23 +3287,11 @@ const makePkgLibraryStore = () =>
         // `installing` flag — otherwise a wedged flag would lock the screen.
         patch({ status: "installing", lastResult: undefined });
 
-        // This installs a package already staged on the console — the route
-        // measured refusing with 0x80B2116F (FW 9.60, 13.60) / 0x80B2150F
-        // (5.10) while the same package streamed from a computer installed.
-        // Say so up front; the refusal itself carries the same advice.
-        {
-          const rt =
-            useConnectionStore.getState().runtimeByHost[hostOf(host)] ?? null;
-          const fw = parsePS5Firmware(rt?.ps5Kernel ?? null);
-          const note = forceStream
-            ? trStatic(
-                "pkglib.stream_retry_note",
-                "Sending the package through Stream from the PS5's own storage…",
-              )
-            : trStatic(
-                "pkglib.staged_install_note",
-                "Installing from the PS5's own storage (FW {fw})… Some firmwares refuse packages from this route. If it's refused, the package stays on the console; install it with Stream & install from a computer instead.",
-              ).replace("{fw}", fw ?? "?");
+        if (forceStream) {
+          const note = trStatic(
+            "pkglib.stream_retry_note",
+            "Sending the package through Stream from the PS5's own storage…",
+          );
           set({ busyNotice: note });
           hooks?.onStatus(note);
         }
@@ -3306,6 +3328,8 @@ const makePkgLibraryStore = () =>
           stagedRefused,
           netDiag,
           noSpace,
+          room,
+          alreadyInstalled,
           stopped,
         } = await runPkgInstall(
           host,
@@ -3340,6 +3364,7 @@ const makePkgLibraryStore = () =>
           // of trusting Sony's return code, which is 0 either way.
           entry?.appVer,
           forceStream,
+          hooks?.consent,
         );
         useActivityHistoryStore
           .getState()
@@ -3367,7 +3392,7 @@ const makePkgLibraryStore = () =>
               retry: { kind: "pkg", path, label },
             }),
           });
-          outcome = { ok: false, message: mainErr };
+          outcome = { ok: false, message: mainErr, ...(room ? { noSpace: room } : {}) };
           return outcome;
         }
 
@@ -3393,7 +3418,12 @@ const makePkgLibraryStore = () =>
           );
           outcome = { ok: true, unverified: true as const, message: mainErr };
         } else {
-          outcome = { ok: false, message: mainErr || installRejectedText() };
+          outcome = {
+            ok: false,
+            message: mainErr || installRejectedText(),
+            ...(room ? { noSpace: room } : {}),
+            ...(alreadyInstalled ? { alreadyInstalled } : {}),
+          };
           // Failed verdict → the pkg was KEPT on the PS5 (never deleted on a
           // non-confirmed install), so re-running the install is the natural
           // next step. The engine resolves the install synchronously, so there
@@ -3441,7 +3471,7 @@ const makePkgLibraryStore = () =>
       return outcome;
     },
 
-    async install(path, host) {
+    async install(path, host, consent) {
       if (!host?.trim()) return noHostResult();
       const entry = get().entries.find((e) => e.path === path);
       return enqueueInstall({
@@ -3451,6 +3481,7 @@ const makePkgLibraryStore = () =>
         contentId: entry?.contentId ?? null,
         category: entry?.category ?? null,
         sizeBytes: entry?.size ?? null,
+        consent,
       }).done;
     },
 
@@ -4071,8 +4102,11 @@ const makePkgLibraryStore = () =>
         }
 
         // Too big for any drive? The size is an estimate, so the person decides.
-        const spaceWarning = await declinedForSpace(host, label, totalBytes, 0, head.app_size_gib);
-        if (spaceWarning) return finishStreamTask({ ok: false, message: spaceWarning });
+        const spaceWarning = hooks?.consent?.space
+          ? null
+          : await declinedForSpace(host, label, totalBytes, 0, head.app_size_gib);
+        if (spaceWarning)
+          return finishStreamTask({ ok: false, message: spaceWarning, noSpace: roomForInstall(totalBytes) });
 
         // 2. One call to the unified install endpoint. The engine creates the
         //    pkg-host serving session, hands the URL to the daemon, and verifies
@@ -4108,6 +4142,7 @@ const makePkgLibraryStore = () =>
               titleId: titleIdFromContentId(contentId ?? "") ?? null,
               // What lets the engine see whether an update really applied: Sony says 0 either way.
               packageAppVer: head.app_ver || null,
+              consent: hooks?.consent,
               // The probe's package_type/category; ends in gd/gp/ac like a
               // PARAM.SFO category, which is all the engine's guard inspects.
               category: resolvedPackageType ?? null,
@@ -4211,6 +4246,8 @@ const makePkgLibraryStore = () =>
           ok: false,
           stagedFallbackRecommended: true,
           ...(outcome.streamUnreachable ? { streamUnreachable: true } : {}),
+          ...(outcome.room ? { noSpace: outcome.room } : {}),
+          ...(outcome.alreadyInstalled ? { alreadyInstalled: true } : {}),
           message: outcome.errMessage || trStatic("pkg.not_complete", "The install didn't complete."),
         });
       } catch (e) {
@@ -4257,6 +4294,7 @@ const makePkgLibraryStore = () =>
           contentId: opts?.contentId,
           sizeBytes: opts?.sizeBytes ?? null,
           start: opts?.start,
+          consent: opts?.consent,
         }).done;
       } finally {
         // Removed without running (Stop, Clear, refused): don't leak it.
@@ -4320,7 +4358,7 @@ const makePkgLibraryStore = () =>
       try {
         // The copy lands on internal storage first, then the install on the PS5's install drive.
         const spaceWarning = await declinedForSpace(host, label, pkg.size ?? 0, pkg.size ?? 0);
-        if (spaceWarning) return { ok: false, message: spaceWarning };
+        if (spaceWarning) return { ok: false, message: spaceWarning, noSpace: roomForInstall(pkg.size ?? 0) };
         // Copy USB → internal, then install from there. We do NOT install
         // directly from the USB path: handing Sony's installer a `/mnt/usb…`
         // package registers it as a BGFT *download task* that streams the pkg off
@@ -4415,7 +4453,7 @@ const makePkgLibraryStore = () =>
           undefined,
           undefined,
           // Asked before the copy, which counted the install as well.
-          true,
+          { space: true },
         );
         // Only a CONFIRMED completion authorizes deletion. A request that Sony
         // merely accepted can still be installing (or can fail asynchronously),
@@ -4565,7 +4603,7 @@ const makePkgLibraryStore = () =>
         // In-place install of a pkg the user pointed at on the console's disk
         // (e.g. from the File System browser). It's THEIR file at THEIR path, not
         // a staging copy we made — never delete it. deleteStaging: false.
-        const { installed, mayNotLaunch, unverified, errMessage } = await runPkgInstall(
+        const { installed, mayNotLaunch, unverified, errMessage, room } = await runPkgInstall(
           host,
           path,
           null,
@@ -4583,6 +4621,7 @@ const makePkgLibraryStore = () =>
           : {
               ok: false,
               message: errMessage || installRejectedText(),
+              ...(room ? { noSpace: room } : {}),
             };
       } catch (e) {
         return { ok: false, message: pkgError(e) };

@@ -18,6 +18,7 @@ import {
 
 import type { CollectionGame, GameConsoleState } from "../../api/collection";
 import { addOnCount, formatCollectionBytes } from "../../lib/collectionView";
+import { useTitleInfo } from "../../lib/useTitleInfo";
 import { useTr } from "../../state/lang";
 import { useHiddenGamesStore } from "../../state/hiddenGames";
 import { COVER_THUMB_PX, CollectionCover } from "./CollectionCover";
@@ -333,6 +334,12 @@ function ActivityBadge({ activity }: { activity: CopyActivity }) {
   return <CoverTag tone="accent">{label}</CoverTag>;
 }
 
+/** The cover from the online title database: with the console off there is no icon to read. */
+function OnlineCover({ game }: { game: CollectionGame }) {
+  const cover = useTitleInfo(game.game_id)?.coverImageUrl;
+  return <CollectionCover game={{ ...game, cover_url: cover ?? undefined }} size={COVER_THUMB_PX} className="h-full" />;
+}
+
 // Memoised: a big collection is hundreds of cards, and the screen re-renders on
 // every keystroke in the search box.
 export const CollectionCard = memo(function CollectionCard({
@@ -349,6 +356,7 @@ export const CollectionCard = memo(function CollectionCard({
   onToggleSelect,
   onlyOnConsole,
   onlyOnDrives,
+  lastSeenOn,
   drivePath,
   running,
   installingOn,
@@ -369,6 +377,8 @@ export const CollectionCard = memo(function CollectionCard({
   onlyOnConsole?: boolean;
   /** Only on the selected console's drives (a folder or image it has not registered). */
   onlyOnDrives?: boolean;
+  /** Installed, when last seen, on this console, which isn't connected now: nothing to do there. */
+  lastSeenOn?: string;
   /** That game's folder on the console, for its icon. */
   drivePath?: string;
   /** Running on the selected console now. */
@@ -501,6 +511,8 @@ export const CollectionCard = memo(function CollectionCard({
                 rounded=""
                 fill
               />
+            ) : lastSeenOn ? (
+              <OnlineCover game={game} />
             ) : (
               <CollectionCover game={game} size={COVER_THUMB_PX} className="h-full" />
             )}
@@ -535,7 +547,11 @@ export const CollectionCard = memo(function CollectionCard({
             titleAttr={`${game.title} · ${game.game_id}`}
             meta={
               <>
-                {onlyOnConsole ? (
+                {lastSeenOn ? (
+                  <span className="truncate" title={lastSeenOn}>
+                    {tr("collection.last_seen_on", { console: lastSeenOn }, "On {console} when last seen")}
+                  </span>
+                ) : onlyOnConsole ? (
                   <span className="truncate">
                     {tr(
                       "collection.only_on_console",

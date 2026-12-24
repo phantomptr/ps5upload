@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { routeEngine } from "./fixtures/engine";
 
-// #942: Stream & install has the PS5 fetch the package from this computer. When the PS5 could not
+// #942: Install has the PS5 fetch the package from this computer. When the PS5 could not
 // connect (a firewall), the queue row said "The PS5 is installing the package — 0%" for a quarter
 // of an hour and never failed. The engine now finds out in seconds and says why; the row shows
 // what is waited for while nothing moves, then the reason, with Retry via upload beside it.
@@ -77,8 +77,8 @@ async function streamInstall(page: Page) {
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "From this device…", exact: true }).click();
   await (await chooser).setFiles([{ name: "GameA.pkg", mimeType: "application/octet-stream", buffer: Buffer.from("GameA") }]);
-  const stream = page.getByTestId("upload-stream-install");
-  await expect(stream).toHaveText("Stream & install", { timeout: 20_000 });
+  const stream = page.getByTestId("upload-install");
+  await expect(stream).toBeEnabled({ timeout: 20_000 });
   await stream.click();
   await expect(page.getByText(/Stream install from this computer/)).toHaveCount(1, { timeout: 20_000 });
 }

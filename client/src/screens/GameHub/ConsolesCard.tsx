@@ -41,6 +41,7 @@ export function ConsolesCard({
   refresh,
   onPlay,
   onPlayStream,
+  playAbove = null,
   launching,
   running = false,
   onStop,
@@ -60,6 +61,9 @@ export function ConsolesCard({
   onPlay: () => void;
   /** Play it on Remote Play (the connected console, when it is paired for it). */
   onPlayStream?: () => void;
+  /** The page's own large button plays it (Play, or Launch on PS5 while Play isn't set up): the
+   *  connected console's row leaves that one out. */
+  playAbove?: "stream" | "launch" | null;
   launching: boolean;
   /** The game is running on the connected console: its row offers Close game instead of Play. */
   running?: boolean;
@@ -113,6 +117,7 @@ export function ConsolesCard({
               refresh={refresh}
               onPlay={onPlay}
               onPlayStream={h === connected ? onPlayStream : undefined}
+              playAbove={h === connected ? playAbove : null}
               launching={launching}
               running={running && h === connected}
               onStop={onStop}
@@ -140,6 +145,7 @@ function ConsoleRow({
   refresh,
   onPlay,
   onPlayStream,
+  playAbove,
   launching,
   running,
   onStop,
@@ -159,6 +165,7 @@ function ConsoleRow({
   refresh: (host: string) => Promise<ConsoleEntry>;
   onPlay: () => void;
   onPlayStream?: () => void;
+  playAbove: "stream" | "launch" | null;
   launching: boolean;
   running: boolean;
   onStop?: () => void;
@@ -316,7 +323,7 @@ function ConsoleRow({
           );
         }
         return [
-          onPlayStream && (
+          onPlayStream && playAbove !== "stream" && (
             <Button
               key="play-stream"
               size="sm"
@@ -329,7 +336,7 @@ function ConsoleRow({
               {tr("game_play_here", undefined, "Play")}
             </Button>
           ),
-          <Button
+          playAbove !== "launch" && <Button
             key="play"
             size="sm"
             variant={onPlayStream ? "secondary" : "primary"}

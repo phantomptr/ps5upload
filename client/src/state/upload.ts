@@ -12,6 +12,7 @@ import {
 } from "../api/ps5";
 import { useConnectionStore } from "./connection";
 import { hostOf } from "../lib/addr";
+import { loadUploadDest, saveUploadDest } from "../lib/uploadDrive";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
 import { isTarArchiveName, tarSuffix } from "../lib/tarNames";
@@ -60,6 +61,8 @@ export interface PkgSourceInfo {
   contentId: string;
   title: string | null;
   category: string | null;
+  /** `APP_VER`, when the header has one. */
+  appVer?: string | null;
   totalBytes: number;
   /** "ps4" | "ps5" from the header (or the title id), "" when neither says. */
   platform?: string;
@@ -164,6 +167,8 @@ export interface UploadState {
   /** Remember the .pkg choice and, when the picked source is a package, pick it again that way. */
   setPkgChoice(choice: PkgChoice): Promise<void>;
   setDestination(volume: string | null, subpath?: string): void;
+  /** A destination the person picked: kept for this console (lib/uploadDrive). */
+  chooseDestination(volume: string | null, subpath?: string): void;
   setExcludeMode(mode: ExcludeMode): void;
   toggleExclude(pattern: string): void;
   addExclude(pattern: string): void;
@@ -274,7 +279,7 @@ const draftStash = new Map<string, UploadDraft>();
 export function destinationVolumeFor(host: string | null | undefined): string | null {
   const key = draftKey(host);
   if (key === draftKey(useConnectionStore.getState().host)) return useUploadStore.getState().destinationVolume;
-  return draftStash.get(key)?.destinationVolume ?? null;
+  return draftStash.get(key)?.destinationVolume ?? loadUploadDest(host)?.volume ?? null;
 }
 
 const draftKey = (host: string | null | undefined): string =>
@@ -298,6 +303,9 @@ function landInStashedDraft(pickedFor: string, path: string, patch: Partial<Uplo
   return true;
 }
 
+/** Where the console selected at start-up was last sent to (state/connection starts on this host). */
+const startDest = typeof window === "undefined" ? null : loadUploadDest(safeGetItem("ps5upload.host"));
+
 export const useUploadStore = create<UploadState>((set, get) => ({
   source: null,
   detecting: false,
@@ -311,7 +319,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
       ? true
       : safeGetItem("ps5upload.register_after_upload") !== "false",
   pkgChoice: typeof window === "undefined" ? "install" : loadPkgChoice(),
-  destinationVolume: null,
+  destinationVolume: startDest?.volume ?? null,
   // Default to /data/homebrew/ — the community-standard scan path
   // that third-party PS5 game scanners typically walk. Files landed
   // here are auto-discoverable by other PS5 tools the user might also
@@ -319,7 +327,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
   // users into a tool-specific subfolder and broke interop. Users with
   // a different preference can still edit the field; the change only
   // affects the first-launch default.
-  destinationSubpath: "homebrew",
+  destinationSubpath: startDest?.subpath ?? "homebrew",
   excludeMode: "all",
   excludes: defaultExcludes,
 
@@ -381,6 +389,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
             title?: string;
             category?: string;
             platform?: string;
+            app_ver?: string;
           };
           parts?: unknown[];
           total_size?: number;
@@ -395,6 +404,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
             contentId: meta.head?.content_id ?? "",
             title: meta.head?.title ?? null,
             category: meta.head?.category ?? null,
+            appVer: meta.head?.app_ver || null,
             totalBytes: meta.total_size ?? 0,
             platform:
               meta.head?.platform ||
@@ -585,13 +595,16 @@ export const useUploadStore = create<UploadState>((set, get) => ({
     // "in progress" (the completed result lives on source.zipInfo, which IS
     // preserved), so a backgrounded console never comes back with a stuck
     // spinner.
-    const d = draftStash.get(newKey) ?? BLANK_DRAFT;
+    // The folder is shared until a console has one of its own.
+    const last = loadUploadDest(newHost);
+    const d = draftStash.get(newKey) ?? { ...BLANK_DRAFT, destinationVolume: last?.volume ?? null };
     set({
       source: d.source,
       detectError: d.detectError,
       rarPassword: d.rarPassword,
       mountAfterUpload: d.mountAfterUpload,
       destinationVolume: d.destinationVolume,
+      destinationSubpath: last?.subpath ?? s.destinationSubpath,
       detecting: false,
       zipInspectEntries: null,
     });
@@ -633,6 +646,11 @@ export const useUploadStore = create<UploadState>((set, get) => ({
       destinationVolume,
       destinationSubpath: destinationSubpath ?? s.destinationSubpath,
     })),
+
+  chooseDestination: (volume, subpath) => {
+    get().setDestination(volume, subpath);
+    saveUploadDest(useConnectionStore.getState().host, { volume, subpath: get().destinationSubpath });
+  },
 
   setExcludeMode: (excludeMode) => set({ excludeMode }),
 
