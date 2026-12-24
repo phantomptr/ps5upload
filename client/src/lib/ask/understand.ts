@@ -66,8 +66,9 @@ const ROMAN: Record<string, string> = { ii: "2", iii: "3", iv: "4", vi: "6", vii
 const SPACED = "[\\p{Script=Latin}\\p{Script=Cyrillic}\\p{N}]";
 const JOINED = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}\\p{Script=Hangul}]";
 /** Where a name meets letters of another script with no space: Pro|を, 唤醒|Pro, Pro|에. Two
- *  patterns that keep the letter before the seam, not one that looks behind it: Safari before 16.4
- *  cannot build a lookbehind, and this runs while the app loads, so it never started (#1332). */
+ *  patterns that keep the letter before the seam, not one that looks behind it: WebKit before Safari
+ *  16.4 (macOS before 13.3, whatever Safari is installed there) cannot build a lookbehind. This runs
+ *  while the app loads, so the app never started (#1332). */
 const SEAM_IN = new RegExp(`(${SPACED})(?=${JOINED})`, "gu");
 const SEAM_OUT = new RegExp(`(${JOINED})(?=${SPACED})`, "gu");
 

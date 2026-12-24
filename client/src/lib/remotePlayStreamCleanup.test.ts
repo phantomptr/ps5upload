@@ -174,8 +174,8 @@ afterEach(async () => {
   vi.useRealTimers();
   await new Promise((r) => setTimeout(r, 0));
   // A fake socket tells of its close a tick later: now at the latest, while the page's stand-ins are
-  // there (a tick is not enough on a busy computer).
-  for (const tell of [...closing]) tell();
+  // there (a tick is not enough on a busy computer). One told may close another: until none is left.
+  while (closing.size) for (const tell of [...closing]) tell();
   // A stream a test left running must not tick once `window` is gone.
   for (const id of frames) clearTimeout(id);
   frames.clear();

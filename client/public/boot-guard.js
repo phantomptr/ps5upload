@@ -65,7 +65,7 @@
     var p = d.createElement("p");
     p.appendChild(
       d.createTextNode(
-        "The system component that draws this app is too old or blocked part of it. Update PS5 Upload first. If it still does not start, update your operating system (on a Mac, also Safari) or the browser.",
+        "The system component that draws this app is too old or blocked part of it. Update PS5 Upload first. If it still does not start, update your operating system or the browser. On a Mac, a newer Safari alone does not help: the app uses the one that belongs to macOS.",
       ),
     );
     var q = d.createElement("p");
