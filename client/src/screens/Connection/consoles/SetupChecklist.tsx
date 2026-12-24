@@ -152,9 +152,9 @@ export function loaderHint(tr: ReturnType<typeof useTr>, s: Pick<CardStatus, "lo
       return tr("cs_setup_loader_up", undefined, "The PS5's loader is open. Press Send helper: it starts in a few seconds.");
     case "down":
       return tr(
-        "cs_setup_loader_down",
+        "cs_setup_loader_down_v2",
         undefined,
-        "No loader is running on the PS5. Start it there (your jailbreak does it), and this changes by itself.",
+        "This device can't reach a loader on the PS5. Start the standard elfldr there, for example in Payload Manager, and this changes by itself.",
       );
     case "helper_starting":
       return tr("console_next_helper_starting", undefined, "It was sent moments ago. This changes by itself, usually within a minute.");

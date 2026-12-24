@@ -6,7 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
-- **When port 9021 on the PS5 is closed,** the message no longer says for sure that the loader is open to the PS5 only: an old connection can look the same after the loader has stopped. It also says what to do when elfldr doesn't start in Payload Manager.
+- **When Send helper can't reach port 9021 on the PS5,** the app now names the usual reason: some autoloaders start an elfldr that takes payloads only from the PS5 itself. Start the standard elfldr in Payload Manager, then send the helper again. Until now the app said that the loader wasn't running (#1333, #1335).
 
 ## 14.0.2
 

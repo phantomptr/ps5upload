@@ -997,7 +997,7 @@ pub enum LoaderPort {
     /// Nothing holds it.
     Closed,
     /// Held at 127.0.0.1 only. The scan binds and never connects, so this is one of two things: a
-    /// loader open to the PS5 itself, or no loader any more and a payload that still holds the
+    /// loader open to the PS5 itself (the elfldr fork some autoloaders bring), or no loader any more and a payload that still holds the
     /// connection it was started through (elfldr gives it to the payload, and Payload Manager
     /// connects from inside).
     ConsoleOnly,
@@ -1033,9 +1033,9 @@ impl LoaderPort {
                  list of processes: elfldr has to be started again."
             }
             LoaderPort::ConsoleOnly => {
-                "On the PS5 port 9021 is in use only by the PS5 itself: either the loader there takes \
-                 nothing from the network, or it stopped listening and only an old connection is \
-                 left."
+                "On the PS5 port 9021 is in use only by the PS5 itself. Some autoloaders start an \
+                 elfldr that takes payloads only from there; less often, the loader has stopped and \
+                 only an old connection is left. Start the standard elfldr in Payload Manager."
             }
             LoaderPort::Open => {
                 "On the PS5 port 9021 is open to the network, so something between this device and \
@@ -1070,7 +1070,7 @@ mod console_ports_tests {
         // The list can't tell a loader open to the PS5 only from a connection left behind.
         let said = LoaderPort::ConsoleOnly.meaning();
         assert!(
-            said.contains("either") && said.contains("old connection"),
+            said.contains("only from there") && said.contains("old connection"),
             "{said}"
         );
         // The same number for UDP is something else.

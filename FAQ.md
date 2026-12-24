@@ -939,8 +939,8 @@ The container lost its key: `/data` was not mapped to a host folder (see above),
 as a new device. With an 8.0.0 helper a new device simply connects, unless approval is turned on
 in Devices. Map `/data` to a host folder first so it stops happening, then press **Send helper**
 in the web UI (the helper it sends lets it in), or press **Allow** for it in the desktop app (the
-prompt, or the PS5's card in **Connection**). If Send helper says the loader (port 9021) isn't running, load elfldr
-on the PS5 again first.
+prompt, or the PS5's card in **Connection**). If Send helper says it can't reach the loader (port 9021),
+start the standard elfldr on the PS5 first.
 
 **Q: Can Docker keep PS5Upload's settings outside `/data`?**
 Yes. Mount a place for them and say so: `-e PS5UPLOAD_DATA_DIR=/config -v ps5upload-config:/config`.
@@ -3161,14 +3161,19 @@ Settings → Game → Package Installer).
 9021 belongs to the **ELF loader**, a separate jailbreak component, so the problem is upstream of
 ps5upload. In order:
 
-1. **Is 9021 your loader's port?** `elfldr` uses 9021; some bundles use another port or have no
+1. **Does your loader take payloads from the network?** Some autoloaders start their own `elfldr`
+   that takes them only from the PS5 itself: it's in the process list, but no computer reaches it.
+   Start the standard `elfldr` (from ps5-payload-dev) in Payload Manager, then press **Send helper**.
+   To keep it after a restart, put it at the end of Payload Manager's autoload list. Port 9021 is
+   then open to your home network.
+2. **Is 9021 your loader's port?** `elfldr` uses 9021; some bundles use another port or have no
    loader. If yours differs, set it in **Payloads → Send payload**.
-2. **Did it start?** Autoloaders silently skip failed payloads. Re-run the jailbreak and watch for
+3. **Did it start?** Autoloaders silently skip failed payloads. Re-run the jailbreak and watch for
    the loader's notification.
-3. **Did the console sleep or reboot?** Everything jailbreak-side is lost on reboot, and rest mode can
+4. **Did the console sleep or reboot?** Everything jailbreak-side is lost on reboot, and rest mode can
    stop it too.
-4. **Right IP?** Check Settings → Network → Connection Status; a stale DHCP lease is common.
-5. **Can your computer reach it?** "AP / client isolation" on the router blocks device-to-device
+5. **Right IP?** Check Settings → Network → Connection Status; a stale DHCP lease is common.
+6. **Can your computer reach it?** "AP / client isolation" on the router blocks device-to-device
    traffic; wired Ethernet avoids it.
 
 If **Add a PS5 › Scan** finds the console but 9021 is closed, the loader is the problem;

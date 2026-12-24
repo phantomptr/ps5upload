@@ -55,8 +55,8 @@ export function loaderHint(error: string, host?: string): string {
   }
   return /:9021\b.*(refused|reset|unreachable|timed out|timeout)/i.test(error)
     ? trStatic(
-        "connection_loader_down",
-        "The PS5's loader (port 9021) isn't running. Load elfldr on the PS5 (your jailbreak or autoloader does it), then send the helper again. ({error})",
+        "connection_loader_down_v2",
+        "The PS5's loader (port 9021) can't be reached from this device. It isn't running, or it takes payloads only from the PS5 itself, as some autoloaders set it up. Start the standard elfldr on the PS5, for example in Payload Manager, then send the helper again. ({error})",
       ).replace("{error}", error)
     : error;
 }
