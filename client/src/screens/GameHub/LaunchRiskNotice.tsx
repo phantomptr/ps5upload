@@ -27,7 +27,7 @@ export function LaunchRiskNotice({ copies }: { copies: CollectionLocation[] }) {
           "The copies below contain a version of dlcldr.prx that has crashed a PS5 on firmware 13.42 and 13.60 as the game started. After such a crash, the PS5 has to be turned on and jailbroken again.",
         )}
       </p>
-      <ul className="mt-1.5 list-disc pl-5" data-testid="launch-risk-copies">
+      <ul className="mt-1.5 list-disc ps-5" data-testid="launch-risk-copies">
         {risky.map((l) => (
           <li key={`${l.root}|${l.path}`} className="break-all">
             {l.path.split(/[\\/]/).pop() || l.path}
