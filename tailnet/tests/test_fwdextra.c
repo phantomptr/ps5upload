@@ -415,13 +415,15 @@ static void test_idle_timeout(void)
 	if (!c)
 		return;
 	tn_extra_ports x = listed(port);
-	x.idle_ms = 300;
+	/* Long enough that a slow computer still sees the connection open (300 ms was not). */
+	x.idle_ms = 2000;
 	CHECK(tn_set_extra_ports(c, &x) == TN_OK);
 	char got[64];
 	int fd = open_and_send(c, lfd, PEER, 44000, port, "hi", got, sizeof got);
 	CHECK(fd >= 0 && strcmp(got, "hi") == 0);
 	CHECK(stats(c).active == 1);
-	pump(c, 600);
+	for (int i = 0; i < 100 && stats(c).active; i++)
+		pump(c, 100);
 	CHECK(stats(c).active == 0);
 	CHECK(pcb_for(44000) == NULL);
 	if (fd >= 0) {
