@@ -71,7 +71,7 @@ describe("guest page stylesheet", () => {
   it("drops only rules for classes named nowhere", () => {
     const css =
       ".card{color:red}.anim-sheet-up:not(#\\#):not(#\\#){animation:x}" +
-      ".card,.support-heart{margin:0}.btn:not(.support-heart){padding:0}" +
+      ".card,.support-heart{margin:0}.card:not(.support-heart){padding:0}" +
       "@media (prefers-reduced-motion:reduce){.anim-sheet-up{animation:none}}" +
       ".hover\\:bg-white\\/10:hover{color:blue}@keyframes k{from{opacity:0}}";
     const out = pruneUnusedClasses(css, code);
@@ -79,8 +79,17 @@ describe("guest page stylesheet", () => {
     expect(out).not.toContain("anim-sheet-up");
     expect(out).not.toContain("@media");
     expect(out).toContain(".card{margin:0}");
-    expect(out).toContain(".btn:not(.support-heart){padding:0}");
+    expect(out).toContain(".card:not(.support-heart){padding:0}");
     expect(out).toContain(".hover\\:bg-white\\/10:hover");
     expect(out).toContain("@keyframes k");
+  });
+
+  it("looks past :not() and the like for a class that must be there", () => {
+    const code = 'x="card open"';
+    const css =
+      ".gone:not(.card){a:1}.card:not(.gone,:hover:not(.x)) p{a:2}.card:is(.gone,.open){a:3}" +
+      ".gone p:has(.card){a:4}.card:not(#\\#):hover{a:5}:where(.gone) .card{a:6}.sm\\:not\\(x\\):not(.card){a:7}";
+    const out = pruneUnusedClasses(css, code);
+    expect([1, 2, 3, 4, 5, 6, 7].filter((n) => out.includes(`{a:${n}}`))).toEqual([2, 3, 5, 6]);
   });
 });

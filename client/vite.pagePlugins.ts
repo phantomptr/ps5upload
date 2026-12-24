@@ -222,10 +222,29 @@ export function classUnused(code: string, cls: string): boolean {
   return !(code.includes(`"${stem}`) || code.includes(`'${stem}`) || code.includes(`\`${stem}`) || code.includes(` ${stem}\${`));
 }
 
+/** `sel` without its :not(…), :is(…), :where(…) and :has(…), brackets inside them included. */
+function withoutConditions(sel: string): string {
+  let out = "";
+  for (let i = 0; i < sel.length; ) {
+    const open = /^:(?:not|is|where|has)\(/.exec(sel.slice(i));
+    if (!open || sel[i - 1] === "\\") {
+      out += sel[i++];
+      continue;
+    }
+    i += open[0].length;
+    for (let depth = 1; depth && i < sel.length; i++) {
+      if (sel[i] === "\\") i++;
+      else if (sel[i] === "(") depth++;
+      else if (sel[i] === ")") depth--;
+    }
+  }
+  return out;
+}
+
 /** Rules of the shared stylesheet (src/index.css's own component classes, which every page gets)
  *  whose classes the page never names. A selector goes only when a class in it is named nowhere;
- *  `:not()`, `:is()`, `:where()` and `:has()` selectors always stay (a missing class can't make
- *  them match less). A rule goes when all its selectors went, an at-rule when it is left empty. */
+ *  a class inside `:not()`, `:is()`, `:where()` or `:has()` doesn't count (a missing one there
+ *  can't make it match less). A rule goes when all its selectors went, an at-rule when it is left empty. */
 export function pruneUnusedClasses(css: string, code: string): string {
   const root = postcss.parse(css);
   const CLASS = /\.((?:[\w-]|\\.)+)/g;
@@ -233,8 +252,8 @@ export function pruneUnusedClasses(css: string, code: string): string {
     if (rule.parent?.type === "atrule" && /keyframes$/i.test((rule.parent as postcss.AtRule).name)) return;
     const keep = rule.selectors.filter((sel) => {
       // (`:not(#\#)` is the cascade-layers polyfill's specificity, not a real condition)
-      if (/:(?:not|is|where|has)\(/.test(sel.replace(/:not\(#\\#\)/g, ""))) return true;
-      for (const m of sel.matchAll(CLASS)) {
+      // What stands inside :not(), :is(), … need not be there; the classes outside must be.
+      for (const m of withoutConditions(sel).matchAll(CLASS)) {
         if (classUnused(code, m[1].replace(/\\/g, ""))) return false;
       }
       return true;

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { oneLangPerSelector, pageModuleSwap, pageStrings } from "./vite.pagePlugins";
+import { oneLangPerSelector, pageModuleSwap, pageStrings, pruneCss } from "./vite.pagePlugins";
 import { pageCss } from "./vite.pageCss";
 
 // 619 KiB in 12.1.0, once the page stopped importing the host's whole Remote Play store for rpInput
@@ -69,6 +69,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     oneLangPerSelector(),
+    pruneCss(),
     singleFile(),
   ],
   build: {
