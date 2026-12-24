@@ -46557,7 +46557,7 @@
     },
     "/api/ps5/elfldr/health": {
       "get": {
-        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).",
+        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like.",
         "parameters": [
           {
             "in": "query",
@@ -46580,6 +46580,9 @@
                   "properties": {
                     "health": {
                       "$ref": "#/components/schemas/Health"
+                    },
+                    "not_a_ps5": {
+                      "type": "boolean"
                     },
                     "probed": {
                       "type": "boolean"

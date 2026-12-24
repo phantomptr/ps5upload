@@ -1791,6 +1791,7 @@ queue_disabled_oneshot_in_flight: "Tek seferlik yükleme uçuşta — kuyruğa b
 connection_port_closed: "{host} üzerinde {port} bağlantı noktası açık değil",
 connection_sending_elf: "{elf} {host}:{port} adresine gönderiliyor…",
 "connection_checking_loader": "PS5'in elfldr'ı denetleniyor…",
+"connection_not_a_ps5": "{host} her bağlantı noktasında yanıt veriyor, yani PS5'iniz değil. Büyük olasılıkla bir VPN. PS5'inizin kendi IP adresini girin (PS5'te: Settings › Network › View Connection Status).",
 "connection_elfldr_stuck": "PS5'in elfldr'ı (port 9021) takıldı: bağlantıları kabul ediyor ama hiç yanıt vermiyor; orijinal elfldr, gönderim sırasında bağlantı koparsa böyle olur. elfldr'ı yeniden yükleyin (veya konsolu yeniden başlatın).",
 hub_loader_swap: "PS5Upload'ın yükleyicisini kullan",
 hub_loader_swap_hint: "Olağan yükleyici, gönderim sırasında bağlantı koparsa takılabilir. PS5Upload'ın sürümü kendiliğinden toparlanır. Açık oyun yokken değiştirin; sonrasında payload'lar çalışmazsa PS5'i yeniden başlatın.",

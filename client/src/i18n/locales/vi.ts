@@ -1793,6 +1793,7 @@ queue_disabled_oneshot_in_flight: "Quá trình tải lên một lần đang di�
 connection_port_closed: "Cổng {port} không mở trên {host}",
 connection_sending_elf: "Đang gửi {elf} tới {host}:{port}…",
 "connection_checking_loader": "Đang kiểm tra elfldr của PS5…",
+"connection_not_a_ps5": "{host} trả lời trên mọi cổng nên không phải là PS5 của bạn. Có lẽ đó là VPN. Hãy nhập địa chỉ IP của chính PS5 (trên PS5: Settings › Network › View Connection Status).",
 "connection_elfldr_stuck": "elfldr của PS5 (cổng 9021) bị treo: nhận kết nối nhưng không bao giờ trả lời — elfldr gốc sẽ như vậy khi kết nối bị ngắt giữa lúc gửi. Hãy nạp lại elfldr (hoặc khởi động lại máy).",
 hub_loader_swap: "Dùng trình tải của PS5Upload",
 hub_loader_swap_hint: "Trình tải thông thường có thể bị treo khi kết nối bị ngắt giữa lúc gửi. Bản của PS5Upload tự phục hồi. Hãy đổi khi không mở game nào; nếu sau đó payload ngừng hoạt động, hãy khởi động lại PS5.",

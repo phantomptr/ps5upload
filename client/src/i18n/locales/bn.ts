@@ -1791,6 +1791,7 @@ queue_disabled_oneshot_in_flight: "একটি ওয়ান শট আপল
 connection_port_closed: "{host}-এ পোর্ট {port} খোলা নেই",
 connection_sending_elf: "{elf} {host}:{port}-এ পাঠানো হচ্ছে…",
 "connection_checking_loader": "PS5-এর elfldr পরীক্ষা করা হচ্ছে…",
+"connection_not_a_ps5": "{host} প্রতিটি পোর্টে সাড়া দেয়, তাই এটি আপনার PS5 নয়। সম্ভবত এটি একটি VPN। আপনার PS5-এর নিজের IP ঠিকানা দিন (PS5-এ: Settings › Network › View Connection Status)।",
 "connection_elfldr_stuck": "PS5-এর elfldr (পোর্ট 9021) আটকে গেছে: সংযোগ গ্রহণ করে কিন্তু কখনো উত্তর দেয় না — পাঠানোর মাঝে সংযোগ কেটে গেলে মূল elfldr এমনই করে। elfldr আবার লোড করুন (বা কনসোল রিস্টার্ট করুন)।",
 hub_loader_swap: "PS5Upload-এর লোডার ব্যবহার করুন",
 hub_loader_swap_hint: "পাঠানোর মাঝে সংযোগ কেটে গেলে সাধারণ লোডার আটকে যেতে পারে। PS5Upload-এর নিজের সংস্করণ নিজে থেকেই ঠিক হয়ে যায়। কোনো গেম খোলা না থাকলে বদলান; এরপর পেলোড কাজ না করলে PS5 রিস্টার্ট করুন।",

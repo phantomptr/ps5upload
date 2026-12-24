@@ -1792,6 +1792,7 @@ queue_disabled_oneshot_in_flight: "1回限りのアップロードが実行中�
 connection_port_closed: "ポート {port} は {host} で開いていません",
 connection_sending_elf: "{elf} を {host}:{port} に送信中…",
 "connection_checking_loader": "PS5 の elfldr を確認しています…",
+"connection_not_a_ps5": "{host} はすべてのポートで応答するため、お使いの PS5 ではありません。おそらく VPN です。PS5 本体の IP アドレスを入力してください（PS5 の「設定」›「ネットワーク」›「接続状況を確認する」）。",
 "connection_elfldr_stuck": "PS5 の elfldr（ポート 9021）が停止しています。接続は受け付けますが応答しません。送信中に接続が切れると、元の elfldr はこの状態になります。elfldr を読み込み直すか、本体を再起動してください。",
 hub_loader_swap: "PS5Upload のローダーを使う",
 hub_loader_swap_hint: "通常のローダーは、送信中に接続が切れると停止したままになることがあります。PS5Upload 版は自動で回復します。ゲームを開いていないときに切り替えてください。その後ペイロードが動かなくなった場合は、PS5 を再起動してください。",

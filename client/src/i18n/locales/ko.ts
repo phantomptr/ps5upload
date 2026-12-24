@@ -1792,6 +1792,7 @@ queue_disabled_oneshot_in_flight: "단일 업로드가 진행 중입니다. 끝�
 connection_port_closed: "{host}에서 포트 {port}가 열려 있지 않습니다",
 connection_sending_elf: "{elf}을(를) {host}:{port}(으)로 보내는 중…",
 "connection_checking_loader": "PS5의 elfldr 확인 중…",
+"connection_not_a_ps5": "{host}은(는) 모든 포트에서 응답하므로 PS5가 아닙니다. VPN일 가능성이 큽니다. PS5의 IP 주소를 입력하세요(PS5의 설정 › 네트워크 › 연결 상태 보기).",
 "connection_elfldr_stuck": "PS5의 elfldr(포트 9021)가 멈췄습니다. 연결은 받지만 응답하지 않습니다. 전송 도중 연결이 끊기면 원래 elfldr는 이렇게 됩니다. elfldr를 다시 불러오거나 콘솔을 재시작하세요.",
 hub_loader_swap: "PS5Upload 로더 사용",
 hub_loader_swap_hint: "일반 로더는 전송 도중 연결이 끊기면 멈출 수 있습니다. PS5Upload의 로더는 스스로 복구됩니다. 열려 있는 게임이 없을 때 바꾸세요. 이후 페이로드가 작동하지 않으면 PS5를 재시작하세요.",

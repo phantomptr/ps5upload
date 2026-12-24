@@ -27,6 +27,7 @@ What's new in ps5upload, written for humans.
 - **One clear next step.** Every screen now says the same about your PS5, with one button for what it needs. When the helper can't be sent, the app says why, and how long to wait.
 - **The app no longer sends the helper by itself after rest mode or a restart (#903).** It tells you that the helper isn't running and gives you a **Send helper** button. You can switch the old way on for a PS5 in **Settings** > **This PS5**. If you had it on, please check it there.
 - **Nothing starts by itself on a PS5 that is falling asleep.** For some seconds after rest mode was chosen, a PS5 can still answer. The queue, automations and automatic save backups now wait until it is awake again.
+- **A VPN is no longer taken for your PS5.** Some VPNs answer on every port. The search listed such an address as a PS5, and sending the helper there ended in "elfldr is stuck". The search leaves it out now, and if you enter one, the app tells you to use your PS5's own address.
 - **Add a PS5 finds your PS5 before the helper runs,** awake or in rest mode, by its name. If your PS5 gets a new address, **Look for it** finds it again and updates the saved one.
 - **Easier setup.** The setup wizard checks your PS5 by itself, downloads kstuff and ShadowMount+ for you and remembers your files. **Wake** is set up on the PS5's card in **Connection**, which also says what starts the helper after a restart.
 

@@ -1791,6 +1791,7 @@ queue_disabled_oneshot_in_flight: "Hay una subida única en curso: espera a que 
 connection_port_closed: "El puerto {port} no está abierto en {host}",
 connection_sending_elf: "Enviando {elf} a {host}:{port}…",
 "connection_checking_loader": "Comprobando el elfldr de la PS5…",
+"connection_not_a_ps5": "{host} responde en todos los puertos, así que no es tu PS5. Probablemente sea una VPN. Escribe la dirección IP de tu PS5 (en la PS5: Ajustes › Red › Ver estado de la conexión).",
 "connection_elfldr_stuck": "El elfldr de la PS5 (puerto 9021) está atascado: acepta conexiones pero nunca responde, lo que le pasa al elfldr original cuando una conexión se corta a mitad del envío. Vuelve a cargar elfldr (o reinicia la consola).",
 hub_loader_swap: "Usar el cargador de PS5Upload",
 hub_loader_swap_hint: "El cargador habitual puede quedarse atascado si la conexión se corta a mitad de un envío. La versión de PS5Upload se recupera sola. Cámbialo sin ningún juego abierto; si después los payloads dejan de funcionar, reinicia la PS5.",

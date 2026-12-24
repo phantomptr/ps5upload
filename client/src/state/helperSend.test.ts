@@ -15,6 +15,7 @@ const B = "192.168.0.6";
 const text: HelperSendText = {
   checkingLoader: "checking loader",
   stuck: "loader stuck",
+  notAPs5: "not a PS5",
   sending: (elf) => `sending ${elf}`,
   waiting: "waiting for boot",
   running: "helper running",
@@ -115,6 +116,13 @@ describe("runHelperSend", () => {
     expect(at(A)).toMatchObject({ state: "fail", msg: "loader stuck" });
     expect(w.log).not.toContain(`send ${A}`);
     expect(w.log[w.log.length - 1]).toBe(`probing ${A} false`);
+  });
+
+  it("sends nothing to an address that isn't a PS5, and says so", async () => {
+    const w = world({ waitForLoader: async () => "not-a-ps5" });
+    expect(await runHelperSend(A, w.deps, text)).toBe("fail");
+    expect(at(A)).toMatchObject({ state: "fail", msg: "not a PS5" });
+    expect(w.log).not.toContain(`send ${A}`);
   });
 
   it("keeps the send's own error when the send fails", async () => {

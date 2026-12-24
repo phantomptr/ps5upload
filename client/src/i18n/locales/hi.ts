@@ -1792,6 +1792,7 @@ queue_disabled_oneshot_in_flight: "एक शॉट वाला अपलोड
 connection_port_closed: "{host} पर पोर्ट {port} खुला नहीं है",
 connection_sending_elf: "{elf} को {host}:{port} पर भेज रहे हैं…",
 "connection_checking_loader": "PS5 का elfldr जाँचा जा रहा है…",
+"connection_not_a_ps5": "{host} हर पोर्ट पर जवाब देता है, इसलिए यह आपका PS5 नहीं है। शायद यह VPN है। अपने PS5 का अपना IP पता डालें (PS5 पर: Settings › Network › View Connection Status)।",
 "connection_elfldr_stuck": "PS5 का elfldr (पोर्ट 9021) अटक गया है: यह कनेक्शन स्वीकार करता है पर कभी जवाब नहीं देता — भेजते समय कनेक्शन टूटने पर मूल elfldr ऐसा ही करता है। elfldr दोबारा लोड करें (या कंसोल रीस्टार्ट करें)।",
 hub_loader_swap: "PS5Upload का लोडर इस्तेमाल करें",
 hub_loader_swap_hint: "भेजने के बीच कनेक्शन टूटने पर सामान्य लोडर अटक सकता है। PS5Upload का अपना संस्करण खुद ठीक हो जाता है। कोई गेम खुला न हो तब बदलें; अगर उसके बाद पेलोड काम न करें, तो PS5 रीस्टार्ट करें।",

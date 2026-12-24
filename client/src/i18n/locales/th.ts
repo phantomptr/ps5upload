@@ -1791,6 +1791,7 @@ queue_disabled_oneshot_in_flight: "อัพโหลดเพียงนัด
 connection_port_closed: "พอร์ต {port} ไม่ได้เปิดอยู่บน {host}",
 connection_sending_elf: "กำลังส่ง {elf} ไปยัง {host}:{port}…",
 "connection_checking_loader": "กำลังตรวจสอบ elfldr ของ PS5…",
+"connection_not_a_ps5": "{host} ตอบทุกพอร์ต จึงไม่ใช่ PS5 ของคุณ น่าจะเป็น VPN ใส่ที่อยู่ IP ของ PS5 เอง (บน PS5: การตั้งค่า › เครือข่าย › ดูสถานะการเชื่อมต่อ)",
 "connection_elfldr_stuck": "elfldr ของ PS5 (พอร์ต 9021) ค้าง: รับการเชื่อมต่อแต่ไม่ตอบกลับ ซึ่ง elfldr ดั้งเดิมจะเป็นแบบนี้เมื่อการเชื่อมต่อหลุดระหว่างส่ง โหลด elfldr ใหม่ (หรือรีสตาร์ตเครื่อง)",
 hub_loader_swap: "ใช้ตัวโหลดของ PS5Upload",
 hub_loader_swap_hint: "ตัวโหลดทั่วไปอาจค้างเมื่อการเชื่อมต่อหลุดระหว่างส่ง รุ่นของ PS5Upload กู้คืนได้เอง เปลี่ยนตอนที่ไม่มีเกมเปิดอยู่ หากหลังจากนั้นเพย์โหลดใช้งานไม่ได้ ให้รีสตาร์ต PS5",

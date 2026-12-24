@@ -1,5 +1,5 @@
 import { bundledPayloadPath, payloadCheck, PayloadSendRefused, sendPayload, type HelperSendOptions } from "../api/ps5";
-import { PS5_LOADER_PORT } from "../lib/addr";
+import { hostOf, PS5_LOADER_PORT } from "../lib/addr";
 import { isNotPairedError, reportIfNotPaired } from "../lib/consoleSession";
 import { LISTENER_LOADER_HINT, STUCK_LOADER_MESSAGE, waitForLoader } from "../lib/elfldrGuard";
 import { useConnectionStore } from "./connection";
@@ -264,6 +264,11 @@ export async function sendHelperTo(
         undefined,
         LISTENER_LOADER_HINT,
       )}`,
+      notAPs5: tr(
+        "connection_not_a_ps5",
+        { host: hostOf(target) },
+        "{host} answers on every port, so it isn't your PS5. It is probably a VPN. Enter your PS5's own IP address: on the PS5, open Settings › Network › View Connection Status.",
+      ),
       sending: (elf) =>
         tr(
           "connection_sending_elf",

@@ -297,6 +297,14 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
     merge_asked(&mut candidates, asked, |ip| {
         tcp_probe(IpAddr::V4(ip), PS5_AVA1_PORT)
     });
+    candidates.retain(|c| {
+        let open = c.host_id.is_none() && (c.loader_port_open || c.payload_port_open);
+        let fake = open && c.ip.parse().is_ok_and(answers_everything);
+        if fake {
+            crate::core_log!("[discover] {} answers on every port: not a console", c.ip);
+        }
+        !fake
+    });
     doubt_port_only(&mut candidates);
 
     // Highest confidence first; by IP within that, so rows don't shuffle between runs.
@@ -515,6 +523,30 @@ fn tcp_probe(ip: IpAddr, port: u16) -> bool {
     TcpStream::connect_timeout(&SocketAddr::new(ip, port), PROBE_TIMEOUT).is_ok()
 }
 
+/// Ports no console, router or computer listens on.
+const NOBODYS_PORTS: [u16; 2] = [47_113, 58_317];
+
+/// Whether whatever is at `ip` takes a connection on any port, also on ones nobody uses: a VPN's own
+/// server does (Proton's 10.2.0.1), then never says a word. With both our ports "open" the search
+/// took it for a PS5, and sends to it ended in "the loader is stuck".
+pub fn answers_everything(ip: IpAddr) -> bool {
+    answers_on_all(ip, &NOBODYS_PORTS)
+}
+
+fn answers_on_all(ip: IpAddr, ports: &[u16]) -> bool {
+    std::thread::scope(|s| {
+        let asked: Vec<_> = ports
+            .iter()
+            .map(|&port| {
+                s.spawn(move || {
+                    TcpStream::connect_timeout(&SocketAddr::new(ip, port), PROBE_TIMEOUT).is_ok()
+                })
+            })
+            .collect();
+        asked.into_iter().all(|t| t.join().unwrap_or(false))
+    })
+}
+
 /// Every usable local IPv4: private and link-local only, since those are same-LAN reachable and a
 /// public interface address would mean sweeping strangers' hosts. All interfaces, so a laptop
 /// wired to the PS5's LAN while also on Wi-Fi gets both. Falls back to the routing-table trick (a
@@ -711,6 +743,22 @@ mod tests {
         );
         assert!(crate::payload_lifecycle::port_is_open(&addr, PROBE_TIMEOUT));
         assert_eq!(loader.connections(), 3);
+    }
+
+    #[test]
+    fn an_address_that_takes_every_connection_is_told_from_a_host_with_open_ports() {
+        let a = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (pa, pb) = (
+            a.local_addr().unwrap().port(),
+            b.local_addr().unwrap().port(),
+        );
+        let here: IpAddr = "127.0.0.1".parse().unwrap();
+        assert!(answers_on_all(here, &[pa, pb]));
+        drop(b);
+        assert!(!answers_on_all(here, &[pa, pb]));
+        // This computer listens on neither of them.
+        assert!(!answers_everything(here));
     }
 
     #[test]

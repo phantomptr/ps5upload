@@ -1791,6 +1791,7 @@ queue_disabled_oneshot_in_flight: "Un téléchargement unique est en cours — a
 connection_port_closed: "Le port {port} n'est pas ouvert sur {host}",
 connection_sending_elf: "Envoi de {elf} vers {host}:{port}…",
 "connection_checking_loader": "Vérification de l'elfldr de la PS5…",
+"connection_not_a_ps5": "{host} répond sur tous les ports : ce n'est donc pas votre PS5. C'est probablement un VPN. Saisissez l'adresse IP de votre PS5 (sur la PS5 : Paramètres › Réseau › Afficher l'état de la connexion).",
 "connection_elfldr_stuck": "L'elfldr de la PS5 (port 9021) est bloqué : il accepte les connexions mais ne répond jamais, ce que fait l'elfldr d'origine quand une connexion coupe en plein envoi. Rechargez elfldr (ou redémarrez la console).",
 hub_loader_swap: "Utiliser le chargeur de PS5Upload",
 hub_loader_swap_hint: "Le chargeur habituel peut se bloquer si la connexion coupe en plein envoi. La version de PS5Upload se rétablit seule. Changez-le sans aucun jeu ouvert ; si les payloads ne fonctionnent plus ensuite, redémarrez la PS5.",

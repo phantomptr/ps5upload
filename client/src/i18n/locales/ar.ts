@@ -1791,6 +1791,7 @@ queue_disabled_oneshot_in_flight: "يوجد تحميل لمرة واحدة في 
 connection_port_closed: "المنفذ {port} غير مفتوح على {host}",
 connection_sending_elf: "جارٍ إرسال {elf} إلى {host}:{port}…",
 "connection_checking_loader": "جارٍ فحص elfldr على PS5…",
+"connection_not_a_ps5": "يردّ {host} على كل المنافذ، فهو ليس جهاز PS5 الخاص بك. على الأرجح أنه VPN. أدخل عنوان IP الخاص بجهاز PS5 نفسه (على PS5: الإعدادات › الشبكة › عرض حالة الاتصال).",
 "connection_elfldr_stuck": "elfldr على PS5 (المنفذ 9021) عالق: يقبل الاتصالات لكنه لا يرد أبدًا، وهذا ما يفعله elfldr الأصلي بعد انقطاع اتصال أثناء الإرسال. حمّل elfldr مجددًا (أو أعد تشغيل الجهاز).",
 hub_loader_swap: "استخدام محمّل PS5Upload",
 hub_loader_swap_hint: "قد يعلق المحمّل المعتاد إذا انقطع الاتصال أثناء الإرسال. أما نسخة PS5Upload فتتعافى من تلقاء نفسها. بدّله دون أي لعبة مفتوحة، وإذا توقفت الحمولات عن العمل بعد ذلك فأعد تشغيل PS5.",

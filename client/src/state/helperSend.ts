@@ -74,7 +74,8 @@ export interface HelperProbe {
 
 /** What the run needs from the app. Injected so it is testable without a console. */
 export interface HelperSendDeps<P extends HelperProbe = HelperProbe> {
-  /** "stuck" when the console's loader would take the send and never answer. */
+  /** "stuck" when the console's loader would take the send and never answer, "not-a-ps5" when
+   *  something else is at that address. */
   waitForLoader: (host: string) => Promise<string>;
   bundledPath: () => Promise<string>;
   send: (host: string, elf: string) => Promise<unknown>;
@@ -101,6 +102,7 @@ export interface HelperSendDeps<P extends HelperProbe = HelperProbe> {
 export interface HelperSendText {
   checkingLoader: string;
   stuck: string;
+  notAPs5: string;
   sending: (elf: string) => string;
   waiting: string;
   running: string;
@@ -140,7 +142,9 @@ export async function runHelperSend<P extends HelperProbe>(
 
   deps.setProbing(host, true);
   busy("locating", text.checkingLoader);
-  if ((await deps.waitForLoader(host)) === "stuck") return fail(text.stuck);
+  const loader = await deps.waitForLoader(host);
+  if (loader === "not-a-ps5") return fail(text.notAPs5);
+  if (loader === "stuck") return fail(text.stuck);
   try {
     const elf = await deps.bundledPath();
     busy("sending", text.sending(elf));

@@ -1792,6 +1792,7 @@ queue_disabled_oneshot_in_flight: "正在進行一次性上傳，請等候上傳
 connection_port_closed: "{host} 上的連接埠 {port} 未開放",
 connection_sending_elf: "正在將 {elf} 傳送到 {host}:{port}…",
 "connection_checking_loader": "正在檢查 PS5 的 elfldr…",
+"connection_not_a_ps5": "{host} 在所有連接埠上都有回應，所以它不是你的 PS5，很可能是 VPN。請輸入 PS5 自己的 IP 位址（在 PS5 上：Settings › Network › View Connection Status）。",
 "connection_elfldr_stuck": "PS5 的 elfldr（連接埠 9021）卡住了：它接受連線卻從不回應，原版 elfldr 在傳送途中斷線後就會這樣。請重新載入 elfldr（或重新啟動主機）。",
 hub_loader_swap: "使用 PS5Upload 的載入器",
 hub_loader_swap_hint: "傳送途中斷線時，一般載入器可能會卡住。PS5Upload 自己的版本能自行恢復。請在沒有開啟遊戲時切換；如果之後承載程式無法運作，請重新啟動 PS5。",

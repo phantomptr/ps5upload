@@ -1791,6 +1791,7 @@ queue_disabled_oneshot_in_flight: "Satu unggahan langsung sedang berjalan — tu
 connection_port_closed: "Port {port} tidak terbuka di {host}",
 connection_sending_elf: "Mengirim {elf} ke {host}:{port}…",
 "connection_checking_loader": "Memeriksa elfldr PS5…",
+"connection_not_a_ps5": "{host} menjawab di semua port, jadi itu bukan PS5 Anda. Kemungkinan itu VPN. Masukkan alamat IP PS5 Anda sendiri (di PS5: Settings › Network › View Connection Status).",
 "connection_elfldr_stuck": "elfldr PS5 (port 9021) macet: menerima koneksi tetapi tidak pernah menjawab, seperti yang terjadi pada elfldr bawaan saat koneksi terputus di tengah pengiriman. Muat ulang elfldr (atau mulai ulang konsol).",
 hub_loader_swap: "Gunakan pemuat PS5Upload",
 hub_loader_swap_hint: "Pemuat biasa bisa macet saat koneksi terputus di tengah pengiriman. Versi PS5Upload pulih sendiri. Ganti saat tidak ada game yang terbuka; jika setelahnya payload tidak berfungsi, mulai ulang PS5.",
