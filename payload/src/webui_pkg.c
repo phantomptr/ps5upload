@@ -50,7 +50,9 @@
 #define LOADER_RETRY_MS 8000
 #define LOADER_POLL_MS 250
 /* After the daemon is sent, how long it may take to answer hello. */
-#define DAEMON_UP_MS 20000
+/* The installer daemon waits 25 s before it is ready when the console was switched on in the last two
+ * minutes (payload/installer/main.c, BOOT_STEPS x BOOT_STEP_MS): 20 s here gave up before that. */
+#define DAEMON_UP_MS 40000
 /* No byte read by Sony for this long: the install stalled (engine DELIVERY_STALL_MS). */
 #define STALL_MS (5 * 60 * 1000)
 /* The daemon not answering a job poll for this long: it is gone. */

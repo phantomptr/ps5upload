@@ -6,6 +6,11 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Installing right after you switch the PS5 on works.** In the first two minutes after the start, an install on the PS5's own page or from parts could end with "pkg_install_daemon_not_up": the helper waited 20 seconds for the installer, which takes 25 then. It needs the new helper.
+- **For scripts and AI apps:** a PS5's setting **Update the PS5 helper automatically** can be read and changed like the others (`auto_update_helper`).
+
+## 14.0.0
+
 **Before you update**
 - **14.0.0 has been tested on computers and in browsers, and only a little on a real PS5.** On a PS5 Pro and a PS5 we only tried finding them on the network. If something goes wrong on yours, please send a bug report.
 - **What runs on the PS5 has changed little.** The helper is the one from 13.1.57, which was tested on both consoles, plus the new names for packages in parts, the newest fixes from the PS5 Payload SDK and four in the transfer code. Those are tested on a computer only, with a simulated PS5.
