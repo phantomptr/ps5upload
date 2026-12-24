@@ -8,13 +8,16 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
+// Taken for posts and release notes; the website shows neither.
+const UNUSED = /^(game|ts-found)-/;
+
 /** Every picture under `from`, as [png, webp]. */
 function pictures(from, to) {
   mkdirSync(to, { recursive: true });
   const found = [];
   for (const f of readdirSync(from).sort()) {
     if (statSync(from + f).isDirectory()) found.push(...pictures(`${from}${f}/`, `${to}${f}/`));
-    else if (f.endsWith(".png")) found.push([from + f, to + f.replace(/\.png$/, ".webp")]);
+    else if (f.endsWith(".png") && !UNUSED.test(f)) found.push([from + f, to + f.replace(/\.png$/, ".webp")]);
   }
   return found;
 }
