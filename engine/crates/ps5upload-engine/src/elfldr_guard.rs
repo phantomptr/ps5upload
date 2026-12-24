@@ -48,6 +48,9 @@ pub struct HealthAnswer {
     /// It took the connection and stayed silent, and so does every other port there: a VPN's own
     /// server or the like, not a PS5.
     pub not_a_ps5: bool,
+    /// How the port looks on the PS5 itself, when it is `absent` from here and a helper runs there
+    /// to say so (#1333). Only when asked for: the helper tries every port, about a second.
+    pub on_ps5: Option<ps5upload_core::diagnostics::LoaderPort>,
 }
 
 /// What `GET /api/ps5/elfldr/health` answers. While a helper is being sent to the console, or
@@ -76,6 +79,7 @@ pub fn health_answer(host: &str, port: u16) -> HealthAnswer {
                 "helper_send_settling"
             }),
             not_a_ps5: false,
+            on_ps5: None,
         };
     }
     let health = probe(
@@ -96,7 +100,25 @@ pub fn health_answer(host: &str, port: u16) -> HealthAnswer {
         probed: true,
         reason: None,
         not_a_ps5,
+        on_ps5: None,
     }
+}
+
+/// [`health_answer`], and for an `absent` loader what the helper on the PS5 sees of its port.
+pub fn health_answer_seen_there(host: &str, port: u16) -> HealthAnswer {
+    let mut answer = health_answer(host, port);
+    if answer.probed && answer.health == Health::Absent {
+        let console = crate::install::console_id(host);
+        answer.on_ps5 = ps5upload_core::diagnostics::loader_port_on_console(&join_host_port(
+            &console,
+            pl::HELPER_PORT,
+        ));
+        crate::log_info!(
+            "elfldr on {console}: port {port} does not answer; on the PS5 itself: {:?}",
+            answer.on_ps5
+        );
+    }
+    answer
 }
 
 /// The answer `ensure` gives instead of touching the loader while a helper is being sent or is

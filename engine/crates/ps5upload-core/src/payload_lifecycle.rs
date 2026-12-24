@@ -62,7 +62,7 @@ const EVICT_ROUNDS: u32 = 3;
 /// Grace period for FreeBSD to recycle :9120 after the old helper exits.
 pub const EVICT_GRACE: Duration = Duration::from_millis(600);
 /// The helper's own port. While it accepts connections, the old helper has not finished stopping.
-const HELPER_PORT: u16 = 9120;
+pub const HELPER_PORT: u16 = 9120;
 /// How long to wait for a helper that agreed to stop to close its port (#903). Its stop takes up to
 /// about 5 s; one that is wedged is left to the new helper's takeover after this.
 const EXIT_WAIT: Duration = Duration::from_secs(20);
@@ -1220,7 +1220,9 @@ pub fn send_payload_image_with(
             // Only onto a console where no helper runs (its port, or the one it keeps open until
             // its very end): #903.
             if should_evict && helper_runs(host) {
-                return Err(SendFailure::LoaderClosed(running_helper_kept(&e)));
+                let seen =
+                    crate::diagnostics::loader_port_on_console(&join_host_port(host, HELPER_PORT));
+                return Err(SendFailure::LoaderClosed(running_helper_kept(&e, seen)));
             }
             let mut v = image.to_vec();
             stamp(&mut v);
@@ -1259,11 +1261,12 @@ pub fn helper_runs(host: &str) -> bool {
 }
 
 /// What a person reads when their send was held back to keep the running helper.
-fn running_helper_kept(why: &str) -> String {
+fn running_helper_kept(why: &str, on_ps5: Option<crate::diagnostics::LoaderPort>) -> String {
+    let seen = on_ps5.map_or(String::new(), |p| format!("{} ", p.meaning()));
     format!(
         "The PS5's payload loader (port 9021) is closed, so the helper that runs now was kept and \
          nothing was sent: replacing it through Payload Manager has crashed a PS5. Start elfldr in \
-         Payload Manager on the PS5, then send the helper again. ({why})"
+         Payload Manager on the PS5, then send the helper again. {seen}({why})"
     )
 }
 

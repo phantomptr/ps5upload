@@ -4801,29 +4801,43 @@ async fn ps5_process_list(
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct HostQuery {
+struct ElfldrHealthQuery {
     #[serde(alias = "console", alias = "addr")]
     host: String,
+    /// Also ask the helper on the PS5 how the port looks there.
+    #[serde(default)]
+    detail: bool,
 }
 
 /// GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took
 /// the connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false
 /// when the loader was not asked because a helper is being sent or was a moment ago (`reason`).
 /// `not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own
-/// server or the like.
-async fn ps5_elfldr_health(Query(q): Query<HostQuery>) -> impl IntoResponse {
-    let health =
-        tokio::task::spawn_blocking(move || elfldr_guard::health_answer(q.host.trim(), 9021)).await;
+/// server or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5
+/// itself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process
+/// list says), `console_only` (open to the PS5 itself only), `open` (something between here and the
+/// PS5 blocks it), or null when no helper told.
+async fn ps5_elfldr_health(Query(q): Query<ElfldrHealthQuery>) -> impl IntoResponse {
+    let health = tokio::task::spawn_blocking(move || {
+        if q.detail {
+            elfldr_guard::health_answer_seen_there(q.host.trim(), 9021)
+        } else {
+            elfldr_guard::health_answer(q.host.trim(), 9021)
+        }
+    })
+    .await;
     match health {
         Ok(a) => {
             let health: elfldr_guard::Health = a.health;
             let probed: bool = a.probed;
             let reason: Option<&str> = a.reason;
             let not_a_ps5: bool = a.not_a_ps5;
+            let on_ps5: Option<ps5upload_core::diagnostics::LoaderPort> = a.on_ps5;
             (
                 StatusCode::OK,
                 Json(serde_json::json!({
-                    "health": health, "probed": probed, "reason": reason, "not_a_ps5": not_a_ps5
+                    "health": health, "probed": probed, "reason": reason, "not_a_ps5": not_a_ps5,
+                    "on_ps5": on_ps5
                 })),
             )
                 .into_response()
