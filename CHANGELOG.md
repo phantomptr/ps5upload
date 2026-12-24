@@ -22,6 +22,8 @@ What's new in ps5upload, written for humans.
 - **Nothing starts by itself on a PS5 that is falling asleep.** For some seconds after rest mode was chosen, a PS5 can still answer. The queue, automations and automatic save backups now wait until it is awake again.
 - **Game pages take on the colours of the game's cover,** and start with one large **Play** button.
 - **Pages open at once.** Opening a page for the first time took a third of a second even on a fast computer, because of a loading step that wasn't needed. It takes about 30 milliseconds now.
+- **Clearer words.** Home's row of games is called **Recently added**, because that is what it shows. **Restart** says what happens to the jailbreak.
+- **PS5Upload Play for the PS4** has a version number that grows with every release. A PS4 couldn't tell two versions apart before.
 - **Calmer lists.** In **Files** on a computer, the buttons of a row stay faint until you point at it. The queue shows each game's picture.
 - **The app no longer sends the helper by itself after rest mode or a restart (#903).** It tells you that the helper isn't running and gives you a **Send helper** button. You can switch the old way on for a PS5 in **Settings** > **This PS5**. If you had it on, please check it there.
 - **Add a PS5 finds your PS5 before the helper runs,** awake or in rest mode, by its name. If your PS5 gets a new address, **Look for it** finds it again and updates the saved one.

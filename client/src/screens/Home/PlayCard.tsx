@@ -146,7 +146,7 @@ export function PlayCard() {
             onClick={() => navigate("/play?share=1")}
             data-testid="home-share-screen"
           >
-            {tr("share_screen", undefined, "Share your screen")}
+            {tr("share_screen_friend", undefined, "Share your screen with a friend")}
           </Button>
         </div>
       ) : (

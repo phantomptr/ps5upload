@@ -1504,11 +1504,8 @@ export default function SavesScreen() {
         {saves && saves.length === 0 && missing.length === 0 && (
           <EmptyState
             icon={Save}
-            message={tr(
-              "saves_empty",
-              undefined,
-              "No saves found. Either no users have ever saved a game, or the savedata folders aren't where we expect them.",
-            )}
+            title={tr("saves_none_title", undefined, "No saves on this PS5.")}
+            message={tr("saves_none_hint", undefined, "Once a game has saved, it shows up here.")}
             action={
               <Button variant="secondary" size="md" onClick={() => navigate("/games")}>
                 {tr("saves_empty_cta", "Browse Library")}

@@ -155,10 +155,7 @@ export default function HomeScreen() {
             {tr("v5_home_title", "Home")}
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-[var(--color-muted)]">
-            {tr(
-              "v5_home_subtitle",
-              "Manage your console, move content, and monitor active work.",
-            )}
+            {tr("home_glance", undefined, "Your PS5 at a glance.")}
           </p>
         </div>
         {/* The connection badge, and Thank you right under it (the supporters, and the Ko-fi

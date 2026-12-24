@@ -112,7 +112,7 @@ export function taskFor(kind: AskKind, a: AskAbout): AskTask | null {
         body: restart
           ? tr("ask_restart_body", undefined, "This ends the jailbreak: run it again on the PS5, then send the helper.")
           : tr("ask_shutdown_body", undefined, "This ends the jailbreak. You turn the PS5 on again with its power button."),
-        go: restart ? tr("power_action_reboot", undefined, "Reboot") : tr("power_action_shutdown", undefined, "Shut down"),
+        go: restart ? tr("power_action_reboot", undefined, "Restart") : tr("power_action_shutdown", undefined, "Shut down"),
         danger: true,
         sure: true,
         run: async () => {

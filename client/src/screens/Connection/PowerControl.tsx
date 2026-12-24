@@ -129,7 +129,7 @@ export default function PowerControl({ host }: { host: string }) {
     if (!host?.trim()) return;
     const actionLabel =
       kind === "reboot"
-        ? tr("power_action_reboot", undefined, "Reboot")
+        ? tr("power_action_reboot", undefined, "Restart")
         : kind === "shutdown"
           ? tr("power_action_shutdown", undefined, "Shut down")
           : tr("power_action_standby", undefined, "Rest mode");
@@ -148,7 +148,7 @@ export default function PowerControl({ host }: { host: string }) {
       destructive: true,
       confirmLabel:
         kind === "reboot"
-          ? tr("power_reboot", undefined, "Reboot")
+          ? tr("power_reboot", undefined, "Restart")
           : kind === "shutdown"
             ? tr("power_shutdown", undefined, "Shutdown")
             : tr("power_standby", undefined, "Standby"),
@@ -321,9 +321,9 @@ export default function PowerControl({ host }: { host: string }) {
             run(
               "reboot",
               tr(
-                "power_confirm_reboot",
+                "power_confirm_restart",
                 undefined,
-                "Reboot the PS5 now? You'll need to resend ps5upload + companions after it boots.",
+                "Restart the PS5 now? This ends the jailbreak: run it again on the PS5, then send the helper.",
               ),
               powerReboot,
             )
@@ -331,7 +331,7 @@ export default function PowerControl({ host }: { host: string }) {
           disabled={busy !== null || asleep}
           title={helperActionTitle}
         >
-          {tr("power_action_reboot", undefined, "Reboot")}
+          {tr("power_action_reboot", undefined, "Restart")}
         </Button>
         <Button
           variant="danger"

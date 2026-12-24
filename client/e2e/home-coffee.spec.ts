@@ -25,7 +25,7 @@ for (const [name, width] of [["desktop", 1280], ["phone", 390]] as const)
     await page.goto("/", { waitUntil: "domcontentloaded" });
     const main = page.getByRole("main");
     const badge = main.getByTestId("home-connection-badge");
-    const coffee = main.getByRole("button", { name: "Thank you" });
+    const coffee = main.getByRole("button", { name: "Thanks & Support" });
     await expect(coffee).toBeVisible({ timeout: 30_000 });
     const [b, c] = [await badge.boundingBox(), await coffee.boundingBox()];
     expect(c!.y).toBeGreaterThan(b!.y + b!.height - 1);
