@@ -233,6 +233,8 @@ static void alive_line(int64_t now) {
     pp_log(1, "still running: mono=%llds | %s", (long long)now, snap);
 }
 
+static int64_t g_wall_owes_s; /* under g_mu: how far the wall clock was behind at the last wake (pp_wall_catches_up) */
+
 int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
     int err = 0;
     const char *step = "";
@@ -250,7 +252,10 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
     /* A sign of rest before the clocks jumped apart: going down already, or the tailnet core closing
      * itself on this very poll (it reports that before the freeze). */
     int clk = pp_classify_clocks(real_elapsed_s, mono_elapsed_s, before == PP_GOING_DOWN || tn_down);
-    int jumped = pp_clk_is_wake(clk);
+    int caught_up = pp_wall_catches_up(clk, real_elapsed_s, mono_elapsed_s, g_wall_owes_s, now - g_pp.wake_s);
+    int jumped = pp_clk_is_wake(clk) && !caught_up;
+    if (jumped) g_wall_owes_s = mono_elapsed_s > real_elapsed_s ? mono_elapsed_s - real_elapsed_s : 0;
+    if (caught_up) g_wall_owes_s = 0;
     /* Before the wake: a core that closed itself and then froze reports both on this poll, in that
      * order. */
     int tn_changed = tn_down ? pp_on_tailnet_down(&g_pp, now) : 0;
@@ -294,6 +299,9 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
     } else if (changed || before != g_pp.phase) {
         log_transition_locked(g_pp.phase == PP_GOING_DOWN ? "going to rest?" : "settled", real_elapsed_s, mono_elapsed_s);
     }
+    if (caught_up)
+        pp_log(0, "wall clock caught up %llds with the rest just over: the same wake",
+               (long long)(real_elapsed_s - mono_elapsed_s));
     if (clk == PP_CLK_WALL_SET)
         pp_log(0, "wall clock set back %llds against the monotonic clock: a clock change, not a rest",
                (long long)(mono_elapsed_s - real_elapsed_s));
