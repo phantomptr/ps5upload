@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **When port 9021 on the PS5 is closed,** the message no longer says for sure that the loader is open to the PS5 only: an old connection can look the same after the loader has stopped. It also says what to do when elfldr doesn't start in Payload Manager.
+
+## 14.0.2
+
 - **The app opens again on older Macs, iPhones and iPads.** Since 14.0.0 it showed only a black window on macOS 11, 12 and 13.0 to 13.2, and on iOS and iPadOS 15.0 to 16.3. A newer Safari did not help on a Mac, because apps use the one that belongs to macOS. The built-in update can't start there, so please download this version by hand. Tested with the engine of Safari 15.4, not on such a Mac or iPhone.
 - **If the app can't start, it says why at once** instead of leaving the window black.
 - **When port 9021 on the PS5 is closed,** a failed **Send helper** now also says what the PS5 itself sees: nothing listens there and elfldr has to be started again, the port is open to the PS5 only, or something on the way blocks it.
