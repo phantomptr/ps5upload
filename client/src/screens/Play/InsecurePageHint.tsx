@@ -33,7 +33,7 @@ export function InsecurePageHint() {
   // The engine's own HTTPS address (Docker web UI), when it has one: the one-click fix.
   const https = useEngineHttps();
   if (!insecurePageNeedsHint()) return null;
-  const origin = typeof location === "undefined" ? "" : location.origin;
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
   return (
     <div data-testid="rp-insecure-page">
       <Callout tone="warn" title={tr("rp_insecure_title", undefined, "The controller and the best video need a secure page")}>

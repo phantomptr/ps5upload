@@ -138,6 +138,18 @@ export default tseslint.config(
     rules: { "local/no-literal-user-text": "error" },
   },
   {
+    // The browser's address is ahead of the page while a change of screen is being drawn: a
+    // screen that reads it mixes two pages. A forgotten useLocation() looks just the same.
+    files: ["src/App.tsx", "src/layout/**/*.{ts,tsx}", "src/screens/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        { name: "location", message: "Use useLocation(), or window.location if the browser's own address is meant." },
+      ],
+    },
+  },
+  {
     files: ["src/**/*.test.{ts,tsx}"],
     languageOptions: {
       globals: {
