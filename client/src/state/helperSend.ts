@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { hostOf } from "../lib/addr";
 import { isEngineUnreachable } from "../lib/engineUnreachable";
+import { helperKeptText } from "../lib/humanizeError";
 
 /**
  * Sending the helper to a console, kept outside the Connection screen.
@@ -154,7 +155,7 @@ export async function runHelperSend<P extends HelperProbe>(
     // refusal a person may override carries `forceable`): no new helper to wait for.
     const msg = e instanceof Error ? e.message : String(e);
     const forceable = (e as { forceable?: unknown } | null)?.forceable === true;
-    return fail(isEngineUnreachable(msg) ? text.engineUnreachable(msg) : msg, forceable);
+    return fail(isEngineUnreachable(msg) ? text.engineUnreachable(msg) : (helperKeptText(msg) ?? msg), forceable);
   }
   busy("waiting", text.waiting);
   // The last raw probe error, so a timeout can say why the helper looks dead.
