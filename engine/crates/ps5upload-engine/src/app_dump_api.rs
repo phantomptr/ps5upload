@@ -450,8 +450,11 @@ mod to_computer {
         }
     }
 
-    /// A folder of the console's: each entry's name, and whether it is a folder.
-    fn list_folder(addr: &str, dir: &str) -> anyhow::Result<Vec<(String, bool)>> {
+    /// The entries of a folder: each one's name, and whether it is a folder.
+    type Entries = Vec<(String, bool)>;
+
+    /// A folder of the console's.
+    fn list_folder(addr: &str, dir: &str) -> anyhow::Result<Entries> {
         let all = crate::disk_usage::list_all(|offset| {
             let l = ps5upload_core::fs_ops::list_dir(
                 addr,
@@ -475,7 +478,7 @@ mod to_computer {
         src: &str,
         into: &Path,
         missing: &[String],
-        list: &mut dyn FnMut(&str) -> anyhow::Result<Vec<(String, bool)>>,
+        list: &mut dyn FnMut(&str) -> anyhow::Result<Entries>,
         get: &mut dyn FnMut(&str, &Path, DownloadKind) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let made = |dir: &Path| {
