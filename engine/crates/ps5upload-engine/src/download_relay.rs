@@ -289,9 +289,14 @@ pub fn to_server(
         kind,
         unsafe_read,
     };
+    let again = || {
+        rt.block_on(r.pool.fs(&r.store, &rp.connection_id))
+            .map_err(remote_err)
+    };
     copy_or_move(
         &rt,
         fs.as_ref(),
+        Some(&again),
         &console,
         &rp.path,
         remove_source,
@@ -301,11 +306,19 @@ pub fn to_server(
     )
 }
 
+/// Gives the server's session, signed in to again when it sat idle for long.
+pub(crate) type Again<'a> = &'a dyn Fn() -> Result<Arc<dyn RemoteFs>>;
+
+/// A file that took longer than this to come off the console: the server's session is asked for
+/// again before it is written ([`Again`]). Servers close one that says nothing for some minutes.
+const SESSION_IDLE: Duration = Duration::from_secs(60);
+
 /// [`to_server`] past its setup: the relay, then for a move [`finish_move`]. The bytes delivered.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn copy_or_move(
     rt: &tokio::runtime::Handle,
     fs: &dyn RemoteFs,
+    again: Option<Again>,
     console: &dyn ConsoleSide,
     dest_dir: &str,
     remove_source: bool,
@@ -313,17 +326,29 @@ pub(crate) fn copy_or_move(
     cancel: &Arc<AtomicBool>,
     staging_root: &Path,
 ) -> Result<u64> {
-    let done = relay(rt, fs, console, dest_dir, counters, cancel, staging_root)?;
+    let done = relay(
+        rt,
+        fs,
+        again.map(|a| (a, SESSION_IDLE)),
+        console,
+        dest_dir,
+        counters,
+        cancel,
+        staging_root,
+    )?;
     if remove_source {
-        finish_move(rt, fs, console, &done, cancel)?;
+        let now = again.map(|a| a()).transpose()?;
+        finish_move(rt, now.as_deref().unwrap_or(fs), console, &done, cancel)?;
     }
     Ok(done.bytes)
 }
 
 /// The copy of [`to_server`]: every folder made, every file staged here and placed on the server.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn relay(
     rt: &tokio::runtime::Handle,
     fs: &dyn RemoteFs,
+    again: Option<(Again, Duration)>,
     console: &dyn ConsoleSide,
     dest_dir: &str,
     counters: &ps5upload_ava1::download::Counters,
@@ -349,6 +374,8 @@ pub(crate) fn relay(
     let result = (|| -> Result<u64> {
         let mut made = std::collections::HashSet::new();
         let mut done = 0u64;
+        let mut newer: Option<Arc<dyn RemoteFs>> = None;
+        let first = fs;
         // Every folder, so one with nothing in it is on the server as it is on the console.
         for rel in &dirs {
             if cancel.load(Ordering::Relaxed) {
@@ -359,6 +386,7 @@ pub(crate) fn relay(
             made.insert(dir);
         }
         for (path, rel, size) in &files {
+            let fs = newer.as_deref().unwrap_or(first);
             if cancel.load(Ordering::Relaxed) {
                 bail!("transfer_cancelled");
             }
@@ -386,6 +414,7 @@ pub(crate) fn relay(
                     }
                 })
             };
+            let began = std::time::Instant::now();
             let got = console.pull(path, &staging, &dl, cancel);
             stop.store(true, Ordering::Relaxed);
             let _ = mirror.join();
@@ -413,6 +442,12 @@ pub(crate) fn relay(
                 },
                 cancel: Arc::clone(cancel),
             };
+            if let Some((again, idle)) = again {
+                if began.elapsed() >= idle {
+                    newer = Some(again()?);
+                }
+            }
+            let fs = newer.as_deref().unwrap_or(first);
             let placed = rt.block_on(place(fs, &staged, &target, &progress));
             let _ = std::fs::remove_file(&staged);
             placed?;
@@ -735,6 +770,7 @@ mod tests {
         copy_or_move(
             rt.handle(),
             fs,
+            None,
             console,
             "/shared/PS5",
             remove,
@@ -742,6 +778,36 @@ mod tests {
             &cancel,
             staging,
         )
+    }
+
+    /// A big file takes longer to come off the console than a server keeps a silent session: it is
+    /// written over the one asked for afterwards, not the one the copy began with.
+    #[test]
+    fn a_file_that_took_long_goes_over_a_session_asked_for_again() {
+        let tmp = Scratch::new("again");
+        let console = DirConsole::new(&game(&tmp.0));
+        let (first, later) = (MemFs::new(&[]), Arc::new(MemFs::new(&[])));
+        let again = || Ok(Arc::clone(&later) as Arc<dyn RemoteFs>);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // One server in truth: the folders the first session made are there for the next.
+        rt.block_on(make_dirs(later.as_ref(), "/b/game/sce_sys"))
+            .unwrap();
+        for (idle, on_first) in [(Duration::from_secs(3600), true), (Duration::ZERO, false)] {
+            relay(
+                rt.handle(),
+                &first,
+                Some((&again, idle)),
+                &console,
+                if on_first { "/a" } else { "/b" },
+                &ps5upload_ava1::download::Counters::default(),
+                &Arc::new(AtomicBool::new(false)),
+                &tmp.0.join("staging"),
+            )
+            .unwrap();
+        }
+        assert!(first.bytes("/a/game/eboot.bin").is_some());
+        assert!(first.bytes("/b/game/eboot.bin").is_none());
+        assert!(later.bytes("/b/game/eboot.bin").is_some());
     }
 
     #[test]
@@ -895,6 +961,7 @@ mod tests {
         copy_or_move(
             rt.handle(),
             &fs,
+            None,
             &one,
             "/shared",
             true,
@@ -950,6 +1017,7 @@ mod tests {
         let e = copy_or_move(
             rt.handle(),
             &fs,
+            None,
             &console,
             "/shared",
             false,
@@ -1029,6 +1097,7 @@ mod tests {
             copy_or_move(
                 rt.handle(),
                 &fs,
+                None,
                 console,
                 &dest,
                 true,

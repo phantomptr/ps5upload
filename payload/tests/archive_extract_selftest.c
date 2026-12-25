@@ -18,6 +18,8 @@
 
 static int g_loader_port;
 #define EXTRACT_LOADER_PORT g_loader_port
+static unsigned long long g_boot;
+#define EXTRACT_BOOT_TIME g_boot
 #include "../src/archive_extract.c"
 
 static int failures = 0;
@@ -73,6 +75,8 @@ int fsj_rm_rf(const char *path, int depth, const fsj_hooks_t *h) {
 int is_path_allowed(const char *p) { return strncmp(p, g_root, strlen(g_root)) == 0; }
 int path_tree_op_refused(const char *p) { return (void)p, 0; }
 int console_convert_building(void) { return 0; }
+static const char *g_proc_name = "SceShellUI";
+int proc_name_by_pid(int pid, char *out, size_t cap) { return (void)pid, snprintf(out, cap, "%s", g_proc_name), 0; }
 void crypto_wipe(void *p, size_t n) { memset(p, 0, n); }
 unsigned char ps5upload_extractor_elf[4] = {0x7f, 'E', 'L', 'F'};
 unsigned int ps5upload_extractor_elf_len = 4;
@@ -144,6 +148,14 @@ static int run_op(fake_t fake, const char *extra, ava1_op_ctx_t *c) {
     return st;
 }
 
+/* An operation refused before anything is started. */
+static int run_op_busy(ava1_op_ctx_t *c) {
+    char args[1200];
+    memset(c, 0, sizeof *c);
+    snprintf(args, sizeof args, "{\"path\":\"%s/Game.zip\",\"dest\":\"%s/Other\"}", g_root, g_root);
+    return archive_extract_op(NULL, c, (const uint8_t *)args, strlen(args));
+}
+
 int main(void) {
     char tmpl[] = "/tmp/ps5u-extract-XXXXXX", p[400];
     struct sockaddr_in a;
@@ -187,6 +199,32 @@ int main(void) {
     CHECK(run_op(FAKE_OURS_DIES, "", &c) == AVA1_ERR_IO);
     CHECK(strcmp(c.message, "fs_extract_died") == 0);
     CHECK(access(g_dest, F_OK) != 0);
+
+    /* A power cut left "running" and a record, and another process has the extractor's pid now. */
+    {
+        char rec[700];
+        (void)mkdir(EXTRACT_DIR, 0700);
+        mkdir(g_dest, 0777);
+        put_file(g_file, "half");
+        put_status("aa", (long)g_alive, "running", "", 1);
+        snprintf(rec, sizeof rec, "%ld %ld 1 0\n%s\n", (long)g_alive, (long)g_alive, g_dest);
+        put_file(EXTRACT_RECORD, rec);
+        /* this boot: it runs, whatever its name */
+        CHECK(run_op_busy(&c) == AVA1_ERR_BUSY && strcmp(c.message, "fs_extract_busy") == 0);
+        CHECK(access(g_file, F_OK) == 0);
+        /* an earlier boot by the clock, but the process is named as our extractor: it runs */
+        g_boot = (unsigned long long)time(NULL) + 3600;
+        g_proc_name = EXTRACT_PROC_NAME;
+        CHECK(run_op_busy(&c) == AVA1_ERR_BUSY && access(g_file, F_OK) == 0);
+        /* an earlier boot and somebody else's process: the half-made folder goes, extracting works */
+        g_proc_name = "SceShellUI";
+        archive_extract_sweep(); /* as the helper's start does */
+        CHECK(access(g_dest, F_OK) != 0);
+        CHECK(run_op(FAKE_OURS, "", &c) == AVA1_ERR_IO);
+        CHECK(strcmp(c.message, "fs_extract_busy") != 0);
+        CHECK(access(g_dest, F_OK) != 0);
+        g_boot = 0;
+    }
 
     kill(g_alive, SIGKILL);
     waitpid(g_alive, NULL, 0);

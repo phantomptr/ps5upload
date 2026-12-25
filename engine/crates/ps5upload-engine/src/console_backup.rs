@@ -372,10 +372,10 @@ fn measure(host: &str, path: &str) -> Result<Option<(u64, u64)>, String> {
 
 /// The folders of `/data` with the group each is in. Only folders: every payload keeps its things
 /// in one, and a restore works on folders.
-fn data_folders(host: &str) -> Vec<(String, &'static str)> {
-    let Ok(entries) = folder_entries(host, "/data") else {
-        return Vec::new();
-    };
+fn data_folders(host: &str) -> Result<Vec<(String, &'static str)>, String> {
+    // Never an empty list for a listing that failed: the backup then said "complete" without them.
+    let entries = folder_entries(host, "/data")
+        .map_err(|e| format!("the folders in /data could not be listed: {e}"))?;
     let mut out: Vec<(String, &'static str)> = entries
         .iter()
         .filter(|e| e.get("kind").and_then(Value::as_str) == Some("dir"))
@@ -383,12 +383,12 @@ fn data_folders(host: &str) -> Vec<(String, &'static str)> {
         .filter_map(|name| group_of(name).map(|g| (format!("/data/{name}"), g)))
         .collect();
     out.sort();
-    out
+    Ok(out)
 }
 
 fn scan(host: &str) -> Result<(), String> {
     let mut wanted: Vec<(String, &'static str)> = vec![(CAPTURES_DIR.to_string(), GROUP_CAPTURES)];
-    wanted.extend(data_folders(host));
+    wanted.extend(data_folders(host)?);
     update(|s| s.steps = wanted.len() as u32 + 1);
 
     let saves = game_saves(host).unwrap_or_default();
@@ -538,7 +538,12 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
     if has(GROUP_CAPTURES) {
         folders.push((CAPTURES_DIR.to_string(), GROUP_CAPTURES));
     }
-    folders.extend(data_folders(host).into_iter().filter(|(_, g)| has(g)));
+    if [GROUP_SETTINGS, GROUP_HOMEBREW, GROUP_OTHER]
+        .iter()
+        .any(|g| has(g))
+    {
+        folders.extend(data_folders(host)?.into_iter().filter(|(_, g)| has(g)));
+    }
 
     let mut m = Manifest {
         format: FORMAT,

@@ -23,7 +23,7 @@ test("a card's line under the title is not cut, and the ⋯ still opens its menu
         root: "/games", container: "", name: file, type: "pkg", path: file, absolute_path: `/games/${file}`, size_bytes: size, added_ts: 1,
         pkg: { platform: "PS5", title, title_id: id, version: "01.000", kind: "base" },
       }],
-      total_size_bytes: size, copies: 1, is_duplicate: false, added_ts: 1,
+      total_size_bytes: size, copies: 1, is_duplicate: id === "PPSA90001", added_ts: 1,
     };
   }
   await seedConsole(page);
@@ -42,6 +42,14 @@ test("a card's line under the title is not cut, and the ⋯ still opens its menu
   await page.goto("/games", { waitUntil: "domcontentloaded" });
   const captions = page.locator("[data-scroll-root]:visible").getByTestId("collection-card-caption");
   await expect(captions).toHaveCount(2, { timeout: 60_000 });
+  // #1165: the tags on the picture lay over each other. Here in the longest words they can hold.
+  const cover = page.getByTestId("collection-card").filter({ hasText: "Frostline" });
+  await cover.getByText("Duplicate", { exact: true }).evaluate((el) => (el.textContent = "Doppelt vorhanden"));
+  const box = async (text: string) => (await cover.getByText(text, { exact: true }).boundingBox())!;
+  const [ps5, dup, picture] = [await box("PS5"), await box("Doppelt vorhanden"), (await cover.boundingBox())!];
+  const apart = ps5.x + ps5.width <= dup.x || ps5.y + ps5.height <= dup.y;
+  expect(apart, JSON.stringify({ ps5, dup })).toBe(true);
+  expect(dup.x + dup.width).toBeLessThanOrEqual(picture.x + picture.width);
   for (const caption of await captions.all()) {
     const copies = caption.getByText("1 copy", { exact: true });
     await expect(copies).toBeVisible();

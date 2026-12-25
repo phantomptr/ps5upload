@@ -22,7 +22,7 @@ import {
 } from "../../api/ps5";
 import { cleanConsoleAddress, hostOf, mgmtAddr } from "../../lib/addr";
 import { checkConsole, closedPortText, payloadManagerReadyText } from "../../lib/consoleCheck";
-import { chainFileFor, createRunTokens, pickedFilesFor, rememberPickedFile, settleBusyRows } from "../../lib/firstRunPayloads";
+import { chainFileFor, createRunTokens, pickedFilesFor, rememberPickedFile, settleBusyRows, stopBusyRows } from "../../lib/firstRunPayloads";
 import { downloadPayload, downloadsHere } from "../../api/payloadDownloads";
 import { PayloadSourceError } from "../../api/payloadSources";
 import { sourceProblemText } from "../Payloads/PayloadSources";
@@ -160,9 +160,26 @@ export default function FirstRunScreen() {
 
   // Stops the long install sequence after the user navigates away or clicks Cancel: its in-flight
   // network calls would otherwise still bill against the GitHub rate limit, and its sends would
-  // still reach the console.
+  // still reach the console. The card says so for the return: a run ended here settles nothing itself.
   const [runs] = useState(createRunTokens);
-  useEffect(() => () => runs.cancel(), [runs]);
+  const running = useRef(false);
+  const stoppedText = tr("activity_outcome_stopped", undefined, "Stopped");
+  const stopped = useRef(stoppedText);
+  useEffect(() => {
+    running.current = step3 === "busy";
+    stopped.current = stoppedText;
+  });
+  useEffect(
+    () => () => {
+      runs.cancel();
+      if (!running.current) return;
+      running.current = false;
+      setStep3Detail((rows) => stopBusyRows(rows));
+      setStep3("idle");
+      setStep3Msg(stopped.current);
+    },
+    [runs],
+  );
 
   /** Select the typed console, then check it (after the remount, if the address changed). */
   const commitAndCheck = async (thenCheck: boolean) => {

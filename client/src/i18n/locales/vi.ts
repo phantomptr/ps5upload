@@ -8533,7 +8533,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "dump_decrypt": "Giải mã các tệp thực thi của game",
 "dump_decrypt_hint": "Cần để chạy bản dump như game dạng thư mục hoặc để backport. Tắt: bản sao thường.",
 "dump_decrypt_risk": "Giải mã có thể làm treo máy",
-"dump_decrypt_risk_body": "Để giải mã, trình trợ giúp tạm thay một phần hệ thống mà mọi chương trình dùng cho từng tệp thực thi. Nếu game đọc tệp đúng lúc đó, máy có thể bị treo và phải tắt nguồn cứng. Hãy ở màn hình khởi đầu của game trong lúc chạy. Chỉ firmware đến 14.23; trên firmware mới hơn bản dump là bản sao thường.",
+"dump_decrypt_risk_body": "Để giải mã, trình trợ giúp tạm thay một phần hệ thống mà mọi chương trình dùng cho từng tệp thực thi. Nếu game đọc tệp đúng lúc đó, máy có thể bị treo và phải tắt nguồn cứng. Hãy ở màn hình khởi đầu của game trong lúc chạy. Chỉ firmware đến 13.60; trên firmware mới hơn bản dump là bản sao thường.",
 "dump_fself": "Tạo thêm bản sao ký giả (để backport)",
 "dump_start": "Bắt đầu dump",
 "dump_incomplete": "Chưa hoàn tất",

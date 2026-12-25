@@ -285,6 +285,24 @@ export function destinationVolumeFor(host: string | null | undefined): string | 
 const draftKey = (host: string | null | undefined): string =>
   hostOf(host ?? "") || "_unset_";
 
+/** What is picked on the Upload screen of `host`, which need not be the console on show now. */
+export function uploadSourceFor(host: string | null | undefined): PickedSource | null {
+  const key = draftKey(host);
+  if (key === draftKey(useConnectionStore.getState().host)) return useUploadStore.getState().source;
+  return draftStash.get(key)?.source ?? null;
+}
+
+/** Empties the form of `host` once its pick is sent, never the form of another console on show. */
+export function clearUploadPick(host: string | null | undefined): void {
+  const key = draftKey(host);
+  if (key === draftKey(useConnectionStore.getState().host)) {
+    useUploadStore.getState().reset();
+    return;
+  }
+  const stashed = draftStash.get(key);
+  if (stashed) draftStash.set(key, { ...BLANK_DRAFT, destinationVolume: stashed.destinationVolume });
+}
+
 /** Forget a console's stashed upload draft — called when its roster profile is
  *  removed/re-pointed so a future console reusing that IP starts blank. */
 export function evictUploadDraft(host: string): void {

@@ -520,9 +520,9 @@ fn settling(phase: u8) -> bool {
 /// Whether the patched build may run on this firmware. It starts programs the way that works up to
 /// 13.xx; from 14.00 on that start is another one, which the loader of a jailbreak for 14.xx
 /// knows and this build does not (#1312). A loader that works is never swapped for one that may
-/// not. Firmware that can't be told is treated as before.
+/// not, so firmware that can't be told right now counts as one it may not run on.
 fn may_run_on(firmware: Option<ps5upload_fpkg::package_limit::Firmware>) -> bool {
-    firmware.is_none_or(|f| f < ps5upload_fpkg::package_limit::Firmware::new(14, 0))
+    firmware.is_some_and(|f| f < ps5upload_fpkg::package_limit::Firmware::new(14, 0))
 }
 
 /// Why the swap must not go now, asked once more right before it. A console that does not answer
@@ -581,10 +581,7 @@ pub fn ensure(host: &str, asked: bool) -> Result<Outcome, String> {
             pid: None,
         });
     }
-    let firmware = ps5upload_core::hw::hw_info(&mgmt)
-        .ok()
-        .and_then(|h| crate::game_doctor::firmware_from(h.kernel_fw_version, &h.os));
-    if !may_run_on(firmware) {
+    if !may_run_on(crate::game_doctor::console_firmware(&mgmt)) {
         crate::log_info!(
             "elfldr on {host}: left as it is, the patched build is not for this firmware"
         );
@@ -766,7 +763,7 @@ mod tests {
         ] {
             assert_eq!(may_run_on(firmware_from(word, "")), may, "{word:#x}");
         }
-        assert!(may_run_on(None));
+        assert!(!may_run_on(None));
     }
 
     #[test]

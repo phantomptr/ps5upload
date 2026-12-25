@@ -110,6 +110,7 @@ import { hasNoSaveHere } from "../Saves/missingBackups";
 import { userHex, userName } from "../Saves/saveUsers";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { useOnChange } from "../../lib/useOnChange";
 
 const TAB_IDS = ["overview", "cheats", "saves", "addons", "updates"] as const;
 
@@ -982,7 +983,9 @@ function CheatsTab({
   // Local echo of each toggle so the switch responds immediately; the
   // console is the source of truth on the next load.
   const [overrides, setOverrides] = useState<Record<number, boolean>>({});
-  useEffect(() => setOverrides({}), [titleId, data]);
+  // Not when the page is only shown again: the switch then jumped back until the next load.
+  useOnChange(titleId, () => setOverrides({}));
+  useOnChange(data, () => setOverrides({}));
   const [busyIndex, setBusyIndex] = useState<number | null>(null);
   const [toggleError, setToggleError] = useState<string | null>(null);
 

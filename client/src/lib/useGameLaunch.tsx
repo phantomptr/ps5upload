@@ -104,12 +104,14 @@ export function useGameLaunch(
       const launched = beginLaunch(probe.host);
       try {
         const clear = await makeWay(probe.host, t.titleId, t.titleName, nameOf);
-        if (probe.isStale() || !clear) return;
+        // Another PS5's tab may be in front by now: the game that was closed for this one is
+        // closed, so this goes on for the console it was started on, and so does its result.
+        if (!clear) return;
         try {
           await appLaunch(transferAddr(probe.host), t.titleId);
         } catch (e) {
           const raw = e instanceof Error ? e.message : String(e);
-          if (!isHomebrewRefusal(raw) || probe.isStale()) throw e;
+          if (!isHomebrewRefusal(raw)) throw e;
           // The console refused a non-Sony title: find out whether kstuff is missing, and
           // repair a folder uploaded without world-execute (see launchRefusal.ts).
           const outcome = await handleHomebrewRefusal(t.source ?? undefined, {
@@ -122,7 +124,6 @@ export function useGameLaunch(
           });
           if (outcome.kind !== "fixed") throw new HomebrewRefused(outcome);
         }
-        if (probe.isStale()) return;
         // The launch RPC means Sony accepted it, not that the game runs: watch the process
         // list until the title appears.
         const addr = mgmtAddr(probe.host);
@@ -130,14 +131,14 @@ export function useGameLaunch(
         let confirmed = false;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, LAUNCH_CONFIRM_POLL_MS));
-          if (probe.isStale()) return;
           try {
             const r = await fetchRunningGames(addr);
-            if (probe.isStale()) return;
             onRunning?.(r);
-            useRunningAppsStore
-              .getState()
-              .setRunning(Array.from(r.keys()), probe.host);
+            // The store holds the selected console's games only.
+            if (!probe.isStale())
+              useRunningAppsStore
+                .getState()
+                .setRunning(Array.from(r.keys()), probe.host);
             if (r.has(t.titleId)) {
               confirmed = true;
               break;
@@ -169,7 +170,6 @@ export function useGameLaunch(
           });
         }
       } catch (e) {
-        if (probe.isStale()) return;
         if (e instanceof HomebrewRefused) {
           // Not this game's fault and not the fake-package firmware limit: the console is
           // refusing every non-Sony title, so name the cause instead.
@@ -236,7 +236,7 @@ export function useGameLaunch(
         confirmLabel: tr("installed_stop", undefined, "Close game"),
         destructive: true,
       });
-      if (!ok || probe.isStale()) return;
+      if (!ok) return;
       setStoppingId(t.titleId);
       try {
         const addr = mgmtAddr(probe.host);
@@ -245,15 +245,15 @@ export function useGameLaunch(
         const running = await fetchRunningGames(addr);
         const target = running.get(t.titleId);
         const closed = target ? await killGame(addr, target) : true;
-        if (probe.isStale()) return;
         if (closed) {
           running.delete(t.titleId);
           onRunning?.(running);
           const store = useRunningAppsStore.getState();
-          store.setRunning(
-            runningAfterClose(store, probe.host, t.titleId),
-            probe.host,
-          );
+          if (!probe.isStale())
+            store.setRunning(
+              runningAfterClose(store, probe.host, t.titleId),
+              probe.host,
+            );
           pushNotification("info", withConsolePrefix(probe.host, t.titleName), {
             body: tr("installed_stopped", undefined, "Game closed"),
           });
@@ -271,7 +271,6 @@ export function useGameLaunch(
           );
         }
       } catch (e) {
-        if (probe.isStale()) return;
         pushNotification("error", withConsolePrefix(probe.host, t.titleName), {
           body: e instanceof Error ? e.message : String(e),
         });

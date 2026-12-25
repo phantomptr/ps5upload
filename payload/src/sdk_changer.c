@@ -793,6 +793,13 @@ int sdk_changer_patch(const char *title_id, const char *target_sdk,
         return -1;
     }
     uint32_t target = (uint32_t)parsed;
+    /* A version of no known firmware has no second half to write with it, and a game with half a
+     * pair starts and dies (sdk_pairs.h). */
+    sdk_pair_t known;
+    if (!sdk_pair_lookup(target, &known)) {
+        if (err) snprintf(err, err_cap, "no known SDK version pair for %s; nothing was changed", target_sdk);
+        return -1;
+    }
 
     char game_path[SDK_PATH_MAX] = "";
     if (!resolve_game_path(title_id, game_path, sizeof(game_path))) {

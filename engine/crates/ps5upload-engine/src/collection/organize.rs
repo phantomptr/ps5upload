@@ -802,6 +802,10 @@ fn plan_files_watched(
             continue;
         }
         let f = facts(&path);
+        // A save tool's export is no game to the library either: its name says whose save it is.
+        if super::identify::is_save_data(&f.info) {
+            continue;
+        }
         let r = rel(container, &path);
         let skip = |reason: &str, detail: String| Skipped {
             container: cname.clone(),
@@ -3007,6 +3011,43 @@ mod tests {
         std::fs::create_dir_all(log_path.with_extension("json.tmp")).unwrap();
         assert!(apply(&LocalTree, &c, p.moves, &log_path, "", None).is_err());
         assert!(c.join("a.pkg").is_file());
+    }
+
+    /// Exports of a save tool carry a game's title id and no content id: they were all planned to
+    /// one name, the second as a "DUPLICATE" of the first.
+    #[test]
+    fn save_exports_are_left_where_they_are() {
+        let l = lib("saves");
+        let root = l.0.clone();
+        put(&root, "17803973_CUSA08004_Save1", 10);
+        put(&root, "17803973_CUSA08004_Save2", 10);
+        put(&root, "game.pkg", 10);
+        let save = PkgInfo {
+            kind_reason: ps5upload_pkg::kind::classify_category("sd").2,
+            ..info("A Way Out", "CUSA08004", "", "base", "")
+        };
+        let entries = [
+            ("17803973_CUSA08004_Save1", save.clone()),
+            ("17803973_CUSA08004_Save2", save),
+            (
+                "game",
+                info(
+                    "A Way Out",
+                    "CUSA08004",
+                    "EP0006-CUSA08004_00-A",
+                    "base",
+                    "1.00",
+                ),
+            ),
+        ];
+        let files: Vec<PathBuf> = entries
+            .iter()
+            .map(|(n, _)| root.join(if *n == "game" { "game.pkg" } else { n }))
+            .collect();
+        let facts = table(&entries);
+        let plan = plan_files_watched(&LocalTree, &root, files, &facts, &PlanWatch::default());
+        assert_eq!(plan.moves.len(), 1, "{:?}", plan.moves);
+        assert_eq!(plan.moves[0].from, "game.pkg");
     }
 
     /// The audit's case: an extracted game sits exactly where its title's folder would be

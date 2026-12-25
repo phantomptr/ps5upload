@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { File as FileIcon, FileArchive, Folder, HardDrive, ListChecks, Usb } from "lucide-react";
 
+import { useOnChange } from "../../lib/useOnChange";
 import { fsExtractList, fsListDir, volumeForPath, type ExtractListing, type Volume } from "../../api/ps5";
 import { Button, Checkbox, Input, Modal, SegmentedControl } from "../../components";
 import { formatBytes } from "../../lib/format";
@@ -383,6 +384,8 @@ export function ExtractItemsChoice({
   );
 }
 
+const startMode = (c: ExtractChoice | null): ExtractMode => (c?.replace ? "replace" : c?.merge ? "merge" : "new");
+
 /**
  * Extract an archive on the console: where it goes (next to the archive by
  * default, or any folder on any of the console's drives) and the new folder's
@@ -437,8 +440,8 @@ export function ExtractDialog({
   onConfirm: (choice: ExtractChoice, after: ExtractAfter) => void;
 }) {
   const tr = useTr();
-  const [folder, setFolder] = useState(() => archiveFolderName(name));
-  const [mode, setMode] = useState<ExtractMode>("new");
+  const [folder, setFolder] = useState(() => initial?.folder || archiveFolderName(name));
+  const [mode, setMode] = useState<ExtractMode>(() => startMode(initial));
   const [password, setPassword] = useState("");
   const [deleteArchive, setDeleteArchive] = useState(false);
   // "Delete the archive as it's unpacked": off for every new archive, and what the console said.
@@ -459,7 +462,10 @@ export function ExtractDialog({
   const [itemsError, setItemsError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
 
-  useEffect(() => {
+  // Another archive, or asked again: from the start. Not on the way back to the page, which kept
+  // neither the password nor what was chosen.
+  const subject = useMemo(() => ({ open, name, initial, dir }), [open, name, initial, dir]);
+  useOnChange(subject, () => {
     if (!open) return;
     setItems(null);
     setItemsLoading(false);
@@ -472,14 +478,14 @@ export function ExtractDialog({
     setHereAsk(null);
     setHereError(null);
     setFolder(initial?.folder || archiveFolderName(name));
-    setMode(initial ? (initial.replace ? "replace" : initial.merge ? "merge" : "new") : "new");
+    setMode(startMode(initial));
     setPassword("");
     if (!initial) {
       setDeleteArchive(false);
       setFreeArchive(false);
       setFreeState(null);
     }
-  }, [open, name, initial, dir]);
+  });
 
   const asking = passwordAsk != null;
   const elsewhere = cleanConsolePath(parent) !== cleanConsolePath(dir);

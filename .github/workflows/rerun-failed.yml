@@ -71,8 +71,9 @@ jobs:
           attempt="$(gh api "$run_api" --jq .run_attempt)"
           # A job marked continue-on-error (the phone builds) fails without failing the run, so
           # the run's own result is not enough: v13.1.25 ended as "success" with no Android app.
+          # A job that no runner picked up ends as cancelled, and `--failed` runs that again too.
           failed="$(gh api --paginate "$run_api/attempts/$attempt/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure") | .name' | wc -l | tr -d ' ')"
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name' | wc -l | tr -d ' ')"
           echo "run $RUN_ID: attempt $attempt ended as $conclusion, $failed failed job(s)"
           if [ "$conclusion" = success ] && [ "$failed" = 0 ]; then
             echo "Nothing failed; nothing to do."

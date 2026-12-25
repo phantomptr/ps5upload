@@ -122,6 +122,8 @@ static app_dump_hooks_t hooks(prog_t *p) {
 static int fake_supported_on = 1;
 static uint32_t fake_fw(void) { return 0x13600000u; }
 static int fake_supported(void) { return fake_supported_on; }
+/* When set, fake_decrypt makes a folder here: where the dump writes its next file is then blocked. */
+static char g_block[600];
 static int fake_decrypt(int in_fd, int out_fd, int (*cancelled)(void *), void *arg) {
     char magic[4];
     uint8_t elf[0x80];
@@ -131,6 +133,7 @@ static int fake_decrypt(int in_fd, int out_fd, int (*cancelled)(void *), void *a
     if (ad_pread_all(in_fd, magic, 4, 0) != 0) return APP_DUMP_SELF_NOT_SELF;
     if (!memcmp(magic, "FAIL", 4)) return APP_DUMP_SELF_FAILED;
     if (memcmp(magic, "SELF", 4) != 0) return APP_DUMP_SELF_NOT_SELF;
+    if (g_block[0]) (void)mkdir(g_block, 0777);
     /* A minimal ELF: one PT_LOAD of 8 bytes at 0x78. */
     memset(elf, 0, sizeof elf);
     memcpy(eh->e_ident, "\x7f" "ELF", 4);
@@ -436,6 +439,15 @@ static void test_decrypt(void) {
     CHECK(get("fself/" PS5_ID "-app/decrypted/eboot.bin", buf, sizeof buf) == 0x80 && !memcmp(buf, "\x7f" "ELF", 4));
     CHECK(get("fself/" PS5_ID "-app/eboot.bin", buf, sizeof buf) > 0x80 && !memcmp(buf, "\x54\x14\xf5\xee", 4));
     CHECK(!exists("fself/" PS5_ID "-app/decrypted/sce_module/libc.prx"));
+
+    /* Neither the fake-signed file nor the ELF can be written in its place: a failure that is
+     * counted, and the encrypted copy is still whole. */
+    a = args(PS5_ID, "fselfbad", 1, 1, 0);
+    h = hooks(&p);
+    snprintf(g_block, sizeof g_block, "%s/" PS5_ID "-app/eboot.bin.ps5u-part", a.dest);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && r.decrypted == 0 && r.decrypt_failed == 2);
+    CHECK(get("fselfbad/" PS5_ID "-app/eboot.bin", buf, sizeof buf) > 0 && !memcmp(buf, "SELF", 4));
+    g_block[0] = 0;
 
     /* A firmware without a pager entry: the plain copy, and a success that says why. */
     fake_supported_on = 0;

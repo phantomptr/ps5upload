@@ -8545,7 +8545,7 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "dump_decrypt": "Descriptografar os executáveis do jogo",
 "dump_decrypt_hint": "Necessário para rodar o dump como jogo em pasta ou fazer backport. Desligado: cópia simples.",
 "dump_decrypt_risk": "Descriptografar pode travar o console",
-"dump_decrypt_risk_body": "Para descriptografar, o auxiliar troca brevemente, para cada executável, uma parte do sistema que todo programa usa. Se o jogo ler um arquivo nesse momento, o console pode travar e precisar ser desligado à força. Fique na tela inicial do jogo enquanto isso. Só firmware até 14.23; em firmware mais novo o dump é uma cópia simples.",
+"dump_decrypt_risk_body": "Para descriptografar, o auxiliar troca brevemente, para cada executável, uma parte do sistema que todo programa usa. Se o jogo ler um arquivo nesse momento, o console pode travar e precisar ser desligado à força. Fique na tela inicial do jogo enquanto isso. Só firmware até 13.60; em firmware mais novo o dump é uma cópia simples.",
 "dump_fself": "Também criar cópias com assinatura falsa (para backport)",
 "dump_start": "Fazer dump",
 "dump_incomplete": "Incompleto",

@@ -34,6 +34,7 @@ import { queueConsoleSend, whenQueueRowEnds } from "../../state/consoleSendQueue
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
 import { useRosterStore, withConsolePrefix } from "../../state/roster";
+import { useToastStore } from "../../state/toasts";
 import { mayDeleteSourceAfterUpload } from "../../state/uploadQueue";
 import type { FsPickedItem } from "../../state/fsUploadPlan";
 import {
@@ -62,9 +63,8 @@ export interface PsSide {
   /** The console Files is on, and the folder it shows. */
   host: string;
   path: string;
-  /** Ticked rows, and every name in the folder (to ask before replacing). */
+  /** Ticked rows. */
   selected: PaneItem[];
-  names: string[];
   /** A download is running on this console: Files runs one at a time. */
   downloadBusy: boolean;
   /** Files' Download of `item` (in the PS5 folder `from`) into a folder already chosen: on this
@@ -155,13 +155,19 @@ export function TwoPanes({
       // Names already in the destination are named before anything runs. Into the PS5 from
       // this computer or a server, Add files asks about each itself.
       if (route.via !== "upload") {
-        // The whole folder, not only the page on screen (a name past it was replaced unasked).
-        const destNames =
-          toward === "other"
-            ? pane.more
-              ? await namesInPlace(place, dir).catch(() => pane.entries.map((e) => e.name))
-              : pane.entries.map((e) => e.name)
-            : ps.names;
+        // Read now, and the whole folder: what is on screen can be one page of it, or still the
+        // folder before while this one loads. Unread, nothing is copied: a name missed here would
+        // be replaced without asking.
+        let destNames: string[];
+        try {
+          destNames = await namesInPlace(toward === "other" ? place : { kind: "console", host: here }, toDir);
+        } catch (e) {
+          useToastStore.getState().push({
+            tone: "warn",
+            message: `${tr("copy_failed", undefined, "Copy failed")}. ${tr("fs_list_failed_title", undefined, "Couldn't read this folder")} (${toDir}): ${humanizeCaught(e)}`,
+          });
+          return;
+        }
         const clash = namesAlreadyThere(items.map((i) => i.name), destNames);
         if (clash.length > 0) {
           const ok = await confirm({

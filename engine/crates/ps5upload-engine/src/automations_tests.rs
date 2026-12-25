@@ -354,6 +354,7 @@ impl World for Fake {
             id: n.into(),
             status: "queued".into(),
             label: n.into(),
+            file: n.into(),
             ..Row::default()
         });
         Ok(n.into())
@@ -604,6 +605,31 @@ fn what_was_installed_is_remembered_though_the_step_did_not_end_well() {
     let (o, _, added) = go(&f, &stop, &[], &[folder(), Step::Rest]);
     assert_eq!(o, Outcome::Stopped);
     assert_eq!(added, BTreeSet::from(["key-a.pkg".to_string()]));
+}
+
+#[test]
+fn what_an_earlier_run_left_on_the_queue_is_not_put_there_again() {
+    let f = Fake {
+        files: vec![("a.pkg", "done", ""), ("b.pkg", "done", "")],
+        rows: RefCell::new(vec![Row {
+            id: "a.pkg".into(),
+            status: "queued".into(),
+            file: "a.pkg".into(),
+            ..Row::default()
+        }]),
+        ends: RefCell::new(HashMap::from([(
+            "a.pkg".to_string(),
+            ("done".to_string(), String::new()),
+        )])),
+        ..fake()
+    };
+    let (o, _, added) = go(&f, &AtomicBool::new(false), &[], &[folder()]);
+    assert_eq!(o, Outcome::Done);
+    assert_eq!(*f.log.borrow(), ["install b.pkg"]);
+    assert_eq!(
+        added,
+        BTreeSet::from(["key-a.pkg".to_string(), "key-b.pkg".to_string()])
+    );
 }
 
 #[test]

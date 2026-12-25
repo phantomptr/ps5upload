@@ -44,6 +44,7 @@
 #include "content_db.h"
 #include "fs_jobs.h"
 #include "install_guard.h"
+#include "last_change.h"
 #include "proc_identity.h"
 #include "proc_list.h"
 #include "register.h"
@@ -780,7 +781,7 @@ static void scan_temp_dir(const char *dir) {
         if (!it) continue;
         item_size(it);
         it->action = 'd';
-        int recent = now - st.st_mtime < SC_RECENT_S;
+        int recent = now - last_change(&st) < SC_RECENT_S;
         snprintf(it->state, sizeof it->state, "%s", recent ? "recent" : "temp");
         it->def = (uint8_t)!recent;
     }
@@ -1569,6 +1570,12 @@ static void apply_one(sc_item_t *it, int idx) {
         } else {
             fprintf(stderr, "[cleanup] Sony declined the update of %s (0x%08X); deleting its files\n", it->title_id,
                     (unsigned)rc);
+        }
+        /* Up to half a minute has passed since the checks above: an install of this title may have
+         * been started or queued in it. */
+        if (bgft_busy() || cq_needs_path(it->path)) {
+            finish_item(it, 2, "install_running", 0);
+            return;
         }
     }
     int rc;

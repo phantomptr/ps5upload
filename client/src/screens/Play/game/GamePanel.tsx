@@ -22,6 +22,7 @@ import { ConsoleTab } from "./ConsoleTab";
 import { ControlsTab } from "./ControlsTab";
 import { CheatAppliedLine } from "../../Cheats/CheatAppliedLine";
 import { lockedOff, versionLocks } from "../../Cheats/versionLock";
+import { useOnChange } from "../../../lib/useOnChange";
 
 export type GameTab = "game" | "cheats" | "console" | "controls";
 
@@ -353,7 +354,7 @@ function SnapshotSave({ host, titleId }: { host: string; titleId: string }) {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(
     null,
   );
-  useEffect(() => setResult(null), [titleId]);
+  useOnChange(titleId, () => setResult(null));
   const take = async () => {
     setBusy(true);
     setResult(null);

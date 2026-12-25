@@ -98,6 +98,7 @@ void tn_derpc_close(tn_derpc *d)
 	d->st = TN_DC_IDLE;
 	d->in_len = d->out_len = 0;
 	d->skip = 0;
+	d->closes++;
 }
 
 int tn_derpc_open(tn_derpc *d, const tn_derp_node *node, int32_t region, const tn_derp_keys *keys,
@@ -279,6 +280,7 @@ static int client_info(tn_derpc *d)
 static int consume(tn_derpc *d, tn_derp_frame_cb cb, void *u, int64_t now)
 {
 	int any = 0;
+	const uint32_t closes = d->closes;
 	if (d->st == TN_DC_HTTP) {
 		void *end = NULL;
 		for (size_t i = 0; i + 4 <= d->in_len; i++)
@@ -336,6 +338,8 @@ static int consume(tn_derpc *d, tn_derp_frame_cb cb, void *u, int64_t now)
 				d->st = TN_DC_READY;
 				d->backoff_ms = 0;
 				cb(u, d, type, p, len);
+				if (d->closes != closes)
+					return any;
 			}
 			break;
 		case TN_DERP_PING:
@@ -347,6 +351,10 @@ static int consume(tn_derpc *d, tn_derp_frame_cb cb, void *u, int64_t now)
 		default:
 			if (d->st == TN_DC_READY)
 				cb(u, d, type, p, len);
+			/* Answering it closed this connection (the relay is gone, or restarts): in[] is
+			 * not this frame's any more, and in_len is 0. */
+			if (d->closes != closes)
+				return any;
 			break;
 		}
 		memmove(d->in, d->in + 5 + len, d->in_len - 5 - len);
@@ -384,7 +392,10 @@ int tn_derpc_io(tn_derpc *d, short revents, tn_derp_frame_cb cb, void *u, int64_
 			d->st = TN_DC_HTTP;
 			continue;
 		}
+		uint32_t closes = d->closes;
 		int c = d->st >= TN_DC_HTTP ? consume(d, cb, u, now) : 0;
+		if (d->closes != closes)
+			return TN_OK; /* the handler closed it, and set when to try again */
 		if (c < 0)
 			return c;
 		if (!p && !c)

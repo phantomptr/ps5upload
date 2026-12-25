@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "register_running.h"
 #include "unregister_outcome.h"
 
 static int reply(const unregister_outcome_t *o, char *body, size_t cap) {
@@ -249,6 +250,19 @@ int main(void) {
         unlink(keep);
         rmdir(outside);
         rmdir(root);
+    }
+
+    /* Registering a title that is running: never its bind off from under it. */
+    {
+        const char *a = "/data/homebrew/GameA", *b = "/mnt/usb0/homebrew/GameA";
+        assert(register_running_verdict(0, a, a, b, 0) == REGISTER_RUN_GO);    /* not running */
+        assert(register_running_verdict(1, NULL, "", a, 0) == REGISTER_RUN_GO); /* nothing mounted */
+        assert(register_running_verdict(1, a, a, "/data/homebrew/GameA/", 0) == REGISTER_RUN_ALREADY);
+        /* the mount table cut the path short: the link still names it */
+        assert(register_running_verdict(1, "/data/homebrew/Ga", a, a, 0) == REGISTER_RUN_ALREADY);
+        assert(register_running_verdict(1, a, a, b, 0) == REGISTER_RUN_REFUSE);  /* a second copy */
+        assert(register_running_verdict(1, a, a, a, 1) == REGISTER_RUN_REFUSE);  /* would write to it */
+        assert(register_running_verdict(1, a, "", "", 0) == REGISTER_RUN_REFUSE);
     }
 
     puts("unregister outcome self-test passed");

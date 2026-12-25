@@ -678,7 +678,22 @@ static int decrypt_file(dump_t *d, const char *in_path, const char *out_path) {
             (void)unlink(fpart);
             /* As ps5-app-dumper does: no fself, the dump keeps the decrypted ELF. */
             fprintf(stderr, "app_dump: elf2fself %s failed; the dump keeps the decrypted ELF\n", dec);
-            if (extra_file(d, dec, out_path) == -2) ret = -2;
+            {
+                /* Beside the encrypted copy already there and then over it, so a full drive leaves
+                 * that one whole instead of a cut file; and then this file was not decrypted. */
+                char keep[sizeof d->r->cause];
+                memcpy(keep, d->r->cause, sizeof keep);
+                rc = copy_file(d, dec, fpart, 0);
+                memcpy(d->r->cause, keep, sizeof keep);
+                if (rc == 0 && rename(fpart, out_path) != 0) rc = -1;
+                if (rc != 0) (void)unlink(fpart);
+                if (rc == -2) ret = -2;
+                else if (rc != 0) {
+                    fprintf(stderr, "app_dump: %s left encrypted: its copy could not be written\n", out_path);
+                    d->r->decrypted--;
+                    d->r->decrypt_failed++;
+                }
+            }
         }
         break;
     case APP_DUMP_SELF_NOT_SELF: break;

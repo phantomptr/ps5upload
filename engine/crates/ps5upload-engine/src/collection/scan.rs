@@ -906,6 +906,10 @@ pub fn scan(
             {
                 lib.unreadable.push(it.abs.clone());
             }
+            if it.kind == "folder" && pkg.as_ref().is_some_and(identify::is_save_data) {
+                progress.done.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             let gid = pkg
                 .as_ref()
                 .map(|p| p.title_id.to_ascii_uppercase())

@@ -12,7 +12,7 @@
  *   - a script fails to parse/load (a SyntaxError, or a <script> that errors), also one the app
  *     loads later: main.tsx imports the rest, and its failure is a rejected promise (#1332), or
  *   - nothing has rendered into #root after BOOT_TIMEOUT_MS.
- * The notice removes itself if the app does start after all.
+ * The notice removes itself if the app does start after all, or its style sheet arrives late.
  */
 (function (w, d) {
   "use strict";
@@ -38,12 +38,17 @@
   }
 
   // The app's stylesheet sets margin:0 on <body>; a WebView that dropped the sheet leaves the
-  // default 8px. The React tree still renders then, so mounted() alone cannot see it (#352).
+  // default 8px. The React tree still renders then, so mounted() alone cannot see it (#352). The
+  // sheet's own colours are asked for too: a current phone, its app back from the background, answered
+  // this check wrongly once and covered a working app with the notice (#917).
   function stylesMissing() {
     try {
       if (typeof w.getComputedStyle !== "function" || !d.body) return false;
       var m = w.getComputedStyle(d.body).marginTop;
-      return typeof m === "string" && m !== "" && m !== "0px" && m !== "0";
+      if (typeof m !== "string" || m === "" || m === "0px" || m === "0") return false;
+      var s = w.getComputedStyle(d.documentElement);
+      var c = s && typeof s.getPropertyValue === "function" ? s.getPropertyValue("--color-surface") : "";
+      return !c;
     } catch (err) {
       return false;
     }
@@ -112,10 +117,14 @@
     true,
   );
 
+  var unstyled = 0;
   w.setTimeout(function check() {
     if (mounted()) {
       if (stylesMissing()) {
-        show("the stylesheet was not applied", true);
+        // Three looks a second apart, then looked at again for as long as the notice is up.
+        unstyled++;
+        if (unstyled >= 3) show("the stylesheet was not applied", true);
+        w.setTimeout(check, 1000);
       } else if (shown) {
         hide();
       }

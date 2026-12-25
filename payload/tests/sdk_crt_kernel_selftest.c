@@ -59,6 +59,7 @@ static void put(unsigned long a, unsigned long v) { memcpy(at(a, 8), &v, 8); }
 
 static unsigned long g_aim; /* where the victim socket writes */
 static long g_reads;
+static long g_sleeps; /* what a waiter asked for: how long that takes is the machine's business */
 static int g_fail_write_at; /* the n-th SYS_write from now fails (0: none) */
 static int g_race;       /* give other threads every chance to step in between two system calls */
 static __thread int t_calls;
@@ -105,6 +106,7 @@ long __crt_syscall(long no, ...) {
     }
     case 240: {
         struct timespec ts = {0, 1000000};
+        __atomic_add_fetch(&g_sleeps, 1, __ATOMIC_RELAXED);
         return nanosleep(&ts, NULL);
     }
     case 573: return -1; /* mdbg_call */
@@ -219,17 +221,17 @@ int main(void) {
     /* A thread is interrupted for good inside a copy: the handler's own copy still ends. */
     {
         struct sigaction sa;
-        struct timespec t0, t1;
         memset(&sa, 0, sizeof sa);
         sa.sa_handler = on_sig;
         sigaction(SIGUSR1, &sa, NULL);
-        clock_gettime(CLOCK_MONOTONIC, &t0);
+        g_sleeps = 0;
         pthread_t x;
         pthread_create(&x, NULL, interrupted, NULL);
         pthread_join(x, NULL);
-        clock_gettime(CLOCK_MONOTONIC, &t1);
         check(g_in_handler_done == 1, "a kernel write on top of an interrupted one goes through");
-        check(t1.tv_sec - t0.tv_sec < 20, "and does not wait for ever");
+        /* Counted, not timed: on a busy Mac a sleep of 1 ms has taken more than 10. */
+        printf("  (%ld sleeps of 1 ms before it went on)\n", g_sleeps);
+        check(g_sleeps > 0 && g_sleeps <= 2000, "after about 2 s of waiting, not for ever");
 
         /* Nobody took it over this time: eight threads find it held by one that is gone. */
         g_handler_copies = 0;

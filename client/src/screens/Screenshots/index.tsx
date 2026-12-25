@@ -401,16 +401,19 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
     });
   }
 
-  // Mirror the open preview's temp dir into a ref so the unmount cleanup
-  // (navigating away with the lightbox open) can reach it without re-running.
+  // Leaving the page closes an open preview, as Close does: its file goes, so the picture could not
+  // be shown on the way back. One still loading stays, and is there when it is done.
   const previewTempRef = useRef<string | null>(null);
   useEffect(() => {
     previewTempRef.current = preview?.tempDir ?? null;
   }, [preview]);
   useEffect(
     () => () => {
-      if (previewTempRef.current)
-        void saveArchiveCleanupTemp(previewTempRef.current).catch(() => {});
+      const dir = previewTempRef.current;
+      if (!dir) return;
+      previewTempRef.current = null;
+      void saveArchiveCleanupTemp(dir).catch(() => {});
+      setPreview(null);
     },
     [],
   );

@@ -33,6 +33,8 @@ import { localFileSrc } from "../../lib/fileSrc";
 import { useShallow } from "zustand/react/shallow";
 
 import {
+  clearUploadPick,
+  uploadSourceFor,
   useUploadStore,
   isSplitPkg,
   payloadCanMountImage,
@@ -168,6 +170,7 @@ import { helperTooOldText, showsHelperTooOld } from "../../lib/helperTooOld";
 import { progressFigures, resumedShown } from "../../lib/resumedProgress";
 import { useTr, type Translator } from "../../state/lang";
 import { formatNumber, formatDuration } from "../../lib/formatDate";
+import { useOnChange } from "../../lib/useOnChange";
 
 // formatBytes moved to lib/format.ts.
 
@@ -254,7 +257,6 @@ export default function UploadScreen({
     rarPassword,
     pickFile,
     pickFolder,
-    reset,
     setMountAfterUpload,
     setMountReadOnly,
     setRegisterAfterUpload,
@@ -281,7 +283,6 @@ export default function UploadScreen({
       rarPassword: s.rarPassword,
       pickFile: s.pickFile,
       pickFolder: s.pickFolder,
-      reset: s.reset,
       setMountAfterUpload: s.setMountAfterUpload,
       setMountReadOnly: s.setMountReadOnly,
       setRegisterAfterUpload: s.setRegisterAfterUpload,
@@ -708,9 +709,9 @@ export default function UploadScreen({
   // path ("…/old-dest not found"), so after the user picks a different
   // volume/subpath to FIX the problem, the stale banner would still
   // accuse the new destination.
-  useEffect(() => {
-    setPreflightError(null);
-  }, [source?.path, source?.kind, destinationVolume, destinationSubpath]);
+  useOnChange(`${source?.path}\n${source?.kind}\n${destinationVolume}\n${destinationSubpath}`, () =>
+    setPreflightError(null),
+  );
   // The destination as the user picks it (not a prefill): a prefill never overrides it.
   const userChoseDest = useRef(false);
   const chooseDestination = (volume: string | null, subpath?: string) => {
@@ -773,7 +774,7 @@ export default function UploadScreen({
 
   const clearPick = () => {
     resetTransfer(host);
-    reset();
+    clearUploadPick(host);
     // Also dismiss the Override/Resume dialog if it's open —
     // it refers to a source the user just cleared, and leaving
     // it visible would let them click Override on a gone source
@@ -887,7 +888,7 @@ export default function UploadScreen({
         ? askPackages(pkgList)
         : Promise.resolve(new Map<string, InstallConsent>())
       ).finally(() => setPreflightBusy(false));
-      if (consents && useUploadStore.getState().source?.path === source.path)
+      if (consents && uploadSourceFor(host)?.path === source.path)
         sendNow("overwrite", intent, consents.get(source.path));
       return;
     }
@@ -925,12 +926,9 @@ export default function UploadScreen({
         dest = next;
         probe = await probeDestination(addr, dest, isFolder);
       }
-      // Another console or source was picked while the check ran: this answer is not about it.
-      if (
-        hostOf(useConnectionStore.getState().host) !== hostOf(host) ||
-        useUploadStore.getState().source?.path !== source.path
-      )
-        return;
+      // Another source was picked on this console while the check ran: this answer is not about it.
+      // Another PS5's tab in front changes nothing: this was pressed for this one.
+      if (uploadSourceFor(host)?.path !== source.path) return;
       if (!probe.exists || probe.entryCount === 0) {
         sendNow("overwrite", intent);
         return;
@@ -978,11 +976,10 @@ export default function UploadScreen({
     useShallow((s) => [...gamesComing([], s.items, host ?? "")].sort()),
   );
   const pkgGamesComing = new Set([...gamesComing(pkgList, [], host ?? ""), ...queueGames]);
-  /** The answers to put on the packages' rows; null: do nothing (no, or another console by now). */
+  /** The answers to put on the packages' rows; null: do nothing (no). */
   const askPackages = async (pkgs: PkgToCheck[]) => {
     if (!host || pkgs.length === 0 || payloadStatus !== "up") return new Map<string, InstallConsent>();
-    const consents = await askAboutPackages(host, pkgs, useUploadQueueStore.getState().items, drives.volumes);
-    return hostOf(useConnectionStore.getState().host) === hostOf(host) ? consents : null;
+    return askAboutPackages(host, pkgs, useUploadQueueStore.getState().items, drives.volumes);
   };
   const [batchStrategy, setBatchStrategy] = useState<"overwrite" | "resume">(
     "resume",

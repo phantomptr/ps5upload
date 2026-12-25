@@ -23,6 +23,7 @@ import {
 } from "../../lib/faqDoc";
 import { log } from "../../state/logs";
 import { useLangStore, useTr } from "../../state/lang";
+import { useOnChange } from "../../lib/useOnChange";
 
 /**
  * FAQ screen: the bundled FAQ.md as something to look things up in, not one long page.
@@ -151,9 +152,9 @@ export default function FAQScreen({ embedded = false }: { embedded?: boolean } =
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
   const linkedQuery = searchParams.get("q");
-  useEffect(() => {
+  useOnChange(linkedQuery, () => {
     if (linkedQuery !== null) setQuery(linkedQuery);
-  }, [linkedQuery]);
+  });
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   // Bumping `loadAttempt` re-runs the load effect — used by the
   // retry button so we can recover without a full window reload

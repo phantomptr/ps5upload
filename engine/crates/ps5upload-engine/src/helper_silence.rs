@@ -241,6 +241,10 @@ pub(crate) fn after_status_ok(console: &str, status: &Value) {
     if version.is_some() {
         c.known.version = version;
     }
+    // The hardware read names no firmware by default; the status does.
+    if let Some(fw) = crate::game_doctor::firmware_in_status(status) {
+        c.known.firmware = Some(fw.to_string());
+    }
 }
 
 /// A status check found nothing answering. `power` is what DDP said: only
@@ -546,7 +550,8 @@ mod tests {
 
     /// The helper a status check finds (a fake helper's answer).
     fn helper(instance: u64, version: &str) -> Value {
-        json!({ "instance_id": instance, "version": version })
+        json!({ "instance_id": instance, "version": version,
+                "ps5_kernel": "r229358/releases/13.60 Jul 17 2026 02:16:29" })
     }
 
     /// One test, run in order on one console name, so no other test's send shares its record.
@@ -562,7 +567,8 @@ mod tests {
             &ps5upload_core::hw::HwInfo {
                 model: "CFI-7016".into(),
                 serial: "SECRET-SERIAL".into(),
-                kernel_fw_version: 0x1360_0000,
+                // What a console answers: no firmware here.
+                kernel_fw_version: 0,
                 ..Default::default()
             },
         );

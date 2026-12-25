@@ -35,6 +35,7 @@ import { useTr } from "../state/lang";
 import { writeClipboard } from "../lib/clipboard";
 import { humanizeCaught } from "../lib/humanizeError";
 import { Badge } from "./Badge";
+import { useOnChange } from "../lib/useOnChange";
 
 export interface PanelAction {
   label: string;
@@ -365,7 +366,7 @@ export function PackagePanel({
   // A related package opened from the Related tab replaces what the screen asked for until
   // the screen asks for something else.
   const [opened, setOpened] = useState<string | null>(null);
-  useEffect(() => setOpened(null), [path]);
+  useOnChange(path, () => setOpened(null));
   const shown = opened ?? path;
   const [data, setData] = useState<{ token: string; inspection: GameInspection } | null>(null);
   const [error, setError] = useState<string | null>(null);

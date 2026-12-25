@@ -8768,7 +8768,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "dump_decrypt": "Odszyfruj pliki wykonywalne gry",
 "dump_decrypt_hint": "Potrzebne, by uruchomić zrzut jako grę z folderu lub zrobić backport. Wył.: zwykła kopia.",
 "dump_decrypt_risk": "Odszyfrowanie może zawiesić konsolę",
-"dump_decrypt_risk_body": "Aby odszyfrować, pomocnik dla każdego pliku wykonywalnego na chwilę podmienia część systemu używaną przez wszystkie programy. Jeśli gra w tym momencie odczyta plik, konsola może się zawiesić i wymagać twardego wyłączenia. Pozostań na ekranie startowym gry w trakcie. Tylko firmware do 14.23; na nowszym zrzut to zwykła kopia.",
+"dump_decrypt_risk_body": "Aby odszyfrować, pomocnik dla każdego pliku wykonywalnego na chwilę podmienia część systemu używaną przez wszystkie programy. Jeśli gra w tym momencie odczyta plik, konsola może się zawiesić i wymagać twardego wyłączenia. Pozostań na ekranie startowym gry w trakcie. Tylko firmware do 13.60; na nowszym zrzut to zwykła kopia.",
 "dump_fself": "Utwórz też kopie z fałszywym podpisem (do backportu)",
 "dump_start": "Zrzuć",
 "dump_incomplete": "Niekompletny",

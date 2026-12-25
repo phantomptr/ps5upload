@@ -36,7 +36,7 @@ import { krakenGameFor, krakenTitleIds } from "../../lib/mounter";
 import { isSmpMountSource } from "../../lib/mountPaths";
 import { gamesWithCopy } from "../../lib/spacePlan";
 import { humanizePs5Error, humanizeUninstallError } from "../../lib/humanizeError";
-import { useStaleHostGuard } from "../../lib/staleHostGuard";
+import { useStaleHostGuard, type HostProbe } from "../../lib/staleHostGuard";
 import { audit } from "../../state/auditLog";
 import { useCollectionStore } from "../../state/collection";
 import { useConnectionStore } from "../../state/connection";
@@ -199,6 +199,19 @@ export function OnThisPs5Card({
     [allTitles],
   );
 
+  /** A failed uninstall stays on this card; with another PS5's tab in front it is also said there. */
+  const uninstallFailed = (probe: HostProbe, name: string, e: unknown) => {
+    const failure = {
+      // Sony's 0x80B2xxxx codes read as install failures in the shared wording: an uninstall
+      // says what it is.
+      title: tr("installed_uninstall_failed", { name }, `Couldn't uninstall ${name}`),
+      detail: humanizeUninstallError(e instanceof Error ? e.message : String(e)),
+    };
+    setActionError(failure);
+    if (probe.isStale())
+      pushNotification("error", withConsolePrefix(probe.host, failure.title), { body: failure.detail });
+  };
+
   /** A game Kraken Mount mounts is removed through it: it takes the title off the home screen
    *  and deletes the package or folder it mounts from. Unregistering it ourselves would only
    *  last until its next scan, which registers the title again while the source is there. */
@@ -221,14 +234,9 @@ export function OnThisPs5Card({
     try {
       await krakenRemove(mgmtAddr(probe.host), t.titleId, path);
       audit("app_uninstall", withConsolePrefix(probe.host, t.titleName), { context: t.titleId });
-      if (probe.isStale()) return;
       onChanged();
     } catch (e) {
-      if (probe.isStale()) return;
-      setActionError({
-        title: tr("installed_uninstall_failed", { name: t.titleName }, `Couldn't uninstall ${t.titleName}`),
-        detail: humanizeUninstallError(e instanceof Error ? e.message : String(e)),
-      });
+      uninstallFailed(probe, t.titleName, e);
     } finally {
       setBusy(null);
     }
@@ -378,7 +386,6 @@ export function OnThisPs5Card({
       if (deleteSource && res.sourceDeleted) {
         audit("fs_delete", withConsolePrefix(probe.host, deleteSource), { context: t.titleId });
       }
-      if (probe.isStale()) return;
       if ((deleteSource && !res.sourceDeleted) || imageError !== undefined) {
         // Uninstalled, but the files stayed: say so, with why.
         pushNotification("warning", withConsolePrefix(probe.host, t.titleName), {
@@ -427,18 +434,7 @@ export function OnThisPs5Card({
       }
       onChanged();
     } catch (e) {
-      if (probe.isStale()) return;
-      const raw = e instanceof Error ? e.message : String(e);
-      // Sony's 0x80B2xxxx codes read as install failures in the shared wording: an uninstall
-      // says what it is.
-      setActionError({
-        title: tr(
-          "installed_uninstall_failed",
-          { name: t.titleName },
-          `Couldn't uninstall ${t.titleName}`,
-        ),
-        detail: humanizeUninstallError(raw),
-      });
+      uninstallFailed(probe, t.titleName, e);
     } finally {
       setBusy(null);
     }

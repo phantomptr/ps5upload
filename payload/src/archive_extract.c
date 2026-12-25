@@ -16,6 +16,11 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#ifndef EXTRACT_BOOT_TIME /* the host test says when it "started" */
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#endif
 #include "statvfs_avail.h"
 #include <time.h>
 #include <unistd.h>
@@ -26,6 +31,8 @@
 #include "console_convert.h"
 #include "fs_jobs.h"
 #include "path_policy.h"
+#include "proc_identity.h"
+#include "proc_list.h"
 #include "runtime.h"
 #include "sigpipe_guard.h"
 #include "webui_codec.h"
@@ -43,6 +50,8 @@ extern unsigned int ps5upload_extractor_elf_len;
 #ifndef EXTRACT_LOADER_PORT /* the host test listens elsewhere */
 #define EXTRACT_LOADER_PORT 9021
 #endif
+/* The name the extractor gives its process (payload/extractor/src/xmain.c). */
+#define EXTRACT_PROC_NAME "ps5u-extract"
 /* The extractor's XJ_PASSWORD (its own build; the two must agree): room for 255 bytes and the NUL. */
 #define EXTRACT_PASSWORD_MAX 256
 /* elfldr is closed for about a second while ps5upload swaps it for its patched build, and for 3 s
@@ -230,6 +239,37 @@ static int pid_alive(uint64_t pid) {
     return archive_extract_pid_ok(pid) && (kill((pid_t)pid, 0) == 0 || errno == EPERM);
 }
 
+/* When the console started (kern.boottime, wall-clock seconds), or 0 when unknown. */
+static unsigned long long boot_time(void) {
+#ifdef EXTRACT_BOOT_TIME
+    return EXTRACT_BOOT_TIME;
+#else
+    struct timeval bt;
+    size_t len = sizeof bt;
+    int mib[2] = {CTL_KERN, KERN_BOOTTIME};
+    if (sysctl(mib, 2, &bt, &len, NULL, 0) != 0 || len < sizeof bt || bt.tv_sec <= 0) return 0;
+    return (unsigned long long)bt.tv_sec;
+#endif
+}
+
+/* 1 when `file` (status.json or job.rec) was last written before the console started: a power cut
+ * ended the extraction it tells of, and its pids may be other processes' now. */
+static int from_earlier_boot(const char *file) {
+    struct stat st;
+    return stat(file, &st) == 0 && cc_from_earlier_boot((unsigned long long)st.st_mtime, boot_time());
+}
+
+/* 1 when `pid`, read from such a file, still runs a job of ours. As console_convert.c's
+ * pid_still_ours: a live process with one of our names always does; the boot test only discounts a
+ * live pid that cannot be shown to be ours. */
+static int pid_still_ours(uint64_t pid, int helper_too, int earlier_boot) {
+    char name[64];
+    if (!pid_alive(pid)) return 0;
+    if (!earlier_boot) return 1;
+    if (proc_name_by_pid((int)pid, name, sizeof name) != 0) return 0;
+    return strcmp(name, EXTRACT_PROC_NAME) == 0 || (helper_too && proc_name_is_ours(name));
+}
+
 /* The extractor's temporary files (".ps5u-x-<pid>-*.part") left in `dir` when it was killed. */
 static void sweep_parts(const char *dir, uint64_t pid, int depth) {
     char prefix[48], path[1400];
@@ -279,7 +319,12 @@ void archive_extract_sweep(void) {
         return;
     }
     /* The helper that wrote it, or its extractor, still runs (a takeover lets the old one finish). */
-    if ((hpid > 1 && hpid != (long)getpid() && pid_alive((uint64_t)hpid)) || pid_alive(xpid)) return;
+    {
+        int earlier = from_earlier_boot(EXTRACT_RECORD);
+        if ((hpid > 1 && hpid != (long)getpid() && pid_still_ours((uint64_t)hpid, 1, earlier)) ||
+            pid_still_ours(xpid, 0, earlier))
+            return;
+    }
     if (dest[0] == '/' && may_write_here(dest)) {
         char sbuf[4096], state[16] = "";
         uint64_t spid = 0;
@@ -573,7 +618,8 @@ int archive_extract_op(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t 
         uint64_t old = 0;
         char state[16];
         if (read_small(EXTRACT_STATUS, buf, sizeof buf) > 0 && fsj_json_str(buf, "state", state, sizeof state) &&
-            strcmp(state, "running") == 0 && fsj_json_u64(buf, "pid", &old) && pid_alive(old)) {
+            strcmp(state, "running") == 0 && fsj_json_u64(buf, "pid", &old) &&
+            pid_still_ours(old, 0, from_earlier_boot(EXTRACT_STATUS))) {
             ava1_op_message(c, "fs_extract_busy");
             status = AVA1_ERR_BUSY;
             goto unlock;

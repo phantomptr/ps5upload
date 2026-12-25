@@ -136,10 +136,31 @@ describe("boot guard (#352)", () => {
   });
 
   it("shows the notice when the app rendered but its stylesheet did not apply", () => {
-    const h = harness({ getComputedStyle: () => ({ marginTop: "8px" }) });
+    const h = harness({ getComputedStyle: () => ({ marginTop: "8px", getPropertyValue: () => "" }) });
     h.mount();
     h.timers[0]();
+    h.timers[1]();
+    expect(h.notice()).toBeUndefined();
+    h.timers[2]();
     expect(h.notice()).toBeDefined();
+  });
+
+  // #917: a current phone showed the notice over an app that was drawn as it should be.
+  it("does not cover an app whose stylesheet is there, or came late", () => {
+    const there = harness({ getComputedStyle: () => ({ marginTop: "8px", getPropertyValue: () => "#fff" }) });
+    there.mount();
+    there.timers[0]();
+    expect(there.timers).toHaveLength(1);
+    expect(there.notice()).toBeUndefined();
+
+    let margin = "8px";
+    const late = harness({ getComputedStyle: () => ({ marginTop: margin, getPropertyValue: () => "" }) });
+    late.mount();
+    for (let i = 0; i < 3; i++) late.timers[i]();
+    expect(late.notice()).toBeDefined();
+    margin = "0px";
+    late.timers[3]();
+    expect(late.notice()).toBeUndefined();
   });
 
   it("stays quiet when the stylesheet applied", () => {

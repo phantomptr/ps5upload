@@ -164,6 +164,7 @@ pub fn extract(
         total,
         on_bytes,
         cancel,
+        made: Default::default(),
     };
     sink.check_cancel()?;
     match kind {
@@ -193,6 +194,7 @@ pub fn test(
         total,
         on_bytes,
         cancel,
+        made: Default::default(),
     };
     sink.check_cancel()?;
     match kind {
@@ -224,9 +226,26 @@ struct Sink<'a> {
     total: u64,
     on_bytes: &'a mut dyn FnMut(u64, u64),
     cancel: &'a AtomicBool,
+    /// Every file made so far: its name in small letters, and as the archive has it.
+    made: std::collections::HashMap<String, String>,
 }
 
 impl Sink<'_> {
+    /// Creates the file `rel` at `p`. Two names that differ only in capital letters are one file
+    /// on a drive that ignores case (Windows, macOS): the second would replace the first, and the
+    /// game came out a file short with every byte counted.
+    fn create(&mut self, rel: &str, p: &Path) -> Result<File> {
+        if let Some(other) = self.made.insert(rel.to_lowercase(), rel.to_string()) {
+            if other != rel && std::fs::symlink_metadata(p).is_ok() {
+                bail!(
+                    "{other} and {rel} in the archive differ only in capital letters, and this \
+                     drive keeps just one of them: unpack it on a drive that tells them apart"
+                );
+            }
+        }
+        File::create(p).with_context(|| format!("create {}", p.display()))
+    }
+
     fn check_cancel(&self) -> Result<()> {
         if self.cancel.load(Ordering::Relaxed) {
             bail!("cancelled");
@@ -255,7 +274,7 @@ impl Sink<'_> {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create {}", parent.display()))?;
         }
-        let f = File::create(&p).with_context(|| format!("create {}", p.display()))?;
+        let f = self.create(rel, &p)?;
         Ok(Some((f, p)))
     }
 
@@ -292,7 +311,7 @@ impl Sink<'_> {
                 std::fs::create_dir_all(parent)
                     .with_context(|| format!("create {}", parent.display()))?;
             }
-            Some(File::create(&p).with_context(|| format!("create {}", p.display()))?)
+            Some(self.create(rel, &p)?)
         };
         let written = self.copy_checked(rel, from, out.as_mut(), &p, size, crc);
         if written.is_err() && self.durable && out.is_some() {
@@ -809,6 +828,7 @@ mod tests {
             total: 2 << 20,
             on_bytes: &mut on_bytes,
             cancel: &cancel,
+            made: Default::default(),
         };
         let r = super::extract_tar(&archive, &mut sink);
         assert!(r.is_err(), "the cancel did not stop the unpack");

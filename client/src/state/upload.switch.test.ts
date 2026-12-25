@@ -12,7 +12,7 @@ vi.mock("../api/ps5", async (orig) => ({
 vi.mock("../lib/tauriEnv", () => ({ isTauriEnv: () => true }));
 
 import { useConnectionStore } from "./connection";
-import { useUploadStore } from "./upload";
+import { clearUploadPick, uploadSourceFor, useUploadStore, type PickedSource } from "./upload";
 
 const A = "192.168.0.5";
 const B = "192.168.0.6";
@@ -90,5 +90,27 @@ describe("an Upload archive pick across a console switch", () => {
     expect(useUploadStore.getState().detectError).toBeNull();
     switchTo(A);
     expect(useUploadStore.getState().detectError).toBe("rar_password_required");
+  });
+});
+
+describe("an upload that is queued after another console came to the front", () => {
+  const pick = (path: string): PickedSource => ({ kind: "file", path, meta: null, wrappedHint: null, zipInfo: null });
+
+  it("reads and empties its own console's form, never the one on show", () => {
+    useConnectionStore.getState().setHost(A);
+    useUploadStore.setState({ source: pick("/pc/a.txt"), destinationVolume: "/data" });
+    switchTo(B);
+    useUploadStore.setState({ source: pick("/pc/b.txt") });
+    expect(uploadSourceFor(A)?.path).toBe("/pc/a.txt");
+    expect(uploadSourceFor(B)?.path).toBe("/pc/b.txt");
+
+    clearUploadPick(A);
+    expect(uploadSourceFor(A)).toBeNull();
+    expect(useUploadStore.getState().source?.path).toBe("/pc/b.txt");
+    clearUploadPick(B);
+    expect(useUploadStore.getState().source).toBeNull();
+    switchTo(A);
+    expect(useUploadStore.getState().source).toBeNull();
+    expect(useUploadStore.getState().destinationVolume).toBe("/data");
   });
 });
