@@ -1942,6 +1942,7 @@ err_extract_password_required: "Cette archive est protégée par un mot de passe
 err_extract_wrong_password: "Le mot de passe est incorrect.",
 err_extract_rar_encrypted: "Les archives RAR protégées par mot de passe ne peuvent pas être extraites sur la console. Les RAR sans mot de passe fonctionnent ; extrayez celle-ci sur un ordinateur.",
 err_extract_unsupported_method: "L'archive utilise une méthode de compression que la console ne peut pas extraire.",
+err_pkg_damaged: "Ce paquet est endommagé ou incomplet. Téléchargez-le ou copiez-le à nouveau, puis réessayez.",
 err_extract_corrupt: "L'archive est endommagée ou incomplète.",
 err_extract_not_archive: "Ce fichier n'est pas une archive que la console peut lire.",
 err_extract_missing_volume: "Une partie de cette archive fractionnée manque : {name}. Placez toutes les parties dans le même dossier.",

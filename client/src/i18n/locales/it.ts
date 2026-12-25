@@ -1937,6 +1937,7 @@ err_extract_password_required: "Questo archivio è protetto da password. Inseris
 err_extract_wrong_password: "La password è errata.",
 err_extract_rar_encrypted: "Gli archivi RAR protetti da password non si possono estrarre sulla console. I RAR senza password funzionano; estrai questo su un computer.",
 err_extract_unsupported_method: "L'archivio usa un metodo di compressione che la console non può estrarre.",
+err_pkg_damaged: "Questo pacchetto è danneggiato o incompleto. Scaricalo o copialo di nuovo, poi riprova.",
 err_extract_corrupt: "L'archivio è danneggiato o incompleto.",
 err_extract_not_archive: "Questo file non è un archivio che la console può leggere.",
 err_extract_missing_volume: "Manca una parte di questo archivio diviso: {name}. Metti tutte le parti nella stessa cartella.",

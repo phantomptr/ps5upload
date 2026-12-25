@@ -639,3 +639,15 @@ describe("a game that is running", () => {
     expect(humanizePs5Error("no_game_running")).not.toBe("This game is running. Close it first.");
   });
 });
+
+describe("a package whose inner header isn't where it should be", () => {
+  it("is called damaged or incomplete, not a magic mismatch", () => {
+    for (const raw of [
+      "bad PKG header: PS5 FIH embedded CNT magic mismatch",
+      "Couldn't read the .pkg header: PS5 FIH embedded CNT offset out of range",
+      "format error: embedded CNT magic mismatch",
+    ]) {
+      expect(humanizePs5Error(raw)).toBe("This package is damaged or incomplete. Download or copy it again, then retry.");
+    }
+  });
+});

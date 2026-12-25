@@ -8,6 +8,9 @@ What's new in ps5upload, written for humans.
 
 - **Upload queue:** Stop now always stops, also right after Start. A file you take off the list while the PS5 is being asked about packages is no longer queued. And Start runs the whole queue again after a pause, not only the first file (#1352, thank you @TheHuskinator).
 - **np-fake-signin:** the link on the Accounts page, in the help and in the Payloads list now opens its releases on GitHub, and the app tells you to use the latest one.
+- **A damaged or incomplete package** is now called that, instead of an error about its header.
+- **Copy for an AI app** no longer sticks out of the error message on a phone.
+- **Bug reports are easier to read:** the helper no longer fills its log with a line for every file that isn't there. Needs the new helper; not tested on a real PS5.
 
 ## 14.0.4
 

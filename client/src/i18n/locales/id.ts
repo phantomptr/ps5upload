@@ -1942,6 +1942,7 @@ err_extract_password_required: "Arsip ini dilindungi kata sandi. Masukkan kata s
 err_extract_wrong_password: "Kata sandi salah.",
 err_extract_rar_encrypted: "Arsip RAR berkata sandi tidak bisa diekstrak di konsol. RAR tanpa kata sandi bisa; ekstrak yang ini di komputer.",
 err_extract_unsupported_method: "Arsip ini memakai metode kompresi yang tidak bisa diekstrak konsol.",
+err_pkg_damaged: "Paket ini rusak atau tidak lengkap. Unduh atau salin lagi, lalu coba lagi.",
 err_extract_corrupt: "Arsip rusak atau tidak lengkap.",
 err_extract_not_archive: "File ini bukan arsip yang bisa dibaca konsol.",
 err_extract_missing_volume: "Satu bagian arsip terpecah ini hilang: {name}. Taruh semua bagian di folder yang sama.",

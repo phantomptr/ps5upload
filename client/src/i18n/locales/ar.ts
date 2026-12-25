@@ -1935,6 +1935,7 @@ err_extract_password_required: "هذا الأرشيف محمي بكلمة مرو
 err_extract_wrong_password: "كلمة المرور خاطئة.",
 err_extract_rar_encrypted: "لا يمكن استخراج أرشيفات RAR المحمية بكلمة مرور على الجهاز. أرشيفات RAR بدون كلمة مرور تعمل؛ استخرج هذا على كمبيوتر.",
 err_extract_unsupported_method: "يستخدم الأرشيف طريقة ضغط لا يستطيع الجهاز استخراجها.",
+err_pkg_damaged: "هذه الحزمة تالفة أو غير مكتملة. نزّلها أو انسخها مرة أخرى، ثم أعد المحاولة.",
 err_extract_corrupt: "الأرشيف تالف أو غير مكتمل.",
 err_extract_not_archive: "هذا الملف ليس أرشيفًا يستطيع الجهاز قراءته.",
 err_extract_missing_volume: "جزء من هذا الأرشيف المقسّم مفقود: {name}. ضع كل الأجزاء في المجلد نفسه.",

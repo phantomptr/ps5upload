@@ -1937,6 +1937,7 @@ err_extract_password_required: "此壓縮檔受密碼保護。請輸入密碼。
 err_extract_wrong_password: "密碼錯誤。",
 err_extract_rar_encrypted: "受密碼保護的 RAR 無法在主機上解壓縮。沒有密碼的 RAR 可以解壓縮；請在電腦上解壓縮這個。",
 err_extract_unsupported_method: "壓縮檔使用了主機無法解壓縮的壓縮方式。",
+err_pkg_damaged: "這個安裝包已損壞或不完整。請重新下載或複製，然後重試。",
 err_extract_corrupt: "壓縮檔已損壞或不完整。",
 err_extract_not_archive: "此檔案不是主機能讀取的壓縮檔。",
 err_extract_missing_volume: "此分卷壓縮檔缺少一部分：{name}。請把所有分卷放在同一資料夾中。",

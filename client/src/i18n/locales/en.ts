@@ -3192,6 +3192,7 @@ err_extract_password_required: "This archive is password-protected. Enter its pa
 err_extract_wrong_password: "The password is wrong.",
 err_extract_rar_encrypted: "Password-protected RAR archives can't be extracted on the console. RAR archives without a password work; extract this one on a computer.",
 err_extract_unsupported_method: "The archive uses a compression method the console can't extract.",
+err_pkg_damaged: "This package is damaged or incomplete. Download or copy it again, then retry.",
 err_extract_corrupt: "The archive is damaged or incomplete.",
 err_extract_not_archive: "This file isn't an archive the console can read.",
 err_extract_missing_volume: "A part of this split archive is missing: {name}. Put every part in the same folder.",

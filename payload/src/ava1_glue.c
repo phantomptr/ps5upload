@@ -1,6 +1,7 @@
 /* AVA1 on the console: identity and peers under /data/ps5upload/ava, the launching
  * engine trusted through the ELF's trust slot. Pairing opens by itself for 5 minutes
  * only while nothing is paired; otherwise a paired device opens it (pairing.open). */
+#include "rpc_fail_log.h"
 #include "ava1_glue.h"
 #include "power_phase.h"
 #include "proc_identity.h"
@@ -337,6 +338,17 @@ int ava1_payload_rpc(uint16_t method, const uint8_t *body, uint32_t body_len, ui
  * elfldr's "payload.elf" and slip past both reaps (proc_identity.h). */
 static void name_ava1_thread(void) { proc_name_set_self(PS5UPLOAD2_PROC_NAME); }
 
+/* A failed request, on its worker's thread: rpc_fail_log.h says which are worth a line. */
+static void on_rpc_fail(uint16_t method, int status, const char *cause) {
+    static rpc_fail_log_t seen = RPC_FAIL_LOG_INIT;
+    struct timespec now;
+    unsigned skipped;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) now.tv_sec = 0;
+    if (!rpc_fail_wants_line(&seen, method, status, cause, (int64_t)now.tv_sec, &skipped)) return;
+    if (skipped) fprintf(stderr, "[ava1] the failure above happened %u more times\n", skipped);
+    fprintf(stderr, "[ava1] rpc method %u -> status %d: %s\n", (unsigned)method, status, cause ? cause : "");
+}
+
 int ava1_payload_start(void) {
     ava1_server_cfg_t cfg;
     uint8_t launcher[32], token[16];
@@ -362,6 +374,7 @@ int ava1_payload_start(void) {
     cfg.admit_new = mesh_admit;
     cfg.refused = mesh_refused;
     cfg.rpc = rpc;
+    cfg.on_rpc_fail = on_rpc_fail;
     cfg.log = on_log;
     ava1_ends_open(AVA1_ENDS_PATH);
     cfg.on_end = on_end;

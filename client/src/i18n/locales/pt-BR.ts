@@ -1942,6 +1942,7 @@ err_extract_password_required: "Este arquivo compactado é protegido por senha. 
 err_extract_wrong_password: "A senha está errada.",
 err_extract_rar_encrypted: "Arquivos RAR protegidos por senha não podem ser extraídos no console. RAR sem senha funciona; extraia este em um computador.",
 err_extract_unsupported_method: "O arquivo compactado usa um método de compressão que o console não consegue extrair.",
+err_pkg_damaged: "Este pacote está danificado ou incompleto. Baixe ou copie de novo e tente outra vez.",
 err_extract_corrupt: "O arquivo compactado está danificado ou incompleto.",
 err_extract_not_archive: "Este arquivo não é um arquivo compactado que o console consiga ler.",
 err_extract_missing_volume: "Falta uma parte deste arquivo dividido: {name}. Coloque todas as partes na mesma pasta.",

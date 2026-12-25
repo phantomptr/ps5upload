@@ -1937,6 +1937,7 @@ err_extract_password_required: "Tệp nén này được bảo vệ bằng mật
 err_extract_wrong_password: "Mật khẩu sai.",
 err_extract_rar_encrypted: "Không thể giải nén tệp RAR có mật khẩu trên máy. RAR không có mật khẩu thì được; hãy giải nén tệp này trên máy tính.",
 err_extract_unsupported_method: "Tệp nén dùng phương thức nén mà máy không giải nén được.",
+err_pkg_damaged: "Gói này bị hỏng hoặc không đầy đủ. Hãy tải xuống hoặc sao chép lại rồi thử lại.",
 err_extract_corrupt: "Tệp nén bị hỏng hoặc không đầy đủ.",
 err_extract_not_archive: "Tệp này không phải tệp nén mà máy đọc được.",
 err_extract_missing_volume: "Thiếu một phần của tệp nén chia nhỏ này: {name}. Hãy để mọi phần trong cùng thư mục.",

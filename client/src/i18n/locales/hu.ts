@@ -2734,6 +2734,7 @@ err_extract_password_required: "Ez az archívum jelszóval védett. Add meg a je
 err_extract_wrong_password: "A jelszó hibás.",
 err_extract_rar_encrypted: "Jelszóval védett RAR-archívum nem bontható ki a konzolon. A jelszó nélküli RAR működik; ezt bontsd ki számítógépen.",
 err_extract_unsupported_method: "Az archívum olyan tömörítési módszert használ, amelyet a konzol nem tud kibontani.",
+err_pkg_damaged: "Ez a csomag sérült vagy hiányos. Töltsd le vagy másold át újra, majd próbáld meg ismét.",
 err_extract_corrupt: "Az archívum sérült vagy hiányos.",
 err_extract_not_archive: "Ez a fájl nem olyan archívum, amelyet a konzol el tud olvasni.",
 err_extract_missing_volume: "Hiányzik a darabolt archívum egyik része: {name}. Tedd az összes részt ugyanabba a mappába.",

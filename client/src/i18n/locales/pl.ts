@@ -2457,6 +2457,7 @@ err_extract_password_required: "To archiwum jest chronione hasłem. Wpisz hasło
 err_extract_wrong_password: "Hasło jest nieprawidłowe.",
 err_extract_rar_encrypted: "Archiwów RAR chronionych hasłem nie można wypakować na konsoli. RAR bez hasła działa; wypakuj to archiwum na komputerze.",
 err_extract_unsupported_method: "Archiwum używa metody kompresji, której konsola nie potrafi wypakować.",
+err_pkg_damaged: "Ten pakiet jest uszkodzony lub niekompletny. Pobierz go lub skopiuj ponownie, a potem spróbuj jeszcze raz.",
 err_extract_corrupt: "Archiwum jest uszkodzone lub niekompletne.",
 err_extract_not_archive: "Ten plik nie jest archiwum, które konsola potrafi odczytać.",
 err_extract_missing_volume: "Brakuje części tego dzielonego archiwum: {name}. Umieść wszystkie części w tym samym folderze.",

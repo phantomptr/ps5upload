@@ -1559,6 +1559,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/backup_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-backup-selftest
 	@echo "✓ a snapshot restores byte for byte, the newest five are kept, the list stays valid and inside its buffer; a restore that put nothing back is not ok"
+	@echo "Running failed request log self-test (host build)..."
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-rpc-fail-log-selftest \
+		$(PAYLOAD_DIR)/tests/rpc_fail_log_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-rpc-fail-log-selftest
+	@echo "✓ a missing file is not logged, and a failure that repeats is one line with its count"
 	@echo "Running file replace self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-atomic-file-selftest \

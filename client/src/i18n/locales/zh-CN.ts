@@ -1943,6 +1943,7 @@ err_extract_password_required: "此压缩包受密码保护。请输入密码。
 err_extract_wrong_password: "密码错误。",
 err_extract_rar_encrypted: "受密码保护的 RAR 无法在主机上解压。没有密码的 RAR 可以解压；请在电脑上解压这个。",
 err_extract_unsupported_method: "压缩包使用了主机无法解压的压缩方式。",
+err_pkg_damaged: "这个安装包已损坏或不完整。请重新下载或复制，然后重试。",
 err_extract_corrupt: "压缩包已损坏或不完整。",
 err_extract_not_archive: "此文件不是主机能读取的压缩包。",
 err_extract_missing_volume: "此分卷压缩包缺少一部分：{name}。请把所有分卷放在同一文件夹中。",

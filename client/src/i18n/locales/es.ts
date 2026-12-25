@@ -1937,6 +1937,7 @@ err_extract_password_required: "Este archivo comprimido está protegido con cont
 err_extract_wrong_password: "La contraseña es incorrecta.",
 err_extract_rar_encrypted: "Los RAR protegidos con contraseña no se pueden extraer en la consola. Los RAR sin contraseña funcionan; extrae este en un ordenador.",
 err_extract_unsupported_method: "El archivo comprimido usa un método de compresión que la consola no puede extraer.",
+err_pkg_damaged: "Este paquete está dañado o incompleto. Descárgalo o cópialo de nuevo y vuelve a intentarlo.",
 err_extract_corrupt: "El archivo comprimido está dañado o incompleto.",
 err_extract_not_archive: "Este archivo no es un archivo comprimido que la consola pueda leer.",
 err_extract_missing_volume: "Falta una parte de este archivo dividido: {name}. Pon todas las partes en la misma carpeta.",

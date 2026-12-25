@@ -1942,6 +1942,7 @@ err_extract_password_required: "Bu arşiv parola korumalı. Parolasını girin."
 err_extract_wrong_password: "Parola yanlış.",
 err_extract_rar_encrypted: "Parola korumalı RAR arşivleri konsolda ayıklanamaz. Parolasız RAR çalışır; bunu bir bilgisayarda ayıklayın.",
 err_extract_unsupported_method: "Arşiv, konsolun ayıklayamadığı bir sıkıştırma yöntemi kullanıyor.",
+err_pkg_damaged: "Bu paket hasarlı veya eksik. Yeniden indirin ya da kopyalayın, sonra tekrar deneyin.",
 err_extract_corrupt: "Arşiv hasarlı veya eksik.",
 err_extract_not_archive: "Bu dosya konsolun okuyabileceği bir arşiv değil.",
 err_extract_missing_volume: "Bu bölünmüş arşivin bir parçası eksik: {name}. Tüm parçaları aynı klasöre koyun.",

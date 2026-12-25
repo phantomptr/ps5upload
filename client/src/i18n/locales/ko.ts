@@ -1943,6 +1943,7 @@ err_extract_password_required: "이 압축 파일은 비밀번호로 보호되�
 err_extract_wrong_password: "비밀번호가 틀렸습니다.",
 err_extract_rar_encrypted: "비밀번호가 걸린 RAR은 콘솔에서 풀 수 없습니다. 비밀번호 없는 RAR은 됩니다. 이 파일은 컴퓨터에서 푸세요.",
 err_extract_unsupported_method: "콘솔이 풀 수 없는 압축 방식을 사용합니다.",
+err_pkg_damaged: "이 패키지는 손상되었거나 불완전합니다. 다시 내려받거나 복사한 뒤 다시 시도하세요.",
 err_extract_corrupt: "압축 파일이 손상되었거나 불완전합니다.",
 err_extract_not_archive: "이 파일은 콘솔이 읽을 수 있는 압축 파일이 아닙니다.",
 err_extract_missing_volume: "분할 압축 파일의 일부가 없습니다: {name}. 모든 파트를 같은 폴더에 두세요.",

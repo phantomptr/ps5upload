@@ -1,3 +1,4 @@
+import { humanizePs5Error } from "../lib/humanizeError";
 import { create } from "zustand";
 import { invoke } from "../lib/invokeLogged";
 import {
@@ -439,7 +440,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
         const detectError = trStatic(
           "upload_pkg_header_unreadable",
           "Couldn't read the .pkg header: {error}",
-        ).replace("{error}", () => (e instanceof Error ? e.message : String(e)));
+        ).replace("{error}", () => humanizePs5Error(e instanceof Error ? e.message : String(e)));
         if (landInStashedDraft(pickedFor, path, { detectError })) return;
         if (get().source?.path !== path) return;
         set({ detecting: false, detectError });

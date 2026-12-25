@@ -1975,6 +1975,7 @@ err_extract_password_required: "Dieses Archiv ist passwortgeschützt. Gib sein P
 err_extract_wrong_password: "Das Passwort ist falsch.",
 err_extract_rar_encrypted: "Passwortgeschützte RAR-Archive können auf der Konsole nicht entpackt werden. RAR-Archive ohne Passwort funktionieren; entpacke dieses auf einem Computer.",
 err_extract_unsupported_method: "Das Archiv verwendet eine Komprimierungsmethode, die die Konsole nicht entpacken kann.",
+err_pkg_damaged: "Dieses Paket ist beschädigt oder unvollständig. Lade oder kopiere es noch einmal und versuche es dann erneut.",
 err_extract_corrupt: "Das Archiv ist beschädigt oder unvollständig.",
 err_extract_not_archive: "Diese Datei ist kein Archiv, das die Konsole lesen kann.",
 err_extract_missing_volume: "Ein Teil dieses geteilten Archivs fehlt: {name}. Lege alle Teile in denselben Ordner.",

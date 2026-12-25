@@ -1943,6 +1943,7 @@ err_extract_password_required: "このアーカイブはパスワードで保護
 err_extract_wrong_password: "パスワードが違います。",
 err_extract_rar_encrypted: "パスワード付きの RAR は本体では展開できません。パスワードのない RAR は展開できます。これはコンピューターで展開してください。",
 err_extract_unsupported_method: "本体で展開できない圧縮方式が使われています。",
+err_pkg_damaged: "このパッケージは壊れているか、不完全です。もう一度ダウンロードまたはコピーしてから、やり直してください。",
 err_extract_corrupt: "アーカイブが壊れているか不完全です。",
 err_extract_not_archive: "このファイルは本体で読めるアーカイブではありません。",
 err_extract_missing_volume: "分割アーカイブの一部がありません: {name}。すべてのパートを同じフォルダーに置いてください。",

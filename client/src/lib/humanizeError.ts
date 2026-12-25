@@ -152,6 +152,10 @@ export function humanizePs5Error(
   const inUse = leaseRefusalText(raw, te);
   if (inUse) return inUse;
 
+  // The part of a PS5 package that says what it is isn't where its header says (a download or copy
+  // that stopped early, or damage on the way).
+  if (/PS5 FIH embedded CNT|\bembedded CNT magic mismatch/.test(raw)) return te("err_pkg_damaged");
+
   // The helper takes on nothing new while the PS5 goes to rest (power_phase_falling_asleep).
   if (/\bfalling_asleep\b/.test(raw)) return te("ask_rest_sent");
 
