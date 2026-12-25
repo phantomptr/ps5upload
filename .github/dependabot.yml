@@ -12,12 +12,19 @@
 #
 # Updates are grouped per-ecosystem to keep PR volume sane; each PR is
 # gated by the same `PR gate` CI check and code-owner review as any other.
+#
+# At night, so they don't take a release's machines. Not rebased by themselves: every merge to main
+# rebuilt every open update (seven, on 2026-12-25). `@dependabot rebase` in one brings it up to date.
 version: 2
 updates:
   - package-ecosystem: "cargo"
     directory: "/client/src-tauri"
     schedule:
       interval: "weekly"
+      day: "tuesday"
+      time: "00:30"
+      timezone: "America/Los_Angeles"
+    rebase-strategy: "disabled"
     # A new release waits a few days before it is proposed: most hijacked packages are
     # pulled within hours of publication. Security updates are not delayed.
     cooldown:
@@ -41,6 +48,10 @@ updates:
     directory: "/engine"
     schedule:
       interval: "weekly"
+      day: "tuesday"
+      time: "00:30"
+      timezone: "America/Los_Angeles"
+    rebase-strategy: "disabled"
     # A new release waits a few days before it is proposed: most hijacked packages are
     # pulled within hours of publication. Security updates are not delayed.
     cooldown:
@@ -63,6 +74,10 @@ updates:
     directory: "/client"
     schedule:
       interval: "weekly"
+      day: "tuesday"
+      time: "00:30"
+      timezone: "America/Los_Angeles"
+    rebase-strategy: "disabled"
     # A new release waits a few days before it is proposed: most hijacked packages are
     # pulled within hours of publication. Security updates are not delayed.
     cooldown:
@@ -82,6 +97,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "tuesday"
+      time: "00:30"
+      timezone: "America/Los_Angeles"
+    rebase-strategy: "disabled"
     # A new release waits a few days before it is proposed: most hijacked packages are
     # pulled within hours of publication. Security updates are not delayed.
     cooldown:
@@ -96,6 +115,10 @@ updates:
     directories: ["/engine", "/engine/crates/ps5upload-hub", "/apps/play/docker"]
     schedule:
       interval: "weekly"
+      day: "tuesday"
+      time: "00:30"
+      timezone: "America/Los_Angeles"
+    rebase-strategy: "disabled"
     # A new release waits a few days before it is proposed: most hijacked packages are
     # pulled within hours of publication. Security updates are not delayed.
     cooldown:

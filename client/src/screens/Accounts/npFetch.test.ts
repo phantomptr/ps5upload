@@ -15,7 +15,7 @@ import {
   type NpBuild,
   type NpFetchDeps,
 } from "./npFetch";
-import { NP_FAKE_SIGNIN_PAGE } from "./npSignIn";
+import { NP_FAKE_SIGNIN_PAGE, NP_FAKE_SIGNIN_RELEASES } from "./npSignIn";
 
 const tr = ((key: string, a?: unknown, b?: unknown) => {
   const vars = typeof a === "object" && a ? (a as Record<string, string>) : {};
@@ -155,7 +155,7 @@ describe("Sign in gets np-fake-signin from its project", () => {
     );
     const text = npFetchErrorText(tr, e);
     expect(text).toContain("only lets a web browser");
-    expect(text).toContain(NP_FAKE_SIGNIN_PAGE);
+    expect(text).toContain(NP_FAKE_SIGNIN_RELEASES);
     expect(text).toContain("np-fake-signin-ps5.elf");
     expect(text).toContain("Use a file instead…");
     expect(text).not.toContain("internet connection");

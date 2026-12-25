@@ -48,6 +48,11 @@ else
     SANFLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
     # BearSSL calls memcpy(dst, NULL, 0), which copies nothing; glibc declares the pointer never null.
     SANFLAGS += -fno-sanitize=nonnull-attribute
+    # BearSSL calls its tables' functions through a slightly different pointer type. clang's
+    # -fsanitize=undefined checks that (GCC has no such check); only BearSSL's own files skip it.
+    ifneq (,$(findstring clang,$(shell $(CC) --version 2>/dev/null)))
+      SANFLAGS_3P := -fno-sanitize=function
+    endif
     OPT ?= -O1 -g
   else
     BUILD ?= build/host
@@ -63,7 +68,7 @@ WARN := -Wall -Wextra -Werror
 LWIP_INC := -Ilwip-port -I$(LWIP_DIR)/src/include
 CFLAGS_OURS := -std=c11 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE $(WARN) $(OPT) $(SANFLAGS) $(LWIP_DEFS) \
 	-Iinclude -Isrc -I$(MONO_DIR) -I$(BEARSSL_DIR)/inc $(LWIP_INC)
-CFLAGS_3P := -std=c11 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -w -O2 $(SANFLAGS) $(BR_DEFS) $(LWIP_DEFS) \
+CFLAGS_3P := -std=c11 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -w -O2 $(SANFLAGS) $(SANFLAGS_3P) $(BR_DEFS) $(LWIP_DEFS) \
 	-I$(BEARSSL_DIR)/inc -I$(BEARSSL_DIR)/src -I$(MONO_DIR) $(LWIP_INC)
 TN_LDFLAGS := $(SANFLAGS) -lpthread
 

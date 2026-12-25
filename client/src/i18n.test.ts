@@ -43,9 +43,10 @@ const ALL_LOCALES: LanguageCode[] = [
   "ar",
 ];
 
+// 21 big files to transform: more than the usual 10 s on a busy computer.
 beforeAll(async () => {
   await Promise.all(ALL_LOCALES.map((c) => ensureLocale(c)));
-});
+}, 60_000);
 
 describe("translate (i18n.ts t())", () => {
   it("returns the active-locale value when key exists", () => {

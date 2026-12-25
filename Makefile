@@ -1006,6 +1006,9 @@ test-desktop: setup-engine
 # name with a stack sample instead of silently eating CI's 20 minutes (twice in Oct 2026 a macOS
 # runner hung in this target, and a cancelled job keeps no log).
 SELFTEST_LIMIT ?= 240
+# For the SMB copy test under the sanitizers: its threads hand over so many small pieces that it
+# takes minutes with clang on a busy machine.
+SELFTEST_LIMIT_SLOW ?= 600
 RUN_LIMITED = perl $(CURDIR)/scripts/run-limited.pl $(SELFTEST_LIMIT)
 # Binaries and fixtures of the host self-tests: per checkout, so two checkouts (or two users) running
 # this at once do not overwrite each other's.
@@ -1245,7 +1248,7 @@ test-payload: payload
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest $(PAYLOAD_DIR)/tests/smbd_copy_selftest.c \
 		$(PAYLOAD_DIR)/smb/smbd_copy.c $(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/smb/smbd_localfs.c
-	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest
+	@perl $(CURDIR)/scripts/run-limited.pl $(SELFTEST_LIMIT_SLOW) $(SELFTEST_DIR)/ps5upload-smbd-copy-asan-selftest
 	@echo "✓ share copies with and without the read-ahead free what they hold however they end"
 	@echo "Running FTP reply and listing parser self-test and fuzz loop (host build, ASan + UBSan)..."
 	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
@@ -1559,6 +1562,12 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/backup_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-backup-selftest
 	@echo "✓ a snapshot restores byte for byte, the newest five are kept, the list stays valid and inside its buffer; a restore that put nothing back is not ok"
+	@echo "Running failed request log self-test (host build)..."
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-rpc-fail-log-selftest \
+		$(PAYLOAD_DIR)/tests/rpc_fail_log_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-rpc-fail-log-selftest
+	@echo "✓ a missing file is not logged, and a failure that repeats is one line with its count"
 	@echo "Running file replace self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-atomic-file-selftest \

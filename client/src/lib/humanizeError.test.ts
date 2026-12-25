@@ -639,3 +639,29 @@ describe("a game that is running", () => {
     expect(humanizePs5Error("no_game_running")).not.toBe("This game is running. Close it first.");
   });
 });
+
+describe("a package whose inner header isn't where it should be", () => {
+  it("is called damaged or incomplete, not a magic mismatch", () => {
+    for (const raw of [
+      "bad PKG header: PS5 FIH embedded CNT magic mismatch",
+      "Couldn't read the .pkg header: PS5 FIH embedded CNT offset out of range",
+      "format error: embedded CNT magic mismatch",
+    ]) {
+      expect(humanizePs5Error(raw)).toBe("This package is damaged or incomplete. Download or copy it again, then retry.");
+    }
+  });
+});
+
+describe("the helper was kept because the loader can't be reached (#1353)", () => {
+  const raw = (seen: string) =>
+    `The PS5's payload loader (port 9021) is closed, so the helper that runs now was kept and nothing was sent: replacing it through Payload Manager has crashed a PS5. ${seen}(connect 192.0.2.1:9021: refused (os error 10061))`;
+  it("is said in the app's language, with the way through the autoloader", () => {
+    const text = humanizePs5Error(raw("On the PS5 port 9021 is in use only by the PS5 itself. "));
+    expect(text).toBe(en.err_helper_kept_no_loader);
+    expect(text).toContain("autoloader");
+  });
+  it("keeps the engine's words when something on the way blocks the port", () => {
+    const text = raw("On the PS5 port 9021 is open to the network, so something between this device and the PS5 blocks it. ");
+    expect(humanizePs5Error(text)).toBe(text);
+  });
+});

@@ -251,6 +251,22 @@ jobs:
           scripts/play-app-ci.sh build payload/play
           ls -la payload/play
 
+      # Handed over here, before the two packages below: every app build waits for these files (the
+      # engine embeds the helper and Play's zip) and none of them needs a package.
+      - name: Upload payload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ps5upload-payload
+          path: |
+            payload/ps5upload.elf
+            payload/ps5upload.elf.gz
+            payload/installer/ps5upload-installer.elf
+            payload/installer/ps5upload-installer.elf.gz
+            payload/play/*.zip
+          if-no-files-found: error
+          # A re-run of this job (a package below failed) hands them over again.
+          overwrite: true
+
       # The same app folder as a PS5 package (PS5Upload-Play-PS5-FAKE99261-<v>.pkg) for consoles that
       # install fake packages: the engine's package builder (ps5upload-fpkg, bin app-pkg) packs it
       # with its blocks stored, reads it back, and checks the title id, version and files.
@@ -276,18 +292,14 @@ jobs:
           scripts/play-app-ci.sh ps4 payload/play
           ls -la payload/play
 
-      - name: Upload payload artifact
+      - name: Upload PS5Upload Play's packages
+        if: steps.play.outputs.present == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ps5upload-payload
-          path: |
-            payload/ps5upload.elf
-            payload/ps5upload.elf.gz
-            payload/installer/ps5upload-installer.elf
-            payload/installer/ps5upload-installer.elf.gz
-            payload/play/*.zip
-            payload/play/*.pkg
+          name: ps5upload-play-packages
+          path: payload/play/*.pkg
           if-no-files-found: error
+          overwrite: true
 
   # No `needs: build-payload`: setup (checkout, Node, Rust, npm ci, apt) runs while the payload
   # builds, and the "Wait for the payload ELF" step holds the job just before the first step
@@ -395,7 +407,7 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-registry-
 
       - name: Install sccache
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: sccache@0.21.0
 
@@ -1466,12 +1478,12 @@ jobs:
             cp -v "$f" "release/PS5Upload-Play-FAKE99261-${TAG_VERSION}.zip"
           done
           # PS5Upload Play PS4 (title FAKE99262), the same app for the PS4.
-          for f in artifacts/ps5upload-payload/play/PS5Upload-Play-PS4-FAKE99262-*.pkg; do
+          for f in artifacts/ps5upload-play-packages/PS5Upload-Play-PS4-FAKE99262-*.pkg; do
             [ -f "$f" ] || continue
             cp -v "$f" "release/PS5Upload-Play-PS4-FAKE99262-${TAG_VERSION}.pkg"
           done
           # Its PS5 package build, for consoles that install fake packages.
-          for f in artifacts/ps5upload-payload/play/PS5Upload-Play-PS5-FAKE99261-*.pkg; do
+          for f in artifacts/ps5upload-play-packages/PS5Upload-Play-PS5-FAKE99261-*.pkg; do
             [ -f "$f" ] || continue
             cp -v "$f" "release/PS5Upload-Play-PS5-FAKE99261-${TAG_VERSION}.pkg"
           done
@@ -1765,7 +1777,7 @@ jobs:
           cat "$RUNNER_TEMP/channel" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: ${{ steps.tag.outputs.tag }}

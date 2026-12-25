@@ -466,7 +466,7 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         id: "np-fake-signin",
         display_name: "NP Fake Sign-in",
         role: "Fake PSN sign-in: unlocks the PS5's Remote Play setting",
-        description: "Makes the console treat an activated local account as signed in to PlayStation Network, with no real PSN sign-in. That is what lets you turn on Settings → System → Remote Play. Use v1.4 or later. The account must already be activated (offline activation). One-shot ELF: send it, it runs and exits; restart the PS5 afterwards. To undo: Settings → Users and Accounts → Other → Sign out.",
+        description: "Makes the console treat an activated local account as signed in to PlayStation Network, with no real PSN sign-in. That is what lets you turn on Settings → System → Remote Play. Use the latest release. The account must already be activated (offline activation). One-shot ELF: send it, it runs and exits; restart the PS5 afterwards. To undo: Settings → Users and Accounts → Other → Sign out.",
         repo_host: "git.etawen.dev",
         repo_owner: "earthonion",
         repo_name: "np-fake-signin",
@@ -479,7 +479,7 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         ports: &[],
         autoload_priority: 5,
         autoload_delay_ms: 200,
-        homepage: "https://git.etawen.dev/earthonion/np-fake-signin",
+        homepage: "https://github.com/earthonion/np-fake-signin/releases",
     },
     CatalogueEntry {
         // Garlic Worker — community save-decryption queue

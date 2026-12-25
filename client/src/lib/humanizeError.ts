@@ -107,6 +107,15 @@ export function humanizeUninstallError(raw: string): string {
   return humanizePs5Error(raw);
 }
 
+/** The running helper was kept because port 9021 can't be reached (payload_lifecycle.rs,
+ *  running_helper_kept; #1335, #1353), in the app's language; null for any other text. Not when the
+ *  PS5 says the port is open: then something on the way blocks it, and the engine's words name that. */
+export function helperKeptText(raw: string): string | null {
+  if (!/so the helper that runs now was kept/.test(raw)) return null;
+  if (/is open to the network, so something/.test(raw)) return null;
+  return te("err_helper_kept_no_loader");
+}
+
 /** Rewrite a raw engine/payload error string into a single line of
  *  user-facing copy. Unknown strings are returned as-is.
  *
@@ -151,6 +160,13 @@ export function humanizePs5Error(
   // user's language ("path_writing: X is still being copied ...", leases.h).
   const inUse = leaseRefusalText(raw, te);
   if (inUse) return inUse;
+
+  // The part of a PS5 package that says what it is isn't where its header says (a download or copy
+  // that stopped early, or damage on the way).
+  if (/PS5 FIH embedded CNT|\bembedded CNT magic mismatch/.test(raw)) return te("err_pkg_damaged");
+
+  const kept = helperKeptText(raw);
+  if (kept) return kept;
 
   // The helper takes on nothing new while the PS5 goes to rest (power_phase_falling_asleep).
   if (/\bfalling_asleep\b/.test(raw)) return te("ask_rest_sent");

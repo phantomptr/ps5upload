@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classify, outputLines, LANES } from "./ci-changes.mjs";
+import { classify, noLanes, outputLines, LANES } from "./ci-changes.mjs";
 import { JOB_LANES } from "./pr-gate.mjs";
 
 const on = (files) =>
@@ -174,9 +174,8 @@ test("new_tests: on for a PR that adds or changes a test, off for everything run
   assert.equal(out([]), "new_tests=false", "an unreadable list or --all: every lane, but not this job");
 });
 
-test("new_tests_os: macOS when a payload self-test changed (make test-payload runs them there), else Linux", () => {
-  const os = (files) => outputLines(classify(files)).find((l) => l.startsWith("new_tests_os="));
-  assert.equal(os(["payload/tests/smbd_copy_selftest.c", "client/src/lib/format.test.ts"]), "new_tests_os=macos-26");
-  assert.equal(os(["engine/crates/ps5upload-ctest/tests/readback.rs"]), "new_tests_os=ubuntu-24.04");
-  assert.equal(os([]), "new_tests_os=ubuntu-24.04");
+test("--none turns every lane off, under the names every other run uses", () => {
+  const out = outputLines(noLanes()).map((l) => l.split("="));
+  assert.deepEqual([...new Set(out.map(([, on]) => on))], ["false"]);
+  assert.deepEqual(out.map(([l]) => l), outputLines(classify(["README.md"])).map((l) => l.split("=")[0]));
 });

@@ -4,8 +4,12 @@ import { createLatest } from "../../lib/latest";
 /** The Payloads catalogue entry for earthonion's np-fake-signin. */
 export const NP_FAKE_SIGNIN_ID = "np-fake-signin";
 
-/** Its project page (the catalogue's homepage for it), where the user gets the PS5 build. */
+/** The project page "Sign in" gets the PS5 build from by itself. */
 export const NP_FAKE_SIGNIN_PAGE = "https://git.etawen.dev/earthonion/np-fake-signin";
+
+/** Its releases for a person to open (the catalogue's link too): the page above often lets nothing but
+ *  a browser download, and not always that (#1112, #1224). */
+export const NP_FAKE_SIGNIN_RELEASES = "https://github.com/earthonion/np-fake-signin/releases";
 
 /** Whether np-fake-signin can run for the signed-in user, and why not.
  *

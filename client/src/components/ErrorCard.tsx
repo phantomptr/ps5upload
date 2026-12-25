@@ -32,6 +32,8 @@ function CopyForAi({ title, detail }: { title: string; detail?: string }) {
     <Button
       size="sm"
       variant="ghost"
+      // A phone's card can be narrower than this label in some languages.
+      className="max-w-full"
       leftIcon={copied ? <Check size={12} /> : <Sparkles size={12} />}
       title={tr(
         "ai_help_hint",

@@ -6,6 +6,15 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Upload queue:** Stop now always stops, also right after Start. A file you take off the list while the PS5 is being asked about packages is no longer queued. And Start runs the whole queue again after a pause, not only the first file (#1352, thank you @TheHuskinator).
+- **np-fake-signin:** the link on the Accounts page, in the help and in the Payloads list now opens its releases on GitHub, and the app tells you to use the latest one.
+- **A damaged or incomplete package** is now called that, instead of an error about its header.
+- **When the helper can't be updated because port 9021 is closed,** the app now says so in your language, and names the easy way: put the new file in your autoloader (#1353).
+- **Copy for an AI app** no longer sticks out of the error message on a phone.
+- **Bug reports are easier to read:** the helper no longer fills its log with a line for every file that isn't there. Needs the new helper; not tested on a real PS5.
+
+## 14.0.4
+
 - **Important for firmware 14.00 to 14.42: Dump this game no longer decrypts there.** Decrypting has crashed PS5s on 14.xx, so a dump is now always a plain copy on these versions. The app makes sure of that even when the PS5 still has an older helper. If you use 14.0.3 or older, leave **Decrypt the game's executables** off. Firmware up to 13.60 is not changed.
 - **The PS5's own loader stays in place on firmware 14.xx.** The button that puts our elfldr on the PS5 should have left it alone there, but it often couldn't tell the firmware. Now it can, and it also leaves the loader alone when the firmware can't be read. Not tested on a real PS5.
 - **A crash through Tailscale is fixed.** When a relay connection closed while data from it was being handled, the app, the helper on the PS5 or PS5Upload Play could crash. Needs the new helper.

@@ -13,7 +13,7 @@ import {
   type PayloadSource,
 } from "../../api/payloadSources";
 import type { Translator } from "../../state/lang";
-import { NP_FAKE_SIGNIN_PAGE } from "./npSignIn";
+import { NP_FAKE_SIGNIN_PAGE, NP_FAKE_SIGNIN_RELEASES } from "./npSignIn";
 
 /** The release file np-fake-signin publishes for the PS5 (its releases also carry a -ps4 one). */
 export const NP_FAKE_SIGNIN_FILE = "np-fake-signin-ps5.elf";
@@ -173,11 +173,10 @@ export function npFetchErrorText(tr: Translator, e: unknown, desktop = true): st
           e instanceof NpFetchError && e.why === "old"
             ? `${e.detail} < ${NP_MIN_VERSION}`
             : detailOf(e),
-        page: NP_FAKE_SIGNIN_PAGE,
+        page: NP_FAKE_SIGNIN_RELEASES,
         file: NP_FAKE_SIGNIN_FILE,
-        min: NP_MIN_VERSION,
       },
-      "Couldn't get np-fake-signin from its project page ({error}). A file you download yourself can only be sent from the PS5Upload desktop app: download {file} ({min} or later) from {page}, then press Use a file instead… on the desktop app's Accounts page.",
+      "Couldn't get np-fake-signin from its project page ({error}). A file you download yourself can only be sent from the PS5Upload desktop app: download {file} (the latest release) from {page}, then press Use a file instead… on the desktop app's Accounts page.",
     );
   }
   if (e instanceof NpFetchError && e.why === "old") {
@@ -191,8 +190,8 @@ export function npFetchErrorText(tr: Translator, e: unknown, desktop = true): st
   if (/in a browser|HTTP 403/i.test(detailOf(e))) {
     return tr(
       "profile.np.fetch_browser_only",
-      { page: NP_FAKE_SIGNIN_PAGE, file: NP_FAKE_SIGNIN_FILE, min: NP_MIN_VERSION },
-      "np-fake-signin's project page only lets a web browser download it right now. Open {page} in a browser, download {file} ({min} or later) from its releases, then press Use a file instead… and pick that file.",
+      { page: NP_FAKE_SIGNIN_RELEASES, file: NP_FAKE_SIGNIN_FILE },
+      "np-fake-signin's project page only lets a web browser download it right now. Open {page} in a browser, download {file} (the latest release) from its releases, then press Use a file instead… and pick that file.",
     );
   }
   return tr(

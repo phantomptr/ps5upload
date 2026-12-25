@@ -51,7 +51,9 @@ FROM rust:1.100.1-alpine3.25@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3b
 
 # g++ compiles unrar's bundled C++ (for the ps5upload-unrar helper) against
 # musl; musl target links static.
-RUN apk add --no-cache musl-dev g++ make
+# mimalloc3: only for the compiler (LD_PRELOAD below), which is twice as fast with it as with
+# musl's own allocator. The engine itself doesn't use it.
+RUN apk add --no-cache musl-dev g++ make mimalloc3
 
 # Built from the REPO ROOT, not engine/, because the workspace patches
 # `unrar` to the vendored copy at third_party/unrar (see that directory's
@@ -85,7 +87,7 @@ WORKDIR /build/engine
 # Cargo.toml (a stale lock after a squash merge fails here, not re-resolves).
 # ps5upload-unrar is the RAR helper the engine starts (UnRAR is never linked into
 # the engine; LICENSES/UnRAR-exception.md). It goes next to the engine below.
-RUN cargo build --locked --release -p ps5upload-engine -p ps5upload-unrar
+RUN LD_PRELOAD=/usr/lib/libmimalloc.so.3 cargo build --locked --release -p ps5upload-engine -p ps5upload-unrar
 
 # The runtime image is `scratch`, which has no /tmp and no home: the engine
 # could not stage an uploaded package ("could not create upload dir:

@@ -1,0 +1,51 @@
+/* Which failed requests get a line in the helper's log (ava1_server's on_rpc_fail).
+ *
+ * The app looks for files that are often not there (a game's icon, its param.json), and each look
+ * was a line: they pushed everything useful out of a bug report's log. A missing file is an
+ * ordinary answer and prints nothing. The same failure again within RPC_FAIL_QUIET_S is counted,
+ * and the count is said with the next line. */
+#pragma once
+
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#define RPC_FAIL_QUIET_S 60
+
+typedef struct {
+    pthread_mutex_t lock;
+    int64_t at; /* when the last line was printed; 0 = none yet */
+    uint16_t method;
+    int status;
+    char cause[64];
+    unsigned skipped; /* the same failure since then */
+} rpc_fail_log_t;
+
+#define RPC_FAIL_LOG_INIT {PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, "", 0}
+
+/* 1: print a line, and *skipped is how many of the last printed failure were left out since. */
+static inline int rpc_fail_wants_line(rpc_fail_log_t *l, uint16_t method, int status, const char *cause,
+                                      int64_t now, unsigned *skipped) {
+    int same, print;
+    *skipped = 0;
+    if (!cause) cause = "";
+    if (strcmp(cause, "fs_read_stat_failed") == 0) return 0;
+    pthread_mutex_lock(&l->lock);
+    same = l->at != 0 && l->method == method && l->status == status &&
+           strncmp(l->cause, cause, sizeof l->cause - 1) == 0;
+    print = !same || now - l->at >= RPC_FAIL_QUIET_S || now < l->at;
+    if (print) {
+        *skipped = l->skipped;
+        l->skipped = 0;
+        l->at = now > 0 ? now : 1;
+        l->method = method;
+        l->status = status;
+        snprintf(l->cause, sizeof l->cause, "%.*s", (int)(sizeof l->cause - 1), cause);
+    } else {
+        l->skipped++;
+    }
+    pthread_mutex_unlock(&l->lock);
+    return print;
+}

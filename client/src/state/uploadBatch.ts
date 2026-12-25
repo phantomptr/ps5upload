@@ -181,6 +181,13 @@ interface BatchState {
   clear: () => void;
 }
 
+/** `rows` as they were at the press, without those taken off the list or unticked since: asking the
+ *  PS5 first can take seconds, and what was removed meanwhile was queued all the same (#1352). */
+export function stillWanted<R extends { id: string }>(rows: readonly R[]): R[] {
+  const now = new Map(useUploadBatch.getState().rows.map((r) => [r.id, r]));
+  return rows.filter((r) => now.get(r.id)?.include);
+}
+
 export const useUploadBatch = create<BatchState>((set, get) => {
   const patch = (id: string, p: Partial<BatchRow>) =>
     set({ rows: get().rows.map((r) => (r.id === id ? { ...r, ...p } : r)) });
