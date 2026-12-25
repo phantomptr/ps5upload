@@ -5,7 +5,9 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const workflow = (name) =>
-  readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
+  readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8")
+    // Git for Windows checks these files out with CRLF.
+    .replace(/\r\n/g, "\n");
 const publish = workflow("publish.yml");
 
 /** The text of one job of publish.yml. */

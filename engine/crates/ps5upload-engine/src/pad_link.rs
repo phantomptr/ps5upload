@@ -2419,6 +2419,49 @@ mod tests {
             (ws, id)
         }
 
+        /// The host stopped the stream and started it again (another quality): the watcher's picture
+        /// comes back by itself. Test as PS4Upload has it.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_watcher_gets_the_next_streams_picture_too() {
+            async fn picture(ws: &mut Phone) -> bool {
+                let f = async {
+                    loop {
+                        match ws.next().await {
+                            Some(Ok(TMsg::Binary(_))) => return true,
+                            Some(Ok(_)) => {}
+                            _ => return false,
+                        }
+                    }
+                };
+                tokio::time::timeout(Duration::from_millis(300), f)
+                    .await
+                    .unwrap_or(false)
+            }
+            const KEY: &[u8] = &[0, 0, 0, 1, 0x65, 1, 2, 3];
+            let _turn = LIVE_TEST_LOCK.lock().await;
+            let first = test_live::Session::start("10.0.77.6");
+            let key = fresh_link();
+            let base = serve().await;
+            let mut ws = phone(&format!("{base}?t={key}&w=1")).await;
+            hear(&mut ws, joined).await;
+            first.picture(KEY, true);
+            assert!(picture(&mut ws).await, "the first stream");
+            drop(first);
+            let next = test_live::Session::start("10.0.77.6");
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                next.picture(KEY, true);
+                if picture(&mut ws).await {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < end,
+                    "no picture of the new stream"
+                );
+            }
+            assert_eq!(pads(), 1);
+        }
+
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn disconnecting_a_phone_lets_go_at_once_and_keeps_it_out() {
             let _turn = LIVE_TEST_LOCK.lock().await;
