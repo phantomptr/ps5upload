@@ -40,7 +40,9 @@ extern unsigned int ps5upload_extractor_elf_len;
 #define EXTRACT_CANCEL EXTRACT_DIR "/cancel"
 #define EXTRACT_RECORD EXTRACT_DIR "/job.rec"
 
+#ifndef EXTRACT_LOADER_PORT /* the host test listens elsewhere */
 #define EXTRACT_LOADER_PORT 9021
+#endif
 /* The extractor's XJ_PASSWORD (its own build; the two must agree): room for 255 bytes and the NUL. */
 #define EXTRACT_PASSWORD_MAX 256
 /* elfldr is closed for about a second while ps5upload swaps it for its patched build, and for 3 s
@@ -677,8 +679,14 @@ int archive_extract_op(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t 
         status = (r == 0 && strncmp(s.message, "fs_extract_cancelled", 20) == 0) || ava1_op_cancelled(c) ? AVA1_ERR_CANCELLED
                                                                                                          : AVA1_ERR_IO;
         if (status == AVA1_ERR_CANCELLED) ava1_op_message(c, "fs_extract_cancelled");
-        /* Nothing kept from a run that made the folder; a merge keeps what it wrote. */
-        if (!dest_existed && lstat(dest, &st) == 0 && S_ISDIR(st.st_mode)) {
+        /* Nothing kept from a run that made the folder; a merge keeps what it wrote. Only the extractor
+         * knows that it made it: the folder can be someone else's, put there since dest_existed was read.
+         * A killed one may have said so after the last read. */
+        {
+            xstatus_t last;
+            if (read_status(id, &last)) s.created = last.created;
+        }
+        if (!dest_existed && s.created && lstat(dest, &st) == 0 && S_ISDIR(st.st_mode)) {
             fprintf(stderr, "extract: %s failed (%s); removing %s\n", src, s.message[0] ? s.message : "-", dest);
             (void)fsj_rm_rf(dest, 0, NULL);
         }

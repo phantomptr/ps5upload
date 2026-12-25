@@ -22,6 +22,8 @@ typedef struct {
     int dump;          /* a game dump */
     int input;         /* remote keyboard, mouse or controller input held open */
     int pads;          /* Play Together virtual controllers open */
+    int jobs;          /* other work on the console's drives: copies, moves, deletes, unpacks, downloads,
+                        * restores... Read only for {"if_idle":true}; not in the STATUS_ACK object */
     int other_devices; /* devices other than the caller with a live session (not work: an idle
                         * connection comes back by itself, so it does not make the helper busy) */
 } helper_busy_t;
@@ -36,6 +38,7 @@ static inline const char *helper_busy_cause(const helper_busy_t *b) {
     if (b->dump) return "dump";
     if (b->input) return "input";
     if (b->pads > 0) return "pads";
+    if (b->jobs > 0) return "jobs"; /* last: an install or extraction is a job too, and has a name */
     return NULL;
 }
 

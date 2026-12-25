@@ -1305,6 +1305,13 @@ test-payload: payload
 		$(PAYLOAD_DIR)/smb/smbd_json.c $(PAYLOAD_DIR)/installer/http_range.c $(PAYLOAD_DIR)/installer/jobs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smbd-serve-selftest
 	@echo "✓ a share's package is served to Sony's installer by range, tail first and head again, never cut short by a read that recovers, counted by exact coverage, and ends when done, stalled or unreadable"
+	@echo "Running SMB daemon replacement self-test (host build)..."
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -DSMBD_DIR='"$(SELFTEST_DIR)/ps5upload-smbc-selftest.d"' \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-smb-client-selftest $(PAYLOAD_DIR)/tests/smb_client_selftest.c \
+		$(PAYLOAD_DIR)/smb/smbd_json.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-smb-client-selftest
+	@echo "✓ a daemon of another build is replaced, but not while Sony still reads an install from it"
 	@echo "Running self-test for a package in parts on the PS5 (host build, ASan + UBSan)..."
 	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
@@ -1606,6 +1613,20 @@ test-payload: payload
 		$(PAYLOAD_DIR)/tests/archive_request_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-archive-request-selftest
 	@echo "✓ a request an extractor never read (it can hold a password) is deleted, one it may still read is kept"
+	@echo "Running extraction clean-up self-test (host build)..."
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -DEXTRACT_DIR='"$(SELFTEST_DIR)/ps5upload-extract-selftest.d"' \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(AVA1_C)/third_party/monocypher -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-archive-extract-selftest \
+		$(PAYLOAD_DIR)/tests/archive_extract_selftest.c $(PAYLOAD_DIR)/src/webui_codec.c \
+		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-archive-extract-selftest
+	@echo "✓ an extraction that does not finish removes the folder it made, never one somebody else put there"
+	@echo "Running image unpack self-test (host build)..."
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-ffpfsc-unpack-selftest $(PAYLOAD_DIR)/tests/ffpfsc_unpack_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ffpfsc-unpack-selftest
+	@echo "✓ an unpack that fails at the end leaves nothing open or behind, and never replaces a file that arrived meanwhile"
 	@echo "Running console convert self-test (host build)..."
 	@$(SELFTEST_BSD_CC) -O2 -Wall -Wextra -Werror -pthread -DCONSOLE_CONVERT_SELFTEST -DCONVERT_START_MS=1500 \
 		-DCONVERT_KILL_AFTER_MS=1000 -DCONVERT_KILL_WAIT_MS=1000 -DCONVERT_POWER_TICK_MS=100 \

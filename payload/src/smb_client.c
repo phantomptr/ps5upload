@@ -20,12 +20,17 @@
 #include "sigpipe_guard.h"
 #include "smbd_proto.h"
 
+#ifndef LOADER_PORT /* the host test listens elsewhere */
 #define LOADER_PORT 9021
+#endif
 /* elfldr closes :9021 for about a second while the PC app swaps in its patched build: keep trying. */
 #define LOADER_RETRY_MS 8000
 #define START_WAIT_MS 12000
 #define STOP_WAIT_MS 8000
 #define PING_TIMEOUT_MS 2000
+/* A daemon of another build whose install read nothing for this long is replaced (installer/jobs.h
+ * INST_JOB_STALLED_S). */
+#define SERVE_READ_S 300
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_key[SMBD_KEY_HEX + 1];
@@ -308,6 +313,27 @@ static int ping_is_ours(const char *reply) {
     return strcmp(elf, smbc_elf_id()) == 0;
 }
 
+/* The daemon that answers serves an install Sony is still reading: it asked for something, not for all
+ * of it yet, and not long ago. */
+static int daemon_serving(void) {
+    char *r = NULL, *at, *end, state[16] = "";
+    uint64_t covered = 0, total = 0, requests = 0, idle = 0;
+    int busy = 0;
+    if (exchange("\"op\":\"jobs\"", 11, PING_TIMEOUT_MS, &r) != 0) return 0;
+    at = strstr(r, "\"kind\":\"serve\"");
+    while (at && at > r && *at != '{') at--;
+    end = at ? strchr(at, '}') : NULL;
+    if (end) {
+        size_t n = (size_t)(end - at) + 1;
+        busy = sj_str(at, n, "state", state, sizeof state) == 1 && !strcmp(state, "serving") &&
+               sj_u64(at, n, "covered", &covered) == 1 && sj_u64(at, n, "total", &total) == 1 && covered < total &&
+               sj_u64(at, n, "requests", &requests) == 1 && requests > 0 && sj_u64(at, n, "idle_s", &idle) == 1 &&
+               idle < SERVE_READ_S;
+    }
+    free(r);
+    return busy;
+}
+
 /* Make sure our daemon answers. Called with g_mu NOT held; serialized by g_start_mu. */
 static pthread_mutex_t g_start_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -335,7 +361,14 @@ static int ensure_daemon(char *err, size_t err_cap) {
             return 0;
         }
         if (ours == 0) {
-            /* another build: ask it to go, wait for the port to free */
+            /* another build. The helper before this one may have started an install it still serves:
+             * stopping it would cut that short, so it stays until Sony stops reading. */
+            if (daemon_serving()) {
+                snprintf(err, err_cap, "share_busy_installing");
+                pthread_mutex_unlock(&g_start_mu);
+                return -1;
+            }
+            /* ask it to go, wait for the port to free */
             if (exchange("\"op\":\"quit\"", 11, PING_TIMEOUT_MS, &reply) == 0) free(reply);
             reply = NULL;
             until = now_ms() + STOP_WAIT_MS;

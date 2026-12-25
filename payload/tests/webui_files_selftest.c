@@ -412,6 +412,50 @@ static void test_tar_stream(void) {
     free(big);
 }
 
+/* A file or folder that cannot be opened ends the download without the closing chunk. */
+static void test_tar_unreadable(void) {
+    char tree[512], p[700], out[512], end[8] = "";
+    uint8_t *buf = malloc(WF_IO_BUF);
+    int sv[2], i;
+    if (geteuid() == 0) { /* root opens everything */
+        free(buf);
+        return;
+    }
+    snprintf(tree, sizeof tree, "%s/shut", g_root);
+    mkdir(tree, 0755);
+    snprintf(p, sizeof p, "%s/a.txt", tree);
+    put_file(p, "hello\n", 6);
+    snprintf(out, sizeof out, "%s/shut.tar", g_root);
+    for (i = 0; i < 2; i++) {
+        pthread_t t;
+        sink_t s;
+        uint64_t sent = 0;
+        FILE *f;
+        int rc;
+        snprintf(p, sizeof p, "%s/%s", tree, i ? "folder" : "file");
+        if (i) mkdir(p, 0);
+        else {
+            put_file(p, "x", 1);
+            chmod(p, 0);
+        }
+        socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+        s.fd = sv[1];
+        s.out = out;
+        pthread_create(&t, NULL, sink_main, &s);
+        rc = wf_send_tar_http(sv[0], tree, NULL, NULL, 5000, buf, WF_IO_BUF, &sent, 1);
+        close(sv[0]);
+        pthread_join(t, NULL);
+        CHECK(rc != 0);
+        f = fopen(out, "rb");
+        if (f && fseek(f, -5, SEEK_END) == 0) CHECK(fread(end, 1, 5, f) == 5);
+        CHECK(strcmp(end, "0\r\n\r\n") != 0);
+        if (f) fclose(f);
+        if (i) rmdir(p);
+        else unlink(p);
+    }
+    free(buf);
+}
+
 static void test_rate(void) {
     wf_rate_t r;
     memset(&r, 0, sizeof r);
@@ -488,6 +532,7 @@ int main(void) {
     test_disposition();
     test_tar_header();
     test_tar_stream();
+    test_tar_unreadable();
     test_rate();
     test_sweep();
     system(cmd);

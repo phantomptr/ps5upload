@@ -1125,6 +1125,12 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, const pkg_parts_t *
     rep = set ? webui_smb_serve_parts(src, err, sizeof err)
               : webui_smb_serve_start(src, rename, rename_all, err, sizeof err);
     if (!rep) {
+        if (!strcmp(err, "share_busy_installing")) {
+            /* the daemon still serves an install an earlier helper started: this one waits its turn */
+            ava1_op_message(c, "pkg_install_busy");
+            free(info);
+            return AVA1_ERR_BUSY;
+        }
         if (set && !strncmp(err, "pkg_part_", 9)) ava1_op_message(c, "%s", err); /* changed since it was checked */
         else if (!set && share_refused(err)) ava1_op_message(c, "%s", !strcmp(err, "not_a_pkg") ? "pkg_bad_header" : err);
         else ava1_op_message(c, "%s: %s", unavailable, err);

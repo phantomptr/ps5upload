@@ -420,12 +420,14 @@ int fsj_op_ffpfsc_unpack(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_
         mp[0] = 0;
         unit = -1;
     }
-    if (fsync(out) != 0 || close(out) != 0) {
+    {
+        int synced = fsync(out) == 0, closed = close(out) == 0;
         out = -1;
-        ava1_op_message(c, "fs_unpack_write_failed");
-        goto done;
+        if (!synced || !closed) {
+            ava1_op_message(c, "fs_unpack_write_failed");
+            goto done;
+        }
     }
-    out = -1;
     if (stat(part, &st) != 0 || (uint64_t)st.st_size != L.raw) {
         ava1_op_message(c, "fs_unpack_size_mismatch");
         goto done;
@@ -434,6 +436,12 @@ int fsj_op_ffpfsc_unpack(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_
         /* Decoded in full, but the image inside is another file system (not a damaged block). */
         fprintf(stderr, "ffpfsc unpack: %s holds %s, which is not an exFAT image; nothing kept\n", src, L.name);
         ava1_op_message(c, "fs_unpack_not_exfat");
+        goto done;
+    }
+    /* An unpack takes long enough for a file of that name to have arrived meanwhile. */
+    if (lstat(dst, &st) == 0) {
+        ava1_op_message(c, "fs_unpack_destination_exists");
+        status = AVA1_ERR_PATH;
         goto done;
     }
     /* Same folder, so the rename never crosses a mount. */

@@ -104,14 +104,37 @@ static const char *snapshot_dir_new(const char *tag) {
     return NULL;
 }
 
-static void manifest_append(const char *snap_dir, const char *snap_basename,
-                            const char *original) {
+/* 0, or -1 when the line is not in the manifest (a restore then does not know the file). A line cut
+ * short by a full drive is taken out again, or the next one would be read as part of it. */
+static int manifest_append(const char *snap_dir, const char *snap_basename,
+                           const char *original) {
     char mpath[1024];
+    struct stat st;
     snprintf(mpath, sizeof(mpath), "%s/.manifest", snap_dir);
     FILE *f = state_file_fopen(mpath, "a", STATE_FILE_MODE);
-    if (!f) return;
-    fprintf(f, "%s\t%s\n", snap_basename, original);
-    fclose(f);
+    if (!f) return -1;
+    int sized = fstat(fileno(f), &st) == 0;
+    int ok = fprintf(f, "%s\t%s\n", snap_basename, original) > 0;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok && sized) {
+        int fd = open(mpath, O_WRONLY | O_NOFOLLOW);
+        if (fd >= 0) {
+            if (ftruncate(fd, st.st_size) != 0) fprintf(stderr, "backup: %s has a cut line\n", mpath);
+            close(fd);
+        }
+    }
+    return ok ? 0 : -1;
+}
+
+/* In a snapshot from its start until everything is copied: it stays in one that is incomplete, also
+ * when the helper ends in the middle of it. Snapshots made before it existed have none. */
+#define SNAPSHOT_MARK ".incomplete"
+
+static int snapshot_incomplete(const char *snap_dir) {
+    char p[1100];
+    struct stat st;
+    snprintf(p, sizeof(p), "%s/%s", snap_dir, SNAPSHOT_MARK);
+    return lstat(p, &st) == 0;
 }
 
 static void flatten_path(const char *src, char *out, size_t out_size) {
@@ -165,11 +188,32 @@ static int snapshot_name_for(const char *snap_dir, const char *src, char *flat, 
     return -1;
 }
 
+/* One file of the source. What is gone by now (a game tidying up while it runs) is not a failure. */
+static void snapshot_file(const char *snap_dir, const char *src, int *file_count, int *failed) {
+    char flat[512];
+    char dst[1024];
+    struct stat st;
+    if (snapshot_name_for(snap_dir, src, flat, sizeof(flat), dst, sizeof(dst)) != 0) {
+        (*failed)++;
+        return;
+    }
+    int rc = copy_file(src, dst);
+    if (rc == 0 && manifest_append(snap_dir, flat, src) == 0) {
+        (*file_count)++;
+        mgmt_op_progress(1, 0);
+    } else if (rc != BACKUP_CANCELLED && (rc == 0 || lstat(src, &st) == 0 || errno != ENOENT)) {
+        fprintf(stderr, "backup: could not copy %s\n", src);
+        (*failed)++;
+    }
+}
+
 static int snapshot_tree_inner(const char *snap_dir, const char *src,
-                               int depth, int *file_count) {
-    if (depth > 8) return 0;
-    DIR *d = opendir(src);
-    if (!d) return -1;
+                               int depth, int *file_count, int *failed) {
+    DIR *d = depth > 8 ? NULL : opendir(src);
+    if (!d) {
+        if (depth > 8 || errno != ENOENT) (*failed)++;
+        return -1;
+    }
     struct dirent *e;
     while ((e = readdir(d))) {
         if (mgmt_op_cancelled()) break;
@@ -177,22 +221,20 @@ static int snapshot_tree_inner(const char *snap_dir, const char *src,
             continue;
         char child[1024];
         if (snprintf(child, sizeof(child), "%s/%s", src, e->d_name)
-            >= (int)sizeof(child))
+            >= (int)sizeof(child)) {
+            (*failed)++;
             continue;
+        }
         struct stat st;
-        if (lstat(child, &st) != 0) continue;
+        if (lstat(child, &st) != 0) {
+            if (errno != ENOENT) (*failed)++;
+            continue;
+        }
         if (S_ISLNK(st.st_mode)) continue;
         if (S_ISDIR(st.st_mode)) {
-            snapshot_tree_inner(snap_dir, child, depth + 1, file_count);
+            snapshot_tree_inner(snap_dir, child, depth + 1, file_count, failed);
         } else if (S_ISREG(st.st_mode)) {
-            char flat[512];
-            char dst[1024];
-            if (snapshot_name_for(snap_dir, child, flat, sizeof(flat), dst, sizeof(dst)) != 0) continue;
-            if (copy_file(child, dst) == 0) {
-                manifest_append(snap_dir, flat, child);
-                (*file_count)++;
-                mgmt_op_progress(1, 0);
-            }
+            snapshot_file(snap_dir, child, file_count, failed);
         }
     }
     closedir(d);
@@ -221,16 +263,18 @@ static int is_snapshot_name(const char *s) {
     return i > 0 && i <= 19;
 }
 
-/* Keeps the newest BACKUPS_KEEP_PER_TAG snapshots of a tag, deleting the oldest; the one just made
- * always stays, whatever the clock says of it. Caller holds g_backup_lock. */
-static void prune_snapshots(const char *tag, const char *keep_path) {
+/* Keeps the newest BACKUPS_KEEP_PER_TAG snapshots of a tag, deleting incomplete ones first, then the
+ * oldest; the one just made always stays, whatever the clock says of it. After an incomplete one
+ * (`partial_only`) the same for the incomplete ones alone: no complete one goes for it, and a folder
+ * that can never be copied whole does not fill the drive. Caller holds g_backup_lock. */
+static void prune_snapshots(const char *tag, const char *keep_path, int partial_only) {
     char tagdir[640], victim[1024];
     snprintf(tagdir, sizeof(tagdir), "%s/%s", BACKUPS_ROOT, tag);
     for (;;) {
         DIR *d = opendir(tagdir);
         struct dirent *e;
         long long oldest = 0;
-        int count = 0, have = 0;
+        int count = 0, have = 0, victim_partial = 0;
         if (!d) return;
         while ((e = readdir(d))) {
             char path[1024];
@@ -239,11 +283,14 @@ static void prune_snapshots(const char *tag, const char *keep_path) {
             if (!is_snapshot_name(e->d_name)) continue;
             snprintf(path, sizeof(path), "%s/%s", tagdir, e->d_name);
             if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+            int partial = snapshot_incomplete(path);
+            if (partial_only && !partial) continue;
             count++;
             if (strcmp(path, keep_path) == 0) continue;
             ts = atoll(e->d_name);
-            if (!have || ts < oldest) {
+            if (!have || partial > victim_partial || (partial == victim_partial && ts < oldest)) {
                 oldest = ts;
+                victim_partial = partial;
                 have = 1;
             }
         }
@@ -261,6 +308,13 @@ static void prune_snapshots(const char *tag, const char *keep_path) {
 int backup_snapshot(const char *tag, const char *src_path,
                     int64_t *out_timestamp, int *out_files,
                     uint64_t *out_bytes) {
+    return backup_snapshot_ex(tag, src_path, out_timestamp, out_files, out_bytes, NULL);
+}
+
+int backup_snapshot_ex(const char *tag, const char *src_path,
+                       int64_t *out_timestamp, int *out_files,
+                       uint64_t *out_bytes, int *out_failed) {
+    if (out_failed) *out_failed = 0;
     if (backup_validate_tag(tag) != 0) return -1;
     struct stat st;
     if (stat(src_path, &st) != 0) return -1;
@@ -268,23 +322,20 @@ int backup_snapshot(const char *tag, const char *src_path,
     pthread_mutex_lock(&g_backup_lock);
     /* Each snapshot gets a folder of its own, made here (snapshot_dir_new). */
     const char *snap = snapshot_dir_new(tag);
-    int file_count = 0;
+    int file_count = 0, failed = 0;
+    char mark[1100];
     if (!snap) {
         pthread_mutex_unlock(&g_backup_lock);
         return -1;
     }
+    snprintf(mark, sizeof(mark), "%s/%s", snap, SNAPSHOT_MARK);
+    int mfd = state_file_open_fd(mark, O_WRONLY, STATE_FILE_MODE);
+    if (mfd >= 0) close(mfd);
 
     if (S_ISDIR(st.st_mode)) {
-        snapshot_tree_inner(snap, src_path, 0, &file_count);
+        snapshot_tree_inner(snap, src_path, 0, &file_count, &failed);
     } else if (S_ISREG(st.st_mode)) {
-        char flat[512];
-        char dst[1024];
-        if (snapshot_name_for(snap, src_path, flat, sizeof(flat), dst, sizeof(dst)) == 0 &&
-            copy_file(src_path, dst) == 0) {
-            manifest_append(snap, flat, src_path);
-            file_count = 1;
-            mgmt_op_progress(1, 0);
-        }
+        snapshot_file(snap, src_path, &file_count, &failed);
     }
 
     /* job.cancel arrived: a half snapshot is worse than none, so it goes, and the caller
@@ -320,6 +371,7 @@ int backup_snapshot(const char *tag, const char *src_path,
     if (out_timestamp) *out_timestamp = ts;
     if (out_files) *out_files = file_count;
     if (out_bytes) *out_bytes = total_bytes;
+    if (out_failed) *out_failed = failed;
 
     /* Nothing was copied (an empty save, or a source that vanished): the
      * directory snapshot_dir_new made is removed, or it showed up in the
@@ -329,12 +381,33 @@ int backup_snapshot(const char *tag, const char *src_path,
         char tagdir[640];
         snprintf(tagdir, sizeof(tagdir), "%s/%s", BACKUPS_ROOT, tag);
         rmdir(tagdir); /* only succeeds if now empty */
+    } else if (failed == 0) {
+        (void)unlink(mark);
+        prune_snapshots(tag, snap, 0);
     } else {
-        prune_snapshots(tag, snap);
+        prune_snapshots(tag, snap, 1);
     }
 
     pthread_mutex_unlock(&g_backup_lock);
-    return file_count > 0 ? 0 : -1;
+    return file_count == 0 ? -1 : failed ? BACKUP_INCOMPLETE : 0;
+}
+
+int backup_snapshot_reply(char *out, size_t cap, const char *tag_json, int rc, int64_t timestamp,
+                          int files, uint64_t bytes, int failed) {
+    char err[256] = "";
+    if (rc == BACKUP_INCOMPLETE)
+        snprintf(err, sizeof err,
+                 "incomplete: %d file(s) or folder(s) could not be copied, %d file(s) were. What was "
+                 "copied is kept, and no complete snapshot was deleted", failed, files);
+    else if (rc != 0 && failed > 0)
+        snprintf(err, sizeof err, "nothing could be copied: %d file(s) or folder(s) failed", failed);
+    else if (rc != 0)
+        snprintf(err, sizeof err, "snapshot failed (source not found or empty)");
+    return snprintf(out, cap,
+                    "{\"ok\":%s,\"tag\":\"%s\",\"timestamp\":%lld,\"files\":%d,\"bytes\":%llu,"
+                    "\"failed\":%d,\"partial\":%s,\"err\":\"%s\"}",
+                    rc == 0 ? "true" : "false", tag_json ? tag_json : "", (long long)timestamp, files,
+                    (unsigned long long)bytes, failed, rc == BACKUP_INCOMPLETE ? "true" : "false", err);
 }
 
 int backup_list(const char *tag_filter, char *buf, size_t cap,
@@ -411,10 +484,11 @@ int backup_list(const char *tag_filter, char *buf, size_t cap,
                 char ent[192];
                 int len = snprintf(ent, sizeof(ent),
                     "%s{\"tag\":\"%s\",\"timestamp\":%lld,\"files\":%d,"
-                    "\"bytes\":%llu}",
+                    "\"bytes\":%llu%s}",
                     wrote_one ? "," : "", te->d_name,
                     (long long)atoll(se->d_name),
-                    files, (unsigned long long)bytes);
+                    files, (unsigned long long)bytes,
+                    snapshot_incomplete(snapdir) ? ",\"partial\":true" : "");
                 if (len < 0 || (size_t)len >= sizeof(ent) ||
                     n + (size_t)len + sizeof(tail) > cap) {
                     full = 1;

@@ -5980,9 +5980,9 @@ static int handle_backup_snapshot(runtime_state_t *state, const char *body) {
     extract_json_string_field(body, "tag", tag, sizeof(tag));
     extract_json_string_field(body, "path", path, sizeof(path));
     int64_t ts = 0;
-    int files = 0;
+    int files = 0, failed = 0;
     uint64_t bytes = 0;
-    const char *err = "";
+    const char *err = NULL; /* a refusal before anything ran */
     int rc = -1;
     if (!tag[0] || !path[0]) {
         err = "missing tag or path";
@@ -5993,19 +5993,17 @@ static int handle_backup_snapshot(runtime_state_t *state, const char *body) {
          * into the backups folder, where fs.read may look. */
         err = "path not allowed";
     } else {
-        rc = backup_snapshot(tag, path, &ts, &files, &bytes);
+        rc = backup_snapshot_ex(tag, path, &ts, &files, &bytes, &failed);
         if (rc == BACKUP_CANCELLED)
             return mgmt_reply(MGMT_FRAME_ERROR, "backup_cancelled", 16);
-        if (rc != 0) err = "snapshot failed (source not found or empty)";
     }
     char tesc[160];
     json_escape_into(tag, tesc, sizeof(tesc));
-    char resp[512];
-    int len = snprintf(resp, sizeof(resp),
-        "{\"ok\":%s,\"tag\":\"%s\",\"timestamp\":%lld,\"files\":%d,"
-        "\"bytes\":%llu,\"err\":\"%s\"}",
-        rc == 0 ? "true" : "false", tesc, (long long)ts, files,
-        (unsigned long long)bytes, err);
+    char resp[640];
+    int len = err ? snprintf(resp, sizeof(resp),
+                             "{\"ok\":false,\"tag\":\"%s\",\"timestamp\":0,\"files\":0,\"bytes\":0,\"err\":\"%s\"}",
+                             tesc, err)
+                  : backup_snapshot_reply(resp, sizeof(resp), tesc, rc, ts, files, bytes, failed);
     pthread_mutex_lock(&state->state_mtx);
     state->command_count += 1;
     pthread_mutex_unlock(&state->state_mtx);
@@ -6483,6 +6481,9 @@ static int handle_sdk_scan(runtime_state_t *state) {
     return rc;
 }
 
+/* Game files being rewritten in place now (a call, not a job): a shutdown that asks for idle waits. */
+static int g_sdk_writing;
+
 static int handle_sdk_patch(runtime_state_t *state, const char *body) {
     if (!state) return -1;
     if (!body) {
@@ -6504,8 +6505,10 @@ static int handle_sdk_patch(runtime_state_t *state, const char *body) {
      * breaks others, so it is never applied unless the caller asks. */
     int patch_libc_flag = 0;
     (void)extract_json_bool_field(body, "patch_libc", &patch_libc_flag);
+    __atomic_add_fetch(&g_sdk_writing, 1, __ATOMIC_SEQ_CST);
     int rc = sdk_changer_patch(title_id, target_sdk, patch_libc_flag, err,
                                sizeof(err));
+    __atomic_sub_fetch(&g_sdk_writing, 1, __ATOMIC_SEQ_CST);
     cheat_inc_cmd_count(state);
 
     char title_id_esc[64];
@@ -6546,7 +6549,9 @@ static int handle_sdk_restore(runtime_state_t *state, const char *body) {
 
     char err[256] = {0};
     int restored = 0;
+    __atomic_add_fetch(&g_sdk_writing, 1, __ATOMIC_SEQ_CST);
     int rc = sdk_changer_restore(title_id, &restored, err, sizeof(err));
+    __atomic_sub_fetch(&g_sdk_writing, 1, __ATOMIC_SEQ_CST);
     cheat_inc_cmd_count(state);
 
     char title_id_esc[64];
@@ -11663,6 +11668,7 @@ static int handle_node_shutdown(runtime_state_t *state, const char *body, uint64
         helper_busy_t busy;
         const char *cause;
         helper_busy_read(&busy, ava1_server_rpc_peer());
+        busy.jobs = fsj_jobs_running() + __atomic_load_n(&g_sdk_writing, __ATOMIC_SEQ_CST);
         cause = helper_busy_cause(&busy);
         if (cause) {
             char reply[96];

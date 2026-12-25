@@ -13,7 +13,7 @@
  * exists is refused unless "merge"; existing files are kept (counted as skipped) unless "replace".
  * Progress is the extractor's (bytes and files when the archive says them); Stop asks it to stop
  * and, if it does not within EXTRACT_KILL_AFTER_MS, kills it. On a failure or a stop, a `dest` this
- * run created is removed again. Result: {"path","files","dirs","bytes","skipped","unsafe","links"}.
+ * run's extractor says it created is removed again. Result: {"path","files","dirs","bytes","skipped","unsafe","links"}.
  * One extraction at a time (fs_extract_busy). */
 #ifndef PS5UPLOAD_ARCHIVE_EXTRACT_H
 #define PS5UPLOAD_ARCHIVE_EXTRACT_H
@@ -23,7 +23,9 @@
 #include <string.h>
 #include <time.h>
 
+#ifndef EXTRACT_DIR /* the host test uses its own */
 #define EXTRACT_DIR "/data/ps5upload/extract"
+#endif
 
 struct ava1_op_ctx;
 int archive_extract_op(void *arg, struct ava1_op_ctx *c, const uint8_t *args, size_t n);

@@ -137,6 +137,7 @@ async fn delete_tree_returns_immediately_and_reports_progress() {
     let tree = r.d.join("g");
     write_tree(&tree, 5000, |_| 64);
     c_set_fsj_delay_us(300); // ~1.5 s of work: long enough to watch
+    assert_eq!(c_fsj_jobs_running(), 0);
     let t0 = Instant::now();
     let (code, st) = run(&r.me, id(1), gen::JOB_OP_DELETE, &delete_args(&tree)).await;
     assert_eq!(code, gen::STATUS_OK);
@@ -146,6 +147,8 @@ async fn delete_tree_returns_immediately_and_reports_progress() {
         t0.elapsed()
     );
     assert_eq!(st.unwrap().state, Some(0), "still running");
+    // A shutdown that asks for an idle helper sees it (helper_busy.h "jobs").
+    assert_eq!(c_fsj_jobs_running(), 1);
     let (mut seen, mut last) = (Vec::new(), 0);
     let done = loop {
         let s = status(&r.me, id(1)).await;
@@ -169,6 +172,7 @@ async fn delete_tree_returns_immediately_and_reports_progress() {
     assert_eq!(done.bytes_total, 5000 * 64);
     assert_eq!(done.bytes_durable, 5000 * 64);
     assert!(!tree.exists(), "the tree is gone");
+    assert_eq!(c_fsj_jobs_running(), 0);
     drop(r.srv);
 }
 

@@ -476,6 +476,11 @@ static void dedupe_units(const char *dir) {
     memset(&b, 0, sizeof b);
     b.pads = 1;
     check(helper_busy_cause(&b) && strcmp(helper_busy_cause(&b), "pads") == 0, "busy: virtual controllers count");
+    memset(&b, 0, sizeof b);
+    b.jobs = 1;
+    check(helper_busy_cause(&b) && strcmp(helper_busy_cause(&b), "jobs") == 0, "busy: a copy, move or delete counts");
+    b.install = 1;
+    check(helper_busy_cause(&b) && strcmp(helper_busy_cause(&b), "install") == 0, "busy: an install is named, not its job");
     check(helper_shutdown_if_idle("{\"if_idle\":true}", 16), "if_idle: true");
     check(helper_shutdown_if_idle("{ \"if_idle\" : true }", 20), "if_idle: with spaces");
     check(!helper_shutdown_if_idle("{\"if_idle\":false}", 17), "if_idle: false");
