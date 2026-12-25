@@ -941,12 +941,15 @@ impl Readback {
 /// (a frame of a stopped run landing after the resume, a frame sent again after its lane
 /// died): the console reports such a range durable twice, which is why this is not its
 /// durable count less the job's size (#873: a clean resume said bytes "did not match").
+/// Nor do the blocks that arrived damaged: those never reached the drive, and are counted as
+/// `damaged_blocks`.
 pub fn rechecked_bytes(p: &Progress, opened: &Opened) -> u64 {
     let total = p.bytes_total.load(Ordering::Relaxed);
     let done = opened
         .done(p.bytes_sent.load(Ordering::Relaxed))
         .unwrap_or_else(|| p.bytes_durable.load(Ordering::Relaxed));
-    done.saturating_sub(total)
+    let damaged = p.damaged_blocks.load(Ordering::Relaxed) * ava1::verify::GROUP;
+    done.saturating_sub(total).saturating_sub(damaged)
 }
 
 /// `upload_with_in` for a forward-only source (`seq`, SPEC.md section 17): one decode
@@ -2234,6 +2237,10 @@ mod readback_tests {
         p.bytes_sent.store(10 * MIB, Ordering::Relaxed);
         assert_eq!(rechecked_bytes(&p, &opened), 0);
         p.bytes_sent.store(13 * MIB, Ordering::Relaxed); // a 3 MiB file went twice
+        assert_eq!(rechecked_bytes(&p, &opened), 3 * MIB);
+        // Two blocks more, damaged on the way: not the drive's doing.
+        p.bytes_sent.store(15 * MIB, Ordering::Relaxed);
+        p.damaged_blocks.store(2, Ordering::Relaxed);
         assert_eq!(rechecked_bytes(&p, &opened), 3 * MIB);
 
         // A resume: the console held 6 MiB, this run sent the other 4. A range it wrote twice

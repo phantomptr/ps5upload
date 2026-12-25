@@ -56,6 +56,18 @@ pub struct ZipSource {
     /// A block that arrived damaged is read through a new reader once its file is finished:
     /// that reader must not check a 200 GB entry again for 1 MiB of it.
     checked: Arc<Mutex<BTreeSet<u64>>>,
+    /// See [`quick_to_reread`].
+    can_reread: bool,
+}
+
+/// The largest compressed entry a damaged block of is read again on its own. Getting back to a block
+/// means unpacking from the entry's start with nothing to send meanwhile, and the console ends a job
+/// that sends nothing for 36 s: this much passes in time at 60 MB/s. With a larger entry in the
+/// archive a damaged file is sent again from its start instead, which sends all the while.
+const REREAD_COMPRESSED_MAX: u64 = 2 << 30;
+
+fn quick_to_reread(stored: bool, size: u64) -> bool {
+    stored || size <= REREAD_COMPRESSED_MAX
 }
 
 impl ZipSource {
@@ -198,9 +210,13 @@ impl ZipSource {
         }
         // Match manifest::walk's depth-first component ordering.
         entries.sort_by(|a, b| a.path.split('/').cmp(b.path.split('/')));
+        let can_reread = files
+            .values()
+            .all(|(at, m)| quick_to_reread(at.stored, m.size));
         Ok((
             Manifest { entries },
             Self {
+                can_reread,
                 path: path.to_owned(),
                 files,
                 dirs,
@@ -384,12 +400,12 @@ impl ZipEntryReader {
             // A stored entry's bytes are exactly its size, and no read passes them.
             let want = (buf.len() as u64).min(self.size - off) as usize;
             if !self.verified {
-                if off == 0 {
+                let behind = self.tracking && off + want as u64 <= self.pos;
+                if off == 0 && !behind {
                     self.crc = flate2::Crc::new();
                     self.pos = 0;
                     self.tracking = true;
                 }
-                let behind = self.tracking && off + want as u64 <= self.pos;
                 if behind {
                     // Read before, and in the running CRC already: a block that arrived
                     // damaged is sent again, and the pass goes on where it was.
@@ -552,6 +568,10 @@ impl ZipSource {
 }
 
 impl Source for ZipSource {
+    fn can_reread(&self) -> bool {
+        self.can_reread
+    }
+
     fn open(&self, rel: &str) -> io::Result<Box<dyn ReadAt>> {
         Ok(Box::new(self.open_entry(rel)?))
     }
@@ -630,6 +650,36 @@ mod tests {
         let (_, s) = ZipSource::open(&p, &[]).unwrap();
         let start = s.files["a.bin"].0.data_start;
         (p, start)
+    }
+
+    /// The first block again, while the pass is further on: the pass keeps its place. It used to
+    /// start over there, and the whole entry was then checked with nothing sent meanwhile.
+    #[test]
+    fn the_first_block_of_a_stored_entry_can_be_read_again_mid_pass() {
+        let want = body(3000, 1);
+        let (p, _) = stored_zip("again0", &want, b"b");
+        let (_, s) = ZipSource::open(&p, &[]).unwrap();
+        let mut r = s.open_entry("a.bin").unwrap();
+        let mut b = vec![0u8; 1000];
+        for off in [0u64, 1000, 0, 2000] {
+            assert_eq!(r.read_at(off, &mut b).unwrap(), 1000);
+            assert_eq!(b, want[off as usize..off as usize + 1000]);
+            if off < 2000 {
+                assert!(r.tracking && !r.verified, "at {off}: the pass goes on");
+            }
+        }
+        assert!(r.verified, "checked by the pass itself, at its end");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn a_block_of_a_very_large_compressed_entry_is_not_read_again_on_its_own() {
+        assert!(quick_to_reread(false, 2 << 30));
+        assert!(!quick_to_reread(false, (2 << 30) + 1));
+        assert!(quick_to_reread(true, 200 << 30));
+        let (p, _) = stored_zip("reread", b"a", b"b");
+        assert!(ZipSource::open(&p, &[]).unwrap().1.can_reread());
+        let _ = std::fs::remove_file(p);
     }
 
     /// A PowerShell 5.1 archive names its entries with backslashes. The plan preview refuses

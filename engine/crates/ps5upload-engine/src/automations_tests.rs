@@ -526,6 +526,49 @@ fn a_failed_install_is_tried_again_and_the_ps5_still_rests() {
 }
 
 #[test]
+fn a_package_the_ps5_could_not_judge_is_offered_again() {
+    let row = |replaces: &str| Row {
+        code: "destructive_guard".into(),
+        replaces: replaces.into(),
+        ..Row::default()
+    };
+    assert!(row("game").needs_a_person() && row("update").needs_a_person());
+    assert!(!row("unknown").needs_a_person());
+}
+
+fn missed(t: i64) -> Run {
+    Run {
+        started_unix: t,
+        ended_unix: t,
+        outcome: Outcome::Missed,
+        steps: Vec::new(),
+    }
+}
+
+#[test]
+fn a_run_that_cannot_be_saved_does_not_come_due_again() {
+    let dir = std::env::temp_dir().join(format!("ps5upload-auto-nosave-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Its parent is a file, so nothing can be written there.
+    let file = dir.join("file");
+    std::fs::write(&file, b"x").unwrap();
+    let s = Store::open(Some(file.join("automations.json")));
+    let a = automation(when("03:00", &[], LA), "2026-12-20T00:00:00Z");
+    s.lock().push(a.clone());
+    let now = unix("2026-12-21T11:05:00Z"); // 03:05 there
+    let t = match s.turn(&a, now, &HashMap::new()) {
+        Turn::Start(t) => t,
+        _ => panic!("it is due"),
+    };
+    s.handled(&a.id, t);
+    s.note(&a.id, missed(t), BTreeSet::from(["key".to_string()]));
+    let kept = s.lock()[0].clone();
+    assert!(matches!(s.turn(&kept, now, &HashMap::new()), Turn::No));
+    assert!(kept.installed.contains("key") && kept.runs.len() == 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn what_was_installed_is_remembered_though_the_step_did_not_end_well() {
     // The second one could not be queued: the first is installed all the same.
     let f = Fake {

@@ -525,10 +525,10 @@ mod to_computer {
         let base = *got;
         let stop = AtomicBool::new(false);
         std::thread::scope(|s| {
-            s.spawn(|| {
+            let told = s.spawn(|| {
                 while !stop.load(Ordering::Relaxed) {
                     op.progress(base + bytes.load(Ordering::Relaxed), total);
-                    std::thread::sleep(Duration::from_millis(500));
+                    std::thread::park_timeout(Duration::from_millis(500));
                 }
             });
             let r = ps5upload_ava1::download::to_local(
@@ -542,6 +542,8 @@ mod to_computer {
                 Some(op.cancel_flag()),
             );
             stop.store(true, Ordering::Relaxed);
+            // At once, not at its next look: thousands of small files come one by one here.
+            told.thread().unpark();
             match r {
                 Ok(n) => {
                     *got = base + n;

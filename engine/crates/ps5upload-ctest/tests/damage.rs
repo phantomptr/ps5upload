@@ -109,6 +109,7 @@ fn one_damaged_block_costs_one_block_and_the_job_says_so() {
         (&ack["damaged_blocks"], &ack["files_restarted"]),
         (&1.into(), &0.into())
     );
+    assert_eq!(ack["rechecked_bytes"], 0, "not blamed on the drive: {ack}");
     assert_eq!(
         ack["resent"], MIB,
         "one block went again, not the file: {ack}"
@@ -137,7 +138,7 @@ fn damaged_blocks_of_a_compressed_zip_entry_are_sent_again() {
         let hit = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
         let seen = hit.clone();
         ava1::damage::test::set(Some(Box::new(move |_, off, data: &mut [u8]| {
-            for block in [2usize, 7, 12, 17, 22, 40] {
+            for block in [0usize, 7, 12, 17, 22, 40] {
                 let at = block * MIB + 3;
                 let here = (off as usize..off as usize + data.len()).contains(&at);
                 if here && seen.lock().unwrap().insert(block) {
