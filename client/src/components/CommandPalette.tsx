@@ -9,7 +9,8 @@ import { useNavigate } from "react-router";
 import { ArrowRight, Search } from "lucide-react";
 
 import { useThemeStore } from "../state/theme";
-import { profileNameForHost, selectConsoleByAddress, useRosterStore } from "../state/roster";
+import { profileNameForHost, useRosterStore } from "../state/roster";
+import { useConsoleAddressCommit } from "../screens/Connection/useConsoleAddressCommit";
 import { useConnectionStore } from "../state/connection";
 import { hostOf } from "../lib/addr";
 import { pushNotification } from "../state/notifications";
@@ -127,7 +128,11 @@ export function paletteGames(
   return out;
 }
 
-function useCommands(close: () => void, open: boolean): Command[] {
+function useCommands(
+  close: () => void,
+  open: boolean,
+  commitAddress: ReturnType<typeof useConsoleAddressCommit>["commit"],
+): Command[] {
   const navigate = useNavigate();
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const tr = useTr();
@@ -281,7 +286,9 @@ function useCommands(close: () => void, open: boolean): Command[] {
             const text = await navigator.clipboard.readText();
             const match = text.match(/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/);
             if (match) {
-              selectConsoleByAddress(match[1]);
+              // An address that may be another PS5 is asked about, over the page.
+              close();
+              if (!(await commitAddress(match[1]))) return;
               pushNotification(
                 "info",
                 tr("cmdpalette_host_updated", undefined, "Host updated"),
@@ -358,7 +365,7 @@ function useCommands(close: () => void, open: boolean): Command[] {
         }),
       ),
     ];
-  }, [navigate, toggleTheme, close, tr, games, pinned, togglePinned, playable]);
+  }, [navigate, toggleTheme, close, tr, games, pinned, togglePinned, playable, commitAddress]);
 }
 
 /** The event a button sends to open the palette (it is otherwise opened by
@@ -385,7 +392,8 @@ export function CommandPalette() {
     setActiveIdx(0);
   };
 
-  const commands = useCommands(close, open);
+  const { commit: commitAddress, dialog: addressDialog } = useConsoleAddressCommit();
+  const commands = useCommands(close, open, commitAddress);
   // A sentence that asks for something ("wake the Pro") gets its card above the results.
   const { asked, games: askGames } = useAsk(open, query);
 
@@ -491,7 +499,7 @@ export function CommandPalette() {
     setActiveIdx(0);
   }, [query]);
 
-  if (!open) return null;
+  if (!open) return <>{addressDialog}</>;
 
   const handleKey = (e: React.KeyboardEvent) => {
     // A card's own buttons take their keys themselves.

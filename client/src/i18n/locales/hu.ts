@@ -8823,7 +8823,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "dump_decrypt": "A játék futtatható fájljainak visszafejtése",
 "dump_decrypt_hint": "Ahhoz kell, hogy a dumpot mappás játékként futtasd vagy backportold. Ki: egyszerű másolat.",
 "dump_decrypt_risk": "A visszafejtés lefagyaszthatja a konzolt",
-"dump_decrypt_risk_body": "A visszafejtéshez a segédprogram minden futtatható fájlnál rövid időre kicseréli a rendszer egy részét, amelyet minden program használ. Ha a játék épp ekkor olvas fájlt, a konzol lefagyhat, és kemény kikapcsolás kellhet. Maradj közben a játék kezdőképernyőjén. Csak 13.60-as firmware-ig; újabbon a dump egyszerű másolat.",
+"dump_decrypt_risk_body": "A visszafejtéshez a segédprogram minden futtatható fájlnál rövid időre kicseréli a rendszer egy részét, amelyet minden program használ. Ha a játék épp ekkor olvas fájlt, a konzol lefagyhat, és kemény kikapcsolás kellhet. Maradj közben a játék kezdőképernyőjén. Csak 14.23-as firmware-ig; újabbon a dump egyszerű másolat.",
 "dump_fself": "Fake-aláírású másolatok készítése is (backporthoz)",
 "dump_start": "Dumpolás",
 "dump_incomplete": "Hiányos",

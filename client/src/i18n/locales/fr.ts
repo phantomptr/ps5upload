@@ -8546,7 +8546,7 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "dump_decrypt": "Déchiffrer les exécutables du jeu",
 "dump_decrypt_hint": "Nécessaire pour lancer le dump comme jeu en dossier ou pour le backporter. Désactivé : simple copie.",
 "dump_decrypt_risk": "Le déchiffrement peut figer la console",
-"dump_decrypt_risk_body": "Pour déchiffrer, l'assistant remplace brièvement, pour chaque exécutable, une partie du système utilisée par tous les programmes. Si le jeu lit un fichier à ce moment, la console peut se figer et nécessiter un arrêt forcé. Restez sur l'écran titre du jeu pendant l'opération. Firmware jusqu'à 13.60 uniquement ; sur un firmware plus récent, le dump est une simple copie.",
+"dump_decrypt_risk_body": "Pour déchiffrer, l'assistant remplace brièvement, pour chaque exécutable, une partie du système utilisée par tous les programmes. Si le jeu lit un fichier à ce moment, la console peut se figer et nécessiter un arrêt forcé. Restez sur l'écran titre du jeu pendant l'opération. Firmware jusqu'à 14.23 uniquement ; sur un firmware plus récent, le dump est une simple copie.",
 "dump_fself": "Créer aussi des copies fake-signées (pour le backport)",
 "dump_start": "Dumper",
 "dump_incomplete": "Incomplet",

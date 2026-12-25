@@ -1355,6 +1355,10 @@
           "files": {
             "type": "integer"
           },
+          "partial": {
+            "description": "Some of what it was made from could not be copied. An older helper does not say.",
+            "type": "boolean"
+          },
           "tag": {
             "type": "string"
           },
@@ -20941,6 +20945,13 @@
           "name": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "same_ps5": {
+            "description": "With `console`: the same PS5 at a new address, not another one.",
+            "type": [
+              "boolean",
               "null"
             ]
           },

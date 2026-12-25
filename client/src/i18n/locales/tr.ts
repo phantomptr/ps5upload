@@ -8538,7 +8538,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "dump_decrypt": "Oyunun çalıştırılabilir dosyalarının şifresini çöz",
 "dump_decrypt_hint": "Dökümü klasör oyunu olarak çalıştırmak veya backport etmek için gerekir. Kapalı: düz kopya.",
 "dump_decrypt_risk": "Şifre çözme konsolu dondurabilir",
-"dump_decrypt_risk_body": "Şifre çözmek için yardımcı, her çalıştırılabilir dosya için tüm programların kullandığı bir sistem parçasını kısa süre değiştirir. Oyun o anda bir dosya okursa konsol donabilir ve zorla kapatılması gerekebilir. İşlem sürerken oyunun başlangıç ekranında kalın. Yalnızca 13.60'a kadar yazılımlar; daha yenilerde döküm düz kopyadır.",
+"dump_decrypt_risk_body": "Şifre çözmek için yardımcı, her çalıştırılabilir dosya için tüm programların kullandığı bir sistem parçasını kısa süre değiştirir. Oyun o anda bir dosya okursa konsol donabilir ve zorla kapatılması gerekebilir. İşlem sürerken oyunun başlangıç ekranında kalın. Yalnızca 14.23'e kadar yazılımlar; daha yenilerde döküm düz kopyadır.",
 "dump_fself": "Ayrıca sahte imzalı kopyalar oluştur (backport için)",
 "dump_start": "Dök",
 "dump_incomplete": "Eksik",

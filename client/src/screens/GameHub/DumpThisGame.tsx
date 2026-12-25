@@ -341,7 +341,7 @@ export function DumpOptions({
         label={tr("dump_drive", undefined, "Drive")}
         value={drive}
         onChange={(e) => setDrive(e.target.value)}
-        disabled={drives.length === 0}
+        disabled={drives.length === 0 && !computerOk}
         hint={
           freeOn
             ? tr(
@@ -477,7 +477,7 @@ export function DumpOptions({
             {tr(
               "dump_decrypt_risk_body",
               undefined,
-              "To decrypt, the helper briefly swaps a part of the system every program uses for each executable. If the game reads a file at that moment the console can freeze and need a hard power-off. Stay on the game's start screen while it runs. Firmware up to 13.60 only; on newer firmware the dump is a plain copy.",
+              "To decrypt, the helper briefly swaps a part of the system every program uses for each executable. If the game reads a file at that moment the console can freeze and need a hard power-off. Stay on the game's start screen while it runs. Firmware up to 14.23 only; on newer firmware the dump is a plain copy.",
             )}
             {aboveDecryptLimit(fw) && (
               <p className="mt-1 font-medium">

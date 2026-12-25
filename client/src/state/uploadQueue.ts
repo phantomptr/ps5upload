@@ -343,8 +343,10 @@ export interface QueueItem {
   /** Paused: the row waits (status stays "pending") and the runner skips it until it is
    *  resumed. `user`: the person pressed Pause, and only they resume it. `sendNow`: a Send now
    *  paused it, and it resumes by itself once the sent-now rows on its console have finished.
+   *  `all`: held with the rest of its console (`pauseHost`) until `resumeHost`, also a failed row
+   *  that would have been tried again by itself.
    *  Its tx id is kept, so a resume continues from what the console already has. */
-  paused?: "user" | "sendNow" | null;
+  paused?: "user" | "sendNow" | "all" | null;
   /** Send now: the row runs ahead of everything else waiting on its console. Rows sent now
    *  run in the order they were clicked (this value). Cleared once the row finishes. */
   sendNowAt?: number | null;
@@ -561,7 +563,8 @@ interface QueueState {
    *  upload is stopped; a running install stays. */
   clear: (host?: string) => void;
   /** The console at `from` was found at `to` (proved by its key) and the person switched to it: its
-   *  waiting, stopped and failed rows go to the new address, and an unfinished upload resumes. */
+   *  rows go to the new address. An upload going now is stopped at the old one first and carries on
+   *  at the new one; an install in progress stays. */
   followMovedConsole: (from: string, to: string) => void;
   /** Put every failed row (or, with `host`, that console's) back and run it. */
   retryFailed: (host?: string) => void;
@@ -576,6 +579,12 @@ interface QueueState {
   /** Puts a paused row back in line at its place. With nothing running on its console it
    *  starts at once (continuing from what the console has); otherwise it waits its turn. */
   resumeItem: (id: string) => void;
+  /** Pauses `host`'s run: the upload going now, and every row that would follow by itself. An
+   *  install goes on. False when nothing was going to run. */
+  pauseHost: (host: string) => boolean;
+  /** Undoes `pauseHost`, and nothing else: rows paused one by one stay paused. False when there is
+   *  nothing to undo. */
+  resumeHost: (host: string) => boolean;
   /** Runs this waiting row next: the upload running on its console is paused, and resumes by
    *  itself once this row (and any other row sent now after it) has finished. */
   sendNow: (id: string) => void;
@@ -891,6 +900,7 @@ export function retryPatch(it: QueueItem): Partial<QueueItem> {
     errorReason: null,
     errorDetail: null,
     completedAt: null,
+    paused: null,
   };
   if (it.sourceKind !== "pkg" || !it.uploadDone || it.installAfterUpload === false) return cleared;
   const install: InstallRequest = { via: "library", path: it.resolvedDest };
@@ -1220,6 +1230,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
    *  a lost connection) carries on with the rest of the queue when the console is back, not
    *  only the row it was on. */
   const wholeQueueStarted = new Set<string>();
+  /** Consoles whose whole queue was going when it was paused (`pauseHost`). */
+  const pausedWhole = new Set<string>();
   /** A console whose loop was stopped to take one row out and that runs again once the
    *  stopped job has ended (restartAfterStop). `gen` is the generation it was stopped at. */
   type PendingRestart = {
@@ -2855,6 +2867,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     addr: string,
     stoppedJob: string | null,
     again?: { installsOnly?: boolean; onlyIds?: string[] },
+    /** Nobody pressed Start: the run may not send the helper. */
+    unattended = false,
   ) => {
     const stoppedGen = hostGen.get(h);
     // The console is "stopping" until the restart below: a Resume or Send now meanwhile joins
@@ -2881,17 +2895,22 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       if (hostGen.get(h) !== stoppedGen) return;
       // A limited run with nothing left in it: the other rows wait for their own Start.
       if (scopeIsEmpty(pending.again)) return;
-      if (nextPendingForHost(get().items, h)) void get().startHost(h, pending.again);
+      if (nextPendingForHost(get().items, h)) void get().startHost(h, unattended ? { ...pending.again, unattended } : pending.again);
     })();
+  };
+
+  /** The restart `h` still waits for, unless a Stop, Start or Clear since then dropped it. */
+  const pendingRestart = (h: string): PendingRestart | null => {
+    const pending = stoppingHosts.get(h);
+    return pending && hostGen.get(h) === pending.gen ? pending : null;
   };
 
   /** While `h` waits for a stopped job to end (restartAfterStop), runs `id` in that restart
    *  rather than now. True when it joined; false when nothing is pending (start it yourself).
    *  The restart's run order is the queue's, so rows sent now still go in click order. */
   const joinPendingRestart = (h: string, id: string): boolean => {
-    const pending = stoppingHosts.get(h);
-    // A Stop, Start or Clear since then dropped that restart: nothing to join.
-    if (!pending || hostGen.get(h) !== pending.gen) return false;
+    const pending = pendingRestart(h);
+    if (!pending) return false;
     // A full run takes the row anyway; a limited one is widened to it.
     if (pending.again?.onlyIds && !pending.again.onlyIds.includes(id)) {
       pending.again.onlyIds.push(id);
@@ -3403,6 +3422,63 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       void get().startHost(h, { onlyIds: [id] });
     },
 
+    pauseHost(host) {
+      const h = hostOf(host);
+      const mine = (it: QueueItem) => hostOf(it.addr) === h;
+      const running = get().items.find((it) => mine(it) && it.status === "running");
+      const restart = pendingRestart(h);
+      const going = !!get().runningHosts[h];
+      // What the run takes: a limited one only its own rows, the rest wait for their own Start.
+      const again = restart?.again;
+      const limit: RunScope | undefined = going
+        ? runScope.get(h)
+        : again && { installs: !!again.installsOnly, ids: new Set(again.onlyIds) };
+      const live = going || !!restart;
+      const whole = live ? !limit : wholeQueueStarted.has(h) && get().items.some((it) => mine(it) && it.waitingForWake);
+      const autoResume = useUploadSettingsStore.getState().autoResume;
+      const wouldRun = (it: QueueItem) => {
+        if (!mine(it) || it.paused === "user" || it.paused === "all") return false;
+        if (it.status === "failed") return autoResume && canResumeUnattended(it);
+        if (it.status === "running") return canPauseItem(it);
+        // (A row whose job still runs on the engine is only being taken up again.)
+        if (it.status !== "pending" || it.checkingJob || it.attachJobId) return false;
+        if (whole || it.waitingForWake) return true;
+        if (!live || !limit) return false;
+        return it.paused === "sendNow" || (limit.installs && it.sourceKind === "install") || limit.ids.has(it.id);
+      };
+      const ids = new Set(get().items.filter(wouldRun).map((it) => it.id));
+      if (ids.size === 0) return false;
+      if (whole) pausedWhole.add(h);
+      // An install can't be stopped; its loop finds nothing to go on with. Any other run ends here,
+      // and a Resume meanwhile waits for its job to end (restartAfterStop).
+      if (going && (!running || canPauseItem(running))) {
+        const stoppedJob = running ? (runningJobByHost.get(h) ?? null) : null;
+        get().stopHost(h);
+        restartAfterStop(h, running?.addr ?? host, stoppedJob, { onlyIds: [] });
+      }
+      set((s) => ({ items: s.items.map((it) => (ids.has(it.id) ? { ...it, paused: "all" as const } : it)) }));
+      scheduleSave();
+      return true;
+    },
+
+    resumeHost(host) {
+      const h = hostOf(host);
+      const held = get().items.filter((it) => hostOf(it.addr) === h && it.paused === "all");
+      const whole = pausedWhole.delete(h);
+      if (held.length === 0) return false;
+      set((s) => ({
+        items: s.items.map((it) => (hostOf(it.addr) === h && it.paused === "all" ? { ...it, paused: null } : it)),
+      }));
+      scheduleSave();
+      const ids = held.filter((it) => it.status === "pending").map((it) => it.id);
+      if (ids.length === 0) return true;
+      const restart = pendingRestart(h);
+      if (restart && whole) restart.again = undefined;
+      else if (restart) for (const id of ids) joinPendingRestart(h, id);
+      else void get().startHost(h, whole ? undefined : { onlyIds: ids });
+      return true;
+    },
+
     sendNow(id) {
       const item = get().items.find((it) => it.id === id);
       if (!item || item.status !== "pending" || item.paused) return;
@@ -3529,12 +3605,23 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     followMovedConsole(from, to) {
       const [was, now] = [hostOf(from), hostOf(to)];
       if (!was || !now || was === now) return;
+      const running = get().items.find((it) => hostOf(it.addr) === was && it.status === "running");
+      const stops = !!get().runningHosts[was] && (!running || canPauseItem(running));
+      const scope = runScope.get(was);
+      const again = scope ? { installsOnly: scope.installs, onlyIds: [...scope.ids] } : undefined;
+      const stoppedJob = running ? (runningJobByHost.get(was) ?? null) : null;
+      const whole = wholeQueueStarted.delete(was);
+      if (stops) get().stopHost(was);
+      if (whole) wholeQueueStarted.add(now);
+      if (pausedWhole.delete(was)) pausedWhole.add(now);
       set((s) => ({
         items: s.items.map((it) =>
           hostOf(it.addr) === was && it.status !== "running" ? { ...it, addr: it.addr.replace(was, now) } : it,
         ),
       }));
       scheduleSave();
+      // Only once the engine has let go of the old address: the same upload never runs twice.
+      if (stops) restartAfterStop(now, running?.addr ?? from, stoppedJob, again, true);
     },
 
     retryFailed(host) {
@@ -3712,7 +3799,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       // Never re-run an install by itself (a repeated patch install can wipe the base game):
       // only uploads resume on reconnect.
       const candidates = get().items.filter(
-        (it) => hostOf(it.addr) === h && canResumeUnattended(it),
+        (it) => hostOf(it.addr) === h && !it.paused && canResumeUnattended(it),
       );
       const ids: string[] = [];
       for (const it of candidates) {
@@ -3720,7 +3807,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       }
       // Rows parked while the console slept (waitingForWake): startHost below takes them.
       for (const it of get().items) {
-        if (hostOf(it.addr) === h && it.status === "pending" && it.waitingForWake) ids.push(it.id);
+        if (hostOf(it.addr) === h && it.status === "pending" && it.waitingForWake && !it.paused) ids.push(it.id);
       }
       // Only spin up the drain loop for the rows reset here, and limited to them: it must never
       // start uploads a user merely queued but hasn't launched. A queue the user did start goes
@@ -3951,6 +4038,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       // item belongs to exactly one console ⇒ exactly one loop ever claims it
       // (no cross-loop claim race). A console that only gets work later waits
       // for its own start (startAdded, or Start).
+      // Start also ends a pause of the whole console (pauseHost); a row paused by hand stays paused.
+      for (const h of new Set(get().items.filter((it) => it.paused === "all").map((it) => hostOf(it.addr)))) get().resumeHost(h);
       const hosts = distinctPendingHosts(get().items).filter((h) => !get().runningHosts[h]);
       if (hosts.length === 0) return;
       // A row still being looked up after a reload is pending but no run can take it yet: wait
@@ -4001,6 +4090,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
     retryItem: () => false,
     pauseItem: () => undefined,
     resumeItem: () => undefined,
+    pauseHost: () => false,
+    resumeHost: () => false,
     sendNow: () => undefined,
     retryWithPassword: () => false,
     discardPartial: () => Promise.resolve(),

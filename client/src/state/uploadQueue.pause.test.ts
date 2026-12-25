@@ -515,3 +515,176 @@ describe("pause / send now while the stopped upload is still ending", () => {
     expect(overlaps).toEqual([]);
   });
 });
+
+describe("pausing all of a PS5's queue, and a PS5 that moves", () => {
+  const q = () => useUploadQueueStore.getState();
+  beforeEach(() => {
+    installLocalStorageStub();
+    vi.useFakeTimers();
+    finish.clear();
+    failing.clear();
+    useUploadSettingsStore.setState({ autoResume: false });
+    forgetCancels();
+    engine();
+    q().stop();
+    useUploadQueueStore.setState({ items: [], running: false, runningHosts: {}, limitedHosts: {}, loaded: true, isLeader: true });
+  });
+  afterEach(() => {
+    q().stop();
+    vi.useRealTimers();
+  });
+
+  it("nothing starts after it, and Resume leaves alone what was paused by hand", async () => {
+    for (const n of ["mine", "big", "small"]) addItem(n);
+    addItem("elsewhere", "192.168.1.11:9113");
+    void q().startHost(HOST);
+    void q().startHost("192.168.1.11");
+    await vi.advanceTimersByTimeAsync(50);
+    q().pauseItem(byName("mine").id);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(running()).toEqual(["big", "elsewhere"]);
+
+    expect(q().pauseHost(HOST)).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(running()).toEqual(["elsewhere"]);
+    expect(await q().resumeFailedRecoverable(HOST)).toBe(0);
+    expect(started()).toEqual(["mine", "elsewhere", "big"]);
+
+    forgetCancels();
+    finish.add("big");
+    expect(q().resumeHost(HOST)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(byName("big").status).toBe("done");
+    expect(running()).toEqual(["small", "elsewhere"]);
+    expect(byName("mine").paused).toBe("user");
+    expect(q().resumeHost(HOST)).toBe(false);
+  });
+
+  it("holds between two rows too, and doesn't start rows that waited for their own Start", async () => {
+    addItem("one");
+    addItem("two");
+    addItem("later");
+    void q().startHost(HOST, { onlyIds: [byName("one").id, byName("two").id] });
+    await vi.advanceTimersByTimeAsync(50);
+    finish.add("one");
+    // "one" is done; the loop settles before "two".
+    await vi.advanceTimersByTimeAsync(600);
+    expect(running()).toEqual([]);
+    expect(q().pauseHost(HOST)).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(started()).toEqual(["one"]);
+    expect(byName("later").paused).toBeFalsy();
+
+    finish.add("two");
+    q().resumeHost(HOST);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(started()).toEqual(["one", "two"]);
+    expect(byName("later").status).toBe("pending");
+  });
+
+  it("Resume right after Pause waits for the stopped job to end", async () => {
+    addItem("big");
+    void q().startHost(HOST);
+    await vi.advanceTimersByTimeAsync(50);
+    let ending = true;
+    mockedJobStatus.mockImplementation(async () => ({ status: ending ? "running" : "failed", error: "cancelled" }) as Snap);
+    q().pauseHost(HOST);
+    q().resumeHost(HOST);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(started()).toEqual(["big"]);
+    ending = false;
+    forgetCancels();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(started()).toEqual(["big", "big"]);
+  });
+
+  it("an upload that would be tried again by itself is not, until Resume", async () => {
+    useUploadSettingsStore.setState({ autoResume: true });
+    addItem("dropped");
+    addItem("asleep");
+    useUploadQueueStore.setState({
+      items: q().items.map((it) =>
+        it.displayName === "dropped"
+          ? { ...it, status: "failed" as const, error: "connection reset" }
+          : { ...it, waitingForWake: true }),
+    });
+    expect(q().pauseHost(HOST)).toBe(true);
+    expect(await q().resumeFailedRecoverable(HOST)).toBe(0);
+    expect(started()).toEqual([]);
+    q().resumeHost(HOST);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(running()).toEqual(["asleep"]);
+    expect(byName("dropped")).toMatchObject({ status: "failed", paused: null });
+  });
+
+  it("Start runs what the pause held, not a row paused by hand", async () => {
+    for (const n of ["mine", "big", "small"]) addItem(n);
+    void q().startHost(HOST);
+    await vi.advanceTimersByTimeAsync(50);
+    q().pauseItem(byName("mine").id);
+    await vi.advanceTimersByTimeAsync(3_000);
+    q().pauseHost(HOST);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(running()).toEqual([]);
+    forgetCancels();
+    finish.add("big");
+    void q().start();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(byName("big").status).toBe("done");
+    expect(running()).toEqual(["small"]);
+    expect(byName("mine").paused).toBe("user");
+  });
+
+  it("nothing going and nothing to undo: both say so", () => {
+    addItem("waits for Start");
+    expect(q().pauseHost(HOST)).toBe(false);
+    expect(q().resumeHost(HOST)).toBe(false);
+  });
+
+  it("an upload going when its PS5 moves ends at the old address, then carries on at the new one", async () => {
+    const NEW = "192.168.1.77";
+    addItem("big");
+    addItem("small");
+    const tx = byName("big").txIdHex;
+    void q().startHost(HOST);
+    await vi.advanceTimersByTimeAsync(50);
+    useUploadQueueStore.setState({ items: q().items.map((it) => (it.displayName === "big" ? { ...it, recovering: true } : it)) });
+    let ending = true;
+    mockedJobStatus.mockImplementation(async (jobId: string) =>
+      (vi.mocked(jobCancel).mock.calls.some((c) => c[0] === jobId) ? { status: ending ? "running" : "failed", error: "cancelled" } : { status: "running" }) as Snap);
+
+    q().followMovedConsole(HOST, NEW);
+    expect(vi.mocked(jobCancel)).toHaveBeenCalledWith("job-big");
+    expect(byName("big")).toMatchObject({ addr: `${NEW}:9113`, status: "pending", txIdHex: tx });
+    await vi.advanceTimersByTimeAsync(5_000);
+    // The old job is still ending: not a second one beside it.
+    expect(started()).toEqual(["big"]);
+
+    ending = false;
+    mockedStartFile.mockImplementation(async () => "job-again");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(started()).toEqual(["big", "big"]);
+    const [, dest, addr, id] = mockedStartFile.mock.calls[1];
+    expect([dest, addr, id]).toEqual(["/data/big", `${NEW}:9113`, tx]);
+    expect(q().runningHosts).toEqual({ [NEW]: true });
+  });
+
+  it("an install in progress stays where it is when the PS5 moves", () => {
+    useUploadQueueStore.setState({
+      items: [
+        { id: "i", sourceKind: "install", status: "running", addr: `${HOST}:9113`, displayName: "i" },
+        { id: "p", sourceKind: "pkg", installPhase: "installing", status: "running", addr: `${HOST}:9113`, displayName: "p" },
+        { id: "w", sourceKind: "file", status: "pending", addr: `${HOST}:9113`, displayName: "w" },
+      ] as QueueItem[],
+      runningHosts: { [HOST]: true },
+      running: true,
+    });
+    q().followMovedConsole(HOST, "192.168.1.77");
+    expect(q().items.map((it) => [it.id, it.status, it.addr.split(":")[0]])).toEqual([
+      ["i", "running", HOST],
+      ["p", "running", HOST],
+      ["w", "pending", "192.168.1.77"],
+    ]);
+    expect(vi.mocked(jobCancel)).not.toHaveBeenCalled();
+  });
+});

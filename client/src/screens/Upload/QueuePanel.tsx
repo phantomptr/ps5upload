@@ -335,9 +335,14 @@ export const QueuePanel = memo(function QueuePanel({
     : Object.keys(runningHosts).some((h) => limitedHosts[h]);
   // Unscoped, Start also widens a console's limited run: start() only starts consoles
   // that are not running, so a one-row run elsewhere would otherwise stay one row.
+  // Start also ends a pause of the whole console (Ask's "pause").
+  const pressStart = (h: string) => {
+    useUploadQueueStore.getState().resumeHost(h);
+    return startHost(h);
+  };
   const startHere = () =>
     scopeHost
-      ? startHost(scopeHost)
+      ? pressStart(scopeHost)
       : Promise.all([
           start(),
           ...Object.keys(runningHosts)
@@ -546,7 +551,7 @@ export const QueuePanel = memo(function QueuePanel({
             hostRunning={!!runningHosts[g.host]}
             hostLimited={!!limitedHosts[g.host]}
             showHeader={multiConsole}
-            onStartHost={() => void startHost(g.host)}
+            onStartHost={() => void pressStart(g.host)}
             onStopHost={() => stopHost(g.host)}
             onMoveUp={moveUp}
             onMoveDown={moveDown}

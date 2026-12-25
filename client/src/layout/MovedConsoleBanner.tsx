@@ -1,12 +1,9 @@
 import { ArrowRightLeft } from "lucide-react";
 
 import { Button } from "../components";
-import { moveEngineQueue } from "../api/engineQueue";
 import { useConnectionStore } from "../state/connection";
 import { useTr } from "../state/lang";
-import { useMovedConsoleStore } from "../state/movedConsole";
-import { selectConsoleByAddress } from "../state/roster";
-import { useUploadQueueStore } from "../state/uploadQueue";
+import { moveActiveConsole, useMovedConsoleStore } from "../state/movedConsole";
 import { hostOf } from "../lib/addr";
 
 export interface MovedConsoleBannerViewProps {
@@ -67,12 +64,7 @@ export default function MovedConsoleBanner() {
       activeHost={host}
       onSwitch={(to) => {
         useMovedConsoleStore.setState({ offer: null });
-        // The address before the switch: the rows still name it.
-        if (offer) {
-          useUploadQueueStore.getState().followMovedConsole(offer.from, to);
-          void moveEngineQueue(hostOf(offer.from), hostOf(to));
-        }
-        selectConsoleByAddress(to);
+        moveActiveConsole(to);
       }}
       onDismiss={() => useMovedConsoleStore.setState({ offer: null })}
     />

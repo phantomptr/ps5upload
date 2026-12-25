@@ -247,6 +247,8 @@ pub struct Input {
     console: Option<String>,
     when: Option<When>,
     steps: Option<Vec<Step>>,
+    /// With `console`: the same PS5 at a new address, not another one.
+    same_ps5: Option<bool>,
 }
 
 fn check_steps(steps: &[Step]) -> Result<(), Refused> {
@@ -371,7 +373,7 @@ impl Store {
             }
             if let Some(c) = &inp.console {
                 let c = ps5upload_core::events::console_host(c);
-                if c != a.console {
+                if c != a.console && inp.same_ps5 != Some(true) {
                     // What is installed is on the PS5 it was for.
                     a.installed.clear();
                 }

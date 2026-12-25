@@ -16,8 +16,13 @@ What's new in ps5upload, written for humans.
 - **The helper starts even when it can't write its own small record file,** for example because the PS5's internal drive is full. Until now it stopped with "cannot write ownership record", so you couldn't use it to free up space either. Not tested on a real PS5 yet.
 - **Fan:** a fan temperature you had set could later be taken for the PS5's own one, and higher ones were then refused. Removing PS5Upload from the PS5 now also gives the fan its own setting back. Not tested on a real PS5 yet.
 - **Linux (.zip):** each start left a folder in the temporary files, and a big one if the app was killed. Old ones are now cleaned up at the next start.
+- **Installing a list of packages:** pressing Install twice no longer sends them twice. When packages are set not to install by themselves, the menu now says "Upload" instead of "Upload & install".
+- **When a PS5 gets a new address,** its waiting uploads and its automations go along, and an upload that was on its way carries on there. "Paste host from clipboard" asks before it changes a saved PS5's address.
+- **Typing "pause" or "resume" in the search bar** now pauses and resumes all uploads of that PS5. Resume did nothing before.
+- **Copying saves to another PS5** goes on when you open another page.
 - **Automations:** one no longer runs again and again when the computer's drive is full, and a package the PS5 could not check once is tried again at the next run.
-- **Dump this game to the computer** is much faster for games with many small files next to missing ones.
+- **Dump this game to the computer** is much faster for games with many small files next to missing ones. It also works when the PS5's drives can't be read.
+- **Small things:** Home Assistant settings no longer keep showing an old error, and a slipped mouse press no longer changes the order of your PS5s.
 - **Switching pages on a slow or busy computer:** the page you came from could show for a moment under the new one's name, and the new page could forget what you had typed in it when you left. Fixed.
 - **Bug reports after a long upload:** they now still hold what went wrong hours ago. Lines about single requests had filled the log and pushed it out.
 

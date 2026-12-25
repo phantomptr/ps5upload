@@ -2,6 +2,7 @@
 // /api/automations). They run with no window open, as long as the engine runs.
 
 import { getEngineUrl } from "../state/engine";
+import { hostOf } from "../lib/addr";
 import { engineFetch } from "../lib/engineFetch";
 
 export type AutomationStep =
@@ -55,6 +56,8 @@ export interface AutomationInput {
   console?: string;
   when?: AutomationWhen;
   steps?: AutomationStep[];
+  /** With `console`: it is the same PS5 at a new address, so what is installed there still is. */
+  same_ps5?: boolean;
 }
 
 export class AutomationError extends Error {
@@ -90,6 +93,21 @@ export async function listAutomations(): Promise<Automation[]> {
 }
 export const addAutomation = (a: AutomationInput) => ask<unknown>("POST", "", a);
 export const changeAutomation = (id: string, a: AutomationInput) => ask<unknown>("POST", one(id), a);
+/** The console at `from` is at `to` now: what is planned for it goes along. An engine without
+ *  automations, or one that can't be asked, changes nothing. Resolves to how many moved. */
+export async function moveAutomations(from: string, to: string): Promise<number> {
+  let moved = 0;
+  try {
+    for (const a of await listAutomations()) {
+      if (hostOf(a.console) !== hostOf(from)) continue;
+      await changeAutomation(a.id, { console: hostOf(to), same_ps5: true });
+      moved += 1;
+    }
+  } catch {
+    // Settings › Automations shows the address it is still for.
+  }
+  return moved;
+}
 export const removeAutomation = (id: string) => ask<unknown>("DELETE", one(id));
 export const runAutomation = (id: string) => ask<unknown>("POST", one(id, "/run"), {});
 export const stopAutomation = (id: string) => ask<unknown>("POST", one(id, "/stop"), {});

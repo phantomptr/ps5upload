@@ -5,8 +5,8 @@ vi.mock("../../state/engine", async (orig) => ({
   getEngineUrl: () => "http://engine",
 }));
 
-const { addAutomation, listAutomations, runAutomation, thisZone } = await import("../../api/automations");
-const { draftOf, inputOf, resultText, weekdays } = await import("./AutomationsSettings");
+const { addAutomation, listAutomations, moveAutomations, runAutomation, thisZone } = await import("../../api/automations");
+const { consoleOptions, draftOf, inputOf, resultText, weekdays } = await import("./AutomationsSettings");
 
 const tr = ((_key: string, _vars?: unknown, fallback?: string) => fallback ?? "") as Parameters<typeof resultText>[1];
 
@@ -60,6 +60,27 @@ describe("Settings › Automations", () => {
     for (const code of ["awake", "no_wake", "installed", "some_failed", "backup", "resting", "game_open", "friends_playing", "busy", "left_awake"])
       expect(resultText({ step: "x", ok: true, code, detail: "2" }, tr), code).not.toBe(code);
     expect(resultText({ step: "x", ok: false, code: "new_code", detail: "why" }, tr)).toBe("why");
+  });
+
+  it("goes along when its PS5 moves, and leaves another PS5's alone", async () => {
+    const fetcher = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify({ automations: [{ id: "a", console: "10.0.0.2" }, { id: "b", console: "10.0.0.3" }] })));
+    vi.stubGlobal("fetch", fetcher);
+    expect(await moveAutomations("10.0.0.2:9113", "10.0.0.9")).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1][0]).toBe("http://engine/api/automations/a");
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ console: "10.0.0.9", same_ps5: true });
+    fetcher.mockImplementation(async () => new Response("", { status: 404 }));
+    expect(await moveAutomations("10.0.0.2", "10.0.0.9")).toBe(0);
+  });
+
+  it("shows the PS5 it is for even when that one is not on the list", () => {
+    const profiles = [{ host: "10.0.0.2", name: "Pro" }];
+    expect(consoleOptions(profiles, "10.0.0.2")).toEqual([{ value: "10.0.0.2", label: "Pro" }]);
+    expect(consoleOptions(profiles, "10.0.0.7")).toEqual([
+      { value: "10.0.0.7", label: "10.0.0.7" },
+      { value: "10.0.0.2", label: "Pro" },
+    ]);
   });
 
   it("talks to the engine", async () => {

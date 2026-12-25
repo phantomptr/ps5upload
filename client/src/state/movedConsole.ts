@@ -7,13 +7,14 @@ import { useEffect } from "react";
 import { create } from "zustand";
 
 import { sameConsole } from "../api/ava1";
+import { moveAutomations } from "../api/automations";
 import { moveEngineQueue } from "../api/engineQueue";
 import { discoverPs5, type DiscoveredHost } from "../api/ps5";
-import { hostOf } from "../lib/addr";
+import { cleanConsoleAddress, hostOf } from "../lib/addr";
 import { findMovedConsole, shouldLook } from "../lib/movedConsole";
 import { isTauriEnv } from "../lib/tauriEnv";
 import { useConnectionStore } from "./connection";
-import { useRosterStore } from "./roster";
+import { selectConsoleByAddress, useRosterStore } from "./roster";
 import { useUploadQueueStore } from "./uploadQueue";
 
 /** The console the app points at stopped answering, and the same console (proved by its
@@ -36,15 +37,26 @@ export const useMovedConsoleStore = create<MovedConsoleState>(() => ({
 export type LookOutcome = "found" | "asleep" | "on" | "not-found" | "busy";
 
 /** A saved console is at another address now: its name, keys and settings stay, and what waits for
- *  it in the queues follows. */
+ *  it in the queues and what is planned for it follow. */
 export function moveSavedConsole(id: string, to: string): void {
   const roster = useRosterStore.getState();
   const from = roster.profiles.find((p) => p.id === id)?.host;
   if (!from) return;
   useUploadQueueStore.getState().followMovedConsole(from, to);
-  void moveEngineQueue(hostOf(from), hostOf(to));
+  if (hostOf(from) !== hostOf(to)) {
+    void moveEngineQueue(hostOf(from), hostOf(to));
+    void moveAutomations(from, to);
+  }
   roster.updateHost(id, to);
   if (useMovedConsoleStore.getState().offer?.from === hostOf(from)) useMovedConsoleStore.setState({ offer: null });
+}
+
+/** The selected console is at `address` now. An address another saved console has selects that one. */
+export function moveActiveConsole(address: string): void {
+  const to = cleanConsoleAddress(address);
+  const { profiles, active_id } = useRosterStore.getState();
+  if (to && active_id && !profiles.some((p) => hostOf(p.host) === to)) moveSavedConsole(active_id, to);
+  else selectConsoleByAddress(address);
 }
 
 /** Looks for the console at `host` now, and offers its new address when it is found. `asked`: the

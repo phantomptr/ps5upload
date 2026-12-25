@@ -20,6 +20,7 @@ import {
 } from "../../api/automations";
 import { Button, Input, Select, Toggle } from "../../components";
 import { BrowseButton } from "../../components/BrowseButton";
+import { hostOf } from "../../lib/addr";
 import { formatDate } from "../../lib/formatDate";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { usePoll } from "../../lib/usePoll";
@@ -149,7 +150,7 @@ export function draftOf(a: Automation | null, console: string): Draft {
   const folder = a?.steps.find((s) => s.do === "install_folder");
   return {
     name: a?.name ?? "",
-    console: a?.console ?? console,
+    console: hostOf(a?.console ?? console),
     time: a?.when.time ?? "02:00",
     days: a?.when.days ?? [],
     ...(a?.when.date ? { date: a.when.date } : {}),
@@ -173,6 +174,16 @@ export function inputOf(d: Draft, zone: string): AutomationInput {
   // All seven days is every day.
   const days = d.days.length === 7 ? [] : [...d.days].sort((a, b) => a - b);
   return { name: d.name.trim(), console: d.console, when: { time: d.time, days, zone, ...(d.date && days.length === 0 ? { date: d.date } : {}) }, steps };
+}
+
+/** The PS5s to pick from. One the automation has that is not on the list (any more) is an option of its
+ *  own: without it the first PS5 showed as picked, and saving kept the address nobody saw. */
+export function consoleOptions(
+  profiles: readonly { host: string; name: string }[],
+  current: string,
+): { value: string; label: string }[] {
+  const options = profiles.map((p) => ({ value: hostOf(p.host), label: p.name }));
+  return !current || options.some((o) => o.value === current) ? options : [{ value: current, label: current }, ...options];
 }
 
 export function AutomationsSettings() {
@@ -203,7 +214,7 @@ export function AutomationsSettings() {
       setNote({ id, text: errorText(e, tr) });
     }
   };
-  const nameOf = (host: string) => profiles.find((p) => p.host === host)?.name ?? host;
+  const nameOf = (host: string) => profiles.find((p) => hostOf(p.host) === hostOf(host))?.name ?? host;
   const names = weekdays(lang);
 
   return (
@@ -379,7 +390,7 @@ function AutomationForm({
           label="PS5"
           value={d.console}
           onChange={(e) => set({ console: e.target.value })}
-          options={profiles.map((p) => ({ value: p.host, label: p.name }))}
+          options={consoleOptions(profiles, d.console)}
         />
         <Input
           type="time"

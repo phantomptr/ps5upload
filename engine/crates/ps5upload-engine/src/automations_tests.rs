@@ -526,6 +526,22 @@ fn a_failed_install_is_tried_again_and_the_ps5_still_rests() {
 }
 
 #[test]
+fn what_is_installed_stays_known_when_the_ps5_only_changes_its_address() {
+    let s = Store::open(None);
+    let mut a = automation(when("03:00", &[], LA), "2026-12-20T00:00:00Z");
+    a.installed.insert("key".into());
+    s.lock().push(a);
+    let put = |v| s.put(Some("a"), input(v), 0).unwrap();
+    let moved = put(json!({ "console": "192.0.2.9", "same_ps5": true }));
+    assert_eq!(
+        (moved.console.as_str(), moved.installed.len()),
+        ("192.0.2.9", 1)
+    );
+    let other = put(json!({ "console": "192.0.2.7" }));
+    assert!(other.installed.is_empty(), "another PS5 has none of it");
+}
+
+#[test]
 fn a_package_the_ps5_could_not_judge_is_offered_again() {
     let row = |replaces: &str| Row {
         code: "destructive_guard".into(),
