@@ -11,6 +11,7 @@ import {
   neverFinished,
   nextestFilter,
   parseNextest,
+  parseShard,
   parseVitestJson,
   phases,
   report,
@@ -18,11 +19,20 @@ import {
   throttlePrefix,
   selftestCommands,
   sh,
+  shardOf,
   Tally,
   touchesTestCode,
   verdict,
   withSanitizers,
 } from "./stress-new-tests.mjs";
+
+test("shards: every set runs in exactly one of them", () => {
+  const sets = ["a", "b", "c", "d", "e"];
+  const parts = ["1/2", "2/2"].map((s) => shardOf(sets, parseShard(s)));
+  assert.deepEqual(parts, [["a", "c", "e"], ["b", "d"]]);
+  assert.deepEqual(shardOf(sets, null), sets);
+  for (const bad of ["0/2", "3/2", "2", "a/b", ""]) assert.equal(parseShard(bad), null);
+});
 
 test("kinds: payload self-tests, crate tests and sources, client unit tests", () => {
   assert.equal(kindOf("payload/tests/smbd_copy_selftest.c"), "c");

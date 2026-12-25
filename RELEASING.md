@@ -63,7 +63,7 @@ Where it runs:
 - `make release-check` runs it last (after `test-payload`, so its load slows nothing else).
 - `fast-release.sh` runs it in its bare checks when the branch touches a test (`STRESS=0` skips
   it; `STRESS_BUDGET` sets the budget).
-- CI: the `stress new and changed tests` job runs on a PR whose diff can hold a test (lane
+- CI: the `stress new and changed tests` job (four machines: C, Rust in two parts, client) runs on a PR whose diff can hold a test (lane
   `new_tests`), on macOS when a payload self-test changed (where `make test-payload` runs them),
   else on Linux, with an 8-minute budget a set. It is part of `PR gate`.
 

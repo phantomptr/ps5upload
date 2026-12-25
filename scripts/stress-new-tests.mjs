@@ -43,6 +43,7 @@
 //   --budget <secs>     time per test set (default 600; STRESS_BUDGET); rounds it cuts off are
 //                       noted, never counted as failures
 //   --kinds <c,rust,vitest>  only these kinds
+//   --shard <i/n>       only every n-th test set of a kind, from the i-th: n machines share the work
 //   --exclude <a/,b/>   leave out files under these prefixes (CI: client/src-tauri/, whose tests
 //                       need the desktop build's system libraries)
 //   --no-sanitize       build C as the Makefile does, ps5upload-ctest without sanitizers
@@ -284,6 +285,18 @@ export function phases(conditions, runs) {
 
 // ── CLI ──────────────────────────────────────────────────────────────────────────────────────
 
+/** "2/3" as [2, 3], or null. */
+export function parseShard(s) {
+  const m = /^(\d+)\/(\d+)$/.exec(s);
+  const [i, n] = m ? [Number(m[1]), Number(m[2])] : [0, 0];
+  return i >= 1 && i <= n ? [i, n] : null;
+}
+
+/** The test sets of this shard; every set is in exactly one of the n. */
+export function shardOf(sets, shard) {
+  return shard ? sets.filter((_, k) => k % shard[1] === shard[0] - 1) : sets;
+}
+
 function parseArgs(argv) {
   const o = {
     base: "origin/main",
@@ -294,6 +307,7 @@ function parseArgs(argv) {
     budget: Number(process.env.STRESS_BUDGET || 600),
     kinds: new Set(KINDS),
     exclude: [],
+    shard: null,
     sanitize: true,
     list: false,
     githubOutput: false,
@@ -311,6 +325,7 @@ function parseArgs(argv) {
     else if (a === "--load-procs") o.loadProcs = Number(val(i++));
     else if (a === "--budget") o.budget = Number(val(i++));
     else if (a === "--kinds") o.kinds = new Set(val(i++).split(","));
+    else if (a === "--shard") o.shard = parseShard(val(i++)) ?? usage("--shard is i/n, like 1/2");
     else if (a === "--exclude") o.exclude = val(i++).split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--no-sanitize") o.sanitize = false;
     else if (a === "--list") o.list = true;
@@ -328,7 +343,7 @@ function parseArgs(argv) {
 
 function usage(msg) {
   if (msg) process.stderr.write(`stress-new-tests: ${msg}\n`);
-  process.stderr.write("usage: node scripts/stress-new-tests.mjs [--base REF | --files A,B] [--runs N] [--load quiet,busy,slow] [--load-procs N] [--budget SECS] [--kinds c,rust,vitest] [--exclude A/,B/] [--no-sanitize] [--list [--github-output]]\n");
+  process.stderr.write("usage: node scripts/stress-new-tests.mjs [--base REF | --files A,B] [--runs N] [--load quiet,busy,slow] [--load-procs N] [--budget SECS] [--kinds c,rust,vitest] [--shard I/N] [--exclude A/,B/] [--no-sanitize] [--list [--github-output]]\n");
   process.exit(2);
 }
 
@@ -786,6 +801,9 @@ export function report(tally, problems, notes) {
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const p = plan(opts);
+  p.c = shardOf(p.c, opts.shard);
+  p.rust = new Map(shardOf([...p.rust], opts.shard));
+  p.vitest = shardOf(p.vitest, opts.shard);
   const any = p.c.length + p.rust.size + p.vitest.length > 0;
   if (opts.list) {
     // With --github-output, stdout is only key=value lines (it is appended to $GITHUB_OUTPUT).
