@@ -295,22 +295,24 @@ fn too_many(e: &RemoteError) -> bool {
     m.contains("[421]") || m.contains("too many") || m.contains("maximum number of")
 }
 
-/// Whether the message that ended an empty listing says the folder could not be opened. vsftpd lists
-/// a folder that may be entered but not read as an empty one, with "226 Transfer done (but failed to
-/// open directory).": an upload left that folder out and ended as done.
-fn listing_failed(message: &str) -> bool {
-    let m = message.to_ascii_lowercase();
+/// Whether a server's last words on a listing it calls done say that it could not read the folder.
+/// vsftpd lists a folder that may be entered but not read as an empty one, with "226 Transfer done
+/// (but failed to open directory).": an upload left that folder out and ended as done.
+fn says_unreadable(words: &str) -> bool {
+    let w = words.to_ascii_lowercase();
     [
-        "failed",
-        "denied",
-        "not permitted",
-        "unable to open",
+        "failed to open",
         "could not open",
+        "couldn't open",
         "cannot open",
         "can't open",
+        "unable to open",
+        "permission denied",
+        "access denied",
+        "not permitted",
     ]
     .iter()
-    .any(|w| m.contains(w))
+    .any(|k| w.contains(k))
 }
 
 fn map_err(host: &str, e: FtpError) -> RemoteError {
@@ -437,7 +439,30 @@ pub(super) async fn certificate_fingerprint(addr: &str) -> Result<String, Remote
 /// clear and ask for it.
 const IMPLICIT_FTPS_PORT: u16 = 990;
 
-async fn sign_in(t: &Target) -> Result<Ftp, RemoteError> {
+/// A signed-in session, with what a data connection made by hand needs on FTPS ([`closing_words`]):
+/// the control connection's own TLS settings, which hold the session a server wants resumed.
+struct SignedIn {
+    ftp: Ftp,
+    tls: Option<(
+        tokio_rustls::TlsConnector,
+        rustls::pki_types::ServerName<'static>,
+    )>,
+}
+
+impl std::ops::Deref for SignedIn {
+    type Target = Ftp;
+    fn deref(&self) -> &Ftp {
+        &self.ftp
+    }
+}
+
+impl std::ops::DerefMut for SignedIn {
+    fn deref_mut(&mut self) -> &mut Ftp {
+        &mut self.ftp
+    }
+}
+
+async fn sign_in(t: &Target) -> Result<SignedIn, RemoteError> {
     let addr = addr_of(&t.conn);
     let seen: Arc<StdMutex<Option<String>>> = Arc::new(StdMutex::new(None));
     let connector = |seen: &Arc<StdMutex<Option<String>>>| -> Result<_, RemoteError> {
@@ -455,9 +480,7 @@ async fn sign_in(t: &Target) -> Result<Ftp, RemoteError> {
                 provider,
             }))
             .with_no_client_auth();
-        Ok(suppaftp::tokio::AsyncRustlsConnector::from(
-            tokio_rustls::TlsConnector::from(Arc::new(config)),
-        ))
+        Ok(tokio_rustls::TlsConnector::from(Arc::new(config)))
     };
     let domain = addr.rsplit_once(':').map(|(h, _)| h).unwrap_or(&addr);
     let domain = domain
@@ -475,8 +498,20 @@ async fn sign_in(t: &Target) -> Result<Ftp, RemoteError> {
         }
     };
     let implicit = t.tls && t.conn.port == IMPLICIT_FTPS_PORT;
+    let tls = if t.tls {
+        let name = rustls::pki_types::ServerName::try_from(domain.clone())
+            .map_err(|e| RemoteError::Io(format!("{addr}: {e}")))?;
+        Some((connector(&seen)?, name))
+    } else {
+        None
+    };
+    let secure = || {
+        let tls = tls.as_ref().map(|(c, _)| c.clone());
+        tls.map(suppaftp::tokio::AsyncRustlsConnector::from)
+            .ok_or_else(|| RemoteError::Io(format!("{addr}: no TLS")))
+    };
     let mut ftp = if implicit {
-        let connecting = Ftp::connect_secure_implicit(addr.as_str(), connector(&seen)?, &domain);
+        let connecting = Ftp::connect_secure_implicit(addr.as_str(), secure()?, &domain);
         tokio::time::timeout(STEP, connecting)
             .await
             .map_err(|_| RemoteError::Unreachable(format!("{addr}: no answer after 30 s")))?
@@ -507,7 +542,7 @@ async fn sign_in(t: &Target) -> Result<Ftp, RemoteError> {
         }
     }
     if t.tls && !implicit {
-        let secured = tokio::time::timeout(STEP, ftp.into_secure(connector(&seen)?, &domain))
+        let secured = tokio::time::timeout(STEP, ftp.into_secure(secure()?, &domain))
             .await
             .map_err(|_| RemoteError::Io(format!("{addr}: no answer to TLS after 30 s")))?;
         ftp = secured.map_err(tls_failed)?;
@@ -533,7 +568,94 @@ async fn sign_in(t: &Target) -> Result<Ftp, RemoteError> {
             .map_err(|e| map_err(&addr, e))
     })
     .await?;
-    Ok(ftp)
+    Ok(SignedIn { ftp, tls })
+}
+
+/// The port of a `227` answer, `Entering Passive Mode (h1,h2,h3,h4,p1,p2)`, or of a `229`,
+/// `Entering Extended Passive Mode (|||port|)`.
+fn passive_port(answer: &str) -> Option<u16> {
+    let inside = answer.rsplit_once('(')?.1.split(')').next()?;
+    if let Some(rest) = inside.strip_prefix("|||") {
+        return rest.trim_end_matches('|').parse().ok();
+    }
+    let n: Vec<u8> = inside
+        .split(',')
+        .map(|v| v.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    (n.len() == 6).then(|| u16::from(n[4]) << 8 | u16::from(n[5]))
+}
+
+/// Runs the listing `command` once more and gives the server's last words on it, which the library
+/// does not keep. `None` when the server would not start it. After an error the session may be out of
+/// step with the server: sign in again.
+async fn closing_words(s: &mut SignedIn, command: &str) -> Result<Option<String>, FtpError> {
+    use suppaftp::Status;
+    let text = |r: suppaftp::types::Response| String::from_utf8_lossy(&r.body).trim().to_string();
+    let peer = s
+        .get_ref()
+        .await
+        .peer_addr()
+        .map_err(FtpError::ConnectionError)?;
+    let ip = peer.ip().to_canonical();
+    let (ask, code) = if ip.is_ipv4() {
+        ("PASV", Status::PassiveMode)
+    } else {
+        ("EPSV", Status::ExtendedPassiveMode)
+    };
+    let answer = match s.custom_command(ask, &[code]).await {
+        Ok(r) => text(r),
+        Err(FtpError::UnexpectedResponse(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // The server's own address and not the one it names, as for every other transfer.
+    let Some(port) = passive_port(&answer) else {
+        return Ok(None);
+    };
+    let Ok(tcp) = tokio::net::TcpStream::connect((ip, port)).await else {
+        return Ok(None);
+    };
+    let started = s
+        .custom_command(
+            command,
+            &[
+                Status::AboutToSend,
+                Status::AlreadyOpen,
+                Status::ClosingDataConnection,
+                Status::RequestedFileActionOk,
+            ],
+        )
+        .await;
+    let started = match started {
+        Ok(r) => r,
+        Err(FtpError::UnexpectedResponse(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let done = [Status::ClosingDataConnection, Status::RequestedFileActionOk];
+    if done.contains(&started.status) {
+        return Ok(Some(text(started)));
+    }
+    let mut sink = tokio::io::sink();
+    match &s.tls {
+        Some((connector, name)) => {
+            let mut data = connector
+                .connect(name.clone(), tcp)
+                .await
+                .map_err(FtpError::ConnectionError)?;
+            // Some servers close without TLS's own goodbye: what they say on the control
+            // connection is all that matters here.
+            let _ = tokio::io::copy(&mut data, &mut sink).await;
+            let _ = tokio::io::AsyncWriteExt::shutdown(&mut data).await;
+        }
+        None => {
+            let mut data = tcp;
+            let _ = tokio::io::copy(&mut data, &mut sink).await;
+        }
+    }
+    match s.read_response_in(&done).await {
+        Ok(r) => Ok(Some(text(r))),
+        Err(FtpError::UnexpectedResponse(r)) => Ok(Some(text(r))),
+        Err(e) => Err(e),
+    }
 }
 
 pub struct FtpFs {
@@ -564,7 +686,7 @@ pub struct FtpFs {
     /// The control session, for one short command at a time. An upload never holds it: it
     /// writes over a session of its own (FTP has one transfer per session), so another job on
     /// the same server is not left waiting for the whole file.
-    session: Mutex<Ftp>,
+    session: Mutex<SignedIn>,
     /// When the control session was last used ([`FtpFs::awake`]).
     used: std::sync::Mutex<std::time::Instant>,
     pages: super::Pages,
@@ -684,7 +806,10 @@ impl FtpFs {
 
     /// The control session, waited for no longer than [`CONTROL_WAIT`]: a job never sits at
     /// "running" behind another one's stuck command.
-    async fn control(&self, what: &str) -> Result<tokio::sync::MutexGuard<'_, Ftp>, RemoteError> {
+    async fn control(
+        &self,
+        what: &str,
+    ) -> Result<tokio::sync::MutexGuard<'_, SignedIn>, RemoteError> {
         let mut s = tokio::time::timeout(CONTROL_WAIT, self.session.lock())
             .await
             .map_err(|_| {
@@ -701,7 +826,7 @@ impl FtpFs {
     /// Signs in again when the control session was unused for a while and the server has closed it
     /// meanwhile, as most do after some minutes: it sits idle while a big file goes over a session
     /// of its own, and the rename that puts the file in place then failed.
-    async fn awake(&self, s: &mut Ftp) -> Result<(), RemoteError> {
+    async fn awake(&self, s: &mut SignedIn) -> Result<(), RemoteError> {
         let idle = {
             let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::replace(&mut *used, std::time::Instant::now()).elapsed()
@@ -715,7 +840,7 @@ impl FtpFs {
 
     /// Signs in once more. When the server takes no more connections, one that only waits for the
     /// next read is closed to make room.
-    async fn sign_in_again(&self) -> Result<Ftp, RemoteError> {
+    async fn sign_in_again(&self) -> Result<SignedIn, RemoteError> {
         loop {
             self.counts
                 .0
@@ -762,7 +887,7 @@ impl FtpFs {
         // browsing the server) goes over a read session rather than wait for it.
         let Ok(mut s) = self.session.try_lock() else {
             let mut side = self.side_session().await?;
-            let listed = self.list_checked(&mut side.ftp, dir).await;
+            let listed = self.list_on(&mut side.ftp, dir).await;
             if listed.is_ok() {
                 let mut idle = self.readers.lock().await;
                 if idle.len() < READ_SESSIONS {
@@ -772,30 +897,16 @@ impl FtpFs {
             return listed;
         };
         self.awake(&mut s).await?;
-        self.list_checked(&mut s, dir).await
+        self.list_on(&mut s, dir).await
     }
 
-    /// [`FtpFs::list_on`], and an empty answer to `LIST` looked at twice: an error when the server
-    /// could not open the folder ([`listing_failed`]).
-    async fn list_checked(&self, s: &mut Ftp, dir: &str) -> Result<Vec<Entry>, RemoteError> {
-        let entries = self.list_on(s, dir).await?;
-        if !entries.is_empty() || self.mlsd {
-            return Ok(entries);
+    /// [`Self::entries`], or none for a folder the server cannot read: one that only takes files in
+    /// still does, and what is asked about a single name goes on to ask for that name.
+    async fn entries_if_readable(&self, path: &str) -> Result<Vec<Entry>, RemoteError> {
+        match self.entries(path).await {
+            Err(RemoteError::Unsupported(_)) => Ok(Vec::new()),
+            other => other,
         }
-        match tokio::time::timeout(STEP, empty_for_real(s, dir)).await {
-            Ok(Emptiness::Empty) => return Ok(entries),
-            Ok(Emptiness::Unreadable(why)) => {
-                *s = self.sign_in_again().await?;
-                return Err(RemoteError::Unsupported(format!(
-                    "{}: the server can't read the folder {dir} ({why}). Check its permissions there",
-                    self.host
-                )));
-            }
-            // It doesn't say: empty, as listed.
-            Ok(Emptiness::Unsaid) | Err(_) => {}
-        }
-        *s = self.sign_in_again().await?;
-        Ok(entries)
     }
 
     /// Whether the server path `full` is a folder, asked by entering it. CWD names one exact
@@ -825,10 +936,10 @@ impl FtpFs {
     }
 
     /// The listing of `dir` (a server path) over the session `s`.
-    async fn list_on(&self, s: &mut Ftp, dir: &str) -> Result<Vec<Entry>, RemoteError> {
+    async fn list_on(&self, s: &mut SignedIn, dir: &str) -> Result<Vec<Entry>, RemoteError> {
         let host = self.host.as_str();
         let mlsd = self.mlsd;
-        timed(host, "a folder listing", async move {
+        let (entries, again) = timed(host, "a folder listing", async {
             // Into the folder, then list it with no argument (as common FTP clients do): many servers
             // (Pure-FTPd, a Keenetic router's) read a LIST/MLSD argument as a pattern, so a
             // folder named "[PS5] Hellblade [RUS text, …]" listed by its path matched nothing
@@ -862,6 +973,10 @@ impl FtpFs {
                     // follows the link). A link to a folder, or a server without SIZE, stays
                     // as listed.
                     let links = listed_links(&lines, mlsd);
+                    let again = lines.is_empty().then(|| {
+                        let command = if mlsd { "MLSD" } else { "LIST" };
+                        arg.map_or(command.to_string(), |a| format!("{command} {a}"))
+                    });
                     for name in links.iter().take(MAX_LINKS_SIZED) {
                         let full = format!("{}/{name}", dir.trim_end_matches('/'));
                         let Ok(size) = s.size(full.as_str()).await else {
@@ -872,7 +987,7 @@ impl FtpFs {
                             e.size = size as u64;
                         }
                     }
-                    Ok(entries)
+                    Ok((entries, again))
                 }
                 Err(FtpError::UnexpectedResponse(r)) if r.status.code() == 550 => {
                     Err(RemoteError::NotFound(format!("{dir} not found")))
@@ -880,63 +995,24 @@ impl FtpFs {
                 Err(e) => Err(map_err(host, e)),
             }
         })
-        .await
-    }
-}
-
-/// What a second look at a folder listed as empty found.
-enum Emptiness {
-    /// It is empty; the session goes on.
-    Empty,
-    /// The server could not open it, in its words. The session is not usable any more.
-    Unreadable(String),
-    /// Neither. The session is not usable any more.
-    Unsaid,
-}
-
-/// Lists the folder `dir` once more over `s`, with the entries every folder has (`.` and `..`): a
-/// server that shows one could open it. When there is still nothing, the server's message at the end
-/// tells; the library hands that out only by leaving the session out of step.
-async fn empty_for_real(s: &mut Ftp, dir: &str) -> Emptiness {
-    use suppaftp::Status;
-    let ends = [Status::ClosingDataConnection, Status::RequestedFileActionOk];
-    // Into it again: naming it next to an option is not something every server reads right.
-    if cwd_says(s, dir).await != Some(true) {
-        return Emptiness::Unsaid;
-    }
-    let opened = s
-        .custom_data_command("LIST -a", &[Status::AboutToSend, Status::AlreadyOpen])
-        .await;
-    let Ok((_, mut stream)) = opened else {
-        return Emptiness::Unsaid;
-    };
-    let mut shown = Vec::new();
-    // A folder with something hidden in it may be long: its first lines are enough.
-    if (&mut stream)
-        .take(64 * 1024)
-        .read_to_end(&mut shown)
-        .await
-        .is_err()
-    {
-        return Emptiness::Unsaid;
-    }
-    if shown.iter().any(|b| !b.is_ascii_whitespace()) {
-        return match stream.finish().await {
-            Ok(()) => Emptiness::Empty,
-            Err(_) => Emptiness::Unsaid,
-        };
-    }
-    let _ = tokio::io::AsyncWriteExt::shutdown(&mut stream).await;
-    match s.read_response_in(&ends).await {
-        Ok(r) => {
-            let said = String::from_utf8_lossy(&r.body).trim().to_string();
-            if listing_failed(&said) {
-                Emptiness::Unreadable(said)
-            } else {
-                Emptiness::Unsaid
+        .await?;
+        // An empty list can also be a folder this user may enter and not read. Some servers call that
+        // done all the same and say so only in their last words (vsftpd): the folder's files were
+        // then missing from a copy that ended as complete.
+        if let Some(command) = again {
+            match tokio::time::timeout(STEP, closing_words(s, &command)).await {
+                Ok(Ok(words)) => {
+                    if let Some(w) = words.filter(|w| says_unreadable(w)) {
+                        return Err(RemoteError::Unsupported(format!(
+                            "{host}: FTP permission denied: the server cannot read the folder {dir} ({w})"
+                        )));
+                    }
+                }
+                // Out of step, perhaps: the next command gets a session that is not.
+                _ => *s = self.sign_in_again().await?,
             }
         }
-        Err(_) => Emptiness::Unsaid,
+        Ok(entries)
     }
 }
 
@@ -1010,7 +1086,7 @@ type OpenTransfer = (
 
 /// A signed-in session for reads, perhaps partway through reading a file.
 struct Session {
-    ftp: Ftp,
+    ftp: SignedIn,
     open: Option<OpenTransfer>,
     _live: Live,
 }
@@ -1273,7 +1349,7 @@ impl RemoteFs for FtpFs {
         }
         let (parent, name) = split_parent(trimmed);
         if let Some(e) = self
-            .entries(parent)
+            .entries_if_readable(parent)
             .await?
             .into_iter()
             .find(|e| e.name == name)
@@ -1419,7 +1495,7 @@ impl RemoteFs for FtpFs {
     async fn rename(&self, from: &str, to: &str) -> Result<(), RemoteError> {
         let trimmed = to.trim_end_matches('/');
         let (parent, name) = split_parent(trimmed);
-        let listing = self.entries(parent).await;
+        let listing = self.entries_if_readable(parent).await;
         let probe = if listing.is_ok() {
             self.probe(trimmed).await
         } else {
@@ -2642,6 +2718,81 @@ mod tests {
         }
     }
 
+    /// A real vsftpd, the login `t`/`t`, whose home holds `game/a.bin`, `empty/` and the folder
+    /// `game/sys` with mode 711 owned by root: `PS5UPLOAD_VSFTPD_TEST=127.0.0.1:2921`, and one with
+    /// `ssl_enable` and `require_ssl_reuse`: `PS5UPLOAD_VSFTPD_TLS_TEST=127.0.0.1:2922`.
+    #[tokio::test]
+    #[ignore = "needs vsftpd; see the doc comment"]
+    async fn vsftpd_says_which_folder_it_cannot_read() {
+        for (var, tls) in [
+            ("PS5UPLOAD_VSFTPD_TEST", false),
+            ("PS5UPLOAD_VSFTPD_TLS_TEST", true),
+        ] {
+            let Ok(addr) = std::env::var(var) else {
+                continue;
+            };
+            let (host, port) = addr.split_once(':').unwrap();
+            let protocol = if tls {
+                crate::remote::store::Protocol::Ftps
+            } else {
+                crate::remote::store::Protocol::Ftp
+            };
+            let mut conn = crate::remote::store::conn("t", protocol);
+            conn.host = host.into();
+            conn.port = port.parse().unwrap();
+            conn.user = "t".into();
+            let secret = Secret::Password {
+                password: "t".into(),
+            };
+            if tls {
+                match FtpFs::connect(&conn, &secret, true).await {
+                    Err(RemoteError::HostKey { fingerprint, .. }) => {
+                        conn.host_key = Some(fingerprint)
+                    }
+                    Err(e) => panic!("{e}"),
+                    Ok(_) => panic!("an unknown certificate must not be trusted"),
+                }
+            }
+            let fs = FtpFs::connect(&conn, &secret, tls).await.unwrap();
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            for _ in 0..3 {
+                assert!(fs.list("/empty", None).await.unwrap().entries.is_empty());
+                assert_eq!(fs.list("/game", None).await.unwrap().entries.len(), 2);
+                let e = fs.walk_until("/game", 100, &stop).await.unwrap_err();
+                assert!(
+                    matches!(&e, RemoteError::Unsupported(m) if m.contains("sys")),
+                    "{e}"
+                );
+            }
+            // One sign-in: the second look left the session usable.
+            assert_eq!(fs.counters().0, 1, "tls={tls}");
+        }
+    }
+
+    #[test]
+    fn the_port_of_a_passive_answer() {
+        let at = |a| passive_port(a);
+        assert_eq!(
+            at("227 Entering Passive Mode (192,168,1,5,195,80)."),
+            Some(50000)
+        );
+        assert_eq!(
+            at("229 Entering Extended Passive Mode (|||6446|)"),
+            Some(6446)
+        );
+        for bad in [
+            "227 Entering Passive Mode",
+            "227 (1,2,3)",
+            "227 (1,2,3,4,5,999)",
+        ] {
+            assert_eq!(at(bad), None, "{bad}");
+        }
+        assert!(says_unreadable(
+            "226 Transfer done (but failed to open directory)."
+        ));
+        assert!(!says_unreadable("226 Directory send OK."));
+    }
+
     #[test]
     fn a_full_server_is_told_from_other_errors() {
         for full in [
@@ -2656,9 +2807,8 @@ mod tests {
     }
 
     /// vsftpd's way with folders: `/full` holds a file, `/empty` nothing, and `/locked` may be
-    /// entered but not read: an empty listing too, and only the message at its end tells. With
-    /// `dots`, `LIST -a` shows `.` and `..` in a folder that could be opened.
-    async fn listing_server(dots: bool) -> u16 {
+    /// entered but not read: an empty listing too, and only the message at its end tells.
+    async fn listing_server() -> u16 {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let ctl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = ctl.local_addr().unwrap().port();
@@ -2700,10 +2850,6 @@ mod tests {
                                     format!("{mode}    1 0        0               5 Nov 06 12:00 {name}\r\n")
                                 };
                                 let mut out = String::new();
-                                if arg == "-a" && dots && dir != "/locked" {
-                                    out += &row("drwxr-xr-x", ".");
-                                    out += &row("drwxr-xr-x", "..");
-                                }
                                 match dir.as_str() {
                                     "/" => {
                                         for name in ["empty", "full", "locked"] {
@@ -2721,6 +2867,9 @@ mod tests {
                                     "226 Directory send OK.".into()
                                 }
                             }
+                            "SIZE" | "MDTM" => "550 Could not get file size.".into(),
+                            "RNFR" => "350 Ready for RNTO.".into(),
+                            "RNTO" => "250 Rename successful.".into(),
                             _ => "500 Unknown command.".into(),
                         };
                         wr.write_all(format!("{reply}\r\n").as_bytes()).await.ok();
@@ -2734,28 +2883,28 @@ mod tests {
     /// 30 of 31 files were left out of an upload that ended as done.
     #[tokio::test]
     async fn a_folder_the_server_cannot_read_is_an_error_and_not_empty() {
-        for dots in [true, false] {
-            let fs = ranged_fs(listing_server(dots).await).await;
-            let signed_in = fs.counters().0;
-            assert_eq!(fs.entries("/full").await.unwrap().len(), 1);
-            assert!(fs.entries("/empty").await.unwrap().is_empty(), "{dots}");
-            assert_eq!(
-                fs.counters().0 == signed_in,
-                dots,
-                "an empty folder signs in again"
-            );
+        let fs = ranged_fs(listing_server().await).await;
+        for _ in 0..2 {
+            assert!(fs.entries("/empty").await.unwrap().is_empty());
             let e = fs.entries("/locked").await.unwrap_err();
             assert!(
-                e.to_string().contains("can't read the folder /locked"),
+                e.to_string().contains("cannot read the folder /locked"),
                 "{e}"
             );
             assert!(!super::super::pool::is_transient(&e));
-            // The connection goes on after each of them.
+            // The session is still in step with the server.
             assert_eq!(fs.entries("/full").await.unwrap().len(), 1);
-            let go = std::sync::atomic::AtomicBool::new(false);
-            let all = fs.walk_until("/", 100, &go).await.unwrap_err();
-            assert!(all.to_string().contains("/locked"), "{all}");
         }
+        assert_eq!(fs.counters().0, 1, "signed in again");
+        let go = std::sync::atomic::AtomicBool::new(false);
+        let all = fs.walk_until("/", 100, &go).await.unwrap_err();
+        assert!(all.to_string().contains("/locked"), "{all}");
+        // A folder that only takes files in still does: the name is asked for by itself.
+        assert!(matches!(
+            fs.stat("/locked/a.bin").await,
+            Err(RemoteError::NotFound(_))
+        ));
+        fs.rename("/full/a.bin", "/locked/b.bin").await.unwrap();
     }
 
     /// The ranges a streamed install asks for: `lanes` at a time, one after another through
