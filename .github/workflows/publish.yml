@@ -395,7 +395,7 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-registry-
 
       - name: Install sccache
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: sccache@0.21.0
 
@@ -1752,7 +1752,7 @@ jobs:
           cat "$RUNNER_TEMP/channel" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: ${{ steps.tag.outputs.tag }}
