@@ -1965,8 +1965,9 @@ listed here.
   network otherwise. A transfer shows which: "Via USB 2.5G adapter" or "Via console network".
 - The same Settings card shows the chip, the link speed, the address, the data it carried and
   errors; Minion's Settings shows it too, with an on/off switch.
-- The PS5 can't use the adapter for anything else (internet, PSN, installs it downloads itself):
-  only PS5Upload's transfers and Minion go through it.
+- The PS5 can't use the adapter for anything else (internet, PSN, installs it downloads itself, files
+  Minion fetches from a NAS): only what comes in from PS5Upload, and Minion's page, go through it. To
+  bring files from a NAS through the adapter, upload them from the NAS with PS5Upload on a computer.
 - Expect less than the link speed: the adapter is driven by a program on the PS5, not by the
   system, so 10G gives about 3 Gbit/s at best.
 - If it says the adapter didn't start, unplug it and plug it back in. It pauses while the PS5 rests

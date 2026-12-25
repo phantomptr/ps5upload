@@ -11524,7 +11524,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "usbnet_static_save": "저장",
 "usbnet_static_dhcp": "DHCP 사용",
 "usbnet_supported": "지원: Realtek RTL8156B (2.5G), RTL8157 (5G), RTL8159 (10G)",
-"usbnet_note": "본체 자체 네트워크는 계속 작동하며, 어댑터를 쓰지 않을 때는 언제나 그쪽을 사용합니다.",
+"usbnet_note": "본체 자체 네트워크는 계속 작동하며, 어댑터를 쓰지 않을 때는 언제나 그쪽을 사용합니다. PS5 자체는 어댑터를 사용하지 않습니다. NAS처럼 PS5가 직접 가져오는 것은 자체 네트워크로 들어옵니다.",
 "usbnet_too_old": "USB 어댑터를 사용하려면 PS5 헬퍼를 업데이트하세요.",
 "usbnet_failed": "이 PS5의 USB 어댑터를 변경하지 못했습니다: {err}",
 "usbnet_large_switch": "큰 패킷 (실험적)",

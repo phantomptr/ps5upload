@@ -11510,7 +11510,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "usbnet_static_save": "Lưu",
 "usbnet_static_dhcp": "Dùng DHCP",
 "usbnet_supported": "Được hỗ trợ: Realtek RTL8156B (2.5G), RTL8157 (5G), RTL8159 (10G)",
-"usbnet_note": "Mạng riêng của máy chơi game vẫn hoạt động và được dùng mỗi khi không dùng bộ chuyển đổi.",
+"usbnet_note": "Mạng riêng của máy chơi game vẫn hoạt động và được dùng mỗi khi không dùng bộ chuyển đổi. Bản thân PS5 không bao giờ dùng bộ chuyển đổi: những gì nó tự tải, ví dụ từ NAS, đi qua mạng riêng của nó.",
 "usbnet_too_old": "Hãy cập nhật trình trợ giúp PS5 để dùng bộ chuyển đổi USB.",
 "usbnet_failed": "Không thay đổi được bộ chuyển đổi USB trên PS5 này: {err}",
 "usbnet_large_switch": "Gói tin lớn (thử nghiệm)",

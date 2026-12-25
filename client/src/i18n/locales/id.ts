@@ -11517,7 +11517,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "usbnet_static_save": "Simpan",
 "usbnet_static_dhcp": "Gunakan DHCP",
 "usbnet_supported": "Didukung: Realtek RTL8156B (2.5G), RTL8157 (5G), RTL8159 (10G)",
-"usbnet_note": "Jaringan konsol sendiri tetap berjalan dan dipakai setiap kali adaptor tidak dipakai.",
+"usbnet_note": "Jaringan konsol sendiri tetap berjalan dan dipakai setiap kali adaptor tidak dipakai. PS5 sendiri tidak pernah memakai adaptor ini: apa yang diambilnya sendiri, misalnya dari NAS, lewat jaringannya sendiri.",
 "usbnet_too_old": "Perbarui helper PS5 untuk memakai adaptor USB.",
 "usbnet_failed": "Tidak bisa mengubah adaptor USB di PS5 ini: {err}",
 "usbnet_large_switch": "Paket besar (eksperimental)",

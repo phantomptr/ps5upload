@@ -11479,7 +11479,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "usbnet_static_save": "保存",
 "usbnet_static_dhcp": "使用 DHCP",
 "usbnet_supported": "支持：Realtek RTL8156B (2.5G)、RTL8157 (5G)、RTL8159 (10G)",
-"usbnet_note": "主机自身的网络照常工作，不使用适配器时就用它。",
+"usbnet_note": "主机自身的网络照常工作，不使用适配器时就用它。PS5 本身从不使用该适配器：它自己获取的内容（例如来自 NAS）走它自己的网络。",
 "usbnet_too_old": "请更新 PS5 助手以使用 USB 适配器。",
 "usbnet_failed": "无法更改这台 PS5 上的 USB 适配器：{err}",
 "usbnet_large_switch": "大数据包（实验性）",

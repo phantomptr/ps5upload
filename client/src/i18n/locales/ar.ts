@@ -11508,7 +11508,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "usbnet_static_save": "حفظ",
 "usbnet_static_dhcp": "استخدام DHCP",
 "usbnet_supported": "المدعومة: Realtek RTL8156B (2.5G)، RTL8157 (5G)، RTL8159 (10G)",
-"usbnet_note": "تظل شبكة الجهاز نفسه تعمل، وتُستخدم كلما لم يُستخدم المحوّل.",
+"usbnet_note": "تظل شبكة الجهاز نفسه تعمل، وتُستخدم كلما لم يُستخدم المحوّل. لا يستخدم PS5 نفسه المحوّل أبدًا: ما يجلبه بنفسه، مثلًا من جهاز NAS، يأتي عبر شبكته الخاصة.",
 "usbnet_too_old": "حدّث مساعد PS5 لاستخدام محوّل USB.",
 "usbnet_failed": "تعذّر تغيير محوّل USB على جهاز PS5 هذا: {err}",
 "usbnet_large_switch": "حزم كبيرة (تجريبي)",

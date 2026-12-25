@@ -11462,7 +11462,7 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "usbnet_static_save": "Guardar",
 "usbnet_static_dhcp": "Usar DHCP",
 "usbnet_supported": "Compatibles: Realtek RTL8156B (2.5G), RTL8157 (5G), RTL8159 (10G)",
-"usbnet_note": "La red propia de la consola sigue funcionando y se usa siempre que no se usa el adaptador.",
+"usbnet_note": "La red propia de la consola sigue funcionando y se usa siempre que no se usa el adaptador. La propia PS5 nunca usa el adaptador: lo que descarga por su cuenta, por ejemplo de un NAS, llega por su propia red.",
 "usbnet_too_old": "Actualiza el ayudante de la PS5 para usar un adaptador USB.",
 "usbnet_failed": "No se pudo cambiar el adaptador USB de esta PS5: {err}",
 "usbnet_large_switch": "Paquetes grandes (experimental)",

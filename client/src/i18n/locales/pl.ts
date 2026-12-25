@@ -11745,7 +11745,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "usbnet_static_save": "Zapisz",
 "usbnet_static_dhcp": "Użyj DHCP",
 "usbnet_supported": "Obsługiwane: Realtek RTL8156B (2.5G), RTL8157 (5G), RTL8159 (10G)",
-"usbnet_note": "Własna sieć konsoli dalej działa i jest używana zawsze, gdy karta nie jest.",
+"usbnet_note": "Własna sieć konsoli dalej działa i jest używana zawsze, gdy karta nie jest. Sama PS5 nigdy nie używa adaptera: to, co pobiera samodzielnie, na przykład z NAS-a, idzie przez jej własną sieć.",
 "usbnet_too_old": "Zaktualizuj pomocnika PS5, aby używać karty USB.",
 "usbnet_failed": "Nie udało się zmienić karty USB na tej PS5: {err}",
 "usbnet_large_switch": "Duże pakiety (eksperymentalne)",

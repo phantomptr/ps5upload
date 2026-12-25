@@ -11800,7 +11800,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "usbnet_static_save": "Mentés",
 "usbnet_static_dhcp": "DHCP használata",
 "usbnet_supported": "Támogatott: Realtek RTL8156B (2.5G), RTL8157 (5G), RTL8159 (10G)",
-"usbnet_note": "A konzol saját hálózata tovább működik, és akkor használja, amikor az adaptert nem.",
+"usbnet_note": "A konzol saját hálózata tovább működik, és akkor használja, amikor az adaptert nem. Maga a PS5 soha nem használja az adaptert: amit ő maga tölt le, például egy NAS-ról, a saját hálózatán érkezik.",
 "usbnet_too_old": "Frissítsd a PS5 segédprogramot USB-adapter használatához.",
 "usbnet_failed": "Nem sikerült módosítani az USB-adaptert ezen a PS5-ön: {err}",
 "usbnet_large_switch": "Nagy csomagok (kísérleti)",

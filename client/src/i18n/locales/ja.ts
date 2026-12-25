@@ -11526,7 +11526,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "usbnet_static_save": "保存",
 "usbnet_static_dhcp": "DHCP を使う",
 "usbnet_supported": "対応: Realtek RTL8156B (2.5G)、RTL8157 (5G)、RTL8159 (10G)",
-"usbnet_note": "本体のネットワークはそのまま使えて、アダプターを使わないときはいつもそちらを使います。",
+"usbnet_note": "本体のネットワークはそのまま使えて、アダプターを使わないときはいつもそちらを使います。PS5 本体がアダプターを使うことはありません。NAS など、PS5 が自分で取得するものは本体のネットワークを通ります。",
 "usbnet_too_old": "USB アダプターを使うには PS5 のヘルパーを更新してください。",
 "usbnet_failed": "この PS5 の USB アダプターを変更できませんでした: {err}",
 "usbnet_large_switch": "大きなパケット（試験的）",

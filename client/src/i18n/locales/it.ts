@@ -11462,7 +11462,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "usbnet_static_save": "Salva",
 "usbnet_static_dhcp": "Usa DHCP",
 "usbnet_supported": "Supportati: Realtek RTL8156B (2.5G), RTL8157 (5G), RTL8159 (10G)",
-"usbnet_note": "La rete propria della console continua a funzionare ed è usata ogni volta che l'adattatore non lo è.",
+"usbnet_note": "La rete propria della console continua a funzionare ed è usata ogni volta che l'adattatore non lo è. La PS5 stessa non usa mai l'adattatore: ciò che recupera da sola, per esempio da un NAS, arriva dalla sua rete.",
 "usbnet_too_old": "Aggiorna l'helper della PS5 per usare un adattatore USB.",
 "usbnet_failed": "Impossibile modificare l'adattatore USB su questa PS5: {err}",
 "usbnet_large_switch": "Pacchetti grandi (sperimentale)",

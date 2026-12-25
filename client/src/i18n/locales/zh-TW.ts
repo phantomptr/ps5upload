@@ -11473,7 +11473,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "usbnet_static_save": "儲存",
 "usbnet_static_dhcp": "使用 DHCP",
 "usbnet_supported": "支援：Realtek RTL8156B (2.5G)、RTL8157 (5G)、RTL8159 (10G)",
-"usbnet_note": "主機本身的網路照常運作，不使用轉接器時就用它。",
+"usbnet_note": "主機本身的網路照常運作，不使用轉接器時就用它。PS5 本身從不使用此介面卡：它自己取得的內容（例如來自 NAS）走它自己的網路。",
 "usbnet_too_old": "請更新 PS5 助手以使用 USB 轉接器。",
 "usbnet_failed": "無法變更這台 PS5 上的 USB 轉接器：{err}",
 "usbnet_large_switch": "大型封包（實驗性）",

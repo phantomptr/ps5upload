@@ -11515,7 +11515,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "usbnet_static_save": "Kaydet",
 "usbnet_static_dhcp": "DHCP kullan",
 "usbnet_supported": "Desteklenenler: Realtek RTL8156B (2.5G), RTL8157 (5G), RTL8159 (10G)",
-"usbnet_note": "Konsolun kendi ağı çalışmaya devam eder ve adaptör kullanılmadığında her zaman o kullanılır.",
+"usbnet_note": "Konsolun kendi ağı çalışmaya devam eder ve adaptör kullanılmadığında her zaman o kullanılır. PS5'in kendisi adaptörü hiç kullanmaz: kendi başına aldığı şeyler, örneğin bir NAS'tan, kendi ağı üzerinden gelir.",
 "usbnet_too_old": "USB adaptörü kullanmak için PS5 yardımcısını güncelleyin.",
 "usbnet_failed": "Bu PS5'teki USB adaptörü değiştirilemedi: {err}",
 "usbnet_large_switch": "Büyük paketler (deneysel)",
