@@ -11735,6 +11735,12 @@ static int handle_node_uninstall(runtime_state_t *state, const char *body, uint6
                  failed ? "failed" : webui_tile_result_name(result), failed ? "true" : "false", shown,
                  keep ? "true" : "false");
     fprintf(stderr, "[uninstall] %s; exiting, then deleting %s and %s\n", reply, HU_ROOT, HU_USER_ROOT);
+    {
+        /* While the file that says what the console's own value was is still there. */
+        const char *why = NULL;
+        if (hw_fan_restore_stock(&why) != 0)
+            fprintf(stderr, "[uninstall] the fan target stays until the PS5 restarts: %s\n", why ? why : "unknown");
+    }
     hu_request(keep);
     {
         int rc = mgmt_reply(MGMT_FRAME_NODE_UNINSTALL_ACK, reply, (uint64_t)n);
