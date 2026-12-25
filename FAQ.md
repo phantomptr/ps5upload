@@ -4185,8 +4185,8 @@ Network. Open **Accounts** › **Sign in to PlayStation Network (offline)**: it 
 signed-in user has an activated account, then sends earthonion's np-fake-signin and runs it on
 the PS5. **Sign in** gets the newest PS5 build from np-fake-signin's project page when you press
 it, shows its version and checksum before sending, and keeps the copy under **Payloads › Your
-payload sources**. If that download fails, get the PS5 build (`np-fake-signin-ps5.elf`) from
-[np-fake-signin's releases](https://github.com/earthonion/np-fake-signin/releases) in a browser and send it
+payload sources**. If that download fails, get the PS5 build (`np-fake-signin-ps5.elf`) of the latest
+release from [np-fake-signin's releases](https://github.com/earthonion/np-fake-signin/releases) in a browser and send it
 with **Use a file instead…** (desktop app). Nothing is sent to Sony. Restart the PS5 afterwards. Before it runs, the helper keeps a
 copy on the PS5 of every setting and file np-fake-signin changes; **Undo sign-in** on the same
 card puts them back (restart again afterwards). The same steps are in **Play › Set up**, and this
