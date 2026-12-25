@@ -16,6 +16,9 @@ int main(void) {
     unsigned n = 9;
     /* a file that isn't there: never, and it doesn't touch the count of another failure */
     CHECK(!rpc_fail_wants_line(&l, 12, 5, "fs_read_stat_failed", 100, &n) && n == 0);
+    CHECK(!rpc_fail_wants_line(&l, 12, 5, "fs_stat_errno_2", 100, &n));
+    CHECK(!rpc_fail_wants_line(&l, 12, 5, "fs_list_dir_open_errno_20", 100, &n));
+    CHECK(!rpc_fail_not_there("fs_stat_errno_28") && !rpc_fail_not_there("fs_stat_errno_13") && !rpc_fail_not_there("2"));
     /* the first is printed, its repeats are counted */
     CHECK(rpc_fail_wants_line(&l, 12, 5, "fs_read_open_failed", 100, &n) && n == 0);
     CHECK(!rpc_fail_wants_line(&l, 12, 5, "fs_read_open_failed", 101, &n));

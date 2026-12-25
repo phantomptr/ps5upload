@@ -25,13 +25,26 @@ typedef struct {
 
 #define RPC_FAIL_LOG_INIT {PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, "", 0}
 
+/* The answer for a file or folder that isn't there: fs.read's own text, or any that ends in the errno
+ * (ENOENT 2, ENOTDIR 20). */
+static inline int rpc_fail_not_there(const char *cause) {
+    static const char *const ends[] = {"_errno_2", "_errno_20"};
+    size_t n = strlen(cause), i;
+    if (strcmp(cause, "fs_read_stat_failed") == 0) return 1;
+    for (i = 0; i < sizeof ends / sizeof ends[0]; i++) {
+        size_t e = strlen(ends[i]);
+        if (n >= e && strcmp(cause + n - e, ends[i]) == 0) return 1;
+    }
+    return 0;
+}
+
 /* 1: print a line, and *skipped is how many of the last printed failure were left out since. */
 static inline int rpc_fail_wants_line(rpc_fail_log_t *l, uint16_t method, int status, const char *cause,
                                       int64_t now, unsigned *skipped) {
     int same, print;
     *skipped = 0;
     if (!cause) cause = "";
-    if (strcmp(cause, "fs_read_stat_failed") == 0) return 0;
+    if (rpc_fail_not_there(cause)) return 0;
     pthread_mutex_lock(&l->lock);
     same = l->at != 0 && l->method == method && l->status == status &&
            strncmp(l->cause, cause, sizeof l->cause - 1) == 0;
