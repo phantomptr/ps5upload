@@ -45,7 +45,6 @@
 #include "hw_temps_flight.h"
 #include "hw_bg_read.h"
 #include "fan_servo.h"
-#include "app_dump.h"
 #include "mp1_clock.h"
 #include "power_phase.h"
 #include "cpu_measure.h"
@@ -466,12 +465,10 @@ int hw_info_get_text(char *out, size_t out_cap, size_t *out_written,
             "os=%s %s\n"
             "ncpu=%d\n"
             "physmem=%llu\n"
-            "kernel_fw_version=%u\n"
-            "decrypt_supported=%d\n",
+            "kernel_fw_version=%u\n",
             model_name, serial, model_name, hw_machine,
             ostype, osrelease, ncpu, (unsigned long long)physmem,
-            (unsigned)kfw,
-            app_dump_platform.decrypt_supported ? app_dump_platform.decrypt_supported() : 0);
+            (unsigned)kfw);
         if (n < 0) n = 0;
         if ((size_t)n >= sizeof(g_hwinfo_buf)) n = sizeof(g_hwinfo_buf) - 1;
         g_hwinfo_len = (size_t)n;

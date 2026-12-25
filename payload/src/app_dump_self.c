@@ -101,8 +101,7 @@ static intptr_t pagertab_offset(uint16_t fw) {
     case 0x1200: case 0x1202: case 0x1220: case 0x1240: case 0x1260: case 0x1270: return 0xDF2860;
     case 0x1300: case 0x1320: return 0xE038D0;
     case 0x1340: case 0x1342: case 0x1360: return 0xE03910;
-    case 0x1400: case 0x1410: case 0x1420: case 0x1422: case 0x1423:
-    case 0x1440: case 0x1442: return 0xE13E00;
+    case 0x1400: case 0x1410: case 0x1420: case 0x1422: case 0x1423: return 0xE13E00;
     default: return 0;
     }
 }
@@ -135,8 +134,6 @@ static int sp_init(void) {
         if (all_kernel && kaddr_ok(g_vnodepagerops) && kaddr_ok(g_selfpagerops) &&
             g_vnodepagerops != g_selfpagerops)
             g_state = 1;
-        if (g_state == 1)
-            fprintf(stderr, "app_dump: pagertab validated (fw %04x)\n", g_fwver);
         else
             fprintf(stderr, "app_dump: pagertab entries look wrong (fw %04x); decryption is off\n", g_fwver);
     }
