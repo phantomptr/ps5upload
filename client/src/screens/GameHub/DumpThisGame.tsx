@@ -42,8 +42,9 @@ export function firstLocalRoot(roots: string[]): string {
   return roots.find((r) => r && !r.includes("://")) ?? "";
 }
 
-/** The last firmware the helper decrypts on; above it a dump is a plain copy. */
-const LAST_DECRYPT_FW = [13, 60];
+/** The last firmware the helper decrypts on (pagertab_offset in payload/src/app_dump_self.c); above it a
+ *  dump is a plain copy. */
+const LAST_DECRYPT_FW = [14, 23];
 
 /** Drives a dump can go to: USB and extended storage first, the internal drive last. */
 export function dumpDrives(vols: Volume[]): Volume[] {
