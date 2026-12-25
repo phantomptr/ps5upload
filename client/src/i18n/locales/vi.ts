@@ -8525,6 +8525,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "dump_done_line": "{n} tệp, {size}, tại {path}",
 "dump_decrypt_skipped": "Đã bỏ qua giải mã: firmware này không được hỗ trợ.",
 "dump_decrypt_counts": "{ok} đã giải mã, {bad} thất bại",
+"dump_missing_line": "Số tệp bị bỏ qua: {n}. Dữ liệu của chúng không có trên PS5 này: phần dành cho mẫu PS5 khác hoặc ngôn ngữ khác, hoặc bản tải xuống chưa xong. Tên các tệp nằm trong dump-missing.txt.",
 "dump_drive": "Ổ đĩa",
 "dump_drive_free": "Còn trống {free}",
 "dump_no_drive": "Không tìm thấy ổ đĩa",

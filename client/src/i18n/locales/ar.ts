@@ -8523,6 +8523,7 @@ library_compressed_hint: "تحتاج الصور المضغوطة إلى ShadowMo
 "dump_done_line": "{n} ملفات، {size}، في {path}",
 "dump_decrypt_skipped": "تم تخطي فك التشفير: هذا الإصدار من البرنامج الثابت غير مدعوم.",
 "dump_decrypt_counts": "{ok} تم فك تشفيرها، {bad} فشلت",
+"dump_missing_line": "الملفات المتروكة: {n}. بياناتها غير موجودة على جهاز PS5 هذا: أجزاء لطراز PS5 الآخر أو للغة أخرى، أو تنزيل لم يكتمل بعد. أسماؤها في dump-missing.txt.",
 "dump_drive": "محرك الأقراص",
 "dump_drive_free": "{free} متاحة",
 "dump_no_drive": "لم يُعثر على محرك أقراص",

@@ -8477,6 +8477,7 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "dump_done_line": "{n} 個檔案，{size}，位於 {path}",
 "dump_decrypt_skipped": "已略過解密：不支援此韌體。",
 "dump_decrypt_counts": "已解密 {ok} 個，失敗 {bad} 個",
+"dump_missing_line": "已略過的檔案：{n}。它們的資料不在這台 PS5 上：屬於另一款 PS5 機型或其他語言的部分，或尚未完成的下載。檔名請見 dump-missing.txt。",
 "dump_drive": "磁碟機",
 "dump_drive_free": "可用 {free}",
 "dump_no_drive": "找不到磁碟機",

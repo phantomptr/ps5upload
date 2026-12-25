@@ -8801,6 +8801,7 @@ library_compressed_hint: "برای اجرای ایمیج فشرده به ShadowM
 "dump_done_line": "{n} فایل، {size}، در {path}",
 "dump_decrypt_skipped": "رمزگشایی رد شد: این فریمور پشتیبانی نمی‌شود.",
 "dump_decrypt_counts": "{ok} رمزگشایی شد، {bad} ناموفق",
+"dump_missing_line": "فایل‌های کنار گذاشته‌شده: {n}. دادهٔ آن‌ها روی این PS5 نیست: بخش‌های مدل دیگر PS5 یا زبانی دیگر، یا دانلودی که هنوز تمام نشده است. نامشان در dump-missing.txt آمده است.",
 "dump_drive": "درایو",
 "dump_drive_free": "{free} آزاد",
 "dump_no_drive": "درایوی پیدا نشد",

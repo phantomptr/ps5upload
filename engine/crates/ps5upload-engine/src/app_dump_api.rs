@@ -314,14 +314,27 @@ mod to_computer {
             check_room(local, total)?;
             remove_tree(&work);
             let mut got = 0u64;
-            let mut fetch = |src: &str, into: &Path, unsafe_read: bool| -> anyhow::Result<()> {
-                std::fs::create_dir_all(into)
-                    .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", into.display()))?;
-                download(addr, src, into, unsafe_read, &op, &mut got, total)
+            // What is made on the console first: it says which files of the mounted game are not on
+            // this console (`staged`). Then the mounted game without them, and the first over it.
+            let mut fetch = |src: &str, staged: &str| -> anyhow::Result<()> {
+                let (made, mounted) = (work.join("s"), work.join("m"));
+                copy_around(
+                    &format!("{STAGE}/{staged}"),
+                    &made,
+                    &[],
+                    &mut |_| Ok(Vec::new()),
+                    &mut |s, into, kind| download(addr, s, into, kind, false, &op, &mut got, total),
+                )?;
+                let missing = missing_files(&made.join(staged))?;
+                copy_around(
+                    src,
+                    &mounted,
+                    &missing,
+                    &mut |dir| list_folder(addr, dir),
+                    &mut |s, into, kind| download(addr, s, into, kind, true, &op, &mut got, total),
+                )
             };
-            // The mounted game, then the light dump over it.
-            fetch(&mount_path(id), &work.join("m"), true)?;
-            fetch(&format!("{STAGE}/{id}-app"), &work.join("s"), false)?;
+            fetch(&mount_path(id), &format!("{id}-app"))?;
             let game = work.join("m").join(format!("{id}-app0"));
             overlay(&work.join("s").join(format!("{id}-app")), &game)?;
             let mut dlc = Vec::new();
@@ -333,12 +346,7 @@ mod to_computer {
                     );
                     continue;
                 }
-                fetch(
-                    &format!("/mnt/sandbox/pfsmnt/{name}"),
-                    &work.join("m"),
-                    true,
-                )?;
-                fetch(&format!("{STAGE}/{name}"), &work.join("s"), false)?;
+                fetch(&format!("/mnt/sandbox/pfsmnt/{name}"), name)?;
                 overlay(&work.join("s").join(name), &work.join("m").join(name))?;
                 dlc.push(name.clone());
             }
@@ -367,6 +375,8 @@ mod to_computer {
                 dlc,
                 fw: lite.fw.clone(),
                 source_bytes: 0,
+                missing: lite.missing,
+                missing_bytes: lite.missing_bytes,
             };
             write_info(&out, id, &done);
             Ok(done)
@@ -425,11 +435,83 @@ mod to_computer {
         Ok(r)
     }
 
-    /// One folder from the console into `into` (as `into/<its name>`), counting toward `total`.
+    /// The files the helper left out of a dump, as it names them beside what it made (relative to
+    /// the mounted folder). Empty when there are none, or the helper is older than the list.
+    pub(super) fn missing_files(made: &Path) -> anyhow::Result<Vec<String>> {
+        let list = made.join("dump-missing.txt");
+        match std::fs::read(&list) {
+            Ok(b) => Ok(String::from_utf8_lossy(&b)
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(anyhow::anyhow!("dump_io_failed: {}: {e}", list.display())),
+        }
+    }
+
+    /// A folder of the console's: each entry's name, and whether it is a folder.
+    fn list_folder(addr: &str, dir: &str) -> anyhow::Result<Vec<(String, bool)>> {
+        let all = crate::disk_usage::list_all(|offset| {
+            let l = ps5upload_core::fs_ops::list_dir(
+                addr,
+                dir,
+                ps5upload_core::fs_ops::ListDirOptions { offset, limit: 256 },
+            )?;
+            Ok((l.entries, l.truncated))
+        })
+        .map_err(|e| e.context(format!("dump_io_failed: listing {dir}")))?;
+        Ok(all
+            .into_iter()
+            .filter(|e| e.kind == "dir" || e.kind == "file")
+            .map(|e| (e.name, e.kind == "dir"))
+            .collect())
+    }
+
+    /// The folder `src` copied to `into/<its name>` without the files `missing` names (relative to
+    /// `src`): reading one fails, and that ended a dump of 541 GB at 85 % (#1338). A folder with
+    /// none of them is copied whole; one that holds some is copied entry by entry.
+    pub(super) fn copy_around(
+        src: &str,
+        into: &Path,
+        missing: &[String],
+        list: &mut dyn FnMut(&str) -> anyhow::Result<Vec<(String, bool)>>,
+        get: &mut dyn FnMut(&str, &Path, DownloadKind) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let made = |dir: &Path| {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| anyhow::anyhow!("dump_io_failed: {}: {e}", dir.display()))
+        };
+        made(into)?;
+        if missing.is_empty() {
+            return get(src, into, DownloadKind::Folder);
+        }
+        let here = into.join(src.rsplit('/').next().unwrap_or(src));
+        made(&here)?;
+        for (name, folder) in list(src)? {
+            let from = format!("{src}/{name}");
+            if folder {
+                let inside: Vec<String> = missing
+                    .iter()
+                    .filter_map(|m| m.strip_prefix(&name)?.strip_prefix('/'))
+                    .map(str::to_owned)
+                    .collect();
+                copy_around(&from, &here, &inside, list, get)?;
+            } else if !missing.contains(&name) {
+                get(&from, &here, DownloadKind::File)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One folder or file from the console into `into` (as `into/<its name>`), counting toward
+    /// `total`.
+    #[allow(clippy::too_many_arguments)]
     fn download(
         addr: &str,
         src: &str,
         into: &Path,
+        kind: DownloadKind,
         unsafe_read: bool,
         op: &ps5upload_ava1::copy::EngineOp,
         got: &mut u64,
@@ -449,7 +531,7 @@ mod to_computer {
             let r = ps5upload_ava1::download::to_local(
                 addr,
                 src,
-                DownloadKind::Folder,
+                kind,
                 into,
                 unsafe_read,
                 *uuid::Uuid::new_v4().as_bytes(),
@@ -635,6 +717,68 @@ mod tests {
             to_computer::work_dir(&d, "PPSA01234"),
             d.join(".PPSA01234-app.ps5upload-dump")
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #1338: a file whose data is not on the console is never asked for; folders without one are
+    /// still copied whole.
+    #[test]
+    fn a_dump_copies_around_files_that_are_not_on_the_console() {
+        let d = std::env::temp_dir().join(format!("p5u-dump-around-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let made = d.join("s/PPSA01234-app");
+        std::fs::create_dir_all(&made).unwrap();
+        assert!(to_computer::missing_files(&made).unwrap().is_empty());
+        std::fs::write(
+            made.join("dump-missing.txt"),
+            "pack/core_bvh8/core_bvh8.rpf\npack/x.rpf\n",
+        )
+        .unwrap();
+        let missing = to_computer::missing_files(&made).unwrap();
+        let run = |missing: &[String]| {
+            let mut got = Vec::new();
+            to_computer::copy_around(
+                "/m/G-app0",
+                &d.join("m"),
+                missing,
+                &mut |dir| {
+                    let l: &[(&str, bool)] = match dir {
+                        "/m/G-app0" => &[("eboot.bin", false), ("pack", true), ("packs", true)],
+                        "/m/G-app0/pack" => &[
+                            ("core_bvh4", true),
+                            ("core_bvh8", true),
+                            ("x.rpf", false),
+                            ("y.rpf", false),
+                        ],
+                        "/m/G-app0/pack/core_bvh8" => &[("core_bvh8.rpf", false)],
+                        other => panic!("{other} is not to be listed"),
+                    };
+                    Ok(l.iter().map(|(n, f)| (n.to_string(), *f)).collect())
+                },
+                &mut |src, into, kind| {
+                    let into = into
+                        .strip_prefix(&d)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    got.push(format!("{src} {into} {}", kind == ps5upload_core::download::DownloadKind::Folder));
+                    Ok(())
+                },
+            )
+            .unwrap();
+            got
+        };
+        assert_eq!(
+            run(&missing),
+            [
+                "/m/G-app0/eboot.bin m/G-app0 false",
+                "/m/G-app0/pack/core_bvh4 m/G-app0/pack true",
+                "/m/G-app0/pack/y.rpf m/G-app0/pack false",
+                "/m/G-app0/packs m/G-app0 true",
+            ]
+        );
+        assert!(d.join("m/G-app0/pack/core_bvh8").is_dir());
+        assert_eq!(run(&[]), ["/m/G-app0 m true"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

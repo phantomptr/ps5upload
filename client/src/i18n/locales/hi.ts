@@ -8536,6 +8536,7 @@ library_compressed_hint: "संपीड़ित इमेज चलाने 
 "dump_done_line": "{n} फ़ाइलें, {size}, {path} में",
 "dump_decrypt_skipped": "डिक्रिप्शन छोड़ा गया: यह फ़र्मवेयर समर्थित नहीं है।",
 "dump_decrypt_counts": "{ok} डिक्रिप्ट, {bad} विफल",
+"dump_missing_line": "छोड़ी गई फ़ाइलें: {n}। इनका डेटा इस PS5 पर नहीं है: दूसरे PS5 मॉडल या किसी और भाषा के हिस्से, या अधूरा डाउनलोड। इनके नाम dump-missing.txt में हैं।",
 "dump_drive": "ड्राइव",
 "dump_drive_free": "{free} खाली",
 "dump_no_drive": "कोई ड्राइव नहीं मिली",

@@ -8477,6 +8477,7 @@ library_compressed_hint: "Для запуска сжатых образов ну
 "dump_done_line": "{n} файлов, {size}, в {path}",
 "dump_decrypt_skipped": "Расшифровка пропущена: эта прошивка не поддерживается.",
 "dump_decrypt_counts": "Расшифровано: {ok}, ошибок: {bad}",
+"dump_missing_line": "Пропущено файлов: {n}. Их данных нет на этой PS5: это части для другой модели PS5 или другого языка либо незавершённая загрузка. Их имена — в dump-missing.txt.",
 "dump_drive": "Диск",
 "dump_drive_free": "Свободно {free}",
 "dump_no_drive": "Диск не найден",

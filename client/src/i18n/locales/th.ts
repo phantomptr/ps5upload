@@ -8529,6 +8529,7 @@ library_compressed_hint: "อิมเมจที่บีบอัดต้อ
 "dump_done_line": "{n} ไฟล์, {size}, ใน {path}",
 "dump_decrypt_skipped": "ข้ามการถอดรหัส: ไม่รองรับเฟิร์มแวร์นี้",
 "dump_decrypt_counts": "ถอดรหัสแล้ว {ok}, ล้มเหลว {bad}",
+"dump_missing_line": "ไฟล์ที่ข้ามไป: {n} ข้อมูลของไฟล์เหล่านี้ไม่อยู่ใน PS5 เครื่องนี้: เป็นส่วนสำหรับ PS5 รุ่นอื่นหรือภาษาอื่น หรือการดาวน์โหลดที่ยังไม่เสร็จ ดูชื่อได้ใน dump-missing.txt",
 "dump_drive": "ไดรฟ์",
 "dump_drive_free": "ว่าง {free}",
 "dump_no_drive": "ไม่พบไดรฟ์",

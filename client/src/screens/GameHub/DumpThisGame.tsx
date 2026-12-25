@@ -212,6 +212,15 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
                 ))}
         </p>
       )}
+      {job.state === "done" && !!job.result?.missing && (
+        <p className="break-words text-xs text-[var(--color-warn)]" data-testid="dump-missing">
+          {tr(
+            "dump_missing_line",
+            { n: job.result.missing },
+            `Files left out: ${job.result.missing}. Their data isn't on this PS5: parts for the other PS5 model or another language, or a download that hasn't finished. dump-missing.txt names them.`,
+          )}
+        </p>
+      )}
       {err && (
         <p className="break-words text-xs text-[var(--color-bad)]">
           {tr(err.key, undefined, err.fallback)}

@@ -8523,6 +8523,7 @@ library_compressed_hint: "সংকুচিত ইমেজ চালাতে 
 "dump_done_line": "{n}টি ফাইল, {size}, {path}-এ",
 "dump_decrypt_skipped": "ডিক্রিপশন বাদ দেওয়া হয়েছে: এই ফার্মওয়্যার সমর্থিত নয়।",
 "dump_decrypt_counts": "{ok}টি ডিক্রিপ্ট, {bad}টি ব্যর্থ",
+"dump_missing_line": "বাদ দেওয়া ফাইল: {n}। এগুলোর ডেটা এই PS5-এ নেই: অন্য PS5 মডেল বা অন্য ভাষার অংশ, অথবা এখনও শেষ না হওয়া ডাউনলোড। নামগুলো dump-missing.txt-এ আছে।",
 "dump_drive": "ড্রাইভ",
 "dump_drive_free": "{free} খালি",
 "dump_no_drive": "কোনো ড্রাইভ পাওয়া যায়নি",

@@ -27,6 +27,8 @@ export interface AppDumpResult {
   decrypt_skipped: string;
   dlc: string[];
   fw: string;
+  /** Files the game lists whose data is not on the PS5: left out, named in dump-missing.txt. */
+  missing?: number;
 }
 
 /** Dump an installed game to a drive on the console. The engine starts the game first when it
@@ -58,6 +60,7 @@ export async function appDump(transferAddr: string, req: AppDumpRequest, opId: n
     decrypt_skipped: out.decrypt_skipped ?? "",
     dlc: out.dlc ?? [],
     fw: out.fw ?? "",
+    missing: out.missing ?? 0,
   };
 }
 

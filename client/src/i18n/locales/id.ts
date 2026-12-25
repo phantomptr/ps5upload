@@ -8532,6 +8532,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "dump_done_line": "{n} berkas, {size}, di {path}",
 "dump_decrypt_skipped": "Dekripsi dilewati: firmware ini tidak didukung.",
 "dump_decrypt_counts": "{ok} didekripsi, {bad} gagal",
+"dump_missing_line": "File yang dilewati: {n}. Datanya tidak ada di PS5 ini: bagian untuk model PS5 lain atau bahasa lain, atau unduhan yang belum selesai. Namanya ada di dump-missing.txt.",
 "dump_drive": "Penyimpanan",
 "dump_drive_free": "{free} kosong",
 "dump_no_drive": "Drive tidak ditemukan",

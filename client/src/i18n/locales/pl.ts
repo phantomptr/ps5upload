@@ -8760,6 +8760,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "dump_done_line": "{n} plików, {size}, w {path}",
 "dump_decrypt_skipped": "Pominięto odszyfrowanie: ten firmware nie jest obsługiwany.",
 "dump_decrypt_counts": "Odszyfrowano {ok}, błędy: {bad}",
+"dump_missing_line": "Pominięte pliki: {n}. Ich danych nie ma na tej PS5: to części dla innego modelu PS5 lub innego języka albo nieukończone pobieranie. Ich nazwy są w pliku dump-missing.txt.",
 "dump_drive": "Dysk",
 "dump_drive_free": "Wolne: {free}",
 "dump_no_drive": "Nie znaleziono dysku",

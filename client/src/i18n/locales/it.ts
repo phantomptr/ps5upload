@@ -8477,6 +8477,7 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "dump_done_line": "{n} file, {size}, in {path}",
 "dump_decrypt_skipped": "Decrittazione saltata: questo firmware non è supportato.",
 "dump_decrypt_counts": "{ok} decriptati, {bad} non riusciti",
+"dump_missing_line": "File tralasciati: {n}. I loro dati non sono su questa PS5: parti per l'altro modello di PS5 o per un'altra lingua, oppure un download non terminato. I nomi sono in dump-missing.txt.",
 "dump_drive": "Unità",
 "dump_drive_free": "{free} liberi",
 "dump_no_drive": "Nessuna unità trovata",

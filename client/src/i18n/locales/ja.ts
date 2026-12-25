@@ -8541,6 +8541,7 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "dump_done_line": "{n} 個のファイル、{size}、{path}",
 "dump_decrypt_skipped": "復号をスキップしました：このファームウェアには対応していません。",
 "dump_decrypt_counts": "{ok} 件復号、{bad} 件失敗",
+"dump_missing_line": "除外したファイル: {n}。データがこの PS5 にありません。別の PS5 モデルや別の言語向けの部分か、終わっていないダウンロードです。名前は dump-missing.txt にあります。",
 "dump_drive": "ドライブ",
 "dump_drive_free": "空き {free}",
 "dump_no_drive": "ドライブが見つかりません",

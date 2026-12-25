@@ -502,6 +502,15 @@
           "fw": {
             "type": "string"
           },
+          "missing": {
+            "description": "Files the game lists whose data is not on this console (parts for the other PS5 model or\nanother language, or still downloading). Left out; `dump-missing.txt` in the dump names them.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "missing_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "path": {
             "type": "string"
           },

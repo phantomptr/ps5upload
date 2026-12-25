@@ -495,7 +495,7 @@ See [`TESTING.md`](TESTING.md) for the full workflow, and [`CONTRIBUTING.md`](CO
   controllers and the microphone in a browser need an `https://` page: open
   `https://<its IP>:19114/` (the engine's own certificate; the browser warns once, see the FAQ).
 - **PS5 firmware:** 1.00 through 14.42 on every model; one payload binary for all. Tested on
-  5.10, 9.60 and 13.60. On 14.42 a user confirmed that the helper starts and connects. In practice the limit is your jailbreak's ELF loader on port 9021.
+  5.10, 9.60 and 13.60. On 14.42 a user confirmed uploads, a package install and the list of saves. In practice the limit is your jailbreak's ELF loader on port 9021.
 
 Fake package install needs live kernel patches (kstuff / fpkg-enable) on the console; where
 they are missing the app says so instead of reporting a false success.

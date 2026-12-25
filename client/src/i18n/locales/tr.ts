@@ -8530,6 +8530,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "dump_done_line": "{n} dosya, {size}, {path} içinde",
 "dump_decrypt_skipped": "Şifre çözme atlandı: bu yazılım sürümü desteklenmiyor.",
 "dump_decrypt_counts": "{ok} çözüldü, {bad} başarısız",
+"dump_missing_line": "Atlanan dosyalar: {n}. Verileri bu PS5'te yok: diğer PS5 modeline veya başka bir dile ait parçalar ya da bitmemiş bir indirme. Adları dump-missing.txt dosyasında.",
 "dump_drive": "Sürücü",
 "dump_drive_free": "{free} boş",
 "dump_no_drive": "Sürücü bulunamadı",

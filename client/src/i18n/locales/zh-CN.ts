@@ -8483,6 +8483,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "dump_done_line": "{n} 个文件，{size}，位于 {path}",
 "dump_decrypt_skipped": "已跳过解密：不支持此固件。",
 "dump_decrypt_counts": "已解密 {ok} 个，失败 {bad} 个",
+"dump_missing_line": "已略过的文件：{n}。它们的数据不在这台 PS5 上：属于另一款 PS5 机型或其他语言的部分，或尚未完成的下载。文件名见 dump-missing.txt。",
 "dump_drive": "驱动器",
 "dump_drive_free": "可用 {free}",
 "dump_no_drive": "未找到驱动器",

@@ -8815,6 +8815,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "dump_done_line": "{n} fájl, {size}, itt: {path}",
 "dump_decrypt_skipped": "Visszafejtés kihagyva: ez a firmware nem támogatott.",
 "dump_decrypt_counts": "{ok} visszafejtve, {bad} sikertelen",
+"dump_missing_line": "Kihagyott fájlok: {n}. Az adataik nincsenek ezen a PS5-ön: a másik PS5-modellhez vagy egy másik nyelvhez tartozó részek, vagy egy be nem fejezett letöltés. A nevük a dump-missing.txt fájlban van.",
 "dump_drive": "Meghajtó",
 "dump_drive_free": "{free} szabad",
 "dump_no_drive": "Nem található meghajtó",
