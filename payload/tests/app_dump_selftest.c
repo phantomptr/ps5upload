@@ -648,6 +648,58 @@ static void test_missing(void) {
     app_dump_platform = keep;
 }
 
+/* A PS4 game and its update share a folder: the list keeps what each of them lacks. */
+static void test_missing_with_patch(void) {
+    int (*real)(const char *, uint64_t) = app_dump_absent;
+    app_dump_args_t a = args("CUSA00003", "ps4m", 0, 0, 0);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    char buf[512];
+    put_str("root/mnt/sandbox/pfsmnt/CUSA00003-app0/eboot.bin", "GAME");
+    put_str("root/mnt/sandbox/pfsmnt/CUSA00003-app0/big.dat", "gone");
+    put_str("root/mnt/sandbox/pfsmnt/CUSA00003-patch0/data.bin", "NEW");
+    app_dump_absent = fake_absent;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && r.missing == 1);
+    CHECK(get("ps4m/CUSA00003/dump-missing.txt", buf, sizeof buf) == 8 && !strcmp(buf, "big.dat\n"));
+    put_str("root/mnt/sandbox/pfsmnt/CUSA00003-patch0/libc.prx", "gone too");
+    a = args("CUSA00003", "ps4m2", 0, 0, 0);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && r.missing == 2);
+    CHECK(get("ps4m2/CUSA00003/dump-missing.txt", buf, sizeof buf) == 17 && !strcmp(buf, "big.dat\nlibc.prx\n"));
+    app_dump_absent = real;
+}
+
+static ino_t g_hole_ino;
+static ssize_t hole_pread(int fd, void *buf, size_t n, off_t off) {
+    struct stat st;
+    if (fstat(fd, &st) == 0 && st.st_ino == g_hole_ino) {
+        errno = 0x5f;
+        return -1;
+    }
+    return pread(fd, buf, n, off);
+}
+
+/* A part that is missing between two looks shows only when the file is copied: left out then too. */
+static void test_missing_found_late(void) {
+    app_dump_args_t a = args(PS5_ID, "late", 0, 0, 1);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    struct stat st;
+    char buf[512];
+    path_of(buf, sizeof buf, "root/mnt/sandbox/pfsmnt/" PS5_ID "-app0/data/big.dat");
+    CHECK(stat(buf, &st) == 0);
+    g_hole_ino = st.st_ino;
+    ad_pread = hole_pread;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    ad_pread = pread;
+    CHECK(r.missing == 1 && r.missing_bytes == (uint64_t)st.st_size && p.files == p.total_files);
+    CHECK(!exists("late/" PS5_ID "-app/data/big.dat") && exists("late/" PS5_ID "-app/eboot.bin"));
+    CHECK(get("late/" PS5_ID "-app/dump-missing.txt", buf, sizeof buf) == 13 && !strcmp(buf, "data/big.dat\n"));
+    CHECK(get("late/" PS5_ID "-app/dump-info.json", buf, sizeof buf) > 0 && strstr(buf, "\"missing\":1,"));
+}
+
 static void test_elf2fself(void) {
     uint8_t elf[0x100];
     ad_ehdr_t *eh = (ad_ehdr_t *)elf;
@@ -793,6 +845,8 @@ int main(void) {
     test_decrypt();
     test_lite();
     test_missing();
+    test_missing_with_patch();
+    test_missing_found_late();
     test_elf2fself();
     test_ps4_dump();
     test_ps4_dump_with_patch();

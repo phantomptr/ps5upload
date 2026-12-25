@@ -155,10 +155,12 @@ int ad_pwrite_all(int fd, const void *buf, size_t n, off_t off) {
     return 0;
 }
 
+ssize_t (*ad_pread)(int fd, void *buf, size_t n, off_t off) = pread;
+
 int ad_pread_all(int fd, void *buf, size_t n, off_t off) {
     uint8_t *p = buf;
     while (n) {
-        ssize_t r = pread(fd, p, n, off);
+        ssize_t r = ad_pread(fd, p, n, off);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) {
             if (r == 0) errno = EIO; /* the file ended early */
@@ -392,6 +394,7 @@ typedef struct {
     int decrypt_on; /* decrypt asked and this firmware can */
     int fself_on;
     const char *root_out; /* the folder decrypted/ goes under */
+    const char *list_out; /* the folder of the title or DLC being copied: dump-missing.txt is in it */
 } dump_t;
 
 /* snprintf that may cut its output short on purpose (a message, a name already bounded). */
@@ -489,25 +492,55 @@ static int list_missing(const app_dump_hooks_t *h, const char *dir, const char *
     return rc;
 }
 
-/* <out>/dump-missing.txt for the title or DLC mounted at `src`; none when nothing is missing.
- * The engine copies around the files it names, so a list that cannot be written is an error. */
+/* <out>/dump-missing.txt for the title or DLC mounted at `src`; none when nothing is missing. It is
+ * added to: a PS4 game and its update go to one folder. The engine copies around the files it names,
+ * so a list that cannot be written is an error. */
 static int write_missing(dump_t *d, const char *src, const char *out) {
     char path[APP_DUMP_PATH_MAX];
     unsigned n = 0;
+    struct stat st;
     FILE *f;
     int fd, rc;
+    d->list_out = out;
     if (!d->r->missing) return 0;
     if (join(path, sizeof path, out, "dump-missing.txt") != 0) return fail_io(d, "path", out);
-    if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) return fail_io(d, "open", path);
-    if (!(f = fdopen(fd, "w"))) {
+    if ((fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644)) < 0) return fail_io(d, "open", path);
+    if (!(f = fdopen(fd, "a"))) {
         close(fd);
         return fail_io(d, "open", path);
     }
     rc = list_missing(d->h, src, "", 0, f, &n);
     if (fclose(f) != 0 && rc == 0) rc = -1;
     if (rc == -1) return fail_io(d, "write", path);
-    if (rc == 0 && n == 0) (void)unlink(path);
+    if (rc == 0 && stat(path, &st) == 0 && st.st_size == 0) (void)unlink(path);
     return rc;
+}
+
+/* A file whose copy met a part that is not on the PS5 (absent_on_console only looks every so often):
+ * the piece goes, and it is listed with the others. 0, or -1 (cause set). */
+static int left_out_late(dump_t *d, const char *src, const char *dst, uint64_t size) {
+    char path[APP_DUMP_PATH_MAX];
+    size_t n = strlen(d->list_out);
+    FILE *f;
+    int fd, bad;
+    (void)unlink(dst);
+    if (join(path, sizeof path, d->list_out, "dump-missing.txt") != 0) return fail_io(d, "path", dst);
+    if ((fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644)) < 0) return fail_io(d, "open", path);
+    if (!(f = fdopen(fd, "a"))) {
+        close(fd);
+        return fail_io(d, "open", path);
+    }
+    bad = fprintf(f, "%s\n", dst + n + 1) < 0;
+    if (fclose(f) != 0 || bad) return fail_io(d, "write", path);
+    fprintf(stderr, "app_dump: %s: a part is not on this PS5; left out\n", src);
+    d->r->missing++;
+    d->r->missing_bytes += size;
+    return 0;
+}
+
+static int under(const char *path, const char *dir) {
+    size_t n = strlen(dir);
+    return !strncmp(path, dir, n) && path[n] == '/' && path[n + 1];
 }
 
 /* One file. 0, -1 (cause set), -2 cancelled. */
@@ -525,6 +558,11 @@ static int copy_file(dump_t *d, const char *src, const char *dst, int track) {
         return fail_io(d, "stat", src);
     }
     rc = ad_copy_range(fd, 0, (uint64_t)st.st_size, dst, d->h, track);
+    if (rc == -1 && errno == AD_ENOBLK && track && d->list_out && under(dst, d->list_out)) {
+        close(fd);
+        ad_add(d->h, 1, 0);
+        return left_out_late(d, src, dst, (uint64_t)st.st_size);
+    }
     close(fd);
     if (rc == -1) return fail_io(d, "copy", dst);
     if (rc == 0) {
