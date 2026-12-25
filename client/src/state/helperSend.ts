@@ -29,6 +29,9 @@ export interface HelperSendState {
   /** Held back for a moment rather than failed: it can go at `until`, and nothing sends it then
    *  by itself. The step counts down and its button works again (components/HelperSendStatus). */
   hold?: HelperSendHold;
+  /** The running helper was kept because the PS5's loader can't be reached from here (#1335, #1353):
+   *  the step offers to update the copy an autoloader starts instead. */
+  kept?: boolean;
   /** The helper runs, and wants this app to pair first: pairing is what comes next. */
   needsPairing?: boolean;
 }
@@ -128,7 +131,7 @@ export async function runHelperSend<P extends HelperProbe>(
   const startedAtMs = Date.now();
   const busy = (phase: HelperSendPhase, msg: string) =>
     store.put(host, { state: "busy", phase, msg, startedAtMs });
-  const fail = (msg: string, forceable = false, needsPairing = false): HelperSendResult => {
+  const fail = (msg: string, forceable = false, needsPairing = false, kept = false): HelperSendResult => {
     deps.setProbing(host, false);
     store.put(host, {
       state: "fail",
@@ -137,6 +140,7 @@ export async function runHelperSend<P extends HelperProbe>(
       startedAtMs,
       ...(forceable ? { forceable } : {}),
       ...(needsPairing ? { needsPairing } : {}),
+      ...(kept ? { kept } : {}),
     });
     return "fail";
   };
@@ -155,7 +159,8 @@ export async function runHelperSend<P extends HelperProbe>(
     // refusal a person may override carries `forceable`): no new helper to wait for.
     const msg = e instanceof Error ? e.message : String(e);
     const forceable = (e as { forceable?: unknown } | null)?.forceable === true;
-    return fail(isEngineUnreachable(msg) ? text.engineUnreachable(msg) : (helperKeptText(msg) ?? msg), forceable);
+    const kept = helperKeptText(msg);
+    return fail(isEngineUnreachable(msg) ? text.engineUnreachable(msg) : (kept ?? msg), forceable, false, !!kept);
   }
   busy("waiting", text.waiting);
   // The last raw probe error, so a timeout can say why the helper looks dead.

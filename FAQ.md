@@ -3173,6 +3173,9 @@ ps5upload. In order:
    Start the standard `elfldr` (from ps5-payload-dev) in Payload Manager, then press **Send helper**.
    To keep it after a restart, put it at the end of Payload Manager's autoload list. Port 9021 is
    then open to your home network.
+   If yours doesn't and an older helper runs, press **Update for the next restart** under the message
+   (from 14.0.6): it replaces the helper file your autoloader starts and keeps the old one beside it.
+   Then restart the PS5.
 2. **Is 9021 your loader's port?** `elfldr` uses 9021; some bundles use another port or have no
    loader. If yours differs, set it in **Payloads → Send payload**.
 3. **Did it start?** Autoloaders silently skip failed payloads. Re-run the jailbreak and watch for

@@ -5,6 +5,7 @@ import { bundledPayloadPath, fsListDir, fsReadPreview, helperReplaceCopy } from 
 import { getAppVersion } from "../lib/appVersion";
 import {
   refreshStoredCopies,
+  updateStoredCopies,
   type CopyDeps,
   type CopyResult,
   type ReplaceDeps,
@@ -22,7 +23,7 @@ export const liveCopyDeps: CopyDeps = {
   readText: async (host, path) => decodeBase64Text((await fsReadPreview(host, path, 64 * 1024)).base64),
 };
 
-function liveReplaceDeps(): ReplaceDeps {
+function liveReplaceDeps(keepPrevious = false): ReplaceDeps {
   // The desktop app replaces with the very file it just sent; the browser build has none,
   // and the engine uses its own bundled helper.
   let local: Promise<string | null> | null = null;
@@ -33,7 +34,9 @@ function liveReplaceDeps(): ReplaceDeps {
     replace: async (host, path) =>
       // "Load the helper at boot" keeps its own copy, with the previous one beside it
       // (lib/helperAtBoot): writing over it here would lose the copy to fall back to.
-      isBootCopy(host, path) ? "unchanged" : helperReplaceCopy(host, path, await localPath()),
+      isBootCopy(host, path) && !keepPrevious
+        ? "unchanged"
+        : helperReplaceCopy(host, path, await localPath(), keepPrevious),
   };
 }
 
@@ -53,6 +56,13 @@ export async function updateHelperCopiesAfterSend(
     if (n.level === "warning" && !firstFailureNotice(host, `${version ?? ""}|${n.body}`)) return;
     pushNotification(n.level, n.title, { body: n.body });
   });
+}
+
+/** For a PS5 whose loader takes nothing from the network (#1335, #1353): the copies its autoloader
+ *  starts are brought up to this app's helper through the one that runs, each with the old one kept
+ *  beside it. Nothing that runs is replaced; the new helper starts when the PS5 restarts. */
+export async function updateHelperForRestart(host: string): Promise<CopyResult[]> {
+  return updateStoredCopies(host, liveReplaceDeps(true));
 }
 
 const failuresSaid = new Set<string>();

@@ -366,14 +366,13 @@ mod tests {
                 ignore.lines().any(|line| line == format!("!{file}")),
                 "{file} in .dockerignore"
             );
-            for dockerfile in [include_str!("../../../../Dockerfile")] {
-                assert!(
-                    dockerfile
-                        .lines()
-                        .any(|line| line.starts_with("COPY ") && line.contains(file)),
-                    "{file} in a Dockerfile"
-                );
-            }
+            let dockerfile = include_str!("../../../../Dockerfile");
+            assert!(
+                dockerfile
+                    .lines()
+                    .any(|line| line.starts_with("COPY ") && line.contains(file)),
+                "{file} in a Dockerfile"
+            );
         }
         assert!(AUTOMATION_GUIDE.contains("Remote Play automation"));
     }

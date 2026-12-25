@@ -88,6 +88,9 @@ updates:
     ignore:
       - dependency-name: "typescript"
         versions: [">=7.0.0"]
+      # 2.0 came with 20 releases in five days and 16 times the size; we only take screenshots with it.
+      - dependency-name: "html-to-image"
+        versions: [">=2.0.0"]
     groups:
       frontend:
         patterns: ["*"]

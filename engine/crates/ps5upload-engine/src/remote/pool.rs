@@ -254,10 +254,13 @@ pub fn retrying(
     })
 }
 
+/// An open file, and the session it was opened on.
+type Opened = (Arc<dyn RemoteFile>, Option<Weak<dyn RemoteFs>>);
+
 struct Retrying {
     size: u64,
     /// The file, and the session it was opened on.
-    inner: Mutex<(Arc<dyn RemoteFile>, Option<Weak<dyn RemoteFs>>)>,
+    inner: Mutex<Opened>,
     pool: Arc<Pool>,
     store: Arc<Store>,
     id: String,
@@ -266,7 +269,7 @@ struct Retrying {
 }
 
 impl Retrying {
-    fn current(&self) -> (Arc<dyn RemoteFile>, Option<Weak<dyn RemoteFs>>) {
+    fn current(&self) -> Opened {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }

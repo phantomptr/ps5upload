@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { Button } from "./Button";
 import { helperSendFor, useHelperSendStore, type HelperSendState } from "../state/helperSend";
 import { sendHelperTo, sendHoldText } from "../state/helperSendRuntime";
+import { updateHelperForRestart } from "../state/helperStoredCopiesRuntime";
+import { getAppVersion } from "../lib/appVersion";
 import { useTr, type Translator } from "../state/lang";
 
 /** What a console's helper send says right now. A send held back for a moment counts down, and is
@@ -57,6 +59,7 @@ export function HelperSendStatus({
       >
         {send.msg}
       </p>
+      {send.state === "fail" && send.kept ? <HelperForRestart host={host} size={size} /> : null}
       {send.state === "fail" && send.forceable ? (
         <Button
           variant="secondary"
@@ -67,6 +70,80 @@ export function HelperSendStatus({
         >
           {tr("helper_send_anyway", undefined, "Send anyway")}
         </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** "Update for the next restart": the loader takes nothing from this device, so the copy the PS5's
+ *  autoloader starts is replaced instead, as people did by hand (#1335, #1353). */
+function HelperForRestart({ host, size }: { host: string; size: "sm" | "md" }) {
+  const tr = useTr();
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setSaid(null);
+    const version = (await getAppVersion().catch(() => null)) ?? "";
+    const results = await updateHelperForRestart(host).catch(() => []);
+    const failed = results.filter((r) => r.status === "failed");
+    if (failed.length) {
+      setSaid({
+        bad: true,
+        text: tr(
+          "helper_restart_failed",
+          { error: [...new Set(failed.map((r) => `${r.copy.path}: ${r.error ?? "?"}`))].join("; ") },
+          "Couldn't replace the helper file on the PS5. The old one stays as it is. ({error})",
+        ),
+      });
+    } else if (results.length) {
+      setSaid({
+        bad: false,
+        text: tr(
+          "helper_restart_done",
+          { version },
+          "Done. Restart the PS5 when it suits you and run your jailbreak as usual: it then starts helper v{version}. The old file is kept beside it.",
+        ),
+      });
+    } else {
+      setSaid({
+        bad: true,
+        text: tr(
+          "helper_restart_none",
+          { version },
+          "No helper file was found in an autoloader on this PS5. Put ps5upload-{version}.elf from the release page into your autoloader yourself, then restart the PS5.",
+        ),
+      });
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="mt-2" data-testid="helper-for-restart">
+      <Button
+        variant="secondary"
+        size={size}
+        className="max-w-full"
+        loading={busy}
+        disabled={busy}
+        onClick={() => void run()}
+        title={tr(
+          "helper_restart_hint",
+          undefined,
+          "Replaces the helper file your PS5's autoloader starts. Nothing that runs now is touched.",
+        )}
+        data-testid="helper-for-restart-button"
+      >
+        {tr("helper_restart_action", undefined, "Update for the next restart")}
+      </Button>
+      {said ? (
+        <p
+          role={said.bad ? "alert" : "status"}
+          className={`mt-2 break-words text-xs leading-relaxed ${
+            said.bad ? "text-[var(--color-bad)]" : "text-[var(--color-muted)]"
+          }`}
+        >
+          {said.text}
+        </p>
       ) : null}
     </div>
   );
