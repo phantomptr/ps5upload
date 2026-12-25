@@ -74,6 +74,7 @@ import {
 } from "../../api/ps5";
 import { formatDate } from "../../lib/formatDate";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { useOnChange } from "../../lib/useOnChange";
 
 /** Hardware Monitor tab — live sensor + uptime view.
  *  The payload side is in payload/src/hw_info.c with
@@ -381,7 +382,8 @@ export default function HardwareScreen() {
   // model/serial/temps render under the new console's name, and worse,
   // the infoRef shadow means the NEW console's static info would never
   // be fetched at all (refresh skips HW_INFO once infoRef is non-null).
-  useEffect(() => {
+  // Coming back to the page keeps them: the sensors are read only when asked for.
+  useOnChange(host, () => {
     infoRef.current = null;
     setInfo(null);
     setTemps(null);
@@ -391,7 +393,7 @@ export default function HardwareScreen() {
     setError(null);
     setSensorReadAt(null);
     setSensorsPartial(false);
-  }, [host]);
+  });
 
   const refresh = useCallback(async () => {
     if (!host?.trim() || payloadStatus !== "up") return;

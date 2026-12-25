@@ -52,6 +52,7 @@ import { useRosterStore } from "../../state/roster";
 import { AwayActions, AwayFolders, awayText, sayDoneLater, useConsoleName } from "./AwayFolders";
 import { driveDetailText } from "./driveDetail";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { useOnChange } from "../../lib/useOnChange";
 
 type Tone = "good" | "warn" | "bad" | "neutral" | "accent";
 
@@ -642,8 +643,9 @@ export function MeshDriveSection() {
     }
   }, [host, up]);
 
-  // Another console: nothing of the last one's stays on screen.
-  useEffect(() => {
+  // Another console: nothing of the last one's stays on screen. Coming back to the page keeps
+  // the dialog that was open.
+  useOnChange(host, () => {
     seq.current++;
     inFlight.current = false;
     setData(null);
@@ -653,7 +655,7 @@ export function MeshDriveSection() {
     setLockingId(null);
     setLinkingId(null);
     setConflictsId(null);
-  }, [host]);
+  });
 
   useEffect(() => {
     void load();

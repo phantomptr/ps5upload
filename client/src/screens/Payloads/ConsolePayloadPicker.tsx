@@ -10,6 +10,7 @@ import { consoleParentDir } from "../../lib/consolePath";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { isConsolePayloadName } from "../../lib/playlistOps";
 import { useTr } from "../../state/lang";
+import { useOnChange } from "../../lib/useOnChange";
 
 const START_DIR = "/data";
 
@@ -32,12 +33,13 @@ export function ConsolePayloadPicker({
   const [error, setError] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
 
+  // Another folder or console, or opened anew. Not when the page is only shown again.
+  useOnChange(`${open}\n${host}\n${dir}`, () => setChosen(null));
   useEffect(() => {
     if (!open || !host.trim()) return;
     let cancelled = false;
     setEntries(null);
     setError(null);
-    setChosen(null);
     fsListDir(host, dir)
       .then((list) => {
         if (cancelled) return;

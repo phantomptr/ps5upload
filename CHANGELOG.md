@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Coming back to a page keeps what was there.** Leaving a page and returning cleared the sensor readings on Hardware, the list on Processes (it stayed blank while an upload ran), a folder or PS5s picked in an open window, and a search typed in Help. Long lists also jumped back to their first 50 rows.
 - **Advice for network shares:** when an error named a port that starts with 522, the app gave advice about FTP servers instead of the right one. Fixed.
 
 ## 14.0.3

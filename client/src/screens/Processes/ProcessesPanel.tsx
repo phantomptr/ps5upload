@@ -32,6 +32,7 @@ import { log } from "../../state/logs";
 // Direct import to avoid the barrel's circular-dep warning at build.
 import { useConfirm } from "../../components/ConfirmDialog";
 import { killChecked, killPrompt } from "./killPrompt";
+import { useOnChange } from "../../lib/useOnChange";
 
 /**
  * Process manager — a live task-manager for the connected PS5, the "Processes" tab of
@@ -131,14 +132,15 @@ export function ProcessesPanel({ onCount }: { onCount?: (n: number | undefined) 
   }, [addr, online]);
 
   // Another console's list is not this one's: clear it on a switch, and drop
-  // any reply still out for the old one.
-  useEffect(() => {
+  // any reply still out for the old one. Coming back to the page keeps the list: while an
+  // upload runs nothing is read, and it stayed blank until the upload was done.
+  useOnChange(addr, () => {
     genRef.current++;
     setProcs([]);
     setTruncated(false);
     setError(null);
     setLoadedOnce(false);
-  }, [addr]);
+  });
 
   // Initial load + auto-refresh poll. Gated on window visibility (don't poll a
   // hidden window) and the auto-refresh toggle. Pausing keeps the last

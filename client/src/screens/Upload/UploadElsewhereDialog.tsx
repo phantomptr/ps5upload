@@ -10,6 +10,7 @@ import { formatBytes } from "../../lib/format";
 import { quickDestinations } from "../../lib/moveTo";
 import { useTr } from "../../state/lang";
 import { ConsoleFolderBrowser, DestButton } from "../FileSystem/ConsoleFolderBrowser";
+import { useOnChange } from "../../lib/useOnChange";
 
 /**
  * Pick another folder on the PS5 for an upload whose destination is taken: drives, recent
@@ -41,9 +42,10 @@ export function UploadElsewhereDialog({
   const [listError, setListError] = useState<string | null>(null);
   const [volumes, setVolumes] = useState<Volume[]>([]);
 
-  useEffect(() => {
+  // Not when the page is only shown again: the folder picked here stays.
+  useOnChange(`${open}\n${start}`, () => {
     if (open) setFolder(start);
-  }, [open, start]);
+  });
 
   useEffect(() => {
     if (!open || !addr) return;

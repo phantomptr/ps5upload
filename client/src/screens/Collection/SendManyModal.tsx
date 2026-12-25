@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Send } from "lucide-react";
 
 import type { CollectionGame } from "../../api/collection";
@@ -8,6 +8,7 @@ import { sendGamesTo, type SendResult } from "../../lib/collectionActions";
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
 import { useRosterStore } from "../../state/roster";
+import { useOnChange } from "../../lib/useOnChange";
 
 /** Sends the selected games to one or more consoles: each console gets what it lacks of each
  *  game (base package, or folder, image or archive) and the newer updates and DLC of what it
@@ -37,11 +38,12 @@ export function SendManyModal({
     }
     return out;
   }, [profiles, host]);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(host ? [host] : []));
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  // Not when the page is only shown again: the consoles picked here stay.
+  useOnChange(`${open}\n${host}`, () => {
     if (open) setPicked(new Set(host ? [host] : []));
-  }, [open, host]);
+  });
 
   const send = async () => {
     setBusy(true);

@@ -14,6 +14,7 @@ import { testPs5Connection } from "../../api/ava1";
 import { testLines, type TestLine } from "../../lib/c2cTest";
 import { consoleParentDir as parentDir } from "../../lib/consolePath";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { useOnChange } from "../../lib/useOnChange";
 
 /** Send the selection to another console in the roster (#433): pick the console and the folder
  *  on it, see before anything runs whether it fits and what it replaces, then queue it there. */
@@ -412,7 +413,7 @@ function ConnectionTestBlock({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ lines: TestLine[]; error: string | null } | null>(null);
   // Another console or route makes an earlier answer stale.
-  useEffect(() => setResult(null), [to, route.mode, route.directAddr]);
+  useOnChange(`${to}\n${route.mode}\n${route.directAddr}`, () => setResult(null));
   const run = async () => {
     setBusy(true);
     setResult(null);

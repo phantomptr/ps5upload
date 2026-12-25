@@ -10,6 +10,7 @@ import { spacePlanLink } from "../../lib/spacePlan";
 import { namedDriveOf } from "../../lib/driveNames";
 import { useTr } from "../../state/lang";
 import { ConsoleFolderBrowser, DestButton } from "./ConsoleFolderBrowser";
+import { useOnChange } from "../../lib/useOnChange";
 
 export interface MoveItem {
   path: string;
@@ -62,9 +63,10 @@ export function MoveToDialog({
   const [missing, setMissing] = useState(false);
   const quick = useMemo(() => quickDestinations(volumes), [volumes]);
 
-  useEffect(() => {
+  // Not when the page is only shown again: the folder picked here stays.
+  useOnChange(`${open}\n${startPath}`, () => {
     if (open) setDest(startPath);
-  }, [open, startPath]);
+  });
 
   const plan = planMove(items, dest, volumes);
   // A drive's homebrew folder that isn't there (a new drive) is made by the move.

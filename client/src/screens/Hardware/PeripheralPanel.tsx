@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Bell,
   Disc3,
@@ -22,6 +22,7 @@ import { pushNotification } from "../../state/notifications";
 import { withConsolePrefix } from "../../state/roster";
 import { discDriveOf } from "./discDrive";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { useOnChange } from "../../lib/useOnChange";
 
 /**
  * Peripheral control: BD drive eject / power.
@@ -48,10 +49,10 @@ export default function PeripheralPanel({
   // Clear the last ack / error when the active console changes — the panel
   // stays mounted across host switches, so a stale "Eject" success from
   // console A must not linger under console B.
-  useEffect(() => {
+  useOnChange(mgmtAddr, () => {
     setLast(null);
     setError(null);
-  }, [mgmtAddr]);
+  });
 
   async function run(
     kind: "eject" | "off" | "on",

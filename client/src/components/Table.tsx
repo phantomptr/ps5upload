@@ -10,6 +10,7 @@ import {
 import { ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react";
 
 import { useTr } from "../state/lang";
+import { useOnChange } from "../lib/useOnChange";
 
 /**
  * v5 Table / DataGrid primitive (§22.13).
@@ -167,9 +168,8 @@ export function Table<T>({
   // whenever the array is rebuilt with the same rows in it: a value updating in a row (a play-time
   // tick every 10 s) must not snap a list scrolled past the first page back under the user.
   const rowOrder = useMemo(() => rowOrderKey(sortedRows, rowKey), [sortedRows, rowKey]);
-  useEffect(() => {
-    setRenderCount(pageSize);
-  }, [rowOrder, pageSize]);
+  // Nor when the page is only shown again.
+  useOnChange(`${pageSize}\n${rowOrder}`, () => setRenderCount(pageSize));
 
   useEffect(() => {
     const el = sentinelRef.current;

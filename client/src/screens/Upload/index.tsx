@@ -168,6 +168,7 @@ import { helperTooOldText, showsHelperTooOld } from "../../lib/helperTooOld";
 import { progressFigures, resumedShown } from "../../lib/resumedProgress";
 import { useTr, type Translator } from "../../state/lang";
 import { formatNumber, formatDuration } from "../../lib/formatDate";
+import { useOnChange } from "../../lib/useOnChange";
 
 // formatBytes moved to lib/format.ts.
 
@@ -708,9 +709,9 @@ export default function UploadScreen({
   // path ("…/old-dest not found"), so after the user picks a different
   // volume/subpath to FIX the problem, the stale banner would still
   // accuse the new destination.
-  useEffect(() => {
-    setPreflightError(null);
-  }, [source?.path, source?.kind, destinationVolume, destinationSubpath]);
+  useOnChange(`${source?.path}\n${source?.kind}\n${destinationVolume}\n${destinationSubpath}`, () =>
+    setPreflightError(null),
+  );
   // The destination as the user picks it (not a prefill): a prefill never overrides it.
   const userChoseDest = useRef(false);
   const chooseDestination = (volume: string | null, subpath?: string) => {
