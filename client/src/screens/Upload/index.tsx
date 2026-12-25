@@ -134,6 +134,7 @@ import { canChooseEntries, withArchiveChoice, type ArchiveChoice } from "../../l
 import { ArchiveChooseCard } from "./ArchiveChooseCard";
 import { scanChildren } from "../../lib/folderScan";
 import {
+  stillWanted,
   useUploadBatch,
   type BatchEntry,
   type BatchRow,
@@ -1084,9 +1085,11 @@ export default function UploadScreen({
     );
     const consents = await askPackages(packagesIn(installs));
     if (!consents) return;
+    const wanted = stillWanted(toAdd);
+    if (wanted.length === 0) return;
     // Split packages go as Stream & install even here (#1295): a copy put on the PS5 first would
     // be one of their parts.
-    const split = toAdd.filter((r) => isSplitPkg(r.source));
+    const split = wanted.filter((r) => isSplitPkg(r.source));
     if (split.length && host) {
       void Promise.all(
         streamPackages(
@@ -1103,7 +1106,7 @@ export default function UploadScreen({
         ),
       );
     }
-    const items = toAdd
+    const items = wanted
       .filter((r) => !isSplitPkg(r.source))
       .map((r, i) => batchItemFor(r, i === 0, `${r.id}${Math.random().toString(36).slice(2, 6)}`, now))
       .filter((it): it is NonNullable<typeof it> => !!it)
@@ -1137,10 +1140,11 @@ export default function UploadScreen({
     if (!canStreamBatch || !host) return;
     // Another tab runs the queue: nothing would be queued, so the list stays as it is.
     if (!useUploadQueueStore.getState().isLeader) return notQueued();
-    const pkgs = batchPkgs;
-    const rest = batchRest;
-    const consents = await askPackages(packagesIn(pkgs));
+    const consents = await askPackages(packagesIn(batchPkgs));
     if (!consents) return;
+    const pkgs = stillWanted(batchPkgs);
+    const rest = stillWanted(batchRest);
+    if (pkgs.length + rest.length === 0) return;
     const restItems = rest
       .map((r, i) => batchItemFor(r, i === 0, `${r.id}${Math.random().toString(36).slice(2, 6)}`, now))
       .filter((it): it is NonNullable<typeof it> => !!it);

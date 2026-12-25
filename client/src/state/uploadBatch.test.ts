@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-import { setBatchInspector, setBatchSiblingLister, useUploadBatch } from "./uploadBatch";
+import { setBatchInspector, setBatchSiblingLister, stillWanted, useUploadBatch } from "./uploadBatch";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -37,6 +37,21 @@ describe("the Upload batch", () => {
       await flush();
     }
     expect(useUploadBatch.getState().rows.every((r) => r.status === "ready")).toBe(true);
+  });
+
+  // #1352: the PS5 is asked about the packages first, and a file removed meanwhile was queued.
+  it("what is taken off the list or unticked after the press is no longer wanted", async () => {
+    useUploadBatch.getState().add(["/a", "/b", "/c"].map((path) => ({ path, isDir: false })));
+    const pressed = useUploadBatch.getState().rows;
+    expect(stillWanted(pressed)).toEqual(pressed);
+    useUploadBatch.getState().remove(pressed[0].id);
+    useUploadBatch.getState().setInclude(pressed[1].id, false);
+    expect(stillWanted(pressed).map((r) => r.path)).toEqual(["/c"]);
+    await flush();
+    while (release.length) {
+      release.shift()!();
+      await flush();
+    }
   });
 
   it("asks an encrypted archive for its password, then inspects it again", async () => {

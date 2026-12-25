@@ -1168,6 +1168,8 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
   // sibling consoles untouched. (Pre-2.25.1 this was a single shared
   // runId, which forced one global Start/Stop for all consoles.)
   let genCounter = 0;
+  /** How often everything was stopped: a Start still waiting for its lookup then starts nothing. */
+  let stopAllCount = 0;
   const hostGen = new Map<string, number>();
   /** Derive the flat `running` flag from the per-host map. */
   const anyRunning = (rh: Record<string, boolean>) =>
@@ -4039,13 +4041,27 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       // (no cross-loop claim race). A console that only gets work later waits
       // for its own start (startAdded, or Start).
       // Start also ends a pause of the whole console (pauseHost); a row paused by hand stays paused.
-      for (const h of new Set(get().items.filter((it) => it.paused === "all").map((it) => hostOf(it.addr)))) get().resumeHost(h);
-      const hosts = distinctPendingHosts(get().items).filter((h) => !get().runningHosts[h]);
+      // The whole queue of each runs, also where one row's own Start was going when it was paused.
+      const resuming = new Set<string>();
+      for (const h of new Set(get().items.filter((it) => it.paused === "all").map((it) => hostOf(it.addr)))) {
+        pausedWhole.add(h);
+        get().resumeHost(h);
+        // Its last job is still ending: the run that waits for that takes the whole queue now.
+        if (pendingRestart(h)) resuming.add(h);
+      }
+      const hosts = distinctPendingHosts(get().items).filter(
+        (h) => !resuming.has(h) && (!get().runningHosts[h] || runScope.has(h)),
+      );
       if (hosts.length === 0) return;
       // A row still being looked up after a reload is pending but no run can take it yet: wait
-      // for the answer, or startHost drains nothing.
+      // for the answer, or startHost drains nothing. A Stop pressed meanwhile has the last word.
+      const stops = stopAllCount;
+      const gens = new Map(hosts.map((h) => [h, hostGen.get(h)]));
       await reattachLookup;
-      await Promise.all(hosts.map((h) => get().startHost(h)));
+      if (stopAllCount !== stops) return;
+      await Promise.all(
+        hosts.map((h) => (hostGen.get(h) === gens.get(h) ? get().startHost(h) : undefined)),
+      );
     },
 
     stop() {
@@ -4054,6 +4070,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       // resets that console's running rows to pending — idempotent for the
       // payload because TX_FLAG_RESUME + same-tx_id semantics are
       // independent of queue state.
+      stopAllCount++;
       for (const h of Object.keys(get().runningHosts)) {
         get().stopHost(h);
       }

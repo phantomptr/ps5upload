@@ -635,6 +635,45 @@ describe("pausing all of a PS5's queue, and a PS5 that moves", () => {
     expect(byName("mine").paused).toBe("user");
   });
 
+  // #1352
+  it("Start then Stop at once sends nothing", async () => {
+    addItem("one");
+    void q().start();
+    q().stop();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(started()).toEqual([]);
+    expect(byName("one").status).toBe("pending");
+    // The next Start works as ever.
+    void q().start();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(started()).toEqual(["one"]);
+  });
+
+  it("Start then the PS5's own Stop at once sends nothing there, and goes on elsewhere", async () => {
+    addItem("here");
+    addItem("elsewhere", "192.168.1.11:9113");
+    void q().start();
+    q().stopHost(HOST);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(started()).toEqual(["elsewhere"]);
+  });
+
+  it("Start runs the whole queue after a pause that held only one row's own Start", async () => {
+    addItem("first");
+    addItem("second");
+    void q().startHost(HOST, { onlyIds: [byName("first").id] });
+    q().pauseHost(HOST);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(running()).toEqual([]);
+    forgetCancels();
+    finish.add("first");
+    finish.add("second");
+    void q().start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(byName("first").status).toBe("done");
+    expect(byName("second").status).toBe("done");
+  });
+
   it("nothing going and nothing to undo: both say so", () => {
     addItem("waits for Start");
     expect(q().pauseHost(HOST)).toBe(false);
