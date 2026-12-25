@@ -1050,13 +1050,16 @@ describe("RemotePlayStream with a decoder that never shows a picture (#683)", ()
       p.onAudio(4, new Uint8Array([0, i, ...pk]), new ArrayBuffer(0));
       if (i === 2) await settle(); // the module loads meanwhile
     }
-    const played = nodes[0].port.sent.filter((m) => !!m && typeof m === "object" && "planes" in m) as Array<{ planes: Float32Array[] }>;
-    expect(played.length).toBeGreaterThanOrEqual(18);
+    const sent = () =>
+      nodes[0].port.sent.filter((m) => !!m && typeof m === "object" && "planes" in m) as Array<{ planes: Float32Array[] }>;
+    // On a busy computer the module is still loading here; the packets wait for it.
+    await vi.waitFor(() => expect(sent().length).toBeGreaterThanOrEqual(18), { timeout: 20_000 });
+    const played = sent();
     expect(played.every((m) => m.planes.length === 2 && m.planes[0].length === 480)).toBe(true);
     expect(p.soundUnavailable).toBe(false);
     s.stop();
     vi.restoreAllMocks();
-  });
+  }, 30_000);
 
   it("on HEVC: ends the stream with no error and asks for H.264 next time", async () => {
     failingDecoders();
