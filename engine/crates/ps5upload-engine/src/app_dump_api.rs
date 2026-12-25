@@ -761,7 +761,10 @@ mod tests {
                         .unwrap()
                         .to_string_lossy()
                         .replace('\\', "/");
-                    got.push(format!("{src} {into} {}", kind == ps5upload_core::download::DownloadKind::Folder));
+                    got.push(format!(
+                        "{src} {into} {}",
+                        kind == ps5upload_core::download::DownloadKind::Folder
+                    ));
                     Ok(())
                 },
             )
