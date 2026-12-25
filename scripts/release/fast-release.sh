@@ -176,10 +176,14 @@ if has '^client/'; then
   # Rebuilds the pages; when they were stale the rebuilt ones are committed below and checked again.
   timeout 900 node scripts/check-embedded-pages.mjs >/dev/null 2>&1 || true
 fi
-if [ -n "$(git status --porcelain -- engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad site/rooms)" ]; then
-  git add engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad site/rooms
-  git commit -q -m "Rebuild the embedded guest and pad pages"
-  check embedded-pages-again node scripts/check-embedded-pages.mjs
+pages=(engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/join_lang
+  engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad site/rooms site/play)
+if [ -n "$(git status --porcelain -- "${pages[@]}")" ]; then
+  git add -- "${pages[@]}"
+  git commit -q -m "Rebuild the embedded pages"
+fi
+if has '^client/'; then
+  check embedded-pages timeout 900 node scripts/check-embedded-pages.mjs
 fi
 if has '^payload/.*\.[ch]$'; then
   check rename-audit bash -c "cd engine && cargo test -q -p ps5upload-ctest --test payload_cutover"

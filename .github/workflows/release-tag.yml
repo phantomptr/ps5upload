@@ -87,6 +87,9 @@ jobs:
             echo "::error::version '$version' is not X.Y.Z (no leading v)"
             exit 1
           fi
+          # Some versions have no PS4 form (14.10.0, 14.0.100): said here, not after the tag.
+          bash apps/play/tools/ps4-version.sh "$version" >/dev/null \
+            || { echo "::error::$version can't be given to PS5Upload Play PS4 (apps/play/tools/ps4-version.sh)"; exit 1; }
           tag="v$version"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
             echo "::error::$tag already exists"

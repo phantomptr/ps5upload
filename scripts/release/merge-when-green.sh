@@ -124,7 +124,7 @@ rounds=0
 while :; do
   rounds=$((rounds + 1))
   # Directly, never through a pipe: its exit status IS the verdict.
-  "$wait_gate" "$pr" --timeout-min "$timeout_min"
+  "$wait_gate" "$pr" --timeout-min "$timeout_min" --sha "$sha"
   rc=$?
   if (( rc == 0 )); then
     break
