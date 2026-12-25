@@ -2573,6 +2573,7 @@ dependencies = [
  "serde_json",
  "sevenz-rust2",
  "tokio",
+ "zip",
 ]
 
 [[package]]

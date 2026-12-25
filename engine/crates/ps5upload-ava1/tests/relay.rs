@@ -883,6 +883,52 @@ fn a_zip_entrys_own_mtime_is_carried_into_the_manifest() {
     assert_eq!(m.entries[0].mtime, 1_709_209_840);
 }
 
+/// A damaged block is read again in the middle of the entry: the pass goes on where it was,
+/// is inflated once, and still ends in the CRC check.
+#[test]
+fn reading_a_block_again_leaves_the_pass_where_it_was() {
+    let d = temp("zip-again");
+    let path = d.join("a.zip");
+    const SIZE: u64 = 12 << 20;
+    zip_with(
+        &path,
+        &[
+            ("d", zip::CompressionMethod::Deflated, 7, SIZE),
+            ("s", zip::CompressionMethod::Stored, 8, SIZE),
+        ],
+    );
+    let whole = |source: &ZipSource, name: &str, seed: u8| -> std::io::Result<u32> {
+        let mut r = source.open_entry(name)?;
+        let mut buf = vec![0u8; 1 << 20];
+        for i in 0..12u64 {
+            ava1::source::read_full_at(&mut r, i << 20, &mut buf)?;
+            assert!(buf == pattern(seed, i << 20, 1 << 20), "{name} block {i}");
+            if i % 3 == 2 {
+                let back = (i - 1) << 20;
+                ava1::source::read_full_at(&mut r, back, &mut buf)?;
+                assert!(
+                    buf == pattern(seed, back, 1 << 20),
+                    "{name} again at {back}"
+                );
+            }
+        }
+        Ok(r.restarts())
+    };
+    let (_, source) = ZipSource::open(&path, &[]).unwrap();
+    // One pass, and one second inflater that only moves forward.
+    assert_eq!(whole(&source, "d", 7).unwrap(), 2);
+    assert_eq!(whole(&source, "s", 8).unwrap(), 0);
+    break_central_crcs(&path);
+    let (_, source) = ZipSource::open(&path, &[]).unwrap();
+    for (name, seed) in [("d", 7), ("s", 8)] {
+        let e = whole(&source, name, seed).unwrap_err();
+        assert!(
+            ps5upload_ava1::zip_source::is_zip_corrupt(&e),
+            "{name}: {e}"
+        );
+    }
+}
+
 #[test]
 fn zip_backward_reads_are_bounded() {
     use ava1::source::ReadAt;
@@ -893,15 +939,16 @@ fn zip_backward_reads_are_bounded() {
     let (_, source) = ZipSource::open(&path, &[]).unwrap();
     let mut r = source.open_entry("e").unwrap();
     let mut buf = [0u8; 64];
-    // Three backward reads are tolerated (the sender never makes one), each restarting the
-    // inflater from the entry's start.
-    for _ in 0..3 {
+    // Going back is for a block that arrived damaged; each time the second inflater starts at
+    // the entry's beginning, so it has a bound.
+    use ps5upload_ava1::zip_source::MAX_BACKWARD_RESTARTS;
+    for _ in 0..MAX_BACKWARD_RESTARTS {
         r.read_at(1 << 20, &mut buf).unwrap();
         assert_eq!(&buf[..], &pattern(7, 1 << 20, 64)[..]);
         r.read_at(0, &mut buf).unwrap();
         assert_eq!(&buf[..], &pattern(7, 0, 64)[..]);
     }
-    assert_eq!(r.restarts(), 4);
+    assert_eq!(r.restarts(), 1 + MAX_BACKWARD_RESTARTS);
     r.read_at(1 << 20, &mut buf).unwrap();
     let err = r.read_at(0, &mut buf).unwrap_err();
     assert!(err.to_string().contains("re-read too often"), "{err}");

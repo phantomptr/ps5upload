@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use ava1::keys::Identity;
 use ava1::peers::PeerStore;
 use common::{dir, SECRET};
-use ps5upload_ava1::upload::{upload_dir_in, UploadFailure};
+use ps5upload_ava1::upload::{upload_dir_in, upload_zip_in, UploadFailure};
 use ps5upload_ava1::Pool;
 use ps5upload_core::transfer::{LiveNotes, TransferConfig, TransferResult};
 use ps5upload_ctest::CServer;
@@ -115,6 +115,54 @@ fn one_damaged_block_costs_one_block_and_the_job_says_so() {
     );
     assert!(ack.get("changed_count").is_none(), "{ack}");
     assert_eq!(live.damaged_blocks.load(Ordering::Relaxed), 1);
+}
+
+/// Six damaged blocks in one compressed entry of a zip: each is unpacked and sent again. The
+/// reader used to refuse the fourth step back, which ended the whole upload.
+#[test]
+fn damaged_blocks_of_a_compressed_zip_entry_are_sent_again() {
+    let rig = Rig::new("dmg-zip");
+    let src = rig.big(40 * MIB + 5);
+    let want = std::fs::read(src.join("big.bin")).unwrap();
+    for (method, job) in [
+        (zip::CompressionMethod::Deflated, 0x94),
+        (zip::CompressionMethod::Stored, 0x95),
+    ] {
+        let path = rig.t.join(format!("{job}.zip"));
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let o = zip::write::SimpleFileOptions::default().compression_method(method);
+        z.start_file("big.bin", o).unwrap();
+        z.write_all(&want).unwrap();
+        z.finish().unwrap();
+        let hit = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
+        let seen = hit.clone();
+        ava1::damage::test::set(Some(Box::new(move |_, off, data: &mut [u8]| {
+            for block in [2usize, 7, 12, 17, 22, 40] {
+                let at = block * MIB + 3;
+                let here = (off as usize..off as usize + data.len()).contains(&at);
+                if here && seen.lock().unwrap().insert(block) {
+                    data[at - off as usize] ^= 0x10;
+                }
+            }
+        })));
+        let c = TransferConfig::new("127.0.0.1:9120");
+        let dest = rig.t.join(format!("dest-{job}"));
+        let r = upload_zip_in(&rig.pool, &c, [job; 16], dest.to_str().unwrap(), &path)
+            .unwrap_or_else(|e| panic!("{method:?}: {e:#}"));
+        ava1::damage::test::set(None);
+        assert!(
+            std::fs::read(dest.join("big.bin")).unwrap() == want,
+            "{method:?}"
+        );
+        let ack: serde_json::Value = serde_json::from_str(&r.commit_ack_body).unwrap();
+        let damaged = hit.lock().unwrap().len();
+        assert!(damaged >= 5, "{damaged} blocks were damaged");
+        assert_eq!(
+            (&ack["damaged_blocks"], &ack["files_restarted"]),
+            (&damaged.into(), &0.into()),
+            "{method:?}: {ack}"
+        );
+    }
 }
 
 #[test]
