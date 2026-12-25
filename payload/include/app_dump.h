@@ -151,7 +151,8 @@ void app_dump_register(void);
 int app_dump_running(void);
 
 /* From a fatal-signal handler: if a decryption had the kernel's vnode pager swapped for the self
- * pager, put it back (async-signal-safe; no-op otherwise). */
-void app_dump_pager_emergency_restore(void);
+ * pager, put it back (async-signal-safe; no-op otherwise). `lock_held`: the caller already keeps
+ * kernel_rw_lock until the process is gone; else it is taken here, waited for up to a second. */
+void app_dump_pager_emergency_restore(int lock_held);
 
 #endif

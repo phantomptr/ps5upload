@@ -161,9 +161,15 @@ static int restore_vnode_pager(intptr_t slot) {
     return -1;
 }
 
-void app_dump_pager_emergency_restore(void) {
+void app_dump_pager_emergency_restore(int lock_held) {
+    /* No swap is open, and none can start: decryption was never set up here, or is off. */
+    if (g_state != 1 && !g_swapped) return;
+    /* Another thread may be in the middle of a swap, or about to start one: with the lock held for good
+     * neither its write can land after ours nor a new one begin. The thread that crashed may hold it
+     * itself (the swap is its own), so this is not waited for longer than a swap takes. */
+    for (int i = 0; !lock_held && i < 100 && pthread_mutex_trylock(&kernel_rw_lock) != 0; i++) usleep(10000);
     if (!g_swapped) return;
-    /* A crash elsewhere while a swap was open: one write, no checks, no locks (async-signal). */
+    /* One write, no checks (async-signal). */
     (void)kernel_setlong(g_pagertab + pagertab_vnodepagerops_index * 8, g_vnodepagerops);
     g_swapped = 0;
 }
@@ -320,7 +326,7 @@ app_dump_platform_t app_dump_platform = {sp_fw_version, sp_supported, sp_decrypt
 
 #else /* the host build: no kernel, nothing to decrypt with */
 
-void app_dump_pager_emergency_restore(void) {}
+void app_dump_pager_emergency_restore(int lock_held) { (void)lock_held; }
 
 static uint32_t sp_fw_version(void) { return 0; }
 static int sp_supported(void) { return 0; }

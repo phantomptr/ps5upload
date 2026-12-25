@@ -302,7 +302,7 @@ static void handle_fatal(int sig) {
     }
     /* A dump decrypting right now may have the kernel's vnode pager swapped: put it back, or
      * every file mmap on the console keeps going through the self pager after we are gone. */
-    app_dump_pager_emergency_restore();
+    app_dump_pager_emergency_restore(0);
     /* Exit, don't re-raise. Re-raising with SIG_DFL hands the process to the
      * console's core dump, and on FW 13.60 that left it wedged for good (#417,
      * reproduced on a CFI-7019): ~125 MB resident, SIGKILL ignored, AVA1 port 9120
@@ -1142,7 +1142,7 @@ int main(void) {
     startup_trace("OWNERSHIP_CLEARED");
 #endif
     /* A dump stopped mid-decrypt may have left the kernel's vnode pager swapped: put it back. */
-    app_dump_pager_emergency_restore();
+    app_dump_pager_emergency_restore(1);
 #ifdef PS5UPLOAD_REAP_TRACE
     startup_trace("PAGER_RESTORE_DONE");
 #endif

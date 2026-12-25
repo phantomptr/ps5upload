@@ -1740,7 +1740,7 @@ static void *runtime_shutdown_watchdog(void *arg) {
         fprintf(stderr, "[payload2] shutdown watchdog: a kernel R/W sequence is still running after 2 s; going on\n");
     /* A dump decrypting right now may have the kernel's vnode pager swapped: put it back, or every
      * file mmap on the console keeps going through the self pager after we are gone. */
-    app_dump_pager_emergency_restore();
+    app_dump_pager_emergency_restore(1);
     /* "Remove PS5Upload from this PS5": the PC was already told yes. Main removes the folders as
      * its last step; if it is in the middle of that this waits for it, and if the stop never got
      * that far the folders are removed here. */

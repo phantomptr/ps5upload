@@ -255,6 +255,9 @@ int main(void) {
     CHECK(!exists(pkg_bak));
 
     memset(detail, 0, sizeof(detail));
+    /* A version with no known pair: refused, and the game's own files are as they were (below). */
+    CHECK(sdk_changer_patch(title_id, "0x12000000", 1, detail, sizeof(detail)) == -1);
+    CHECK(strstr(detail, "nothing was changed") != NULL);
     CHECK(sdk_changer_patch(title_id, "0x04000031", 1, detail,
                             sizeof(detail)) == 0);
     CHECK(strstr(detail, "ELF sites: 1") != NULL);
