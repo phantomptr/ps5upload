@@ -3,6 +3,11 @@
 pub fn hint_for(error: &str) -> Option<&'static str> {
     let e = error.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| e.contains(n));
+    // A reply code stands alone: "522 SSL ..." is one, the port in "port 52233" is not.
+    let has_code = |code: &str| {
+        e.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == code)
+    };
     if has(&["0xc0000072", "account_disabled", "account disabled"]) {
         Some("The share's Guest account is disabled. Enable it on the server, or sign in with a user and password.")
     } else if has(&["0xc00000cc", "bad_network_name", "bad network name"]) {
@@ -16,7 +21,9 @@ pub fn hint_for(error: &str) -> Option<&'static str> {
         "accessdenied",
     ]) {
         Some("Access denied. Check the share's permissions and the folder's security permissions for this user.")
-    } else if has(&["session reuse", "ssl_reuse", " 522"]) {
+    } else if has(&["session reuse", "ssl_reuse"])
+        || (has_code("522") && !has(&["port 522", ":522"]))
+    {
         Some("The FTP server requires TLS session reuse and refused it. Set require_ssl_reuse=NO on the server, or use SFTP.")
     } else if has(&["signing"]) {
         Some("The server requires SMB signing, which a guest cannot use. Sign in with a user and password.")
@@ -79,6 +86,21 @@ mod tests {
                 .unwrap()
                 .contains("session reuse")
         );
+        assert!(hint_for("FTP: 522 data connection refused")
+            .unwrap()
+            .contains("session reuse"));
         assert_eq!(hint_for("something else"), None);
+    }
+
+    #[test]
+    fn a_port_that_starts_with_522_is_not_the_ftp_code() {
+        for port in ["522", "5222", "52233"] {
+            let hint = hint_for(&format!(
+                "NFS: the server's mount service wasn't found. the portmapper at port {port} didn't answer"
+            ));
+            assert!(hint.unwrap().contains("port 111"), "{port}");
+            let hint = hint_for(&format!("Can't reach 10.0.0.5:{port}: timed out"));
+            assert!(hint.unwrap().contains("same network"), "{port}");
+        }
     }
 }
