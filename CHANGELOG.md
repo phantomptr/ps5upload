@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.3
 
 - **A large upload no longer starts over at 100 % because of one damaged block.** If the network or the computer's memory damages data on the way, only the damaged part is sent again, and the app says how much and what to check. If it keeps happening at the same place, the upload stops and tells you why, instead of repeating without end. Both the app and the helper on the PS5 need this version. In a `.zip` that holds a compressed file over 2 GB, the damaged file is sent again as a whole.
 - **A file that is written to while it is being sent is named** when the upload is done, so you know which one to send again. This works for files on this computer, not yet for files on a network share or inside an archive.
