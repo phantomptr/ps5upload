@@ -30,6 +30,7 @@ extern "C" {
         started: u64,
         pid: c_int,
     ) -> c_int;
+    fn ownership_record_write(path: *const c_char, rec: *const c_char, len: usize) -> c_int;
     fn ownership_record_parse(text: *const c_char, len: usize, r: *mut Rec) -> c_int;
     fn ownership_record_read(path: *const c_char, r: *mut Rec, retry_ms: c_int) -> c_int;
     fn ownership_record_merge(fresh: *mut Rec, snap: *const Rec);
@@ -117,6 +118,47 @@ fn read_path(p: &std::path::Path, retry_ms: c_int) -> (bool, Rec) {
     let mut r = Rec::default();
     let ok = unsafe { ownership_record_read(c.as_ptr(), &mut r, retry_ms) } == 1;
     (ok, r)
+}
+
+fn write_path(p: &std::path::Path, body: &str) -> std::io::Result<()> {
+    let c = CString::new(p.to_str().unwrap()).unwrap();
+    match unsafe { ownership_record_write(c.as_ptr(), body.as_ptr() as *const c_char, body.len()) }
+    {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[test]
+fn the_record_is_written_past_a_leftover_in_the_way_of_its_temp() {
+    let d = tmp("write");
+    let path = d.join("active_instance.txt");
+    let body = fmt(1_700_000_000, 250).unwrap();
+    // A temp a power cut left, then one that can't be removed or opened as a file.
+    std::fs::write(d.join("active_instance.txt.tmp"), "half").unwrap();
+    write_path(&path, &body).unwrap();
+    assert!(read_path(&path, 0).0);
+    std::fs::create_dir_all(d.join("active_instance.txt.tmp/x")).unwrap();
+    let next = fmt(1_700_000_100, 251).unwrap();
+    write_path(&path, &next).unwrap();
+    assert_eq!(read_path(&path, 0).1.pid, 251);
+    assert!(!d.join("active_instance.txt.tmp2").exists());
+}
+
+#[test]
+fn a_record_that_cannot_be_written_says_why_and_leaves_no_older_one() {
+    let d = tmp("nowrite");
+    let path = d.join("active_instance.txt");
+    std::fs::write(&path, fmt(1_700_000_000, 250).unwrap()).unwrap();
+    for t in ["tmp", "tmp2"] {
+        std::fs::create_dir_all(d.join(format!("active_instance.txt.{t}/x"))).unwrap();
+    }
+    let e = write_path(&path, &fmt(1_700_000_100, 251).unwrap()).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::IsADirectory, "{e}");
+    assert!(
+        !path.exists(),
+        "the record of the helper that was replaced must not stay"
+    );
 }
 
 #[test]

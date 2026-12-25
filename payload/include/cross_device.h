@@ -42,7 +42,7 @@
  *   src/sdk_changer.c     3  dir    backup copy, patched file, restore (suffix stripped from the same name)
  *   src/vinput_relay.c    1  dir    the companion's token: <path>.tmp -> <path>
  *   src/takeover_flag.c   1  dir    takeover flag: tmp -> final
- *   src/runtime.c         3  dir    mount tracker, ownership record, save write-back (all tmp -> final)
+ *   src/runtime.c         2  dir    mount tracker, save write-back (all tmp -> final)
  *   src/file_compare.c    1  dir    keep_aside: an unsaved save copy kept as <copy>.unsaved or <copy>.N.unsaved
  *                                 (same folder), for runtime.c's save close and the copies of a save an
  *                                 earlier helper left open

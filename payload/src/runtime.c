@@ -1080,24 +1080,7 @@ void runtime_start_watchers(void) {
 }
 
 int runtime_write_ownership(const runtime_state_t *state) {
-    FILE *fp = NULL;
-    int fd_for_sync;
-    char tmp_path[300];
     if (!state) return -1;
-    /* Atomic write via tmp + rename. Pre-2.2.28 used `fopen("w")`
-     * which truncates the destination immediately — a second payload
-     * starting during this call could observe an empty ownership
-     * file, and a power loss between truncate and fclose would leave
-     * a permanently-empty record. Rename(2) on POSIX is atomic, so a
-     * concurrent reader either sees the old file or the new one,
-     * never half-written. */
-    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp",
-                     state->ownership_path);
-    if (n < 0 || (size_t)n >= sizeof(tmp_path)) {
-        fprintf(stderr, "[payload2] ownership tmp path overflow for %s\n",
-                state->ownership_path);
-        return -1;
-    }
     /* Never publish a record with started_at_unix == 0 (the 2026-10-03 outage's unverifiable prior):
      * stamp it now if init could not. */
     uint64_t started = state->started_at_unix;
@@ -1112,32 +1095,10 @@ int runtime_write_ownership(const runtime_state_t *state) {
         fprintf(stderr, "[payload2] refusing to write an ownership record without a start time\n");
         return -1;
     }
-    fp = state_file_fopen(tmp_path, "w", STATE_FILE_MODE);
-    if (!fp) {
-        fprintf(stderr, "[payload2] failed to open ownership tmp %s\n", tmp_path);
-        return -1;
-    }
-    fwrite(rec, 1, (size_t)rec_len, fp);
-    /* Flush + fsync before rename so the bytes are durable. Without
-     * fsync the rename can promote stale (or zero) content into the
-     * destination if a crash hits before writeback. */
-    if (fflush(fp) != 0) {
-        fclose(fp);
-        (void)unlink(tmp_path);
-        fprintf(stderr, "[payload2] fflush ownership tmp %s failed\n", tmp_path);
-        return -1;
-    }
-    fd_for_sync = fileno(fp);
-    if (fd_for_sync >= 0) (void)fsync(fd_for_sync);
-    if (fclose(fp) != 0) {
-        (void)unlink(tmp_path);
-        fprintf(stderr, "[payload2] fclose ownership tmp %s failed\n", tmp_path);
-        return -1;
-    }
-    if (rename(tmp_path, state->ownership_path) != 0) {
-        fprintf(stderr, "[payload2] rename %s -> %s failed: %s\n",
-                tmp_path, state->ownership_path, strerror(errno));
-        (void)unlink(tmp_path);
+    if (ownership_record_write(state->ownership_path, rec, (size_t)rec_len) != 0) {
+        int e = errno;
+        fprintf(stderr, "[payload2] ownership record %s not written: %s\n", state->ownership_path, strerror(e));
+        errno = e;
         return -1;
     }
     printf("[payload2] ownership record instance=%llu path=%s\n",

@@ -53,7 +53,7 @@ static inline int atomic_file_close_stream(FILE *f) {
 }
 
 /* Replace `path` with these bytes through the sibling `tmp`. 0 on success. On failure `path` is as it
- * was and `tmp` is gone. O_NOFOLLOW: a link at the temp's name is refused, not written through. */
+ * was, `tmp` is gone and errno says why. O_NOFOLLOW: a link at the temp's name is refused, not written through. */
 static inline int atomic_file_write(const char *path, const char *tmp, const void *data, size_t n,
                                     mode_t mode) {
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, mode);
@@ -73,7 +73,11 @@ static inline int atomic_file_write(const char *path, const char *tmp, const voi
     if (rc == 0 && fsync(fd) != 0) rc = -1;
     if (close(fd) != 0) rc = -1;
     if (rc == 0 && rename(tmp, path) != 0) rc = -1;
-    if (rc != 0) (void)unlink(tmp);
+    if (rc != 0) {
+        int e = errno;
+        (void)unlink(tmp);
+        errno = e;
+    }
     return rc;
 }
 

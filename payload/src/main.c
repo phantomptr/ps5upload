@@ -880,12 +880,16 @@ int main(void) {
     startup_trace("REAP_PRIOR_DONE");
 
     if (runtime_write_ownership(&state) != 0) {
-        startup_trace("WRITE_OWNERSHIP_FAILED");
-        fprintf(stderr, "runtime_write_ownership failed\n");
-        pop_notification("PS5Upload failed: cannot write ownership record");
-        return 1;
+        /* Not a reason to stay away: with a full drive the helper is what makes room again. The next
+         * instance then finds this one through its port and by its process name instead. */
+        int e = errno;
+        start_tracef("WRITE_OWNERSHIP_FAILED errno=%d", e);
+        pop_notification(e == ENOSPC || e == EDQUOT
+                             ? "PS5Upload: the internal drive is full. The helper starts, but free some space soon"
+                             : "PS5Upload: a file in /data/ps5upload/runtime can't be written. The helper starts anyway");
+    } else {
+        startup_trace("WRITE_OWNERSHIP_DONE");
     }
-    startup_trace("WRITE_OWNERSHIP_DONE");
     /* The helper before this one was alive but deaf: the console has most likely just woken from rest,
      * and this process cannot see that by its own clocks. Everything that asks power_phase_quiet()
      * (fan, cheats, icons, folder binds, the tile) then waits the settle minute, as it would in a

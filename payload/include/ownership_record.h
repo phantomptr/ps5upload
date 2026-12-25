@@ -25,6 +25,11 @@ typedef struct {
 int ownership_record_format(char *buf, size_t n, uint64_t instance_id, int port, int startup_reason,
                             uint64_t started, int pid);
 
+/* Replaces the record at `path` with these bytes through a sibling temp. 0, or -1 with errno: the old
+ * record is then removed if it can be, since it names a helper that this one has replaced. A leftover
+ * in the way of the temp is removed first, and a second name is tried when it can't be. */
+int ownership_record_write(const char *path, const char *rec, size_t len);
+
 /* Parses record text. Only newline-terminated lines count: a read that caught the file mid-write
  * ends in a partial line (`started_at_unix=17`) that would otherwise parse as a wrong number.
  * Returns 1 when pid and started are both present and nonzero, else 0 (r holds what was found). */

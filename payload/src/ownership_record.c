@@ -1,9 +1,12 @@
 #include "ownership_record.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+
+#include "atomic_file.h"
 
 int ownership_record_format(char *buf, size_t n, uint64_t instance_id, int port, int startup_reason,
                             uint64_t started, int pid) {
@@ -13,6 +16,25 @@ int ownership_record_format(char *buf, size_t n, uint64_t instance_id, int port,
                  (unsigned long long)instance_id, port, startup_reason, (unsigned long long)started, pid);
     if (w < 0 || (size_t)w >= n) return -1;
     return w;
+}
+
+int ownership_record_write(const char *path, const char *rec, size_t len) {
+    static const char *const suffix[] = {".tmp", ".tmp2"};
+    char tmp[300];
+    int e = 0;
+    for (size_t i = 0; i < sizeof suffix / sizeof suffix[0]; i++) {
+        int n = snprintf(tmp, sizeof tmp, "%s%s", path, suffix[i]);
+        if (n < 0 || (size_t)n >= sizeof tmp) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        (void)unlink(tmp);
+        if (atomic_file_write(path, tmp, rec, len, STATE_FILE_MODE) == 0) return 0;
+        if (e == 0) e = errno;
+    }
+    (void)unlink(path);
+    errno = e;
+    return -1;
 }
 
 int ownership_record_parse(const char *text, size_t len, ownership_rec_t *r) {
